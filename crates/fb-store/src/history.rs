@@ -1,0 +1,372 @@
+//! History: one row per address (`urls`: its title, its number of visits and its last visit) and one row per
+//! visit (`visits`), so a range of time can be deleted exactly. Search is a `LIKE` per word on the address and
+//! the title (spec section 6: FTS5 only if this is too slow), walked newest first through the
+//! `urls_by_last_visit` index, so a common word stops at the limit.
+
+use rusqlite::{Connection, params, params_from_iter};
+
+use crate::{QUERY_MAX, TITLE_MAX, URL_MAX, WORDS_MAX, cap};
+
+/// One address in the history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub url: String,
+    pub title: String,
+    pub visits: u32,
+    /// The last visit (ms since the Unix epoch).
+    pub last_visit: i64,
+}
+
+/// The words of a search: split on white space, at most [`WORDS_MAX`], from at most [`QUERY_MAX`] characters.
+pub fn words_of(text: &str) -> Vec<String> {
+    cap(text, QUERY_MAX)
+        .split_whitespace()
+        .take(WORDS_MAX)
+        .map(str::to_string)
+        .collect()
+}
+
+/// A `LIKE` pattern that finds `word` anywhere: its own `%`, `_` and `\` are escaped (`ESCAPE '\'`).
+pub(crate) fn like_pattern(word: &str) -> String {
+    let mut p = String::with_capacity(word.len() + 2);
+    p.push('%');
+    for c in word.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            p.push('\\');
+        }
+        p.push(c);
+    }
+    p.push('%');
+    p
+}
+
+/// The `WHERE` part for `words` on the columns `url` and `title` (each word in one or the other), and its
+/// parameters. No words: every row.
+pub(crate) fn word_filter(words: &[String], url: &str, title: &str) -> (String, Vec<String>) {
+    if words.is_empty() {
+        return ("1".to_string(), Vec::new());
+    }
+    let parts: Vec<String> = words
+        .iter()
+        .map(|_| format!("({url} LIKE ? ESCAPE '\\' OR {title} LIKE ? ESCAPE '\\')"))
+        .collect();
+    let params = words
+        .iter()
+        .flat_map(|w| {
+            let p = like_pattern(w);
+            [p.clone(), p]
+        })
+        .collect();
+    (parts.join(" AND "), params)
+}
+
+/// Runs `f` inside a savepoint: all of it is kept or none of it. A savepoint nests, so a caller may run
+/// several of these inside its own transaction (a bulk import, a test).
+pub(crate) fn atomic<T>(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    conn.execute_batch("SAVEPOINT fb_step")?;
+    match f(conn) {
+        Ok(v) => {
+            conn.execute_batch("RELEASE fb_step")?;
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK TO fb_step; RELEASE fb_step");
+            Err(e)
+        }
+    }
+}
+
+/// Records a visit. An address over [`URL_MAX`] is not recorded; a title is cut to [`TITLE_MAX`]. An empty
+/// title keeps the one already known.
+pub(crate) fn record_visit(
+    conn: &Connection,
+    url: &str,
+    title: &str,
+    time: i64,
+) -> rusqlite::Result<()> {
+    if url.is_empty() || url.chars().count() > URL_MAX {
+        return Ok(());
+    }
+    let title = cap(title, TITLE_MAX);
+    atomic(conn, |tx| {
+        tx.execute(
+            "INSERT INTO urls (url, title) VALUES (?1, ?2)
+         ON CONFLICT (url) DO UPDATE SET title = CASE WHEN ?2 = '' THEN title ELSE ?2 END",
+            params![url, title],
+        )?;
+        let id: i64 = tx.query_row("SELECT id FROM urls WHERE url = ?1", [url], |r| r.get(0))?;
+        tx.execute(
+            "INSERT INTO visits (url_id, time) VALUES (?1, ?2)",
+            params![id, time],
+        )?;
+        let seq = tx.last_insert_rowid();
+        tx.execute(
+            "UPDATE urls SET visit_count = visit_count + 1,
+             last_seq = CASE WHEN ?2 >= last_visit THEN ?3 ELSE last_seq END,
+             last_visit = MAX(last_visit, ?2)
+         WHERE id = ?1",
+            params![id, time, seq],
+        )?;
+        Ok(())
+    })
+}
+
+/// The page at `url` has a new title.
+pub(crate) fn set_title(conn: &Connection, url: &str, title: &str) -> rusqlite::Result<()> {
+    if title.is_empty() {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE urls SET title = ?2 WHERE url = ?1",
+        params![url, cap(title, TITLE_MAX)],
+    )?;
+    Ok(())
+}
+
+/// The history page's rows: every word of `text` in the address or the title, newest first.
+pub(crate) fn search(
+    conn: &Connection,
+    text: &str,
+    limit: usize,
+) -> rusqlite::Result<Vec<HistoryEntry>> {
+    let words = words_of(text);
+    let (filter, args) = word_filter(&words, "url", "title");
+    // The limit is a number, written into the text (no parameter: SQLite wants an integer there).
+    let sql = format!(
+        "SELECT substr(url, 1, {URL_MAX}), substr(title, 1, {TITLE_MAX}), visit_count, last_visit
+         FROM urls WHERE {filter} ORDER BY last_visit DESC, last_seq DESC LIMIT {limit}"
+    );
+    let mut st = conn.prepare(&sql)?;
+    let rows = st.query_map(params_from_iter(args.iter()), |r| {
+        Ok(HistoryEntry {
+            url: r.get(0)?,
+            title: r.get(1)?,
+            visits: u32::try_from(r.get::<_, i64>(2)?.max(0)).unwrap_or(u32::MAX),
+            last_visit: r.get(3)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Deletes one address and its visits.
+pub(crate) fn delete_url(conn: &Connection, url: &str) -> rusqlite::Result<()> {
+    atomic(conn, |tx| {
+        tx.execute(
+            "DELETE FROM visits WHERE url_id IN (SELECT id FROM urls WHERE url = ?1)",
+            [url],
+        )?;
+        tx.execute("DELETE FROM urls WHERE url = ?1", [url])?;
+        Ok(())
+    })
+}
+
+/// Deletes the visits in `from..to`. Each address touched gets its count and last visit again from the visits
+/// left; one with none left goes.
+pub(crate) fn delete_range(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
+    if to <= from {
+        return Ok(());
+    }
+    atomic(conn, |tx| {
+        tx.execute(
+            "CREATE TEMP TABLE IF NOT EXISTS touched (id INTEGER PRIMARY KEY)",
+            [],
+        )?;
+        tx.execute("DELETE FROM temp.touched", [])?;
+        tx.execute(
+        "INSERT OR IGNORE INTO temp.touched SELECT url_id FROM visits WHERE time >= ?1 AND time < ?2",
+        params![from, to],
+    )?;
+        tx.execute(
+            "DELETE FROM visits WHERE time >= ?1 AND time < ?2",
+            params![from, to],
+        )?;
+        tx.execute(
+            "DELETE FROM urls WHERE id IN (SELECT id FROM temp.touched)
+             AND NOT EXISTS (SELECT 1 FROM visits WHERE visits.url_id = urls.id)",
+            [],
+        )?;
+        tx.execute(
+        "UPDATE urls SET
+             visit_count = (SELECT COUNT(*) FROM visits WHERE url_id = urls.id),
+             last_visit = (SELECT MAX(time) FROM visits WHERE url_id = urls.id),
+             last_seq = (SELECT id FROM visits WHERE url_id = urls.id ORDER BY time DESC, id DESC LIMIT 1)
+         WHERE id IN (SELECT id FROM temp.touched)",
+        [],
+    )?;
+        tx.execute("DELETE FROM temp.touched", [])?;
+        Ok(())
+    })
+}
+
+/// Deletes all history, then shrinks the file: a vacuum, then the write-ahead log is folded in and cut.
+pub(crate) fn clear(conn: &Connection) -> rusqlite::Result<()> {
+    atomic(conn, |tx| {
+        tx.execute("DELETE FROM visits", [])?;
+        tx.execute("DELETE FROM urls", [])?;
+        Ok(())
+    })?;
+    conn.execute_batch("VACUUM")?;
+    // A checkpoint answers with a row (busy, log pages, pages moved); only that it ran matters.
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::migrate;
+
+    fn db() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        migrate(&mut c).unwrap();
+        c
+    }
+
+    fn urls(rows: &[HistoryEntry]) -> Vec<&str> {
+        rows.iter().map(|r| r.url.as_str()).collect()
+    }
+
+    #[test]
+    fn visits_are_counted_per_address_and_listed_newest_first() {
+        let c = db();
+        record_visit(&c, "https://a.example/", "A", 100).unwrap();
+        record_visit(&c, "https://b.example/", "B", 200).unwrap();
+        record_visit(&c, "https://a.example/", "", 300).unwrap();
+        let rows = search(&c, "", 10).unwrap();
+        assert_eq!(urls(&rows), ["https://a.example/", "https://b.example/"]);
+        assert_eq!(rows[0].visits, 2);
+        assert_eq!(rows[0].last_visit, 300);
+        // An empty title keeps the one known.
+        assert_eq!(rows[0].title, "A");
+    }
+
+    #[test]
+    fn visits_at_the_same_time_keep_the_order_they_came_in() {
+        let c = db();
+        for u in [
+            "https://1.example/",
+            "https://2.example/",
+            "https://3.example/",
+        ] {
+            record_visit(&c, u, "", 50).unwrap();
+        }
+        assert_eq!(
+            urls(&search(&c, "", 10).unwrap()),
+            [
+                "https://3.example/",
+                "https://2.example/",
+                "https://1.example/"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_title_change_is_kept_and_an_over_long_address_is_not_recorded() {
+        let c = db();
+        record_visit(&c, "https://a.example/", "Old", 1).unwrap();
+        set_title(&c, "https://a.example/", "New").unwrap();
+        set_title(&c, "https://a.example/", "").unwrap();
+        assert_eq!(search(&c, "", 10).unwrap()[0].title, "New");
+        let long = format!("https://a.example/{}", "x".repeat(URL_MAX));
+        record_visit(&c, &long, "L", 2).unwrap();
+        assert_eq!(search(&c, "", 10).unwrap().len(), 1);
+        let title = "t".repeat(TITLE_MAX + 50);
+        record_visit(&c, "https://b.example/", &title, 3).unwrap();
+        assert_eq!(
+            search(&c, "", 10).unwrap()[0].title.chars().count(),
+            TITLE_MAX
+        );
+    }
+
+    #[test]
+    fn search_needs_every_word_in_the_address_or_the_title() {
+        let c = db();
+        record_visit(&c, "https://rust-lang.org/learn", "Learn Rust", 1).unwrap();
+        record_visit(&c, "https://news.example/", "Rust news", 2).unwrap();
+        record_visit(&c, "https://other.example/", "Other", 3).unwrap();
+        assert_eq!(
+            urls(&search(&c, "rust", 10).unwrap()),
+            ["https://news.example/", "https://rust-lang.org/learn"]
+        );
+        assert_eq!(
+            urls(&search(&c, "RUST learn", 10).unwrap()),
+            ["https://rust-lang.org/learn"]
+        );
+        assert!(search(&c, "rust nothing", 10).unwrap().is_empty());
+        assert_eq!(search(&c, "", 2).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_like_wildcards_in_a_search_are_plain_characters() {
+        let c = db();
+        record_visit(&c, "https://a.example/100%", "Full", 1).unwrap();
+        record_visit(&c, "https://a.example/1000", "Thousand", 2).unwrap();
+        record_visit(&c, "https://a.example/a_b", "Under", 3).unwrap();
+        record_visit(&c, "https://a.example/axb", "Cross", 4).unwrap();
+        assert_eq!(
+            urls(&search(&c, "100%", 10).unwrap()),
+            ["https://a.example/100%"]
+        );
+        assert_eq!(
+            urls(&search(&c, "a_b", 10).unwrap()),
+            ["https://a.example/a_b"]
+        );
+        assert_eq!(like_pattern(r"a\b"), r"%a\\b%");
+    }
+
+    #[test]
+    fn delete_one_address_removes_it_and_its_visits() {
+        let c = db();
+        record_visit(&c, "https://a.example/", "A", 1).unwrap();
+        record_visit(&c, "https://a.example/", "A", 2).unwrap();
+        record_visit(&c, "https://b.example/", "B", 3).unwrap();
+        delete_url(&c, "https://a.example/").unwrap();
+        assert_eq!(urls(&search(&c, "", 10).unwrap()), ["https://b.example/"]);
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM visits", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn delete_a_range_keeps_the_visits_outside_it() {
+        let c = db();
+        record_visit(&c, "https://a.example/", "A", 100).unwrap();
+        record_visit(&c, "https://a.example/", "A", 500).unwrap();
+        record_visit(&c, "https://b.example/", "B", 450).unwrap();
+        record_visit(&c, "https://c.example/", "C", 900).unwrap();
+        delete_range(&c, 400, 600).unwrap();
+        let rows = search(&c, "", 10).unwrap();
+        // b had only a visit in the range; a keeps its older one; c is after the range.
+        assert_eq!(urls(&rows), ["https://c.example/", "https://a.example/"]);
+        assert_eq!(rows[1].visits, 1);
+        assert_eq!(rows[1].last_visit, 100);
+        // An empty or a reversed range does nothing.
+        delete_range(&c, 900, 900).unwrap();
+        delete_range(&c, 1000, 0).unwrap();
+        assert_eq!(search(&c, "", 10).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn clear_removes_every_row() {
+        let c = db();
+        record_visit(&c, "https://a.example/", "A", 1).unwrap();
+        clear(&c).unwrap();
+        assert!(search(&c, "", 10).unwrap().is_empty());
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM visits", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn words_are_capped() {
+        assert_eq!(words_of("  a  b "), ["a", "b"]);
+        assert_eq!(words_of(&"w ".repeat(50)).len(), WORDS_MAX);
+        assert!(words_of("").is_empty());
+    }
+}

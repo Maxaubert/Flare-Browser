@@ -1,0 +1,107 @@
+//! fb-store: the browser's own records in one SQLite file, `browser.db` in the profile (spec section 6).
+//! WebView2 has no history and no bookmarks API, so the app keeps them itself.
+//!
+//! - [`schema`]: the tables and the forward-only migrations, counted by SQLite's `user_version`.
+//! - [`Store`]: one connection, WAL mode, every call a short statement. History (`history.rs`), bookmarks
+//!   (`bookmarks.rs`) and the address bar's suggestions (`rank.rs` ranks them).
+//! - [`Bookmarks`]: the bookmark tree in memory (folders one level deep). The app keeps this copy, so the star
+//!   and the sidebar never wait on the file; each change gives the [`Write`]s that put it on disk.
+//! - [`Db`]: the worker thread that owns the store. Every write and every read goes through it, in order, so
+//!   the window (and a page load) never waits on the file: a write is queued, a read answers through a call
+//!   back.
+//!
+//! Text is capped when it goes in ([`URL_MAX`], [`TITLE_MAX`]) and again when it comes out, so a damaged file
+//! can never make a read allocate more than the caps.
+
+mod bookmarks;
+mod history;
+mod rank;
+pub mod schema;
+mod store;
+mod worker;
+
+pub use bookmarks::{Bookmark, BookmarkError, Bookmarks};
+pub use history::{HistoryEntry, words_of};
+pub use rank::{Suggestion, score};
+pub use store::{OpenError, Store};
+pub use worker::{Db, Reply};
+
+/// The longest address kept (in characters). A longer one is not recorded.
+pub const URL_MAX: usize = 8192;
+/// The longest title kept (in characters). A longer one is cut.
+pub const TITLE_MAX: usize = 1024;
+/// The most words a search uses; more are ignored.
+pub const WORDS_MAX: usize = 8;
+/// The longest search text read (in characters).
+pub const QUERY_MAX: usize = 512;
+
+/// A change to the store. Writes are applied in the order they are sent.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Write {
+    /// A page was visited at `time` (ms since the Unix epoch). Its title is kept as the address's title.
+    Visit {
+        url: String,
+        title: String,
+        time: i64,
+    },
+    /// The page at `url` changed its title (after the visit was recorded).
+    Title { url: String, title: String },
+    /// Every visit of one address.
+    DeleteUrl(String),
+    /// Every visit in `from..to` (ms since the Unix epoch, `to` not included).
+    DeleteRange { from: i64, to: i64 },
+    /// All history, then a vacuum so the file shrinks.
+    ClearHistory,
+    /// A bookmark or a folder, new or changed (by its id).
+    PutBookmark(Bookmark),
+    /// A bookmark or a folder, with what is inside it.
+    RemoveBookmark(i64),
+}
+
+/// A question to the store.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Read {
+    /// Every bookmark and folder.
+    Bookmarks,
+    /// The history page: the addresses whose title or address hold every word of `text` (all when it is
+    /// empty), the newest visit first, at most `limit`.
+    History { text: String, limit: usize },
+    /// The address bar: history and bookmarks that match `text`, ranked by visits and age at `now`.
+    Suggest {
+        text: String,
+        now: i64,
+        limit: usize,
+    },
+}
+
+/// The store's answer to a [`Read`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    Bookmarks(Vec<Bookmark>),
+    History(Vec<HistoryEntry>),
+    Suggest(Vec<Suggestion>),
+    /// The store could not answer (it is not open, or the read failed).
+    Failed(String),
+}
+
+/// `text` cut to at most `max` characters, on a character boundary.
+pub fn cap(text: &str, max: usize) -> &str {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => &text[..at],
+        None => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_cuts_on_a_character_boundary() {
+        assert_eq!(cap("abc", 5), "abc");
+        assert_eq!(cap("abc", 2), "ab");
+        assert_eq!(cap("åäö", 2), "åä");
+        assert_eq!(cap("", 0), "");
+        assert_eq!(cap("a", 0), "");
+    }
+}
