@@ -184,7 +184,8 @@ pub fn show_in_folder_on_worker(path: &std::path::Path) -> Result<(), String> {
     let target = file_target(path)?;
     if path.is_file() {
         let params = format!("/select,\"{target}\"");
-        on_sta(|| shell_execute("open", "explorer.exe", Some(&params)))
+        let explorer = explorer_path(&windows_dir()?);
+        on_sta(|| shell_execute("open", &explorer, Some(&params)))
     } else {
         let dir = path.parent().ok_or("no folder")?;
         let dir = file_target(dir)?;
@@ -192,6 +193,31 @@ pub fn show_in_folder_on_worker(path: &std::path::Path) -> Result<(), String> {
             return Err("the folder is gone".to_string());
         }
         on_sta(|| shell_execute("open", &dir, None))
+    }
+}
+
+/// Explorer by its whole path in the Windows folder, so no `explorer.exe` in the current folder or on the search path
+/// is the one that runs.
+pub fn explorer_path(windows: &str) -> String {
+    format!(r"{}\explorer.exe", windows.trim_end_matches(['\\', '/']))
+}
+
+/// The Windows folder (`C:\Windows`), from the system.
+#[cfg(windows)]
+fn windows_dir() -> Result<String, String> {
+    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` is a writable buffer of the length passed.
+    let n = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return Err("the Windows folder is not known".to_string());
+    }
+    let dir = String::from_utf16_lossy(&buf[..n]);
+    let whole = std::path::Path::new(&dir).is_absolute();
+    if whole {
+        Ok(dir)
+    } else {
+        Err("the Windows folder is not a whole path".to_string())
     }
 }
 
@@ -274,6 +300,19 @@ pub fn url_handler_registered(scheme: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_is_named_by_its_whole_path() {
+        assert_eq!(explorer_path(r"C:\Windows"), r"C:\Windows\explorer.exe");
+        assert_eq!(explorer_path(r"D:\Win\"), r"D:\Win\explorer.exe");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_folder_is_a_whole_path() {
+        let dir = windows_dir().unwrap();
+        assert!(std::path::Path::new(&explorer_path(&dir)).is_absolute());
+    }
 
     #[test]
     fn only_a_whole_plain_path_is_handed_to_windows() {

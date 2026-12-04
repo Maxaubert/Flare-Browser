@@ -6,6 +6,8 @@ import { Theme, Px } from "theme.slint";
 import { TextButton } from "library.slint";
 
 export struct DownloadItem {
+    // The list's id of the row, as text: each button names its row by it, never by its place.
+    id: string,
     file: string,
     status: string,
     // 0 to 1; below 0 when the size is not known.
@@ -17,12 +19,12 @@ export struct DownloadItem {
 export component DownloadsPage inherits Rectangle {
     in property <[DownloadItem]> rows;
     in property <bool> loaded;
-    callback pause(int);
-    callback resume(int);
-    callback cancel(int);
-    callback open(int);
-    callback show(int);
-    callback remove(int);
+    callback pause(string);
+    callback resume(string);
+    callback cancel(string);
+    callback open(string);
+    callback show(string);
+    callback remove(string);
     callback close();
     background: Theme.ground;
 
@@ -37,6 +39,7 @@ export component DownloadsPage inherits Rectangle {
         }
     }
     public function focus-list() { keys.focus(); }
+    out property <bool> list-has-focus: keys.has-focus;
 
     head := Rectangle {
         x: 0px;
@@ -133,27 +136,27 @@ export component DownloadsPage inherits Rectangle {
                 alignment: end;
                 if row.state == "running": TextButton {
                     label: "Pause";
-                    clicked => { root.pause(i); }
+                    clicked => { root.pause(row.id); }
                 }
                 if row.state == "paused": TextButton {
                     label: "Resume";
-                    clicked => { root.resume(i); }
+                    clicked => { root.resume(row.id); }
                 }
                 if row.state == "running" || row.state == "paused": TextButton {
                     label: "Cancel";
-                    clicked => { root.cancel(i); }
+                    clicked => { root.cancel(row.id); }
                 }
                 if row.state == "done": TextButton {
                     label: "Open";
-                    clicked => { root.open(i); }
+                    clicked => { root.open(row.id); }
                 }
                 if row.state == "done": TextButton {
                     label: "Show in folder";
-                    clicked => { root.show(i); }
+                    clicked => { root.show(row.id); }
                 }
                 if row.state == "done" || row.state == "ended": TextButton {
                     label: "Remove";
-                    clicked => { root.remove(i); }
+                    clicked => { root.remove(row.id); }
                 }
             }
         }

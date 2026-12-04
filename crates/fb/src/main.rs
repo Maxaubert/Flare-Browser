@@ -330,6 +330,21 @@ impl Ctl {
                         app.invoke_focus_find();
                     }
                 }
+                UiAct::FocusDownloads => {
+                    if let Some(app) = self.app.upgrade() {
+                        if !self.e2e {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The list shows first, so it can take the keys.
+                        app.set_downloads_open(true);
+                        app.invoke_focus_downloads();
+                    }
+                }
                 UiAct::OpenFile(path) => self.launch("open", path),
                 UiAct::ShowInFolder(path) => self.launch("show", path),
             }
@@ -380,6 +395,7 @@ impl Ctl {
             .items()
             .iter()
             .map(|i| DownloadItem {
+                id: i.id.to_string().as_str().into(),
                 file: i.file().as_str().into(),
                 status: downloads::status_text(i).as_str().into(),
                 fraction: i.fraction().unwrap_or(-1.0),
@@ -713,6 +729,7 @@ impl Ctl {
             find_focused: app.get_find_focused(),
             find_text: app.get_find_query().to_string(),
             downloads_shown: app.get_downloads_open(),
+            downloads_focused: app.get_downloads_focused(),
             cmd_done: self.cmd_done,
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
@@ -936,6 +953,11 @@ impl Ctl {
                     key_event(&app, slint::SharedString::from(c.to_string()));
                 }
             }
+            Cmd::TypeHere(text) => {
+                for c in text.chars() {
+                    key_event(&app, slint::SharedString::from(c.to_string()));
+                }
+            }
             Cmd::Press(name) => {
                 use slint::platform::Key;
                 let k = match name.as_str() {
@@ -969,18 +991,31 @@ impl Ctl {
                 let acts = self.shell.toggle_downloads();
                 self.apply(acts);
             }
-            Cmd::DownloadPause(i) => self.shell.download_control(i, DownloadControl::Pause),
-            Cmd::DownloadResume(i) => self.shell.download_control(i, DownloadControl::Resume),
-            Cmd::DownloadCancel(i) => self.shell.download_control(i, DownloadControl::Cancel),
+            // The runner names a row by its place now; the list's buttons name it by id, as the window's do.
+            Cmd::DownloadPause(i) => {
+                let id = self.download_id(i);
+                self.shell.download_control(id, DownloadControl::Pause);
+            }
+            Cmd::DownloadResume(i) => {
+                let id = self.download_id(i);
+                self.shell.download_control(id, DownloadControl::Resume);
+            }
+            Cmd::DownloadCancel(i) => {
+                let id = self.download_id(i);
+                self.shell.download_control(id, DownloadControl::Cancel);
+            }
             Cmd::DownloadOpen(i) => {
-                let acts = self.shell.download_open(i);
+                let acts = self.shell.download_open(self.download_id(i));
                 self.apply(acts);
             }
             Cmd::DownloadShow(i) => {
-                let acts = self.shell.download_show(i);
+                let acts = self.shell.download_show(self.download_id(i));
                 self.apply(acts);
             }
-            Cmd::DownloadRemove(i) => self.shell.download_remove(i),
+            Cmd::DownloadRemove(i) => {
+                let id = self.download_id(i);
+                self.shell.download_remove(id);
+            }
             Cmd::ClickPage => {
                 let r = page_rect(&app);
                 let scale = app.window().scale_factor();
@@ -991,6 +1026,15 @@ impl Ctl {
         }
         self.cmd_done = id;
         self.sync();
+    }
+
+    /// The list's id of the row at place `i` (-1, no row, when there is none).
+    fn download_id(&self, i: usize) -> i64 {
+        self.shell
+            .downloads()
+            .items()
+            .get(i)
+            .map_or(-1, |item| item.id)
     }
 
     /// The window is ending: the views and the browser go, then the event loop.
@@ -1572,8 +1616,8 @@ fn wire_records(app: &AppWindow) {
     });
 }
 
-/// Ctrl is held down now (the physical key, wherever the keyboard is: the page's process gets the key
-/// messages, so this thread's own key state would be stale).
+/// The find bar's and the downloads list's callbacks. A list button names its row by the row's id (a new download
+/// moves every row down, so a place could name another row by the time the click is handled).
 fn wire_find_downloads(app: &AppWindow) {
     app.on_find_edited(|text| {
         let text = text.to_string();
@@ -1606,11 +1650,6 @@ fn wire_find_downloads(app: &AppWindow) {
             c.hide_tip();
             let acts = c.shell.toggle_downloads();
             c.apply(acts);
-            if c.shell.downloads().is_open()
-                && let Some(app) = c.app.upgrade()
-            {
-                app.invoke_focus_downloads();
-            }
         })
     });
     app.on_downloads_close(|| {
@@ -1620,10 +1659,10 @@ fn wire_find_downloads(app: &AppWindow) {
         })
     });
     let control = |control: DownloadControl| {
-        move |i: i32| {
+        move |id: slint::SharedString| {
             with_ctl(move |c| {
-                if let Ok(i) = usize::try_from(i) {
-                    c.shell.download_control(i, control);
+                if let Some(id) = row_id(&id) {
+                    c.shell.download_control(id, control);
                 }
                 c.sync();
             })
@@ -1632,28 +1671,50 @@ fn wire_find_downloads(app: &AppWindow) {
     app.on_download_pause(control(DownloadControl::Pause));
     app.on_download_resume(control(DownloadControl::Resume));
     app.on_download_cancel(control(DownloadControl::Cancel));
-    app.on_download_open(|i| {
+    app.on_download_open(|id| {
         with_ctl(move |c| {
-            let acts = usize::try_from(i).map_or(Vec::new(), |i| c.shell.download_open(i));
+            let acts = row_id(&id).map_or(Vec::new(), |id| c.shell.download_open(id));
             c.apply(acts);
         })
     });
-    app.on_download_show(|i| {
+    app.on_download_show(|id| {
         with_ctl(move |c| {
-            let acts = usize::try_from(i).map_or(Vec::new(), |i| c.shell.download_show(i));
+            let acts = row_id(&id).map_or(Vec::new(), |id| c.shell.download_show(id));
             c.apply(acts);
         })
     });
-    app.on_download_remove(|i| {
+    app.on_download_remove(|id| {
         with_ctl(move |c| {
-            if let Ok(i) = usize::try_from(i) {
-                c.shell.download_remove(i);
+            if let Some(id) = row_id(&id) {
+                c.shell.download_remove(id);
             }
             c.sync();
         })
     });
 }
 
+/// Makes the downloads folder once, at the start, on a worker of its own: a folder on a slow or offline share never
+/// holds up the window. A download that comes before it is made fails in the engine and says so in its row.
+fn make_folder_on_worker(folder: std::path::PathBuf) {
+    let spawned = std::thread::Builder::new()
+        .name("fb-downloads-folder".into())
+        .spawn(move || {
+            if let Err(e) = std::fs::create_dir_all(&folder) {
+                log::warn!("the downloads folder could not be made: {e}");
+            }
+        });
+    if let Err(e) = spawned {
+        log::warn!("the downloads folder: no worker: {e}");
+    }
+}
+
+/// A downloads row's id as the list hands it back (its text: a Slint int is too small for it).
+fn row_id(text: &str) -> Option<i64> {
+    text.parse().ok()
+}
+
+/// Ctrl is held down now (the physical key, wherever the keyboard is: the page's process gets the key
+/// messages, so this thread's own key state would be stale).
 fn ctrl_held() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     // SAFETY: a plain query of the keyboard's state.
@@ -1709,9 +1770,16 @@ fn start(
     let sink: Sink = Arc::new(|e: WebEvent| {
         let _ = slint::invoke_from_event_loop(move || with_ctl(move |c| c.on_event(e)));
     });
+    // Downloads go to the person's Downloads folder; a test's only ever to its own profile (never a fallback).
+    let downloads_folder = downloads::downloads_folder_for(e2e, profile, paths::downloads_folder);
+    match &downloads_folder {
+        Some(folder) => make_folder_on_worker(folder.clone()),
+        None => log::warn!("no Downloads folder: downloads are refused"),
+    }
     let host = WebHost::new(HostConfig {
         parent: hwnd,
         data_dir: paths::webview_dir(profile),
+        download_dir: downloads_folder.clone(),
         sink,
         runtime: Arc::new(installed_runtime),
     });
@@ -1720,15 +1788,6 @@ fn start(
     } else {
         None
     };
-    // Downloads go to the person's Downloads folder; a test's only ever to its own profile (never a fallback).
-    let downloads_folder = if e2e {
-        Some(profile.join(names::E2E_DOWNLOADS_FOLDER))
-    } else {
-        paths::downloads_folder()
-    };
-    if downloads_folder.is_none() {
-        log::warn!("no Downloads folder: downloads are refused");
-    }
     let mut shell = Shell::new(Box::new(host), downloads_folder);
     if args.probe_flags_ignored() {
         log::warn!(

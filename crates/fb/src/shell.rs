@@ -65,6 +65,8 @@ pub enum UiAct {
     FocusHistory,
     /// The find bar's field takes the keys, its text selected.
     FocusFind,
+    /// The downloads list takes the keys (Escape closes it).
+    FocusDownloads,
     /// Opens a downloaded file with its app (never under the e2e).
     OpenFile(PathBuf),
     /// Shows a downloaded file in its folder (never under the e2e).
@@ -339,6 +341,8 @@ pub struct Shell {
     /// The downloads and their list.
     downloads: Downloads,
     find: FindBar,
+    /// The number of the last find started: an answer for an older one is dropped.
+    find_seq: u64,
     tabs: TabModel,
     pages: BTreeMap<String, PageState>,
     /// The page area (device pixels).
@@ -389,6 +393,7 @@ impl Shell {
             web,
             downloads: Downloads::new(downloads_folder),
             find: FindBar::default(),
+            find_seq: 0,
             tabs: TabModel::new(),
             pages: BTreeMap::new(),
             bounds: PhysRect::default(),
@@ -882,7 +887,7 @@ impl Shell {
         self.find.matches = None;
         self.find.error = None;
         if self.find.open && !self.find.query.is_empty() && !woke {
-            self.web.find(&now, FindAsk::Start(self.find.query.clone()));
+            self.start_find(&now);
         }
     }
 
@@ -1741,21 +1746,10 @@ impl Shell {
     /// name in the downloads folder, or refused when there is none.
     fn begin_download(&mut self, id: u64, file: &str, url: &str) {
         let now = (self.clock)();
-        let folder = self.downloads.folder().map(Path::to_path_buf);
-        let ready = folder
-            .as_deref()
-            .is_some_and(|f| match std::fs::create_dir_all(f) {
-                Ok(()) => true,
-                Err(e) => {
-                    log::warn!("the downloads folder could not be made: {e}");
-                    false
-                }
-            });
-        let path = if ready {
-            self.downloads.begin(id, url, file, now, Path::exists)
-        } else {
-            None
-        };
+        // The folder was made at the start, on a worker. The free name is looked up here, on the window's thread:
+        // at most `COPIES_MAX` + 2 checks, as few as the copies of the name the folder holds.
+        // sync-ok: a bounded name check, once per download
+        let path = self.downloads.begin(id, url, file, now, Path::exists);
         if path.is_none() {
             log::info!("a download was refused (no folder, or no free name)");
         }
@@ -1774,7 +1768,7 @@ impl Shell {
         self.close_history();
         self.downloads.set_open(true);
         self.follow_overlay(Instant::now());
-        Vec::new()
+        vec![UiAct::FocusDownloads]
     }
 
     /// The list closes: the page comes back.
@@ -1785,32 +1779,32 @@ impl Shell {
         }
     }
 
-    /// Pause, resume or cancel on the list's row at `index`.
-    pub fn download_control(&mut self, index: usize, control: DownloadControl) {
-        if let Some(engine) = self.downloads.control(index, control) {
+    /// Pause, resume or cancel on the list's row `id`.
+    pub fn download_control(&mut self, id: i64, control: DownloadControl) {
+        if let Some(engine) = self.downloads.control(id, control) {
             self.web.download_control(engine, control);
         }
     }
 
-    /// Open on the list's row at `index`: a finished download's file opens with its app.
-    pub fn download_open(&mut self, index: usize) -> Vec<UiAct> {
-        match self.downloads.open_target(index) {
+    /// Open on the list's row `id`: a finished download's file opens with its app.
+    pub fn download_open(&mut self, id: i64) -> Vec<UiAct> {
+        match self.downloads.open_target(id) {
             Some(p) => vec![UiAct::OpenFile(p)],
             None => Vec::new(),
         }
     }
 
-    /// Show in folder on the list's row at `index`.
-    pub fn download_show(&mut self, index: usize) -> Vec<UiAct> {
-        match self.downloads.folder_target(index) {
+    /// Show in folder on the list's row `id`.
+    pub fn download_show(&mut self, id: i64) -> Vec<UiAct> {
+        match self.downloads.folder_target(id) {
             Some(p) => vec![UiAct::ShowInFolder(p)],
             None => Vec::new(),
         }
     }
 
-    /// Remove from the list on the row at `index` (the file stays).
-    pub fn download_remove(&mut self, index: usize) {
-        self.downloads.remove(index);
+    /// Remove from the list on the row `id` (the file stays).
+    pub fn download_remove(&mut self, id: i64) {
+        self.downloads.remove(id);
     }
 
     // ---- find in page ----
@@ -1826,7 +1820,7 @@ impl Shell {
                 && let Some(id) = self.active().map(str::to_string)
             {
                 self.find.matches = None;
-                self.web.find(&id, FindAsk::Start(self.find.query.clone()));
+                self.start_find(&id);
             }
         }
         vec![UiAct::FocusFind]
@@ -1846,8 +1840,22 @@ impl Shell {
         if text.is_empty() {
             self.web.find(&id, FindAsk::Stop);
         } else {
-            self.web.find(&id, FindAsk::Start(text.to_string()));
+            self.start_find(&id);
         }
+    }
+
+    /// Searches the tab's page for the bar's text, as a new find with a number of its own. A tab whose page is not
+    /// made yet is searched once its page has loaded (`WebEvent::Nav`'s arm), not now.
+    fn start_find(&mut self, id: &str) {
+        self.find_seq += 1;
+        if !self.pages.get(id).is_some_and(|p| p.ready) {
+            return;
+        }
+        let ask = FindAsk::Start {
+            text: self.find.query.clone(),
+            seq: self.find_seq,
+        };
+        self.web.find(id, ask);
     }
 
     /// Enter, Shift+Enter, the arrows, F3: the next match (`forward`) or the one before.
@@ -1933,9 +1941,11 @@ impl Shell {
                 let now = (self.clock)();
                 self.downloads.progress(id, received, total, state, now);
             }
-            WebEvent::Found { tab, result } => {
-                // Only the front page's find is shown; an answer that comes after the bar closed is dropped.
+            WebEvent::Found { tab, seq, result } => {
+                // Only the front page's find is shown; an answer that comes after the bar closed, or for an older
+                // text, is dropped.
                 if self.find.open
+                    && seq == self.find_seq
                     && self.active() == Some(tab.as_str())
                     && !self.find.query.is_empty()
                 {
@@ -2100,7 +2110,7 @@ impl Shell {
                         && self.active() == Some(tab.as_str())
                     {
                         self.find.matches = None;
-                        self.web.find(&tab, FindAsk::Start(self.find.query.clone()));
+                        self.start_find(&tab);
                     }
                 }
             }
@@ -2242,6 +2252,11 @@ mod tests {
 
     fn ctrl(v: u32) -> Key {
         Key::new(v, true, false, false)
+    }
+
+    /// The downloads list's id of the row at `i` (-1: no row there).
+    fn row(s: &Shell, i: usize) -> i64 {
+        s.downloads().items().get(i).map_or(-1, |x| x.id)
     }
 
     /// The tabs' ids in order.
@@ -2874,7 +2889,8 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_folder_is_made_and_one_that_cannot_be_refuses() {
+    fn a_download_never_makes_the_folder_on_the_windows_thread() {
+        // The folder is made once at the start, on a worker; a download only looks for a free name.
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("new").join("dl");
         let (mut s, fake, _) = shell_with(Some(folder.clone()));
@@ -2885,23 +2901,98 @@ mod tests {
             host: String::new(),
             url: "http://a/x.bin".into(),
         });
-        assert!(folder.is_dir());
+        assert!(!folder.exists());
         assert!(
             fake.calls()
                 .contains(&Call::Download(1, Some(folder.join("x.bin"))))
         );
-        // A file where the folder should be: refused.
-        let blocked = dir.path().join("file");
-        std::fs::write(&blocked, b"").unwrap();
-        let (mut s, fake, _) = shell_with(Some(blocked));
+    }
+
+    #[test]
+    fn a_download_the_lost_browser_took_ends_its_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, fake, _) = shell_with(Some(dir.path().to_path_buf()));
         s.on_event(WebEvent::Download {
             tab: "t1".into(),
-            id: 2,
-            file: "x.bin".into(),
+            id: 6,
+            file: "big.iso".into(),
             host: String::new(),
-            url: "http://a/x.bin".into(),
+            url: "http://a/big.iso".into(),
         });
-        assert!(fake.calls().contains(&Call::Download(2, None)));
+        s.on_event(WebEvent::DownloadProgress {
+            id: 6,
+            received: 10,
+            total: Some(100),
+            state: fb_web::DownloadState::Running,
+        });
+        assert_eq!(s.view().downloads_mark.active, 1);
+        // The host tells each download under way that it ended with the browser.
+        s.on_event(WebEvent::DownloadProgress {
+            id: 6,
+            received: 0,
+            total: None,
+            state: fb_web::DownloadState::Failed("crashed"),
+        });
+        assert_eq!(s.view().downloads_mark.active, 0);
+        let item = &s.downloads().items()[0];
+        assert_eq!(
+            (item.status.clone(), item.engine, item.received),
+            (crate::downloads::Status::Failed("crashed".into()), None, 10)
+        );
+        // Cancel asks nothing of the engine, and the row can be removed.
+        s.download_control(row(&s, 0), DownloadControl::Cancel);
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, Call::DownloadControl(..)))
+        );
+        s.download_remove(row(&s, 0));
+        assert!(s.downloads().items().is_empty());
+    }
+
+    #[test]
+    fn a_rows_buttons_name_their_row_even_after_a_new_download_comes_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, fake, _) = shell_with(Some(dir.path().to_path_buf()));
+        let clocks: [fn() -> i64; 2] = [|| 2_000, || 3_000];
+        for ((id, file), clock) in [(1, "first.bin"), (2, "second.bin")]
+            .into_iter()
+            .zip(clocks)
+        {
+            s.set_clock(clock);
+            s.on_event(WebEvent::Download {
+                tab: "t1".into(),
+                id,
+                file: file.into(),
+                host: String::new(),
+                url: format!("http://a/{file}"),
+            });
+            if id == 1 {
+                s.on_event(WebEvent::DownloadProgress {
+                    id: 1,
+                    received: 5,
+                    total: Some(5),
+                    state: fb_web::DownloadState::Done,
+                });
+            }
+        }
+        // The click was meant for "first.bin" at the top; "second.bin" came in above it first.
+        let first = s.downloads().items()[1].id;
+        assert_eq!(
+            s.download_open(first),
+            [UiAct::OpenFile(dir.path().join("first.bin"))]
+        );
+        s.download_control(first, DownloadControl::Cancel);
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, Call::DownloadControl(..)))
+        );
+        s.download_remove(first);
+        let left: Vec<String> = s.downloads().items().iter().map(|i| i.file()).collect();
+        assert_eq!(left, ["second.bin"]);
     }
 
     #[test]
@@ -2925,12 +3016,12 @@ mod tests {
         };
         s.on_event(progress(fb_web::DownloadState::Running));
         assert_eq!(s.view().downloads_mark.active, 1);
-        s.download_control(0, DownloadControl::Pause);
+        s.download_control(row(&s, 0), DownloadControl::Pause);
         // Resume does nothing while it runs.
-        s.download_control(0, DownloadControl::Resume);
+        s.download_control(row(&s, 0), DownloadControl::Resume);
         s.on_event(progress(fb_web::DownloadState::Paused));
-        s.download_control(0, DownloadControl::Resume);
-        s.download_control(0, DownloadControl::Cancel);
+        s.download_control(row(&s, 0), DownloadControl::Resume);
+        s.download_control(row(&s, 0), DownloadControl::Cancel);
         let controls: Vec<Call> = fake
             .calls()
             .into_iter()
@@ -2945,16 +3036,16 @@ mod tests {
             ]
         );
         // A download under way is not opened, and a removal leaves it.
-        assert!(s.download_open(0).is_empty());
-        s.download_remove(0);
+        assert!(s.download_open(row(&s, 0)).is_empty());
+        s.download_remove(row(&s, 0));
         assert_eq!(s.downloads().items().len(), 1);
         s.on_event(progress(fb_web::DownloadState::Done));
         assert_eq!(
-            s.download_open(0),
+            s.download_open(row(&s, 0)),
             [UiAct::OpenFile(dir.path().join("big.iso"))]
         );
         assert_eq!(
-            s.download_show(0),
+            s.download_show(row(&s, 0)),
             [UiAct::ShowInFolder(dir.path().join("big.iso"))]
         );
         let states: Vec<String> = s
@@ -2966,7 +3057,7 @@ mod tests {
             })
             .collect();
         assert_eq!(states, ["running", "paused", "done"]);
-        s.download_remove(0);
+        s.download_remove(row(&s, 0));
         assert!(s.downloads().items().is_empty());
     }
 
@@ -2976,7 +3067,8 @@ mod tests {
         let (mut s, fake, seen) = shell_with(Some(dir.path().to_path_buf()));
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
-        s.on_key(&ctrl(vk::J), false);
+        // The list takes the keys, so Escape closes it and nothing typed goes to the hidden page.
+        assert_eq!(s.on_key(&ctrl(vk::J), false), [UiAct::FocusDownloads]);
         drain(&mut s, &seen);
         assert!(s.view().downloads_open);
         assert_eq!(s.phase(), Phase::Still);
@@ -3021,10 +3113,19 @@ mod tests {
         assert!(s.downloads().loaded());
     }
 
-    fn found(tab: &str, count: u32, active: u32) -> WebEvent {
+    /// The engine's answer for the find under way.
+    fn found(s: &Shell, tab: &str, count: u32, active: u32) -> WebEvent {
         WebEvent::Found {
             tab: tab.into(),
+            seq: s.find_seq,
             result: Ok(FindMatches { count, active }),
+        }
+    }
+
+    fn start(text: &str, seq: u64) -> FindAsk {
+        FindAsk::Start {
+            text: text.into(),
+            seq,
         }
     }
 
@@ -3050,34 +3151,34 @@ mod tests {
         assert!(fake.view(&Slot::page("t1")).unwrap().visible);
         s.find_typed("kiwi");
         assert_eq!(s.view().find.readout(), "");
-        s.on_event(found("t1", 3, 1));
+        s.on_event(found(&s, "t1", 3, 1));
         assert_eq!(s.view().find.readout(), "1 of 3");
         assert!(s.view().find.can_step());
         s.find_step(true);
         s.on_key(&Key::new(vk::F3, false, true, false), false);
-        s.on_event(found("t1", 3, 2));
+        s.on_event(found(&s, "t1", 3, 2));
         assert_eq!(s.view().find.readout(), "2 of 3");
         // Another tab's answer is not this bar's.
-        s.on_event(found("t9", 7, 7));
+        s.on_event(found(&s, "t9", 7, 7));
         assert_eq!(s.view().find.readout(), "2 of 3");
         s.find_typed("");
         s.find_typed("zzz");
-        s.on_event(found("t1", 0, 0));
+        s.on_event(found(&s, "t1", 0, 0));
         assert_eq!(s.view().find.readout(), "No matches");
         assert!(!s.view().find.can_step());
         assert_eq!(s.close_find(), [UiAct::FocusPage]);
         assert!(!s.view().find.open);
         // An answer after the close is dropped.
-        s.on_event(found("t1", 4, 1));
+        s.on_event(found(&s, "t1", 4, 1));
         assert_eq!(s.view().find.matches, None);
         assert_eq!(
             finds(&fake),
             [
-                ("t1".to_string(), FindAsk::Start("kiwi".into())),
+                ("t1".to_string(), start("kiwi", 1)),
                 ("t1".to_string(), FindAsk::Next),
                 ("t1".to_string(), FindAsk::Previous),
                 ("t1".to_string(), FindAsk::Stop),
-                ("t1".to_string(), FindAsk::Start("zzz".into())),
+                ("t1".to_string(), start("zzz", 2)),
                 ("t1".to_string(), FindAsk::Stop),
             ]
         );
@@ -3085,8 +3186,20 @@ mod tests {
         s.on_key(&ctrl(vk::F), false);
         assert_eq!(
             finds(&fake).last(),
-            Some(&("t1".to_string(), FindAsk::Start("zzz".into())))
+            Some(&("t1".to_string(), start("zzz", 3)))
         );
+        // A late answer for an older text is not this text's count.
+        s.on_event(WebEvent::Found {
+            tab: "t1".into(),
+            seq: 2,
+            result: Ok(FindMatches {
+                count: 9,
+                active: 1,
+            }),
+        });
+        assert_eq!(s.view().find.readout(), "");
+        s.on_event(found(&s, "t1", 1, 1));
+        assert_eq!(s.view().find.readout(), "1 of 1");
     }
 
     #[test]
@@ -3102,6 +3215,7 @@ mod tests {
         s.find_typed("a");
         s.on_event(WebEvent::Found {
             tab: "t1".into(),
+            seq: s.find_seq,
             result: Err("this WebView2 Runtime has no find".into()),
         });
         assert_eq!(s.view().find.readout(), "Find is not available");
@@ -3112,7 +3226,7 @@ mod tests {
         let (mut s, fake, seen) = three();
         s.on_key(&ctrl(vk::F), false);
         s.find_typed("kiwi");
-        s.on_event(found("t3", 2, 1));
+        s.on_event(found(&s, "t3", 2, 1));
         // Another tab in front: the old page's marks go and the new one is searched.
         s.pick("t1");
         drain(&mut s, &seen);
@@ -3122,19 +3236,35 @@ mod tests {
             f[f.len() - 2..],
             [
                 ("t3".to_string(), FindAsk::Stop),
-                ("t1".to_string(), FindAsk::Start("kiwi".into())),
+                ("t1".to_string(), start("kiwi", 2)),
             ]
         );
         // The front page loads anew: searched again.
         s.on_event(loaded_in("t1", "http://127.0.0.1:1/next"));
         assert_eq!(
             finds(&fake).last(),
-            Some(&("t1".to_string(), FindAsk::Start("kiwi".into())))
+            Some(&("t1".to_string(), start("kiwi", 3)))
         );
         // A page behind that loads is left alone.
         let n = finds(&fake).len();
         s.on_event(loaded_in("t2", "http://127.0.0.1:1/other"));
         assert_eq!(finds(&fake).len(), n);
+    }
+
+    #[test]
+    fn a_page_not_made_yet_is_searched_once_it_has_loaded() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/page", rect(800));
+        // The view is still being made: no find is asked, so the bar never says find is not there.
+        s.on_key(&ctrl(vk::F), false);
+        s.find_typed("kiwi");
+        assert!(finds(&fake).is_empty());
+        assert_eq!(s.view().find.readout(), "");
+        drain(&mut s, &seen);
+        s.on_event(loaded("http://127.0.0.1:1/page"));
+        assert_eq!(finds(&fake), [("t1".to_string(), start("kiwi", 2))]);
+        drain(&mut s, &seen);
+        assert_eq!(s.view().find.error, None);
     }
 
     fn plan(open_popup: bool) -> ExtPlan {

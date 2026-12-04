@@ -57,7 +57,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   never committed, never in CI). Results: [docs/extension-probe.md](docs/extension-probe.md).
 - The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit`,
   `script.json` (one script to run in the page or the popup view) and `cmd.json` (one key or click, run through
-  the same handler as the person's; never system input). `keys`, `press`, `click-suggestion` and `click-page`
+  the same handler as the person's; never system input). `keys`, `type-here`, `press`, `click-suggestion` and `click-page`
   go further: Slint key and pointer events through `Window::dispatch_event`, so the `.slint` bindings run too.
 
 ## Git

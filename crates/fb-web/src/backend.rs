@@ -113,9 +113,11 @@ pub enum WebEvent {
         state: DownloadState,
     },
     /// What a find in the tab's page has found: the matches and the active one (1 is the first; 0: none),
-    /// or why the find could not run.
+    /// or why the find could not run. `seq` is the number of the `FindAsk::Start` it answers, so an answer
+    /// for an older text can be dropped.
     Found {
         tab: String,
+        seq: u64,
         result: Result<FindMatches, String>,
     },
     Title {
@@ -426,8 +428,12 @@ pub enum DownloadControl {
 /// A find in the page (Ctrl+F).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FindAsk {
-    /// Finds `text` (case ignored), all matches marked, the first active. A new text starts over.
-    Start(String),
+    /// Finds `text` (case ignored), all matches marked, the first active. A new text starts over. `seq` is
+    /// the window's number for this find: every answer to it carries it.
+    Start {
+        text: String,
+        seq: u64,
+    },
     Next,
     Previous,
     /// Ends the find: the marks go.
@@ -628,6 +634,7 @@ mod tests {
         assert_eq!(format!("{p:?}"), "WebEvent::DownloadProgress");
         let found = WebEvent::Found {
             tab: "t1".into(),
+            seq: 1,
             result: Err("private words".into()),
         };
         assert_eq!(format!("{found:?}"), "WebEvent::Found");

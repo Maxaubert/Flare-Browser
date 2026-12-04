@@ -3,12 +3,13 @@
 //! only notes them in its state).
 //!
 //! - `downloads-save`: a file from the test server is saved under the profile's downloads folder with its bytes
-//!   whole, its row says done, the list covers the page, Open and Show in folder launch nothing; after a restart
-//!   the row is still there.
-//! - `downloads-cancel`: a slow download runs, pauses, resumes and is cancelled: its row says cancelled and the
-//!   downloads folder holds no file (the engine's partial file is gone).
-//! - `find-count`: a word with three matches is found three times in a page, next moves the active match, and the
-//!   page stays live (visible, scripts run) in a page area the bar's row made shorter.
+//!   whole, its row says done, Ctrl+J opens the list over the page with the keys in it and Escape closes it, Open
+//!   and Show in folder launch nothing; after a restart the row is still there.
+//! - `downloads-cancel`: a slow download runs, its partial file in the profile's downloads folder, pauses, resumes
+//!   and is cancelled: its row says cancelled and the folder holds no file (the engine's partial file is gone).
+//! - `find-count`: Ctrl+F puts the keys in the bar's field, a word typed there with three matches is found three
+//!   times in a page, F3 and Shift+F3 move the active match, Escape closes the bar, and the page stays live
+//!   (visible, scripts run) in a page area the bar's row made shorter.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -114,12 +115,26 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
         "the page is still the boot page",
         &s,
     )?;
-    // The list covers the page with its still; Open and Show in folder launch nothing under the e2e.
-    run.cmd(json!({"do": "downloads"}))?;
-    let s = run.wait_for("the list over the page", WAIT, |s| {
-        downloads(s)["shown"] == true && s["overlay"]["phase"] == "still"
+    // Ctrl+J: the list covers the page with its still and holds the keys (so Escape closes it); Open and Show in
+    // folder launch nothing under the e2e.
+    run.key("ctrl+j")?;
+    let s = run.wait_for("the list over the page with the keys", WAIT, |s| {
+        downloads(s)["shown"] == true
+            && downloads(s)["focused"] == true
+            && s["overlay"]["phase"] == "still"
     })?;
     check_park(&s)?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("Escape closed the list and the page is back", WAIT, |s| {
+        downloads(s)["open"] == false
+            && downloads(s)["shown"] == false
+            && s["overlay"]["phase"] == "live"
+    })?;
+    // The button opens it again.
+    run.cmd(json!({"do": "downloads"}))?;
+    run.wait_for("the list open again with the keys", WAIT, |s| {
+        downloads(s)["shown"] == true && downloads(s)["focused"] == true
+    })?;
     run.cmd(json!({"do": "download-open", "index": 0}))?;
     let s = run.cmd(json!({"do": "download-show", "index": 0}))?;
     let want = [
@@ -135,7 +150,7 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
         &format!("open and show were noted, not launched: {}", s["launched"]),
         &s,
     )?;
-    run.cmd(json!({"do": "downloads"}))?;
+    run.key("ctrl+j")?;
     run.wait_for("the list closed and the page back", WAIT, |s| {
         downloads(s)["open"] == false && s["overlay"]["phase"] == "live"
     })?;
@@ -198,6 +213,23 @@ pub fn cancel(ctx: &Ctx) -> Result<(), String> {
         "the button's mark counts the download",
         &s,
     )?;
+    // The engine's partial file is in the profile's downloads folder (never anywhere else), so its going below
+    // is a real check.
+    let t0 = std::time::Instant::now();
+    loop {
+        let partial = names_in(&dir);
+        if !partial.is_empty() {
+            println!("  partial file while it runs: {partial:?}");
+            break;
+        }
+        if t0.elapsed() > Duration::from_secs(15) {
+            return Err(format!(
+                "no partial file in {} while the download runs",
+                dir.display()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     run.cmd(json!({"do": "download-pause", "index": 0}))?;
     run.wait_for("the download paused", WAIT, |s| {
         item(s, 0)["state"] == "paused"
@@ -242,7 +274,12 @@ pub fn find(ctx: &Ctx) -> Result<(), String> {
         area > 0 && area == view
     })?;
     let (area0, _) = heights(&before);
-    run.cmd(json!({"do": "find", "text": "kiwi"}))?;
+    // Ctrl+F from the page: the bar opens with the keys in its field, and the word is typed there.
+    run.key("ctrl+f")?;
+    run.wait_for("the bar open with the keys in its field", WAIT, |s| {
+        s["find"]["shown"] == true && s["find"]["focused"] == true
+    })?;
+    run.cmd(json!({"do": "type-here", "text": "kiwi"}))?;
     let s = run.wait_for("three matches, the first active", WAIT, |s| {
         s["find"]["count"] == 3 && s["find"]["active"] == 1 && s["find"]["readout"] == "1 of 3"
     })?;
@@ -269,7 +306,7 @@ pub fn find(ctx: &Ctx) -> Result<(), String> {
         ));
     }
     let first = s["find"]["active"].as_u64().unwrap_or(0);
-    run.cmd(json!({"do": "find-next"}))?;
+    run.key("f3")?;
     let s = run.wait_for("the next match active", WAIT, |s| {
         s["find"]["count"] == 3 && s["find"]["active"].as_u64() == Some(first + 1)
     })?;
@@ -278,8 +315,17 @@ pub fn find(ctx: &Ctx) -> Result<(), String> {
         "  matches {} of {}, then {second} after next; readout {}",
         first, s["find"]["count"], s["find"]["readout"]
     );
-    run.cmd(json!({"do": "find-prev"}))?;
+    run.key("shift+f3")?;
     run.wait_for("the previous match active again", WAIT, |s| {
+        s["find"]["active"].as_u64() == Some(first)
+    })?;
+    // The buttons step too.
+    run.cmd(json!({"do": "find-next"}))?;
+    run.wait_for("the button moved to the next match", WAIT, |s| {
+        s["find"]["active"].as_u64() == Some(first + 1)
+    })?;
+    run.cmd(json!({"do": "find-prev"}))?;
+    run.wait_for("the button moved back", WAIT, |s| {
         s["find"]["active"].as_u64() == Some(first)
     })?;
     // A word that is not there.
@@ -287,7 +333,12 @@ pub fn find(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("no matches", WAIT, |s| {
         s["find"]["count"] == 0 && s["find"]["readout"] == "No matches"
     })?;
-    run.cmd(json!({"do": "find-close"}))?;
+    // Escape in the field closes the bar.
+    run.key("ctrl+f")?;
+    run.wait_for("the keys in the field again", WAIT, |s| {
+        s["find"]["focused"] == true
+    })?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
     run.wait_for("the bar closed and the page area whole again", WAIT, |s| {
         let (area, view) = heights(s);
         s["find"]["open"] == false && s["find"]["shown"] == false && area == area0 && view == area0

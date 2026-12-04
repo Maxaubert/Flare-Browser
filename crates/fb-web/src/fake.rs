@@ -261,6 +261,10 @@ impl WebBackend for FakeWeb {
     }
 
     fn find(&mut self, tab: &str, ask: FindAsk) {
+        let seq = match &ask {
+            FindAsk::Start { seq, .. } => *seq,
+            _ => 0,
+        };
         let none = {
             let mut s = self.state.borrow_mut();
             s.calls.push(Call::Find(tab.into(), ask));
@@ -270,6 +274,7 @@ impl WebBackend for FakeWeb {
         if none {
             (self.sink)(WebEvent::Found {
                 tab: tab.into(),
+                seq,
                 result: Err("no web view".to_string()),
             });
         }

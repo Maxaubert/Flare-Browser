@@ -123,6 +123,9 @@ pub enum Cmd {
     /// Text typed into the address field as key events through the window (`TextInput.edited` and its
     /// handler run as for the person's typing), without Enter.
     Keys(String),
+    /// Text typed as key events through the window into whatever holds the keys there now (the find bar's
+    /// field after Ctrl+F), without moving the keys first.
+    TypeHere(String),
     /// One named key (`down`, `up`, `enter`, `escape`) as a key event through the window, to whatever holds
     /// the keys there.
     Press(String),
@@ -219,6 +222,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "suggest-pick" => Cmd::SuggestPick(index("index")?),
         "star" => Cmd::Star,
         "keys" => Cmd::Keys(v["text"].as_str()?.to_string()),
+        "type-here" => Cmd::TypeHere(v["text"].as_str()?.to_string()),
         "press" => {
             let key = v["key"].as_str()?;
             if !matches!(key, "down" | "up" | "enter" | "escape") {
@@ -387,8 +391,9 @@ pub struct UiFacts {
     pub find_shown: bool,
     pub find_focused: bool,
     pub find_text: String,
-    /// The downloads list is drawn.
+    /// The downloads list is drawn, and it holds the keys.
     pub downloads_shown: bool,
+    pub downloads_focused: bool,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -534,6 +539,7 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
         "loaded": d.loaded(),
         "open": d.is_open(),
         "shown": ui.downloads_shown,
+        "focused": ui.downloads_focused,
         "active": mark.active,
         "fraction": mark.fraction,
         "items": d.items().iter().map(|i| json!({
@@ -825,6 +831,21 @@ mod tests {
             parse_cmd(r#"{"id":19,"do":"downloads"}"#),
             Some((19, Cmd::Downloads))
         );
+        assert_eq!(
+            parse_cmd(r#"{"id":20,"do":"type-here","text":"kiwi"}"#),
+            Some((20, Cmd::TypeHere("kiwi".into())))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":21,"do":"key","key":"ctrl+j"}"#),
+            Some((
+                21,
+                Cmd::Key {
+                    key: Key::new(u32::from(b'J'), true, false, false),
+                    repeat: false
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":1,"do":"type-here"}"#), None);
         assert_eq!(parse_cmd(r#"{"id":1,"do":"find"}"#), None);
         assert_eq!(parse_cmd(r#"{"id":1,"do":"download-open"}"#), None);
         for bad in [

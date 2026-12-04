@@ -127,6 +127,7 @@ export component AppWindow inherits Window {
     out property <length> suggest-y: Theme.bar-height - 2px;
     out property <string> draft: bar.draft;
     out property <bool> find-focused: find-row.input-has-focus;
+    out property <bool> downloads-focused: downloads.list-has-focus;
 
     callback minimize-clicked();
     callback maximize-clicked();
@@ -180,12 +181,13 @@ export component AppWindow inherits Window {
     callback find-close();
     // The downloads button and list.
     callback downloads-clicked();
-    callback download-pause(int);
-    callback download-resume(int);
-    callback download-cancel(int);
-    callback download-open(int);
-    callback download-show(int);
-    callback download-remove(int);
+    // A row's button names the row by its id (as text: a Slint int is too small for it).
+    callback download-pause(string);
+    callback download-resume(string);
+    callback download-cancel(string);
+    callback download-open(string);
+    callback download-show(string);
+    callback download-remove(string);
     callback downloads-close();
     // A key the window's own widgets did not take: true when it was one of the app's chords.
     callback key(string, bool, bool, bool, bool) -> bool;

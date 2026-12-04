@@ -24,18 +24,62 @@ pub const LIST_MAX: usize = 300;
 /// The longest file name given (in characters, the extension included).
 pub const FILE_NAME_MAX: usize = 150;
 /// The most numbered copies tried (`name (1).ext` and on) before a time stamp is used.
-pub const COPIES_MAX: u32 = 500;
+pub const COPIES_MAX: u32 = 100;
 /// A name used when nothing of the proposed one is left.
 pub const FALLBACK_NAME: &str = "download";
 /// The speed is measured over at least this long (ms).
 const SAMPLE_MS: i64 = 250;
 
-/// Windows' device names: a file may not be called this, with any extension.
+/// Windows' device names: a file may not be called this, with any extension or several (`NUL.tar.gz` is `NUL`
+/// up to Windows 10). The superscript digits count as digits there.
 const DEVICE_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5",
-    "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
+    "COM0",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u{B9}",
+    "COM\u{B2}",
+    "COM\u{B3}",
+    "LPT0",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
     "LPT9",
+    "LPT\u{B9}",
+    "LPT\u{B2}",
+    "LPT\u{B3}",
 ];
+
+/// The folder downloads go to: the person's Downloads folder (`known`, asked only outside a test), or under
+/// `--e2e` only the test profile's own folder, never a fallback (a test never writes to the real Downloads).
+pub fn downloads_folder_for(
+    e2e: bool,
+    profile: &Path,
+    known: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if e2e {
+        Some(profile.join(fb_win::names::E2E_DOWNLOADS_FOLDER))
+    } else {
+        known()
+    }
+}
 
 /// A file name from what a page or a server proposes: only its last part (no folder), with no character
 /// Windows refuses (`<>:"/\|?*`, control characters), no character that turns text around (a name like
@@ -61,9 +105,11 @@ pub fn clean_file_name(proposed: &str) -> String {
         return FALLBACK_NAME.to_string();
     }
     let (stem, ext) = split_ext(&name);
-    let stem_word = stem.trim_end_matches([' ', '.']).to_ascii_uppercase();
+    // Windows reads the name up to its first dot (spaces before the dot dropped) as the device.
+    let first = name.split('.').next().unwrap_or("");
+    let device = first.trim_end_matches(' ').to_ascii_uppercase();
     let mut stem = stem.to_string();
-    if DEVICE_NAMES.contains(&stem_word.as_str()) {
+    if DEVICE_NAMES.contains(&device.as_str()) {
         stem = format!("_{stem}");
     }
     let ext: String = ext.chars().take(16).collect();
@@ -71,11 +117,15 @@ pub fn clean_file_name(proposed: &str) -> String {
     let stem: String = stem.chars().take(room.max(1)).collect();
     let stem = stem.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
     let stem = if stem.is_empty() { FALLBACK_NAME } else { stem };
-    if ext.is_empty() {
+    let whole = if ext.is_empty() {
         stem.to_string()
     } else {
         format!("{stem}.{ext}")
-    }
+    };
+    // An extension cut short may end in a space or a dot, which Windows drops.
+    whole
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string()
 }
 
 /// A character that changes how text around it shows, with no look of its own: the bidirectional marks and
@@ -464,10 +514,16 @@ impl Downloads {
         changed
     }
 
-    /// What the engine is to do for the button `control` on the row at `index`: the engine's id, when the
+    /// The row with the list's id `id` (a button names its row by id, never by place: a new download moves
+    /// every row down).
+    fn item(&self, id: i64) -> Option<&Item> {
+        self.items.iter().find(|i| i.id == id)
+    }
+
+    /// What the engine is to do for the button `control` on the row `id`: the engine's id, when the
     /// download is under way and the control fits its state.
-    pub fn control(&self, index: usize, control: DownloadControl) -> Option<u64> {
-        let item = self.items.get(index)?;
+    pub fn control(&self, id: i64, control: DownloadControl) -> Option<u64> {
+        let item = self.item(id)?;
         let fits = match control {
             DownloadControl::Pause => item.status == Status::Running,
             DownloadControl::Resume => item.status == Status::Paused,
@@ -476,9 +532,12 @@ impl Downloads {
         if fits { item.engine } else { None }
     }
 
-    /// Removes the row at `index` from the list (the file stays). A download under way is not removed.
-    pub fn remove(&mut self, index: usize) -> bool {
-        if self.items.get(index).is_none_or(|i| i.status.active()) {
+    /// Removes the row `id` from the list (the file stays). A download under way is not removed.
+    pub fn remove(&mut self, id: i64) -> bool {
+        let Some(index) = self.items.iter().position(|i| i.id == id) else {
+            return false;
+        };
+        if self.items[index].status.active() {
             return false;
         }
         let item = self.items.remove(index);
@@ -488,15 +547,15 @@ impl Downloads {
         true
     }
 
-    /// The file to open for the row at `index`: a finished download's, when its path is a whole one.
-    pub fn open_target(&self, index: usize) -> Option<PathBuf> {
-        let item = self.items.get(index)?;
+    /// The file to open for the row `id`: a finished download's, when its path is a whole one.
+    pub fn open_target(&self, id: i64) -> Option<PathBuf> {
+        let item = self.item(id)?;
         (item.status == Status::Done && whole_path(&item.path)).then(|| item.path.clone())
     }
 
-    /// The file to show in its folder for the row at `index`, when its path is a whole one.
-    pub fn folder_target(&self, index: usize) -> Option<PathBuf> {
-        let item = self.items.get(index)?;
+    /// The file to show in its folder for the row `id`, when its path is a whole one.
+    pub fn folder_target(&self, id: i64) -> Option<PathBuf> {
+        let item = self.item(id)?;
         whole_path(&item.path).then(|| item.path.clone())
     }
 
@@ -605,7 +664,13 @@ mod tests {
     fn a_device_name_is_never_given() {
         assert_eq!(clean_file_name("CON"), "_CON");
         assert_eq!(clean_file_name("con.txt"), "_con.txt");
-        assert_eq!(clean_file_name("LPT1.tar.gz"), "LPT1.tar.gz");
+        assert_eq!(clean_file_name("LPT1.tar.gz"), "_LPT1.tar.gz");
+        assert_eq!(clean_file_name("NUL.tar.gz"), "_NUL.tar.gz");
+        assert_eq!(clean_file_name("aux .txt"), "_aux.txt");
+        assert_eq!(clean_file_name("COM\u{B9}.log"), "_COM\u{B9}.log");
+        assert_eq!(clean_file_name("lpt\u{B3}"), "_lpt\u{B3}");
+        assert_eq!(clean_file_name("LPT10.txt"), "LPT10.txt");
+        assert_eq!(clean_file_name("nullable.tar.gz"), "nullable.tar.gz");
         assert_eq!(clean_file_name("nul.tar"), "_nul.tar");
         assert_eq!(clean_file_name("console.txt"), "console.txt");
     }
@@ -621,6 +686,11 @@ mod tests {
         // An extension that is really a long name is cut too.
         let odd = format!("x.{}", "e".repeat(400));
         assert!(clean_file_name(&odd).chars().count() <= FILE_NAME_MAX);
+        // An extension cut at a space never leaves the name ending in it.
+        assert_eq!(
+            clean_file_name("notes.abcdefghijklmno pq"),
+            "notes.abcdefghijklmno"
+        );
     }
 
     #[test]
@@ -657,6 +727,25 @@ mod tests {
         std::fs::write(dir.path().join("f.bin"), b"x").unwrap();
         let p = unique_path(dir.path(), "f.bin", 1, |p| p.exists()).unwrap();
         assert_eq!(p, dir.path().join("f (1).bin"));
+    }
+
+    #[test]
+    fn a_test_saves_only_to_its_own_profile() {
+        let profile = Path::new("C:/t/profile");
+        let e2e = downloads_folder_for(true, profile, || panic!("a test asked for Downloads"));
+        assert_eq!(e2e, Some(profile.join(fb_win::names::E2E_DOWNLOADS_FOLDER)));
+        assert!(e2e.is_some_and(|f| f.starts_with(profile)));
+        let person = Some(PathBuf::from("C:/Users/a/Downloads"));
+        assert_eq!(
+            downloads_folder_for(false, profile, || person.clone()),
+            person
+        );
+        assert_eq!(downloads_folder_for(false, profile, || None), None);
+    }
+
+    /// The list's id of the row at `i` (-1: no row there).
+    fn id_at(d: &Downloads, i: usize) -> i64 {
+        d.items().get(i).map_or(-1, |x| x.id)
     }
 
     fn list(folder: Option<&str>) -> Downloads {
@@ -723,16 +812,16 @@ mod tests {
         let item = &d.items()[0];
         assert!(item.speed > 0.0, "{item:?}");
         assert_eq!(item.fraction(), Some(0.3));
-        assert_eq!(d.control(0, DownloadControl::Pause), Some(7));
-        assert_eq!(d.control(0, DownloadControl::Resume), None);
+        assert_eq!(d.control(id_at(&d, 0), DownloadControl::Pause), Some(7));
+        assert_eq!(d.control(id_at(&d, 0), DownloadControl::Resume), None);
         d.progress(7, 300, Some(1_000), DownloadState::Paused, 2_100);
         assert_eq!(writes(&mut d)[0].state, "paused");
         assert_eq!(d.items()[0].speed, 0.0);
-        assert_eq!(d.control(0, DownloadControl::Pause), None);
-        assert_eq!(d.control(0, DownloadControl::Resume), Some(7));
-        assert_eq!(d.control(0, DownloadControl::Cancel), Some(7));
+        assert_eq!(d.control(id_at(&d, 0), DownloadControl::Pause), None);
+        assert_eq!(d.control(id_at(&d, 0), DownloadControl::Resume), Some(7));
+        assert_eq!(d.control(id_at(&d, 0), DownloadControl::Cancel), Some(7));
         // A paused download cannot be removed from the list.
-        assert!(!d.remove(0));
+        assert!(!d.remove(id_at(&d, 0)));
         d.progress(7, 300, Some(1_000), DownloadState::Running, 5_000);
         // The speed after a resume is measured from the resume, not over the pause.
         d.progress(7, 400, Some(1_000), DownloadState::Running, 5_500);
@@ -747,11 +836,14 @@ mod tests {
         assert_eq!(rows[1].received, 1_000);
         let item = &d.items()[0];
         assert_eq!((item.engine, item.status.clone()), (None, Status::Done));
-        assert_eq!(d.control(0, DownloadControl::Cancel), None);
-        assert_eq!(d.open_target(0), Some(PathBuf::from(r"C:\dl\big.iso")));
+        assert_eq!(d.control(id_at(&d, 0), DownloadControl::Cancel), None);
+        assert_eq!(
+            d.open_target(id_at(&d, 0)),
+            Some(PathBuf::from(r"C:\dl\big.iso"))
+        );
         // Later words of the engine for it are ignored.
         assert!(!d.progress(7, 5, None, DownloadState::Running, 7_000));
-        assert!(d.remove(0));
+        assert!(d.remove(id_at(&d, 0)));
         assert!(d.items().is_empty());
         assert_eq!(
             d.take_ops(),
@@ -770,7 +862,7 @@ mod tests {
             (item.status.clone(), item.received, item.total),
             (Status::Cancelled, 50, Some(100))
         );
-        assert_eq!(d.open_target(0), None);
+        assert_eq!(d.open_target(id_at(&d, 0)), None);
         assert_eq!(status_text(item), "Cancelled");
         d.begin(2, "http://a/y", "y.bin", 40, |_| false);
         d.progress(2, 0, None, DownloadState::Failed("network"), 50);
@@ -850,11 +942,14 @@ mod tests {
             row(2, r"evil.exe"),
             row(1, ""),
         ]);
-        assert_eq!(d.open_target(0), Some(PathBuf::from(r"C:\dl\ok.txt")));
-        assert_eq!(d.open_target(1), None);
-        assert_eq!(d.folder_target(1), None);
-        assert_eq!(d.open_target(2), None);
-        assert_eq!(d.open_target(9), None);
+        assert_eq!(
+            d.open_target(id_at(&d, 0)),
+            Some(PathBuf::from(r"C:\dl\ok.txt"))
+        );
+        assert_eq!(d.open_target(id_at(&d, 1)), None);
+        assert_eq!(d.folder_target(id_at(&d, 1)), None);
+        assert_eq!(d.open_target(id_at(&d, 2)), None);
+        assert_eq!(d.open_target(id_at(&d, 9)), None);
     }
 
     #[test]
