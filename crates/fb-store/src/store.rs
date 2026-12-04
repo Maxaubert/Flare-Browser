@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::schema::{SchemaError, migrate};
-use crate::{Answer, Read, Write, bookmarks, history, rank};
+use crate::{Answer, Read, Write, bookmarks, downloads, history, rank};
 
 /// The most bookmarks read at the start.
 pub const BOOKMARKS_MAX: usize = 100_000;
@@ -162,6 +162,8 @@ impl Store {
             Write::ClearHistory => history::clear(&self.conn),
             Write::PutBookmark(b) => bookmarks::put(&self.conn, b),
             Write::RemoveBookmark(id) => bookmarks::remove(&self.conn, *id),
+            Write::PutDownload(d) => downloads::put(&self.conn, d),
+            Write::RemoveDownload(id) => downloads::remove(&self.conn, *id),
         }
     }
 
@@ -174,6 +176,9 @@ impl Store {
             }
             Read::Suggest { text, now, limit } => {
                 rank::suggest(&self.conn, text, *now, *limit).map(Answer::Suggest)
+            }
+            Read::Downloads { limit } => {
+                downloads::load(&self.conn, *limit).map(Answer::Downloads)
             }
         };
         result.unwrap_or_else(|e| Answer::Failed(e.to_string()))
@@ -246,6 +251,36 @@ mod tests {
         let h = history(&s, "");
         assert_eq!(h.len(), 2);
         assert_eq!(h[0].url, "https://b.example/");
+    }
+
+    #[test]
+    fn a_download_row_is_kept_across_opens_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("browser.db");
+        let row = crate::DownloadRow {
+            id: 7,
+            url: "http://127.0.0.1/file.bin".into(),
+            path: "C:/d/file.bin".into(),
+            state: "done".into(),
+            received: 10,
+            total: 10,
+            started: 1,
+            ended: 2,
+        };
+        {
+            let s = Store::open(&path).unwrap();
+            s.apply(&Write::PutDownload(row.clone())).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(
+            s.answer(&Read::Downloads { limit: 10 }),
+            Answer::Downloads(vec![row])
+        );
+        s.apply(&Write::RemoveDownload(7)).unwrap();
+        assert_eq!(
+            s.answer(&Read::Downloads { limit: 10 }),
+            Answer::Downloads(Vec::new())
+        );
     }
 
     #[test]
