@@ -1,0 +1,1555 @@
+//! The WebView2 glue (copied from Flare's `flare-web/src/host.rs`, cut to the browser's one kind of view):
+//! one controller per slot (a tab's page, or an overlay view above it, see [`crate::slot`]), parented to
+//! the app's window. Views, their pending work and their callbacks are keyed by slot, and each slot counts
+//! its own generations, so an answer for a view that was closed or replaced is never applied to the slot's
+//! next one.
+//!
+//! Everything runs on the UI thread, which is a COM single-threaded apartment (winit initialises OLE for
+//! drag and drop) with the message loop WebView2 needs. Nothing here waits for the browser: the environment
+//! and each controller are created asynchronously, their completions arrive through the message loop and
+//! are parked in an inbox; the window is told with [`WebEvent::Pump`] and [`WebBackend::pump`] takes them
+//! in. A WebView2 callback never touches the host's state, so a callback that fires while a call into the
+//! browser is still on the stack cannot re-enter it.
+//!
+//! There is one environment and one profile for the whole app (spec section 4.2), made when the first view
+//! opens and dropped with the last. The profile is the folder the caller gives (`<profile>\WebView2`), never
+//! the user's own Edge profile. Permissions are denied ([`crate::walls`]). A page's request for a window of
+//! its own after the person's click opens in the view that asked for now (pop-ups as tabs come with the tab
+//! sidebar, PR 3); a request no click started opens nothing ([`popup_plan`]). A navigation of the main frame
+//! to anything but http, https, `about:blank` or the page's own `blob:` is cancelled; a link to an app
+//! (`bankid:`, `mailto:`) is told to the window ([`WebEvent::AppLink`]) and the browser's own launch is always
+//! cancelled. A download waits for the window's yes ([`WebEvent::Download`], `answer_download`). A process
+//! failure that the browser mends itself is only logged; a lost renderer ends that view's page and a lost
+//! browser process ends every page and the environment, so the next open starts fresh.
+//!
+//! For the diagnostics log, each refusal, pop-up, denied permission, process failure, ignored
+//! `window.close()`, failed load and certificate error is also told as a [`WebEvent::Note`], made with the
+//! sites alone. Noting never changes what the browser does.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::{
+    AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
+    CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, DocumentTitleChangedEventHandler,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler,
+    HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
+    WindowCloseRequestedEventHandler, take_pwstr,
+};
+use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, CoInitializeEx, IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
+};
+use windows::Win32::UI::Shell::SHCreateMemStream;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GetClassNameW, GetParent, GetWindowRect,
+};
+use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
+
+use crate::backend::{
+    ControllerProbe, KeyFilter, KeyPress, Nav, NoteKind, Sink, Slot, ViewSink, WebBackend,
+    WebEvent, WebNote,
+};
+use crate::url::{
+    AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
+    failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob, pdf_view,
+    permission_word, popup_plan, process_reason_word, process_word, site_of, web_error_name,
+};
+use crate::walls;
+
+/// The longest still kept (a PNG of a very large page).
+const STILL_MAX: usize = 48 * 1024 * 1024;
+
+/// Is the Edge WebView2 Runtime installed? The version string, or why not. It reads the registry and the
+/// disk, so it runs on a worker thread, once per browser that is made.
+pub type RuntimeCheck = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+
+/// The real check: `GetAvailableCoreWebView2BrowserVersionString`.
+pub fn installed_runtime() -> Result<String, String> {
+    let mut version = PWSTR::null();
+    // SAFETY: `version` is a valid out pointer; on success the loader allocates the string with
+    // CoTaskMemAlloc and `take_pwstr` frees it.
+    let r = unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) };
+    match r {
+        Ok(()) => {
+            let v = take_pwstr(version);
+            if v.is_empty() {
+                Err("no WebView2 Runtime version".to_string())
+            } else {
+                Ok(v)
+            }
+        }
+        Err(e) => Err(e.message()),
+    }
+}
+
+/// What the host is told at the start: the window it sits in and where its profile is.
+pub struct HostConfig {
+    pub parent: isize,
+    /// The WebView2 user data folder (`<profile>\WebView2`, spec section 5).
+    pub data_dir: PathBuf,
+    pub sink: Sink,
+    pub runtime: RuntimeCheck,
+}
+
+enum Inbound {
+    /// The browser process ended: every view is dead.
+    BrowserExited,
+    Env(Result<ICoreWebView2Environment, String>),
+    Controller {
+        slot: Slot,
+        generation: u64,
+        result: Result<ICoreWebView2Controller, String>,
+    },
+}
+
+enum Env {
+    /// The runtime question is with a worker.
+    Checking,
+    Creating,
+    Ready(ICoreWebView2Environment),
+}
+
+#[derive(Clone)]
+struct Live {
+    controller: ICoreWebView2Controller,
+    webview: ICoreWebView2,
+}
+
+impl Live {
+    /// Closes the controller; the page and its window go with it.
+    fn shut(self) {
+        // SAFETY: closing a controller we own.
+        let _ = unsafe { self.controller.Close() };
+    }
+}
+
+struct View {
+    /// Which of the slot's views this is (`State::generations`): a callback carries it, and one for an
+    /// earlier view of the slot is let go.
+    generation: u64,
+    creating: bool,
+    live: Option<Live>,
+    url: String,
+    bounds: PhysRect,
+    visible: bool,
+}
+
+/// A download the browser started and is holding until it is told yes or no.
+struct Download {
+    slot: Slot,
+    args: ICoreWebView2DownloadStartingEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+
+type Downloads = Rc<RefCell<HashMap<u64, Download>>>;
+
+struct State {
+    /// The browser, when it exists or is being made.
+    env: Option<Env>,
+    views: HashMap<Slot, View>,
+    /// The last generation each slot gave a view. Kept when the view closes, so the slot's next view never
+    /// has the number of one whose callbacks may still arrive (one small entry per slot ever used).
+    generations: HashMap<Slot, u64>,
+}
+
+pub struct WebHost {
+    parent: HWND,
+    data_dir: PathBuf,
+    sink: Sink,
+    runtime: RuntimeCheck,
+    state: State,
+    inbox: Rc<RefCell<VecDeque<Inbound>>>,
+    filter: Rc<RefCell<Option<KeyFilter>>>,
+    downloads: Downloads,
+    download_seq: Rc<Cell<u64>>,
+}
+
+fn to_rect(r: PhysRect) -> RECT {
+    RECT {
+        left: r.x,
+        top: r.y,
+        right: r.right(),
+        bottom: r.bottom(),
+    }
+}
+
+fn from_rect(r: RECT) -> PhysRect {
+    PhysRect {
+        x: r.left,
+        y: r.top,
+        w: r.right - r.left,
+        h: r.bottom - r.top,
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// A string out of a COM `PWSTR` getter.
+fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
+    let mut p = PWSTR::null();
+    match f(&mut p) {
+        Ok(()) => take_pwstr(p),
+        Err(_) => String::new(),
+    }
+}
+
+fn get_bool(f: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
+    let mut b = BOOL(0);
+    f(&mut b).is_ok() && b.as_bool()
+}
+
+/// Is this modifier down in the thread's message queue now.
+fn modifier_down(vk: i32) -> bool {
+    // SAFETY: GetKeyState takes a plain key code and reads the calling thread's key state.
+    unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) < 0 }
+}
+
+fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
+    // SAFETY: `stream` is a live memory stream; `st` and `read` are valid out values and `buf` is as
+    // long as the `cb` passed to Read.
+    unsafe {
+        stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+        let mut st = STATSTG::default();
+        stream.Stat(&mut st, STATFLAG_NONAME).ok()?;
+        let len = usize::try_from(st.cbSize).ok()?;
+        if len == 0 || len > STILL_MAX {
+            return None;
+        }
+        let mut buf = vec![0u8; len];
+        let mut read = 0u32;
+        let cb = u32::try_from(len).ok()?;
+        stream
+            .Read(buf.as_mut_ptr().cast(), cb, Some(&mut read))
+            .ok()
+            .ok()?;
+        buf.truncate(read as usize);
+        Some(buf)
+    }
+}
+
+impl WebHost {
+    pub fn new(cfg: HostConfig) -> Self {
+        // Winit has made this thread a single-threaded apartment already; this only makes sure
+        // (S_FALSE, already done, is fine; a thread that is something else fails at the first view).
+        // SAFETY: plain COM initialisation of the calling thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        Self {
+            parent: HWND(cfg.parent as *mut std::ffi::c_void),
+            data_dir: cfg.data_dir,
+            sink: cfg.sink,
+            runtime: cfg.runtime,
+            state: State {
+                env: None,
+                views: HashMap::new(),
+                generations: HashMap::new(),
+            },
+            inbox: Rc::new(RefCell::new(VecDeque::new())),
+            filter: Rc::new(RefCell::new(None)),
+            downloads: Rc::new(RefCell::new(HashMap::new())),
+            download_seq: Rc::new(Cell::new(0)),
+        }
+    }
+
+    /// Ends the downloads still waiting for a yes (all of them, or the slot's): none is saved.
+    fn cancel_downloads(&self, slot: Option<&Slot>) {
+        let ids: Vec<u64> = self
+            .downloads
+            .borrow()
+            .iter()
+            .filter(|(_, d)| slot.is_none_or(|s| d.slot == *s))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.finish_download(id, false);
+        }
+    }
+
+    fn finish_download(&self, id: u64, save: bool) {
+        let Some(d) = self.downloads.borrow_mut().remove(&id) else {
+            return;
+        };
+        // SAFETY: the event argument and its deferral are live COM objects kept since the callback;
+        // the browser saves to its proposed path unless this is cancelled.
+        unsafe {
+            if !save {
+                let _ = d.args.SetCancel(true);
+            }
+            let _ = d.deferral.Complete();
+        }
+    }
+
+    /// The slot's view cannot be made: nothing of it is kept (a later open tries again, so a runtime
+    /// installed meanwhile is found), and the window is told why.
+    fn fail(&mut self, slot: &Slot, why: &str, missing_runtime: bool) {
+        self.state.views.remove(slot);
+        ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Failed {
+            tab,
+            why: why.to_string(),
+            missing_runtime,
+        });
+    }
+
+    /// The next generation of the slot's view.
+    fn next_generation(&mut self, slot: &Slot) -> u64 {
+        let g = self.state.generations.entry(slot.clone()).or_insert(0);
+        *g += 1;
+        *g
+    }
+
+    /// Starts the browser (the first time) and, once it exists, the slot's controller.
+    fn ensure(&mut self, slot: &Slot) {
+        if !self.state.views.contains_key(slot) {
+            return;
+        }
+        match self.state.env {
+            None => {
+                let (check, sink) = (Arc::clone(&self.runtime), Arc::clone(&self.sink));
+                let job = move || sink(WebEvent::Runtime(check()));
+                match std::thread::Builder::new()
+                    .name("fb-web-runtime".into())
+                    .spawn(job)
+                {
+                    Ok(_) => self.state.env = Some(Env::Checking),
+                    Err(e) => self.fail(
+                        slot,
+                        &format!("the runtime check could not start: {e}"),
+                        false,
+                    ),
+                }
+            }
+            Some(Env::Checking | Env::Creating) => {}
+            Some(Env::Ready(_)) => self.start_controller(slot),
+        }
+    }
+
+    /// Makes the browser in the profile's WebView2 folder.
+    fn start_env(&self) -> Result<(), String> {
+        let inbox = Rc::clone(&self.inbox);
+        let sink = Arc::clone(&self.sink);
+        let handler =
+            CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |err, env| {
+                let result = match err {
+                    Ok(()) => env.ok_or_else(|| "the browser gave no environment".to_string()),
+                    Err(e) => Err(e.message()),
+                };
+                inbox.borrow_mut().push_back(Inbound::Env(result));
+                sink(WebEvent::Pump);
+                Ok(())
+            }));
+        let folder = wide(&self.data_dir.to_string_lossy());
+        let o = CoreWebView2EnvironmentOptions::default();
+        // SAFETY: the options object is ours alone and not yet shared with the loader.
+        unsafe {
+            // Thin scrollbars over the page that fade when it is still, as Windows 11 draws them.
+            o.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
+        }
+        let options: Option<ICoreWebView2EnvironmentOptions> = Some(o.into());
+        // SAFETY: `folder` is a NUL-terminated UTF-16 string that outlives the call; the options and
+        // the handler are live COM objects the loader keeps alive until it fires.
+        unsafe {
+            CreateCoreWebView2EnvironmentWithOptions(
+                PCWSTR::null(),
+                PCWSTR(folder.as_ptr()),
+                options.as_ref(),
+                &handler,
+            )
+        }
+        .map_err(|e| e.message())
+    }
+
+    /// Every slot that has a view.
+    fn slots(&self) -> Vec<Slot> {
+        self.state.views.keys().cloned().collect()
+    }
+
+    /// Drops the browser when no view uses it any more (its processes end with it).
+    fn drop_idle_env(&mut self) {
+        if self.state.views.is_empty() {
+            self.state.env = None;
+        }
+    }
+
+    fn start_controller(&mut self, slot: &Slot) {
+        let Some(Env::Ready(env)) = &self.state.env else {
+            return;
+        };
+        let env = env.clone();
+        let Some(view) = self.state.views.get_mut(slot) else {
+            return;
+        };
+        if view.creating || view.live.is_some() {
+            return;
+        }
+        view.creating = true;
+        let (inbox, sink) = (Rc::clone(&self.inbox), Arc::clone(&self.sink));
+        let (held_slot, generation) = (slot.clone(), view.generation);
+        let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+            move |err, controller| {
+                let result = match err {
+                    Ok(()) => controller.ok_or_else(|| "the browser gave no view".to_string()),
+                    Err(e) => Err(e.message()),
+                };
+                inbox.borrow_mut().push_back(Inbound::Controller {
+                    slot: held_slot.clone(),
+                    generation,
+                    result,
+                });
+                sink(WebEvent::Pump);
+                Ok(())
+            },
+        ));
+        // SAFETY: `parent` is the app's own live window on this thread; the handler is a live COM object.
+        let r = unsafe { env.CreateCoreWebView2Controller(self.parent, &handler) };
+        if let Err(e) = r {
+            let why = e.message();
+            self.fail(slot, &why, false);
+        }
+    }
+
+    /// A controller arrived: set it up and send it where it was asked to go.
+    fn adopt(&mut self, slot: &Slot, generation: u64, controller: ICoreWebView2Controller) {
+        let current = self
+            .state
+            .views
+            .get(slot)
+            .is_some_and(|v| v.generation == generation);
+        if !current {
+            // The view closed (or reopened) while the browser was making this one.
+            // SAFETY: closing a controller we own.
+            let _ = unsafe { controller.Close() };
+            return;
+        }
+        match self.configure(slot, &controller) {
+            Ok(webview) => {
+                let Some(view) = self.state.views.get_mut(slot) else {
+                    return;
+                };
+                let live = Live {
+                    controller,
+                    webview,
+                };
+                view.creating = false;
+                Self::go_live(view, live);
+                ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
+            }
+            Err(why) => {
+                // SAFETY: closing a controller we own.
+                let _ = unsafe { controller.Close() };
+                self.fail(slot, &why, false);
+            }
+        }
+    }
+
+    /// Puts the view where it was asked to be and sends it to its address.
+    fn go_live(view: &mut View, live: Live) {
+        let url = wide(&pdf_view(&view.url));
+        // SAFETY: `live` holds live COM objects owned here; `url` is NUL-terminated and outlives the call.
+        unsafe {
+            let _ = live.controller.SetBounds(to_rect(view.bounds));
+            let _ = live.controller.SetIsVisible(view.visible);
+            let _ = live.webview.Navigate(PCWSTR(url.as_ptr()));
+        }
+        view.live = Some(live);
+    }
+
+    /// Settings and every handler of one view. The handlers hold the sink and the view's slot and
+    /// nothing of the host.
+    fn configure(
+        &self,
+        slot: &Slot,
+        controller: &ICoreWebView2Controller,
+    ) -> Result<ICoreWebView2, String> {
+        // SAFETY: `controller` is a live COM object.
+        let webview = unsafe { controller.CoreWebView2() }
+            .map_err(|x| format!("the page: {}", x.message()))?;
+        // SAFETY: `webview` is live; settings are plain flags.
+        unsafe {
+            if let Ok(s) = webview.Settings() {
+                // A page cannot talk to the app.
+                let _ = s.SetIsWebMessageEnabled(false);
+                let _ = s.SetAreHostObjectsAllowed(false);
+                // The person's browser: it offers to save a password and fills in saved ones and forms.
+                if let Ok(s4) = s.cast::<ICoreWebView2Settings4>() {
+                    let _ = s4.SetIsPasswordAutosaveEnabled(true);
+                    let _ = s4.SetIsGeneralAutofillEnabled(true);
+                }
+            }
+        }
+        let mut token = 0i64;
+        // The navigation that began last (its number, its address and the page it left): a failed load names
+        // where it was going and where it came from.
+        let started: Rc<RefCell<Option<(u64, String, String)>>> = Rc::default();
+        // The view's app links: its navigations, its new-window requests and the browser's launch share one
+        // memory, so a link the browser tells twice is asked about once.
+        let app_links = AppLinks::new(ViewSink::new(&self.sink, slot));
+
+        // ---- navigation ----
+        {
+            let sink = ViewSink::new(&self.sink, slot);
+            let started = Rc::clone(&started);
+            let links = app_links.clone();
+            let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
+                let Some(args) = args else { return Ok(()) };
+                // SAFETY: `args` is the live event argument of this callback.
+                let uri = get_string(|p| unsafe { args.Uri(p) });
+                // The page the navigation leaves (the address only changes once the new one commits).
+                // SAFETY: `w` is the live sender of this callback.
+                let from = w
+                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
+                    .unwrap_or_default();
+                let allowed = walls::nav_allowed(&uri, &from, true);
+                // A link to an app is stopped here and the window may ask the person; the browser never
+                // launches it.
+                if !allowed && links.offer(&uri, &from) {
+                    // SAFETY: as above.
+                    let _ = unsafe { args.SetCancel(true) };
+                    return Ok(());
+                }
+                if allowed {
+                    let mut nav = 0u64;
+                    // SAFETY: as above.
+                    let _ = unsafe { args.NavigationId(&mut nav) };
+                    sink.send(|tab| WebEvent::Note {
+                        tab,
+                        note: WebNote::new(NoteKind::Nav, &uri, &from),
+                    });
+                    *started.borrow_mut() = Some((nav, uri.clone(), from));
+                    sink.send(|tab| WebEvent::Loading { tab, url: uri, nav });
+                } else {
+                    // SAFETY: as above.
+                    let _ = unsafe { args.SetCancel(true) };
+                    sink.send(|tab| WebEvent::Note {
+                        tab,
+                        note: WebNote::new(NoteKind::NavRefused, &uri, &from).detail("scheme"),
+                    });
+                    sink.send(|tab| WebEvent::Refused { tab, url: uri });
+                }
+                Ok(())
+            }));
+            // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
+            let _ = unsafe { webview.add_NavigationStarting(&h, &mut token) };
+        }
+        {
+            let sink = ViewSink::new(&self.sink, slot);
+            let started = Rc::clone(&started);
+            let h = NavigationCompletedEventHandler::create(Box::new(move |w, args| {
+                let (Some(w), Some(args)) = (w, args) else {
+                    return Ok(());
+                };
+                let mut st = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+                let mut nav = 0u64;
+                // SAFETY: both are the live arguments of this callback.
+                let (url, ok) = unsafe {
+                    let _ = args.WebErrorStatus(&mut st);
+                    let _ = args.NavigationId(&mut nav);
+                    (get_string(|p| w.Source(p)), get_bool(|b| args.IsSuccess(b)))
+                };
+                if load_failure_logged(ok, st.0) {
+                    let (to, from) = match started.borrow().as_ref() {
+                        Some((n, to, from)) if *n == nav => (to.clone(), from.clone()),
+                        _ => (url.clone(), String::new()),
+                    };
+                    let note =
+                        WebNote::new(NoteKind::LoadFailed, &to, &from).detail(web_error_name(st.0));
+                    sink.send(|tab| WebEvent::Note { tab, note });
+                }
+                // A new document clears the title (`WebEvent::Url`); one whose title is the same as the last page's
+                // raises no change, so the title is read again once a load has succeeded.
+                if ok {
+                    // SAFETY: `w` is the live sender of this callback.
+                    let title = get_string(|p| unsafe { w.DocumentTitle(p) });
+                    sink.send(|tab| WebEvent::Title { tab, title });
+                }
+                sink.send(|tab| WebEvent::Loaded {
+                    tab,
+                    url,
+                    ok,
+                    status: st.0.to_string(),
+                    nav,
+                });
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { webview.add_NavigationCompleted(&h, &mut token) };
+        }
+        {
+            let sink = ViewSink::new(&self.sink, slot);
+            let h = SourceChangedEventHandler::create(Box::new(move |w, args| {
+                let Some(w) = w else { return Ok(()) };
+                // SAFETY: `w` and `args` are the live arguments of this callback.
+                let url = get_string(|p| unsafe { w.Source(p) });
+                // A change inside the same document raises no navigation: a waiting call hears of it here.
+                // SAFETY: as above, `args` is live for the whole callback.
+                let new_document = args
+                    .as_ref()
+                    .is_none_or(|a| get_bool(|b| unsafe { a.IsNewDocument(b) }));
+                if new_document {
+                    sink.send(|tab| WebEvent::Url { tab, url });
+                } else {
+                    sink.send(|tab| WebEvent::SameDocument { tab, url });
+                }
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { webview.add_SourceChanged(&h, &mut token) };
+        }
+        {
+            let sink = ViewSink::new(&self.sink, slot);
+            let h = HistoryChangedEventHandler::create(Box::new(move |w, _args| {
+                let Some(w) = w else { return Ok(()) };
+                // SAFETY: `w` is the live sender of this callback.
+                let (can_back, can_forward) = unsafe {
+                    (
+                        get_bool(|b| w.CanGoBack(b)),
+                        get_bool(|b| w.CanGoForward(b)),
+                    )
+                };
+                sink.send(|tab| WebEvent::History {
+                    tab,
+                    can_back,
+                    can_forward,
+                });
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { webview.add_HistoryChanged(&h, &mut token) };
+        }
+        {
+            let sink = ViewSink::new(&self.sink, slot);
+            let h = DocumentTitleChangedEventHandler::create(Box::new(move |w, _args| {
+                let Some(w) = w else { return Ok(()) };
+                // SAFETY: `w` is the live sender of this callback.
+                let title = get_string(|p| unsafe { w.DocumentTitle(p) });
+                sink.send(|tab| WebEvent::Title { tab, title });
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { webview.add_DocumentTitleChanged(&h, &mut token) };
+        }
+        take_new_windows(&webview, ViewSink::new(&self.sink, slot), app_links.clone());
+        ask_external_uris(&webview, app_links);
+        deny_permissions(&webview, ViewSink::new(&self.sink, slot));
+        log_cert_errors(&webview, ViewSink::new(&self.sink, slot));
+        {
+            let (sink, inbox) = (Arc::clone(&self.sink), Rc::clone(&self.inbox));
+            let events = ViewSink::new(&self.sink, slot);
+            let h = ProcessFailedEventHandler::create(Box::new(move |w, args| {
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(-1);
+                let mut failure = None;
+                if let Some(args) = &args {
+                    // SAFETY: `args` is the live argument of this callback.
+                    let _ = unsafe { args.ProcessFailedKind(&mut kind) };
+                    // The reason and exit code are a newer interface's: an older Runtime says the kind only.
+                    if let Ok(a2) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                        let mut reason = COREWEBVIEW2_PROCESS_FAILED_REASON(-1);
+                        let mut exit = 0i32;
+                        // SAFETY: as above.
+                        unsafe {
+                            let _ = a2.Reason(&mut reason);
+                            let _ = a2.ExitCode(&mut exit);
+                        }
+                        failure = Some((process_reason_word(reason.0), exit));
+                    }
+                }
+                // SAFETY: `w` is the live sender of this callback.
+                let site = w
+                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
+                    .unwrap_or_default();
+                let mut note =
+                    WebNote::new(NoteKind::Process, &site, "").detail(process_word(kind.0));
+                if let Some((reason, exit)) = failure {
+                    note = note.failure(reason, exit);
+                }
+                events.send(|tab| WebEvent::Note { tab, note });
+                match failure_of_kind(kind.0) {
+                    // The browser restarts it and the page keeps working.
+                    Failure::Recovers => {
+                        log::info!("a browser process restarted (kind {})", kind.0)
+                    }
+                    Failure::Page => events.send(|tab| WebEvent::Gone {
+                        tab,
+                        why: "the page's process ended".to_string(),
+                    }),
+                    Failure::Browser => {
+                        inbox.borrow_mut().push_back(Inbound::BrowserExited);
+                        sink(WebEvent::Pump);
+                    }
+                }
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { webview.add_ProcessFailed(&h, &mut token) };
+        }
+        // `window.close()` does nothing here. A page that puts an element in full screen (a video's button) is
+        // told to the app, which makes the page cover the window until the page leaves it.
+        {
+            let sink = ViewSink::new(&self.sink, slot);
+            let h = WindowCloseRequestedEventHandler::create(Box::new(move |w, _a| {
+                // SAFETY: `w` is the live sender of this callback.
+                let site = w
+                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
+                    .unwrap_or_default();
+                sink.send(|tab| WebEvent::Note {
+                    tab,
+                    note: WebNote::new(NoteKind::CloseIgnored, &site, ""),
+                });
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { webview.add_WindowCloseRequested(&h, &mut token) };
+            let sink = ViewSink::new(&self.sink, slot);
+            let h = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _a| {
+                let Some(w) = w else { return Ok(()) };
+                // SAFETY: `w` is the live sender of this callback.
+                let on = unsafe { get_bool(|b| w.ContainsFullScreenElement(b)) };
+                sink.send(|tab| WebEvent::FullScreen { tab, on });
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { webview.add_ContainsFullScreenElementChanged(&h, &mut token) };
+        }
+        self.hold_downloads(&webview, slot)?;
+        self.hear_keys(controller, slot);
+        Ok(webview)
+    }
+
+    /// The keys the app takes from the page (a chord) and the page taking or losing the keyboard.
+    fn hear_keys(&self, controller: &ICoreWebView2Controller, slot: &Slot) {
+        let mut token = 0i64;
+        {
+            let (sink, filter) = (ViewSink::new(&self.sink, slot), Rc::clone(&self.filter));
+            let h = AcceleratorKeyPressedEventHandler::create(Box::new(move |_c, args| {
+                let Some(args) = args else {
+                    return Err(E_POINTER.into());
+                };
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND(0);
+                let mut vk = 0u32;
+                // SAFETY: `args` is the live argument of this callback.
+                unsafe {
+                    let _ = args.KeyEventKind(&mut kind);
+                    let _ = args.VirtualKey(&mut vk);
+                }
+                let down = kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
+                if !down {
+                    return Ok(());
+                }
+                let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+                // SAFETY: as above; `status` is a valid out value.
+                let _ = unsafe { args.PhysicalKeyStatus(&mut status) };
+                let key = KeyPress {
+                    vk,
+                    ctrl: modifier_down(0x11),
+                    shift: modifier_down(0x10),
+                    alt: modifier_down(0x12),
+                    down,
+                    repeat: status.WasKeyDown.as_bool(),
+                };
+                let taken = filter.borrow().as_ref().is_some_and(|f| f(&key));
+                if taken {
+                    // SAFETY: as above.
+                    let _ = unsafe { args.SetHandled(true) };
+                    sink.send(|tab| WebEvent::Key { tab, key });
+                }
+                Ok(())
+            }));
+            // SAFETY: `controller` and the handler are live COM objects.
+            let _ = unsafe { controller.add_AcceleratorKeyPressed(&h, &mut token) };
+        }
+        for has in [true, false] {
+            let sink = ViewSink::new(&self.sink, slot);
+            let h = FocusChangedEventHandler::create(Box::new(move |_c, _a| {
+                sink.send(|tab| WebEvent::Focus { tab, has });
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe {
+                if has {
+                    controller.add_GotFocus(&h, &mut token)
+                } else {
+                    controller.add_LostFocus(&h, &mut token)
+                }
+            };
+        }
+    }
+
+    /// A download is held until the window has said yes: the browser would otherwise save it at once.
+    /// A runtime too old to hold one back cannot show a page at all.
+    fn hold_downloads(&self, webview: &ICoreWebView2, slot: &Slot) -> Result<(), String> {
+        let w4 = webview.cast::<ICoreWebView2_4>().map_err(|_| {
+            "this WebView2 Runtime cannot hold a download for a question".to_string()
+        })?;
+        let (sink, held_slot) = (ViewSink::new(&self.sink, slot), slot.clone());
+        let (held, seq) = (Rc::clone(&self.downloads), Rc::clone(&self.download_seq));
+        let h = DownloadStartingEventHandler::create(Box::new(move |_w, args| {
+            let Some(args) = args else { return Ok(()) };
+            // SAFETY: `args` is the live argument of this callback.
+            let deferral = unsafe { args.GetDeferral() };
+            let Ok(deferral) = deferral else {
+                // No way to wait for the window: no file.
+                // SAFETY: as above.
+                let _ = unsafe { args.SetCancel(true) };
+                return Ok(());
+            };
+            // SAFETY: as above.
+            let (path, uri) = unsafe {
+                let uri = args
+                    .DownloadOperation()
+                    .map(|op| get_string(|p| op.Uri(p)))
+                    .unwrap_or_default();
+                (get_string(|p| args.ResultFilePath(p)), uri)
+            };
+            let file = path
+                .rsplit(['\\', '/'])
+                .next()
+                .filter(|f| !f.is_empty())
+                .unwrap_or("a file")
+                .to_string();
+            seq.set(seq.get() + 1);
+            let id = seq.get();
+            held.borrow_mut().insert(
+                id,
+                Download {
+                    slot: held_slot.clone(),
+                    args: args.clone(),
+                    deferral,
+                },
+            );
+            sink.send(|tab| WebEvent::Download {
+                tab,
+                id,
+                file,
+                host: host_label(&uri),
+            });
+            Ok(())
+        }));
+        let mut token = 0i64;
+        // SAFETY: `w4` and the handler are live COM objects; `token` is a valid out value.
+        if unsafe { w4.add_DownloadStarting(&h, &mut token) }.is_err() {
+            return Err("the download question could not be registered".to_string());
+        }
+        Ok(())
+    }
+
+    fn live(&self, slot: &Slot) -> Option<&Live> {
+        self.state.views.get(slot).and_then(|v| v.live.as_ref())
+    }
+
+    /// The live view of the tab's page.
+    fn page(&self, tab: &str) -> Option<&Live> {
+        self.live(&Slot::page(tab))
+    }
+
+    fn child_windows(&self) -> Vec<(String, PhysRect)> {
+        struct Acc {
+            parent: HWND,
+            out: Vec<(String, PhysRect)>,
+        }
+        unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            // SAFETY: `lparam` is the `&mut Acc` passed below, alive for the whole enumeration on
+            // this thread.
+            let acc = unsafe { &mut *(lparam.0 as *mut Acc) };
+            // SAFETY: plain window queries on a handle the enumeration just gave.
+            unsafe {
+                if GetParent(hwnd).ok() == Some(acc.parent) {
+                    let mut name = [0u16; 128];
+                    let n = usize::try_from(GetClassNameW(hwnd, &mut name)).unwrap_or(0);
+                    let class = String::from_utf16_lossy(&name[..n]);
+                    let mut r = RECT::default();
+                    if GetWindowRect(hwnd, &mut r).is_ok() {
+                        let mut tl = POINT {
+                            x: r.left,
+                            y: r.top,
+                        };
+                        let mut br = POINT {
+                            x: r.right,
+                            y: r.bottom,
+                        };
+                        let _ = ScreenToClient(acc.parent, &mut tl);
+                        let _ = ScreenToClient(acc.parent, &mut br);
+                        acc.out.push((
+                            class,
+                            from_rect(RECT {
+                                left: tl.x,
+                                top: tl.y,
+                                right: br.x,
+                                bottom: br.y,
+                            }),
+                        ));
+                    }
+                }
+            }
+            BOOL(1)
+        }
+        let mut acc = Acc {
+            parent: self.parent,
+            out: Vec::new(),
+        };
+        // SAFETY: `acc` outlives the call and the callback only runs inside it, on this thread.
+        let _ = unsafe {
+            EnumChildWindows(
+                Some(self.parent),
+                Some(each),
+                LPARAM(std::ptr::addr_of_mut!(acc) as isize),
+            )
+        };
+        acc.out
+    }
+
+    /// Closes the slot's view and frees its controller; the browser environment stays.
+    fn drop_view(&mut self, slot: &Slot) {
+        self.cancel_downloads(Some(slot));
+        if let Some(View { live: Some(l), .. }) = self.state.views.remove(slot) {
+            l.shut();
+        }
+    }
+
+    /// Opens the slot's view for `url`; a view the slot has already is moved and sent there.
+    fn put_view(&mut self, slot: &Slot, url: &str, bounds: PhysRect, visible: bool) {
+        if let Some(v) = self.state.views.get_mut(slot) {
+            v.url = url.to_string();
+            v.bounds = bounds;
+            v.visible = visible;
+            if v.live.is_some() {
+                self.set_view_bounds(slot, bounds);
+                self.set_view_visible(slot, visible);
+                self.go_to(slot, url);
+            }
+            return;
+        }
+        let generation = self.next_generation(slot);
+        self.state.views.insert(
+            slot.clone(),
+            View {
+                generation,
+                creating: false,
+                live: None,
+                url: url.to_string(),
+                bounds,
+                visible,
+            },
+        );
+        self.ensure(slot);
+    }
+
+    /// Sends the slot's view to `url`.
+    fn go_to(&mut self, slot: &Slot, url: &str) {
+        if let Some(v) = self.state.views.get_mut(slot) {
+            v.url = url.to_string();
+        }
+        if let Some(l) = self.live(slot) {
+            let u = wide(&pdf_view(url));
+            // SAFETY: `webview` is live; `u` is NUL-terminated and outlives the call.
+            let _ = unsafe { l.webview.Navigate(PCWSTR(u.as_ptr())) };
+        }
+    }
+}
+
+/// A page's answer to a request for a window ([`popup_plan`]): one after the person's click opens in the
+/// view that asked for now (as tabs come with PR 3); a request no click started, or an address that may
+/// not open, opens nothing. Every request is noted for the log by site.
+fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) {
+    let h = NewWindowRequestedEventHandler::create(Box::new(move |w, args| {
+        let (Some(w), Some(args)) = (w, args) else {
+            return Ok(());
+        };
+        // SAFETY: both are the live arguments of this callback.
+        let (uri, from, user, features, name) = unsafe {
+            let features = args
+                .WindowFeatures()
+                .is_ok_and(|f| get_bool(|b| f.HasSize(b)) || get_bool(|b| f.HasPosition(b)));
+            let name = args
+                .cast::<ICoreWebView2NewWindowRequestedEventArgs2>()
+                .ok()
+                .map(|a2| get_string(|p| a2.Name(p)));
+            (
+                get_string(|p| args.Uri(p)),
+                get_string(|p| w.Source(p)),
+                get_bool(|b| args.IsUserInitiated(b)),
+                features,
+                name,
+            )
+        };
+        // A link to an app in a new window (`target=_blank` to `bankid:`) opens no window: it is asked about.
+        if !navigation_allowed(&uri) && links.offer(&uri, &from) {
+            // SAFETY: `args` is live.
+            let _ = unsafe { args.SetHandled(true) };
+            return Ok(());
+        }
+        let mut plan = popup_plan(&uri, name.as_deref(), features, user, (0, 0));
+        // A blob the page made itself opens after the person's click; another site's stays refused.
+        if plan == PopupPlan::Refuse(PopupRefusal::Scheme) && own_blob(&uri, &from) {
+            plan = if user {
+                PopupPlan::InPlace
+            } else {
+                PopupPlan::Refuse(PopupRefusal::Blocked)
+            };
+        }
+        let word = match plan {
+            PopupPlan::InPlace | PopupPlan::Popup => "page",
+            PopupPlan::Refuse(r) => r.word(),
+        };
+        let note = WebNote::new(NoteKind::Popup, &uri, &from)
+            .detail(word)
+            .user(user);
+        events.send(|tab| WebEvent::Note { tab, note });
+        // SAFETY: `args` is live for the whole callback.
+        let _ = unsafe { args.SetHandled(true) };
+        match plan {
+            PopupPlan::InPlace | PopupPlan::Popup => {
+                // A blank pop-up the page means to write into has nothing to show in place.
+                if !uri.trim().is_empty() && !uri.eq_ignore_ascii_case("about:blank") {
+                    let u = wide(&pdf_view(&uri));
+                    // SAFETY: `w` is live; `u` is NUL-terminated and outlives the call.
+                    let _ = unsafe { w.Navigate(PCWSTR(u.as_ptr())) };
+                }
+            }
+            PopupPlan::Refuse(why) => {
+                if why == PopupRefusal::Scheme {
+                    events.send(|tab| WebEvent::Refused { tab, url: uri });
+                }
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_NewWindowRequested(&h, &mut token) };
+}
+
+/// Every permission is denied ([`walls::permission_allowed`]: camera, microphone, location, notifications,
+/// clipboard ...), and the denial is noted for the diagnostics log: the permission's word and the asking site.
+fn deny_permissions(webview: &ICoreWebView2, sink: ViewSink) {
+    let h = PermissionRequestedEventHandler::create(Box::new(move |w, args| {
+        if let Some(args) = args {
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND(-1);
+            // SAFETY: `args` and `w` are the live arguments of this callback.
+            let (uri, from, user) = unsafe {
+                let _ = args.PermissionKind(&mut kind);
+                let state = if walls::permission_allowed(kind.0) {
+                    COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                } else {
+                    COREWEBVIEW2_PERMISSION_STATE_DENY
+                };
+                let _ = args.SetState(state);
+                let from = w.map(|w| get_string(|p| w.Source(p))).unwrap_or_default();
+                (
+                    get_string(|p| args.Uri(p)),
+                    from,
+                    get_bool(|b| args.IsUserInitiated(b)),
+                )
+            };
+            let note = WebNote::new(NoteKind::Permission, &uri, &from)
+                .detail(permission_word(kind.0))
+                .user(user);
+            sink.send(|tab| WebEvent::Note { tab, note });
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_PermissionRequested(&h, &mut token) };
+}
+
+/// A server certificate error is noted for the diagnostics log: the error's name and the site only. The handler
+/// reads `ErrorStatus` and `RequestUri` and never calls `SetAction`, so the browser does what it always did (its
+/// own error page). An older Runtime without `ICoreWebView2_14` notes nothing.
+fn log_cert_errors(webview: &ICoreWebView2, sink: ViewSink) {
+    let Ok(w14) = webview.cast::<ICoreWebView2_14>() else {
+        return;
+    };
+    let h = ServerCertificateErrorDetectedEventHandler::create(Box::new(move |w, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut st = COREWEBVIEW2_WEB_ERROR_STATUS(-1);
+        // SAFETY: `args` and `w` are the live arguments of this callback.
+        let (uri, from) = unsafe {
+            let _ = args.ErrorStatus(&mut st);
+            let from = w.map(|w| get_string(|p| w.Source(p))).unwrap_or_default();
+            (get_string(|p| args.RequestUri(p)), from)
+        };
+        let note = WebNote::new(NoteKind::Cert, &uri, &from).detail(web_error_name(st.0));
+        sink.send(|tab| WebEvent::Note { tab, note });
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: `w14` and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { w14.add_ServerCertificateErrorDetected(&h, &mut token) };
+}
+
+/// The note of an app link (a mailto: or custom scheme) the browser was stopped from opening: `why: app-link`,
+/// sites only.
+fn app_link_refused(uri: &str, from: &str) -> WebNote {
+    WebNote::new(NoteKind::NavRefused, uri, from).detail("app-link")
+}
+
+/// One view's app links: where they are told and the last one told, so a link the browser says twice within a
+/// second (its navigation, then its launch) is asked about once.
+#[derive(Clone)]
+struct AppLinks {
+    sink: ViewSink,
+    seen: Rc<RefCell<AppLinkDedupe>>,
+    start: std::time::Instant,
+}
+
+impl AppLinks {
+    fn new(sink: ViewSink) -> Self {
+        Self {
+            sink,
+            seen: Rc::default(),
+            start: std::time::Instant::now(),
+        }
+    }
+
+    /// The page at `from` went to `uri`, which the browser was stopped from opening. True when it is a link to an app
+    /// (`external_scheme` offers it): the window is told once (`WebEvent::AppLink`) and the log notes `why: app-link`;
+    /// the caller says nothing more. False for anything else, which the caller refuses as before.
+    fn offer(&self, uri: &str, from: &str) -> bool {
+        let ExternalScheme::Offer(scheme) = external_scheme(uri) else {
+            return false;
+        };
+        let now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let fresh = self
+            .seen
+            .try_borrow_mut()
+            .is_ok_and(|mut d| d.fresh(uri, now));
+        if fresh {
+            let note = app_link_refused(uri, from);
+            self.sink.send(|tab| WebEvent::Note { tab, note });
+            let site = if from.is_empty() {
+                String::new()
+            } else {
+                site_of(from)
+            };
+            self.sink.send(|tab| WebEvent::AppLink {
+                tab,
+                uri: uri.to_string(),
+                scheme,
+                site,
+            });
+        }
+        true
+    }
+}
+
+/// The backstop for app links: the browser never launches a program itself. `LaunchingExternalUriScheme` fires
+/// for a scheme Windows has a handler for after the person's click, when no navigation was there to stop first (a
+/// link in a frame); it is always cancelled, and an app link is asked about as the navigation's is (the same
+/// memory, so one link is one question). Anything else is refused and noted. A Runtime without
+/// `ICoreWebView2_18` has no launch event: the navigation handler is then the only path.
+fn ask_external_uris(webview: &ICoreWebView2, links: AppLinks) {
+    let Ok(w18) = webview.cast::<ICoreWebView2_18>() else {
+        log::info!(
+            "this WebView2 Runtime has no launch event; app links are asked about from navigations only"
+        );
+        return;
+    };
+    let h = LaunchingExternalUriSchemeEventHandler::create(Box::new(move |w, args| {
+        if let Some(args) = args {
+            // SAFETY: `args` and `w` are the live arguments of this callback.
+            let (uri, from) = unsafe {
+                let _ = args.SetCancel(true);
+                (
+                    get_string(|p| args.Uri(p)),
+                    w.map(|w| get_string(|p| w.Source(p))).unwrap_or_default(),
+                )
+            };
+            if !links.offer(&uri, &from) {
+                let note = WebNote::new(NoteKind::NavRefused, &uri, &from).detail("scheme");
+                links.sink.send(|tab| WebEvent::Note { tab, note });
+                links.sink.send(|tab| WebEvent::Refused { tab, url: uri });
+            }
+        }
+        Ok(())
+    }));
+    let mut t = 0i64;
+    // SAFETY: the view and the handler are live COM objects; `t` is a valid out value.
+    if let Err(e) = unsafe { w18.add_LaunchingExternalUriScheme(&h, &mut t) } {
+        log::warn!("the launch backstop: {}", e.message());
+    }
+}
+
+impl Drop for WebHost {
+    fn drop(&mut self) {
+        // A download still waiting for a yes is never saved by the host going away.
+        self.cancel_downloads(None);
+    }
+}
+
+impl WebBackend for WebHost {
+    fn open_view(&mut self, slot: &Slot, url: &str, bounds: PhysRect, visible: bool) {
+        self.put_view(slot, url, bounds, visible);
+    }
+
+    fn navigate(&mut self, tab: &str, url: &str) {
+        self.go_to(&Slot::page(tab), url);
+    }
+
+    fn go(&mut self, tab: &str, nav: Nav) {
+        if let Some(l) = self.page(tab) {
+            // SAFETY: `webview` is a live COM object.
+            let _ = unsafe {
+                match nav {
+                    Nav::Back => l.webview.GoBack(),
+                    Nav::Forward => l.webview.GoForward(),
+                    Nav::Reload => l.webview.Reload(),
+                    Nav::Stop => l.webview.Stop(),
+                }
+            };
+        }
+    }
+
+    fn set_view_bounds(&mut self, slot: &Slot, bounds: PhysRect) {
+        if let Some(v) = self.state.views.get_mut(slot) {
+            v.bounds = bounds;
+        }
+        if let Some(l) = self.live(slot) {
+            // SAFETY: `controller` is a live COM object.
+            let _ = unsafe { l.controller.SetBounds(to_rect(bounds)) };
+        }
+    }
+
+    fn parent_moved(&mut self) {
+        for v in self.state.views.values() {
+            if let Some(l) = &v.live {
+                // SAFETY: `controller` is a live COM object.
+                let _ = unsafe { l.controller.NotifyParentWindowPositionChanged() };
+            }
+        }
+    }
+
+    fn set_view_visible(&mut self, slot: &Slot, visible: bool) {
+        if let Some(v) = self.state.views.get_mut(slot) {
+            v.visible = visible;
+        }
+        if let Some(l) = self.live(slot) {
+            // SAFETY: `controller` is a live COM object.
+            let _ = unsafe { l.controller.SetIsVisible(visible) };
+        }
+    }
+
+    fn capture_still(&mut self, tab: &str, token: u64) {
+        let none = |sink: &Sink| {
+            sink(WebEvent::Still {
+                tab: tab.to_string(),
+                token,
+                png: None,
+            });
+        };
+        let Some(l) = self.page(tab).cloned() else {
+            none(&self.sink);
+            return;
+        };
+        // SAFETY: a null argument asks for a new stream.
+        let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
+            none(&self.sink);
+            return;
+        };
+        let (sink, name, held) = (Arc::clone(&self.sink), tab.to_string(), stream.clone());
+        let h = CapturePreviewCompletedHandler::create(Box::new(move |err| {
+            let png = err.ok().and_then(|()| read_stream(&held));
+            sink(WebEvent::Still {
+                tab: name.clone(),
+                token,
+                png,
+            });
+            Ok(())
+        }));
+        // SAFETY: `webview`, the stream and the handler are live COM objects.
+        let r = unsafe {
+            l.webview
+                .CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &h)
+        };
+        if r.is_err() {
+            none(&self.sink);
+        }
+    }
+
+    fn focus(&mut self, tab: &str) {
+        if let Some(l) = self.page(tab) {
+            // SAFETY: `controller` is a live COM object.
+            let _ = unsafe {
+                l.controller
+                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+            };
+        }
+    }
+
+    fn close_view(&mut self, slot: &Slot) {
+        self.drop_view(slot);
+        // The browser goes with its last view (a later open makes it again).
+        self.drop_idle_env();
+    }
+
+    fn close_all(&mut self) {
+        self.cancel_downloads(None);
+        for (_, view) in self.state.views.drain() {
+            if let Some(l) = view.live {
+                l.shut();
+            }
+        }
+        self.inbox.borrow_mut().clear();
+        self.state.env = None;
+    }
+
+    fn answer_download(&mut self, id: u64, save: bool) {
+        self.finish_download(id, save);
+    }
+
+    fn runtime_checked(&mut self, result: Result<String, String>) {
+        if !matches!(self.state.env, Some(Env::Checking)) {
+            return;
+        }
+        self.state.env = None;
+        let slots = self.slots();
+        if slots.is_empty() {
+            // Everyone left while the question was out.
+            return;
+        }
+        match result {
+            Err(why) => {
+                for s in slots {
+                    self.fail(&s, &why, true);
+                }
+            }
+            Ok(version) => {
+                log::info!("WebView2 runtime {version}");
+                match self.start_env() {
+                    Ok(()) => self.state.env = Some(Env::Creating),
+                    Err(why) => {
+                        for s in slots {
+                            self.fail(&s, &why, false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn pump(&mut self) {
+        loop {
+            let next = self.inbox.borrow_mut().pop_front();
+            let Some(item) = next else { break };
+            match item {
+                Inbound::BrowserExited => {
+                    // Every page is gone and the environment with them: close what is left, drop it (the next
+                    // open makes a fresh one) and tell each view's owner.
+                    let slots = self.slots();
+                    for s in &slots {
+                        self.drop_view(s);
+                    }
+                    self.state.env = None;
+                    for s in slots {
+                        ViewSink::new(&self.sink, &s).send(|tab| WebEvent::Gone {
+                            tab,
+                            why: "the browser's process ended".to_string(),
+                        });
+                    }
+                }
+                Inbound::Env(Ok(env)) => {
+                    let slots = self.slots();
+                    if slots.is_empty() {
+                        // Everyone left while it was being made.
+                        self.state.env = None;
+                        continue;
+                    }
+                    self.state.env = Some(Env::Ready(env));
+                    for s in slots {
+                        self.start_controller(&s);
+                    }
+                }
+                Inbound::Env(Err(why)) => {
+                    self.state.env = None;
+                    for s in self.slots() {
+                        self.fail(&s, &why, false);
+                    }
+                }
+                Inbound::Controller {
+                    slot,
+                    generation,
+                    result,
+                } => match result {
+                    Ok(c) => self.adopt(&slot, generation, c),
+                    Err(why) => {
+                        let mine = self
+                            .state
+                            .views
+                            .get(&slot)
+                            .is_some_and(|v| v.generation == generation);
+                        if mine {
+                            self.fail(&slot, &why, false);
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    fn controllers(&self) -> usize {
+        self.state.views.len()
+    }
+
+    fn set_key_filter(&mut self, filter: KeyFilter) {
+        *self.filter.borrow_mut() = Some(filter);
+    }
+
+    fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
+        let name = tab.to_string();
+        let Some(l) = self.page(tab) else {
+            (self.sink)(WebEvent::Cdp {
+                tab: name,
+                id,
+                result: Err("no web view".to_string()),
+            });
+            return;
+        };
+        let (sink, held_tab) = (Arc::clone(&self.sink), name.clone());
+        let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
+            let result = match err {
+                Ok(()) => Ok(json),
+                Err(e) if json.is_empty() => Err(e.message()),
+                Err(e) => Err(format!("{} {json}", e.message())),
+            };
+            sink(WebEvent::Cdp {
+                tab: held_tab.clone(),
+                id,
+                result,
+            });
+            Ok(())
+        }));
+        let (m, p) = (wide(method), wide(params));
+        // SAFETY: `webview` and the handler are live COM objects; both strings are NUL-terminated and
+        // outlive the call.
+        let r = unsafe {
+            l.webview
+                .CallDevToolsProtocolMethod(PCWSTR(m.as_ptr()), PCWSTR(p.as_ptr()), &h)
+        };
+        if let Err(e) = r {
+            (self.sink)(WebEvent::Cdp {
+                tab: name,
+                id,
+                result: Err(e.message()),
+            });
+        }
+    }
+
+    fn set_zoom(&mut self, tab: &str, factor: f64) {
+        if let Some(l) = self.page(tab) {
+            // SAFETY: `controller` is a live COM object.
+            let _ = unsafe { l.controller.SetZoomFactor(factor) };
+        }
+    }
+
+    fn run_script(&mut self, tab: &str, id: u64, js: &str) {
+        let Some(l) = self.page(tab) else {
+            (self.sink)(WebEvent::Script {
+                id,
+                result: Err("no web view".to_string()),
+            });
+            return;
+        };
+        let sink = Arc::clone(&self.sink);
+        let h = ExecuteScriptCompletedHandler::create(Box::new(move |err, json| {
+            sink(WebEvent::Script {
+                id,
+                result: err.map(|()| json).map_err(|e| e.message()),
+            });
+            Ok(())
+        }));
+        let script = wide(js);
+        // SAFETY: `webview` and the handler are live; `script` is NUL-terminated and outlives the call.
+        let r = unsafe { l.webview.ExecuteScript(PCWSTR(script.as_ptr()), &h) };
+        if let Err(e) = r {
+            (self.sink)(WebEvent::Script {
+                id,
+                result: Err(e.message()),
+            });
+        }
+    }
+
+    fn probe_view(&self, slot: &Slot) -> Option<ControllerProbe> {
+        let l = self.live(slot)?;
+        let mut r = RECT::default();
+        let mut pid = 0u32;
+        // SAFETY: `controller` and `webview` are live COM objects; the out values are valid.
+        let (visible, url, title, autofill) = unsafe {
+            let _ = l.controller.Bounds(&mut r);
+            let _ = l.webview.BrowserProcessId(&mut pid);
+            (
+                get_bool(|b| l.controller.IsVisible(b)),
+                get_string(|p| l.webview.Source(p)),
+                get_string(|p| l.webview.DocumentTitle(p)),
+                autofill_on(&l.webview),
+            )
+        };
+        Some(ControllerProbe {
+            bounds: from_rect(r),
+            visible,
+            child_windows: self.child_windows(),
+            url,
+            title,
+            browser_pid: pid,
+            autofill,
+        })
+    }
+}
+
+/// The page offers to save passwords and fills them in, and fills in forms.
+fn autofill_on(webview: &ICoreWebView2) -> bool {
+    // SAFETY: `webview` is a live COM object; the getters take valid out values.
+    unsafe {
+        webview
+            .Settings()
+            .and_then(|s| s.cast::<ICoreWebView2Settings4>())
+            .is_ok_and(|s4| {
+                get_bool(|b| s4.IsPasswordAutosaveEnabled(b))
+                    && get_bool(|b| s4.IsGeneralAutofillEnabled(b))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rect_goes_to_win32_and_back_unchanged() {
+        let r = PhysRect {
+            x: -3,
+            y: 4,
+            w: 50,
+            h: 60,
+        };
+        let w = to_rect(r);
+        assert_eq!((w.left, w.top, w.right, w.bottom), (-3, 4, 47, 64));
+        assert_eq!(from_rect(w), r);
+    }
+
+    #[test]
+    fn an_app_link_note_keeps_the_sites_only() {
+        let n = app_link_refused(
+            "mailto:a@b.example?subject=secret",
+            "https://shop.example/cart",
+        );
+        assert_eq!(n.word(), "app-link");
+        assert_eq!(n.from(), "shop.example");
+        assert!(!format!("{n:?}").contains("secret"));
+    }
+
+    #[test]
+    fn wide_text_ends_with_one_nul() {
+        assert_eq!(wide("ab"), vec![0x61, 0x62, 0]);
+    }
+}
