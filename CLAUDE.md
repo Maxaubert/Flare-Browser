@@ -6,6 +6,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 ## Layout
 - `crates/fb`: the app (`FlareBrowser.exe`). `main.rs` is glue; `shell.rs` is the logic, tested with the fake backend.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
+- `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
 - `tools/e2e`: `fb-e2e`, the headless end-to-end runner with its own tiny HTTP server.
@@ -34,7 +35,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 ## Commands
 - Build: `cargo build --release -p fb`
 - E2E: `cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe [filters]` (`--list`, `--keep`)
-- The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit`.
+- A real extension, by hand only: `--real-ext <crx, zip or folder> ext-real` (fetched into a scratch folder,
+  never committed, never in CI). Results: [docs/extension-probe.md](docs/extension-probe.md).
+- The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit` and
+  `script.json` (one script to run in the page or the popup view).
 
 ## Git
 - Code goes on a branch and a PR, never on main. Never merge without Max's yes.
