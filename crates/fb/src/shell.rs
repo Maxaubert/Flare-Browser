@@ -1836,19 +1836,16 @@ pub fn recordable(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://")
 }
 
-/// An address read from `browser.db` that the engine may open: an `http` or `https` page, in its parsed
-/// form. The app writes no other, but the file may have been changed or damaged: a `javascript:` or `file:`
-/// address from it is never opened.
+/// An address read from `browser.db` that the engine may open: an `http` or `https` page. The app writes no
+/// other, but the file may have been changed or damaged: a `javascript:` or `file:` address from it is never
+/// opened. (Not the address field's stricter rule: a visited address may be longer than the field takes.)
 pub fn from_records(url: &str) -> Option<String> {
-    let ok = if recordable(url) {
-        restorable(url)
+    if recordable(url) {
+        Some(url.to_string())
     } else {
-        None
-    };
-    if ok.is_none() {
         log::warn!("an address from the records was not opened: it is not a web page");
+        None
     }
-    ok
 }
 
 /// A saved address the engine may open (the address field's rule: `http`, `https`, `about:blank`), in its
@@ -3587,6 +3584,9 @@ mod tests {
         assert_eq!(navigations(&fake).len(), before);
         assert!(from_records("https://ok.example/").is_some());
         assert!(from_records("JAVASCRIPT:alert(1)").is_none());
+        // A long visited address (a redirect, a link) still opens from the records.
+        let long = format!("https://ok.example/{}", "a".repeat(4000));
+        assert_eq!(from_records(&long), Some(long.clone()));
     }
 
     #[test]

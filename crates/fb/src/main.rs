@@ -1502,9 +1502,9 @@ fn start(
         move || {
             store.flush();
             window_store.flush();
-            // Known limit (accepted): this runs on the watch's thread, so records the window queued since its
-            // last event (a visit or a title not yet handed to the store's thread, at most one event's worth)
-            // are not in this flush. Handing them over would mean waiting on the window's thread while
+            // Known limit (accepted): this runs on the watch's thread, so records the window has not handed to
+            // the store's thread yet are not in this flush: those queued since its last event (at most one
+            // event's worth) and a title still waiting for its gap (`library::TITLE_GAP_MS`). Handing them over would mean waiting on the window's thread while
             // Windows is ending the session; losing the last event's visit is the smaller cost.
             db.flush(Duration::from_secs(2));
             log::info!("the Windows session ends: saved");

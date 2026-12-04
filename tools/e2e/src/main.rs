@@ -497,7 +497,19 @@ impl Run {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        Err("the app did not end within 15 s of the quit request".into())
+        // The app's own log names the quit step it is stuck in (each step logs its time when done).
+        let log = std::fs::read_to_string(fb_win::paths::log_dir(self.profile()).join("fb.log"))
+            .unwrap_or_default();
+        let tail: Vec<&str> = log.lines().rev().take(8).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        Err(format!(
+            "the app did not end within 15 s of the quit request; the log ends:
+    {}",
+            tail.join(
+                "
+    "
+            )
+        ))
     }
 }
 

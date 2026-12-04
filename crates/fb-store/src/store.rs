@@ -81,7 +81,6 @@ impl Store {
             path: Some(path.to_path_buf()),
         };
         s.prepare()?;
-        s.check()?;
         Ok(s)
     }
 
@@ -117,6 +116,10 @@ impl Store {
                 "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA mmap_size = 268435456;",
             )
             .map_err(classify)?;
+        // Damage is found before a migration reads the tables (a damaged page would fail it, not set it aside).
+        if self.path.is_some() {
+            self.check()?;
+        }
         match migrate(&mut self.conn) {
             Ok(_) => Ok(()),
             Err(SchemaError::Newer(v)) => Err(OpenError::Newer(v)),
@@ -209,7 +212,7 @@ fn set_aside_name(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{HistoryEntry, schema};
+    use crate::{HistoryEntry, history, schema};
 
     fn visit(s: &Store, url: &str, title: &str, time: i64) {
         s.apply(&Write::Visit {
@@ -287,6 +290,35 @@ mod tests {
             b"older"
         );
         assert!(dir.path().join("browser.db.bad2").is_file());
+    }
+
+    #[test]
+    fn a_damaged_file_of_an_older_version_is_set_aside_before_its_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("browser.db");
+        {
+            // A file of version 1, as the first build wrote it.
+            let mut conn = Connection::open(&path).unwrap();
+            schema::migrate_with(&mut conn, &schema::MIGRATIONS[..1]).unwrap();
+            let tx = conn.transaction().unwrap();
+            let title = "a page title of some length ".repeat(8);
+            for i in 0..2000 {
+                history::record_visit(&tx, &format!("https://site.example/page/{i}"), &title, i)
+                    .unwrap();
+            }
+            tx.commit().unwrap();
+            assert_eq!(schema::version(&conn), Ok(1));
+        }
+        let mut bytes = std::fs::read(&path).unwrap();
+        let mid = bytes.len() / 2;
+        for b in &mut bytes[mid..mid + 16 * 1024] {
+            *b = 0xA5;
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        let s = Store::open(&path).unwrap();
+        assert!(history(&s, "").is_empty());
+        assert!(dir.path().join("browser.db.bad").is_file());
+        assert_eq!(schema::version(&s.conn), Ok(schema::VERSION));
     }
 
     #[test]
@@ -375,6 +407,17 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM urls", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 100_000);
+        // The open's quick check reads the whole file: it runs on the store's thread, before the first
+        // answer. Timed on this file, reported, and held to a loose bound.
+        drop(s);
+        let t0 = std::time::Instant::now();
+        let s = Store::open(&dir.path().join("browser.db")).unwrap();
+        let opened = t0.elapsed();
+        println!("open with the quick check, 100,000 rows: {opened:?}");
+        assert!(
+            opened < std::time::Duration::from_millis(1000),
+            "{opened:?}"
+        );
         // A common word (stops at the limit), a rare one (reads every row), two words, many common words and
         // one that misses (reads every row, testing each word), and the suggestions: a rare text, one letter
         // and a common word (both match every row).
