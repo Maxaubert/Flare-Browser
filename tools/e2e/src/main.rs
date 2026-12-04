@@ -11,6 +11,7 @@
 mod ext;
 mod server;
 mod session;
+mod store;
 mod tabs;
 
 use std::ffi::OsString;
@@ -100,6 +101,9 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("session-kill", session::kill, Needs::Nothing),
     ("session-handoff", session::handoff, Needs::Nothing),
     ("session-lazy-20", session::lazy_twenty, Needs::Nothing),
+    ("store-history", store::history, Needs::Nothing),
+    ("store-bookmark", store::bookmark, Needs::Nothing),
+    ("store-suggest", store::suggest, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
@@ -541,6 +545,10 @@ fn check_profile(profile: &Path) -> Result<(), String> {
         fb_win::names::E2E_FOLDER,
         fb_win::names::SESSION_FILE,
         fb_win::names::WINDOW_FILE,
+        fb_win::names::DB_FILE,
+        // SQLite's write-ahead log beside it (gone once the file is closed, unless the app was killed).
+        "browser.db-wal",
+        "browser.db-shm",
     ];
     let extra: Vec<_> = names
         .iter()
