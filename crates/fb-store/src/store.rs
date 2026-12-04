@@ -177,9 +177,7 @@ impl Store {
             Read::Suggest { text, now, limit } => {
                 rank::suggest(&self.conn, text, *now, *limit).map(Answer::Suggest)
             }
-            Read::Downloads { limit } => {
-                downloads::load(&self.conn, *limit).map(Answer::Downloads)
-            }
+            Read::Downloads { limit } => downloads::load(&self.conn, *limit).map(Answer::Downloads),
         };
         result.unwrap_or_else(|e| Answer::Failed(e.to_string()))
     }

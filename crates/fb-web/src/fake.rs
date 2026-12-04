@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::backend::{
-    ControllerProbe, KeyFilter, LoadedExtension, Nav, Sink, Slot, ViewSink, WebBackend, WebEvent,
+    ControllerProbe, DownloadControl, FindAsk, KeyFilter, LoadedExtension, Nav, Sink, Slot,
+    ViewSink, WebBackend, WebEvent,
 };
 use crate::url::PhysRect;
 
@@ -32,8 +33,12 @@ pub enum Call {
     Close(String),
     /// `close_all` (the window is ending).
     CloseAll,
-    /// The answer to a download: its id and whether it may be saved.
-    Download(u64, bool),
+    /// The answer to a download: its id and the file it is saved to (None: refused).
+    Download(u64, Option<std::path::PathBuf>),
+    /// A pause, resume or cancel of a download under way.
+    DownloadControl(u64, DownloadControl),
+    /// A find in the tab's page.
+    Find(String, FindAsk),
     Script(String, u64, String),
     /// A script in a view that is not a tab's page.
     ViewScript(Slot, u64, String),
@@ -241,8 +246,33 @@ impl WebBackend for FakeWeb {
         s.views.clear();
     }
 
-    fn answer_download(&mut self, id: u64, save: bool) {
-        self.state.borrow_mut().calls.push(Call::Download(id, save));
+    fn answer_download(&mut self, id: u64, save_to: Option<std::path::PathBuf>) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::Download(id, save_to));
+    }
+
+    fn download_control(&mut self, id: u64, control: DownloadControl) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::DownloadControl(id, control));
+    }
+
+    fn find(&mut self, tab: &str, ask: FindAsk) {
+        let none = {
+            let mut s = self.state.borrow_mut();
+            s.calls.push(Call::Find(tab.into(), ask));
+            !s.views.contains_key(&Slot::page(tab))
+        };
+        // A test plays the engine's counts with `say`; a tab with no view answers at once, as the real one does.
+        if none {
+            (self.sink)(WebEvent::Found {
+                tab: tab.into(),
+                result: Err("no web view".to_string()),
+            });
+        }
     }
 
     fn pump(&mut self) {}

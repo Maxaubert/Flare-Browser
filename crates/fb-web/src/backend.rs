@@ -8,7 +8,7 @@
 //! that needs the browser starts it and the answer comes back as a [`WebEvent`], posted to the
 //! window's message queue (rule 34).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -94,12 +94,29 @@ pub enum WebEvent {
         url: String,
     },
     /// A download is waiting for a yes: nothing is saved until `answer_download`. `file` is the name
-    /// the browser proposes, `host` where it comes from.
+    /// the browser proposes (never trusted as it is: the app cleans it), `host` where it comes from, `url`
+    /// the whole address it comes from.
     Download {
         tab: String,
         id: u64,
         file: String,
         host: String,
+        url: String,
+    },
+    /// A download the window said yes to moved on: the bytes so far, the size the server gave (None: it
+    /// gave none) and its state. Sent at each change of state and now and then while bytes come. A download
+    /// belongs to no tab (it outlives its page), so this event is never wrapped by a slot.
+    DownloadProgress {
+        id: u64,
+        received: u64,
+        total: Option<u64>,
+        state: DownloadState,
+    },
+    /// What a find in the tab's page has found: the matches and the active one (1 is the first; 0: none),
+    /// or why the find could not run.
+    Found {
+        tab: String,
+        result: Result<FindMatches, String>,
     },
     Title {
         tab: String,
@@ -346,6 +363,8 @@ impl WebEvent {
             WebEvent::Url { .. } => "Url",
             WebEvent::SameDocument { .. } => "SameDocument",
             WebEvent::Download { .. } => "Download",
+            WebEvent::DownloadProgress { .. } => "DownloadProgress",
+            WebEvent::Found { .. } => "Found",
             WebEvent::Title { .. } => "Title",
             WebEvent::History { .. } => "History",
             WebEvent::NewTab { .. } => "NewTab",
@@ -370,6 +389,57 @@ impl std::fmt::Debug for WebEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "WebEvent::{}", self.kind())
     }
+}
+
+/// The state of a download the window said yes to, as the engine says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadState {
+    Running,
+    /// Paused by the window ([`DownloadControl::Pause`]); `Resume` goes on.
+    Paused,
+    Done,
+    Cancelled,
+    /// It stopped and will not go on by itself; the word says why (`network`, `server`, `file`,
+    /// `disk-full`, `blocked`, `shutdown`, `crashed`, `other`).
+    Failed(&'static str),
+}
+
+impl DownloadState {
+    /// It is over: nothing more comes for it.
+    pub fn ended(self) -> bool {
+        matches!(
+            self,
+            DownloadState::Done | DownloadState::Cancelled | DownloadState::Failed(_)
+        )
+    }
+}
+
+/// What the window asks of a download that is under way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadControl {
+    Pause,
+    Resume,
+    /// The engine stops it and removes its partial file.
+    Cancel,
+}
+
+/// A find in the page (Ctrl+F).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FindAsk {
+    /// Finds `text` (case ignored), all matches marked, the first active. A new text starts over.
+    Start(String),
+    Next,
+    Previous,
+    /// Ends the find: the marks go.
+    Stop,
+}
+
+/// What a find found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FindMatches {
+    pub count: u32,
+    /// The active match, 1 for the first; 0 when there is none.
+    pub active: u32,
 }
 
 /// An extension the engine has added to the profile (spec section 12).
@@ -433,10 +503,17 @@ pub trait WebBackend {
     /// Closes and frees the view of `slot`, as `close` does a tab's page.
     fn close_view(&mut self, slot: &Slot);
     /// Closes every view and lets the browser environment go, now (the window is ending). Nothing is
-    /// reported after it. Downloads still waiting for a yes are cancelled.
+    /// reported after it. Downloads still waiting for a yes are cancelled, and so are those under way.
     fn close_all(&mut self);
-    /// The yes or no a `WebEvent::Download` asked for. Unknown ids are ignored.
-    fn answer_download(&mut self, id: u64, save: bool);
+    /// The answer a `WebEvent::Download` asked for: `Some(path)` saves it to that file (the engine's own
+    /// download UI stays hidden; `WebEvent::DownloadProgress` tells how it goes), None refuses it. Unknown ids
+    /// are ignored.
+    fn answer_download(&mut self, id: u64, save_to: Option<PathBuf>);
+    /// Pauses, resumes or cancels a download under way. Unknown or ended ones are ignored.
+    fn download_control(&mut self, id: u64, control: DownloadControl);
+    /// A find in the tab's page; answered by `WebEvent::Found` (also later, as the page changes). A tab
+    /// with no view, or an engine with no find, answers with an error.
+    fn find(&mut self, tab: &str, ask: FindAsk);
     /// Takes in what finished in the background (answers `WebEvent::Pump`).
     fn pump(&mut self);
     /// The runtime check the first open asked for has answered (`WebEvent::Runtime`).
@@ -534,6 +611,26 @@ mod tests {
             png: Some(vec![1, 2]),
         };
         assert_eq!(format!("{f:?}"), "WebEvent::Favicon");
+        let d = WebEvent::Download {
+            tab: "t1".into(),
+            id: 1,
+            file: "secret-report.pdf".into(),
+            host: "bank.example".into(),
+            url: "https://bank.example/report?token=abc".into(),
+        };
+        assert_eq!(format!("{d:?}"), "WebEvent::Download");
+        let p = WebEvent::DownloadProgress {
+            id: 1,
+            received: 5,
+            total: None,
+            state: DownloadState::Failed("network"),
+        };
+        assert_eq!(format!("{p:?}"), "WebEvent::DownloadProgress");
+        let found = WebEvent::Found {
+            tab: "t1".into(),
+            result: Err("private words".into()),
+        };
+        assert_eq!(format!("{found:?}"), "WebEvent::Found");
     }
 
     #[test]
