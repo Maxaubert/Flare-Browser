@@ -4,7 +4,16 @@ version.workspace = true
 edition = "2024"
 license.workspace = true
 publish = false
-description = "Pure tab logic of Flare Browser"
+description = "Pure tab logic of Flare Browser, and the saved session"
+
+[dependencies]
+# The saved session's file (`tabs_store.rs`): its JSON, and the debounced atomic writer from fb-win.
+fb-win = { path = "../fb-win" }
+serde_json.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

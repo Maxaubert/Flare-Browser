@@ -89,15 +89,11 @@ impl Args {
     }
 }
 
-/// The page a new window opens when no address was given.
-pub const START_PAGE: &str = "about:blank";
-
-/// The address to open: the one given (an address, or a search for anything else), else the start page.
-/// Text that may not open (a `file:` or `javascript:` address) opens the start page.
-pub fn start_url(given: Option<&str>) -> String {
-    given
-        .and_then(|g| fb_web::url::address_or_search(g).ok())
-        .unwrap_or_else(|| START_PAGE.to_string())
+/// The address to open for text given on the command line: an address, or a search for anything else.
+/// Text that may not open (a `file:` or `javascript:` address) is no address at all, so the start is a plain
+/// restore and a hand-off only brings the window forward.
+pub fn given_url(given: &str) -> Option<String> {
+    fb_web::url::address_or_search(given).ok()
 }
 
 #[cfg(test)]
@@ -185,15 +181,21 @@ mod tests {
     }
 
     #[test]
-    fn the_start_url_is_the_address_a_search_or_the_start_page() {
-        assert_eq!(start_url(None), START_PAGE);
-        assert_eq!(start_url(Some("example.com")), "https://example.com/");
+    fn the_given_url_is_an_address_a_search_or_none() {
         assert_eq!(
-            start_url(Some("http://127.0.0.1:8080/a")),
-            "http://127.0.0.1:8080/a"
+            given_url("example.com").as_deref(),
+            Some("https://example.com/")
         );
-        assert!(start_url(Some("two words")).contains("search?q=two+words"));
-        assert_eq!(start_url(Some("javascript:alert(1)")), START_PAGE);
-        assert_eq!(start_url(Some("file:///C:/x")), START_PAGE);
+        assert_eq!(
+            given_url("http://127.0.0.1:8080/a").as_deref(),
+            Some("http://127.0.0.1:8080/a")
+        );
+        assert!(
+            given_url("two words")
+                .unwrap()
+                .contains("search?q=two+words")
+        );
+        assert_eq!(given_url("javascript:alert(1)"), None);
+        assert_eq!(given_url("file:///C:/x"), None);
     }
 }

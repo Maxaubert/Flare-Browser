@@ -233,6 +233,24 @@ pub enum Opened {
 /// valid JSON, moves the file to `<file>.bad` (logged), or reports that it could not, and never reads
 /// as empty. A leading BOM is dropped.
 pub fn open_text(file: &Path) -> Opened {
+    open_text_capped(file, u64::MAX)
+}
+
+/// [`open_text`] for a file that may hold at most `max` bytes: its size is looked at before anything is
+/// read, so a huge or damaged file is never loaded into memory. A larger file is set aside as `.bad`.
+pub fn open_text_capped(file: &Path, max: u64) -> Opened {
+    match std::fs::metadata(file) {
+        Ok(m) if m.len() > max => {
+            return set_aside(
+                file,
+                &format!("is {} bytes, over the {max} allowed", m.len()),
+            );
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Opened::Missing,
+        // Any other answer is left to the read below, which reports it.
+        Err(_) => {}
+    }
     match std::fs::read_to_string(file) {
         // sync-ok: the startup read of a store file
         Ok(t) => {
@@ -254,8 +272,9 @@ pub fn open_text(file: &Path) -> Opened {
     }
 }
 
-/// Moves `file` to `<file>.bad` (logged); `moved_aside` says whether that worked.
-fn set_aside(file: &Path, why: &str) -> Opened {
+/// Moves `file` to `<file>.bad` (logged); `moved_aside` says whether that worked. A caller that read
+/// the file and found its content unusable sets it aside here too, before its first save replaces it.
+pub fn set_aside(file: &Path, why: &str) -> Opened {
     let bad = suffixed(file, ".bad");
     let moved_aside = rename_file(file, &bad).is_ok();
     log::warn!(
@@ -467,5 +486,20 @@ mod tests {
             "{\"a\":"
         );
         assert_eq!(open_text(&file), Opened::Missing);
+    }
+
+    #[test]
+    fn a_file_over_the_cap_is_set_aside_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.json");
+        std::fs::write(&file, "{\"a\":\"0123456789\"}").unwrap();
+        assert_eq!(
+            open_text_capped(&file, 8),
+            Opened::Unreadable { moved_aside: true }
+        );
+        assert!(dir.path().join("session.json.bad").is_file());
+        assert_eq!(open_text_capped(&file, 8), Opened::Missing);
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(open_text_capped(&file, 8), Opened::Text("{}".to_string()));
     }
 }

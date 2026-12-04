@@ -10,6 +10,7 @@
 
 mod ext;
 mod server;
+mod session;
 mod tabs;
 
 use std::ffi::OsString;
@@ -94,6 +95,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
     ("tabs-layout", tabs::layout, Needs::Nothing),
     ("tabs-drag-pin", tabs::drag_pin, Needs::Nothing),
+    ("session-restore", session::restore, Needs::Nothing),
+    ("session-cookie", session::cookie, Needs::Nothing),
+    ("session-kill", session::kill, Needs::Nothing),
+    ("session-handoff", session::handoff, Needs::Nothing),
+    ("session-lazy-20", session::lazy_twenty, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
@@ -225,12 +231,17 @@ impl Run {
             }
         }
         let job = Job::kill_on_close().map_err(|e| format!("the runner's job: {e}"))?;
-        let mut child = Command::new(&ctx.exe)
+        let mut command = Command::new(&ctx.exe);
+        command
             .arg("--e2e")
             .arg("--user-data-dir")
             .arg(profile.path())
-            .args(flags)
-            .arg(url)
+            .args(flags);
+        // No address: the app opens what its session holds.
+        if !url.is_empty() {
+            command.arg(url);
+        }
+        let mut child = command
             .spawn()
             .map_err(|e| format!("the app did not start: {e}"))?;
         // The app makes no child before its window and engine exist, so it is in the job before any.
@@ -260,6 +271,56 @@ impl Run {
             std::thread::sleep(Duration::from_millis(100));
         }
         self.profile.take().ok_or_else(|| "no profile".to_string())
+    }
+
+    /// Ends the app at once, by its own process handle (so by PID, never by name), as a crash would. Its
+    /// own job (kill-on-close) takes its engine processes with it.
+    fn kill(&mut self) -> Result<(), String> {
+        self.child
+            .kill()
+            .map_err(|e| format!("the app could not be killed: {e}"))?;
+        self.child
+            .wait()
+            .map_err(|e| format!("the killed app: {e}"))?;
+        Ok(())
+    }
+
+    /// A second launch of the app on this run's profile with `url`, in the runner's job too. Waits up to 30 s
+    /// for it to end and gives its exit code; one that does not end is killed by its own handle.
+    fn second_launch(&self, ctx: &Ctx, url: &str) -> Result<Option<i32>, String> {
+        // Never without this run's own profile: an empty one would be the real default profile.
+        let profile = self
+            .profile
+            .as_ref()
+            .ok_or("the second launch needs this run's profile, and it was taken")?;
+        let mut child = Command::new(&ctx.exe)
+            .arg("--e2e")
+            .arg("--user-data-dir")
+            .arg(profile.path())
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("the second launch did not start: {e}"))?;
+        if let Some(job) = &self.job
+            && let Err(e) = job.assign(child.id())
+        {
+            // A short-lived launch may have ended before it could join: its exit code is the answer.
+            if let Ok(Some(status)) = child.try_wait() {
+                return Ok(status.code());
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("the second launch could not join the job: {e}"));
+        }
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(30) {
+            if let Ok(Some(status)) = child.try_wait() {
+                return Ok(status.code());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        Err("the second launch did not end within 30 s".into())
     }
 
     fn profile(&self) -> &Path {
@@ -478,6 +539,8 @@ fn check_profile(profile: &Path) -> Result<(), String> {
         fb_win::names::WEBVIEW_FOLDER,
         fb_win::names::LOG_FOLDER,
         fb_win::names::E2E_FOLDER,
+        fb_win::names::SESSION_FILE,
+        fb_win::names::WINDOW_FILE,
     ];
     let extra: Vec<_> = names
         .iter()
