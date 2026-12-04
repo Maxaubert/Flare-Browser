@@ -1,0 +1,296 @@
+//! The downloads and find scenarios (PR 6). Under `--e2e` the app saves downloads to `<profile>\downloads` only,
+//! so a test never writes to the person's own Downloads folder, and Open and Show in folder launch nothing (the app
+//! only notes them in its state).
+//!
+//! - `downloads-save`: a file from the test server is saved under the profile's downloads folder with its bytes
+//!   whole, its row says done, the list covers the page, Open and Show in folder launch nothing; after a restart
+//!   the row is still there.
+//! - `downloads-cancel`: a slow download runs, pauses, resumes and is cancelled: its row says cancelled and the
+//!   downloads folder holds no file (the engine's partial file is gone).
+//! - `find-count`: a word with three matches is found three times in a page, next moves the active match, and the
+//!   page stays live (visible, scripts run) in a page area the bar's row made shorter.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::server::{FILE_LEN, FILE_NAME, SLOW_NAME, file_bytes};
+use crate::tabs::{WAIT, check, front_title, start, typed};
+use crate::{Ctx, Run, check_park};
+
+/// The downloads part of the state.
+fn downloads(s: &Value) -> &Value {
+    &s["downloads"]
+}
+
+/// The list's row at `i`.
+fn item(s: &Value, i: usize) -> &Value {
+    &downloads(s)["items"][i]
+}
+
+/// The folder the run's downloads go to.
+fn folder(run: &Run) -> PathBuf {
+    run.profile().join(fb_win::names::E2E_DOWNLOADS_FOLDER)
+}
+
+/// The names in a folder (none when it is missing).
+fn names_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The saved file's bytes, read only once its size is known to be the expected one (never a huge read).
+fn saved_bytes(path: &Path, want: usize) -> Result<Vec<u8>, String> {
+    let len = std::fs::metadata(path)
+        .map_err(|e| format!("the saved file {}: {e}", path.display()))?
+        .len();
+    if len != want as u64 {
+        return Err(format!("the saved file has {len} bytes, not {want}"));
+    }
+    std::fs::read(path).map_err(|e| format!("the saved file: {e}"))
+}
+
+/// The front tab goes to `path` through the address field.
+fn go(run: &mut Run, ctx: &Ctx, path: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "address", "text": typed(ctx, path)}))
+}
+
+/// `downloads-save`.
+pub fn save(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/boot", "fb-e2e boot")?;
+    let dir = folder(&run);
+    let s = run.wait_for("the downloads list read", WAIT, |s| {
+        downloads(s)["loaded"] == true
+    })?;
+    check(
+        downloads(&s)["folder"].as_str().map(PathBuf::from) == Some(dir.clone()),
+        &format!(
+            "the downloads go to {} and not the profile's folder",
+            downloads(&s)["folder"]
+        ),
+        &s,
+    )?;
+    go(&mut run, ctx, "/file.bin")?;
+    let s = run.wait_for("the download done", WAIT, |s| item(s, 0)["state"] == "done")?;
+    let path = PathBuf::from(item(&s, 0)["path"].as_str().unwrap_or(""));
+    check(
+        path == dir.join(FILE_NAME),
+        &format!(
+            "the file is saved at {} not in {}",
+            path.display(),
+            dir.display()
+        ),
+        &s,
+    )?;
+    check(
+        item(&s, 0)["received"] == FILE_LEN && item(&s, 0)["total"] == FILE_LEN,
+        &format!("the row's bytes: {}", item(&s, 0)),
+        &s,
+    )?;
+    check(
+        item(&s, 0)["url"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("/file.bin")),
+        "the row names where the file came from",
+        &s,
+    )?;
+    if saved_bytes(&path, FILE_LEN)? != file_bytes() {
+        return Err("the saved bytes differ from the server's".into());
+    }
+    // The engine's partial file is gone: only the file is in the folder.
+    let names = names_in(&dir);
+    if names != [FILE_NAME] {
+        return Err(format!("the downloads folder holds {names:?}"));
+    }
+    // The page stays where it was (a download is no navigation).
+    check(
+        front_title(&s, "fb-e2e boot"),
+        "the page is still the boot page",
+        &s,
+    )?;
+    // The list covers the page with its still; Open and Show in folder launch nothing under the e2e.
+    run.cmd(json!({"do": "downloads"}))?;
+    let s = run.wait_for("the list over the page", WAIT, |s| {
+        downloads(s)["shown"] == true && s["overlay"]["phase"] == "still"
+    })?;
+    check_park(&s)?;
+    run.cmd(json!({"do": "download-open", "index": 0}))?;
+    let s = run.cmd(json!({"do": "download-show", "index": 0}))?;
+    let want = [
+        format!("open {}", path.display()),
+        format!("show {}", path.display()),
+    ];
+    check(
+        s["launched"].as_array().is_some_and(|l| {
+            l.iter()
+                .map(|v| v.as_str().unwrap_or(""))
+                .eq(want.iter().map(String::as_str))
+        }),
+        &format!("open and show were noted, not launched: {}", s["launched"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "downloads"}))?;
+    run.wait_for("the list closed and the page back", WAIT, |s| {
+        downloads(s)["open"] == false && s["overlay"]["phase"] == "live"
+    })?;
+    // A second download of the same name gets a name of its own.
+    go(&mut run, ctx, "/file.bin")?;
+    let s = run.wait_for("the second download done", WAIT, |s| {
+        item(s, 0)["state"] == "done" && item(s, 1)["state"] == "done"
+    })?;
+    let second = dir.join("fb-e2e file (1).bin");
+    check(
+        item(&s, 0)["path"].as_str().map(PathBuf::from) == Some(second.clone()),
+        &format!("the second file is {}", item(&s, 0)["path"]),
+        &s,
+    )?;
+    saved_bytes(&second, FILE_LEN)?;
+    run.quit()?;
+    crate::check_profile(run.profile())?;
+    // After a restart the rows are still in the list.
+    let profile = run.take_profile()?;
+    let mut run = Run::start_on(ctx, "", &[], profile)?;
+    let s = run.wait_for("the list after the restart", Duration::from_secs(45), |s| {
+        downloads(s)["loaded"] == true
+            && downloads(s)["items"]
+                .as_array()
+                .is_some_and(|a| a.len() == 2)
+    })?;
+    check(
+        item(&s, 0)["state"] == "done" && item(&s, 1)["file"] == FILE_NAME,
+        &format!("the rows after the restart: {}", downloads(&s)["items"]),
+        &s,
+    )?;
+    // A removal leaves the file on the disk.
+    run.cmd(json!({"do": "download-remove", "index": 1}))?;
+    run.wait_for("the row removed", WAIT, |s| {
+        downloads(s)["items"]
+            .as_array()
+            .is_some_and(|a| a.len() == 1)
+    })?;
+    if !dir.join(FILE_NAME).is_file() {
+        return Err("the removal took the file with it".into());
+    }
+    run.quit()
+}
+
+/// `downloads-cancel`.
+pub fn cancel(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/boot", "fb-e2e boot")?;
+    let dir = folder(&run);
+    go(&mut run, ctx, "/slow.bin")?;
+    let s = run.wait_for("the slow download running", WAIT, |s| {
+        item(s, 0)["state"] == "running" && item(s, 0)["received"].as_u64().unwrap_or(0) > 0
+    })?;
+    check(
+        item(&s, 0)["path"].as_str().map(PathBuf::from) == Some(dir.join(SLOW_NAME)),
+        &format!("the slow file goes to {}", item(&s, 0)["path"]),
+        &s,
+    )?;
+    check(
+        downloads(&s)["active"] == 1,
+        "the button's mark counts the download",
+        &s,
+    )?;
+    run.cmd(json!({"do": "download-pause", "index": 0}))?;
+    run.wait_for("the download paused", WAIT, |s| {
+        item(s, 0)["state"] == "paused"
+    })?;
+    run.cmd(json!({"do": "download-resume", "index": 0}))?;
+    run.wait_for("the download running again", WAIT, |s| {
+        item(s, 0)["state"] == "running"
+    })?;
+    run.cmd(json!({"do": "download-cancel", "index": 0}))?;
+    let s = run.wait_for("the download cancelled", WAIT, |s| {
+        item(s, 0)["state"] == "cancelled"
+    })?;
+    check(downloads(&s)["active"] == 0, "no mark after the cancel", &s)?;
+    // The engine removes its partial file; it may take a moment.
+    let t0 = std::time::Instant::now();
+    loop {
+        let left = names_in(&dir);
+        if left.is_empty() {
+            break;
+        }
+        if t0.elapsed() > Duration::from_secs(15) {
+            return Err(format!("the partial file is still there: {left:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    run.quit()
+}
+
+/// The page area's height (device pixels) and the front view's own bounds' height.
+fn heights(s: &Value) -> (i64, i64) {
+    (
+        s["ui"]["page_rect"][3].as_i64().unwrap_or(0),
+        s["probe"]["bounds"][3].as_i64().unwrap_or(0),
+    )
+}
+
+/// `find-count`.
+pub fn find(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/find", "fb-e2e find")?;
+    let before = run.wait_for("the page in place", WAIT, |s| {
+        let (area, view) = heights(s);
+        area > 0 && area == view
+    })?;
+    let (area0, _) = heights(&before);
+    run.cmd(json!({"do": "find", "text": "kiwi"}))?;
+    let s = run.wait_for("three matches, the first active", WAIT, |s| {
+        s["find"]["count"] == 3 && s["find"]["active"] == 1 && s["find"]["readout"] == "1 of 3"
+    })?;
+    check(
+        s["find"]["shown"] == true && s["find"]["text"] == "kiwi",
+        "the bar shows the text",
+        &s,
+    )?;
+    // The bar is a row: the page is live, visible and placed in a shorter area.
+    let s = run.wait_for("the page placed under the bar", WAIT, |s| {
+        let (area, view) = heights(s);
+        area < area0 && view == area
+    })?;
+    check(
+        s["overlay"]["phase"] == "live" && s["probe"]["visible"] == true,
+        "the page is live and visible while the bar is open",
+        &s,
+    )?;
+    check_park(&s)?;
+    let title = run.script(false, "document.title")?;
+    if title != "fb-e2e find" {
+        return Err(format!(
+            "a script in the page while the bar is open: {title}"
+        ));
+    }
+    let first = s["find"]["active"].as_u64().unwrap_or(0);
+    run.cmd(json!({"do": "find-next"}))?;
+    let s = run.wait_for("the next match active", WAIT, |s| {
+        s["find"]["count"] == 3 && s["find"]["active"].as_u64() == Some(first + 1)
+    })?;
+    let second = s["find"]["active"].as_u64().unwrap_or(0);
+    println!(
+        "  matches {} of {}, then {second} after next; readout {}",
+        first, s["find"]["count"], s["find"]["readout"]
+    );
+    run.cmd(json!({"do": "find-prev"}))?;
+    run.wait_for("the previous match active again", WAIT, |s| {
+        s["find"]["active"].as_u64() == Some(first)
+    })?;
+    // A word that is not there.
+    run.cmd(json!({"do": "find", "text": "zebra"}))?;
+    run.wait_for("no matches", WAIT, |s| {
+        s["find"]["count"] == 0 && s["find"]["readout"] == "No matches"
+    })?;
+    run.cmd(json!({"do": "find-close"}))?;
+    run.wait_for("the bar closed and the page area whole again", WAIT, |s| {
+        let (area, view) = heights(s);
+        s["find"]["open"] == false && s["find"]["shown"] == false && area == area0 && view == area0
+    })?;
+    run.quit()
+}

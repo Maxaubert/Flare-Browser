@@ -3,9 +3,33 @@
 //!
 //! Two pages play a site with a login (PR 4): `/login` sets a lasting, HttpOnly cookie (a script cannot
 //! read it; only the server sees it come back), and `/whoami` answers by that cookie, in its title.
+//!
+//! Two files are downloads (PR 6): `/file.bin` is [`FILE_LEN`] known bytes ([`file_bytes`]) sent at once as an
+//! attachment named [`FILE_NAME`], and `/slow.bin` claims [`SLOW_LEN`] bytes but sends a first piece and then a
+//! little at a time, so a test can cancel it while it runs. It stops when the browser goes away, and after
+//! [`SLOW_LIMIT`] at most.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+/// The size of `/file.bin`.
+pub const FILE_LEN: usize = 256 * 1024;
+/// The name `/file.bin` is sent with (a space in it, as real names have).
+pub const FILE_NAME: &str = "fb-e2e file.bin";
+/// The size `/slow.bin` claims (it never sends it all within a test).
+pub const SLOW_LEN: usize = 64 * 1024 * 1024;
+/// The longest `/slow.bin` keeps sending.
+pub const SLOW_LIMIT: Duration = Duration::from_secs(120);
+/// The name `/slow.bin` is sent with.
+pub const SLOW_NAME: &str = "fb-e2e slow.bin";
+
+/// The bytes of `/file.bin`: a pattern that is not the same in any two places near each other.
+pub fn file_bytes() -> Vec<u8> {
+    (0..FILE_LEN)
+        .map(|i| ((i * 31 + i / 251 + 7) % 251) as u8)
+        .collect()
+}
 
 /// The pages, by path: (path, title, body).
 const PAGES: &[(&str, &str, &str)] = &[
@@ -46,6 +70,11 @@ const PAGES: &[(&str, &str, &str)] = &[
         "/scripted",
         "fb-e2e scripted",
         "<p>Opened by window.open.</p>",
+    ),
+    (
+        "/find",
+        "fb-e2e find",
+        "<p>A kiwi is a bird.</p><p style=\"margin-top:900px\">The second kiwi is far down.</p><p style=\"margin-top:900px\">The third kiwi ends the page.</p>",
     ),
     (
         "/auto-popup",
@@ -138,6 +167,14 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
         header.clear();
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
+    let bare = path.split(['?', '#']).next().unwrap_or("");
+    if bare == "/file.bin" {
+        return send_file(stream, FILE_NAME, &file_bytes(), file_bytes().len(), None);
+    }
+    if bare == "/slow.bin" {
+        let first = vec![b's'; 64 * 1024];
+        return send_file(stream, SLOW_NAME, &first, SLOW_LEN, Some(SLOW_LIMIT));
+    }
     let (status, extra, body) = respond(path, &cookie);
     let mut out = stream;
     write!(
@@ -146,6 +183,37 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
         body.len()
     )?;
     out.flush()
+}
+
+/// Sends a download: the head (an attachment of `len` bytes named `name`), then `first`; with `dribble`, then 1 KB
+/// every 100 ms until `len` is sent, the browser goes away or the time is up.
+fn send_file(
+    mut out: TcpStream,
+    name: &str,
+    first: &[u8],
+    len: usize,
+    dribble: Option<Duration>,
+) -> std::io::Result<()> {
+    write!(
+        out,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    )?;
+    out.write_all(first)?;
+    out.flush()?;
+    let Some(limit) = dribble else {
+        return Ok(());
+    };
+    let (t0, mut sent) = (Instant::now(), first.len());
+    let piece = [b's'; 1024];
+    while sent < len && t0.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(100));
+        let n = piece.len().min(len - sent);
+        // A write error: the browser cancelled, or it is gone.
+        out.write_all(&piece[..n])?;
+        out.flush()?;
+        sent += n;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -176,6 +244,23 @@ mod tests {
         );
         assert!(respond("/whoami", "fb_login=yesno").2.contains(LOGGED_OUT));
         assert_eq!(respond("/nope", "").0, "404 Not Found");
+    }
+
+    #[test]
+    fn the_file_is_sent_whole_as_an_attachment() {
+        let base = start().unwrap();
+        let addr = base.trim_start_matches("http://");
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(b"GET /file.bin HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let mut got = Vec::new();
+        s.read_to_end(&mut got).unwrap();
+        let at = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&got[..at]);
+        assert!(head.contains("attachment; filename=\"fb-e2e file.bin\""));
+        assert!(head.contains(&format!("Content-Length: {FILE_LEN}")));
+        assert_eq!(&got[at + 4..], &file_bytes()[..]);
+        assert!(page("/find").unwrap().matches("kiwi").count() == 3);
     }
 
     #[test]

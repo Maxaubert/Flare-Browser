@@ -8,6 +8,7 @@
 //! 127.0.0.1. The app's window is parked off-screen and unfocusable; a scenario fails if it is not.
 //! Processes are found and ended by job and PID only, never by name (build rule 4).
 
+mod downloads;
 mod ext;
 mod server;
 mod session;
@@ -28,6 +29,8 @@ use fb_win::names::{
 };
 /// The title of the boot page.
 const BOOT_TITLE: &str = "fb-e2e boot";
+/// The largest state file read.
+const STATE_MAX: u64 = 32 * 1024 * 1024;
 
 struct Opts {
     exe: PathBuf,
@@ -105,6 +108,9 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("store-bookmark", store::bookmark, Needs::Nothing),
     ("store-suggest", store::suggest, Needs::Nothing),
     ("store-suggest-input", store::suggest_input, Needs::Nothing),
+    ("downloads-save", downloads::save, Needs::Nothing),
+    ("downloads-cancel", downloads::cancel, Needs::Nothing),
+    ("find-count", downloads::find, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
@@ -345,9 +351,14 @@ impl Run {
             .map_err(|e| format!("the job's processes: {e}"))
     }
 
-    /// The app's last written state.
+    /// The app's last written state. Its size is looked at before it is read: a state past [`STATE_MAX`] is
+    /// not one the app writes.
     fn state(&self) -> Option<Value> {
-        let text = std::fs::read_to_string(self.hook().join(STATE_FILE)).ok()?;
+        let path = self.hook().join(STATE_FILE);
+        if std::fs::metadata(&path).ok()?.len() > STATE_MAX {
+            return None;
+        }
+        let text = std::fs::read_to_string(&path).ok()?;
         serde_json::from_str(&text).ok()
     }
 
@@ -498,8 +509,7 @@ impl Run {
             std::thread::sleep(Duration::from_millis(50));
         }
         // The app's own log names the quit step it is stuck in (each step logs its time when done).
-        let log = std::fs::read_to_string(fb_win::paths::log_dir(self.profile()).join("fb.log"))
-            .unwrap_or_default();
+        let log = log_tail(&fb_win::paths::log_dir(self.profile()).join("fb.log"));
         let tail: Vec<&str> = log.lines().rev().take(8).collect();
         let tail: Vec<&str> = tail.into_iter().rev().collect();
         Err(format!(
@@ -525,6 +535,22 @@ impl Drop for Run {
             println!("  kept {}", p.keep().display());
         }
     }
+}
+
+/// The last 64 KB of the app's log (its size is looked at first: a long log is never read whole).
+fn log_tail(path: &Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 64 * 1024;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if f.seek(SeekFrom::Start(len.saturating_sub(TAIL))).is_err() {
+        return String::new();
+    }
+    let mut bytes = Vec::new();
+    let _ = f.take(TAIL).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The window is parked off-screen, unfocusable, off the taskbar and not in the foreground.
@@ -559,6 +585,7 @@ fn check_profile(profile: &Path) -> Result<(), String> {
         fb_win::names::SESSION_FILE,
         fb_win::names::WINDOW_FILE,
         fb_win::names::DB_FILE,
+        fb_win::names::E2E_DOWNLOADS_FOLDER,
         // SQLite's write-ahead log beside it (gone once the file is closed, unless the app was killed).
         "browser.db-wal",
         "browser.db-shm",
