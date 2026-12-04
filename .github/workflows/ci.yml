@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  gates:
+    name: Gates (windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: No em-dashes
+        shell: bash
+        run: bash tools/check-no-emdash.sh
+
+      - name: Identity check
+        shell: bash
+        run: bash tools/check-identity.sh
+
+      # rust-toolchain.toml pins the toolchain (1.99) with rustfmt and clippy; rustup installs it on first use.
+      - name: Toolchain
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        with:
+          tool: cargo-nextest,cargo-deny
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo nextest run --workspace --no-tests=pass --no-fail-fast
+
+      - name: Licences and advisories
+        run: cargo deny check
+
+      - name: Release build
+        run: cargo build --release -p fb -p fb-e2e
+
+      # The e2e suite against the release exe: headless (parked, unfocusable), a throwaway profile per run.
+      # WebView2 Runtime is part of the windows-latest image.
+      - name: E2E
+        shell: bash
+        run: ./target/release/fb-e2e.exe --exe ./target/release/FlareBrowser.exe
+
+      - name: Upload the exe
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: FlareBrowser-${{ github.sha }}
+          path: target/release/FlareBrowser.exe
+          if-no-files-found: ignore
+          retention-days: 7
