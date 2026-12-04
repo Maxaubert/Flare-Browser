@@ -1,18 +1,25 @@
-// The skeleton window (PR 1): a custom title bar with the page's title and the window buttons, and
-// one page area under it. The page itself is a WebView2 child window placed over the page area in
-// device pixels (spec section 3); Slint draws nothing there but the ground. The title bar, its window
-// buttons and the window move area are copied from Flare's `app.slint`.
+// The browser window: the tab sidebar on the left, and on the right the address row (merged with the title
+// bar, the window buttons at its end) over the page area. The page itself is a WebView2 child window placed
+// over the page area in device pixels (spec section 3); Slint draws nothing there but the ground, or the
+// page's still while a menu or a tooltip is open. The title bar's window buttons and move area are copied
+// from Flare's `app.slint`.
 import { Theme, Px } from "theme.slint";
+import { Sidebar, TabRow } from "sidebar.slint";
+import { WebBar } from "bar.slint";
+import { TabMenu } from "menus.slint";
+import { Tip } from "tip.slint";
+
+export { TabRow }
 
 // One window button: an icon drawn as a path, a hover fill, red for Close.
 component TitleButton inherits Rectangle {
     in property <string> commands;
-    in property <length> icon-size: 13px;
+    in property <length> icon-size: 12px;
     in property <float> stroke-units: 1.8;
     in property <bool> danger: false;
     in property <string> label;
     callback clicked();
-    width: 32px;
+    width: 34px;
     height: 28px;
     border-radius: Theme.radius-button;
     background: ta.has-hover ? (root.danger ? Theme.close-hover : Theme.hover-hi) : transparent;
@@ -38,7 +45,7 @@ component TitleButton inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Flare Browser";
+    title: root.window-title;
     no-frame: true;
     background: Theme.ground-solid;
     preferred-width: 1180px;
@@ -46,8 +53,33 @@ export component AppWindow inherits Window {
     min-width: 560px;
     min-height: 400px;
 
-    // The page's title, shown in the title bar.
-    in property <string> page-title;
+    // The page's title, as the taskbar shows it.
+    in property <string> window-title: "Flare Browser";
+    // The sidebar.
+    in property <[TabRow]> rows;
+    in property <bool> collapsed;
+    in property <bool> carrying;
+    // The address row, for the tab in front.
+    in property <string> url;
+    in property <bool> loading;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <int> security;
+    // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
+    in property <bool> show-still;
+    in property <image> still;
+    in property <bool> has-still;
+    // The tab menu.
+    in property <bool> menu-open;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in property <bool> menu-pinned;
+    // The tooltip (Rust shows it after a short wait, once the page is covered).
+    in property <string> tip-text;
+    in property <length> tip-x;
+    in property <length> tip-y;
+    in property <bool> tip-shown;
+
     // The window's scale (device pixels per logical pixel).
     out property <float> scale: 1px / 1phx;
     // The page area in device pixels, read by Rust to place the web view (`SetBounds`).
@@ -55,12 +87,43 @@ export component AppWindow inherits Window {
     out property <int> page-y: round(page.absolute-position.y / 1phx);
     out property <int> page-w: round((page.absolute-position.x + page.width) / 1phx) - self.page-x;
     out property <int> page-h: round((page.absolute-position.y + page.height) / 1phx) - self.page-y;
+    out property <int> sidebar-w: round(side.width / 1phx);
+    // Where the first tab row starts (logical pixels, window coordinates), for the drag's lanes.
+    out property <length> list-top: side.list-top;
+    out property <bool> address-focused: bar.input-has-focus;
+    out property <string> draft: bar.draft;
 
     callback minimize-clicked();
     callback maximize-clicked();
     callback close-clicked();
     // The page area changed size or place: Rust moves the web view.
     callback page-moved();
+    // The sidebar.
+    callback tab-pressed(int, length);
+    callback tab-moved(length);
+    callback tab-released();
+    callback tab-close(int);
+    callback tab-menu(int, length, length);
+    callback new-tab();
+    callback toggle-sidebar();
+    // The address row.
+    callback back();
+    callback forward();
+    callback reload();
+    callback stop();
+    callback submit(string);
+    callback address-escape();
+    // The tab menu.
+    callback menu-picked(int);
+    callback menu-dismissed();
+    // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
+    callback tip(string, length, length, length, length);
+    // A key the window's own widgets did not take: true when it was one of the app's chords.
+    callback key(string, bool, bool, bool, bool) -> bool;
+
+    public function focus-address() { bar.focus-address(); }
+    // Lets the address field go (the page takes the keys back).
+    public function blur-address() { keys.focus(); }
 
     changed page-w => { root.page-moved(); }
     changed page-h => { root.page-moved(); }
@@ -69,68 +132,120 @@ export component AppWindow inherits Window {
     changed scale => { Px.scale = root.scale; }
     init => { Px.scale = root.scale; }
 
-    VerticalLayout {
-        title-bar := Rectangle {
-            height: Theme.bar-height;
-            background: Theme.title;
-            WindowMoveArea {
-                x: 0px;
-                y: 0px;
-                width: parent.width - buttons.width;
-                height: parent.height;
+    // The app's chords, wherever the keys are in the window (the page's own keys come through its hook).
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
+                return accept;
             }
-            Text {
-                x: 12px;
-                width: parent.width - buttons.width - 24px;
-                height: parent.height;
-                text: root.page-title == "" ? "Flare Browser" : root.page-title;
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: Theme.text;
-                vertical-alignment: center;
-                overflow: elide;
+            reject
+        }
+
+        HorizontalLayout {
+            side := Sidebar {
+                width: root.collapsed ? 48px : 224px;
+                rows: root.rows;
+                collapsed: root.collapsed;
+                carrying: root.carrying;
+                tab-pressed(i, y) => { root.tab-pressed(i, y); }
+                tab-moved(y) => { root.tab-moved(y); }
+                tab-released => { root.tab-released(); }
+                tab-close(i) => { root.tab-close(i); }
+                tab-menu(i, x, y) => { root.tab-menu(i, x, y); }
+                new-tab => { root.new-tab(); }
+                toggle => { root.toggle-sidebar(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
-            buttons := HorizontalLayout {
-                x: parent.width - self.width;
-                width: 122px;
-                padding-left: 8px;
-                padding-right: 6px;
-                spacing: 4px;
-                alignment: end;
-                VerticalLayout {
-                    alignment: center;
-                    TitleButton {
-                        label: "Minimize";
-                        commands: "M6 12h12";
-                        clicked => { root.minimize-clicked(); }
+            VerticalLayout {
+                top-row := Rectangle {
+                    height: Theme.bar-height;
+                    background: Theme.title;
+                    WindowMoveArea {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width - buttons.width;
+                        height: parent.height;
+                    }
+                    bar := WebBar {
+                        x: 0px;
+                        width: min(parent.width - buttons.width - 8px, 1100px);
+                        height: parent.height;
+                        url: root.url;
+                        loading: root.loading;
+                        can-back: root.can-back;
+                        can-forward: root.can-forward;
+                        security: root.security;
+                        back => { root.back(); }
+                        forward => { root.forward(); }
+                        reload => { root.reload(); }
+                        stop => { root.stop(); }
+                        submit(t) => { root.submit(t); }
+                        escape => { root.address-escape(); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    }
+                    buttons := HorizontalLayout {
+                        x: parent.width - self.width;
+                        width: 118px;
+                        padding-right: 4px;
+                        spacing: 0px;
+                        alignment: end;
+                        VerticalLayout {
+                            alignment: center;
+                            TitleButton {
+                                label: "Minimize";
+                                commands: "M6 12h12";
+                                clicked => { root.minimize-clicked(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            TitleButton {
+                                label: "Maximize";
+                                commands: "M7.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5v-9a1.5 1.5 0 0 1 1.5-1.5z";
+                                clicked => { root.maximize-clicked(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            TitleButton {
+                                label: "Close";
+                                danger: true;
+                                commands: "M7 7l10 10M17 7L7 17";
+                                clicked => { root.close-clicked(); }
+                            }
+                        }
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    TitleButton {
-                        label: "Maximize";
-                        commands: "M7.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5v-9a1.5 1.5 0 0 1 1.5-1.5z";
-                        clicked => { root.maximize-clicked(); }
+                page := Rectangle {
+                    background: Theme.ground;
+                    if root.show-still && root.has-still: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.still;
+                        image-fit: fill;
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    TitleButton {
-                        label: "Close";
-                        danger: true;
-                        commands: "M7 7l10 10M17 7L7 17";
-                        clicked => { root.close-clicked(); }
-                    }
-                }
-            }
-            Rectangle {
-                y: parent.height - Px.hair();
-                height: Px.hair();
-                background: Theme.divider;
             }
         }
-        page := Rectangle {
-            background: Theme.ground;
-        }
+    }
+
+    if root.menu-open: TabMenu {
+        width: root.width;
+        height: root.height;
+        at-x: root.menu-x;
+        at-y: root.menu-y;
+        pinned: root.menu-pinned;
+        picked(i) => { root.menu-picked(i); }
+        dismissed => { root.menu-dismissed(); }
+    }
+
+    tip := Tip {
+        width: root.width;
+        height: root.height;
+        text: root.tip-text;
+        at-x: root.tip-x;
+        at-y: root.tip-y;
+        visible-tip: root.tip-shown;
+        side: 0;
     }
 }

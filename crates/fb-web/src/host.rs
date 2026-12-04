@@ -14,8 +14,8 @@
 //! There is one environment and one profile for the whole app (spec section 4.2), made when the first view
 //! opens and dropped with the last. The profile is the folder the caller gives (`<profile>\WebView2`), never
 //! the user's own Edge profile. Permissions are denied ([`crate::walls`]). A page's request for a window of
-//! its own after the person's click opens in the view that asked for now (pop-ups as tabs come with the tab
-//! sidebar, PR 3); a request no click started opens nothing ([`popup_plan`]). A navigation of the main frame
+//! its own after the person's click opens as a new tab ([`WebEvent::NewTab`]); a request no click started opens
+//! nothing ([`popup_plan`]). A page's icon is read when it changes ([`WebEvent::Favicon`]). A navigation of the main frame
 //! to anything but http, https, `about:blank` or the page's own `blob:` is cancelled; a link to an app
 //! (`bankid:`, `mailto:`) is told to the window ([`WebEvent::AppLink`]) and the browser's own launch is always
 //! cancelled. A download waits for the window's yes ([`WebEvent::Download`], `answer_download`). A process
@@ -38,10 +38,11 @@ use webview2_com::{
     CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
     CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, DocumentTitleChangedEventHandler,
-    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler,
-    HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
+    FocusChangedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
+    LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ServerCertificateErrorDetectedEventHandler,
     SourceChangedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
 };
@@ -676,6 +677,7 @@ impl WebHost {
             let _ = unsafe { webview.add_DocumentTitleChanged(&h, &mut token) };
         }
         take_new_windows(&webview, ViewSink::new(&self.sink, slot), app_links.clone());
+        read_favicons(&webview, ViewSink::new(&self.sink, slot));
         ask_external_uris(&webview, app_links);
         deny_permissions(&webview, ViewSink::new(&self.sink, slot));
         log_cert_errors(&webview, ViewSink::new(&self.sink, slot));
@@ -994,9 +996,10 @@ impl WebHost {
     }
 }
 
-/// A page's answer to a request for a window ([`popup_plan`]): one after the person's click opens in the
-/// view that asked for now (as tabs come with PR 3); a request no click started, or an address that may
-/// not open, opens nothing. Every request is noted for the log by site.
+/// A page's answer to a request for a window ([`popup_plan`]): one after the person's click opens as a new
+/// tab beside the page ([`WebEvent::NewTab`]); a request no click started, or an address that may not open,
+/// opens nothing. The new tab is a page of its own, so `window.opener` is not kept. Every request is noted for
+/// the log by site.
 fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) {
     let h = NewWindowRequestedEventHandler::create(Box::new(move |w, args| {
         let (Some(w), Some(args)) = (w, args) else {
@@ -1046,11 +1049,9 @@ fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) 
         let _ = unsafe { args.SetHandled(true) };
         match plan {
             PopupPlan::InPlace | PopupPlan::Popup => {
-                // A blank pop-up the page means to write into has nothing to show in place.
+                // A blank pop-up the page means to write into has nothing to show in a tab of its own.
                 if !uri.trim().is_empty() && !uri.eq_ignore_ascii_case("about:blank") {
-                    let u = wide(&uri);
-                    // SAFETY: `w` is live; `u` is NUL-terminated and outlives the call.
-                    let _ = unsafe { w.Navigate(PCWSTR(u.as_ptr())) };
+                    events.send(|tab| WebEvent::NewTab { tab, url: uri });
                 }
             }
             PopupPlan::Refuse(why) => {
@@ -1065,6 +1066,41 @@ fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) 
     // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
     let _ = unsafe { webview.add_NewWindowRequested(&h, &mut token) };
 }
+
+/// The page's icon, read as PNG each time it changes. A runtime too old to say it (no `ICoreWebView2_15`)
+/// leaves every tab with the app's own icon.
+fn read_favicons(webview: &ICoreWebView2, events: ViewSink) {
+    let Ok(w15) = webview.cast::<ICoreWebView2_15>() else {
+        return;
+    };
+    let h = FaviconChangedEventHandler::create(Box::new(move |w, _args| {
+        let Some(w15) = w.and_then(|w| w.cast::<ICoreWebView2_15>().ok()) else {
+            return Ok(());
+        };
+        let done_events = events.clone();
+        let done = GetFaviconCompletedHandler::create(Box::new(move |err, stream| {
+            let png = err
+                .ok()
+                .and(stream)
+                .and_then(|s| read_stream(&s))
+                .filter(|b| b.len() <= FAVICON_MAX);
+            done_events.send(|tab| WebEvent::Favicon { tab, png });
+            Ok(())
+        }));
+        // SAFETY: `w15` and the handler are live COM objects.
+        let r = unsafe { w15.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &done) };
+        if r.is_err() {
+            events.send(|tab| WebEvent::Favicon { tab, png: None });
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: `w15` and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { w15.add_FaviconChanged(&h, &mut token) };
+}
+
+/// The largest page icon taken in (a page icon is a few kilobytes; a huge one is dropped).
+const FAVICON_MAX: usize = 512 * 1024;
 
 /// Every permission is denied ([`walls::permission_allowed`]: camera, microphone, location, notifications,
 /// clipboard ...), and the denial is noted for the diagnostics log: the permission's word and the asking site.

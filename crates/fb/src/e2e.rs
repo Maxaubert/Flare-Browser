@@ -8,6 +8,10 @@
 //! - The runner asks the app to run one script by writing `script.json` (`{"id", "view", "js"}`, `view`
 //!   `page` or `popup`); the app takes the file every 50 ms and writes the answer under `scripts` in the
 //!   state. These are the runner's own scripts, read only from the run's own profile under `--e2e`.
+//! - The runner asks the app to do one thing the person would by writing `cmd.json` (`{"id", "do", ...}`,
+//!   see [`Cmd`]): a key goes through the same handler as a real key press, a click through the same
+//!   callback as the sidebar's. The app writes the id under `cmd_done` once it is done. No input ever goes
+//!   through the system (build rule 3: the window is unfocusable and nothing may type into another app).
 //!
 //! The app and the runner (`tools/e2e`) read these names from `fb_win::names`.
 
@@ -15,11 +19,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::shell::{ExtPlan, ExtState, PageState, Shell, TAB};
-use fb_web::ControllerProbe;
+use crate::shell::{ExtPlan, ExtState, PageState, Shell};
+use fb_tabs::keymap::{Key, vk};
+use fb_web::url::Phase;
+use fb_web::{ControllerProbe, Slot};
 
 use fb_win::names::{
-    E2E_QUIT_FILE as QUIT_FILE, E2E_SCRIPT_FILE as SCRIPT_FILE, E2E_STATE_FILE as STATE_FILE,
+    E2E_CMD_FILE as CMD_FILE, E2E_QUIT_FILE as QUIT_FILE, E2E_SCRIPT_FILE as SCRIPT_FILE,
+    E2E_STATE_FILE as STATE_FILE,
 };
 
 /// A script the runner asked for.
@@ -44,6 +51,109 @@ pub fn parse_script(text: &str) -> Option<ScriptAsk> {
         popup,
         js: v["js"].as_str()?.to_string(),
     })
+}
+
+/// One thing the runner asks the app to do, as the person would.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cmd {
+    /// A key press (`"key": "ctrl+shift+tab"`), with `"repeat": true` for an autorepeat.
+    Key { key: Key, repeat: bool },
+    /// Ctrl let go (ends a Ctrl+Tab walk).
+    CtrlUp,
+    /// Text typed into the address field, then Enter.
+    Address(String),
+    /// A click on the tab row at `index`.
+    Pick(usize),
+    /// A click on the row's close button.
+    Close(usize),
+    /// The new tab button.
+    NewTab,
+    /// A right click on the row at `index`: the tab menu.
+    Menu(usize),
+    /// A row of the open menu (its place).
+    MenuPick(i32),
+    /// A click outside the open menu.
+    MenuClose,
+    /// The sidebar's collapse button.
+    Sidebar,
+    /// The window's size in device pixels.
+    Resize(u32, u32),
+    /// A drag of the row at `from` to the slot `to` (in the list as it is).
+    Drag { from: usize, to: usize },
+    /// A DevTools Protocol call in the tab in front (a click the page sees as the person's); the answer is
+    /// kept under `scripts` by the command's id.
+    Cdp { method: String, params: String },
+}
+
+/// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
+pub fn parse_key(text: &str) -> Option<Key> {
+    let mut k = Key::new(0, false, false, false);
+    for part in text.split('+').map(str::trim) {
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" => k.ctrl = true,
+            "shift" => k.shift = true,
+            "alt" => k.alt = true,
+            "tab" => k.vk = vk::TAB,
+            "left" => k.vk = vk::LEFT,
+            "right" => k.vk = vk::RIGHT,
+            "pgup" => k.vk = vk::PRIOR,
+            "pgdn" => k.vk = vk::NEXT,
+            "esc" => k.vk = vk::ESCAPE,
+            "enter" => k.vk = vk::RETURN,
+            f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok() => {
+                let n: u32 = f[1..].parse().ok()?;
+                if !(1..=12).contains(&n) {
+                    return None;
+                }
+                k.vk = 0x6F + n;
+            }
+            c if c.len() == 1 => {
+                let ch = c.chars().next()?;
+                if !ch.is_ascii_alphanumeric() {
+                    return None;
+                }
+                k.vk = u32::from(ch.to_ascii_uppercase());
+            }
+            _ => return None,
+        }
+    }
+    (k.vk != 0).then_some(k)
+}
+
+/// Reads a `cmd.json` request: its id and what to do.
+pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let id = v["id"].as_u64()?;
+    let index = |name: &str| v[name].as_u64().and_then(|n| usize::try_from(n).ok());
+    let cmd = match v["do"].as_str()? {
+        "key" => Cmd::Key {
+            key: parse_key(v["key"].as_str()?)?,
+            repeat: v["repeat"].as_bool().unwrap_or(false),
+        },
+        "ctrl-up" => Cmd::CtrlUp,
+        "address" => Cmd::Address(v["text"].as_str()?.to_string()),
+        "pick" => Cmd::Pick(index("index")?),
+        "close" => Cmd::Close(index("index")?),
+        "new-tab" => Cmd::NewTab,
+        "menu" => Cmd::Menu(index("index")?),
+        "menu-pick" => Cmd::MenuPick(i32::try_from(v["item"].as_i64()?).ok()?),
+        "menu-close" => Cmd::MenuClose,
+        "sidebar" => Cmd::Sidebar,
+        "resize" => Cmd::Resize(
+            u32::try_from(v["w"].as_u64()?).ok()?,
+            u32::try_from(v["h"].as_u64()?).ok()?,
+        ),
+        "drag" => Cmd::Drag {
+            from: index("from")?,
+            to: index("to")?,
+        },
+        "cdp" => Cmd::Cdp {
+            method: v["method"].as_str()?.to_string(),
+            params: v["params"].as_str().unwrap_or("{}").to_string(),
+        },
+        _ => return None,
+    };
+    Some((id, cmd))
 }
 
 pub struct Hook {
@@ -81,6 +191,21 @@ impl Hook {
         ask
     }
 
+    /// Takes the runner's command, if one is there (the file is removed, so it runs once). A command that
+    /// cannot be read is dropped; its id, when it has one, is still reported done (with nothing done), so the
+    /// runner does not wait for it.
+    pub fn take_cmd(&self) -> Option<Result<(u64, Cmd), Option<u64>>> {
+        let path = self.dir.join(CMD_FILE);
+        let text = std::fs::read_to_string(&path).ok()?;
+        let _ = std::fs::remove_file(&path);
+        Some(parse_cmd(&text).ok_or_else(|| {
+            log::warn!("e2e: a command could not be read");
+            serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["id"].as_u64())
+        }))
+    }
+
     /// Has the runner asked for a quit?
     pub fn quit_asked(&self) -> bool {
         self.dir.join(QUIT_FILE).exists()
@@ -116,6 +241,64 @@ fn page_json(page: &PageState) -> Value {
         "loaded": page.loaded,
         "failed": page.failed,
     })
+}
+
+/// What the window itself says (the glue reads it from Slint): the address field, the page area it lays out,
+/// the sidebar's width and the last command done.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UiFacts {
+    /// The address field's text and whether it holds the keys.
+    pub address: String,
+    pub address_focused: bool,
+    /// The page area as Slint lays it out (device pixels).
+    pub page_rect: (i32, i32, i32, i32),
+    /// The sidebar's width (device pixels).
+    pub sidebar_w: i32,
+    /// The window's client size (device pixels).
+    pub window: (i32, i32),
+    /// The tab menu is drawn.
+    pub menu_shown: bool,
+    /// A still is drawn in the page area, and whether it holds a picture.
+    pub still_shown: bool,
+    pub still_picture: bool,
+    /// The id of the last command done.
+    pub cmd_done: u64,
+}
+
+fn phase_word(p: Phase) -> &'static str {
+    match p {
+        Phase::Hidden => "hidden",
+        Phase::Live => "live",
+        Phase::Capturing(_) => "capturing",
+        Phase::Still => "still",
+    }
+}
+
+/// Every tab: its page, whether it is in front, and what its view says of itself.
+pub fn tabs_json(shell: &Shell) -> Value {
+    let web = shell.web();
+    let active = shell.active();
+    Value::Array(
+        shell
+            .tabs()
+            .tabs()
+            .iter()
+            .map(|t| {
+                let page = shell.page_of(&t.id).cloned().unwrap_or_default();
+                let mut v = page_json(&page);
+                v["id"] = json!(t.id);
+                v["pinned"] = json!(t.pinned);
+                v["active"] = json!(Some(t.id.as_str()) == active);
+                v["loading"] = json!(page.loading);
+                v["can_back"] = json!(page.can_back);
+                v["can_forward"] = json!(page.can_forward);
+                v["favicon"] = json!(page.favicon.as_ref().map(Vec::len));
+                v["opened"] = json!(page.opened);
+                v["probe"] = probe_json(web.probe(&t.id).as_ref());
+                v
+            })
+            .collect(),
+    )
 }
 
 /// The extension part of the state: the plan, what the engine said, and the popup view.
@@ -159,18 +342,58 @@ pub fn scripts_json(shell: &Shell) -> Value {
     Value::Object(map)
 }
 
-/// The whole state of a run of the shell.
-pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park) -> Value {
+/// The whole state of a run of the shell. The top level (`url`, `title`, `loaded`, `probe`) is the tab in
+/// front's, so a scenario with one tab reads it as before; `tabs` holds every tab.
+pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Value {
     let web = shell.web();
-    let mut v = state_json(hwnd, shell.page(), web.probe(TAB).as_ref(), park);
+    let active = shell.active().unwrap_or_default();
+    let mut v = state_json(hwnd, shell.page(), web.probe(active).as_ref(), park);
     v["runtime"] = json!(shell.runtime());
+    let ext_tab = shell.ext_tab().unwrap_or_default();
     v["extension"] = ext_json(
         shell.ext_plan(),
         shell.ext_state(),
         shell.popup(),
-        web.probe_view(&fb_web::Slot::overlay(TAB)).as_ref(),
+        web.probe_view(&Slot::overlay(ext_tab)).as_ref(),
     );
     v["scripts"] = scripts_json(shell);
+    v["tabs"] = tabs_json(shell);
+    v["active"] = json!(shell.active());
+    v["active_index"] = json!(shell.active().and_then(|a| shell.tabs().index_of(a)));
+    v["mru"] = json!(shell.tabs().mru());
+    v["walking"] = json!(shell.walking());
+    v["controllers"] = json!(web.controllers());
+    let b = shell.bounds();
+    v["bounds"] = json!([b.x, b.y, b.w, b.h]);
+    v["sidebar"] = json!({
+        "mode": shell.sidebar().word(),
+        "width": ui.sidebar_w,
+    });
+    let (still, _) = shell.still();
+    v["overlay"] = json!({
+        "menu": shell.menu_tab(),
+        "phase": phase_word(shell.phase()),
+        "still_bytes": still.map(<[u8]>::len),
+        "menu_shown": ui.menu_shown,
+        "still_shown": ui.still_shown,
+        "still_picture": ui.still_picture,
+    });
+    v["ui"] = json!({
+        "address": ui.address,
+        "address_focused": ui.address_focused,
+        "page_rect": [ui.page_rect.0, ui.page_rect.1, ui.page_rect.2, ui.page_rect.3],
+        "window": [ui.window.0, ui.window.1],
+    });
+    let view = shell.view();
+    v["bar"] = json!({
+        "address": view.address,
+        "security": view.security.word(),
+        "loading": view.loading,
+        "can_back": view.can_back,
+        "can_forward": view.can_forward,
+        "window_title": view.window_title,
+    });
+    v["cmd_done"] = json!(ui.cmd_done);
     v
 }
 
@@ -222,6 +445,7 @@ mod tests {
             title: "fb-e2e boot".into(),
             loaded: 1,
             failed: None,
+            ..PageState::default()
         };
         let probe = ControllerProbe {
             bounds: PhysRect {
@@ -267,6 +491,93 @@ mod tests {
         ] {
             assert_eq!(parse_script(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn keys_are_read_as_the_runner_names_them() {
+        assert_eq!(
+            parse_key("ctrl+t"),
+            Some(Key::new(vk::T, true, false, false))
+        );
+        assert_eq!(
+            parse_key("Ctrl+Shift+Tab"),
+            Some(Key::new(vk::TAB, true, true, false))
+        );
+        assert_eq!(
+            parse_key("alt+left"),
+            Some(Key::new(vk::LEFT, false, false, true))
+        );
+        assert_eq!(parse_key("f5"), Some(Key::new(vk::F5, false, false, false)));
+        assert_eq!(
+            parse_key("ctrl+1"),
+            Some(Key::new(vk::KEY_1, true, false, false))
+        );
+        assert_eq!(parse_key("ctrl+pgdn").map(|k| k.vk), Some(vk::NEXT));
+        for bad in ["", "ctrl", "ctrl+", "f13", "ctrl+%", "banana"] {
+            assert_eq!(parse_key(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn commands_are_read_with_their_ids_and_bad_ones_dropped() {
+        assert_eq!(
+            parse_cmd(r#"{"id":1,"do":"key","key":"ctrl+w"}"#),
+            Some((
+                1,
+                Cmd::Key {
+                    key: Key::new(vk::W, true, false, false),
+                    repeat: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":2,"do":"address","text":"a.example"}"#),
+            Some((2, Cmd::Address("a.example".into())))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"drag","from":0,"to":3}"#),
+            Some((3, Cmd::Drag { from: 0, to: 3 }))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"resize","w":900,"h":600}"#),
+            Some((4, Cmd::Resize(900, 600)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"menu-pick","item":2}"#),
+            Some((5, Cmd::MenuPick(2)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":6,"do":"cdp","method":"Runtime.evaluate","params":"{}"}"#),
+            Some((
+                6,
+                Cmd::Cdp {
+                    method: "Runtime.evaluate".into(),
+                    params: "{}".into()
+                }
+            ))
+        );
+        for bad in [
+            "",
+            r#"{"do":"new-tab"}"#,
+            r#"{"id":1,"do":"fly"}"#,
+            r#"{"id":1,"do":"pick"}"#,
+            r#"{"id":1,"do":"key","key":"nope"}"#,
+        ] {
+            assert_eq!(parse_cmd(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_command_file_is_taken_once_and_a_bad_one_still_names_its_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let hook = Hook::new(dir.path()).unwrap();
+        assert_eq!(hook.take_cmd(), None);
+        let file = dir.path().join("e2e").join(CMD_FILE);
+        std::fs::write(&file, r#"{"id":7,"do":"new-tab"}"#).unwrap();
+        assert_eq!(hook.take_cmd(), Some(Ok((7, Cmd::NewTab))));
+        assert_eq!(hook.take_cmd(), None);
+        std::fs::write(&file, r#"{"id":8,"do":"fly"}"#).unwrap();
+        assert_eq!(hook.take_cmd(), Some(Err(Some(8))));
     }
 
     #[test]

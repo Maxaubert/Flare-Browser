@@ -1,0 +1,42 @@
+// The tab list's scroll thumb (copied from Flare's `scrollbar.slint`, its `ViewThumb`): 4 px, the ink at 30
+// percent, shown only while the list moves. It takes no pointer.
+
+import { Theme, Px, Motion } from "theme.slint";
+
+export component ViewThumb inherits Rectangle {
+    in property <length> view-h;
+    in property <length> content-h;
+    in property <length> scrolled;   // the viewport's offset, negative or zero
+    // True from a scroll until the view has been still for `rest`.
+    out property <bool> awake: false;
+    property <duration> rest: 1000ms;
+    visible: root.content-h > root.view-h + 1px;
+    width: Px.snap(4px);
+    height: root.view-h;
+    changed scrolled => {
+        root.awake = true;
+        still.running = false;
+        still.running = true;
+    }
+    still := Timer {
+        interval: root.rest;
+        running: false;
+        triggered => {
+            root.awake = false;
+            self.running = false;
+        }
+    }
+    thumb := Rectangle {
+        property <length> len: max(Px.snap(24px), root.view-h * root.view-h / max(root.content-h, 1px));
+        property <length> travel: root.view-h - self.len;
+        property <float> at: root.content-h > root.view-h ? min(1.0, max(0.0, -root.scrolled / (root.content-h - root.view-h))) : 0.0;
+        x: 0px;
+        y: Px.snap(self.at * self.travel);
+        width: parent.width;
+        height: Px.snap(self.len);
+        border-radius: self.width / 2;
+        background: Theme.text.with-alpha(0.3);
+        opacity: root.awake ? 1 : 0;
+        animate opacity { duration: root.awake ? Motion.d(80ms) : Motion.d(400ms); easing: ease-out; }
+    }
+}

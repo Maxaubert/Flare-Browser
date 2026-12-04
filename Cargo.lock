@@ -1253,14 +1253,17 @@ dependencies = [
  "embed-resource",
  "env_logger",
  "fb-ext",
+ "fb-tabs",
  "fb-web",
  "fb-win",
  "log",
+ "png",
  "raw-window-handle",
  "serde_json",
  "slint",
  "slint-build",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
