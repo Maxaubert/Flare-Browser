@@ -79,6 +79,9 @@ export component AppWindow inherits Window {
     in property <length> tip-x;
     in property <length> tip-y;
     in property <bool> tip-shown;
+    // The bubble's size for the tooltip text set now.
+    out property <length> tip-w: tip.tip-w;
+    out property <length> tip-h: tip.tip-h;
 
     // The window's scale (device pixels per logical pixel).
     out property <float> scale: 1px / 1phx;
@@ -122,6 +125,8 @@ export component AppWindow inherits Window {
     callback key(string, bool, bool, bool, bool) -> bool;
 
     public function focus-address() { bar.focus-address(); }
+    // The tab in front changed: the address field shows its address.
+    public function show-address() { bar.show-address(); }
     // Lets the address field go (the page takes the keys back).
     public function blur-address() { keys.focus(); }
 

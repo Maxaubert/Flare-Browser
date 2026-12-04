@@ -1029,8 +1029,9 @@ fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) 
             return Ok(());
         }
         let mut plan = popup_plan(&uri, name.as_deref(), features, user, (0, 0));
+        let blob = plan == PopupPlan::Refuse(PopupRefusal::Scheme) && own_blob(&uri, &from);
         // A blob the page made itself opens after the person's click; another site's stays refused.
-        if plan == PopupPlan::Refuse(PopupRefusal::Scheme) && own_blob(&uri, &from) {
+        if blob {
             plan = if user {
                 PopupPlan::InPlace
             } else {
@@ -1047,24 +1048,52 @@ fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) 
         events.send(|tab| WebEvent::Note { tab, note });
         // SAFETY: `args` is live for the whole callback.
         let _ = unsafe { args.SetHandled(true) };
-        match plan {
-            PopupPlan::InPlace | PopupPlan::Popup => {
-                // A blank pop-up the page means to write into has nothing to show in a tab of its own.
-                if !uri.trim().is_empty() && !uri.eq_ignore_ascii_case("about:blank") {
-                    events.send(|tab| WebEvent::NewTab { tab, url: uri });
-                }
+        match window_route(plan, blob, &uri) {
+            WindowRoute::NewTab => events.send(|tab| WebEvent::NewTab { tab, url: uri }),
+            WindowRoute::InPlace => {
+                let u = wide(&uri);
+                // SAFETY: `w` is live; `u` is NUL-terminated and outlives the call.
+                let _ = unsafe { w.Navigate(PCWSTR(u.as_ptr())) };
             }
-            PopupPlan::Refuse(why) => {
-                if why == PopupRefusal::Scheme {
-                    events.send(|tab| WebEvent::Refused { tab, url: uri });
-                }
-            }
+            WindowRoute::Refused => events.send(|tab| WebEvent::Refused { tab, url: uri }),
+            WindowRoute::Nothing => {}
         }
         Ok(())
     }));
     let mut token = 0i64;
     // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
     let _ = unsafe { webview.add_NewWindowRequested(&h, &mut token) };
+}
+
+/// Where a page's request for a window goes, once [`popup_plan`] decided it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowRoute {
+    /// A tab of its own beside the page.
+    NewTab,
+    /// The page that asked goes there itself: a `blob:` it made. A new tab could not open it (a new view's
+    /// first navigation has no page to own the blob, so the navigation wall would cancel it).
+    InPlace,
+    /// A navigation that may not open here: said to the window.
+    Refused,
+    Nothing,
+}
+
+/// The route of a request: `own_blob` is a `blob:` of the asking page's own origin.
+fn window_route(plan: PopupPlan, own_blob: bool, uri: &str) -> WindowRoute {
+    match plan {
+        PopupPlan::InPlace | PopupPlan::Popup => {
+            // A blank pop-up the page means to write into has nothing to show in a tab of its own.
+            if uri.trim().is_empty() || uri.trim().eq_ignore_ascii_case("about:blank") {
+                WindowRoute::Nothing
+            } else if own_blob {
+                WindowRoute::InPlace
+            } else {
+                WindowRoute::NewTab
+            }
+        }
+        PopupPlan::Refuse(PopupRefusal::Scheme) => WindowRoute::Refused,
+        PopupPlan::Refuse(_) => WindowRoute::Nothing,
+    }
 }
 
 /// The page's icon, read as PNG each time it changes. A runtime too old to say it (no `ICoreWebView2_15`)
@@ -1673,6 +1702,45 @@ fn autofill_on(webview: &ICoreWebView2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pages_own_blob_opens_in_place_and_other_pop_ups_as_tabs() {
+        let blob = "blob:https://shop.example/5f2c";
+        let from = "https://shop.example/receipt";
+        // As take_new_windows decides it: the plan refuses the scheme, the own-blob rule lets a click open it.
+        assert_eq!(
+            popup_plan(blob, None, false, true, (0, 0)),
+            PopupPlan::Refuse(PopupRefusal::Scheme)
+        );
+        assert!(own_blob(blob, from));
+        assert_eq!(
+            window_route(PopupPlan::InPlace, true, blob),
+            WindowRoute::InPlace
+        );
+        // Another site's blob stays refused.
+        assert!(!own_blob(blob, "https://other.example/"));
+        assert_eq!(
+            window_route(PopupPlan::Refuse(PopupRefusal::Scheme), false, blob),
+            WindowRoute::Refused
+        );
+        let link = "https://shop.example/help";
+        assert_eq!(
+            window_route(PopupPlan::InPlace, false, link),
+            WindowRoute::NewTab
+        );
+        assert_eq!(
+            window_route(PopupPlan::Popup, false, link),
+            WindowRoute::NewTab
+        );
+        assert_eq!(
+            window_route(PopupPlan::Popup, false, "about:blank"),
+            WindowRoute::Nothing
+        );
+        assert_eq!(
+            window_route(PopupPlan::Refuse(PopupRefusal::Blocked), false, link),
+            WindowRoute::Nothing
+        );
+    }
 
     #[test]
     fn a_rect_goes_to_win32_and_back_unchanged() {

@@ -55,9 +55,11 @@ pub enum Chord {
 
 /// Win32 virtual-key codes the table uses.
 pub mod vk {
+    pub const BACK: u32 = 0x08;
     pub const TAB: u32 = 0x09;
     pub const RETURN: u32 = 0x0D;
     pub const ESCAPE: u32 = 0x1B;
+    pub const DELETE: u32 = 0x2E;
     pub const PRIOR: u32 = 0x21;
     pub const NEXT: u32 = 0x22;
     pub const LEFT: u32 = 0x25;
@@ -134,6 +136,9 @@ pub fn vk_of_slint(text: &str) -> Option<u32> {
         '\t' | '\u{19}' => Some(vk::TAB),
         '\r' | '\n' => Some(vk::RETURN),
         '\u{1b}' => Some(vk::ESCAPE),
+        // Slint's own Backspace and Delete: never read as Ctrl+H.
+        '\u{8}' => Some(vk::BACK),
+        '\u{7f}' => Some(vk::DELETE),
         '\u{F700}' => Some(vk::UP),
         '\u{F701}' => Some(vk::DOWN),
         '\u{F702}' => Some(vk::LEFT),
@@ -253,6 +258,12 @@ mod tests {
         assert_eq!(vk_of_slint("\u{F708}"), Some(vk::F5));
         assert_eq!(vk_of_slint("\u{F709}"), Some(vk::F6));
         assert_eq!(vk_of_slint("\u{F72D}"), Some(vk::NEXT));
+        assert_eq!(vk_of_slint("\u{8}"), Some(vk::BACK));
+        assert_eq!(vk_of_slint("\u{7f}"), Some(vk::DELETE));
+        assert_eq!(
+            vk_of_slint("\u{8}").and_then(|v| chord_of(&Key::new(v, true, false, false))),
+            None
+        );
         assert_eq!(vk_of_slint(""), None);
         assert_eq!(vk_of_slint("ab"), None);
         assert_eq!(vk_of_slint("\u{e9}"), None);

@@ -16,7 +16,7 @@
 //!   opens in an overlay view above the page, once the page has loaded. When the engine does not answer
 //!   within [`EXT_TIMEOUT`], the page goes to its address anyway and the state says why.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ use fb_tabs::model::TabModel;
 use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
-use fb_web::url::{CAPTURE_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search, step};
+use fb_web::url::{CAPTURE_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search, site_of, step};
 use fb_web::{LoadedExtension, Nav, Slot, WebBackend, WebEvent};
 
 /// The page a new tab opens.
@@ -61,6 +61,10 @@ pub struct PageState {
     pub favicon_gen: u64,
     /// Pop-ups the page opened as tabs.
     pub opened: u32,
+    /// The address the engine last said it shows (`url` runs ahead of it while a typed address loads).
+    pub committed: String,
+    /// The number of the navigation that began last.
+    pub nav: u64,
 }
 
 /// How safe the page's connection is, as the address bar shows it.
@@ -70,6 +74,8 @@ pub enum Security {
     Secure,
     /// `http:`.
     Plain,
+    /// `https:` from a site whose certificate the engine refused (the person went on past its warning).
+    Broken,
     /// Anything else (`about:blank`, an extension page).
     None,
 }
@@ -90,7 +96,17 @@ impl Security {
         match self {
             Security::Secure => "secure",
             Security::Plain => "plain",
+            Security::Broken => "broken",
             Security::None => "none",
+        }
+    }
+
+    /// The security of the page at `url`: as its scheme says, unless its site's certificate was refused
+    /// (`cert_errors`, the sites of every tab: the engine's exception for a site holds for the whole profile).
+    pub fn of_page(url: &str, cert_errors: &BTreeSet<String>) -> Self {
+        match Self::of(url) {
+            Security::Secure if cert_errors.contains(&site_of(url)) => Security::Broken,
+            s => s,
         }
     }
 }
@@ -244,6 +260,10 @@ pub struct Shell {
     menu: Option<String>,
     /// A tooltip is shown (it may reach over the page).
     tip: bool,
+    /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
+    focus_when_ready: Option<String>,
+    /// Sites whose server certificate the engine refused in this run.
+    cert_errors: BTreeSet<String>,
     air: Airspace,
     ext: Option<ExtPlan>,
     ext_state: ExtState,
@@ -273,6 +293,8 @@ impl Shell {
             drag: TabDrag::new(Axis::Y),
             menu: None,
             tip: false,
+            focus_when_ready: None,
+            cert_errors: BTreeSet::new(),
             air: Airspace {
                 phase: Phase::Live,
                 token: 0,
@@ -310,6 +332,7 @@ impl Shell {
             url
         };
         self.make_view(&id, first, true);
+        self.focus_when_ready = Some(id);
     }
 
     /// Makes the tab's view at `url`; `front` shows it.
@@ -356,6 +379,8 @@ impl Shell {
             favicon: None,
             favicon_gen: 0,
             opened: 0,
+            committed: String::new(),
+            nav: 0,
         };
         self.active()
             .and_then(|a| self.pages.get(a))
@@ -451,7 +476,7 @@ impl Shell {
             rows,
             active: active.and_then(|a| self.tabs.index_of(a)),
             address: shown_address(&page.url).to_string(),
-            security: Security::of(&page.url),
+            security: Security::of_page(&page.url, &self.cert_errors),
             loading: page.loading,
             can_back: page.can_back,
             can_forward: page.can_forward,
@@ -565,6 +590,8 @@ impl Shell {
             self.placed.insert(now.clone(), self.bounds);
             self.web.set_bounds(&now, self.bounds);
         }
+        // A tooltip belongs to where the pointer was: a new front tab ends it (the window hides its bubble).
+        self.tip = false;
         // A new front tab starts its own life with the overlays: no still of it exists yet.
         self.air.asked = None;
         self.air.still = None;
@@ -656,6 +683,27 @@ impl Shell {
         if self.tip != on {
             self.tip = on;
             self.follow_overlay(now);
+        }
+    }
+
+    /// A tooltip covers the page.
+    #[cfg(test)]
+    pub fn tip_shown(&self) -> bool {
+        self.tip
+    }
+
+    /// Who takes the keys when the tab in front changed: the address field for a blank page, else the page.
+    /// A probe tab waiting on `about:blank` counts as the address it waits to open.
+    fn focus_front(&self) -> UiAct {
+        let held = self
+            .held_url
+            .as_deref()
+            .filter(|_| self.ext_tab.as_deref() == self.active());
+        let url = held.unwrap_or(&self.page().url);
+        if url.eq_ignore_ascii_case(START_PAGE) {
+            UiAct::FocusAddress
+        } else {
+            UiAct::FocusPage
         }
     }
 
@@ -820,23 +868,33 @@ impl Shell {
             Chord::NextTab | Chord::PrevTab => {
                 let dir = if chord == Chord::NextTab { 1 } else { -1 };
                 if self.tabs.step(dir) {
-                    self.front_changed(before.as_deref());
+                    return self.fronted_by_key(before.as_deref());
                 }
             }
             Chord::NextInOrder | Chord::PrevInOrder => {
                 let dir = if chord == Chord::NextInOrder { 1 } else { -1 };
                 if self.tabs.step_in_order(dir) {
-                    self.front_changed(before.as_deref());
+                    return self.fronted_by_key(before.as_deref());
                 }
             }
             Chord::Jump(n) => {
                 let changed = self.tabs.jump(usize::from(n)) && self.active() != before.as_deref();
                 if changed {
-                    self.front_changed(before.as_deref());
+                    return self.fronted_by_key(before.as_deref());
                 }
             }
         }
         Vec::new()
+    }
+
+    /// A key brought another tab to the front: its page (or the address field, for a blank page) takes the
+    /// keys, so they never go on to the hidden page.
+    fn fronted_by_key(&mut self, before: Option<&str>) -> Vec<UiAct> {
+        if self.active() == before {
+            return Vec::new();
+        }
+        self.front_changed(before);
+        vec![self.focus_front()]
     }
 
     /// Ctrl was let go: a Ctrl+Tab walk ends where it landed.
@@ -1060,17 +1118,26 @@ impl Shell {
                     p.opened += 1;
                 }
                 // The tab opens beside its page, in front, as Chrome does for a click on a `target=_blank` link.
-                self.new_tab(&url, Place::After(tab), true);
+                // Its page takes the keys once its view exists; the address field lets them go now.
+                let id = self.new_tab(&url, Place::After(tab), true);
+                self.focus_when_ready = Some(id);
+                return vec![UiAct::FocusPage];
             }
-            WebEvent::Download { id, .. } => {
+            WebEvent::Download { tab, id, .. } => {
                 // No downloads list yet (PR 6): the engine saves to the Downloads folder with its own UI. The
-                // e2e never saves.
+                // e2e never saves. The page stays where it was, so the bar shows its address again.
                 self.web.answer_download(id, !self.refuse_downloads);
+                self.back_to_committed(&tab);
             }
             WebEvent::AppLink { scheme, site, .. } => {
                 log::info!("an app link ({scheme}) from {site} was not opened");
             }
             WebEvent::Note { note, .. } => {
+                // A refused certificate marks its site: the person may go on past the engine's warning, and
+                // no page of that site, in any tab, may then show as secure.
+                if note.kind() == fb_web::NoteKind::Cert && !note.site().is_empty() {
+                    self.cert_errors.insert(note.site().to_string());
+                }
                 log::debug!(
                     "web {:?} {} from {} {}",
                     note.kind(),
@@ -1079,15 +1146,28 @@ impl Shell {
                     note.word()
                 );
             }
-            WebEvent::Refused { .. } => log::info!("a navigation was refused"),
+            WebEvent::Refused { tab, .. } => {
+                log::info!("a navigation was refused");
+                self.back_to_committed(&tab);
+            }
             WebEvent::Focus { .. } | WebEvent::FullScreen { .. } => {}
-            e => self.on_page_event(e),
+            e => return self.on_page_event(e),
         }
         Vec::new()
     }
 
-    /// An event of one tab's page.
-    fn on_page_event(&mut self, e: WebEvent) {
+    /// A navigation that did not happen (refused, failed, a download): the bar shows the address the page
+    /// is really at again, not the one typed.
+    fn back_to_committed(&mut self, tab: &str) {
+        if let Some(p) = self.pages.get_mut(tab)
+            && !p.committed.is_empty()
+        {
+            p.url = p.committed.clone();
+        }
+    }
+
+    /// An event of one tab's page. The answer: who takes the keys, when the page in front became ready to.
+    fn on_page_event(&mut self, e: WebEvent) -> Vec<UiAct> {
         let tab = match &e {
             WebEvent::Ready { tab }
             | WebEvent::Failed { tab, .. }
@@ -1099,12 +1179,12 @@ impl Shell {
             | WebEvent::History { tab, .. }
             | WebEvent::Favicon { tab, .. }
             | WebEvent::Gone { tab, .. } => tab.clone(),
-            _ => return,
+            _ => return Vec::new(),
         };
         let probe_tab = self.ext_tab.as_deref() == Some(tab.as_str());
         // A closed tab's last words are dropped.
         let Some(p) = self.pages.get_mut(&tab) else {
-            return;
+            return Vec::new();
         };
         match e {
             WebEvent::Ready { .. } => {
@@ -1112,6 +1192,12 @@ impl Shell {
                 p.failed = None;
                 if probe_tab {
                     self.ask_extension();
+                }
+                if self.focus_when_ready.as_deref() == Some(tab.as_str()) {
+                    self.focus_when_ready = None;
+                    if self.active() == Some(tab.as_str()) {
+                        return vec![self.focus_front()];
+                    }
                 }
             }
             WebEvent::Failed {
@@ -1129,8 +1215,14 @@ impl Shell {
                     p.title = "The Microsoft Edge WebView2 Runtime is not installed".to_string();
                 }
             }
-            WebEvent::Loading { .. } => p.loading = true,
-            WebEvent::Url { url, .. } | WebEvent::SameDocument { url, .. } => p.url = url,
+            WebEvent::Loading { nav, .. } => {
+                p.loading = true;
+                p.nav = nav;
+            }
+            WebEvent::Url { url, .. } | WebEvent::SameDocument { url, .. } => {
+                p.committed.clone_from(&url);
+                p.url = url;
+            }
             WebEvent::Title { title, .. } => p.title = title,
             WebEvent::History {
                 can_back,
@@ -1146,8 +1238,12 @@ impl Shell {
                     p.favicon_gen += 1;
                 }
             }
-            WebEvent::Loaded { ok, url, .. } => {
+            WebEvent::Loaded { ok, url, nav, .. } => {
                 p.loading = false;
+                // A failed load (the newest one) leaves the page where it was: the bar shows it again.
+                if !ok && nav == p.nav && !p.committed.is_empty() {
+                    p.url = p.committed.clone();
+                }
                 if ok {
                     p.loaded += 1;
                     // The blank page the extension's wait shows never opens the popup.
@@ -1168,6 +1264,7 @@ impl Shell {
             }
             _ => {}
         }
+        Vec::new()
     }
 }
 
@@ -1571,6 +1668,180 @@ mod tests {
         s.close_menu();
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t3"));
+    }
+
+    #[test]
+    fn a_new_front_tab_ends_the_tooltip_and_shows_its_page() {
+        // A close button's tooltip, then the tab is closed: the page in front is live and shown.
+        let (mut s, fake, seen) = three();
+        s.set_tip(true, Instant::now());
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Still);
+        s.close_tab("t3");
+        assert!(!s.tip_shown());
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t2"));
+        assert!(!s.view().show_still);
+        // The same for a new tab while a tooltip shows (the still is not even taken yet).
+        s.set_tip(true, Instant::now());
+        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        assert!(!s.tip_shown());
+        assert_eq!(s.phase(), Phase::Live);
+        let front = s.active().unwrap().to_string();
+        assert!(visible(&fake, &front));
+        // A key that switches the tab does it too.
+        s.set_tip(true, Instant::now());
+        drain(&mut s, &seen);
+        s.on_key(&ctrl(vk::KEY_1), false);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t1"));
+        // The menu stays a cover of its own: a new front tab under it waits behind the still.
+        s.open_menu("t1", Instant::now());
+        s.pick("t2");
+        assert_eq!(s.phase(), Phase::Still);
+        s.close_menu();
+        assert!(visible(&fake, "t2"));
+    }
+
+    #[test]
+    fn the_page_brought_to_the_front_by_a_key_or_a_pop_up_takes_the_keys() {
+        let (mut s, _, seen) = three();
+        // A page tab by key: the page takes the keys; a blank one by key: the address field.
+        assert_eq!(s.on_key(&ctrl(vk::KEY_1), false), vec![UiAct::FocusPage]);
+        s.on_key(&ctrl(vk::T), false);
+        drain(&mut s, &seen);
+        assert_eq!(s.on_key(&ctrl(vk::KEY_1), false), vec![UiAct::FocusPage]);
+        assert_eq!(s.on_key(&ctrl(vk::KEY_9), false), vec![UiAct::FocusAddress]);
+        assert_eq!(s.on_key(&ctrl(vk::PRIOR), false), vec![UiAct::FocusPage]);
+        assert_eq!(s.on_key(&ctrl(vk::TAB), false), vec![UiAct::FocusAddress]);
+        s.ctrl_released();
+        // A jump to the tab already in front changes nothing.
+        assert!(s.on_key(&ctrl(vk::KEY_9), false).is_empty());
+        // A pop-up's tab: the address field lets the keys go now, the page takes them once its view exists.
+        s.pick("t1");
+        let acts = s.on_event(WebEvent::NewTab {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/popup".into(),
+        });
+        assert_eq!(acts, vec![UiAct::FocusPage]);
+        let tab = s.active().unwrap().to_string();
+        let ready = seen.lock().unwrap().drain(..).collect::<Vec<_>>();
+        let acts: Vec<UiAct> = ready.into_iter().flat_map(|e| s.on_event(e)).collect();
+        assert_eq!(acts, vec![UiAct::FocusPage]);
+        // Only once: a second Ready (a view made again) does not take the keys.
+        assert!(s.on_event(WebEvent::Ready { tab }).is_empty());
+    }
+
+    #[test]
+    fn the_first_page_takes_the_keys_once_its_view_exists() {
+        let (mut s, _, seen) = shell(true);
+        s.open("http://127.0.0.1:1/a", rect(800));
+        let acts: Vec<UiAct> = seen
+            .lock()
+            .unwrap()
+            .drain(..)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|e| s.on_event(e))
+            .collect();
+        assert_eq!(acts, vec![UiAct::FocusPage]);
+        // A blank start page gives the address field the keys.
+        let (mut s, _, seen) = shell(true);
+        s.open(START_PAGE, rect(800));
+        let acts: Vec<UiAct> = seen
+            .lock()
+            .unwrap()
+            .drain(..)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|e| s.on_event(e))
+            .collect();
+        assert_eq!(acts, vec![UiAct::FocusAddress]);
+    }
+
+    #[test]
+    fn a_refused_certificate_is_never_shown_as_secure() {
+        let (mut s, _, seen) = shell(true);
+        s.open("https://bad.example/", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://bad.example/".into(),
+        });
+        assert_eq!(s.view().security, Security::Secure);
+        s.on_event(WebEvent::Note {
+            tab: "t1".into(),
+            note: fb_web::WebNote::new(fb_web::NoteKind::Cert, "https://bad.example/x", ""),
+        });
+        assert_eq!(s.view().security, Security::Broken);
+        assert_eq!(Security::Broken.word(), "broken");
+        // Another tab on the same site: the engine's exception holds there too, so no lock either.
+        let t2 = s.new_tab("https://bad.example/other", Place::End, true);
+        drain(&mut s, &seen);
+        assert_eq!(s.active(), Some(t2.as_str()));
+        assert_eq!(s.view().security, Security::Broken);
+        s.pick("t1");
+        // Another site in the same tab is not marked.
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://good.example/".into(),
+        });
+        assert_eq!(s.view().security, Security::Secure);
+    }
+
+    #[test]
+    fn a_navigation_that_did_not_happen_puts_the_pages_address_back() {
+        let (mut s, _, seen) = shell(true);
+        let page = "http://127.0.0.1:1/a";
+        s.open(page, rect(800));
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: page.into(),
+        });
+        let failed = |nav| WebEvent::Loaded {
+            tab: "t1".into(),
+            url: page.into(),
+            ok: false,
+            status: "cannot-connect".into(),
+            nav,
+        };
+        // A typed https address that fails to load: the bar shows the page again, with no lock.
+        assert!(s.submit_address("https://unreachable.example/"));
+        assert_eq!(s.view().security, Security::Secure);
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://unreachable.example/".into(),
+            nav: 5,
+        });
+        s.on_event(failed(5));
+        assert_eq!(s.view().address, page);
+        assert_eq!(s.view().security, Security::Plain);
+        // An older navigation's failure does not undo a newer one under way.
+        s.submit_address("https://next.example/");
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://next.example/".into(),
+            nav: 6,
+        });
+        s.on_event(failed(5));
+        assert_eq!(s.view().address, "https://next.example/");
+        // A refused navigation and a download put the address back too.
+        s.on_event(WebEvent::Refused {
+            tab: "t1".into(),
+            url: "https://next.example/".into(),
+        });
+        assert_eq!(s.view().address, page);
+        s.submit_address("https://files.example/a.zip");
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 1,
+            file: "a.zip".into(),
+            host: "files.example".into(),
+        });
+        assert_eq!(s.view().address, page);
     }
 
     #[test]

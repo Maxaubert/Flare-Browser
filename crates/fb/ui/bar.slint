@@ -40,6 +40,10 @@ export component WebButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.live;
         clicked => { root.activated(); }
+        // A press ends the tooltip (and its wait): the page must not stay covered after a click.
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.hovered(false); }
+        }
     }
 }
 
@@ -60,6 +64,12 @@ export component WebBar inherits Rectangle {
     callback escape();
     callback tip(string, length, length, length, length);
     public function focus-address() { input.focus(); input.select-all(); }
+    // Another tab came to the front: the field shows its address, typed text or not (selected while the
+    // field holds the keys).
+    public function show-address() {
+        root.draft = root.url;
+        if (input.has-focus) { input.select-all(); }
+    }
 
     // The field shows the page's address unless it is being typed in.
     changed url => {

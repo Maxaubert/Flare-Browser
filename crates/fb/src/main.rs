@@ -166,9 +166,9 @@ fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
     }
 }
 
-/// A Slint image of RGBA pixels.
-fn slint_image(png: &[u8]) -> Option<slint::Image> {
-    let img = png_image::decode_png(png)?;
+/// A Slint image of a PNG of at most `max_pixels` pixels.
+fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
+    let img = png_image::decode_png(png, max_pixels)?;
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
         &img.pixels,
         img.width,
@@ -179,6 +179,13 @@ fn slint_image(png: &[u8]) -> Option<slint::Image> {
 
 /// How long the pointer rests on an icon before its tooltip shows.
 const TIP_WAIT: Duration = Duration::from_millis(450);
+/// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
+const TIP_MARGIN: f32 = 12.0;
+
+/// Two boxes (x, y, width, height) share some area.
+fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
 
 struct Ctl {
     app: slint::Weak<AppWindow>,
@@ -195,12 +202,18 @@ struct Ctl {
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
+    /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
+    front: Option<String>,
     /// The last e2e command done.
     cmd_done: u64,
 }
 
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
+        // A chord from the page ends a tooltip, as a key in the window does.
+        if matches!(e, WebEvent::Key { .. }) {
+            self.hide_tip();
+        }
         let acts = self.shell.on_event(e);
         self.apply(acts);
     }
@@ -259,13 +272,24 @@ impl Ctl {
         app.set_collapsed(v.sidebar == SidebarMode::Collapsed);
         app.set_carrying(self.shell.dragging());
         app.set_url(v.address.as_str().into());
+        // Another tab in front: the field shows its address, even while it holds the keys (the text typed
+        // belonged to the tab before).
+        let front = self.shell.active().map(str::to_string);
+        if front != self.front {
+            self.front = front;
+            app.invoke_show_address();
+            // The shell ended the tooltip with the old front tab: its bubble and any wait for one go too.
+            self.tip_want = None;
+            self.tip_timer.stop();
+            app.set_tip_shown(false);
+        }
         app.set_loading(v.loading);
         app.set_can_back(v.can_back);
         app.set_can_forward(v.can_forward);
         app.set_security(match v.security {
             Security::None => 0,
             Security::Secure => 1,
-            Security::Plain => 2,
+            Security::Plain | Security::Broken => 2,
         });
         app.set_window_title(v.window_title.as_str().into());
         app.set_menu_open(v.menu.is_some());
@@ -273,8 +297,17 @@ impl Ctl {
             app.set_menu_pinned(v.rows.get(i).is_some_and(|r| r.pinned));
         }
         let (png, generation) = self.shell.still();
-        if self.still.0 != generation {
-            self.still = (generation, png.and_then(slint_image));
+        if png.is_none() {
+            // No still (the overlay closed): its pixels are let go, here and in the window.
+            if self.still.1.is_some() {
+                self.still = (generation, None);
+                app.set_still(slint::Image::default());
+            }
+        } else if self.still.0 != generation {
+            self.still = (
+                generation,
+                png.and_then(|b| slint_image(b, png_image::STILL_MAX_PIXELS)),
+            );
         }
         let picture = png.is_some() && self.still.1.is_some();
         app.set_has_still(picture);
@@ -296,7 +329,7 @@ impl Ctl {
                         .shell
                         .page_of(&r.id)
                         .and_then(|p| p.favicon.as_deref())
-                        .and_then(slint_image);
+                        .and_then(|b| slint_image(b, png_image::ICON_MAX_PIXELS));
                     self.icons
                         .insert(r.id.clone(), (r.favicon_gen, img.clone()));
                     img
@@ -354,6 +387,7 @@ impl Ctl {
 
     /// A key the window's widgets did not take, as Slint names it.
     fn slint_key(&mut self, text: &str, mods: (bool, bool, bool), repeat: bool) {
+        self.hide_tip();
         if let Some(vk) = keymap::vk_of_slint(text) {
             let key = Key::new(vk, mods.0, mods.1, mods.2);
             let acts = self.shell.on_key(&key, repeat);
@@ -408,20 +442,34 @@ impl Ctl {
         if self.shell.dragging() || app.get_menu_open() {
             return;
         }
-        let size = app.window().size().to_logical(app.window().scale_factor());
-        // Below its box, kept inside the window (an estimate of the bubble's width keeps it off the edge).
-        let est_w = (text.chars().count() as f32 * 6.5 + 16.0).min(328.0);
-        let tx = (x + w / 2.0 - est_w / 2.0).clamp(4.0, (size.width - est_w - 4.0).max(4.0));
-        let ty = if y + h + 30.0 < size.height {
+        let scale = app.window().scale_factor();
+        let size = app.window().size().to_logical(scale);
+        // The bubble's size as Slint measures the text.
+        app.set_tip_text(text.into());
+        let (bw, bh) = (app.get_tip_w(), app.get_tip_h());
+        // Below its box, kept inside the window.
+        let tx = (x + w / 2.0 - bw / 2.0).clamp(4.0, (size.width - bw - 4.0).max(4.0));
+        let ty = if y + h + bh + 6.0 < size.height {
             y + h + 6.0
         } else {
-            (y - 30.0).max(0.0)
+            (y - bh - 6.0).max(0.0)
         };
-        app.set_tip_text(text.into());
         app.set_tip_x(tx);
         app.set_tip_y(ty);
         app.set_tip_shown(true);
-        self.shell.set_tip(true, Instant::now());
+        // Only a bubble that reaches over the page covers it with its still (its shadow and entrance count).
+        let page = page_rect(&app);
+        let m = TIP_MARGIN;
+        let bubble = (tx - m, ty - m, bw + 2.0 * m, bh + 2.0 * m);
+        let area = (
+            page.x as f32 / scale,
+            page.y as f32 / scale,
+            page.w as f32 / scale,
+            page.h as f32 / scale,
+        );
+        if overlaps(bubble, area) {
+            self.shell.set_tip(true, Instant::now());
+        }
         self.sync();
     }
 
@@ -657,6 +705,7 @@ fn wire_window(app: &AppWindow) {
 fn wire_tabs(app: &AppWindow) {
     app.on_tab_pressed(|i, y| {
         with_ctl(move |c| {
+            c.hide_tip();
             let top = c.app.upgrade().map_or(0.0, |a| a.get_list_top());
             let acts = c.shell.drag_press(
                 usize::try_from(i).unwrap_or(usize::MAX),
@@ -680,6 +729,7 @@ fn wire_tabs(app: &AppWindow) {
     });
     app.on_tab_close(|i| {
         with_ctl(move |c| {
+            c.hide_tip();
             let acts = c
                 .shell
                 .close_index(usize::try_from(i).unwrap_or(usize::MAX));
@@ -691,6 +741,7 @@ fn wire_tabs(app: &AppWindow) {
     });
     app.on_new_tab(|| {
         with_ctl(|c| {
+            c.hide_tip();
             let acts = c.shell.new_blank_tab();
             c.apply(acts);
         })
@@ -705,6 +756,7 @@ fn wire_tabs(app: &AppWindow) {
     let go = |nav: Nav| {
         move || {
             with_ctl(move |c| {
+                c.hide_tip();
                 c.shell.go(nav);
                 c.sync();
             })
@@ -843,6 +895,7 @@ fn start(
         still: (0, None),
         tip_want: None,
         tip_timer: slint::Timer::default(),
+        front: None,
         cmd_done: 0,
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
@@ -850,8 +903,7 @@ fn start(
 
     let mut timers = Vec::new();
     // The window's place on the screen, looked at four times a second: a move tells the engine, so the
-    // popups it draws itself (a select's list) open at the right place. The same timer gives up on an
-    // extension the engine has not answered for (`Shell::tick`).
+    // popups it draws itself (a select's list) open at the right place.
     let moved = slint::Timer::default();
     {
         let weak = app.as_weak();
@@ -866,18 +918,12 @@ fn start(
                     *last.borrow_mut() = now;
                     with_ctl(|c| c.shell.parent_moved());
                 }
-                // The engine's answer for an extension may never come: the page then loads anyway.
-                with_ctl(|c| {
-                    if c.shell.tick(Instant::now()) {
-                        c.sync();
-                    }
-                });
             },
         );
     }
     timers.push(moved);
-    // The still of a page under a menu may never come (a hung page): looked at every 50 ms, so the page is
-    // hidden within the capture's time-out. Outside the e2e, the end of a Ctrl+Tab walk is Ctrl let go.
+    // The still of a page under a menu may never come (a hung page), nor the engine's answer for an
+    // extension: looked at every 50 ms (`Shell::tick`), so the page is hidden within the capture's time-out. Outside the e2e, the end of a Ctrl+Tab walk is Ctrl let go.
     let fast = slint::Timer::default();
     fast.start(
         slint::TimerMode::Repeated,

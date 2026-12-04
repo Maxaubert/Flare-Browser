@@ -35,15 +35,20 @@ fn active(s: &Value) -> String {
     s["active"].as_str().unwrap_or("").to_string()
 }
 
-/// Every tab's view is visible exactly when its tab is in front (and nothing covers the page). A tab whose
-/// view is not made yet counts as not checked.
+/// Every tab's view is visible exactly when its tab is in front (and nothing covers the page). The front
+/// tab's view must exist; a hidden tab whose view is not made yet counts as not checked.
 fn views_follow_front(s: &Value) -> bool {
     let front = active(s);
     let live = s["overlay"]["phase"] == "live";
-    tabs(s).iter().all(|t| {
-        let p = &t["probe"];
-        p.is_null() || p["visible"].as_bool() == Some(live && t["id"].as_str() == Some(&front))
-    })
+    let all = tabs(s);
+    let front_made = all
+        .iter()
+        .any(|t| t["id"].as_str() == Some(&front) && !t["probe"].is_null());
+    front_made
+        && all.iter().all(|t| {
+            let p = &t["probe"];
+            p.is_null() || p["visible"].as_bool() == Some(live && t["id"].as_str() == Some(&front))
+        })
 }
 
 /// Every tab has its view.
@@ -85,6 +90,14 @@ fn open_tab(run: &mut Run, ctx: &Ctx, path: &str, title: &str) -> Result<Value, 
     check(
         s["ui"]["address_focused"] == true,
         "the new tab's address field does not hold the keys",
+        &s,
+    )?;
+    check(
+        s["ui"]["address"] == "",
+        &format!(
+            "the new tab's address field shows {} (the tab before's address)",
+            s["ui"]["address"]
+        ),
         &s,
     )?;
     run.cmd(json!({"do": "address", "text": typed(ctx, path)}))?;
@@ -147,7 +160,7 @@ pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
         ids(s) == ["t4"] && active(s) == "t4" && s["controllers"] == 1
     })?;
     check(
-        s["bar"]["address"] == "" && s["ui"]["address_focused"] == true,
+        s["bar"]["address"] == "" && s["ui"]["address"] == "" && s["ui"]["address_focused"] == true,
         "the fresh tab is blank with the keys in its address field",
         &s,
     )?;
@@ -290,6 +303,12 @@ pub fn menu_still(ctx: &Ctx) -> Result<(), String> {
         "  the still: {} bytes, drawn: {}",
         s["overlay"]["still_bytes"], s["overlay"]["still_picture"]
     );
+    check(
+        s["overlay"]["still_bytes"].as_u64().unwrap_or(0) > 0
+            && s["overlay"]["still_picture"] == true,
+        "the page's still was taken and drawn",
+        &s,
+    )?;
     check_park(&s)?;
     run.cmd(json!({"do": "menu-close"}))?;
     let s = run.wait_for("the page back after the menu", WAIT, |s| {
@@ -366,7 +385,7 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     run.cmd(json!({"do": "pick", "index": 0}))?;
-    let s = run.wait_for("the first tab placed when it shows", WAIT, |s| {
+    run.wait_for("the first tab placed when it shows", WAIT, |s| {
         active(s) == "t1" && placed_right(s) && views_follow_front(s)
     })?;
     run.cmd(json!({"do": "sidebar"}))?;
@@ -378,7 +397,7 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
         "the expanded sidebar has its first width again",
         &s2,
     )?;
-    check_park(&s)?;
+    check_park(&s2)?;
     run.quit()
 }
 

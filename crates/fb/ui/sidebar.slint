@@ -83,6 +83,10 @@ export component SideButton inherits Rectangle {
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
+        // A press ends the tooltip (and its wait): the page must not stay covered after a click.
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.hovered(false); }
+        }
     }
 }
 
@@ -294,6 +298,9 @@ export component Sidebar inherits Rectangle {
                 }
                 nta := TouchArea {
                     clicked => { root.new-tab(); }
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+                    }
                     changed has-hover => {
                         if (root.collapsed && self.has-hover) {
                             root.tip("New tab", parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
