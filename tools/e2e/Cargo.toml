@@ -1,0 +1,16 @@
+[package]
+name = "fb-e2e"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Headless end-to-end runner for Flare Browser"
+
+[dependencies]
+fb-win = { path = "../../crates/fb-win" }
+serde_json.workspace = true
+tempfile.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true
