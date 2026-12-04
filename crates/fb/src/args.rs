@@ -2,7 +2,9 @@
 //!
 //! Hidden flags of the extension probe (PR 2, spec section 2.2): `--load-extension <folder>` adds the
 //! unpacked extension in the folder before the first page loads, and `--ext-popup` then opens its popup
-//! page in a small second view above the page. The extensions page replaces both in PR 9.
+//! page in a small second view above the page. The extensions page replaces both in PR 9. Both work only
+//! with `--e2e` (see [`Args::probe_extension`]): the engine keeps an added extension in the profile, so a
+//! normal launch with the flag would leave it in the person's own profile with no way to remove it yet.
 //!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
@@ -63,6 +65,25 @@ impl Args {
     }
 }
 
+impl Args {
+    /// The extension the probe flags ask for, and whether to open its popup: only in the e2e mode. Outside
+    /// it the flags are ignored (the caller logs that).
+    pub fn probe_extension(&self) -> Option<(&std::path::Path, bool)> {
+        if self.e2e {
+            self.load_extension
+                .as_deref()
+                .map(|folder| (folder, self.ext_popup))
+        } else {
+            None
+        }
+    }
+
+    /// The probe flags were given without `--e2e`, so they are ignored.
+    pub fn probe_flags_ignored(&self) -> bool {
+        !self.e2e && (self.load_extension.is_some() || self.ext_popup)
+    }
+}
+
 /// The page a new window opens when no address was given.
 pub const START_PAGE: &str = "about:blank";
 
@@ -120,6 +141,22 @@ mod tests {
         assert_eq!(b.load_extension, None);
         assert!(b.e2e && !b.ext_popup);
         assert_eq!(parse(&["--load-extension="]).load_extension, None);
+    }
+
+    #[test]
+    fn the_extension_flags_count_only_in_the_e2e_mode() {
+        let normal = parse(&["--load-extension", r"C:\x\ext", "--ext-popup"]);
+        assert_eq!(normal.probe_extension(), None);
+        assert!(normal.probe_flags_ignored());
+        assert!(parse(&["--ext-popup"]).probe_flags_ignored());
+        let e2e = parse(&["--e2e", "--load-extension", r"C:\x\ext", "--ext-popup"]);
+        assert_eq!(
+            e2e.probe_extension(),
+            Some((std::path::Path::new(r"C:\x\ext"), true))
+        );
+        assert!(!e2e.probe_flags_ignored());
+        assert!(!parse(&["http://a/"]).probe_flags_ignored());
+        assert_eq!(parse(&["--e2e"]).probe_extension(), None);
     }
 
     #[test]

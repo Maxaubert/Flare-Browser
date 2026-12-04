@@ -2,6 +2,9 @@
 //! popup (spec section 12). Unknown fields are ignored; the browser engine reads the whole file itself.
 //!
 //! Only Manifest V3 is accepted: the engine (WebView2, like Chrome and Edge) no longer runs V2 extensions.
+//!
+//! Like Chrome, a manifest may hold `//` and `/* */` comments outside strings; they are dropped before the
+//! JSON is read ([`strip_comments`]).
 
 use std::path::Path;
 
@@ -126,8 +129,8 @@ impl Manifest {
     pub fn parse(text: &str) -> Result<Self, ManifestError> {
         // A manifest may start with a byte-order mark (Chrome accepts it).
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let raw: Raw =
-            serde_json::from_str(text).map_err(|e| ManifestError::Json(e.to_string()))?;
+        let raw: Raw = serde_json::from_str(&strip_comments(text))
+            .map_err(|e| ManifestError::Json(e.to_string()))?;
         let version_number = raw
             .manifest_version
             .ok_or(ManifestError::Field("manifest_version"))?;
@@ -173,14 +176,7 @@ impl Manifest {
 
     /// Reads and checks `<folder>\manifest.json`.
     pub fn read_dir(folder: &Path) -> Result<Self, ManifestError> {
-        let path = folder.join(MANIFEST_FILE);
-        let meta = std::fs::metadata(&path).map_err(|e| ManifestError::Missing(e.to_string()))?;
-        if meta.len() > MANIFEST_MAX {
-            return Err(ManifestError::TooLarge);
-        }
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| ManifestError::Missing(e.to_string()))?;
-        Self::parse(&text)
+        Self::parse(&read_manifest_text(folder)?)
     }
 
     /// The popup page of the toolbar button, as a path inside the extension (`popup.html`).
@@ -211,6 +207,82 @@ impl Manifest {
         }
         out
     }
+}
+
+/// The text of `<folder>\manifest.json`, refused when it is larger than [`MANIFEST_MAX`]. The size is
+/// checked before the read and the read stops one byte past the limit, so a file that grows meanwhile is
+/// refused too.
+pub fn read_manifest_text(folder: &Path) -> Result<String, ManifestError> {
+    use std::io::Read;
+    let path = folder.join(MANIFEST_FILE);
+    let meta = std::fs::metadata(&path).map_err(|e| ManifestError::Missing(e.to_string()))?;
+    if meta.len() > MANIFEST_MAX {
+        return Err(ManifestError::TooLarge);
+    }
+    let file = std::fs::File::open(&path).map_err(|e| ManifestError::Missing(e.to_string()))?;
+    let mut text = String::new();
+    file.take(MANIFEST_MAX + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| ManifestError::Missing(e.to_string()))?;
+    if text.len() as u64 > MANIFEST_MAX {
+        return Err(ManifestError::TooLarge);
+    }
+    Ok(text)
+}
+
+/// Drops `//` line comments and `/* */` block comments that are outside JSON strings, as Chrome does for a
+/// manifest. Each comment becomes one space (a block comment keeps its line breaks), so a JSON error still
+/// names the right line. An unclosed block comment runs to the end.
+pub fn strip_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            match c {
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        out.push(next);
+                    }
+                }
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('"', _) => {
+                in_string = true;
+                out.push(c);
+            }
+            ('/', Some('/')) => {
+                out.push(' ');
+                for n in chars.by_ref() {
+                    if n == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+            }
+            ('/', Some('*')) => {
+                chars.next();
+                out.push(' ');
+                let mut last = '\0';
+                for n in chars.by_ref() {
+                    if n == '\n' {
+                        out.push('\n');
+                    }
+                    if last == '*' && n == '/' {
+                        break;
+                    }
+                    last = n;
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn non_empty(s: Option<String>) -> Option<String> {
@@ -379,5 +451,27 @@ mod tests {
             Manifest::read_dir(dir.path()).unwrap_err(),
             ManifestError::TooLarge
         );
+    }
+
+    #[test]
+    fn comments_outside_strings_are_dropped_and_strings_kept() {
+        let text = r#"{
+            // The probe's manifest.
+            "manifest_version": 3, /* three */
+            "name": "a // not a comment /* nor this */",
+            "version": "1.0",
+            "content_scripts": [{"matches": ["https://*/*"], "js": ["c.js"]}],
+            "description": "a \"quoted // part\" here" /* a
+            block over lines */
+        }"#;
+        let m = Manifest::parse(text).unwrap();
+        assert_eq!(m.name, "a // not a comment /* nor this */");
+        assert_eq!(m.content_scripts[0].matches, ["https://*/*"]);
+        assert_eq!(m.description.as_deref(), Some("a \"quoted // part\" here"));
+        // Line breaks stay, so an error still names the right line.
+        assert_eq!(strip_comments("1 /* a\nb */ 2").lines().count(), 2);
+        assert_eq!(strip_comments("[1, // x\n2]"), "[1,  \n2]");
+        assert_eq!(strip_comments("\"/*\" /* open"), "\"/*\"  ");
+        assert_eq!(strip_comments("a/b"), "a/b");
     }
 }

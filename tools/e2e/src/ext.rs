@@ -11,6 +11,8 @@
 //!   and reads, from `chrome.storage`, the token the worker wrote.
 //! - `ext-tabs-api`: records what `chrome.tabs`, `chrome.action` and `chrome.windows` return. It reports and
 //!   fails only when nothing answers at all.
+//! - `ext-persist`: a report. Does an added extension stay in the profile? A second run on the same profile,
+//!   without `--load-extension`, looks for the content script's mark.
 //! - `ext-real`: a real extension given by hand (`--real-ext`, a CRX, a zip or a folder; never committed).
 
 use std::ffi::OsString;
@@ -104,6 +106,36 @@ fn start_loaded(
     })?;
     check_park(&s)?;
     Ok((run, id))
+}
+
+/// The window is still headless with the popup's second view shown, and that view lies inside the page
+/// view and inside the (parked) window.
+fn check_popup_park(s: &Value) -> Result<(), String> {
+    check_park(s)?;
+    let n = |v: &Value| v.as_i64().unwrap_or(i64::MIN);
+    let pop = &s["extension"]["popup_probe"]["bounds"];
+    let page = &s["probe"]["bounds"];
+    let (px, py, pw, ph) = (n(&pop[0]), n(&pop[1]), n(&pop[2]), n(&pop[3]));
+    let (gx, gy, gw, gh) = (n(&page[0]), n(&page[1]), n(&page[2]), n(&page[3]));
+    let inside_page = px >= gx && py >= gy && px + pw <= gx + gw && py + ph <= gy + gh;
+    let r = &s["park"]["rect"];
+    // The park rectangle is the window's, in screen coordinates; the views' bounds are in its client area.
+    let (ww, wh) = (n(&r[2]) - n(&r[0]), n(&r[3]) - n(&r[1]));
+    let inside_window = px >= 0 && py >= 0 && px + pw <= ww && py + ph <= wh;
+    if pw <= 0 || ph <= 0 || !inside_page || !inside_window {
+        return Err(format!(
+            "the popup view {pop} is not inside the page view {page} and the window {r}"
+        ));
+    }
+    Ok(())
+}
+
+/// Fails at once when the app said the popup could not be opened.
+fn popup_error(s: &Value) -> Result<(), String> {
+    match s["extension"]["popup_error"].as_str() {
+        Some(e) => Err(format!("the popup was not opened: {e}")),
+        None => Ok(()),
+    }
 }
 
 /// The value of one attribute of `<html>` (null when it is missing).
@@ -249,8 +281,11 @@ pub fn popup(ctx: &Ctx) -> Result<(), String> {
     let (mut run, id) = start_loaded(ctx, ext.path(), true, "/ext-page")?;
     let s = run.wait_for("the popup view", Duration::from_secs(30), |s| {
         let p = &s["extension"]["popup"];
-        p["loaded"].as_u64().unwrap_or(0) >= 1 || !p["failed"].is_null()
+        p["loaded"].as_u64().unwrap_or(0) >= 1
+            || !p["failed"].is_null()
+            || !s["extension"]["popup_error"].is_null()
     })?;
+    popup_error(&s)?;
     let p = &s["extension"]["popup"];
     if let Some(why) = p["failed"].as_str() {
         return Err(format!(
@@ -293,6 +328,12 @@ pub fn popup(ctx: &Ctx) -> Result<(), String> {
             out["runtime.sendMessage"], out["storage.local.get"]
         ));
     }
+    // The state written after the popup's last script: the second view is up and loaded.
+    let s = run.state().ok_or("no state after the popup")?;
+    check_popup_park(&s)?;
+    println!(
+        "  with the popup shown the window is still parked, unfocusable and in the background"
+    );
     run.quit()
 }
 
@@ -315,9 +356,11 @@ pub fn tabs_api(ctx: &Ctx) -> Result<(), String> {
     ] {
         show(&format!("worker {name}"), &a["calls"][name]);
     }
-    run.wait_for("the popup view", Duration::from_secs(30), |s| {
+    let s = run.wait_for("the popup view", Duration::from_secs(30), |s| {
         s["extension"]["popup"]["loaded"].as_u64().unwrap_or(0) >= 1
+            || !s["extension"]["popup_error"].is_null()
     })?;
+    popup_error(&s)?;
     run.script_until(
         true,
         "the popup's results",
@@ -334,6 +377,7 @@ pub fn tabs_api(ctx: &Ctx) -> Result<(), String> {
     ] {
         show(&format!("popup {name}"), &out[name]);
     }
+    check_popup_park(&run.state().ok_or("no state after the popup")?)?;
     run.quit()
 }
 
@@ -413,7 +457,9 @@ pub fn real(ctx: &Ctx) -> Result<(), String> {
     if has_popup {
         let s = run.wait_for("the popup view", Duration::from_secs(30), |s| {
             let p = &s["extension"]["popup"];
-            p["loaded"].as_u64().unwrap_or(0) >= 1 || !p["failed"].is_null()
+            p["loaded"].as_u64().unwrap_or(0) >= 1
+                || !p["failed"].is_null()
+                || !s["extension"]["popup_error"].is_null()
         });
         match s {
             Ok(s) => {
@@ -430,9 +476,53 @@ pub fn real(ctx: &Ctx) -> Result<(), String> {
                     Ok(v) => show("popup page", &v),
                     Err(e) => println!("  popup script: {e}"),
                 }
+                if p["loaded"].as_u64().unwrap_or(0) >= 1 {
+                    check_popup_park(&run.state().ok_or("no state after the popup")?)?;
+                }
             }
             Err(e) => println!("  popup: {e}"),
         }
     }
     run.quit()
+}
+
+/// `ext-persist` (a report): the probe extension is added in a first run; a second run on the same profile,
+/// without `--load-extension`, looks for the content script's mark. It says what it found and fails only when
+/// a run does not work.
+pub fn persist(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let (mut first, _) = start_loaded(ctx, ext.path(), false, "/ext-page")?;
+    first.script_until(
+        false,
+        "the content script's mark",
+        &attr_js("data-fb-probe-cs"),
+        Duration::from_secs(10),
+        |v| v == "ran",
+    )?;
+    first.quit()?;
+    let profile = first.take_profile()?;
+    drop(first);
+    let url = format!("{}/ext-page?second", ctx.base);
+    let mut second = Run::start_on(ctx, &url, &[], profile)?;
+    let s = second.wait_for("the page in the second run", Duration::from_secs(45), |s| {
+        s["title"] == PAGE_TITLE && s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    check_park(&s)?;
+    if !s["extension"].is_null() {
+        return Err("the second run was asked to load the extension".into());
+    }
+    let mark = second.script_until(
+        false,
+        "the content script's mark",
+        &attr_js("data-fb-probe-cs"),
+        Duration::from_secs(8),
+        |v| v == "ran",
+    );
+    match mark {
+        Ok(_) => println!(
+            "  PERSISTS: the second run, with no --load-extension, still runs the content script"
+        ),
+        Err(_) => println!("  does not persist: the second run has no content script mark"),
+    }
+    second.quit()
 }

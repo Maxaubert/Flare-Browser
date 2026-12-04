@@ -80,6 +80,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("ext-service-worker", ext::service_worker, Needs::Nothing),
     ("ext-popup", ext::popup, Needs::Nothing),
     ("ext-tabs-api", ext::tabs_api, Needs::Nothing),
+    ("ext-persist", ext::persist, Needs::Nothing),
     ("ext-real", ext::real, Needs::RealExt),
 ];
 
@@ -193,6 +194,24 @@ impl Run {
             .tempdir()
             .map_err(|e| format!("a profile folder: {e}"))?;
         prepare(profile.path()).map_err(|e| format!("the profile could not be prepared: {e}"))?;
+        Self::start_on(ctx, url, flags, profile)
+    }
+
+    /// As `start_with`, on a profile a run before used (see `take_profile`). The old hook files are removed
+    /// first, so the new run neither quits at once nor is read from the old state.
+    fn start_on(
+        ctx: &Ctx,
+        url: &str,
+        flags: &[OsString],
+        profile: tempfile::TempDir,
+    ) -> Result<Self, String> {
+        let hook = profile.path().join(fb_win::names::E2E_FOLDER);
+        for name in [QUIT_FILE, STATE_FILE, SCRIPT_FILE] {
+            let file = hook.join(name);
+            if file.exists() {
+                std::fs::remove_file(&file).map_err(|e| format!("the old {name}: {e}"))?;
+            }
+        }
         let job = Job::kill_on_close().map_err(|e| format!("the runner's job: {e}"))?;
         let mut child = Command::new(&ctx.exe)
             .arg("--e2e")
@@ -216,6 +235,19 @@ impl Run {
             keep: ctx.keep,
             scripts: 0,
         })
+    }
+
+    /// Takes the profile out of an ended run, to start another run on it. Waits until nothing is left in
+    /// the job, so the profile is no longer held.
+    fn take_profile(&mut self) -> Result<tempfile::TempDir, String> {
+        let t0 = Instant::now();
+        while !self.job_pids()?.is_empty() {
+            if t0.elapsed() > Duration::from_secs(15) {
+                return Err("the first run's processes did not end".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.profile.take().ok_or_else(|| "no profile".to_string())
     }
 
     fn profile(&self) -> &Path {

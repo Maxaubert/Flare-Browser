@@ -137,6 +137,7 @@ pub fn ext_json(
         "enabled": st.loaded.as_ref().map(|e| e.enabled),
         "error": st.error,
         "popup_url": st.popup_url,
+        "popup_error": st.popup_error,
         "popup": page_json(popup),
         "popup_probe": probe_json(popup_probe),
     })
@@ -301,6 +302,7 @@ mod tests {
             }),
             error: None,
             popup_url: Some("chrome-extension://abc/popup.html".into()),
+            popup_error: None,
         };
         let popup = PageState {
             ready: true,
@@ -313,6 +315,7 @@ mod tests {
         assert_eq!(v["popup"]["title"], "fb-probe popup");
         assert!(v["popup_probe"].is_null());
         assert!(v["error"].is_null());
+        assert!(v["popup_error"].is_null());
     }
 
     #[test]

@@ -17,11 +17,11 @@ PR 9 has to handle it (see "Gaps" below).
 | SDK bindings | `webview2-com` 0.39.1 |
 | Environment option | `AreBrowserExtensionsEnabled = true` (`ICoreWebView2EnvironmentOptions6`) |
 | Load call | `ICoreWebView2_13::Profile` cast to `ICoreWebView2Profile7`, then `AddBrowserExtension(folder)` |
-| How the app loads one | hidden flag `--load-extension <folder>`. The page waits on `about:blank` until the engine answers, then loads its address. |
+| How the app loads one | hidden flag `--load-extension <folder>`, honoured only with `--e2e` (a normal launch logs and ignores it, because an added extension stays in the profile, see gap 6). The page waits on `about:blank` until the engine answers, or at most 10 s, then loads its address. |
 | Popup | hidden flag `--ext-popup`: after the page loads, `chrome-extension://<id>/<default_popup>` opens in a second WebView2 controller (the overlay slot), 360 x 480 px at the page's top right |
 | Popup wall | an overlay view may open `chrome-extension://<id>/` only for an id the engine added in this run (`walls::extension_page_allowed`). A page's main frame still may not. |
 | Test extension | `tools/e2e/fixtures/ext-probe/` (ours): service worker, content script, popup |
-| Run | `fb-e2e --exe target\release\FlareBrowser.exe ext`, headless (parked off-screen, unfocusable), throwaway profile per run |
+| Run | `fb-e2e --exe target\release\FlareBrowser.exe ext`, headless (parked off-screen, unfocusable), throwaway profile per run. `ext-popup`, `ext-tabs-api` and `ext-real` check again, with the popup view shown, that the window is still parked, unfocusable and in the background, and that the popup lies inside the page view. |
 
 ## Gate checks
 
@@ -93,9 +93,15 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
    with `active: true`. Extensions that count or list tabs see one extra.
 5. **No signature check.** `fb_ext::crx` reads the CRX3 header (id and key) but does not verify the RSA or ECDSA
    signatures. A CRX from anywhere but the store's own HTTPS endpoint must be treated as unsigned until PR 9 adds the check.
-6. Not checked: whether an added extension stays in the profile across restarts without a new `AddBrowserExtension`
-   call, extension options pages, `declarativeNetRequest` blocking (uBlock Origin Lite on a page with ads), and
-   permission prompts.
+6. **An added extension stays in the profile.** `ext-persist` adds the probe in one run, then starts a second run
+   on the same profile without `--load-extension`: the content script still marks the page. So an extension is
+   installed once, not on every start. PR 9 must keep its own list in step with the engine's
+   (`GetBrowserExtensions`), give a remove button (`Remove`), and let the popup wall accept ids added in an earlier
+   run (today it knows only this run's). This is why the probe flags work only with `--e2e`.
+7. **Manifest comments.** Chrome accepts `//` and `/* */` comments in `manifest.json`. `fb_ext` drops them before it
+   parses (outside strings), and a CRX unpack rewrites the manifest without them when it adds the key.
+8. Not checked: extension options pages, `declarativeNetRequest` blocking (uBlock Origin Lite on a page with ads),
+   and permission prompts.
 
 ## Open questions for Max
 

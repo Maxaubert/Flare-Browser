@@ -394,8 +394,11 @@ fn start(
         None
     };
     let mut shell = Shell::new(Box::new(host), e2e);
-    if let Some(folder) = &args.load_extension {
-        shell = shell.with_extension(ext_plan(folder, args.ext_popup));
+    if args.probe_flags_ignored() {
+        log::warn!("--load-extension and --ext-popup work only with --e2e: ignored");
+    }
+    if let Some((folder, popup)) = args.probe_extension() {
+        shell = shell.with_extension(ext_plan(folder, popup));
     }
     shell.open(&args::start_url(args.url.as_deref()), page_rect(app));
     let ctl = Rc::new(RefCell::new(Ctl {
@@ -409,7 +412,8 @@ fn start(
 
     let mut timers = Vec::new();
     // The window's place on the screen, looked at four times a second: a move tells the engine, so the
-    // popups it draws itself (a select's list) open at the right place.
+    // popups it draws itself (a select's list) open at the right place. The same timer gives up on an
+    // extension the engine has not answered for (`Shell::tick`).
     let moved = slint::Timer::default();
     {
         let weak = app.as_weak();
@@ -424,6 +428,12 @@ fn start(
                     *last.borrow_mut() = now;
                     with_ctl(|c| c.shell.parent_moved());
                 }
+                // The engine's answer for an extension may never come: the page then loads anyway.
+                with_ctl(|c| {
+                    if c.shell.tick(std::time::Instant::now()) {
+                        c.write_state();
+                    }
+                });
             },
         );
     }

@@ -9,14 +9,15 @@
 //!
 //! The unpack refuses anything that could write outside the target folder: absolute paths, `..`, drive
 //! letters, backslashes, Windows device names, names ending in a dot or a space, symlinks, and archives
-//! larger than the limits below.
+//! larger than the limits below. Each file is streamed to disk and counted as it is written, so a highly
+//! compressed entry never fills memory.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::manifest::{MANIFEST_FILE, Manifest, ManifestError};
+use crate::manifest::{MANIFEST_FILE, Manifest, ManifestError, read_manifest_text, strip_comments};
 
 /// The four bytes every CRX starts with.
 pub const CRX_MAGIC: &[u8; 4] = b"Cr24";
@@ -29,6 +30,25 @@ const HEADER_MAX: u32 = 1024 * 1024;
 pub const MAX_ENTRIES: usize = 20_000;
 /// The most bytes an archive may unpack to, all files together.
 pub const MAX_TOTAL: u64 = 512 * 1024 * 1024;
+/// The most bytes one file may unpack to (real extensions ship wasm and rule files of tens of MB).
+pub const MAX_FILE: u64 = 128 * 1024 * 1024;
+
+/// The limits of one unpack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub entries: usize,
+    pub total: u64,
+    pub file: u64,
+}
+
+impl Limits {
+    /// [`MAX_ENTRIES`], [`MAX_TOTAL`] and [`MAX_FILE`].
+    pub const DEFAULT: Limits = Limits {
+        entries: MAX_ENTRIES,
+        total: MAX_TOTAL,
+        file: MAX_FILE,
+    };
+}
 
 /// Why a package could not be read or unpacked.
 #[derive(Debug)]
@@ -41,7 +61,8 @@ pub enum CrxError {
     Truncated,
     /// The protobuf header is malformed.
     Header(&'static str),
-    /// The signed id matches none of the header's public keys.
+    /// The signed id matches none of the header's public keys, or the manifest's `"key"` gives another id
+    /// than the CRX header.
     IdMismatch,
     /// The zip body cannot be read.
     Zip(String),
@@ -65,7 +86,12 @@ impl std::fmt::Display for CrxError {
             CrxError::Version(v) => write!(f, "CRX version {v} is not supported (only 3)"),
             CrxError::Truncated => write!(f, "the CRX header is cut short or too large"),
             CrxError::Header(why) => write!(f, "the CRX header is malformed: {why}"),
-            CrxError::IdMismatch => write!(f, "the CRX id matches none of its keys"),
+            CrxError::IdMismatch => {
+                write!(
+                    f,
+                    "the CRX id matches none of its keys or not the manifest's key"
+                )
+            }
             CrxError::Zip(e) => write!(f, "the zip body cannot be read: {e}"),
             CrxError::UnsafePath(p) => write!(f, "an entry would leave the folder: {p}"),
             CrxError::Symlink(p) => write!(f, "an entry is a symbolic link: {p}"),
@@ -106,7 +132,9 @@ pub struct Package<'a> {
     pub zip: &'a [u8],
 }
 
-/// Splits a CRX3 or a bare zip.
+/// Splits a CRX3 or a bare zip. A bare zip is known only by the signature of a first local file header
+/// (`PK\x03\x04`), so an empty zip (only an end record) or a spanned one is [`CrxError::NotAPackage`]; neither
+/// can hold an extension.
 pub fn split(bytes: &[u8]) -> Result<Package<'_>, CrxError> {
     if bytes.starts_with(ZIP_MAGIC) {
         return Ok(Package {
@@ -314,20 +342,26 @@ pub fn unpack(bytes: &[u8], dest: &Path) -> Result<Unpacked, CrxError> {
         }
     }
     std::fs::create_dir_all(dest).map_err(|e| CrxError::Io(e.to_string()))?;
-    let r = extract(package.zip, dest).and_then(|files| {
+    let r = extract(package.zip, dest, Limits::DEFAULT).and_then(|files| {
         let key = package.header.as_ref().and_then(|h| h.public_key.clone());
         let key_added = match &key {
             Some(k) => add_key(dest, k)?,
             None => false,
         };
         let manifest = Manifest::read_dir(dest).map_err(CrxError::Manifest)?;
-        let id = package.header.as_ref().and_then(CrxHeader::id).or_else(|| {
-            manifest
-                .key
-                .as_deref()
-                .and_then(base64_decode)
-                .map(|k| id_from_key(&k))
-        });
+        // The engine takes the id from the manifest's key when there is one: it must be the header's id.
+        let manifest_id = manifest
+            .key
+            .as_deref()
+            .and_then(base64_decode)
+            .map(|k| id_from_key(&k));
+        let header_id = package.header.as_ref().and_then(CrxHeader::id);
+        if let (Some(m), Some(h)) = (&manifest_id, &header_id)
+            && m != h
+        {
+            return Err(CrxError::IdMismatch);
+        }
+        let id = manifest_id.or(header_id);
         Ok(Unpacked {
             folder: dest.to_path_buf(),
             manifest,
@@ -356,13 +390,14 @@ fn clear_dir(dest: &Path) {
     }
 }
 
-/// Writes every entry of the zip under `dest`; the number of files written.
-fn extract(zip_bytes: &[u8], dest: &Path) -> Result<usize, CrxError> {
+/// Writes every entry of the zip under `dest`, within `limits`; the number of files written.
+fn extract(zip_bytes: &[u8], dest: &Path, limits: Limits) -> Result<usize, CrxError> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes))
         .map_err(|e| CrxError::Zip(e.to_string()))?;
-    if archive.len() > MAX_ENTRIES {
+    if archive.len() > limits.entries {
         return Err(CrxError::TooLarge);
     }
+    let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
     let mut files = 0usize;
     for i in 0..archive.len() {
@@ -389,33 +424,69 @@ fn extract(zip_bytes: &[u8], dest: &Path) -> Result<usize, CrxError> {
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent).map_err(|e| CrxError::Io(e.to_string()))?;
         }
-        // Read at most what is left of the budget plus one byte: the declared size is not trusted.
-        let budget = MAX_TOTAL - total;
-        let mut data = Vec::new();
-        (&mut entry)
-            .take(budget + 1)
-            .read_to_end(&mut data)
-            .map_err(|e| CrxError::Zip(e.to_string()))?;
-        total += data.len() as u64;
-        if total > MAX_TOTAL {
-            return Err(CrxError::TooLarge);
-        }
         // `create_new`: two entries with the same name (or names Windows folds together) never overwrite.
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&out)
             .map_err(|e| CrxError::Io(format!("{name}: {e}")))?;
-        std::io::Write::write_all(&mut f, &data).map_err(|e| CrxError::Io(e.to_string()))?;
+        // Streamed in chunks and counted as written: the declared size is not trusted.
+        let cap = limits.file.min(limits.total - total);
+        let mut written = 0u64;
+        loop {
+            let n = entry
+                .read(&mut buf)
+                .map_err(|e| CrxError::Zip(format!("{name}: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            written += n as u64;
+            if written > cap {
+                return Err(CrxError::TooLarge);
+            }
+            f.write_all(&buf[..n])
+                .map_err(|e| CrxError::Io(format!("{name}: {e}")))?;
+        }
+        total += written;
         files += 1;
     }
     Ok(files)
 }
 
-/// Windows device names, which open a device instead of a file whatever the extension.
+/// Windows device names, which open a device instead of a file whatever the extension. Windows also reads
+/// the superscript digits 1, 2 and 3 as the plain ones.
 const DEVICE_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "conin$",
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    "com0",
+    "com1",
+    "com2",
+    "com3",
+    "com4",
+    "com5",
+    "com6",
+    "com7",
+    "com8",
+    "com9",
+    "com\u{b9}",
+    "com\u{b2}",
+    "com\u{b3}",
+    "lpt0",
+    "lpt1",
+    "lpt2",
+    "lpt3",
+    "lpt4",
+    "lpt5",
+    "lpt6",
+    "lpt7",
+    "lpt8",
+    "lpt9",
+    "lpt\u{b9}",
+    "lpt\u{b2}",
+    "lpt\u{b3}",
+    "conin$",
     "conout$",
 ];
 
@@ -438,7 +509,13 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
         if seg.chars().any(|c| c.is_control() || "<>\"|?*".contains(c)) {
             return None;
         }
-        let stem = seg.split('.').next().unwrap_or(seg).to_ascii_lowercase();
+        // Windows drops the spaces before an extension too: `con .txt` is the device.
+        let stem = seg
+            .split('.')
+            .next()
+            .unwrap_or(seg)
+            .trim_end_matches(' ')
+            .to_ascii_lowercase();
         if DEVICE_NAMES.contains(&stem.as_str()) {
             return None;
         }
@@ -447,13 +524,13 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-/// Writes the public key into `manifest.json` as `"key"` when it has none; true when it was written.
+/// Writes the public key into `manifest.json` as `"key"` when it has none; true when it was written. The
+/// file is read with the manifest's size limit, and its comments are dropped (the rewritten file has none).
 fn add_key(dest: &Path, der: &[u8]) -> Result<bool, CrxError> {
     let path = dest.join(MANIFEST_FILE);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| CrxError::Manifest(ManifestError::Missing(e.to_string())))?;
+    let text = read_manifest_text(dest).map_err(CrxError::Manifest)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let mut v: serde_json::Value = serde_json::from_str(text)
+    let mut v: serde_json::Value = serde_json::from_str(&strip_comments(text))
         .map_err(|e| CrxError::Manifest(ManifestError::Json(e.to_string())))?;
     let Some(obj) = v.as_object_mut() else {
         return Err(CrxError::Manifest(ManifestError::Json(
@@ -715,6 +792,12 @@ mod tests {
             "dir/NUL",
             "trailing.",
             "space ",
+            "con .txt",
+            "dir/NUL .js",
+            "com0.js",
+            "LPT0",
+            "com\u{b9}.js",
+            "lpt\u{b3}.txt",
             "a//b",
             "q?.js",
         ] {
@@ -739,20 +822,152 @@ mod tests {
             safe_entry_path("console.js"),
             Some(PathBuf::from("console.js"))
         );
+        assert_eq!(safe_entry_path("com10.js"), Some(PathBuf::from("com10.js")));
+        assert_eq!(safe_entry_path("a con.js"), Some(PathBuf::from("a con.js")));
         assert_eq!(safe_entry_path(""), None);
     }
 
     #[test]
-    fn a_duplicate_entry_never_overwrites() {
-        // Names Windows folds together (case) land on the same file: the second is refused.
-        let zip = zip_of(&[
-            ("manifest.json", MANIFEST.as_bytes()),
-            ("a.js", b"1"),
-            ("A.JS", b"2"),
-        ]);
+    fn an_entry_never_overwrites_a_file() {
+        // A file already there (the zip writer refuses exact duplicate names, so it is made by hand): the
+        // entry is refused and the file keeps its bytes. This does not depend on case folding.
+        let zip = zip_of(&[("a.js", b"2")]);
         let dir = tempfile::tempdir().unwrap();
-        let r = unpack(&zip, dir.path());
-        assert!(matches!(r, Err(CrxError::Io(_))), "{r:?}");
+        std::fs::write(dir.path().join("a.js"), "1").unwrap();
+        let r = extract(&zip, dir.path(), Limits::DEFAULT);
+        assert!(
+            matches!(&r, Err(CrxError::Io(e)) if e.starts_with("a.js:")),
+            "{r:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.js")).unwrap(),
+            "1"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn names_windows_folds_together_never_overwrite() {
+        // On Windows `A.JS` is the same file as `a.js`: the second entry is refused, the first kept.
+        let zip = zip_of(&[("a.js", b"1"), ("A.JS", b"2")]);
+        let dir = tempfile::tempdir().unwrap();
+        let r = extract(&zip, dir.path(), Limits::DEFAULT);
+        assert!(
+            matches!(&r, Err(CrxError::Io(e)) if e.starts_with("A.JS:")),
+            "{r:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.js")).unwrap(),
+            "1"
+        );
+    }
+
+    #[test]
+    fn a_symlink_entry_is_refused() {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            w.start_file("manifest.json", opts).unwrap();
+            w.write_all(MANIFEST.as_bytes()).unwrap();
+            w.add_symlink("link.js", "../../outside.js", opts).unwrap();
+            w.finish().unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("ext");
+        let r = unpack(&buf.into_inner(), &dest);
+        assert!(
+            matches!(&r, Err(CrxError::Symlink(n)) if n == "link.js"),
+            "{r:?}"
+        );
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn archives_over_the_limits_are_refused() {
+        let small = |entries, total, file| Limits {
+            entries,
+            total,
+            file,
+        };
+        let zip = zip_of(&[("a.js", &[b'a'; 8]), ("b.js", &[b'b'; 8]), ("c.js", b"c")]);
+        // Too many entries.
+        let d = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            extract(&zip, d.path(), small(2, 1000, 1000)),
+            Err(CrxError::TooLarge)
+        ));
+        // Too many bytes together, though each file is under the file limit.
+        let d = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            extract(&zip, d.path(), small(10, 12, 1000)),
+            Err(CrxError::TooLarge)
+        ));
+        // One file over the file limit.
+        let d = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            extract(&zip, d.path(), small(10, 1000, 7)),
+            Err(CrxError::TooLarge)
+        ));
+        // Exactly at the limits is fine.
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(extract(&zip, d.path(), small(3, 17, 8)).unwrap(), 3);
+        // A highly compressed entry is stopped at the limit, not read whole.
+        let bomb = zip_of(&[("big.bin", &vec![0u8; 4 * 1024 * 1024])]);
+        assert!(bomb.len() < 64 * 1024);
+        let d = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            extract(&bomb, d.path(), small(10, u64::MAX, 1024 * 1024)),
+            Err(CrxError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn a_manifest_key_that_differs_from_the_header_is_refused() {
+        let key = b"der-public-key".to_vec();
+        let manifest = format!(
+            r#"{{"manifest_version":3,"name":"t","version":"1","key":"{}"}}"#,
+            base64_encode(b"another-key")
+        );
+        let zip = zip_of(&[("manifest.json", manifest.as_bytes())]);
+        let crx = crx_of(&key, Some(signed_id_of(&key)), &zip);
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            unpack(&crx, dir.path()),
+            Err(CrxError::IdMismatch)
+        ));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        // The same key in the manifest is fine, and it is not written again.
+        let same = format!(
+            r#"{{"manifest_version":3,"name":"t","version":"1","key":"{}"}}"#,
+            base64_encode(&key)
+        );
+        let zip = zip_of(&[("manifest.json", same.as_bytes())]);
+        let crx = crx_of(&key, Some(signed_id_of(&key)), &zip);
+        let d2 = tempfile::tempdir().unwrap();
+        let u = unpack(&crx, d2.path()).unwrap();
+        assert!(!u.key_added);
+        assert_eq!(u.id.as_deref(), Some(id_from_key(&key).as_str()));
+    }
+
+    #[test]
+    fn a_crx_manifest_with_comments_unpacks_and_a_huge_one_is_refused() {
+        let key = b"der-public-key".to_vec();
+        let commented = "{\n  // a comment\n  \"manifest_version\": 3, \"name\": \"t\", /* x */ \"version\": \"1\"\n}";
+        let zip = zip_of(&[("manifest.json", commented.as_bytes())]);
+        let crx = crx_of(&key, Some(signed_id_of(&key)), &zip);
+        let dir = tempfile::tempdir().unwrap();
+        let u = unpack(&crx, dir.path()).unwrap();
+        assert!(u.key_added);
+        // Over the manifest's 1 MiB limit: refused before it is read whole.
+        let huge = format!("{{{}}}", " ".repeat(1024 * 1024 + 1));
+        let zip = zip_of(&[("manifest.json", huge.as_bytes())]);
+        let crx = crx_of(&key, Some(signed_id_of(&key)), &zip);
+        let d2 = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            unpack(&crx, d2.path()),
+            Err(CrxError::Manifest(ManifestError::TooLarge))
+        ));
     }
 
     #[test]

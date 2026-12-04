@@ -6,10 +6,12 @@
 //! The extension probe (PR 2): with an extension to load, the page first opens `about:blank`, the
 //! extension is added once the view exists, and only then does the page go to its address, so the
 //! extension's content scripts see the first real page. With `--ext-popup`, the extension's popup then
-//! opens in an overlay view above the page, once the page has loaded.
+//! opens in an overlay view above the page, once the page has loaded. When the engine does not answer
+//! within [`EXT_TIMEOUT`], the page goes to its address anyway and the state says why.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use fb_web::url::PhysRect;
 use fb_web::{LoadedExtension, Slot, WebBackend, WebEvent};
@@ -59,7 +61,16 @@ pub struct ExtState {
     pub error: Option<String>,
     /// The popup's address, once it was opened.
     pub popup_url: Option<String>,
+    /// Why the popup could not be opened (apart from the engine's answer for the extension).
+    pub popup_error: Option<String>,
 }
+
+/// How long the page waits on `about:blank` for the engine's answer for the extension.
+pub const EXT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The error the state shows when the engine did not answer in time.
+pub const EXT_TIMEOUT_ERROR: &str = "the engine did not answer within 10 s";
+/// How many of the e2e's script answers are kept (the newest ids).
+const SCRIPTS_KEPT: usize = 8;
 
 /// The popup view's size in device pixels, and its gap to the page's top right corner.
 pub const POPUP_W: i32 = 360;
@@ -93,6 +104,8 @@ pub struct Shell {
     ext_state: ExtState,
     /// The page's address while it waits on `about:blank` for the extension.
     held_url: Option<String>,
+    /// When the engine was asked to add the extension (for the time-out).
+    asked_at: Option<Instant>,
     popup: PageState,
     /// The engine's version, once checked.
     runtime: Option<String>,
@@ -110,6 +123,7 @@ impl Shell {
             ext: None,
             ext_state: ExtState::default(),
             held_url: None,
+            asked_at: None,
             popup: PageState::default(),
             runtime: None,
             scripts: BTreeMap::new(),
@@ -172,27 +186,52 @@ impl Shell {
             && !self.ext_state.asked
         {
             self.ext_state.asked = true;
+            self.asked_at = Some(Instant::now());
             let folder = plan.folder.clone();
             self.web.add_extension(&folder);
         }
     }
 
-    /// The engine answered for the extension: the page goes to its address.
+    /// The held page goes to its address now.
+    fn release_held(&mut self) {
+        if let Some(url) = self.held_url.take() {
+            self.page.url = url.clone();
+            self.web.navigate(TAB, &url);
+        }
+    }
+
+    /// The engine answered for the extension: the page goes to its address. A late answer (after the
+    /// time-out) still says what became of the extension.
     fn extension_answered(&mut self, result: Result<LoadedExtension, String>) {
+        self.asked_at = None;
         match result {
             Ok(ext) => {
                 log::info!("extension added: {} ({})", ext.name, ext.id);
                 self.ext_state.loaded = Some(ext);
+                self.ext_state.error = None;
             }
             Err(why) => {
                 log::error!("the extension was not added: {why}");
                 self.ext_state.error = Some(why);
             }
         }
-        if let Some(url) = self.held_url.take() {
-            self.page.url = url.clone();
-            self.web.navigate(TAB, &url);
+        self.release_held();
+    }
+
+    /// Called now and then by the window's timer: when the engine has not answered for the extension within
+    /// [`EXT_TIMEOUT`], the page goes to its address and the state says why. True when something changed.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let Some(at) = self.asked_at else {
+            return false;
+        };
+        if now.saturating_duration_since(at) < EXT_TIMEOUT {
+            return false;
         }
+        self.asked_at = None;
+        log::error!("the extension: {EXT_TIMEOUT_ERROR}");
+        self.ext_state.error = Some(EXT_TIMEOUT_ERROR.to_string());
+        self.release_held();
+        true
     }
 
     /// The page loaded after the extension's answer: the popup opens, once, when it was asked for.
@@ -200,11 +239,15 @@ impl Shell {
         let (Some(plan), Some(ext)) = (&self.ext, &self.ext_state.loaded) else {
             return;
         };
-        if !plan.open_popup || self.ext_state.popup_url.is_some() || self.held_url.is_some() {
+        if !plan.open_popup
+            || self.ext_state.popup_url.is_some()
+            || self.ext_state.popup_error.is_some()
+            || self.held_url.is_some()
+        {
             return;
         }
         let Some(page) = plan.popup.as_deref() else {
-            self.ext_state.error = Some("the extension has no popup page".to_string());
+            self.ext_state.popup_error = Some("the extension has no popup page".to_string());
             return;
         };
         let url = extension_url(&ext.id, page);
@@ -237,20 +280,31 @@ impl Shell {
                 log::warn!("the popup's navigation was refused");
                 self.popup.failed = Some(format!("refused: {url}"));
             }
+            // The host holds a download until it is answered: one from the popup is answered as the page's is.
+            WebEvent::Download { id, .. } => self.web.answer_download(id, !self.refuse_downloads),
             _ => {}
         }
     }
 
-    /// Sends the tab to `url` (a second launch's address).
+    /// Sends the tab to `url` (a second launch's address). While the page waits for the extension, the
+    /// new address replaces the held one, so the engine's answer does not overwrite it.
     pub fn navigate(&mut self, url: &str) {
-        self.web.navigate(TAB, url);
+        if let Some(held) = &mut self.held_url {
+            *held = url.to_string();
+        } else {
+            self.web.navigate(TAB, url);
+        }
     }
 
-    /// The page area moved or changed size.
+    /// The page area moved or changed size: the page view follows, and the popup with it.
     pub fn place(&mut self, bounds: PhysRect) {
         if bounds != self.bounds {
             self.bounds = bounds;
             self.web.set_bounds(TAB, bounds);
+            if self.ext_state.popup_url.is_some() {
+                self.web
+                    .set_view_bounds(&Slot::overlay(TAB), popup_rect(bounds));
+            }
         }
     }
 
@@ -291,6 +345,10 @@ impl Shell {
             WebEvent::View { event, .. } => self.on_popup_event(*event),
             WebEvent::Script { id, result } => {
                 self.scripts.insert(id, result);
+                // Only the newest answers are kept: the state is written on every event.
+                while self.scripts.len() > SCRIPTS_KEPT {
+                    self.scripts.pop_first();
+                }
             }
             WebEvent::Failed {
                 why,
@@ -675,6 +733,158 @@ mod tests {
             extension_url("abc", "/ui/p.html"),
             "chrome-extension://abc/ui/p.html"
         );
+    }
+
+    fn navigations(fake: &FakeWeb) -> Vec<String> {
+        fake.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Navigate(_, u) => Some(u),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_unanswered_extension_times_out_and_the_page_still_loads() {
+        // The fake never answers `add_extension` (its `extension` is None), like a hung engine.
+        let (s, fake, seen) = shell(true);
+        let mut s = s.with_extension(plan(true));
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        assert!(s.ext_state().asked);
+        assert!(navigations(&fake).is_empty());
+        assert!(!s.tick(Instant::now()));
+        assert!(navigations(&fake).is_empty());
+        assert!(s.tick(Instant::now() + EXT_TIMEOUT + Duration::from_secs(1)));
+        assert_eq!(navigations(&fake), ["http://127.0.0.1:1/page"]);
+        assert_eq!(s.ext_state().error.as_deref(), Some(EXT_TIMEOUT_ERROR));
+        assert_eq!(s.page().url, "http://127.0.0.1:1/page");
+        // Only once.
+        assert!(!s.tick(Instant::now() + EXT_TIMEOUT * 3));
+        // A late answer still says the extension was added, and the page is not sent again.
+        s.on_event(WebEvent::Extension {
+            folder: r"C:\t\ext".into(),
+            result: Ok(LoadedExtension {
+                id: "abcdefghijklmnopabcdefghijklmnop".into(),
+                name: "probe".into(),
+                enabled: true,
+            }),
+        });
+        assert!(s.ext_state().error.is_none());
+        assert!(s.ext_state().loaded.is_some());
+        assert_eq!(navigations(&fake).len(), 1);
+    }
+
+    #[test]
+    fn without_an_extension_the_tick_does_nothing() {
+        let (mut s, fake, seen) = shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        assert!(!s.tick(Instant::now() + EXT_TIMEOUT * 2));
+        assert!(navigations(&fake).is_empty());
+    }
+
+    #[test]
+    fn a_second_launchs_address_replaces_the_held_one() {
+        let (s, fake, seen) = shell(true);
+        let mut s = s.with_extension(plan(false));
+        s.open("http://127.0.0.1:1/first", rect(800));
+        // The engine has not answered yet: the address is held, not sent.
+        s.navigate("http://127.0.0.1:1/second");
+        assert!(navigations(&fake).is_empty());
+        fake.state.borrow_mut().extension = Some(Ok(LoadedExtension {
+            id: "abcdefghijklmnopabcdefghijklmnop".into(),
+            name: "probe".into(),
+            enabled: true,
+        }));
+        drain(&mut s, &seen);
+        assert_eq!(navigations(&fake), ["http://127.0.0.1:1/second"]);
+        // After the wait, an address goes straight to the page.
+        s.navigate("http://127.0.0.1:1/third");
+        assert_eq!(
+            navigations(&fake).last().unwrap(),
+            "http://127.0.0.1:1/third"
+        );
+    }
+
+    #[test]
+    fn a_download_from_the_popup_is_answered() {
+        for (refuse, want) in [(false, true), (true, false)] {
+            let (mut s, fake, _) = shell(refuse);
+            s.on_event(WebEvent::View {
+                slot: Slot::overlay(TAB),
+                event: Box::new(WebEvent::Download {
+                    tab: TAB.into(),
+                    id: 5,
+                    file: "a.zip".into(),
+                    host: "example.com".into(),
+                }),
+            });
+            assert!(fake.calls().contains(&Call::Download(5, want)));
+        }
+    }
+
+    #[test]
+    fn the_popup_follows_the_page_area() {
+        let (mut s, fake, seen) = ext_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        // No popup yet: only the page moves.
+        s.place(rect(700));
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, Call::ViewBounds(..)))
+        );
+        s.on_event(loaded("http://127.0.0.1:1/page"));
+        s.place(rect(640));
+        assert!(
+            fake.calls()
+                .contains(&Call::ViewBounds(Slot::overlay(TAB), popup_rect(rect(640))))
+        );
+        assert_eq!(
+            fake.view(&Slot::overlay(TAB)).unwrap().bounds,
+            popup_rect(rect(640))
+        );
+    }
+
+    #[test]
+    fn a_missing_popup_page_is_its_own_error_and_said_once() {
+        let (s, fake, seen) = shell(true);
+        fake.state.borrow_mut().extension = Some(Ok(LoadedExtension {
+            id: "abcdefghijklmnopabcdefghijklmnop".into(),
+            name: "probe".into(),
+            enabled: true,
+        }));
+        let mut s = s.with_extension(ExtPlan {
+            popup: None,
+            ..plan(true)
+        });
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(loaded("http://127.0.0.1:1/page"));
+        assert!(s.ext_state().error.is_none());
+        assert_eq!(
+            s.ext_state().popup_error.as_deref(),
+            Some("the extension has no popup page")
+        );
+        s.on_event(loaded("http://127.0.0.1:1/other"));
+        assert!(fake.view(&Slot::overlay(TAB)).is_none());
+    }
+
+    #[test]
+    fn only_the_newest_script_answers_are_kept() {
+        let (mut s, _, _) = shell(true);
+        for id in 1..=20 {
+            s.on_event(WebEvent::Script {
+                id,
+                result: Ok(id.to_string()),
+            });
+        }
+        let ids: Vec<u64> = s.scripts().keys().copied().collect();
+        assert_eq!(ids, (13..=20).collect::<Vec<_>>());
     }
 
     #[test]
