@@ -4,7 +4,9 @@
 //!
 //! Start order: the profile folder and its log, the Job Object (before any child exists), the
 //! single-instance lock (a second launch hands its address to the first and exits), then the window
-//! and the engine. Everything the app writes is under the profile folder (spec section 6).
+//! (at its saved size and place) and the engine, with the saved tabs. Everything the app writes is under
+//! the profile folder (spec section 6): `session.json` (the tabs, saved on a short delay after each change
+//! and at the quit) and `window.json` (the window's normal size, place and maximised flag).
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod args;
@@ -27,13 +29,16 @@ use fb_web::host::{HostConfig, WebHost, installed_runtime};
 use fb_web::{Sink, WebEvent};
 use fb_win::job::Job;
 use fb_win::single_instance::{self, Acquired, Handoff};
-use fb_win::{dwm, names, paths, resize_edges, window_app_id, window_park};
+use fb_win::window_state::{NormalBounds, Observed, WindowState, WindowStateStore};
+use fb_win::{dwm, monitors, names, paths, resize_edges, window_app_id, window_park};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 
 use fb_tabs::keymap::{self, Key};
+use fb_tabs::restore::Session;
 use fb_tabs::sidebar::{ROW_PITCH, SidebarMode};
+use fb_tabs::tabs_store::{SAVE_DELAY, SessionStore};
 use fb_web::Nav;
 use slint::Model;
 
@@ -206,6 +211,15 @@ struct Ctl {
     front: Option<String>,
     /// The last e2e command done.
     cmd_done: u64,
+    /// `session.json`, and the session last handed to it (a save happens only when it changed).
+    store: SessionStore,
+    saved: Option<Session>,
+    /// `window.json`, the window's last normal bounds, and the state last handed to the store.
+    window_store: WindowStateStore,
+    normal: NormalBounds,
+    window_saved: Option<WindowState>,
+    /// The window is ending: nothing more is saved (the views' last words must not write a session).
+    ending: bool,
 }
 
 impl Ctl {
@@ -315,7 +329,79 @@ impl Ctl {
             app.set_still(img);
         }
         app.set_show_still(v.show_still);
+        self.persist();
         self.write_state();
+    }
+
+    /// Hands the session to its store when it changed since the last save (written on a short delay).
+    fn persist(&mut self) {
+        if self.ending {
+            return;
+        }
+        let now = self.shell.session();
+        if self.saved.as_ref() != Some(&now) {
+            self.store.save(&now);
+            self.saved = Some(now);
+        }
+    }
+
+    /// Looks at the window's size, place and mode: its normal bounds are saved when they changed. The e2e
+    /// window is parked, so its place and mode are never saved (only its size).
+    fn observe_window(&mut self) {
+        if self.ending {
+            return;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let w = app.window();
+        let (size, pos) = (w.size(), w.position());
+        let o = Observed {
+            width_phys: i32::try_from(size.width).unwrap_or(i32::MAX),
+            height_phys: i32::try_from(size.height).unwrap_or(i32::MAX),
+            x: pos.x,
+            y: pos.y,
+            scale: f64::from(w.scale_factor()),
+            maximised: !self.e2e && w.is_maximized(),
+            minimised: w.is_minimized(),
+            fullscreen: w.is_fullscreen(),
+        };
+        if o.width_phys <= 0 || o.height_phys <= 0 {
+            return;
+        }
+        self.normal.observe(&o);
+        let Some(mut st) = self.normal.state(o.maximised) else {
+            return;
+        };
+        if self.e2e {
+            st.x = None;
+            st.y = None;
+        }
+        if self.window_saved.as_ref() != Some(&st) {
+            self.window_store.save(&st);
+            self.window_saved = Some(st);
+        }
+    }
+
+    /// A second launch: its address opens as a tab in front. Outside the e2e the window comes forward (the
+    /// second launch allowed this process to take the foreground).
+    fn handed_off(&mut self, url: Option<String>) {
+        if let Some(url) = url {
+            let acts = self.shell.open_handed(&url);
+            self.apply(acts);
+        }
+        if !self.e2e {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+            };
+            // SAFETY: plain calls on our own live window, from its own thread.
+            unsafe {
+                if IsIconic(self.hwnd as *mut _) != 0 {
+                    ShowWindow(self.hwnd as *mut _, SW_RESTORE);
+                }
+                SetForegroundWindow(self.hwnd as *mut _);
+            }
+        }
     }
 
     /// One sidebar row as Slint draws it, its icon decoded once per change.
@@ -377,6 +463,7 @@ impl Ctl {
                 i32::try_from(size.width).unwrap_or(-1),
                 i32::try_from(size.height).unwrap_or(-1),
             ),
+            scale: app.window().scale_factor(),
             menu_shown: app.get_menu_open(),
             still_shown: app.get_show_still(),
             still_picture: app.get_has_still(),
@@ -556,6 +643,15 @@ impl Ctl {
 
     /// The window is ending: the views and the browser go, then the event loop.
     fn shut_down(&mut self) {
+        // The session and the window are written now, before the views go: what they say while they end
+        // must not change the saved tabs.
+        if !self.ending {
+            self.persist();
+            self.observe_window();
+            self.ending = true;
+            self.store.flush();
+            self.window_store.flush();
+        }
         self.shell.close_all();
         let _ = slint::quit_event_loop();
     }
@@ -603,8 +699,13 @@ fn run(
         .select()
         .map_err(|e| format!("the window backend: {e}"))?;
     let app = AppWindow::new().map_err(|e| format!("the window: {e}"))?;
+    let placed = place_window(&app, profile, e2e);
     app.show()
         .map_err(|e| format!("the window could not show: {e}"))?;
+    // Maximised once it exists (never under --e2e: that would show and activate the parked window).
+    if !e2e && placed.is_some_and(|w| w.maximised) {
+        app.window().set_maximized(true);
+    }
     wire_window(&app);
 
     // winit makes the native window once the event loop runs: the rest starts when it exists (looked
@@ -652,6 +753,23 @@ fn run(
         return Err(e);
     }
     result
+}
+
+/// The saved window state, applied before the window shows: its size, and outside the e2e its place when
+/// that is still on a monitor (`parse_window_state` drops a place no monitor shows). No file: the window's
+/// own default size.
+fn place_window(app: &AppWindow, profile: &Path, e2e: bool) -> Option<WindowState> {
+    let file = profile.join(names::WINDOW_FILE);
+    if !file.is_file() {
+        return None;
+    }
+    let (st, _) = WindowStateStore::read_at(&file, monitors::work_areas_at);
+    let w = app.window();
+    w.set_size(slint::LogicalSize::new(st.width as f32, st.height as f32));
+    if !e2e && let (Some(x), Some(y)) = (st.x, st.y) {
+        w.set_position(slint::PhysicalPosition::new(x, y));
+    }
+    Some(st)
 }
 
 /// The window's own buttons and its close.
@@ -881,7 +999,15 @@ fn start(
         shell = shell.with_extension(ext_plan(folder, popup));
     }
     shell.take_keys();
-    shell.open(&args::start_url(args.url.as_deref()), page_rect(app));
+    let store = SessionStore::new(profile.join(names::SESSION_FILE), SAVE_DELAY);
+    let saved = store.load();
+    let url = args.url.as_deref().map(|u| args::start_url(Some(u)));
+    shell.restore(&saved, url.as_deref(), page_rect(app));
+    log::info!(
+        "{} tabs restored, {} open now",
+        saved.tabs.len(),
+        shell.tabs().len()
+    );
     let rows = Rc::new(slint::VecModel::<TabRow>::default());
     app.set_rows(slint::ModelRc::from(Rc::clone(&rows)));
     let ctl = Rc::new(RefCell::new(Ctl {
@@ -897,13 +1023,19 @@ fn start(
         tip_timer: slint::Timer::default(),
         front: None,
         cmd_done: 0,
+        store,
+        saved: None,
+        window_store: WindowStateStore::new(profile.join(names::WINDOW_FILE), SAVE_DELAY),
+        normal: NormalBounds::new(),
+        window_saved: None,
+        ending: false,
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
     ctl.borrow_mut().sync();
 
     let mut timers = Vec::new();
     // The window's place on the screen, looked at four times a second: a move tells the engine, so the
-    // popups it draws itself (a select's list) open at the right place.
+    // popups it draws itself (a select's list) open at the right place. Its size and mode are saved then too.
     let moved = slint::Timer::default();
     {
         let weak = app.as_weak();
@@ -918,6 +1050,7 @@ fn start(
                     *last.borrow_mut() = now;
                     with_ctl(|c| c.shell.parent_moved());
                 }
+                with_ctl(Ctl::observe_window);
             },
         );
     }
@@ -971,18 +1104,11 @@ fn start(
         );
         timers.push(quit_watch);
     }
-    // A second launch's address opens in this window's tab.
+    // A second launch's address opens as a new tab in this window.
     let server = single_instance::serve(instance, |h: Handoff| {
         let a = Args::parse(h.args.into_iter().skip(1));
-        if let Some(url) = a.url {
-            let url = args::start_url(Some(&url));
-            let _ = slint::invoke_from_event_loop(move || {
-                with_ctl(move |c| {
-                    c.shell.navigate(&url);
-                    c.sync();
-                })
-            });
-        }
+        let url = a.url.map(|u| args::start_url(Some(&u)));
+        let _ = slint::invoke_from_event_loop(move || with_ctl(move |c| c.handed_off(url)));
     });
     let server = match server {
         Ok(s) => Some(s),

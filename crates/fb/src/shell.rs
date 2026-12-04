@@ -10,6 +10,9 @@
 //!   is open, a still of the page is taken, the view is hidden and the still is drawn in its place
 //!   ([`fb_web::url::step`]); a still that does not come within [`CAPTURE_TIMEOUT_MS`] is given up on.
 //! - Pop-ups: a page's request for a window after the person's click opens as a tab beside it.
+//! - Session (PR 4): [`Shell::restore`] brings back the saved tabs. Only the tab in front gets a view; the
+//!   others sleep (a page state with the saved address and title, and no view) until they first come to the
+//!   front. [`Shell::session`] is what is saved. Closed tabs are kept (the last 25) for Ctrl+Shift+T.
 //! - The extension probe (PR 2): with an extension to load, the first tab first opens `about:blank`, the
 //!   extension is added once its view exists, and only then does the page go to its address, so the
 //!   extension's content scripts see the first real page. With `--ext-popup`, the extension's popup then
@@ -22,10 +25,13 @@ use std::time::{Duration, Instant};
 
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::TabModel;
+use fb_tabs::restore::{ClosedTab, SavedTab, Session, clean_title, push_closed};
 use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
-use fb_web::url::{CAPTURE_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search, site_of, step};
+use fb_web::url::{
+    CAPTURE_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search, normalize_url, site_of, step,
+};
 use fb_web::{LoadedExtension, Nav, Slot, WebBackend, WebEvent};
 
 /// The page a new tab opens.
@@ -278,6 +284,11 @@ pub struct Shell {
     runtime: Option<String>,
     /// The answers of the e2e's scripts and DevTools calls, by id.
     scripts: BTreeMap<u64, Result<String, String>>,
+    /// Tabs that have no view yet (restored ones not yet in front): their page state holds the saved
+    /// address and title.
+    asleep: BTreeSet<String>,
+    /// Closed tabs, oldest first (the last [`fb_tabs::restore::MAX_CLOSED`]).
+    closed: Vec<ClosedTab>,
 }
 
 impl Shell {
@@ -310,6 +321,8 @@ impl Shell {
             popup: PageState::default(),
             runtime: None,
             scripts: BTreeMap::new(),
+            asleep: BTreeSet::new(),
+            closed: Vec::new(),
         }
     }
 
@@ -333,6 +346,85 @@ impl Shell {
         };
         self.make_view(&id, first, true);
         self.focus_when_ready = Some(id);
+    }
+
+    /// The start with a saved session: its tabs come back in order with their pinned flags, the sidebar's
+    /// mode and the closed-tab list too. Only the tab in front gets a view; the others sleep until they are
+    /// first fronted. An address given at the start (`url`) opens as a new tab in front, after them.
+    /// Addresses the engine may not open are dropped. With nothing to restore, or with the extension probe
+    /// (its tab must be the first), this is [`Shell::open`].
+    pub fn restore(&mut self, saved: &Session, url: Option<&str>, bounds: PhysRect) {
+        self.sidebar = saved.sidebar;
+        self.closed = saved
+            .closed
+            .iter()
+            .filter(|c| restorable(&c.tab.url).is_some())
+            .cloned()
+            .collect();
+        let tabs: Vec<(usize, SavedTab)> = saved
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| restorable(&t.url).map(|url| (i, SavedTab { url, ..t.clone() })))
+            .collect();
+        if tabs.is_empty() || self.ext.is_some() {
+            self.open(url.unwrap_or(START_PAGE), bounds);
+            return;
+        }
+        self.bounds = bounds;
+        let mut front = None;
+        for (i, t) in &tabs {
+            let id = self.tabs.open(&Place::End, false);
+            if t.pinned {
+                self.tabs.set_pinned(&id, true);
+            }
+            self.pages.insert(
+                id.clone(),
+                PageState {
+                    url: t.url.clone(),
+                    title: t.title.clone(),
+                    ..PageState::default()
+                },
+            );
+            self.asleep.insert(id.clone());
+            if *i == saved.active || front.is_none() {
+                front = Some(id);
+            }
+        }
+        if let Some(f) = &front {
+            self.tabs.pick(f);
+        }
+        let id = match url {
+            Some(u) => {
+                let id = self.tabs.open(&Place::End, true);
+                self.make_view(&id, u, true);
+                id
+            }
+            None => {
+                let Some(f) = front else { return };
+                self.wake(&f, true);
+                f
+            }
+        };
+        self.focus_when_ready = Some(id);
+    }
+
+    /// Makes the view of a sleeping tab at its saved address, at the page area; `visible` shows it. The
+    /// saved title stays until the page says its own. False when the tab was not asleep.
+    fn wake(&mut self, id: &str, visible: bool) -> bool {
+        if !self.asleep.remove(id) {
+            return false;
+        }
+        let Some(p) = self.pages.get_mut(id) else {
+            return false;
+        };
+        p.loading = true;
+        p.ready = false;
+        p.failed = None;
+        let url = p.url.clone();
+        self.placed.insert(id.to_string(), self.bounds);
+        self.web.open(id, &url, self.bounds, visible);
+        true
     }
 
     /// Makes the tab's view at `url`; `front` shows it.
@@ -532,11 +624,32 @@ impl Shell {
             acts.push(UiAct::FocusAddress);
         }
         let before = self.active().map(str::to_string);
+        let index = self.tabs.index_of(id);
+        let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
         let Some(closed) = self.tabs.close(id) else {
             return acts;
         };
-        self.web.close(id);
-        self.pages.remove(id);
+        if self.has_view(id) {
+            self.web.close(id);
+        }
+        self.asleep.remove(id);
+        if let (Some(index), Some(page)) = (index, self.pages.remove(id)) {
+            // A blank tab is not worth bringing back.
+            let url = self.saved_url(id, &page);
+            if !url.eq_ignore_ascii_case(START_PAGE) {
+                push_closed(
+                    &mut self.closed,
+                    ClosedTab {
+                        tab: SavedTab {
+                            url,
+                            title: clean_title(&page.title),
+                            pinned,
+                        },
+                        index,
+                    },
+                );
+            }
+        }
         self.placed.remove(id);
         if self.ext_tab.as_deref() == Some(id) {
             if self.ext_state.popup_url.is_some() {
@@ -579,14 +692,19 @@ impl Shell {
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
         if let Some(b) = before
-            && self.pages.contains_key(b)
+            && self.has_view(b)
         {
             self.web.set_visible(b, false);
         }
         let Some(now) = self.active().map(str::to_string) else {
             return;
         };
-        if self.placed.get(&now) != Some(&self.bounds) {
+        // A sleeping tab gets its view now, at the page area (shown unless an overlay covers the page); its
+        // page takes the keys once the view exists.
+        let woke = self.wake(&now, !self.overlay_open());
+        if woke {
+            self.focus_when_ready = Some(now.clone());
+        } else if self.placed.get(&now) != Some(&self.bounds) {
             self.placed.insert(now.clone(), self.bounds);
             self.web.set_bounds(&now, self.bounds);
         }
@@ -599,8 +717,15 @@ impl Shell {
             self.air.phase = Phase::Still;
         } else {
             self.air.phase = Phase::Live;
-            self.web.set_visible(&now, true);
+            if !woke {
+                self.web.set_visible(&now, true);
+            }
         }
+    }
+
+    /// The tab `id` has a view (it is open and not asleep).
+    fn has_view(&self, id: &str) -> bool {
+        self.pages.contains_key(id) && !self.asleep.contains(id)
     }
 
     // ---- the drag in the sidebar ----
@@ -795,11 +920,84 @@ impl Shell {
         self.web.navigate(id, url);
     }
 
-    /// Sends the tab in front to `url` (a second launch's address).
-    pub fn navigate(&mut self, url: &str) {
-        if let Some(id) = self.active().map(str::to_string) {
-            self.go_to(&id, url);
+    /// A second launch's address: a new tab at the end, in front, its page taking the keys once it exists.
+    pub fn open_handed(&mut self, url: &str) -> Vec<UiAct> {
+        self.close_menu();
+        let id = self.new_tab(url, Place::End, true);
+        self.focus_when_ready = Some(id);
+        vec![UiAct::FocusPage]
+    }
+
+    // ---- the session ----
+
+    /// The address a tab is saved with: the one its page is at (not one still loading), else the one asked
+    /// for; the probe tab's held address while it waits.
+    fn saved_url(&self, id: &str, p: &PageState) -> String {
+        if self.ext_tab.as_deref() == Some(id)
+            && let Some(held) = &self.held_url
+        {
+            return held.clone();
         }
+        if p.committed.is_empty() {
+            p.url.clone()
+        } else {
+            p.committed.clone()
+        }
+    }
+
+    /// What is saved now: the tabs in order, the tab in front, the sidebar and the closed tabs.
+    pub fn session(&self) -> Session {
+        let tabs = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|t| {
+                let p = self.pages.get(&t.id)?;
+                Some(SavedTab {
+                    url: self.saved_url(&t.id, p),
+                    title: clean_title(&p.title),
+                    pinned: t.pinned,
+                })
+            })
+            .collect();
+        Session {
+            tabs,
+            active: self
+                .active()
+                .and_then(|a| self.tabs.index_of(a))
+                .unwrap_or(0),
+            sidebar: self.sidebar,
+            closed: self.closed.clone(),
+        }
+    }
+
+    /// The closed tabs, oldest first.
+    pub fn closed(&self) -> &[ClosedTab] {
+        &self.closed
+    }
+
+    /// The tab `id` sleeps (no view yet).
+    pub fn is_asleep(&self, id: &str) -> bool {
+        self.asleep.contains(id)
+    }
+
+    /// Ctrl+Shift+T: the tab closed last opens again where it stood, in front, with its pinned flag. Its old
+    /// title shows until the page says its own.
+    pub fn reopen_closed(&mut self) -> Vec<UiAct> {
+        let Some(c) = self.closed.pop() else {
+            return Vec::new();
+        };
+        self.close_menu();
+        let id = self.new_tab(&c.tab.url, Place::End, true);
+        if c.tab.pinned {
+            self.tabs.set_pinned(&id, true);
+        }
+        self.tabs.reorder(&id, c.index);
+        if let Some(p) = self.pages.get_mut(&id) {
+            p.title = c.tab.title;
+        }
+        self.focus_when_ready = Some(id);
+        vec![UiAct::FocusPage]
     }
 
     /// Back, forward and stop of the tab in front.
@@ -815,6 +1013,10 @@ impl Shell {
 
     /// Reloads the tab `id`. A tab whose page stopped working gets a new view at the same address.
     fn reload(&mut self, id: &str) {
+        // A sleeping tab (the menu's Reload on a tab behind) loads its saved address, still behind.
+        if self.wake(id, false) {
+            return;
+        }
         let Some(p) = self.pages.get(id) else { return };
         if p.failed.is_some() && !p.ready {
             let url = p.url.clone();
@@ -855,6 +1057,7 @@ impl Shell {
         let before = self.active().map(str::to_string);
         match chord {
             Chord::NewTab => return self.new_blank_tab(),
+            Chord::ReopenTab => return self.reopen_closed(),
             Chord::CloseTab => {
                 return match before {
                     Some(id) => self.close_tab(&id),
@@ -1266,6 +1469,16 @@ impl Shell {
         }
         Vec::new()
     }
+}
+
+/// A saved address the engine may open (the address field's rule: `http`, `https`, `about:blank`), in its
+/// parsed form. Anything else (an extension page, a `file:` address) is not restored.
+pub fn restorable(url: &str) -> Option<String> {
+    // A saved address is a full one: text with no scheme is not guessed at.
+    if !(url.eq_ignore_ascii_case(START_PAGE) || url.contains("://")) {
+        return None;
+    }
+    normalize_url(url).ok()
 }
 
 /// A row's title: the page's title, else its address, else "New tab".
@@ -2174,18 +2387,18 @@ mod tests {
     }
 
     #[test]
-    fn a_second_launchs_address_replaces_the_held_one() {
+    fn a_typed_address_replaces_the_held_one() {
         let (s, fake, seen) = shell(true);
         let mut s = s.with_extension(plan(false));
         s.open("http://127.0.0.1:1/first", rect(800));
         // The engine has not answered yet: the address is held, not sent.
-        s.navigate("http://127.0.0.1:1/second");
+        assert!(s.submit_address("http://127.0.0.1:1/second"));
         assert!(navigations(&fake).is_empty());
         fake.state.borrow_mut().extension = Some(Ok(probe_ext()));
         drain(&mut s, &seen);
         assert_eq!(navigations(&fake), ["http://127.0.0.1:1/second"]);
         // After the wait, an address goes straight to the page.
-        s.navigate("http://127.0.0.1:1/third");
+        assert!(s.submit_address("http://127.0.0.1:1/third"));
         assert_eq!(
             navigations(&fake).last().unwrap(),
             "http://127.0.0.1:1/third"
@@ -2272,5 +2485,280 @@ mod tests {
         s.close_all();
         assert_eq!(fake.controllers(), 0);
         assert_eq!(fake.calls().last(), Some(&Call::CloseAll));
+    }
+
+    // ---- the session (PR 4) ----
+
+    fn saved(urls: &[&str], active: usize) -> Session {
+        Session {
+            tabs: urls
+                .iter()
+                .enumerate()
+                .map(|(i, u)| SavedTab {
+                    url: (*u).to_string(),
+                    title: format!("Title {i}"),
+                    pinned: false,
+                })
+                .collect(),
+            active,
+            ..Session::default()
+        }
+    }
+
+    fn opens(fake: &FakeWeb) -> Vec<String> {
+        fake.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Open { tab, .. } => Some(tab),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_restore_makes_one_view_and_the_others_sleep() {
+        let (mut s, fake, seen) = shell(true);
+        let urls: Vec<String> = (0..20)
+            .map(|i| format!("http://127.0.0.1:1/p{i}"))
+            .collect();
+        let refs: Vec<&str> = urls.iter().map(String::as_str).collect();
+        s.restore(&saved(&refs, 4), None, rect(800));
+        assert_eq!(s.tabs().len(), 20);
+        assert_eq!(fake.controllers(), 1);
+        assert_eq!(opens(&fake), ["t5"]);
+        assert_eq!(s.active(), Some("t5"));
+        assert!(visible(&fake, "t5"));
+        assert!(s.is_asleep("t1") && !s.is_asleep("t5"));
+        // A sleeping row shows its saved title.
+        let v = s.view();
+        assert_eq!(v.rows[0].title, "Title 0");
+        assert!(!v.rows[0].loading);
+        drain(&mut s, &seen);
+        assert!(s.page().ready);
+        // The first click on a sleeping tab makes its view, at the page area, in front; the old one hides.
+        s.place(rect(640));
+        assert_eq!(s.pick("t2"), vec![UiAct::FocusPage]);
+        assert_eq!(fake.controllers(), 2);
+        let p = fake.probe("t2").expect("a view for t2");
+        assert_eq!((p.bounds, p.visible), (rect(640), true));
+        assert!(!visible(&fake, "t5"));
+        assert!(!s.is_asleep("t2"));
+        assert_eq!(
+            fake.view(&Slot::page("t2")).unwrap().url,
+            "http://127.0.0.1:1/p1"
+        );
+        // Its saved title shows until the page says its own.
+        assert_eq!(s.view().rows[1].title, "Title 1");
+        // Back to a tab with a view: no new view.
+        s.pick("t5");
+        assert_eq!(fake.controllers(), 2);
+    }
+
+    #[test]
+    fn the_session_round_trips_through_a_restore() {
+        let (mut s, _, seen) = three();
+        s.toggle_pin("t3");
+        s.toggle_sidebar();
+        s.pick("t1");
+        drain(&mut s, &seen);
+        s.close_tab("t2");
+        let saved = s.session();
+        assert_eq!(
+            saved
+                .tabs
+                .iter()
+                .map(|t| (t.url.as_str(), t.pinned))
+                .collect::<Vec<_>>(),
+            [
+                ("http://127.0.0.1:1/c", true),
+                ("http://127.0.0.1:1/a", false)
+            ]
+        );
+        assert_eq!(saved.active, 1);
+        assert_eq!(saved.sidebar, SidebarMode::Collapsed);
+        assert_eq!(saved.closed.len(), 1);
+        assert_eq!(saved.closed[0].tab.url, "http://127.0.0.1:1/b");
+        // Through the file's text and into a new shell.
+        let text = fb_tabs::restore::session_json(&saved);
+        let back = fb_tabs::restore::parse_session(&text).unwrap().session;
+        let (mut s2, fake2, _) = shell(true);
+        s2.restore(&back, None, rect(800));
+        assert_eq!(s2.session(), saved);
+        assert_eq!(fake2.controllers(), 1);
+        assert_eq!(s2.sidebar(), SidebarMode::Collapsed);
+        assert!(s2.tabs().tabs()[0].pinned);
+        assert_eq!(s2.active(), Some("t2"));
+    }
+
+    #[test]
+    fn the_saved_address_is_the_one_the_page_is_at() {
+        let (mut s, _, seen) = shell(true);
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/a".into(),
+        });
+        // A typed address that is still loading is not what is saved.
+        s.submit_address("127.0.0.1:1/typed");
+        assert_eq!(s.session().tabs[0].url, "http://127.0.0.1:1/a");
+    }
+
+    #[test]
+    fn an_address_given_at_the_start_opens_after_the_restored_tabs() {
+        let (mut s, fake, _) = shell(true);
+        s.restore(
+            &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
+            Some("http://127.0.0.1:1/new"),
+            rect(800),
+        );
+        assert_eq!(order(&s), ["t1", "t2", "t3"]);
+        assert_eq!(s.active(), Some("t3"));
+        // Only the new tab has a view: the restored front tab sleeps until it is picked.
+        assert_eq!(opens(&fake), ["t3"]);
+        assert!(s.is_asleep("t1"));
+        s.close_tab("t3");
+        assert_eq!(s.active(), Some("t2"));
+        assert_eq!(opens(&fake), ["t3", "t2"]);
+    }
+
+    #[test]
+    fn nothing_to_restore_opens_one_tab() {
+        for session in [
+            Session::default(),
+            saved(
+                &[
+                    "javascript:alert(1)",
+                    "file:///C:/x",
+                    "chrome-extension://x/p.html",
+                    "plain",
+                ],
+                0,
+            ),
+        ] {
+            let (mut s, fake, _) = shell(true);
+            s.restore(&session, None, rect(800));
+            assert_eq!(order(&s), ["t1"]);
+            assert_eq!(s.page().url, START_PAGE);
+            assert_eq!(fake.controllers(), 1);
+        }
+        // Bad addresses are dropped alone; the front tab follows its tab.
+        let (mut s, _, _) = shell(true);
+        s.restore(
+            &saved(
+                &["file:///C:/x", "http://127.0.0.1:1/a", "https://b.example/"],
+                2,
+            ),
+            None,
+            rect(800),
+        );
+        assert_eq!(s.tabs().len(), 2);
+        assert_eq!(s.page().url, "https://b.example/");
+    }
+
+    #[test]
+    fn the_probe_ignores_a_saved_session() {
+        let (s, _, _) = shell(true);
+        let mut s = s.with_extension(plan(false));
+        s.restore(
+            &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 1),
+            Some("http://127.0.0.1:1/probe"),
+            rect(800),
+        );
+        assert_eq!(order(&s), ["t1"]);
+        assert_eq!(s.ext_tab(), Some("t1"));
+    }
+
+    #[test]
+    fn closing_a_sleeping_tab_closes_no_view() {
+        let (mut s, fake, _) = shell(true);
+        s.restore(
+            &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 1),
+            None,
+            rect(800),
+        );
+        s.close_tab("t1");
+        assert!(!fake.calls().contains(&Call::Close("t1".into())));
+        assert!(!s.is_asleep("t1"));
+        assert_eq!(s.closed().len(), 1);
+        assert_eq!(s.closed()[0].tab.title, "Title 0");
+        // The menu's Reload on a sleeping tab behind loads it, still behind.
+        let (mut s, fake, _) = shell(true);
+        s.restore(
+            &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 1),
+            None,
+            rect(800),
+        );
+        s.open_menu("t1", Instant::now());
+        s.menu_pick(MenuItem::Reload);
+        assert!(!s.is_asleep("t1"));
+        assert_eq!(fake.controllers(), 2);
+        assert!(!visible(&fake, "t1"));
+        assert_eq!(s.active(), Some("t2"));
+    }
+
+    #[test]
+    fn ctrl_shift_t_reopens_the_last_closed_tabs_where_they_stood() {
+        let (mut s, fake, seen) = three();
+        s.toggle_pin("t1");
+        for (tab, title) in [("t1", "A"), ("t2", "B")] {
+            s.on_event(WebEvent::Title {
+                tab: tab.into(),
+                title: title.into(),
+            });
+        }
+        drain(&mut s, &seen);
+        s.close_tab("t2");
+        s.close_tab("t1");
+        // A blank tab is not kept.
+        s.new_blank_tab();
+        s.on_key(&ctrl(vk::W), false);
+        assert_eq!(s.closed().len(), 2);
+        let shift_t = Key::new(vk::T, true, true, false);
+        assert_eq!(s.on_key(&shift_t, false), vec![UiAct::FocusPage]);
+        // t1 comes back pinned, first, in front, with its old title until the page says its own.
+        assert_eq!(order(&s), ["t5", "t3"]);
+        assert!(s.tabs().tabs()[0].pinned);
+        assert_eq!(s.active(), Some("t5"));
+        assert_eq!(s.view().rows[0].title, "A");
+        assert!(visible(&fake, "t5"));
+        assert_eq!(
+            fake.view(&Slot::page("t5")).unwrap().url,
+            "http://127.0.0.1:1/a"
+        );
+        // A held Ctrl+Shift+T reopens one only.
+        s.on_key(&shift_t, true);
+        assert_eq!(s.tabs().len(), 2);
+        s.on_key(&shift_t, false);
+        assert_eq!(order(&s), ["t5", "t6", "t3"]);
+        assert_eq!(s.page().url, "http://127.0.0.1:1/b");
+        // Nothing left: nothing happens.
+        assert!(s.on_key(&shift_t, false).is_empty());
+        assert_eq!(s.tabs().len(), 3);
+    }
+
+    #[test]
+    fn the_closed_list_keeps_the_last_25() {
+        let (mut s, _, _) = shell(true);
+        s.open("http://127.0.0.1:1/0", rect(800));
+        for i in 1..=30 {
+            s.new_tab(&format!("http://127.0.0.1:1/{i}"), Place::End, true);
+            s.close_index(0);
+        }
+        assert_eq!(s.closed().len(), fb_tabs::restore::MAX_CLOSED);
+        assert_eq!(s.closed()[0].tab.url, "http://127.0.0.1:1/5");
+    }
+
+    #[test]
+    fn a_second_launchs_address_opens_a_tab_in_front() {
+        let (mut s, fake, _) = three();
+        s.pick("t1");
+        assert_eq!(
+            s.open_handed("http://127.0.0.1:1/handed"),
+            vec![UiAct::FocusPage]
+        );
+        assert_eq!(order(&s), ["t1", "t2", "t3", "t4"]);
+        assert_eq!(s.active(), Some("t4"));
+        assert!(visible(&fake, "t4") && !visible(&fake, "t1"));
     }
 }
