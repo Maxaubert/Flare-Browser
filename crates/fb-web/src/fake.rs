@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::backend::{ControllerProbe, KeyFilter, Nav, Sink, Slot, ViewSink, WebBackend, WebEvent};
+use crate::backend::{
+    ControllerProbe, KeyFilter, LoadedExtension, Nav, Sink, Slot, ViewSink, WebBackend, WebEvent,
+};
 use crate::url::PhysRect;
 
 /// One call the window made.
@@ -33,6 +35,10 @@ pub enum Call {
     /// The answer to a download: its id and whether it may be saved.
     Download(u64, bool),
     Script(String, u64, String),
+    /// A script in a view that is not a tab's page.
+    ViewScript(Slot, u64, String),
+    /// `add_extension` with this folder.
+    AddExtension(String),
     Zoom(String, f64),
     /// A DevTools Protocol call: tab, id, method and params.
     Cdp(String, u64, String, String),
@@ -73,6 +79,9 @@ pub struct FakeState {
     pub filter: Option<KeyFilter>,
     /// Answers a DevTools call at once with this (else the call stays unanswered, like a hung page).
     pub cdp: Option<CdpResponder>,
+    /// Answers `add_extension` at once with this when a view exists (else the call stays unanswered). With no
+    /// view the answer is always an error, as the real engine's is.
+    pub extension: Option<Result<LoadedExtension, String>>,
 }
 
 #[derive(Clone)]
@@ -275,11 +284,28 @@ impl WebBackend for FakeWeb {
             .push(Call::Zoom(tab.into(), factor));
     }
 
-    fn run_script(&mut self, tab: &str, id: u64, js: &str) {
-        self.state
-            .borrow_mut()
-            .calls
-            .push(Call::Script(tab.into(), id, js.into()));
+    fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {
+        self.state.borrow_mut().calls.push(if slot.is_page() {
+            Call::Script(slot.owner.clone(), id, js.into())
+        } else {
+            Call::ViewScript(slot.clone(), id, js.into())
+        });
+    }
+
+    fn add_extension(&mut self, folder: &std::path::Path) {
+        let folder = folder.to_string_lossy().into_owned();
+        let answer = {
+            let mut s = self.state.borrow_mut();
+            s.calls.push(Call::AddExtension(folder.clone()));
+            if s.views.is_empty() {
+                Some(Err("no web view".to_string()))
+            } else {
+                s.extension.clone()
+            }
+        };
+        if let Some(result) = answer {
+            (self.sink)(WebEvent::Extension { folder, result });
+        }
     }
 
     fn probe_view(&self, slot: &Slot) -> Option<ControllerProbe> {

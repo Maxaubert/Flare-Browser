@@ -42,8 +42,8 @@ use webview2_com::{
     HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
-    ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
-    WindowCloseRequestedEventHandler, take_pwstr,
+    ProfileAddBrowserExtensionCompletedHandler, ServerCertificateErrorDetectedEventHandler,
+    SourceChangedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -57,8 +57,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
-    ControllerProbe, KeyFilter, KeyPress, Nav, NoteKind, Sink, Slot, ViewSink, WebBackend,
-    WebEvent, WebNote,
+    ControllerProbe, KeyFilter, KeyPress, LoadedExtension, Nav, NoteKind, Sink, Slot, ViewSink,
+    WebBackend, WebEvent, WebNote,
 };
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
@@ -198,6 +198,8 @@ pub struct WebHost {
     filter: Rc<RefCell<Option<KeyFilter>>>,
     downloads: Downloads,
     download_seq: Rc<Cell<u64>>,
+    /// The ids of the extensions the engine added in this run: an overlay view may open their pages.
+    extensions: Rc<RefCell<Vec<String>>>,
 }
 
 fn to_rect(r: PhysRect) -> RECT {
@@ -285,6 +287,7 @@ impl WebHost {
             filter: Rc::new(RefCell::new(None)),
             downloads: Rc::new(RefCell::new(HashMap::new())),
             download_seq: Rc::new(Cell::new(0)),
+            extensions: Rc::default(),
         }
     }
 
@@ -380,6 +383,9 @@ impl WebHost {
         unsafe {
             // Thin scrollbars over the page that fade when it is still, as Windows 11 draws them.
             o.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
+            // Chrome extensions (spec section 12): the profile can then take unpacked ones through
+            // `AddBrowserExtension`. Nothing is loaded until the app asks.
+            o.set_are_browser_extensions_enabled(true);
         }
         let options: Option<ICoreWebView2EnvironmentOptions> = Some(o.into());
         // SAFETY: `folder` is a NUL-terminated UTF-16 string that outlives the call; the options and
@@ -526,6 +532,8 @@ impl WebHost {
             let sink = ViewSink::new(&self.sink, slot);
             let started = Rc::clone(&started);
             let links = app_links.clone();
+            // An overlay may open the pages of the extensions added in this run (an extension popup).
+            let extensions = (!slot.is_page()).then(|| Rc::clone(&self.extensions));
             let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
                 let Some(args) = args else { return Ok(()) };
                 // SAFETY: `args` is the live event argument of this callback.
@@ -535,7 +543,10 @@ impl WebHost {
                 let from = w
                     .map(|w| get_string(|p| unsafe { w.Source(p) }))
                     .unwrap_or_default();
-                let allowed = walls::nav_allowed(&uri, &from, true);
+                let allowed = walls::nav_allowed(&uri, &from, true)
+                    || extensions
+                        .as_ref()
+                        .is_some_and(|ids| walls::extension_page_allowed(&uri, &ids.borrow()));
                 // A link to an app is stopped here and the window may ask the person; the browser never
                 // launches it.
                 if !allowed && links.offer(&uri, &from) {
@@ -1477,8 +1488,8 @@ impl WebBackend for WebHost {
         }
     }
 
-    fn run_script(&mut self, tab: &str, id: u64, js: &str) {
-        let Some(l) = self.page(tab) else {
+    fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {
+        let Some(l) = self.live(slot) else {
             (self.sink)(WebEvent::Script {
                 id,
                 result: Err("no web view".to_string()),
@@ -1501,6 +1512,84 @@ impl WebBackend for WebHost {
                 id,
                 result: Err(e.message()),
             });
+        }
+    }
+
+    fn add_extension(&mut self, folder: &std::path::Path) {
+        let name = folder.to_string_lossy().into_owned();
+        let fail = |sink: &Sink, why: String| {
+            sink(WebEvent::Extension {
+                folder: name.clone(),
+                result: Err(why),
+            })
+        };
+        // The profile is the environment's one profile, reached through any live view.
+        let Some(webview) = self
+            .state
+            .views
+            .values()
+            .find_map(|v| v.live.as_ref().map(|l| l.webview.clone()))
+        else {
+            fail(&self.sink, "no web view yet".to_string());
+            return;
+        };
+        let profile = webview
+            .cast::<ICoreWebView2_13>()
+            // SAFETY: `webview` is a live COM object.
+            .and_then(|w| unsafe { w.Profile() })
+            .and_then(|p| p.cast::<ICoreWebView2Profile7>());
+        let profile = match profile {
+            Ok(p) => p,
+            Err(e) => {
+                fail(
+                    &self.sink,
+                    format!("the runtime has no extension support: {}", e.message()),
+                );
+                return;
+            }
+        };
+        let (sink, held, ids) = (
+            Arc::clone(&self.sink),
+            name.clone(),
+            Rc::clone(&self.extensions),
+        );
+        let h = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |err, ext| {
+            let result = match (err, ext) {
+                (Ok(()), Some(ext)) => {
+                    // SAFETY: `ext` is the live result of this callback; the getters take valid out values.
+                    let (id, name, enabled) = unsafe {
+                        (
+                            get_string(|p| ext.Id(p)),
+                            get_string(|p| ext.Name(p)),
+                            get_bool(|b| ext.IsEnabled(b)),
+                        )
+                    };
+                    if !id.is_empty() {
+                        let mut ids = ids.borrow_mut();
+                        if !ids.contains(&id) {
+                            ids.push(id.clone());
+                        }
+                    }
+                    Ok(LoadedExtension { id, name, enabled })
+                }
+                (Ok(()), None) => Err("the engine gave no extension".to_string()),
+                (Err(e), _) => Err(format!("{} ({:#010x})", e.message(), e.code().0)),
+            };
+            sink(WebEvent::Extension {
+                folder: held.clone(),
+                result,
+            });
+            Ok(())
+        }));
+        let path = wide(&name);
+        // SAFETY: `profile` and the handler are live COM objects; `path` is NUL-terminated and outlives the
+        // call.
+        let r = unsafe { profile.AddBrowserExtension(PCWSTR(path.as_ptr()), &h) };
+        if let Err(e) = r {
+            fail(
+                &self.sink,
+                format!("{} ({:#010x})", e.message(), e.code().0),
+            );
         }
     }
 
