@@ -16,7 +16,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 2. One cargo build at a time, in any worktree.
 3. Tests are headless. `--e2e` parks the window at (-32000, -32000), unfocusable, shown without activation.
 4. Kill test processes by PID or job only, never by image name: Flare and its `msedgewebview2.exe` run on this PC.
-5. Never touch Flare's data (`%APPDATA%\Flare`, `%LOCALAPPDATA%\Flare`). Every run uses a throwaway `--user-data-dir`.
+5. Never touch Flare's data folders (its own folders under `%APPDATA%` and `%LOCALAPPDATA%`). Every run uses a
+   throwaway `--user-data-dir`.
 6. The Flare repo is read-only: copy out of it, never edit, build or run there.
 7. Ad-block filter lists are fetched at run time; tests use small fixture lists.
 8. ConPTY binaries are fetched by script and hash-checked, never committed.
