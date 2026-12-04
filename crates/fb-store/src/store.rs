@@ -1,6 +1,6 @@
 //! [`Store`]: the one connection to `browser.db`. WAL mode (a reader never waits on a writer), `synchronous =
 //! NORMAL` (a commit is safe from a crash of the app; only a power loss may lose the last ones), foreign keys
-//! on (a folder's removal takes its pages).
+//! on (a folder's removal takes its pages), and reads through a memory map of the file.
 //!
 //! A file that is not a database is set aside as `browser.db.bad` and a new one is made, so the browser keeps
 //! working. A file of a newer version is refused and left alone: the store is then not open for this run.
@@ -99,7 +99,11 @@ impl Store {
             .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
             .map_err(failed)?;
         self.conn
-            .execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
+            .execute_batch(
+                // Reads map the file (the system's file cache, not the app's own memory), so a search over a
+                // large history reads pages without copying each into SQLite's small page cache.
+                "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA mmap_size = 268435456;",
+            )
             .map_err(failed)?;
         match migrate(&mut self.conn) {
             Ok(_) => Ok(()),
@@ -251,7 +255,9 @@ mod tests {
 
     #[test]
     fn a_hundred_thousand_rows_are_searched_within_50_ms() {
-        let s = Store::in_memory().unwrap();
+        // A file, as the app has it (its page cache, its log), not a store in memory.
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("browser.db")).unwrap();
         {
             let tx = s.conn.unchecked_transaction().unwrap();
             for i in 0..100_000i64 {

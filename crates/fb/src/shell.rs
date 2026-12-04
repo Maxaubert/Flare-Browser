@@ -755,6 +755,11 @@ impl Shell {
     /// The tab in front changed from `before`: the old view hides, the new one is placed and shown (or
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
+        // The history page, the bookmark menu and the suggestions belonged to the page before: they close, so
+        // the new front page is not left hidden under them.
+        self.lib.close_history();
+        self.lib.end_suggest();
+        self.bookmark_menu = None;
         if let Some(b) = before
             && self.has_view(b)
         {
@@ -980,6 +985,10 @@ impl Shell {
     /// Sends the tab `id` to `url`. While the probe tab waits for the extension, the new address replaces
     /// the held one, so the engine's answer does not overwrite it.
     fn go_to(&mut self, id: &str, url: &str) {
+        // A page that goes somewhere comes out from under the history page.
+        if self.active() == Some(id) {
+            self.close_history();
+        }
         if self.ext_tab.as_deref() == Some(id)
             && let Some(held) = &mut self.held_url
         {
@@ -1135,6 +1144,7 @@ impl Shell {
             return Vec::new();
         }
         self.close_menu();
+        self.close_bookmark_menu();
         let before = self.active().map(str::to_string);
         match chord {
             Chord::NewTab => return self.new_blank_tab(),
@@ -3472,6 +3482,42 @@ mod tests {
         s.on_key(&ctrl(vk::H), false);
         assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusPage]);
         assert!(s.view().history.is_none());
+    }
+
+    #[test]
+    fn the_history_page_closes_when_another_tab_comes_to_the_front_or_the_page_goes() {
+        let (mut s, _, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        s.new_tab("http://127.0.0.1:1/b", Place::End, true);
+        drain(&mut s, &seen);
+        // A click on another tab.
+        s.toggle_history();
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Still);
+        s.pick("t1");
+        assert!(s.view().history.is_none());
+        assert_eq!(s.phase(), Phase::Live);
+        // An address typed and entered.
+        s.toggle_history();
+        drain(&mut s, &seen);
+        assert!(s.submit_address("http://127.0.0.1:1/c"));
+        assert!(s.view().history.is_none());
+        assert_eq!(s.phase(), Phase::Live);
+        // A new tab, and a second launch's address.
+        s.toggle_history();
+        s.new_blank_tab();
+        assert!(s.view().history.is_none());
+        assert_eq!(s.phase(), Phase::Live);
+        s.toggle_history();
+        s.open_handed("http://127.0.0.1:1/d");
+        assert!(s.view().history.is_none());
+        assert_eq!(s.phase(), Phase::Live);
+        // The bookmark menu closes on a key too.
+        assert_eq!(s.toggle_star(), Some(true));
+        s.open_bookmark_menu(0);
+        assert!(!s.view().bookmark_menu.is_empty());
+        s.on_key(&ctrl(vk::R), false);
+        assert!(s.view().bookmark_menu.is_empty());
     }
 
     #[test]
