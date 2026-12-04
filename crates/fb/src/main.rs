@@ -85,10 +85,15 @@ fn main() -> ExitCode {
     // Every child goes into one job with kill-on-close, so nothing outlives the app (spec section 4.2).
     // The handle is left open for Windows to close at exit: closing it here would end the app at once
     // with exit code 0, whatever `main` returns.
-    match Job::kill_on_close().and_then(|j| j.assign_self().map(|()| j)) {
-        Ok(j) => j.leak(),
-        Err(e) => log::warn!("the job object could not be set up: {e}"),
-    }
+    // `ManuallyDrop` keeps it open on every path out of `main`; `run` waits on it at the quit
+    // (`wait_for_engine`).
+    let job = match Job::kill_on_close().and_then(|j| j.assign_self().map(|()| j)) {
+        Ok(j) => Some(std::mem::ManuallyDrop::new(j)),
+        Err(e) => {
+            log::warn!("the job object could not be set up: {e}");
+            None
+        }
+    };
     let instance = single_instance::instance_names(&profile);
     let _guard = match single_instance::acquire(&instance) {
         Ok(Acquired::First(guard)) => Some(guard),
@@ -98,7 +103,7 @@ fn main() -> ExitCode {
             None
         }
     };
-    match run(&args, &profile, &instance) {
+    match run(&args, &profile, &instance, job.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             log::error!("{e}");
@@ -709,6 +714,7 @@ fn run(
     args: &Args,
     profile: &Path,
     instance: &single_instance::InstanceNames,
+    job: Option<&Job>,
 ) -> Result<(), String> {
     let e2e = args.e2e;
     slint::BackendSelector::new()
@@ -768,11 +774,58 @@ fn run(
     CTL.with(|c| c.borrow_mut().take());
     drop(boot);
     drop(app);
+    if let Some(job) = job {
+        wait_for_engine(job);
+    }
     log::info!("{} ended", names::PRODUCT_TITLE);
     if let Some(e) = FAILED.with(|f| f.borrow_mut().take()) {
         return Err(e);
     }
     result
+}
+
+/// How long the quit waits for the engine's processes to end on their own.
+const ENGINE_EXIT_LIMIT: Duration = Duration::from_secs(5);
+
+/// At the quit, once the window, the views and the browser environment are gone: waits (up to
+/// [`ENGINE_EXIT_LIMIT`]) for the WebView2 processes to end on their own. The browser writes its cookie store
+/// and `Local State` as it shuts down; returning at once would let kill-on-close end it first, and a login
+/// made just before the quit would be gone at the next start. Messages are pumped meanwhile.
+fn wait_for_engine(job: &Job) {
+    let t0 = Instant::now();
+    match job.wait_for_others(ENGINE_EXIT_LIMIT, pump_messages) {
+        Ok(0) => log::info!(
+            "the engine ended on its own in {} ms",
+            t0.elapsed().as_millis()
+        ),
+        Ok(left) => log::warn!(
+            "{left} engine processes still ran after {} ms: kill-on-close ends them",
+            t0.elapsed().as_millis()
+        ),
+        Err(e) => log::warn!("the engine's processes could not be listed: {e}"),
+    }
+}
+
+/// Dispatches the messages waiting for this thread's windows, without blocking: at most 64 per call, as a
+/// window whose event loop has ended can be sent the same message again and again (a paint it never
+/// validates), and draining to empty would then never end.
+fn pump_messages() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    };
+    // SAFETY: a zeroed MSG is valid; it is only read after PeekMessageW filled it.
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    for _ in 0..64 {
+        // SAFETY: a null window takes every message of this thread; `msg` is a live, writable record.
+        if unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } == 0 {
+            break;
+        }
+        // SAFETY: `msg` was just filled by PeekMessageW.
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
 }
 
 /// The saved window state, applied before the window shows: its size, and outside the e2e its place when
