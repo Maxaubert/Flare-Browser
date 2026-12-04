@@ -1,0 +1,284 @@
+# Flare Browser v1 spec
+
+Date: 2026-12-04. Status: approved direction, not built yet.
+The PR stack that builds this is in [plan.md](plan.md).
+
+## 1. What v1 is
+
+Flare Browser is a standalone desktop browser for Windows.
+It is written in Rust with a Slint shell.
+It copies code from the Flare terminal app. It does not depend on Flare, and it never shares data with it.
+
+v1 has:
+
+- A vertical tab sidebar.
+- An address bar with back, forward and reload.
+- Session restore. Tabs reopen on start and logins stay.
+- Bookmarks and a searchable history.
+- A downloads list and find in page (Ctrl+F).
+- Built-in ad and tracker blocking.
+- Real Chrome extensions.
+- A pop-up terminal panel, like browser devtools. It docks right, bottom or left, or it detaches.
+- Low RAM use, with a measured target.
+
+Out of scope for v1: macOS, sync, profiles UI, an installer and auto-update, a settings page beyond a few toggles, a store page for extensions.
+
+## 2. Embedding decision
+
+**Decision: WebView2, as a native child window of the Slint window. Not CEF.**
+
+The README still says "Built with Rust, Slint and CEF". That line is now wrong and needs a fix (see section 14).
+
+### 2.1 Why
+
+Max's rule: if CEF cannot give full Chrome extensions in our embedding, switch to the embedding that does.
+The research (2026-12-04) shows that CEF cannot, in the embedding we wanted.
+
+| Option | Extensions | Other facts | Verdict |
+|---|---|---|---|
+| CEF, windowless, Alloy style (what Flare uses on macOS) | None. The Alloy extension API was removed in M128 (CEF issue #3685). Windowless always forces Alloy style (`cef_types_runtime.h`). | No overlap problem, we draw the pixels. Stock CEF builds lack H.264 and AAC (one measurement, not confirmed in CEF docs). About 250 MB to bundle. | Rejected. It can never run extensions. |
+| CEF, Chrome style, child window (`SetAsChild`) | The Chrome extension API works with Chrome style only. Toolbar buttons and popups exist only as a CEF Views toolbar, which a Slint shell does not get. Web Store install is unverified. Two other embedders report that they needed their own CEF fork. | The child-window issue (#3294) is still open. Flare has no Windows CEF code to copy. Same codec and bundle cost as above. | Fallback only. |
+| **WebView2, child window** | `ICoreWebView2Profile7::AddBrowserExtension` loads unpacked extensions (SDK 1.0.2210.55 and later). It is Edge's extension system. Microsoft says the icon, badge and popup entry points are missing, so we build that UI. | Flare already ships this embedding on Windows (`crates/flare-web/src/host.rs`, 3046 lines). The runtime is preinstalled on Windows 11 and Microsoft updates it. Codecs are included. Nothing to bundle. | **Chosen.** |
+
+Both real options have the same UI gap: no toolbar buttons and no popups for free.
+WebView2 wins because the host code exists, the engine is maintained for us, and media works.
+
+### 2.2 What is not verified yet
+
+These points decide if the choice holds. PR 2 in the plan tests them before more work stacks on top.
+
+1. MV3 service workers run in WebView2.
+2. Content scripts run on normal pages.
+3. An extension popup works when we load `chrome-extension://<id>/popup.html` in our own small view.
+4. `chrome.tabs` and `chrome.action` calls behave well enough for common extensions.
+5. A CRX file can be unpacked and loaded. Fetching one from the Chrome Web Store by id is technically possible but its terms of use are not checked.
+
+If 1, 2 or 3 fails, we switch to CEF Chrome style with `SetAsChild` and run the same probe there.
+
+### 2.3 How the choice stays cheap to change
+
+All engine code sits behind one trait, `WebBackend`, copied from Flare (`crates/flare-web/src/backend.rs`).
+The shell, tabs, storage, ad-block and tests talk to the trait only.
+A fake backend (`fake.rs`) runs the unit tests with no browser at all.
+A switch to CEF then means one new backend module, not a rewrite.
+
+### 2.4 Runtime style
+
+"Runtime style" is a CEF term (Alloy or Chrome). It does not apply to WebView2.
+If the fallback is ever used, the style is Chrome style, windowed, because that is the only style with extensions.
+
+## 3. The overlap problem (airspace)
+
+A WebView2 view is a real child window. It always draws on top of the Slint UI in its rectangle.
+Slint cannot draw a menu or a dropdown over the page. Each kind of UI has a fixed rule:
+
+| UI | Rule |
+|---|---|
+| Sidebar, address bar, find bar, downloads bar, terminal dock | They take layout space. The page rectangle shrinks (`SetBounds`). Nothing overlaps. |
+| Address suggestions, menus, dialogs, tooltips over the page | Flare's proven pattern: capture a still image of the page, hide the web view, show the still in Slint, draw the overlay on top. Restore the web view on close. |
+| Extension popups, permission prompts with web content | A second small WebView2 view. It is also a child window, placed above the page in z-order. |
+| Detached terminal | Its own top-level Slint window. |
+
+The find bar is a layout row, not a floating box, so the page stays live while the user types.
+
+## 4. Architecture
+
+### 4.1 Crates
+
+All crates use the prefix `fb-`. The app binary crate is `fb`.
+
+| Crate | Source in Flare | Content |
+|---|---|---|
+| `fb` | new, reads `crates/flare` for glue ideas only | The app: Slint UI, window, wiring, `build.rs`. |
+| `fb-theme` | `flare-theme`, whole | Colour engine and tokens. Presets get replaced later. |
+| `fb-win` | `flare-win`, selected files | `names.rs`, `single_instance.rs`, `window_state.rs`, `window_edge.rs`, `resize_edges.rs`, `dwm.rs`, `monitors.rs`, `paths.rs`, `private_file.rs`, `thread_stack.rs`, `shell_open.rs`, `window_app_id.rs`, clipboard. Not copied: agent cursor, eyedropper, Explorer verbs, registry code. |
+| `fb-web` | `flare-web` plus parts of `flare-surfaces/src/web.rs` | `WebBackend` trait, `fake.rs`, `walls.rs`, `popups.rs`, the WebView2 `host.rs`, URL and permission helpers, `PhysRect`. The `flare-mods` link is cut. |
+| `fb-tabs` | `flare-tabs`, pure parts | Tab model (adapted to page tabs), `tabs_store`, `restore`, sidebar rows and state, drag and drop, MRU, keymap, close flow. No horizontal strip, no agent badges. |
+| `fb-store` | new | SQLite store for history, bookmarks and downloads. |
+| `fb-adblock` | new | adblock-rust engine, list fetch, request and cosmetic decisions. |
+| `fb-ext` | new | Extension install (unpack, validate), registry, popup and action model. |
+| `fb-term`, `fb-render`, `fb-shells`, `fb-proc` | `flare-term`, `flare-render`, `flare-shells`, `flare-proc` | The terminal. `flare-agent` hooks are removed. |
+| `tools/e2e` (`fb-e2e`) | pattern from Flare's `tools/e2e` | Headless end-to-end runner. |
+
+Not copied at all: `flare-cef`, `flare-ctl`, `flare-mcp`, `flare-agent`, `flare-settings`, mods, plugins, dictation.
+
+Slint files to copy and adapt: `theme.slint`, `sidebar.slint`, the `WebBar` part of `panel.slint` (lines 322 to 610), `find.slint`, `menus.slint`, `dialog.slint`, `scrollbar.slint`, `tip.slint`, `glyphs.slint`.
+
+Toolchain, copied from Flare: Rust 1.99 (`rust-toolchain.toml`), Slint 1.18.1, `webview2-com` 0.39.1, every dependency pinned with `=`, the same `rustfmt.toml` and `deny.toml`.
+
+### 4.2 Process model
+
+- `FlareBrowser.exe` is the UI process. It runs the Slint event loop and owns every WebView2 controller. WebView2 COM calls happen on this thread.
+- One `CoreWebView2Environment` and one profile for the whole app. All tabs share one WebView2 browser process, one GPU process and the renderer processes that Chromium decides on. These are `msedgewebview2.exe` processes, children of our exe.
+- One controller per live tab. Sleeping tabs have no controller (section 10).
+- The terminal adds `OpenConsole.exe` and the shell, only after the terminal is first opened.
+- Every child goes into one Windows Job Object with kill-on-close. If the app dies, the children die with it. Tests rely on this.
+- Single instance: a second launch hands its URL to the first instance through a named pipe, then exits.
+- There is no control pipe and no MCP server.
+
+### 4.3 Chromium switches
+
+Flare keeps a "hygiene" switch list for Chromium (`flare-cef/src/macos/engine.rs:25-66`): no component update, no background networking, no pings, a `disable-features` list.
+The same switches go into WebView2 through `AdditionalBrowserArguments`.
+`--process-per-site` is added for RAM, after a measurement shows it helps.
+
+## 5. Identity
+
+One file holds every name the outside world sees: `crates/fb-win/src/names.rs`.
+No name may match Flare's, so a test launch can never touch a running Flare.
+
+| Item | Value |
+|---|---|
+| App name, window title | `Flare Browser` |
+| Exe | `FlareBrowser.exe` |
+| Roaming data | `%APPDATA%\FlareBrowser` |
+| Local data | `%LOCALAPPDATA%\FlareBrowser` |
+| WebView2 user data folder | `<profile>\WebView2` |
+| Logs | `<profile>\logs` |
+| AUMID | `com.flarebrowser.app`, and `com.flarebrowser.app.p<hash>` for other profiles |
+| Single-instance mutex | `Local\FlareBrowser.Single.<sid>.<session>.<profilehash>` |
+| Hand-off pipe | `\\.\pipe\FlareBrowser.Handoff.<sid>.<session>.<profilehash>` |
+| Env vars | prefix `FB_` (for example `FB_E2E`, `FB_TERM_ID`) |
+| Window classes | prefix `FlareBrowser.` |
+| Test registry sandbox | `Software\FlareBrowserE2E` |
+| Repo URL | `https://github.com/Maxaubert/Flare-Browser` |
+
+The `--user-data-dir <dir>` flag stays. It gives a separate profile, mutex, pipe and AUMID.
+Every test uses it with a throwaway folder.
+
+A CI check greps the tree for leftover `Flare.Single`, `Flare.Handoff`, `com.flare.terminal`, `FLARE_` and `\Flare\` strings.
+
+## 6. Data storage
+
+Everything lives in the profile folder (`%APPDATA%\FlareBrowser` or the `--user-data-dir` folder).
+
+| Data | Format | Reason |
+|---|---|---|
+| Cookies, logins, site storage, cache | WebView2 user data folder | The engine owns it. Logins survive a restart for free. |
+| Open tabs and window state (`session.json`) | JSON, atomic rewrite, debounced | Small, rewritten whole, easy to read in tests. Flare's `tabs_store` and `restore` already do this. |
+| Settings (`settings.json`) | JSON | Small and hand-editable. |
+| History, bookmarks, downloads (`browser.db`) | SQLite (`rusqlite`, bundled build, WAL mode) | History grows without limit and needs search and ranking for the address bar. A JSON file would be rewritten whole on every page load. |
+| Extensions | `<profile>\extensions\<id>\<version>\` folders plus `extensions.json` | WebView2 loads from an unpacked folder and does not copy it. |
+| Ad-block lists and compiled engine | `<profile>\adblock\` | Fetched at run time. Never in the repo. |
+
+WebView2 has no history API and no downloads store.
+The app records both itself: history from navigation and title events, downloads from the `DownloadStarting` event and the download operation's state.
+
+Schema changes use a `user_version` number and forward-only migrations.
+History search starts with indexed `LIKE` on URL and title. FTS5 is added only if that is too slow.
+
+## 7. Tabs, navigation, session
+
+- The sidebar lists tabs top to bottom: favicon, title, close button. It supports drag to reorder, pinned tabs, a "new tab" row, and a collapsed icon-only width.
+- The address bar shows the URL, accepts a URL or a search, and shows suggestions from history and bookmarks.
+- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J.
+- Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
+- Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
+- Permissions (camera, location, notifications) follow `walls.rs`: deny by default, ask in the UI.
+
+## 8. Downloads and find
+
+- Downloads: the app handles `DownloadStarting`, hides the default WebView2 download UI and saves to the user's Downloads folder. A downloads list shows progress, pause, cancel, open and show in folder. Each download is a row in `browser.db`.
+- Find in page: a bar with next, previous, match count and Esc to close. It uses the WebView2 find API if the pinned SDK has it. If not, it uses the DevTools Protocol. This choice is made in the PR, after a check of the SDK. Unverified today.
+
+## 9. Ad and tracker blocking
+
+- Engine: **adblock-rust** (crate `adblock` 0.13.6, by Brave). Licence MPL-2.0, checked in its LICENSE and Cargo.toml. We use it unmodified, so the app can stay proprietary. We ship the MPL notice.
+- Network blocking: a `WebResourceRequested` filter on `*`. For each request the app asks the engine with the request URL, the tab's page URL and the resource type. A match gets an empty error response.
+- Cosmetic blocking: per page, the app asks the engine for hide rules and scriptlets and injects them with `AddScriptToExecuteOnDocumentCreated`.
+- Lists: EasyList, EasyPrivacy and the uBlock filter lists. Their licences are GPLv3 or CC BY-SA, so **the lists are never committed and never bundled**. The app fetches them on first run and then once a day, with ETag checks. The compiled engine is cached on disk for a fast start. An About page credits the list authors.
+- The engine build runs on a worker thread. The request check runs on the UI thread, because the WebView2 callback arrives there. It takes microseconds.
+- UI: a shield button in the address bar with the blocked count for the page and a per-site off switch.
+- Tests use small fixture lists written by us and a local test server. Tests never download real lists.
+- Cost to measure: each request crosses from the engine to our process. If that slows page loads, narrow the filter to third-party resource types.
+
+## 10. RAM
+
+### 10.1 Levers
+
+1. Restored tabs start asleep (section 7).
+2. Tab sleeping in two levels. Level 1: a hidden tab is suspended after 5 minutes (`TrySuspend`, memory target level Low). Level 2: after 30 minutes the controller is closed. Only the URL, title, favicon and scroll position are kept. A click reloads the tab. Tabs that play audio, have a download, or are pinned as "keep awake" never sleep.
+3. One environment and one profile, so one browser process and one GPU process.
+4. `--process-per-site`, if measured to help.
+5. The terminal crates start nothing until the panel is first opened. No PTY, no shell, no glyph atlas before that.
+6. The compiled ad-block engine is one shared copy.
+7. Extensions cost RAM (one service worker each, started on demand). The extension page shows this.
+
+### 10.2 Targets
+
+These are targets, not measurements. The only public comparison found is from 2021. PR 10 measures real numbers and may revise these.
+
+| Scenario | Target |
+|---|---|
+| `FlareBrowser.exe` alone (our process, no WebView2 children counted), one blank tab, terminal never opened | under 100 MB private working set |
+| Whole process tree, one blank tab | under 350 MB |
+| Whole process tree, 20 tabs restored, 1 awake | under 500 MB |
+| Each level-2 sleeping tab | under 1 MB extra |
+| Whole tree with 10 awake test pages | not above Edge with the same 10 pages |
+
+### 10.3 How we measure
+
+- A tool, `tools/ram`, starts the release exe headless with a throwaway profile.
+- It opens a fixed set of pages from a local test server, so results do not depend on the network.
+- It waits for a fixed settle time, then sums private working set over the app's Job Object members. Processes are found by Job Object and PID, never by name.
+- It writes a table to `docs/ram.md` with date, commit and machine.
+- It runs by hand before a merge that touches the engine, tabs or terminal. It is not a CI gate, because CI machines differ.
+
+## 11. Terminal panel
+
+- A toggle (Ctrl+`) opens a terminal panel, like devtools.
+- Dock positions: right, bottom, left, or detached in its own window. A small menu in the panel header switches position. The size per position is saved.
+- When docked, the panel takes layout space and the page rectangle shrinks. A splitter resizes it.
+- When detached, the panel is a second top-level Slint window that the main window owns. Closing it docks it again, hidden.
+- The terminal itself is Flare's: `alacritty_terminal` 0.26 for emulation, `portable-pty` 0.9 with the bundled `conpty.dll` and `OpenConsole.exe` (version 1.25.260303002-preview, SHA-256 pinned in `conpty.rs`), and the wgpu grid renderer from `flare-render`.
+- `tools/fetch-conpty.ps1` fetches the ConPTY files from NuGet and checks the hashes. `build.rs` copies them next to the exe. They are not committed.
+- v1 has terminal tabs inside the panel: a small tab row, plus split later.
+- The shell starts in the user's home folder. Env vars use the `FB_` prefix.
+- Everything agent-specific in `flare-term` is removed: agent state hooks, remote PTY, dev-server detection.
+- Open point: `flare-render` uses wgpu and cosmic-text, which cost RAM. If the measured cost is too high, the CPU path (`cpu.rs`) drawn into a Slint image is the fallback.
+
+## 12. Extensions
+
+- Install paths in v1, in order of certainty:
+  1. "Load unpacked": pick a folder with a `manifest.json`.
+  2. Install from a `.crx` or `.zip` file: the app checks the CRX header, unpacks it into the profile and loads it.
+  3. Install by Chrome Web Store id or URL: the app downloads the CRX from the store's update endpoint. **This needs Max's decision first.** The store's terms for use outside Chrome are not checked.
+- The app calls `AddBrowserExtension` for each enabled extension at start. `AreBrowserExtensionsEnabled` is set on the environment.
+- Our own UI replaces what WebView2 does not give:
+  - An extensions page: list, enable, disable, remove, version, permissions.
+  - Action buttons at the end of the address bar, with the icon and title from the manifest.
+  - A click on an action button opens the extension popup page in a small second WebView2 view under the button.
+  - An install prompt that lists the permissions from the manifest.
+- Limits we accept and document: badge text and dynamic icons may not update, because that state lives inside the engine. The probe in PR 2 checks what can be read.
+- Updates in v1: manual "check for update" per extension. No background updater.
+- uBlock Origin Lite stays possible as an extension, but the built-in blocker is the main path.
+
+## 13. UI style
+
+Design work comes later, through mockups. v1 only fixes the frame so the layout does not move later.
+
+- Own look. Not a copy of Zen, Arc or Chrome.
+- Minimal and quiet: the page is the hero. One sidebar, one slim top row, nothing else by default.
+- Dark first, driven by the `fb-theme` token engine, so a later restyle is a preset change and not a rewrite.
+- Custom title bar, merged with the address row. Window buttons at the top right.
+- Icon-only controls get tooltips. Labelled controls get none.
+- No animations longer than 150 ms. No blur effects that cost GPU memory.
+- Any UI change after the first skeleton starts with mockups that Max picks from.
+
+## 14. Open points for Max
+
+1. README line "Built with Rust, Slint and CEF" is now wrong. It should say WebView2. The README also says the browser shares its look with Flare, but the brief says "own style". Both need a small docs fix.
+2. Install by Chrome Web Store id: allowed or not (section 12).
+3. Installer and auto-update (Velopack in Flare) are not in this stack. Until they exist, "install" means a release build that runs from the target folder.
+4. macOS later would need CEF without extensions, or WKWebView. Extension support there will be weaker.
+
+## 15. Sources
+
+Research done 2026-12-04, read-only on the Flare repo (branch `feat/marks-always-on`).
+
+- Flare code: `crates/flare-web/src/host.rs` (WebView2 host), `crates/flare-web/src/backend.rs` (`WebBackend`), `crates/flare-cef/src/macos/` (CEF, macOS only), `crates/flare-win/src/names.rs` (identity), `crates/flare-term/src/conpty.rs`, `tools/e2e`.
+- CEF: issue #3685 (Alloy extension API removed in M128), issue #3294 (Chrome style with a native parent, still open), issue #3877 (runtime extension loading), `cef_types_runtime.h` (windowless forces Alloy), the CEF architecture page.
+- WebView2: Microsoft reference for `ICoreWebView2Profile7::AddBrowserExtension`, WebView2Feedback `specs/Extensions.md`, the WebView2 performance page (`TrySuspend`, memory target level).
+- Other embedders: cmux PR 21027, infiniterm issue 310.
+- adblock-rust: `github.com/brave/adblock-rust` LICENSE and Cargo.toml. List licences: `easylist.to/pages/licence.html`.
+- RAM comparison: one 2021 blog measurement (WebView2 about 270 MB, CefSharp 516 MB on one page). Old, so used only as a hint.

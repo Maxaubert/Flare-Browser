@@ -1,0 +1,294 @@
+# Flare Browser v1 plan: the PR stack
+
+Date: 2026-12-04. The design is in [spec.md](spec.md).
+
+Ten PRs. Each one is a branch stacked on the one before it.
+Each one leaves an app that builds, runs and passes headless tests.
+
+## How the stack works
+
+- PR 1 branches from `main`. PR N branches from PR N-1's branch, and its PR base is that branch.
+- Code never goes to `main` directly. Docs may.
+- A PR merges only after Max says yes to that PR. A yes covers one PR.
+- PRs merge in order. After a merge, the next PR is retargeted to `main`.
+- A fix for an earlier PR goes on that PR's branch. Then the later branches are rebased onto it, in order.
+- PR 2 is a gate. If its probe fails, the stack stops there and the engine choice is revisited (spec section 2.2).
+- UI in PRs 3 to 9 is a plain skeleton in the copied Flare style. Visual design comes later, through mockups that Max picks from.
+
+## Build rules for every PR
+
+1. **Own target folder.** `CARGO_TARGET_DIR=C:/Users/Admin/Documents/Claude/Github/Flare-Browser/target`. Check that the variable is set before each build. Never use Flare's target folder. Never pass `--target-dir`.
+2. **One build at a time.** No parallel cargo builds, in any worktree.
+3. **Tests are headless.** No test may show a window on Max's screen, take focus or flash the taskbar. The app's `--e2e` mode parks the window off-screen at (-32000, -32000), makes it unfocusable and shows it without activation.
+4. **Kill test processes by PID only, never by name.** Flare and its browser processes are running on the same PC, and WebView2 children of both apps are called `msedgewebview2.exe`. Tests put the app in a kill-on-close Job Object and reap by job and PID.
+5. **Never touch Flare's data.** No reads or writes in `%APPDATA%\Flare` or `%LOCALAPPDATA%\Flare`. Every test run uses a throwaway `--user-data-dir`.
+6. **The Flare repo is read-only.** Copy files out of it. Do not edit, build or run anything in it.
+7. **Ad-block filter lists are fetched at run time.** They are never committed and never bundled. Tests use small fixture lists that we write.
+8. **ConPTY binaries are fetched by script and hash-checked.** They are not committed.
+9. **Every dependency is pinned with `=`.** Rust 1.99 from `rust-toolchain.toml`.
+10. **No em-dashes** in code, comments or docs. CI checks it.
+11. **Gates before a PR is ready**, the same as CI: no-emdash script, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace --no-tests=pass --no-fail-fast`, `cargo deny check`, then the e2e suite against the release exe.
+12. **Identity check.** A script fails the build if a Flare name is left in the tree (`Flare.Single`, `Flare.Handoff`, `com.flare.terminal`, `FLARE_`, `\Flare\`).
+13. **The engine is used only through `WebBackend`** outside `fb-web`. Unit tests use the fake backend.
+
+Build command: `cargo build --release -p fb`.
+E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrowser.exe [filters]`.
+
+## The PRs
+
+| # | Branch | Scope |
+|---|---|---|
+| 1 | `feat/scaffold` | Workspace, copied and renamed crates, one window with one WebView2 tab, e2e harness, CI. |
+| 2 | `feat/extension-probe` | Gate: headless proof that MV3 extensions run in our WebView2 embedding. |
+| 3 | `feat/tabs-nav` | Vertical tab sidebar, address bar, back, forward, reload, keys. |
+| 4 | `feat/session` | Session restore, window state, lazy tab load, single-instance URL hand-off. |
+| 5 | `feat/store` | SQLite store, history, bookmarks, address suggestions. |
+| 6 | `feat/downloads-find` | Downloads list and find in page. |
+| 7 | `feat/adblock` | Built-in ad and tracker blocking with adblock-rust. |
+| 8 | `feat/terminal-dock` | Terminal panel, dock right, bottom, left, or detached. |
+| 9 | `feat/extensions` | Extension install, extensions page, action buttons, popups. |
+| 10 | `feat/tab-sleep-ram` | Tab sleeping, RAM tool, measured numbers. |
+
+The order differs from the first idea in two ways.
+The extension probe moved up to PR 2, because its result can change the engine.
+The full extension UI stays late, because it needs the address bar and the popup pattern.
+
+### PR 1: `feat/scaffold`
+
+Scope:
+- Cargo workspace with `rust-toolchain.toml`, `rustfmt.toml`, `deny.toml`, pinned `[workspace.dependencies]`.
+- Copy and rename: `fb-theme` (whole), `fb-win` (selected files, `names.rs` first), `fb-web` (`backend.rs`, `fake.rs`, `walls.rs`, `popups.rs`, the WebView2 `host.rs`, URL helpers and `PhysRect` from `flare-surfaces/src/web.rs`). Cut the links to `flare-mods`, `flare-settings`, `flare-ctl`.
+- `fb` app crate: a Slint window with a custom title bar and one page area. One WebView2 tab loads the URL from the command line, or a start page.
+- All identity names from spec section 5. `--user-data-dir` flag. Single-instance mutex.
+- Job Object with kill-on-close for all children.
+- `--e2e` mode and the `fb-e2e` runner in `tools/e2e`, with a tiny local HTTP server for test pages.
+- `build.rs`: Slint compile, exe resource, 8 MiB stack.
+- CI (`.github/workflows/ci.yml`, windows-latest): the gates from build rule 11, plus the identity check. Actions pinned by SHA.
+- Repo `CLAUDE.md` with the build rules, and a README fix (CEF to WebView2).
+
+Files and crates: `Cargo.toml`, `crates/fb`, `crates/fb-theme`, `crates/fb-win`, `crates/fb-web`, `tools/e2e`, `tools/check-no-emdash.sh`, `tools/check-identity.sh`, `.github/workflows/ci.yml`.
+
+Tests:
+- The copied unit tests of `fb-theme`, `fb-win` and `fb-web` pass.
+- Unit test: no name in `names.rs` equals a Flare name.
+- E2E `boot`: start with a throwaway profile, load a local page, read its title through the e2e hook, quit.
+- E2E `reap`: after quit, no process from the job is alive.
+
+Acceptance checks:
+- `cargo build --release -p fb` works from a clean clone.
+- The exe opens a local page headless and the title matches.
+- A normal Flare keeps running during the whole test run, and its data folders are unchanged (compare timestamps before and after).
+- The profile folder holds `WebView2\` and `logs\` and nothing lands outside it.
+- CI is green.
+
+### PR 2: `feat/extension-probe` (gate)
+
+Scope:
+- Turn on `AreBrowserExtensionsEnabled` in the environment options.
+- A hidden flag, `--load-extension <folder>`, that calls `AddBrowserExtension`.
+- A test extension in `tools/e2e/fixtures/ext-probe/`, written by us, MV3: a service worker, a content script that marks the page, a popup page, and calls to `chrome.storage`, `chrome.tabs.query`, `chrome.runtime.sendMessage` and `chrome.action.setBadgeText`.
+- The popup page is loaded from `chrome-extension://<id>/popup.html` in a second small WebView2 view.
+- A CRX unpack function with unit tests (CRX3 header, zip body). No network.
+- A short report, `docs/extension-probe.md`: what works, what does not, with the WebView2 runtime version.
+
+Files and crates: `crates/fb-web` (extension calls on the backend trait), `crates/fb-ext` (new: manifest parse, CRX unpack), `tools/e2e`.
+
+Tests:
+- E2E `ext-content-script`: the page mark appears.
+- E2E `ext-service-worker`: a message from the page gets an answer from the worker.
+- E2E `ext-popup`: the popup view loads and can read `chrome.storage`.
+- E2E `ext-tabs-api`: record what `chrome.tabs.query` returns. This one reports, it does not fail the gate.
+- Unit tests for manifest parse and CRX unpack, including bad input.
+
+Acceptance checks:
+- The first three e2e tests pass. If one fails, stop the stack and write the result into the report. The next step is then a CEF Chrome style probe, not PR 3.
+- One real MV3 extension, loaded unpacked by hand in a headless run, is checked and noted in the report. Its files are not committed.
+- The report lists every `chrome.*` call tried and its result.
+
+### PR 3: `feat/tabs-nav`
+
+Scope:
+- Copy `fb-tabs` pure logic: tab model (adapted to page tabs), sidebar rows and state, drag and drop, MRU, keymap, close flow.
+- Copy `sidebar.slint`, the `WebBar` part of `panel.slint`, `menus.slint`, `tip.slint`, `glyphs.slint`, `scrollbar.slint`.
+- Many tabs: one WebView2 controller per tab, only the active one is visible, bounds follow the layout.
+- Sidebar: favicon, title, close, new tab, reorder by drag, pin, collapse to icons.
+- Address bar: URL or search, back, forward, reload and stop, loading state, secure state.
+- Keys from spec section 7 (without the ones that need later PRs).
+- Pop-ups open as tabs. Permission requests are denied by default (`walls.rs`).
+- Overlay rule from spec section 3: menus over the page use the captured still.
+
+Files and crates: `crates/fb-tabs`, `crates/fb/ui/*.slint`, `crates/fb/src` (tab host, web control, sidebar glue).
+
+Tests:
+- Copied `fb-tabs` unit tests, adapted.
+- Tab host unit tests against the fake backend: open, close, switch, reorder, close the last tab.
+- E2E: open three tabs, switch, close one, check order and active tab.
+- E2E: type a URL, navigate, back, forward, reload. Check URL and title each time.
+- E2E: a `window.open` call lands in a new tab.
+- E2E: a menu over the page shows and the page comes back after it closes.
+
+Acceptance checks:
+- All navigation works by keyboard alone.
+- The page rectangle is right after sidebar collapse and window resize (checked through the e2e hook).
+- No WebView2 window is left visible for a hidden tab.
+
+### PR 4: `feat/session`
+
+Scope:
+- `session.json`: tabs, order, pinned, active tab, sidebar width. Atomic write, debounced.
+- Window placement saved and restored (`window_state.rs`), safe when a monitor is gone.
+- On start, all tabs come back. Only the active one loads. The rest load on first click.
+- Reopen closed tab (Ctrl+Shift+T), last 25.
+- Single-instance hand-off: a second launch with a URL opens it as a tab in the first instance.
+- A crashed or killed run restores the last saved state.
+
+Files and crates: `crates/fb-tabs` (`tabs_store`, `restore`), `crates/fb-win` (`single_instance`, `window_state`), `crates/fb/src`.
+
+Tests:
+- Unit: save and load round trip, a broken file falls back to one blank tab and keeps a backup, old versions migrate.
+- E2E: open tabs, quit, start, same tabs and same active tab.
+- E2E: set a cookie on a local page, restart, the cookie is still there.
+- E2E: kill the app by PID, start, tabs are back.
+- E2E: second launch with a URL adds a tab to the first instance and exits with code 0.
+
+Acceptance checks:
+- A restart with 20 tabs creates one WebView2 controller, not 20.
+- A login on a local test page survives a restart.
+
+### PR 5: `feat/store`
+
+Scope:
+- `fb-store`: SQLite (`rusqlite`, bundled), WAL, `user_version` migrations, all writes on one worker thread.
+- History: record visits (URL, title, time, visit count). No private mode in v1.
+- History page (Ctrl+H): search, delete one, delete a range, clear all.
+- Bookmarks: add and remove with Ctrl+D and a star in the address bar, folders one level deep, a bookmarks section in the sidebar.
+- Address bar suggestions from history and bookmarks, ranked by visits and age.
+
+Files and crates: `crates/fb-store`, `crates/fb/ui` (history page, bookmark UI, suggestion list), `crates/fb/src`.
+
+Tests:
+- Unit: schema migration, insert, search, ranking, delete, 100,000-row history search under 50 ms.
+- E2E: visit three pages, they are in history in order. Restart, still there.
+- E2E: bookmark a page, restart, the star is set and the bookmark opens.
+- E2E: typing part of a title suggests the visited page.
+
+Acceptance checks:
+- A page load never waits on the database (writes are queued).
+- Clearing history removes the rows and shrinks the file after a vacuum.
+
+### PR 6: `feat/downloads-find`
+
+Scope:
+- Downloads: handle `DownloadStarting`, hide the default UI, save to the Downloads folder with a safe unique name.
+- Downloads list (Ctrl+J): progress, speed, pause, resume, cancel, open, show in folder, remove from list. Rows live in `browser.db`.
+- A small progress mark on the downloads button.
+- Find in page (Ctrl+F): a bar as a layout row, next, previous, match count, Esc. Copy `find.slint`. Use the WebView2 find API if the pinned SDK has it, else the DevTools Protocol.
+
+Files and crates: `crates/fb-web` (download and find on the backend trait and the fake), `crates/fb-store`, `crates/fb/ui`, `crates/fb/src`.
+
+Tests:
+- Unit: file name clean-up and collision handling, download state machine against the fake.
+- E2E: download a file from the local server into a throwaway folder, check the bytes and the list row.
+- E2E: cancel a slow download, the partial file is gone.
+- E2E: find a word with three matches, the count is 3, next moves the active match.
+
+Acceptance checks:
+- Tests never write to Max's real Downloads folder (the e2e mode overrides the folder).
+- The page stays live while the find bar is open.
+
+### PR 7: `feat/adblock`
+
+Scope:
+- `fb-adblock`: adblock-rust engine, list fetch with ETag, daily refresh, compiled engine cached in `<profile>\adblock\`.
+- Network blocking through `WebResourceRequested`.
+- Cosmetic rules and scriptlets injected per page.
+- Shield button: blocked count for the page, per-site off switch, global off switch.
+- About page section with credits for the list authors, and the MPL-2.0 notice for adblock-rust.
+- `deny.toml` accepts MPL-2.0 for this crate only.
+
+Files and crates: `crates/fb-adblock`, `crates/fb-web` (request filter on the backend trait), `crates/fb/ui`, `crates/fb/src`.
+
+Tests:
+- Unit: rule match and exception rules with fixture lists, per-site allow list, cache round trip.
+- Unit: list fetch against a local server (200, 304, error, bad content).
+- E2E: a local page loads an "ad" script from a second local host. With a fixture rule, the request is blocked and the count is 1. With the site switched off, it loads.
+- E2E: a fixture hide rule hides an element.
+- E2E: first start with no network does not hang and the browser still works.
+
+Acceptance checks:
+- No filter list file is in the repo or in the build output (`git ls-files` check in CI).
+- Page load time on the local test set does not rise by more than 10 percent with blocking on. If it does, narrow the filter and note it.
+
+### PR 8: `feat/terminal-dock`
+
+Scope:
+- Copy `fb-term`, `fb-render`, `fb-shells`, `fb-proc` and the patched `third_party/femtovg`. Remove every `flare-agent` hook, the remote PTY and the dev-server code.
+- `tools/fetch-conpty.ps1` and the `build.rs` copy step.
+- Terminal panel with toggle Ctrl+`. Dock right, bottom or left with a splitter. Detach into its own window. Position and size are saved in `settings.json`.
+- Terminal tabs inside the panel.
+- Copy, paste, selection, scrollback, links, find in the terminal.
+- Nothing terminal-related starts before the first open.
+
+Files and crates: `crates/fb-term`, `crates/fb-render`, `crates/fb-shells`, `crates/fb-proc`, `third_party/femtovg`, `tools/fetch-conpty.ps1`, `crates/fb/ui` (dock layout), `crates/fb/src` (terminal glue).
+
+Tests:
+- Copied unit tests of the four crates pass after the cuts.
+- Unit: dock layout maths for the three sides, minimum sizes, page rectangle never negative.
+- E2E: open the panel, run `echo fb-ok`, read the grid text through the e2e hook.
+- E2E: move the dock right, bottom, left. The page rectangle and the panel rectangle do not overlap.
+- E2E: detach and re-dock. The shell process is the same PID before and after.
+- E2E: quit with a running shell. No `OpenConsole.exe` from our job is left.
+
+Acceptance checks:
+- With the panel never opened, no PTY process exists and the RAM of our process is unchanged from PR 7 (within 5 MB).
+- The detached window in e2e mode is also off-screen and unfocusable.
+- The ConPTY hashes match the pinned values.
+
+### PR 9: `feat/extensions`
+
+Scope:
+- Depends on the PR 2 report. Build only what the probe showed to work.
+- Install from an unpacked folder and from a `.crx` or `.zip` file, into `<profile>\extensions\`.
+- Install by Chrome Web Store id only if Max has said yes to it (spec section 14). If not, leave it out.
+- Install prompt with the permissions from the manifest.
+- Extensions page: list, enable, disable, remove, version, permissions, options page link.
+- Action buttons in the address bar, with a popup in a second WebView2 view.
+- Enabled extensions load at start.
+
+Files and crates: `crates/fb-ext`, `crates/fb-web`, `crates/fb/ui`, `crates/fb/src`.
+
+Tests:
+- Unit: install, enable, disable, remove, version replace, bad manifest, zip path traversal is refused.
+- E2E: install the probe extension from a folder and from a CRX. Its content script runs.
+- E2E: disable it, reload, the content script does not run. Restart, it stays disabled.
+- E2E: click the action button, the popup view opens at the right place and closes on Esc.
+
+Acceptance checks:
+- Two real extensions that Max names work in a headless run: one content blocker and one password manager or dark-mode extension. Note the results in `docs/extension-probe.md`.
+- An extension can never write outside its own folder during install.
+
+### PR 10: `feat/tab-sleep-ram`
+
+Scope:
+- Tab sleeping in two levels (spec section 10.1), with the "never sleep" cases.
+- A sleeping mark in the sidebar, and "sleep this tab" and "keep awake" in the tab menu.
+- `--process-per-site` and the Chromium hygiene switches, each kept only if measured to help.
+- `tools/ram`: the measuring tool from spec section 10.3, and `docs/ram.md` with the first numbers.
+- Revise the targets in the spec to match what is real.
+
+Files and crates: `crates/fb-tabs` (sleep policy), `crates/fb-web` (suspend, discard, restore), `tools/ram`, `docs/ram.md`, `docs/spec.md`.
+
+Tests:
+- Unit: the sleep policy with a fake clock (timers, audio, downloads, pinned awake).
+- E2E, with short test timers: a hidden tab goes to level 1, then level 2. Its controller is gone. A click brings back the same URL and scroll position.
+- E2E: a tab with a running download does not sleep.
+- RAM tool runs headless and writes its table.
+
+Acceptance checks:
+- `docs/ram.md` has numbers for every row of the target table, with commit and date.
+- Each missed target has a note: fix now, or accept with a reason.
+- 20 restored tabs with one awake stay under the target, or the target is changed with Max's yes.
+
+## After the stack
+
+Not planned here: installer and auto-update, the visual design pass with mockups, a settings page, macOS.
