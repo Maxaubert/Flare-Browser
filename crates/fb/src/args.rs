@@ -1,5 +1,9 @@
 //! The command line: `FlareBrowser.exe [--user-data-dir <dir>] [--e2e] [url]`.
 //!
+//! Hidden flags of the extension probe (PR 2, spec section 2.2): `--load-extension <folder>` adds the
+//! unpacked extension in the folder before the first page loads, and `--ext-popup` then opens its popup
+//! page in a small second view above the page. The extensions page replaces both in PR 9.
+//!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
 //! hook writes the page's state into `<profile>\e2e\` (see `e2e.rs`). A `--user-data-dir` value may
@@ -12,6 +16,10 @@ use std::path::PathBuf;
 pub struct Args {
     pub user_data_dir: Option<PathBuf>,
     pub e2e: bool,
+    /// `--load-extension <folder>`: an unpacked extension to add before the first page loads.
+    pub load_extension: Option<PathBuf>,
+    /// `--ext-popup`: open the loaded extension's popup in a second small view.
+    pub ext_popup: bool,
     /// The address or search text the person gave, as typed.
     pub url: Option<String>,
     /// Flags that were not understood (logged, never fatal).
@@ -26,6 +34,16 @@ impl Args {
         while let Some(a) = it.next() {
             if a == "--e2e" {
                 out.e2e = true;
+            } else if a == "--ext-popup" {
+                out.ext_popup = true;
+            } else if a == "--load-extension" {
+                if let Some(dir) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
+                    out.load_extension = Some(PathBuf::from(dir));
+                }
+            } else if let Some(dir) = a.strip_prefix("--load-extension=") {
+                if !dir.is_empty() {
+                    out.load_extension = Some(PathBuf::from(dir));
+                }
             } else if a == "--user-data-dir" {
                 // A following flag is not a folder: it is left to be read as the flag it is.
                 if let Some(dir) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
@@ -86,6 +104,22 @@ mod tests {
         let b = parse(&["--user-data-dir", "", "--e2e"]);
         assert_eq!(b.user_data_dir, None);
         assert!(b.e2e);
+    }
+
+    #[test]
+    fn the_extension_flags_take_a_folder_and_never_a_following_flag() {
+        let a = parse(&["--load-extension", r"C:\x\ext", "--ext-popup", "http://a/"]);
+        assert_eq!(a.load_extension, Some(PathBuf::from(r"C:\x\ext")));
+        assert!(a.ext_popup);
+        assert_eq!(a.url.as_deref(), Some("http://a/"));
+        assert_eq!(
+            parse(&[r"--load-extension=D:\e"]).load_extension,
+            Some(PathBuf::from(r"D:\e"))
+        );
+        let b = parse(&["--load-extension", "--e2e"]);
+        assert_eq!(b.load_extension, None);
+        assert!(b.e2e && !b.ext_popup);
+        assert_eq!(parse(&["--load-extension="]).load_extension, None);
     }
 
     #[test]
