@@ -388,7 +388,7 @@ impl Ctl {
     /// A second launch: its address opens as a tab in front. Outside the e2e the window comes forward (the
     /// second launch allowed this process to take the foreground).
     fn handed_off(&mut self, url: Option<String>) {
-        // The window is quitting: its views are closed and it is hiding (the pipe stops at the quit's start,
+        // The window is quitting: its views are closed and it is hiding (the pipe stops during the quit,
         // so this is only a hand-off that was already queued).
         if self.ending {
             log::warn!("a hand-off came while the window quits: ignored");
@@ -651,16 +651,6 @@ impl Ctl {
 
     /// The window is ending: the views and the browser go, then the event loop.
     fn shut_down(&mut self) {
-        // The hand-off pipe stops first: a second launch from now on fails its hand-off (and says so)
-        // instead of handing an address to a window that is going.
-        let server = LIVE.with(|l| {
-            l.try_borrow_mut()
-                .ok()
-                .and_then(|mut l| l.as_mut().and_then(|l| l.server.take()))
-        });
-        if let Some(s) = server {
-            s.stop();
-        }
         // The session and the window are written now, before the views go: what they say while they end
         // must not change the saved tabs.
         if !self.ending {
@@ -669,6 +659,16 @@ impl Ctl {
             self.ending = true;
             self.store.flush();
             self.window_store.flush();
+        }
+        // The hand-off pipe stops before the views go: a second launch from now on fails its hand-off (and
+        // says so) instead of handing an address to a window that is going.
+        let server = LIVE.with(|l| {
+            l.try_borrow_mut()
+                .ok()
+                .and_then(|mut l| l.as_mut().and_then(|l| l.server.take()))
+        });
+        if let Some(s) = server {
+            s.stop();
         }
         self.shell.close_all();
         let _ = slint::quit_event_loop();

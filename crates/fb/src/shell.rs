@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::TabModel;
-use fb_tabs::restore::{ClosedTab, SavedTab, Session, clean_title, push_closed};
+use fb_tabs::restore::{ClosedTab, SavedTab, Session, URL_MAX, clean_title, push_closed};
 use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
@@ -955,11 +955,17 @@ impl Shell {
             .iter()
             .filter_map(|t| {
                 let p = self.pages.get(&t.id)?;
-                // An address the restore would drop is saved as its origin when that can open, so the
-                // tab comes back; else as it is (the restore drops it, as before).
+                // An address over the reader's cap is saved as its origin when that can open, so the tab
+                // comes back. Any other address is saved as it is (the restore parses and checks it), so
+                // this runs on every change without a parse per tab.
                 let url = self.saved_url(&t.id, p);
+                let url = if url.chars().count() > URL_MAX {
+                    savable(&url).unwrap_or(url)
+                } else {
+                    url
+                };
                 Some(SavedTab {
-                    url: savable(&url).unwrap_or(url),
+                    url,
                     title: saved_title(p),
                     pinned: t.pinned,
                 })
