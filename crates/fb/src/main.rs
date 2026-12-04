@@ -6,7 +6,8 @@
 //! single-instance lock (a second launch hands its address to the first and exits), then the window
 //! (at its saved size and place) and the engine, with the saved tabs. Everything the app writes is under
 //! the profile folder (spec section 6): `session.json` (the tabs, saved on a short delay after each change
-//! and at the quit) and `window.json` (the window's normal size, place and maximised flag).
+//! and at the quit) and `window.json` (the window's normal size, place and maximised flag). A Windows log-off or
+//! shutdown writes both at once.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod args;
@@ -28,6 +29,7 @@ use std::time::{Duration, Instant};
 use fb_web::host::{HostConfig, WebHost, installed_runtime};
 use fb_web::{Sink, WebEvent};
 use fb_win::job::Job;
+use fb_win::session_end::SessionEndWatch;
 use fb_win::single_instance::{self, Acquired, Handoff};
 use fb_win::window_state::{NormalBounds, Observed, WindowState, WindowStateStore};
 use fb_win::{dwm, monitors, names, paths, resize_edges, window_app_id, window_park};
@@ -212,10 +214,10 @@ struct Ctl {
     /// The last e2e command done.
     cmd_done: u64,
     /// `session.json`, and the session last handed to it (a save happens only when it changed).
-    store: SessionStore,
+    store: Arc<SessionStore>,
     saved: Option<Session>,
     /// `window.json`, the window's last normal bounds, and the state last handed to the store.
-    window_store: WindowStateStore,
+    window_store: Arc<WindowStateStore>,
     normal: NormalBounds,
     window_saved: Option<WindowState>,
     /// The window is ending: nothing more is saved (the views' last words must not write a session).
@@ -386,6 +388,12 @@ impl Ctl {
     /// A second launch: its address opens as a tab in front. Outside the e2e the window comes forward (the
     /// second launch allowed this process to take the foreground).
     fn handed_off(&mut self, url: Option<String>) {
+        // The window is quitting: its views are closed and it is hiding (the pipe stops at the quit's start,
+        // so this is only a hand-off that was already queued).
+        if self.ending {
+            log::warn!("a hand-off came while the window quits: ignored");
+            return;
+        }
         if let Some(url) = url {
             let acts = self.shell.open_handed(&url);
             self.apply(acts);
@@ -643,6 +651,16 @@ impl Ctl {
 
     /// The window is ending: the views and the browser go, then the event loop.
     fn shut_down(&mut self) {
+        // The hand-off pipe stops first: a second launch from now on fails its hand-off (and says so)
+        // instead of handing an address to a window that is going.
+        let server = LIVE.with(|l| {
+            l.try_borrow_mut()
+                .ok()
+                .and_then(|mut l| l.as_mut().and_then(|l| l.server.take()))
+        });
+        if let Some(s) = server {
+            s.stop();
+        }
         // The session and the window are written now, before the views go: what they say while they end
         // must not change the saved tabs.
         if !self.ending {
@@ -678,6 +696,7 @@ fn with_ctl(f: impl FnOnce(&mut Ctl) + 'static) {
 struct Live {
     _timers: Vec<slint::Timer>,
     server: Option<single_instance::PipeServer>,
+    _session_end: Option<SessionEndWatch>,
 }
 
 thread_local! {
@@ -700,6 +719,7 @@ fn run(
         .map_err(|e| format!("the window backend: {e}"))?;
     let app = AppWindow::new().map_err(|e| format!("the window: {e}"))?;
     let placed = place_window(&app, profile, e2e);
+    reapply_on_scale_change(&app, placed.clone().filter(|w| !w.maximised), e2e);
     app.show()
         .map_err(|e| format!("the window could not show: {e}"))?;
     // Maximised once it exists (never under --e2e: that would show and activate the parked window).
@@ -770,6 +790,63 @@ fn place_window(app: &AppWindow, profile: &Path, e2e: bool) -> Option<WindowStat
         w.set_position(slint::PhysicalPosition::new(x, y));
     }
     Some(st)
+}
+
+/// How long after the window is made a scale change may still re-apply the saved bounds.
+const REAPPLY_WINDOW: Duration = Duration::from_secs(3);
+
+/// The saved bounds, re-applied ONCE on a scale change at startup (copied from Flare's `window.rs`): the
+/// saved scale may differ from the monitor the window opens on. Later, a scale change means the person moved
+/// the window to another monitor, and snapping it back to the saved spot would be wrong: so the chance ends
+/// at the first key or click, or after [`REAPPLY_WINDOW`].
+struct Reapply<T> {
+    value: Option<T>,
+    since: Instant,
+}
+
+impl<T> Reapply<T> {
+    fn new(value: Option<T>, since: Instant) -> Self {
+        Self { value, since }
+    }
+
+    fn user_acted(&mut self) {
+        self.value = None;
+    }
+
+    fn take(&mut self, now: Instant) -> Option<T> {
+        let v = self.value.take()?;
+        (now.saturating_duration_since(self.since) <= REAPPLY_WINDOW).then_some(v)
+    }
+}
+
+/// Sets the saved logical size (and outside the e2e the saved place) once more when the window's scale
+/// changes at startup. `placed`: the saved state applied before the show, none when maximised or missing.
+fn reapply_on_scale_change(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
+    use slint::winit_030::EventResult;
+    use slint::winit_030::winit::event::WindowEvent;
+    let Some(placed) = placed else {
+        return;
+    };
+    let mut reapply = Reapply::new(Some(placed), Instant::now());
+    app.window().on_winit_window_event(move |w, ev| {
+        match ev {
+            WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } => {
+                reapply.user_acted();
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(st) = reapply.take(Instant::now())
+                    && !w.is_maximized()
+                {
+                    w.set_size(slint::LogicalSize::new(st.width as f32, st.height as f32));
+                    if !e2e && let (Some(x), Some(y)) = (st.x, st.y) {
+                        w.set_position(slint::PhysicalPosition::new(x, y));
+                    }
+                }
+            }
+            _ => {}
+        }
+        EventResult::Propagate
+    });
 }
 
 /// The window's own buttons and its close.
@@ -999,9 +1076,33 @@ fn start(
         shell = shell.with_extension(ext_plan(folder, popup));
     }
     shell.take_keys();
-    let store = SessionStore::new(profile.join(names::SESSION_FILE), SAVE_DELAY);
+    let store = Arc::new(SessionStore::new(
+        profile.join(names::SESSION_FILE),
+        SAVE_DELAY,
+    ));
+    let window_store = Arc::new(WindowStateStore::new(
+        profile.join(names::WINDOW_FILE),
+        SAVE_DELAY,
+    ));
+    // A log-off or a shutdown flushes both stores on the watch's own thread (Windows ends the app right
+    // after): the last save of the session and the window is on the disk, not still in its delay.
+    let session_end = SessionEndWatch::start({
+        let (store, window_store) = (Arc::clone(&store), Arc::clone(&window_store));
+        move || {
+            store.flush();
+            window_store.flush();
+            log::info!("the Windows session ends: saved");
+        }
+    });
+    let session_end = match session_end {
+        Ok(w) => Some(w),
+        Err(e) => {
+            log::warn!("no session-end watch: {e}");
+            None
+        }
+    };
     let saved = store.load();
-    let url = args.url.as_deref().map(|u| args::start_url(Some(u)));
+    let url = args.url.as_deref().and_then(args::given_url);
     shell.restore(&saved, url.as_deref(), page_rect(app));
     log::info!(
         "{} tabs restored, {} open now",
@@ -1025,7 +1126,7 @@ fn start(
         cmd_done: 0,
         store,
         saved: None,
-        window_store: WindowStateStore::new(profile.join(names::WINDOW_FILE), SAVE_DELAY),
+        window_store,
         normal: NormalBounds::new(),
         window_saved: None,
         ending: false,
@@ -1107,7 +1208,7 @@ fn start(
     // A second launch's address opens as a new tab in this window.
     let server = single_instance::serve(instance, |h: Handoff| {
         let a = Args::parse(h.args.into_iter().skip(1));
-        let url = a.url.map(|u| args::start_url(Some(&u)));
+        let url = a.url.as_deref().and_then(args::given_url);
         let _ = slint::invoke_from_event_loop(move || with_ctl(move |c| c.handed_off(url)));
     });
     let server = match server {
@@ -1120,5 +1221,25 @@ fn start(
     Ok(Live {
         _timers: timers,
         server,
+        _session_end: session_end,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_saved_bounds_are_reapplied_only_at_startup() {
+        let t0 = Instant::now();
+        let mut r = Reapply::new(Some(5), t0);
+        // A user action ends the startup window: a later monitor move must not snap back.
+        r.user_acted();
+        assert_eq!(r.take(t0), None);
+        let mut r = Reapply::new(Some(5), t0);
+        assert_eq!(r.take(t0 + REAPPLY_WINDOW + Duration::from_millis(1)), None);
+        let mut r = Reapply::new(Some(5), t0);
+        assert_eq!(r.take(t0 + Duration::from_millis(100)), Some(5));
+        assert_eq!(r.take(t0 + Duration::from_millis(200)), None);
+    }
 }

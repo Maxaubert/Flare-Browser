@@ -288,16 +288,25 @@ impl Run {
     /// A second launch of the app on this run's profile with `url`, in the runner's job too. Waits up to 30 s
     /// for it to end and gives its exit code; one that does not end is killed by its own handle.
     fn second_launch(&self, ctx: &Ctx, url: &str) -> Result<Option<i32>, String> {
+        // Never without this run's own profile: an empty one would be the real default profile.
+        let profile = self
+            .profile
+            .as_ref()
+            .ok_or("the second launch needs this run's profile, and it was taken")?;
         let mut child = Command::new(&ctx.exe)
             .arg("--e2e")
             .arg("--user-data-dir")
-            .arg(self.profile())
+            .arg(profile.path())
             .arg(url)
             .spawn()
             .map_err(|e| format!("the second launch did not start: {e}"))?;
         if let Some(job) = &self.job
             && let Err(e) = job.assign(child.id())
         {
+            // A short-lived launch may have ended before it could join: its exit code is the answer.
+            if let Ok(Some(status)) = child.try_wait() {
+                return Ok(status.code());
+            }
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!("the second launch could not join the job: {e}"));

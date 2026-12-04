@@ -81,14 +81,7 @@ pub fn restore(ctx: &Ctx) -> Result<(), String> {
             && views_follow_front(s)
     })?;
     check_park(&s)?;
-    // The window's size is saved on a short delay: wait until it is on disk before the quit.
-    let window_file = run.profile().join(fb_win::names::WINDOW_FILE);
-    let t0 = std::time::Instant::now();
-    while !std::fs::read_to_string(&window_file).is_ok_and(|t| t.contains("\"width\""))
-        && t0.elapsed() < WAIT
-    {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    // The window's size is saved on a short delay; the quit writes it at once (this checks that too).
     run.quit()?;
     let profile = run.take_profile()?;
     let mut run = Run::start_on(ctx, "", &[], profile)?;

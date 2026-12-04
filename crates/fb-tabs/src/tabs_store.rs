@@ -7,8 +7,9 @@
 //! - A file that is too big, not JSON, or JSON of the wrong shape is moved aside as `session.json.bad` before
 //!   anything can replace it, and the session starts with one blank tab. When even the move fails, the store
 //!   saves nothing for the rest of the run, so the person's file survives.
-//! - A file of a newer layout is copied to `session.json.v<N>` once before the first save, so going back to
-//!   an older build never loses what the newer one wrote.
+//! - A file of a newer layout is copied to `session.json.v<N>` before the first save, so going back to an
+//!   older build never loses what the newer one wrote. Each such start copies again: the file is then always
+//!   the newest of that layout.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -86,15 +87,21 @@ impl SessionStore {
         }
     }
 
-    /// A copy of a newer build's file, made once, before this build writes its own layout over it.
+    /// A copy of a newer build's file, made before this build writes its own layout over it. An older copy
+    /// of that version is replaced: the file read now is the newest the newer build wrote. The copy is made
+    /// beside it first and renamed over the old one, so the old copy stays whole until the new one is.
     fn keep_newer(&self, version: u64) {
         let mut name = self.file.as_os_str().to_owned();
         name.push(format!(".v{version}"));
         let copy = PathBuf::from(name);
-        if copy.exists() {
-            return;
+        let mut part = copy.as_os_str().to_owned();
+        part.push(".part");
+        let part = PathBuf::from(part);
+        let made = std::fs::copy(&self.file, &part).and_then(|_| std::fs::rename(&part, &copy));
+        if made.is_err() {
+            let _ = std::fs::remove_file(&part);
         }
-        match std::fs::copy(&self.file, &copy) {
+        match made {
             Ok(_) => log::info!(
                 "session.json of version {version} kept as {}",
                 copy.display()
@@ -242,6 +249,21 @@ mod tests {
             std::fs::read_to_string(d.path().join("session.json.v9")).unwrap(),
             newer
         );
+    }
+
+    #[test]
+    fn a_second_downgrade_copies_the_newer_file_again() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        let v9 = d.path().join("session.json.v9");
+        std::fs::write(&v9, r#"{"version":9,"tabs":["https://old/"]}"#).unwrap();
+        let newer = r#"{"version":9,"tabs":["https://new/"],"more":2}"#;
+        std::fs::write(&f, newer).unwrap();
+        let s = store(d.path());
+        assert_eq!(s.load().tabs[0].url, "https://new/");
+        assert_eq!(std::fs::read_to_string(&v9).unwrap(), newer);
+        assert!(!d.path().join("session.json.v9.part").exists());
+        assert!(!s.is_read_only());
     }
 
     // Windows-only: the lock is a share_mode(0) handle; Unix has no mandatory locks.

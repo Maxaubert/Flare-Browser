@@ -14,7 +14,7 @@
 //!
 //! Reading is lenient where it can be (rule of the copied code: one bad tab never costs the others): a tab
 //! entry that is not shaped right is dropped alone, a title is cut to [`TITLE_MAX`] characters, pinned tabs
-//! are put first, the list is cut to [`MAX_TABS`] and the tab in front is kept when it survives. Only a file
+//! are put first, the list is cut to [`MAX_TABS`] (never cutting the tab in front). Only a file
 //! whose top level is not shaped right is broken ([`parse_session`] says why); the store then keeps it aside.
 //! Whether an address may be opened at all is the app's rule (the engine's), checked when it restores.
 
@@ -142,7 +142,8 @@ pub fn parse_session(raw: &str) -> Result<Loaded, String> {
 }
 
 /// The tab list and the place of the tab in front: bad entries dropped, pinned tabs first, at most
-/// [`MAX_TABS`]. The tab in front follows its tab through the moves; when it was dropped, the first tab is.
+/// [`MAX_TABS`] (the tab in front is kept through the cut). The tab in front follows its tab through the
+/// moves; when it was dropped, the first tab is.
 fn read_tabs(o: &Map<String, Value>) -> Result<(Vec<SavedTab>, usize), String> {
     let list = match o.get("tabs") {
         None | Some(Value::Null) => return Ok((Vec::new(), 0)),
@@ -161,6 +162,14 @@ fn read_tabs(o: &Map<String, Value>) -> Result<(Vec<SavedTab>, usize), String> {
         .collect();
     let (pinned, rest): (Vec<_>, Vec<_>) = good.into_iter().partition(|(_, t)| t.pinned);
     let mut ordered: Vec<(usize, SavedTab)> = pinned.into_iter().chain(rest).collect();
+    // The tab in front past the cut takes the last kept place, so the cut never costs it (the tabs before
+    // it are all kept, so pinned tabs stay first).
+    if let Some(at) = want.and_then(|w| ordered.iter().position(|(i, _)| *i == w))
+        && at >= MAX_TABS
+    {
+        let front = ordered.remove(at);
+        ordered.insert(MAX_TABS - 1, front);
+    }
     ordered.truncate(MAX_TABS);
     let active = want
         .and_then(|w| ordered.iter().position(|(i, _)| *i == w))
@@ -377,7 +386,16 @@ mod tests {
             .to_string();
         let s = parse_session(&raw).unwrap().session;
         assert_eq!(s.tabs.len(), MAX_TABS);
-        assert_eq!(s.active, 0);
+        // The tab in front survives the cut, in the last kept place.
+        assert_eq!(s.active, MAX_TABS - 1);
+        assert_eq!(
+            s.tabs[MAX_TABS - 1].url,
+            format!("https://t{}/", MAX_TABS + 3)
+        );
+        assert_eq!(
+            s.tabs[MAX_TABS - 2].url,
+            format!("https://t{}/", MAX_TABS - 2)
+        );
         assert_eq!(s.closed.len(), MAX_CLOSED);
         // The newest closed tabs are the ones kept.
         assert_eq!(

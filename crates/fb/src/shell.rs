@@ -634,15 +634,17 @@ impl Shell {
         }
         self.asleep.remove(id);
         if let (Some(index), Some(page)) = (index, self.pages.remove(id)) {
-            // A blank tab is not worth bringing back.
-            let url = self.saved_url(id, &page);
-            if !url.eq_ignore_ascii_case(START_PAGE) {
+            // A blank tab is not worth bringing back, nor one the engine may not open again (the list
+            // holds only what Ctrl+Shift+T can reopen, in this run and the next).
+            if let Some(url) = savable(&self.saved_url(id, &page))
+                && !url.eq_ignore_ascii_case(START_PAGE)
+            {
                 push_closed(
                     &mut self.closed,
                     ClosedTab {
                         tab: SavedTab {
                             url,
-                            title: clean_title(&page.title),
+                            title: saved_title(&page),
                             pinned,
                         },
                         index,
@@ -953,9 +955,12 @@ impl Shell {
             .iter()
             .filter_map(|t| {
                 let p = self.pages.get(&t.id)?;
+                // An address the restore would drop is saved as its origin when that can open, so the
+                // tab comes back; else as it is (the restore drops it, as before).
+                let url = self.saved_url(&t.id, p);
                 Some(SavedTab {
-                    url: self.saved_url(&t.id, p),
-                    title: clean_title(&p.title),
+                    url: savable(&url).unwrap_or(url),
+                    title: saved_title(p),
                     pinned: t.pinned,
                 })
             })
@@ -1479,6 +1484,29 @@ pub fn restorable(url: &str) -> Option<String> {
         return None;
     }
     normalize_url(url).ok()
+}
+
+/// The address a tab is saved with, so the restore opens it again: the address itself when it may be
+/// restored, else its origin (an address over the length cap, from a link or a redirect), else none.
+pub fn savable(url: &str) -> Option<String> {
+    if let Some(u) = restorable(url) {
+        return Some(u);
+    }
+    let rest = url.find("://").map(|at| at + 3)?;
+    let end = url[rest..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |n| rest + n);
+    restorable(&format!("{}/", &url[..end]))
+}
+
+/// The title a tab is saved with: none for a page that failed (its title is then the error, not the
+/// page's).
+fn saved_title(p: &PageState) -> String {
+    if p.failed.is_some() {
+        String::new()
+    } else {
+        clean_title(&p.title)
+    }
 }
 
 /// A row's title: the page's title, else its address, else "New tab".
@@ -2602,6 +2630,75 @@ mod tests {
         // A typed address that is still loading is not what is saved.
         s.submit_address("127.0.0.1:1/typed");
         assert_eq!(s.session().tabs[0].url, "http://127.0.0.1:1/a");
+    }
+
+    #[test]
+    fn a_tab_at_an_over_long_address_survives_a_restart_as_its_origin() {
+        let (mut s, _, seen) = three();
+        drain(&mut s, &seen);
+        let long = format!("http://127.0.0.1:1/b?q={}", "x".repeat(3000));
+        s.on_event(WebEvent::Url {
+            tab: "t2".into(),
+            url: long,
+        });
+        s.pick("t2");
+        let saved = s.session();
+        assert_eq!(saved.tabs[1].url, "http://127.0.0.1:1/");
+        let text = fb_tabs::restore::session_json(&saved);
+        let back = fb_tabs::restore::parse_session(&text).unwrap().session;
+        assert_eq!(back.tabs.len(), 3);
+        let (mut s2, fake2, _) = shell(true);
+        s2.restore(&back, None, rect(800));
+        assert_eq!(s2.tabs().len(), 3);
+        // It is still the tab in front, at its origin.
+        assert_eq!(s2.active(), Some("t2"));
+        assert_eq!(
+            fake2.view(&Slot::page("t2")).unwrap().url,
+            "http://127.0.0.1:1/"
+        );
+    }
+
+    #[test]
+    fn the_closed_list_holds_only_what_can_open_again() {
+        let (mut s, _, seen) = three();
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "data:text/html,hi".into(),
+        });
+        s.on_event(WebEvent::Url {
+            tab: "t2".into(),
+            url: format!("http://127.0.0.1:1/b?q={}", "x".repeat(3000)),
+        });
+        s.close_tab("t1");
+        s.close_tab("t2");
+        let urls: Vec<&str> = s.closed().iter().map(|c| c.tab.url.as_str()).collect();
+        assert_eq!(urls, ["http://127.0.0.1:1/"]);
+    }
+
+    #[test]
+    fn a_failed_page_is_saved_without_its_error_title() {
+        let (mut s, _, _) = shell(false);
+        s.open("http://127.0.0.1:1/a", rect(100));
+        s.on_event(WebEvent::Failed {
+            tab: "t1".into(),
+            why: "no runtime".into(),
+            missing_runtime: true,
+        });
+        assert_eq!(s.session().tabs[0].title, "");
+    }
+
+    #[test]
+    fn savable_keeps_an_address_or_falls_back_to_its_origin() {
+        assert_eq!(
+            savable("https://a.example/x").as_deref(),
+            Some("https://a.example/x")
+        );
+        let long = format!("https://a.example:8443?{}", "y".repeat(3000));
+        assert_eq!(savable(&long).as_deref(), Some("https://a.example:8443/"));
+        assert_eq!(savable("chrome-extension://abc/p.html"), None);
+        assert_eq!(savable("data:text/html,hi"), None);
+        assert_eq!(savable("about:blank").as_deref(), Some("about:blank"));
     }
 
     #[test]
