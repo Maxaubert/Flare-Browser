@@ -3,8 +3,8 @@
 //! own key handler, so a chord does the same thing wherever the keyboard is. Pure: a key is its Win32
 //! virtual-key code and its modifiers.
 //!
-//! The keys of spec section 7 that need later PRs (Ctrl+F, Ctrl+J) are not in the table yet, so the page still
-//! gets them. Ctrl+D (bookmark) and Ctrl+H (history) came with PR 5.
+//! Ctrl+D (bookmark) and Ctrl+H (history) came with PR 5; Ctrl+F (find), F3 and Shift+F3 (the next and the
+//! previous match) and Ctrl+J (downloads) with PR 6, so the page never opens its own find for them.
 
 /// A key press: the Win32 virtual-key code and the modifiers held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +57,14 @@ pub enum Chord {
     Bookmark,
     /// Ctrl+H: the history page opens, or closes.
     History,
+    /// Ctrl+F: the find bar opens (or its field takes the keys again).
+    Find,
+    /// F3: the next match (the find bar opens when it is closed).
+    FindNext,
+    /// Shift+F3: the match before.
+    FindPrevious,
+    /// Ctrl+J: the downloads list opens, or closes.
+    Downloads,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -76,11 +84,14 @@ pub mod vk {
     pub const KEY_1: u32 = 0x31;
     pub const KEY_9: u32 = 0x39;
     pub const D: u32 = 0x44;
+    pub const F: u32 = 0x46;
     pub const H: u32 = 0x48;
+    pub const J: u32 = 0x4A;
     pub const L: u32 = 0x4C;
     pub const R: u32 = 0x52;
     pub const T: u32 = 0x54;
     pub const W: u32 = 0x57;
+    pub const F3: u32 = 0x72;
     pub const F4: u32 = 0x73;
     pub const F5: u32 = 0x74;
     pub const F6: u32 = 0x75;
@@ -111,6 +122,15 @@ pub fn chord_of(k: &Key) -> Option<Chord> {
         vk::D if a && !c && !s => Chord::Address,
         vk::D if c && !s && !a => Chord::Bookmark,
         vk::H if c && !s && !a => Chord::History,
+        vk::F if c && !s && !a => Chord::Find,
+        vk::J if c && !s && !a => Chord::Downloads,
+        vk::F3 if !c && !a => {
+            if s {
+                Chord::FindPrevious
+            } else {
+                Chord::FindNext
+            }
+        }
         vk::F6 if !c && !s && !a => Chord::Address,
         vk::R if c && !a => Chord::Reload,
         vk::F5 if !s && !a => Chord::Reload,
@@ -135,6 +155,8 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::Address
             | Chord::Bookmark
             | Chord::History
+            | Chord::Find
+            | Chord::Downloads
     )
 }
 
@@ -246,10 +268,11 @@ mod tests {
             Key::new(vk::LEFT, true, false, false),
             Key::new(vk::TAB, false, false, false),
             Key::new(vk::ESCAPE, false, false, false),
-            // Ctrl+F and Ctrl+J come with later PRs; Ctrl+Shift+D and Ctrl+Shift+H are not chords.
-            ctrl(0x46),
-            ctrl(0x4A),
+            // Ctrl+Shift+D, Ctrl+Shift+H, Ctrl+Shift+F, Ctrl+F3 and plain F are not chords.
             Key::new(vk::D, true, true, false),
+            Key::new(vk::F, true, true, false),
+            Key::new(vk::F, false, false, false),
+            ctrl(vk::F3),
             Key::new(vk::H, true, true, false),
             // Ctrl+Alt is AltGr on many layouts: never a chord.
             Key::new(vk::T, true, false, true),
@@ -279,6 +302,25 @@ mod tests {
             chord_of(&Key::new(vk::D, false, false, true)),
             Some(Chord::Address)
         );
+    }
+
+    #[test]
+    fn the_find_and_downloads_keys() {
+        assert_eq!(chord_of(&ctrl(vk::F)), Some(Chord::Find));
+        assert_eq!(chord_of(&ctrl(vk::J)), Some(Chord::Downloads));
+        assert_eq!(
+            chord_of(&Key::new(vk::F3, false, false, false)),
+            Some(Chord::FindNext)
+        );
+        assert_eq!(
+            chord_of(&Key::new(vk::F3, false, true, false)),
+            Some(Chord::FindPrevious)
+        );
+        // A held F3 walks the matches; a held Ctrl+F or Ctrl+J acts once.
+        assert!(repeats(Chord::FindNext));
+        assert!(!repeats(Chord::Find));
+        assert!(!repeats(Chord::Downloads));
+        assert_eq!(vk_of_slint("\u{F706}"), Some(vk::F3));
     }
 
     #[test]
