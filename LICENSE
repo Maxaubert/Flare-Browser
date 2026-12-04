@@ -1,0 +1,59 @@
+Flare Browser - proprietary software licence
+
+Copyright (c) 2026 Max Aubert. All rights reserved.
+
+Flare, together with its source code, build scripts, documentation and design
+specifications (the "Software"), is the proprietary property of Max Aubert,
+protected by copyright law including the Norwegian Copyright Act (lov om
+opphavsrett til andsverk mv.) and the Berne Convention.
+
+1. SOURCE CODE
+
+   No permission is granted to any person to use, copy, reproduce, modify,
+   adapt, translate, merge, publish, distribute, sublicense, sell, or create
+   derivative works from the Software or any part of it, in source or object
+   form, by any means, without the prior express written permission of the
+   copyright holder.
+
+2. OFFICIAL BINARIES
+
+   Compiled binaries published by the copyright holder (Flare installers
+   and the executables it installs) may be installed and used free of charge, on
+   any number of devices, for personal use or for internal use within an
+   organisation.
+
+   You may not redistribute, resell, rent, lease, sublicense or otherwise make
+   those binaries available to third parties, and you may not reverse engineer,
+   decompile or disassemble them, except to the extent that such a restriction
+   is prohibited by applicable law.
+
+3. NO WARRANTY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+4. THIRD-PARTY COMPONENTS
+
+   The Software includes third-party components distributed under their own
+   licences. See THIRD-PARTY-NOTICES.md. Nothing in this licence limits any
+   rights granted to you under those licences with respect to those components.
+
+5. TERMINATION
+
+   Any permission granted by this licence ends automatically, without notice, if
+   you breach any of its terms. On termination you must stop using the Software
+   and delete every copy of it in your possession or control. Sections 3 and 6
+   survive termination.
+
+6. GOVERNING LAW AND JURISDICTION
+
+   This licence is governed by the laws of Norway, without regard to its
+   conflict-of-law rules. Any dispute arising out of or in connection with this
+   licence or the Software shall be subject to the exclusive jurisdiction of the
+   Norwegian courts.
+
+Enquiries about commercial licensing: aubert@post.com
