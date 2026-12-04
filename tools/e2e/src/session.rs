@@ -143,7 +143,61 @@ pub fn restore(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// `session-cookie`.
+/// The login cookie as the engine of the tab in front holds it (name, lasting or not, expiry), for the log.
+fn engine_cookie(run: &mut Run, ctx: &Ctx) -> String {
+    match run.cdp("Network.getCookies", &json!({"urls": [ctx.base]})) {
+        Ok(v) => {
+            let all = v["cookies"].as_array().cloned().unwrap_or_default();
+            let mine: Vec<String> = all
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{} (session {}, expires {})",
+                        c["name"], c["session"], c["expires"]
+                    )
+                })
+                .collect();
+            format!("[{}]", mine.join(", "))
+        }
+        Err(e) => format!("unknown ({e})"),
+    }
+}
+
+/// What the engine left on disk for the cookie: the cookie database (and whether the login's name is in it:
+/// names are stored in plain text, values encrypted) and `Local State` (which holds the key of the values).
+fn cookie_files(profile: &Path) -> String {
+    let engine = profile.join("WebView2").join("EBWebView");
+    let file = |rel: &str| {
+        let p = engine.join(rel);
+        match std::fs::read(&p) {
+            Ok(b) => format!("{rel} {} bytes", b.len()),
+            Err(_) => format!("{rel} missing"),
+        }
+    };
+    let db =
+        std::fs::read(engine.join("Default").join("Network").join("Cookies")).unwrap_or_default();
+    let has_name = db.windows(8).any(|w| w == b"fb_login");
+    let state = std::fs::read_to_string(engine.join("Local State")).unwrap_or_default();
+    format!(
+        "{}, login name in it: {has_name}; {}; {}, its key: {}",
+        file("Default/Network/Cookies"),
+        file("Default/Network/Cookies-journal"),
+        file("Local State"),
+        state.contains("encrypted_key")
+    )
+}
+
+/// The app's own log lines about the quit (how long the engine took to end).
+fn quit_lines(profile: &Path) -> String {
+    let log =
+        std::fs::read_to_string(fb_win::paths::log_dir(profile).join("fb.log")).unwrap_or_default();
+    log.lines()
+        .filter(|l| l.contains("engine") || l.contains("quit asked") || l.contains(" ended"))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// `session-cookie`. It prints what the engine held and wrote, on a pass too, so a CI log shows it.
 pub fn cookie(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/login", LOGIN_DONE)?;
     // The cookie works in this run.
@@ -151,12 +205,22 @@ pub fn cookie(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("logged in before the restart", WAIT, |s| {
         front_title(s, LOGGED_IN)
     })?;
+    println!(
+        "  first run, the engine holds: {}",
+        engine_cookie(&mut run, ctx)
+    );
     run.quit()?;
     let profile = run.take_profile()?;
+    println!("  after the quit: {}", cookie_files(profile.path()));
+    println!("  the first run's quit: {}", quit_lines(profile.path()));
     let mut run = Run::start_on(ctx, &format!("{}/whoami", ctx.base), &[], profile)?;
     let s = run.wait_for("logged in after the restart", START, |s| {
         front_title(s, LOGGED_IN) || front_title(s, crate::server::LOGGED_OUT)
     })?;
+    println!(
+        "  second run, the engine holds: {}",
+        engine_cookie(&mut run, ctx)
+    );
     check(
         front_title(&s, LOGGED_IN),
         "the login cookie did not survive the restart",
