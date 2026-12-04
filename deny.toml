@@ -1,0 +1,87 @@
+# cargo-deny policy (copied from Flare's, cut to this workspace's dependencies).
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+version = 2
+ignore = [
+    # chrono is unmaintained (no patched release, not a vulnerability). It reaches us only through Slint's
+    # i-slint-core 1.18.1. Drop this when Slint moves off chrono (check on each Slint bump).
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, pulled by slint 1.18.1 via i-slint-core; no safe upgrade, not a vulnerability" },
+    # pin-utils is archived upstream (unmaintained notice, no patched release). It reaches us only through
+    # spin_on 0.1.1 <- slint-build / slint-macros 1.18.1, at build time. Drop it when Slint moves off spin_on.
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained, pulled by slint 1.18.1 via spin_on; no safe upgrade, not a vulnerability" },
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "BSL-1.0",
+]
+confidence-threshold = 0.8
+unused-allowed-license = "allow"
+
+# The workspace's own crates are proprietary and unpublished.
+[licenses.private]
+ignore = true
+
+# Slint is used under its royalty-free desktop licence. Only the royalty-free term is allowed for these
+# crates; GPL-3.0 is never allowed globally.
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "slint"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "slint-build"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "slint-macros"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "i-slint-backend-selector"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "i-slint-backend-winit"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "i-slint-common"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "i-slint-compiler"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "i-slint-core"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "i-slint-core-macros"
+
+[[licenses.exceptions]]
+allow = ["LicenseRef-Slint-Royalty-free-2.0"]
+crate = "i-slint-renderer-software"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
