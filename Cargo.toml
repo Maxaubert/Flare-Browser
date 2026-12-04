@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/fb",
     "crates/fb-ext",
+    "crates/fb-tabs",
     "crates/fb-theme",
     "crates/fb-win",
     "crates/fb-web",

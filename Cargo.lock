@@ -1286,6 +1286,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-tabs"
+version = "0.1.0"
+
+[[package]]
 name = "fb-theme"
 version = "0.1.0"
 dependencies = [

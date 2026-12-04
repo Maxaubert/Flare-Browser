@@ -1,0 +1,10 @@
+[package]
+name = "fb-tabs"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Pure tab logic of Flare Browser"
+
+[lints]
+workspace = true
