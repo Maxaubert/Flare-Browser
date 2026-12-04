@@ -1,0 +1,100 @@
+//! The command line: `FlareBrowser.exe [--user-data-dir <dir>] [--e2e] [url]`.
+//!
+//! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
+//! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
+//! hook writes the page's state into `<profile>\e2e\` (see `e2e.rs`). Anything else that starts with
+//! `-` is ignored; the first other word is the address to open.
+
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Args {
+    pub user_data_dir: Option<PathBuf>,
+    pub e2e: bool,
+    /// The address or search text the person gave, as typed.
+    pub url: Option<String>,
+    /// Flags that were not understood (logged, never fatal).
+    pub unknown: Vec<String>,
+}
+
+impl Args {
+    /// Parses the arguments after the program name.
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
+        let mut out = Args::default();
+        let mut it = args.into_iter();
+        while let Some(a) = it.next() {
+            if a == "--e2e" {
+                out.e2e = true;
+            } else if a == "--user-data-dir" {
+                if let Some(dir) = it.next().filter(|d| !d.is_empty()) {
+                    out.user_data_dir = Some(PathBuf::from(dir));
+                }
+            } else if let Some(dir) = a.strip_prefix("--user-data-dir=") {
+                if !dir.is_empty() {
+                    out.user_data_dir = Some(PathBuf::from(dir));
+                }
+            } else if a.starts_with('-') {
+                out.unknown.push(a);
+            } else if out.url.is_none() && !a.trim().is_empty() {
+                out.url = Some(a);
+            }
+        }
+        out
+    }
+}
+
+/// The page a new window opens when no address was given.
+pub const START_PAGE: &str = "about:blank";
+
+/// The address to open: the one given (an address, or a search for anything else), else the start page.
+/// Text that may not open (a `file:` or `javascript:` address) opens the start page.
+pub fn start_url(given: Option<&str>) -> String {
+    given
+        .and_then(|g| fb_web::url::address_or_search(g).ok())
+        .unwrap_or_else(|| START_PAGE.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(a: &[&str]) -> Args {
+        Args::parse(a.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn the_profile_flag_takes_the_next_word_or_the_equals_form() {
+        assert_eq!(
+            parse(&["--user-data-dir", r"C:\t\p"]).user_data_dir,
+            Some(PathBuf::from(r"C:\t\p"))
+        );
+        assert_eq!(
+            parse(&[r"--user-data-dir=C:\t\q"]).user_data_dir,
+            Some(PathBuf::from(r"C:\t\q"))
+        );
+        assert_eq!(parse(&["--user-data-dir"]).user_data_dir, None);
+        assert_eq!(parse(&["--user-data-dir="]).user_data_dir, None);
+    }
+
+    #[test]
+    fn e2e_and_the_first_word_are_read_and_unknown_flags_kept_aside() {
+        let a = parse(&["--e2e", "--odd", "http://127.0.0.1:9/x", "second"]);
+        assert!(a.e2e);
+        assert_eq!(a.url.as_deref(), Some("http://127.0.0.1:9/x"));
+        assert_eq!(a.unknown, vec!["--odd".to_string()]);
+        assert_eq!(parse(&[]), Args::default());
+    }
+
+    #[test]
+    fn the_start_url_is_the_address_a_search_or_the_start_page() {
+        assert_eq!(start_url(None), START_PAGE);
+        assert_eq!(start_url(Some("example.com")), "https://example.com/");
+        assert_eq!(
+            start_url(Some("http://127.0.0.1:8080/a")),
+            "http://127.0.0.1:8080/a"
+        );
+        assert!(start_url(Some("two words")).contains("search?q=two+words"));
+        assert_eq!(start_url(Some("javascript:alert(1)")), START_PAGE);
+        assert_eq!(start_url(Some("file:///C:/x")), START_PAGE);
+    }
+}
