@@ -35,6 +35,13 @@ use crate::shell::{Shell, UiAct};
 slint::include_modules!();
 
 fn main() -> ExitCode {
+    // The WebView2 loader would let these replace the profile's engine folder and the browser's flags.
+    let overrides: Vec<&str> = fb_web::host::OVERRIDE_ENV_VARS
+        .into_iter()
+        .filter(|v| std::env::var_os(v).is_some())
+        .collect();
+    // SAFETY: the first thing `main` does; no other thread exists yet.
+    unsafe { fb_web::host::clear_override_env() };
     let args = Args::parse(std::env::args().skip(1));
     let Some(profile) = paths::profile_dir(args.user_data_dir.as_deref()) else {
         eprintln!("no profile folder: give --user-data-dir or set APPDATA");
@@ -54,18 +61,19 @@ fn main() -> ExitCode {
         env!("CARGO_PKG_VERSION"),
         args.e2e
     );
+    for v in overrides {
+        log::warn!("the environment variable {v} was removed (the engine stays in the profile)");
+    }
     for flag in &args.unknown {
         log::info!("an unknown flag was ignored: {flag}");
     }
     // Every child goes into one job with kill-on-close, so nothing outlives the app (spec section 4.2).
-    let job = Job::kill_on_close().and_then(|j| j.assign_self().map(|()| j));
-    let _job = match job {
-        Ok(j) => Some(j),
-        Err(e) => {
-            log::warn!("the job object could not be set up: {e}");
-            None
-        }
-    };
+    // The handle is left open for Windows to close at exit: closing it here would end the app at once
+    // with exit code 0, whatever `main` returns.
+    match Job::kill_on_close().and_then(|j| j.assign_self().map(|()| j)) {
+        Ok(j) => j.leak(),
+        Err(e) => log::warn!("the job object could not be set up: {e}"),
+    }
     let instance = single_instance::instance_names(&profile);
     let _guard = match single_instance::acquire(&instance) {
         Ok(Acquired::First(guard)) => Some(guard),

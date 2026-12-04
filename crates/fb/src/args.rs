@@ -2,8 +2,9 @@
 //!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
-//! hook writes the page's state into `<profile>\e2e\` (see `e2e.rs`). Anything else that starts with
-//! `-` is ignored; the first other word is the address to open.
+//! hook writes the page's state into `<profile>\e2e\` (see `e2e.rs`). A `--user-data-dir` value may
+//! not start with `-`. Anything else that starts with `-` is ignored; the first other word is the
+//! address to open.
 
 use std::path::PathBuf;
 
@@ -21,12 +22,13 @@ impl Args {
     /// Parses the arguments after the program name.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
         let mut out = Args::default();
-        let mut it = args.into_iter();
+        let mut it = args.into_iter().peekable();
         while let Some(a) = it.next() {
             if a == "--e2e" {
                 out.e2e = true;
             } else if a == "--user-data-dir" {
-                if let Some(dir) = it.next().filter(|d| !d.is_empty()) {
+                // A following flag is not a folder: it is left to be read as the flag it is.
+                if let Some(dir) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
                     out.user_data_dir = Some(PathBuf::from(dir));
                 }
             } else if let Some(dir) = a.strip_prefix("--user-data-dir=") {
@@ -74,6 +76,16 @@ mod tests {
         );
         assert_eq!(parse(&["--user-data-dir"]).user_data_dir, None);
         assert_eq!(parse(&["--user-data-dir="]).user_data_dir, None);
+    }
+
+    #[test]
+    fn the_profile_flag_never_takes_a_following_flag() {
+        let a = parse(&["--user-data-dir", "--e2e"]);
+        assert_eq!(a.user_data_dir, None);
+        assert!(a.e2e);
+        let b = parse(&["--user-data-dir", "", "--e2e"]);
+        assert_eq!(b.user_data_dir, None);
+        assert!(b.e2e);
     }
 
     #[test]

@@ -22,8 +22,6 @@ pub const MUTEX_PREFIX: &str = "FlareBrowser.Single";
 pub const PIPE_PREFIX: &str = "FlareBrowser.Handoff";
 /// The prefix of every environment variable the app reads or sets.
 pub const ENV_PREFIX: &str = "FB_";
-/// Env var: set by the e2e runner for the app it starts (the app also needs `--e2e`).
-pub const ENV_E2E: &str = "FB_E2E";
 /// Env var: carries a terminal tab id into a shell (PR 8).
 pub const ENV_TERM_ID: &str = "FB_TERM_ID";
 /// The prefix of every window class the app registers.
@@ -32,6 +30,10 @@ pub const WINDOW_CLASS_PREFIX: &str = "FlareBrowser.";
 pub const E2E_REG_PREFIX: &str = r"Software\FlareBrowserE2E\";
 /// The e2e hook's folder, inside the profile folder (only under `--e2e`).
 pub const E2E_FOLDER: &str = "e2e";
+/// The state file the app writes in the e2e hook's folder.
+pub const E2E_STATE_FILE: &str = "state.json";
+/// The file the e2e runner creates in the hook's folder to ask the app to quit.
+pub const E2E_QUIT_FILE: &str = "quit";
 /// The public repository.
 pub const REPO_URL: &str = "https://github.com/Maxaubert/Flare-Browser";
 
@@ -66,7 +68,7 @@ pub fn aumid_for_profile(user_data_dir: Option<&std::path::Path>) -> String {
 }
 
 /// Every name above, for the tests and the identity check.
-pub const ALL: [&str; 19] = [
+pub const ALL: [&str; 20] = [
     PRODUCT_TITLE,
     EXE_NAME,
     PROFILE_FOLDER,
@@ -77,11 +79,12 @@ pub const ALL: [&str; 19] = [
     MUTEX_PREFIX,
     PIPE_PREFIX,
     ENV_PREFIX,
-    ENV_E2E,
     ENV_TERM_ID,
     WINDOW_CLASS_PREFIX,
     E2E_REG_PREFIX,
     E2E_FOLDER,
+    E2E_STATE_FILE,
+    E2E_QUIT_FILE,
     REPO_URL,
     // The ones the outside world only sees through a path or a prefix.
     "FlareBrowser.Single",
@@ -131,14 +134,7 @@ mod tests {
             ["FLA", "RE_"].concat(),
             ["com.fla", "re.terminal"].concat(),
         ];
-        for name in [
-            AUMID,
-            MUTEX_PREFIX,
-            PIPE_PREFIX,
-            ENV_PREFIX,
-            ENV_E2E,
-            ENV_TERM_ID,
-        ] {
+        for name in [AUMID, MUTEX_PREFIX, PIPE_PREFIX, ENV_PREFIX, ENV_TERM_ID] {
             for p in &flare_prefixes {
                 assert!(!name.starts_with(p.as_str()), "{name} starts with {p}");
             }
@@ -154,7 +150,7 @@ mod tests {
         assert_eq!(EXE_NAME, "FlareBrowser.exe");
         assert_eq!(AUMID, "com.flarebrowser.app");
         assert_eq!(E2E_REG_PREFIX, "Software\\FlareBrowserE2E\\");
-        assert!(ENV_E2E.starts_with(ENV_PREFIX) && ENV_TERM_ID.starts_with(ENV_PREFIX));
+        assert!(ENV_TERM_ID.starts_with(ENV_PREFIX));
     }
 
     #[test]

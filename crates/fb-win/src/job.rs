@@ -117,6 +117,14 @@ impl Job {
     pub fn raw(&self) -> isize {
         self.handle as isize
     }
+
+    /// Keeps the handle open until the process ends, and never closes it here. For the app's own job:
+    /// were the app to close its last handle before it returns, kill-on-close would end the app itself
+    /// with exit code 0 and hide its real one. Windows closes the handle as the process exits, after
+    /// the exit code is set, and every child still in the job ends then.
+    pub fn leak(self) {
+        std::mem::forget(self);
+    }
 }
 
 impl Drop for Job {

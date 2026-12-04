@@ -17,9 +17,7 @@ use std::time::{Duration, Instant};
 use fb_win::job::Job;
 use serde_json::Value;
 
-/// The e2e hook's file names (the app's `e2e.rs` has the same).
-const STATE_FILE: &str = "state.json";
-const QUIT_FILE: &str = "quit";
+use fb_win::names::{E2E_QUIT_FILE as QUIT_FILE, E2E_STATE_FILE as STATE_FILE};
 /// The title of the boot page.
 const BOOT_TITLE: &str = "fb-e2e boot";
 
@@ -58,7 +56,7 @@ fn parse() -> Result<Opts, String> {
 
 type Scenario = fn(&Ctx) -> Result<(), String>;
 
-const SCENARIOS: &[(&str, Scenario)] = &[("boot", boot), ("reap", reap)];
+const SCENARIOS: &[(&str, Scenario)] = &[("boot", boot), ("reap", reap), ("fail-exit", fail_exit)];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
 struct Ctx {
@@ -137,21 +135,33 @@ struct Run {
 
 impl Run {
     fn start(ctx: &Ctx, url: &str) -> Result<Self, String> {
+        Self::start_in(ctx, url, |_| Ok(()))
+    }
+
+    /// As `start`, with `prepare` run on the empty profile folder before the app starts.
+    fn start_in(
+        ctx: &Ctx,
+        url: &str,
+        prepare: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<Self, String> {
         let profile = tempfile::Builder::new()
             .prefix("fb-e2e-")
             .tempdir()
             .map_err(|e| format!("a profile folder: {e}"))?;
+        prepare(profile.path()).map_err(|e| format!("the profile could not be prepared: {e}"))?;
         let job = Job::kill_on_close().map_err(|e| format!("the runner's job: {e}"))?;
-        let child = Command::new(&ctx.exe)
+        let mut child = Command::new(&ctx.exe)
             .arg("--e2e")
             .arg("--user-data-dir")
             .arg(profile.path())
             .arg(url)
-            .env(fb_win::names::ENV_E2E, "1")
             .spawn()
             .map_err(|e| format!("the app did not start: {e}"))?;
         // The app makes no child before its window and engine exist, so it is in the job before any.
         if let Err(e) = job.assign(child.id()) {
+            // Outside the job nothing would end it: it is ended here, by its own handle (so by PID).
+            let _ = child.kill();
+            let _ = child.wait();
             return Err(format!("the app could not join the runner's job: {e}"));
         }
         Ok(Self {
@@ -374,6 +384,25 @@ fn reap(ctx: &Ctx) -> Result<(), String> {
     } else {
         Err(format!("still alive after the quit: {alive:?}"))
     }
+}
+
+/// `fail-exit`: a start that fails after the job is set up ends with a non-zero exit code. A file named
+/// like the e2e hook's folder in the profile makes the hook's folder fail (exit code 1).
+fn fail_exit(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start_in(ctx, &format!("{}/boot", ctx.base), |p| {
+        std::fs::write(p.join(fb_win::names::E2E_FOLDER), b"")
+    })?;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(30) {
+        if let Ok(Some(status)) = run.child.try_wait() {
+            return match status.code() {
+                Some(1) => Ok(()),
+                _ => Err(format!("the app ended with {status}, not exit code 1")),
+            };
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err("the app did not end within 30 s of a failed start".into())
 }
 
 /// Is the process `pid` still running? (By PID: open it and ask whether it has ended.)

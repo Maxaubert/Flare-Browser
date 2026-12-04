@@ -1,12 +1,12 @@
 # Flare Browser
 
 A fast native browser for Windows with vertical tabs. Built with Rust, Slint and Microsoft Edge WebView2.
-It shares its look with [Flare](https://github.com/Maxaubert/Flare), the terminal for AI CLIs.
+It has a style of its own and reuses code from [Flare](https://github.com/Maxaubert/Flare), the terminal for AI CLIs.
 
 Status: early work. The first version is being built.
 
 ## Planned for v1
-- Vertical tab sidebar in Flare's style
+- Vertical tab sidebar
 - Address bar, back, forward, reload
 - Session restore: tabs reopen on start, logins stay
 - Bookmarks and searchable history

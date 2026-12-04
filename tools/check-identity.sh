@@ -5,8 +5,9 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # Extended regexes, built in pieces so this file does not match itself in an editor search either.
-# The last one is a Flare data folder in a Windows path: `\Flare\`, or `\Flare` ending a name
-# (`\Flare-Browser` and `\FlareBrowser` are ours and pass).
+# A Flare data folder in a path: `\Flare\` or `/Flare/`, or `\Flare` ending a name
+# (`\Flare-Browser` and `\FlareBrowser` are ours and pass). `"Flare"` alone is a folder name literal
+# (`.join("Flare")`), and `Flare.exe` is Flare's executable.
 f=Flare
 patterns=(
     "${f}\.Single"
@@ -14,6 +15,9 @@ patterns=(
     "com\.flare\.terminal"
     "FLARE_"
     '\\'"${f}"'(\\|[^-_A-Za-z0-9]|$)'
+    '/'"${f}"'(/|\\|"|$)'
+    '"'"${f}"'"'
+    '(^|[^-_A-Za-z0-9])[Ff]lare\.exe'
 )
 files=$(git ls-files --cached --others --exclude-standard | grep -v -e '^docs/' -e '^tools/check-identity.sh$' || true)
 bad=0

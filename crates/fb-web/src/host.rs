@@ -62,7 +62,7 @@ use crate::backend::{
 };
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
-    failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob, pdf_view,
+    failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob,
     permission_word, popup_plan, process_reason_word, process_word, site_of, web_error_name,
 };
 use crate::walls;
@@ -73,6 +73,31 @@ const STILL_MAX: usize = 48 * 1024 * 1024;
 /// Is the Edge WebView2 Runtime installed? The version string, or why not. It reads the registry and the
 /// disk, so it runs on a worker thread, once per browser that is made.
 pub type RuntimeCheck = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+
+/// Environment variables the WebView2 loader reads in place of what the code passes: the data folder,
+/// the runtime's folder and extra browser flags. One inherited from the parent would move the engine's
+/// data out of `<profile>\WebView2` (spec section 6) or change the browser's flags.
+pub const OVERRIDE_ENV_VARS: [&str; 3] = [
+    "WEBVIEW2_USER_DATA_FOLDER",
+    "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+];
+
+/// Removes [`OVERRIDE_ENV_VARS`] from this process, so the loader uses the values in the code and the
+/// browser's processes do not inherit them.
+///
+/// # Safety
+///
+/// No other thread may read or write the environment during the call: call it first in `main`,
+/// before any thread starts.
+pub unsafe fn clear_override_env() {
+    for name in OVERRIDE_ENV_VARS {
+        if std::env::var_os(name).is_some() {
+            // SAFETY: the caller promises no other thread touches the environment now.
+            unsafe { std::env::remove_var(name) };
+        }
+    }
+}
 
 /// The real check: `GetAvailableCoreWebView2BrowserVersionString`.
 pub fn installed_runtime() -> Result<String, String> {
@@ -455,7 +480,7 @@ impl WebHost {
 
     /// Puts the view where it was asked to be and sends it to its address.
     fn go_live(view: &mut View, live: Live) {
-        let url = wide(&pdf_view(&view.url));
+        let url = wide(&view.url);
         // SAFETY: `live` holds live COM objects owned here; `url` is NUL-terminated and outlives the call.
         unsafe {
             let _ = live.controller.SetBounds(to_rect(view.bounds));
@@ -951,7 +976,7 @@ impl WebHost {
             v.url = url.to_string();
         }
         if let Some(l) = self.live(slot) {
-            let u = wide(&pdf_view(url));
+            let u = wide(url);
             // SAFETY: `webview` is live; `u` is NUL-terminated and outlives the call.
             let _ = unsafe { l.webview.Navigate(PCWSTR(u.as_ptr())) };
         }
@@ -1012,7 +1037,7 @@ fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) 
             PopupPlan::InPlace | PopupPlan::Popup => {
                 // A blank pop-up the page means to write into has nothing to show in place.
                 if !uri.trim().is_empty() && !uri.eq_ignore_ascii_case("about:blank") {
-                    let u = wide(&pdf_view(&uri));
+                    let u = wide(&uri);
                     // SAFETY: `w` is live; `u` is NUL-terminated and outlives the call.
                     let _ = unsafe { w.Navigate(PCWSTR(u.as_ptr())) };
                 }

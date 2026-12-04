@@ -6,7 +6,7 @@
 //!   browser's pid, and the park report (the window is off-screen and unfocusable).
 //! - The runner asks the app to quit by creating the file `quit` there; the app looks every 50 ms.
 //!
-//! The runner (`tools/e2e`) reads the same names from this file's constants.
+//! The app and the runner (`tools/e2e`) read these names from `fb_win::names`.
 
 use std::path::{Path, PathBuf};
 
@@ -15,10 +15,7 @@ use serde_json::{Value, json};
 use crate::shell::PageState;
 use fb_web::ControllerProbe;
 
-/// The state file the app writes.
-pub const STATE_FILE: &str = "state.json";
-/// The file the runner creates to ask for a quit.
-pub const QUIT_FILE: &str = "quit";
+use fb_win::names::{E2E_QUIT_FILE as QUIT_FILE, E2E_STATE_FILE as STATE_FILE};
 
 pub struct Hook {
     dir: PathBuf,

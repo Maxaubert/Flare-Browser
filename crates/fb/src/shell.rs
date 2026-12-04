@@ -130,7 +130,16 @@ impl Shell {
                 // own UI. The e2e never saves.
                 self.web.answer_download(id, !self.refuse_downloads);
             }
-            WebEvent::Gone { why, .. } => log::warn!("the page is gone: {why}"),
+            WebEvent::Gone { why, .. } => {
+                // The page's process or the whole browser ended: the page no longer works. Opening it
+                // again comes with the tab model (PR 3); the state says it now.
+                log::warn!("the page is gone: {why}");
+                self.page.ready = false;
+                self.page.failed = Some(why);
+                // The page's title is no longer shown, so a later page with the same title shows it again.
+                self.page.title.clear();
+                return vec![UiAct::Title("The page stopped working".to_string())];
+            }
             WebEvent::AppLink { scheme, site, .. } => {
                 log::info!("an app link ({scheme}) from {site} was not opened");
             }
@@ -257,6 +266,25 @@ mod tests {
         assert!(matches!(&acts[..], [UiAct::Title(t)] if t.contains("WebView2 Runtime")));
         assert_eq!(s.page().failed.as_deref(), Some("no runtime"));
         assert!(!s.page().ready);
+    }
+
+    #[test]
+    fn a_lost_page_is_no_longer_ready_and_says_so_in_the_title() {
+        let (mut s, _, seen) = shell(false);
+        s.open("about:blank", rect(100));
+        let ready = seen.lock().unwrap().remove(0);
+        s.on_event(ready);
+        assert!(s.page().ready);
+        let acts = s.on_event(WebEvent::Gone {
+            tab: TAB.into(),
+            why: "the browser's process ended".into(),
+        });
+        assert_eq!(acts, vec![UiAct::Title("The page stopped working".into())]);
+        assert!(!s.page().ready);
+        assert_eq!(
+            s.page().failed.as_deref(),
+            Some("the browser's process ended")
+        );
     }
 
     #[test]

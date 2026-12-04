@@ -47,16 +47,16 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
-        run: cargo nextest run --workspace --no-tests=pass --no-fail-fast
+        run: cargo nextest run --workspace --locked --no-tests=pass --no-fail-fast
 
       - name: Licences and advisories
         run: cargo deny check
 
       - name: Release build
-        run: cargo build --release -p fb -p fb-e2e
+        run: cargo build --release --locked -p fb -p fb-e2e
 
       # The e2e suite against the release exe: headless (parked, unfocusable), a throwaway profile per run.
       # WebView2 Runtime is part of the windows-latest image.
