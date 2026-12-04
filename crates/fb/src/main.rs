@@ -395,7 +395,9 @@ fn start(
     };
     let mut shell = Shell::new(Box::new(host), e2e);
     if args.probe_flags_ignored() {
-        log::warn!("--load-extension and --ext-popup work only with --e2e: ignored");
+        log::warn!(
+            "--load-extension and --ext-popup work only with --e2e and --user-data-dir: ignored"
+        );
     }
     if let Some((folder, popup)) = args.probe_extension() {
         shell = shell.with_extension(ext_plan(folder, popup));

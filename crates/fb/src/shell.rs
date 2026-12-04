@@ -80,10 +80,11 @@ const POPUP_GAP: i32 = 8;
 /// Where the popup view sits: the page's top right corner, kept inside the page.
 pub fn popup_rect(page: PhysRect) -> PhysRect {
     let w = POPUP_W.min(page.w.max(0));
-    let h = POPUP_H.min(page.h.max(0));
+    let gap_y = POPUP_GAP.min(page.h.max(0));
+    let h = POPUP_H.min(page.h.max(0) - gap_y);
     PhysRect {
         x: (page.right() - w - POPUP_GAP).max(page.x),
-        y: page.y + POPUP_GAP.min(page.h.max(0)),
+        y: page.y + gap_y,
         w,
         h,
     }
@@ -729,6 +730,18 @@ mod tests {
             h: 50,
         });
         assert!(tiny.x >= 10 && tiny.w <= 100 && tiny.h <= 50);
+        // A short page: the popup still ends inside it.
+        for h in [0, 5, 50, 300, POPUP_H, POPUP_H + POPUP_GAP - 1] {
+            let page = PhysRect {
+                x: 0,
+                y: 36,
+                w: 800,
+                h,
+            };
+            let r = popup_rect(page);
+            assert!(r.y >= page.y && r.y + r.h <= page.y + page.h, "{h}: {r:?}");
+            assert!(r.x >= page.x && r.right() <= page.right(), "{h}: {r:?}");
+        }
         assert_eq!(
             extension_url("abc", "/ui/p.html"),
             "chrome-extension://abc/ui/p.html"
