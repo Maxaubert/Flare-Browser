@@ -273,13 +273,11 @@ fn found_of(find: &ICoreWebView2Find) -> FindMatches {
     find_matches(count, active)
 }
 
-/// The engine's count and active index (from 0, -1: none) as the window's [`FindMatches`].
+/// The engine's count and active index as the window's [`FindMatches`]. The index counts from 1 (seen in a run
+/// against runtime 158: the first match of a new find is 1 and next makes it 2); 0 or -1 is none.
 fn find_matches(count: i32, active: i32) -> FindMatches {
     let count = u32::try_from(count).unwrap_or(0);
-    let active = u32::try_from(active)
-        .ok()
-        .map_or(0, |a| a.saturating_add(1))
-        .min(count);
+    let active = u32::try_from(active).unwrap_or(0).min(count);
     FindMatches { count, active }
 }
 
@@ -2072,29 +2070,13 @@ mod tests {
 
     #[test]
     fn the_engines_find_counts_are_read_from_one() {
-        assert_eq!(
-            find_matches(3, 0),
-            FindMatches {
-                count: 3,
-                active: 1
-            }
-        );
-        assert_eq!(
-            find_matches(3, 2),
-            FindMatches {
-                count: 3,
-                active: 3
-            }
-        );
+        let m = |count, active| FindMatches { count, active };
+        assert_eq!(find_matches(3, 1), m(3, 1));
+        assert_eq!(find_matches(3, 3), m(3, 3));
         assert_eq!(find_matches(0, -1), FindMatches::default());
+        assert_eq!(find_matches(0, 0), FindMatches::default());
         // A count the engine got wrong never gives an active match past the last.
-        assert_eq!(
-            find_matches(2, 9),
-            FindMatches {
-                count: 2,
-                active: 2
-            }
-        );
+        assert_eq!(find_matches(2, 9), m(2, 2));
         assert_eq!(find_matches(-4, 1), FindMatches::default());
     }
 
