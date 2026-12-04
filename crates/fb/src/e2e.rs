@@ -57,7 +57,10 @@ pub fn parse_script(text: &str) -> Option<ScriptAsk> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     /// A key press (`"key": "ctrl+shift+tab"`), with `"repeat": true` for an autorepeat.
-    Key { key: Key, repeat: bool },
+    Key {
+        key: Key,
+        repeat: bool,
+    },
     /// Ctrl let go (ends a Ctrl+Tab walk).
     CtrlUp,
     /// Text typed into the address field, then Enter.
@@ -79,10 +82,16 @@ pub enum Cmd {
     /// The window's size in device pixels.
     Resize(u32, u32),
     /// A drag of the row at `from` to the slot `to` (in the list as it is).
-    Drag { from: usize, to: usize },
+    Drag {
+        from: usize,
+        to: usize,
+    },
     /// A DevTools Protocol call in the tab in front (a click the page sees as the person's); the answer is
     /// kept under `scripts` by the command's id.
-    Cdp { method: String, params: String },
+    Cdp {
+        method: String,
+        params: String,
+    },
     /// Text typed into the address field, without Enter (the suggestions are asked for).
     Type(String),
     /// The arrow keys in the address field (`delta`: down is 1).
@@ -114,6 +123,9 @@ pub enum Cmd {
     /// Text typed into the address field as key events through the window (`TextInput.edited` and its
     /// handler run as for the person's typing), without Enter.
     Keys(String),
+    /// Text typed as key events through the window into whatever holds the keys there now (the find bar's
+    /// field after Ctrl+F), without moving the keys first.
+    TypeHere(String),
     /// One named key (`down`, `up`, `enter`, `escape`) as a key event through the window, to whatever holds
     /// the keys there.
     Press(String),
@@ -121,6 +133,22 @@ pub enum Cmd {
     ClickSuggestion(usize),
     /// A left click through the window in the middle of the page area.
     ClickPage,
+    /// Ctrl+F's bar opens and the text is typed into its field.
+    Find(String),
+    /// The find bar's next and previous buttons.
+    FindNext,
+    FindPrevious,
+    /// The find bar's close button.
+    FindClose,
+    /// The downloads button.
+    Downloads,
+    /// The downloads list's buttons on the row at `index`.
+    DownloadPause(usize),
+    DownloadResume(usize),
+    DownloadCancel(usize),
+    DownloadOpen(usize),
+    DownloadShow(usize),
+    DownloadRemove(usize),
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -194,6 +222,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "suggest-pick" => Cmd::SuggestPick(index("index")?),
         "star" => Cmd::Star,
         "keys" => Cmd::Keys(v["text"].as_str()?.to_string()),
+        "type-here" => Cmd::TypeHere(v["text"].as_str()?.to_string()),
         "press" => {
             let key = v["key"].as_str()?;
             if !matches!(key, "down" | "up" | "enter" | "escape") {
@@ -213,9 +242,42 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "bookmark-folder" => Cmd::BookmarkFolder,
         "bookmark-menu" => Cmd::BookmarkMenu(index("index")?),
         "bookmark-menu-pick" => Cmd::BookmarkMenuPick(index("item")?),
+        "find" => Cmd::Find(v["text"].as_str()?.to_string()),
+        "find-next" => Cmd::FindNext,
+        "find-prev" => Cmd::FindPrevious,
+        "find-close" => Cmd::FindClose,
+        "downloads" => Cmd::Downloads,
+        "download-pause" => Cmd::DownloadPause(index("index")?),
+        "download-resume" => Cmd::DownloadResume(index("index")?),
+        "download-cancel" => Cmd::DownloadCancel(index("index")?),
+        "download-open" => Cmd::DownloadOpen(index("index")?),
+        "download-show" => Cmd::DownloadShow(index("index")?),
+        "download-remove" => Cmd::DownloadRemove(index("index")?),
         _ => return None,
     };
     Some((id, cmd))
+}
+
+/// The largest request file read (a script or a command): a bigger one is dropped unread.
+pub const REQUEST_MAX: u64 = 1024 * 1024;
+
+/// The text of the file at `path`, read only when it is at most `max` bytes (its size is looked at first, so a
+/// huge file is never read into memory).
+pub fn read_small(path: &Path, max: u64) -> Option<String> {
+    let len = std::fs::metadata(path).ok()?.len();
+    if len > max {
+        log::warn!("e2e: a request file of {len} bytes was dropped unread");
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    let mut text = String::new();
+    use std::io::Read as _;
+    std::fs::File::open(path)
+        .ok()?
+        .take(max)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
 }
 
 pub struct Hook {
@@ -244,7 +306,7 @@ impl Hook {
     /// Takes the runner's script request, if one is there (the file is removed, so it runs once).
     pub fn take_script(&self) -> Option<ScriptAsk> {
         let path = self.dir.join(SCRIPT_FILE);
-        let text = std::fs::read_to_string(&path).ok()?;
+        let text = read_small(&path, REQUEST_MAX)?;
         let _ = std::fs::remove_file(&path);
         let ask = parse_script(&text);
         if ask.is_none() {
@@ -258,7 +320,7 @@ impl Hook {
     /// runner does not wait for it.
     pub fn take_cmd(&self) -> Option<Result<(u64, Cmd), Option<u64>>> {
         let path = self.dir.join(CMD_FILE);
-        let text = std::fs::read_to_string(&path).ok()?;
+        let text = read_small(&path, REQUEST_MAX)?;
         let _ = std::fs::remove_file(&path);
         Some(parse_cmd(&text).ok_or_else(|| {
             log::warn!("e2e: a command could not be read");
@@ -325,6 +387,13 @@ pub struct UiFacts {
     /// A still is drawn in the page area, and whether it holds a picture.
     pub still_shown: bool,
     pub still_picture: bool,
+    /// The find bar is drawn, its field holds the keys, and its text.
+    pub find_shown: bool,
+    pub find_focused: bool,
+    pub find_text: String,
+    /// The downloads list is drawn, and it holds the keys.
+    pub downloads_shown: bool,
+    pub downloads_focused: bool,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -445,6 +514,48 @@ pub fn records_json(shell: &Shell) -> Value {
     })
 }
 
+/// The find bar: the shell's and the window's sides.
+pub fn find_json(shell: &Shell, ui: &UiFacts) -> Value {
+    let f = shell.find_bar();
+    json!({
+        "open": f.open,
+        "query": f.query,
+        "count": f.matches.map(|m| m.count),
+        "active": f.matches.map(|m| m.active),
+        "error": f.error,
+        "readout": f.readout(),
+        "shown": ui.find_shown,
+        "focused": ui.find_focused,
+        "text": ui.find_text,
+    })
+}
+
+/// The downloads: the folder, the list's rows and the button's mark.
+pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
+    let d = shell.downloads();
+    let mark = d.mark();
+    json!({
+        "folder": d.folder().map(|p| p.to_string_lossy().into_owned()),
+        "loaded": d.loaded(),
+        "open": d.is_open(),
+        "shown": ui.downloads_shown,
+        "focused": ui.downloads_focused,
+        "active": mark.active,
+        "fraction": mark.fraction,
+        "items": d.items().iter().map(|i| json!({
+            "id": i.id,
+            "file": i.file(),
+            "path": i.path.to_string_lossy(),
+            "url": i.url,
+            "state": i.status.word(),
+            "received": i.received,
+            "total": i.total,
+            "running": i.engine.is_some(),
+            "text": crate::downloads::status_text(i),
+        })).collect::<Vec<_>>(),
+    })
+}
+
 /// The whole state of a run of the shell. The top level (`url`, `title`, `loaded`, `probe`) is the tab in
 /// front's, so a scenario with one tab reads it as before; `tabs` holds every tab.
 pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Value {
@@ -505,6 +616,8 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "window_title": view.window_title,
     });
     v["records"] = records_json(shell);
+    v["find"] = find_json(shell, ui);
+    v["downloads"] = downloads_json(shell, ui);
     v["cmd_done"] = json!(ui.cmd_done);
     v
 }
@@ -702,6 +815,39 @@ mod tests {
             parse_cmd(r#"{"id":15,"do":"click-page"}"#),
             Some((15, Cmd::ClickPage))
         );
+        assert_eq!(
+            parse_cmd(r#"{"id":16,"do":"find","text":"kiwi"}"#),
+            Some((16, Cmd::Find("kiwi".into())))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":17,"do":"find-prev"}"#),
+            Some((17, Cmd::FindPrevious))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":18,"do":"download-cancel","index":0}"#),
+            Some((18, Cmd::DownloadCancel(0)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":19,"do":"downloads"}"#),
+            Some((19, Cmd::Downloads))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":20,"do":"type-here","text":"kiwi"}"#),
+            Some((20, Cmd::TypeHere("kiwi".into())))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":21,"do":"key","key":"ctrl+j"}"#),
+            Some((
+                21,
+                Cmd::Key {
+                    key: Key::new(u32::from(b'J'), true, false, false),
+                    repeat: false
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":1,"do":"type-here"}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":1,"do":"find"}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":1,"do":"download-open"}"#), None);
         for bad in [
             "",
             r#"{"id":1,"do":"type"}"#,
@@ -726,6 +872,21 @@ mod tests {
         assert_eq!(hook.take_cmd(), None);
         std::fs::write(&file, r#"{"id":8,"do":"fly"}"#).unwrap();
         assert_eq!(hook.take_cmd(), Some(Err(Some(8))));
+    }
+
+    #[test]
+    fn a_request_file_too_big_is_dropped_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let hook = Hook::new(dir.path()).unwrap();
+        let file = dir.path().join("e2e").join(CMD_FILE);
+        let big = format!(
+            r#"{{"id":7,"do":"find","text":"{}"}}"#,
+            "x".repeat(REQUEST_MAX as usize)
+        );
+        std::fs::write(&file, big).unwrap();
+        assert_eq!(hook.take_cmd(), None);
+        assert!(!file.exists());
+        assert_eq!(read_small(&dir.path().join("none"), 10), None);
     }
 
     #[test]

@@ -18,7 +18,10 @@
 //! nothing ([`popup_plan`]). A page's icon is read when it changes ([`WebEvent::Favicon`]). A navigation of the main frame
 //! to anything but http, https, `about:blank` or the page's own `blob:` is cancelled; a link to an app
 //! (`bankid:`, `mailto:`) is told to the window ([`WebEvent::AppLink`]) and the browser's own launch is always
-//! cancelled. A download waits for the window's yes ([`WebEvent::Download`], `answer_download`). A process
+//! cancelled. A download waits for the window's yes ([`WebEvent::Download`], `answer_download`): a yes names the
+//! file, hides the engine's own download UI and reports how it goes ([`WebEvent::DownloadProgress`]); the window
+//! pauses, resumes or cancels it (`download_control`). Find in page is the engine's own find
+//! (`ICoreWebView2Find`, [`WebEvent::Found`]), its default find dialog suppressed. A process
 //! failure that the browser mends itself is only logged; a lost renderer ends that view's page and a lost
 //! browser process ends every page and the environment, so the next open starts fresh.
 //!
@@ -31,20 +34,23 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
-    CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
-    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, DocumentTitleChangedEventHandler,
-    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
-    FocusChangedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
-    LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, CoreWebView2EnvironmentOptions,
+    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    DocumentTitleChangedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler,
+    FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler,
+    FindMatchCountChangedEventHandler, FindStartCompletedHandler, FocusChangedEventHandler,
+    GetFaviconCompletedHandler, HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ServerCertificateErrorDetectedEventHandler,
-    SourceChangedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
+    SourceChangedEventHandler, StateChangedEventHandler, WindowCloseRequestedEventHandler,
+    take_pwstr,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -58,8 +64,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
-    ControllerProbe, KeyFilter, KeyPress, LoadedExtension, Nav, NoteKind, Sink, Slot, ViewSink,
-    WebBackend, WebEvent, WebNote,
+    ControllerProbe, DownloadControl, DownloadState, FindAsk, FindMatches, KeyFilter, KeyPress,
+    LoadedExtension, Nav, NoteKind, Sink, Slot, ViewSink, WebBackend, WebEvent, WebNote,
 };
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
@@ -70,6 +76,8 @@ use crate::walls;
 
 /// The longest still kept (a PNG of a very large page).
 const STILL_MAX: usize = 48 * 1024 * 1024;
+/// A download's bytes are told at most this often (its changes of state always at once).
+const PROGRESS_GAP: Duration = Duration::from_millis(200);
 
 /// Is the Edge WebView2 Runtime installed? The version string, or why not. It reads the registry and the
 /// disk, so it runs on a worker thread, once per browser that is made.
@@ -124,6 +132,9 @@ pub struct HostConfig {
     pub parent: isize,
     /// The WebView2 user data folder (`<profile>\WebView2`, spec section 5).
     pub data_dir: PathBuf,
+    /// The folder downloads go to, set as the profile's own default as each view is made, so the engine never
+    /// writes a file of its own choosing anywhere else (None: the engine's default is left).
+    pub download_dir: Option<PathBuf>,
     pub sink: Sink,
     pub runtime: RuntimeCheck,
 }
@@ -131,6 +142,8 @@ pub struct HostConfig {
 enum Inbound {
     /// The browser process ended: every view is dead.
     BrowserExited,
+    /// A download under way ended: a browser kept only for the downloads may go now.
+    DownloadEnded,
     Env(Result<ICoreWebView2Environment, String>),
     Controller {
         slot: Slot,
@@ -179,6 +192,127 @@ struct Download {
 }
 
 type Downloads = Rc<RefCell<HashMap<u64, Download>>>;
+/// The downloads under way (the window said yes), by id, until they end.
+type Running = Rc<RefCell<HashMap<u64, ICoreWebView2DownloadOperation>>>;
+
+/// Takes every download under way out of `running`, each with the word that it ended in `state` (the bytes are
+/// not read again: the engine behind them may be gone). The map is empty after.
+fn drain_running<T>(
+    running: &RefCell<HashMap<u64, T>>,
+    state: DownloadState,
+) -> Vec<(T, WebEvent)> {
+    let mut all: Vec<(u64, T)> = running.borrow_mut().drain().collect();
+    all.sort_by_key(|(id, _)| *id);
+    all.into_iter()
+        .map(|(id, op)| {
+            let e = WebEvent::DownloadProgress {
+                id,
+                received: 0,
+                total: None,
+                state,
+            };
+            (op, e)
+        })
+        .collect()
+}
+
+/// A page's find, once it was first asked for, and the number of the find under way: each answer carries the
+/// number it belongs to, so the window can drop one for an older text.
+struct PageFind {
+    find: ICoreWebView2Find,
+    seq: Rc<Cell<u64>>,
+}
+
+/// The engine's state of a download as the window's [`DownloadState`].
+fn download_state(
+    state: COREWEBVIEW2_DOWNLOAD_STATE,
+    reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON,
+) -> DownloadState {
+    if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+        return DownloadState::Done;
+    }
+    if state != COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+        return DownloadState::Running;
+    }
+    match reason {
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED => DownloadState::Paused,
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => DownloadState::Cancelled,
+        r => DownloadState::Failed(interrupt_word(r)),
+    }
+}
+
+/// Why a download stopped, as a fixed word.
+fn interrupt_word(r: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> &'static str {
+    match r {
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => "disk-full",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED => "blocked",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT => "file",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST => "network",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_NO_RANGE
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_BAD_CONTENT
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNAUTHORIZED
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CERTIFICATE_PROBLEM
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNEXPECTED_RESPONSE
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH
+        | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT => "server",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN => "shutdown",
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED => "crashed",
+        _ => "other",
+    }
+}
+
+/// A download's bytes, size and state as the engine holds them now.
+fn progress_of(id: u64, op: &ICoreWebView2DownloadOperation) -> WebEvent {
+    let (mut got, mut total) = (0i64, -1i64);
+    let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+    let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+    // SAFETY: `op` is a live download operation; every out value is a valid local.
+    unsafe {
+        let _ = op.BytesReceived(&mut got);
+        let _ = op.TotalBytesToReceive(&mut total);
+        let _ = op.State(&mut state);
+        let _ = op.InterruptReason(&mut reason);
+    }
+    WebEvent::DownloadProgress {
+        id,
+        received: u64::try_from(got).unwrap_or(0),
+        total: u64::try_from(total).ok().filter(|t| *t > 0),
+        state: download_state(state, reason),
+    }
+}
+
+/// The engine's find of one view, and what it found.
+fn found_of(find: &ICoreWebView2Find) -> FindMatches {
+    let (mut count, mut active) = (0i32, -1i32);
+    // SAFETY: `find` is a live find object; both out values are valid locals.
+    unsafe {
+        let _ = find.MatchCount(&mut count);
+        let _ = find.ActiveMatchIndex(&mut active);
+    }
+    find_matches(count, active)
+}
+
+/// The engine's count and active index as the window's [`FindMatches`]. The index counts from 1 (seen in a run
+/// against runtime 158: the first match of a new find is 1 and next makes it 2); 0 or -1 is none.
+fn find_matches(count: i32, active: i32) -> FindMatches {
+    let count = u32::try_from(count).unwrap_or(0);
+    let active = u32::try_from(active).unwrap_or(0).min(count);
+    FindMatches { count, active }
+}
 
 struct State {
     /// The browser, when it exists or is being made.
@@ -192,6 +326,7 @@ struct State {
 pub struct WebHost {
     parent: HWND,
     data_dir: PathBuf,
+    download_dir: Option<PathBuf>,
     sink: Sink,
     runtime: RuntimeCheck,
     state: State,
@@ -199,6 +334,9 @@ pub struct WebHost {
     filter: Rc<RefCell<Option<KeyFilter>>>,
     downloads: Downloads,
     download_seq: Rc<Cell<u64>>,
+    running: Running,
+    /// Each page's find, once it was first asked for (its two change handlers are set then).
+    finds: HashMap<Slot, PageFind>,
     /// The ids of the extensions the engine added in this run: an overlay view may open their pages.
     extensions: Rc<RefCell<Vec<String>>>,
 }
@@ -277,6 +415,7 @@ impl WebHost {
         Self {
             parent: HWND(cfg.parent as *mut std::ffi::c_void),
             data_dir: cfg.data_dir,
+            download_dir: cfg.download_dir,
             sink: cfg.sink,
             runtime: cfg.runtime,
             state: State {
@@ -288,6 +427,8 @@ impl WebHost {
             filter: Rc::new(RefCell::new(None)),
             downloads: Rc::new(RefCell::new(HashMap::new())),
             download_seq: Rc::new(Cell::new(0)),
+            running: Rc::default(),
+            finds: HashMap::new(),
             extensions: Rc::default(),
         }
     }
@@ -302,22 +443,233 @@ impl WebHost {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            self.finish_download(id, false);
+            self.finish_download(id, None);
         }
     }
 
-    fn finish_download(&self, id: u64, save: bool) {
-        let Some(d) = self.downloads.borrow_mut().remove(&id) else {
+    /// Answers a held download: saved to `save_to` (the engine's own UI hidden, its progress followed), or
+    /// refused.
+    fn finish_download(&self, id: u64, save_to: Option<PathBuf>) {
+        let held = self.downloads.borrow_mut().remove(&id);
+        let Some(d) = held else {
+            // The download was let go before the answer came (its page closed while the window was asking): a
+            // yes has a row that waits for news, so it is told the download ended.
+            if save_to.is_some() {
+                (self.sink)(WebEvent::DownloadProgress {
+                    id,
+                    received: 0,
+                    total: None,
+                    state: DownloadState::Cancelled,
+                });
+            }
             return;
         };
-        // SAFETY: the event argument and its deferral are live COM objects kept since the callback;
-        // the browser saves to its proposed path unless this is cancelled.
+        let op = match &save_to {
+            // SAFETY: the event argument is a live COM object kept since the callback.
+            Some(path) => match unsafe { d.args.DownloadOperation() } {
+                Ok(op) => {
+                    let p = wide(&path.to_string_lossy());
+                    // SAFETY: as above; `p` is NUL-terminated and outlives the call.
+                    let set = unsafe { d.args.SetResultFilePath(PCWSTR(p.as_ptr())) };
+                    match set {
+                        Ok(()) => Some(op),
+                        Err(e) => {
+                            log::warn!("a download's file could not be set: {}", e.message());
+                            None
+                        }
+                    }
+                }
+                Err(_) => None,
+            },
+            None => None,
+        };
+        if let Some(op) = &op {
+            self.follow_download(id, op);
+        }
+        // SAFETY: the event argument and its deferral are live COM objects kept since the callback. A
+        // download with no file of the app's choosing is never saved (the engine would use its own path).
         unsafe {
-            if !save {
+            if op.is_some() {
+                let _ = d.args.SetHandled(true);
+            } else {
                 let _ = d.args.SetCancel(true);
             }
             let _ = d.deferral.Complete();
         }
+        if save_to.is_some() && op.is_none() {
+            (self.sink)(WebEvent::DownloadProgress {
+                id,
+                received: 0,
+                total: None,
+                state: DownloadState::Failed("file"),
+            });
+        }
+    }
+
+    /// Reports a download's bytes (now and then) and each change of its state. The callbacks only send.
+    fn follow_download(&self, id: u64, op: &ICoreWebView2DownloadOperation) {
+        self.running.borrow_mut().insert(id, op.clone());
+        let mut token = 0i64;
+        {
+            let sink = Arc::clone(&self.sink);
+            let last: Cell<Option<Instant>> = Cell::new(None);
+            let h = BytesReceivedChangedEventHandler::create(Box::new(move |op, _a| {
+                let Some(op) = op else { return Ok(()) };
+                let now = Instant::now();
+                if last
+                    .get()
+                    .is_some_and(|t| now.duration_since(t) < PROGRESS_GAP)
+                {
+                    return Ok(());
+                }
+                last.set(Some(now));
+                sink(progress_of(id, &op));
+                Ok(())
+            }));
+            // SAFETY: `op` and the handler are live COM objects; `token` is a valid out value.
+            let _ = unsafe { op.add_BytesReceivedChanged(&h, &mut token) };
+        }
+        let (sink, running) = (Arc::clone(&self.sink), Rc::clone(&self.running));
+        let inbox = Rc::clone(&self.inbox);
+        let over = Cell::new(false);
+        let h = StateChangedEventHandler::create(Box::new(move |op, _a| {
+            let Some(op) = op else { return Ok(()) };
+            // Nothing is told after the end (the cancel below may raise a change of its own).
+            if over.get() {
+                return Ok(());
+            }
+            let event = progress_of(id, &op);
+            let WebEvent::DownloadProgress { state, .. } = event else {
+                return Ok(());
+            };
+            if state.ended() {
+                over.set(true);
+                if let Ok(mut r) = running.try_borrow_mut() {
+                    r.remove(&id);
+                }
+            }
+            sink(event);
+            if state.ended() {
+                inbox.borrow_mut().push_back(Inbound::DownloadEnded);
+                sink(WebEvent::Pump);
+            }
+            if let DownloadState::Failed(_) = state {
+                // The engine keeps a download that stopped on an error, with its partial file, and may go on with it
+                // by itself. The list says it failed, so the engine ends it too and the partial file goes.
+                // SAFETY: a live download operation, from its own callback.
+                let _ = unsafe { op.Cancel() };
+            }
+            Ok(())
+        }));
+        // SAFETY: as above.
+        let _ = unsafe { op.add_StateChanged(&h, &mut token) };
+        // The first word: it runs.
+        (self.sink)(progress_of(id, op));
+    }
+
+    /// Cancels every download under way (the window is ending): the engine removes their partial files.
+    fn cancel_running(&self) {
+        let ops: Vec<ICoreWebView2DownloadOperation> = self
+            .running
+            .borrow_mut()
+            .drain()
+            .map(|(_, op)| op)
+            .collect();
+        for op in ops {
+            // SAFETY: a live download operation.
+            let _ = unsafe { op.Cancel() };
+        }
+    }
+
+    /// The find of the slot's view, made the first time (with its two change handlers).
+    fn find_of(&mut self, slot: &Slot) -> Result<(ICoreWebView2Find, Rc<Cell<u64>>), String> {
+        if let Some(f) = self.finds.get(slot) {
+            return Ok((f.find.clone(), Rc::clone(&f.seq)));
+        }
+        let live = self.live(slot).ok_or("no web view")?;
+        let w28 = live
+            .webview
+            .cast::<ICoreWebView2_28>()
+            .map_err(|_| "this WebView2 Runtime has no find".to_string())?;
+        // SAFETY: a live view of a runtime that has the find.
+        let find = unsafe { w28.Find() }.map_err(|e| e.message())?;
+        let mut token = 0i64;
+        let seq: Rc<Cell<u64>> = Rc::default();
+        let sink = ViewSink::new(&self.sink, slot);
+        let now = Rc::clone(&seq);
+        let h = FindMatchCountChangedEventHandler::create(Box::new(move |f, _a| {
+            if let Some(f) = f {
+                let (m, seq) = (found_of(&f), now.get());
+                sink.send(|tab| WebEvent::Found {
+                    tab,
+                    seq,
+                    result: Ok(m),
+                });
+            }
+            Ok(())
+        }));
+        // SAFETY: `find` and the handler are live COM objects; `token` is a valid out value.
+        let _ = unsafe { find.add_MatchCountChanged(&h, &mut token) };
+        let sink = ViewSink::new(&self.sink, slot);
+        let now = Rc::clone(&seq);
+        let h = FindActiveMatchIndexChangedEventHandler::create(Box::new(move |f, _a| {
+            if let Some(f) = f {
+                let (m, seq) = (found_of(&f), now.get());
+                sink.send(|tab| WebEvent::Found {
+                    tab,
+                    seq,
+                    result: Ok(m),
+                });
+            }
+            Ok(())
+        }));
+        // SAFETY: as above.
+        let _ = unsafe { find.add_ActiveMatchIndexChanged(&h, &mut token) };
+        self.finds.insert(
+            slot.clone(),
+            PageFind {
+                find: find.clone(),
+                seq: Rc::clone(&seq),
+            },
+        );
+        Ok((find, seq))
+    }
+
+    /// Starts find number `seq`, of `text`, in the slot's view.
+    fn start_find(&mut self, slot: &Slot, text: &str, seq: u64) -> Result<(), String> {
+        let (find, now) = self.find_of(slot)?;
+        now.set(seq);
+        let Some(Env::Ready(env)) = &self.state.env else {
+            return Err("no browser".to_string());
+        };
+        let env15 = env
+            .cast::<ICoreWebView2Environment15>()
+            .map_err(|_| "this WebView2 Runtime has no find".to_string())?;
+        // SAFETY: a live environment of a runtime that has the find.
+        let options = unsafe { env15.CreateFindOptions() }.map_err(|e| e.message())?;
+        let term = wide(text);
+        // SAFETY: `options` is live; `term` is NUL-terminated and outlives the call.
+        unsafe {
+            options
+                .SetFindTerm(PCWSTR(term.as_ptr()))
+                .map_err(|e| e.message())?;
+            let _ = options.SetIsCaseSensitive(false);
+            let _ = options.SetShouldMatchWord(false);
+            let _ = options.SetShouldHighlightAllMatches(true);
+            let _ = options.SetSuppressDefaultFindDialog(true);
+        }
+        let sink = ViewSink::new(&self.sink, slot);
+        let held = find.clone();
+        let h = FindStartCompletedHandler::create(Box::new(move |r| {
+            let result = match r {
+                Ok(()) => Ok(found_of(&held)),
+                Err(e) => Err(e.message()),
+            };
+            sink.send(|tab| WebEvent::Found { tab, seq, result });
+            Ok(())
+        }));
+        // SAFETY: `find`, `options` and the handler are live COM objects.
+        unsafe { find.Start(&options, &h) }.map_err(|e| e.message())
     }
 
     /// The slot's view cannot be made: nothing of it is kept (a later open tries again, so a runtime
@@ -407,10 +759,20 @@ impl WebHost {
         self.state.views.keys().cloned().collect()
     }
 
-    /// Drops the browser when no view uses it any more (its processes end with it).
+    /// Drops the browser when no view uses it any more (its processes end with it). A browser with downloads under
+    /// way is kept until the last one ends (`Inbound::DownloadEnded`): closing the last awake tab, or a reload that
+    /// makes a page's view anew, must not end them.
     fn drop_idle_env(&mut self) {
-        if self.state.views.is_empty() {
+        if self.state.views.is_empty() && self.running.borrow().is_empty() {
             self.state.env = None;
+        }
+    }
+
+    /// Ends every download under way, each told it ended in `state` (the browser behind them is gone, so nothing is
+    /// asked of it).
+    fn end_running(&self, state: DownloadState) {
+        for (_, e) in drain_running(&self.running, state) {
+            (self.sink)(e);
         }
     }
 
@@ -466,6 +828,7 @@ impl WebHost {
         }
         match self.configure(slot, &controller) {
             Ok(webview) => {
+                self.set_download_folder(&webview);
                 let Some(view) = self.state.views.get_mut(slot) else {
                     return;
                 };
@@ -482,6 +845,28 @@ impl WebHost {
                 let _ = unsafe { controller.Close() };
                 self.fail(slot, &why, false);
             }
+        }
+    }
+
+    /// Makes the app's downloads folder the profile's default one (before the view's first page), so a file the
+    /// engine starts before the window has named it never lands in a folder the app did not choose.
+    fn set_download_folder(&self, webview: &ICoreWebView2) {
+        let Some(dir) = &self.download_dir else {
+            return;
+        };
+        let profile = webview
+            .cast::<ICoreWebView2_13>()
+            // SAFETY: `webview` is a live COM object.
+            .and_then(|w| unsafe { w.Profile() });
+        let p = wide(&dir.to_string_lossy());
+        // SAFETY: a live profile; `p` is NUL-terminated and outlives the call.
+        let set =
+            profile.and_then(|pr| unsafe { pr.SetDefaultDownloadFolderPath(PCWSTR(p.as_ptr())) });
+        if let Err(e) = set {
+            log::warn!(
+                "the profile's download folder could not be set: {}",
+                e.message()
+            );
         }
     }
 
@@ -871,6 +1256,7 @@ impl WebHost {
                 id,
                 file,
                 host: host_label(&uri),
+                url: uri,
             });
             Ok(())
         }));
@@ -950,6 +1336,7 @@ impl WebHost {
     /// Closes the slot's view and frees its controller; the browser environment stays.
     fn drop_view(&mut self, slot: &Slot) {
         self.cancel_downloads(Some(slot));
+        self.finds.remove(slot);
         if let Some(View { live: Some(l), .. }) = self.state.views.remove(slot) {
             l.shut();
         }
@@ -1284,8 +1671,9 @@ fn ask_external_uris(webview: &ICoreWebView2, links: AppLinks) {
 
 impl Drop for WebHost {
     fn drop(&mut self) {
-        // A download still waiting for a yes is never saved by the host going away.
+        // A download still waiting for a yes is never saved by the host going away, and one under way ends.
         self.cancel_downloads(None);
+        self.cancel_running();
     }
 }
 
@@ -1396,6 +1784,8 @@ impl WebBackend for WebHost {
 
     fn close_all(&mut self) {
         self.cancel_downloads(None);
+        self.cancel_running();
+        self.finds.clear();
         for (_, view) in self.state.views.drain() {
             if let Some(l) = view.live {
                 l.shut();
@@ -1405,8 +1795,74 @@ impl WebBackend for WebHost {
         self.state.env = None;
     }
 
-    fn answer_download(&mut self, id: u64, save: bool) {
-        self.finish_download(id, save);
+    fn answer_download(&mut self, id: u64, save_to: Option<PathBuf>) {
+        self.finish_download(id, save_to);
+    }
+
+    fn download_control(&mut self, id: u64, control: DownloadControl) {
+        // Out of the map first: a call into the engine may run a state callback that looks at it.
+        let Some(op) = self.running.borrow().get(&id).cloned() else {
+            return;
+        };
+        // SAFETY: a live download operation.
+        let r = unsafe {
+            match control {
+                DownloadControl::Pause => op.Pause(),
+                DownloadControl::Resume => op.Resume(),
+                DownloadControl::Cancel => op.Cancel(),
+            }
+        };
+        if let Err(e) = r {
+            log::warn!("a download's {control:?}: {}", e.message());
+        }
+        // The engine may not raise a change for a pause or a resume: the state is told again now. One that ended
+        // leaves the downloads under way, whether its change came or not.
+        let event = progress_of(id, &op);
+        let ended = matches!(&event, WebEvent::DownloadProgress { state, .. } if state.ended());
+        if ended {
+            self.running.borrow_mut().remove(&id);
+        }
+        (self.sink)(event);
+        if ended {
+            self.drop_idle_env();
+        }
+    }
+
+    fn find(&mut self, tab: &str, ask: FindAsk) {
+        let slot = Slot::page(tab);
+        // An error belongs to the find it was asked for: a new one's number, or the one under way.
+        let seq = match &ask {
+            FindAsk::Start { seq, .. } => *seq,
+            _ => self.finds.get(&slot).map_or(0, |f| f.seq.get()),
+        };
+        let r = match ask {
+            FindAsk::Start { text, seq } => self.start_find(&slot, &text, seq),
+            FindAsk::Next | FindAsk::Previous => self.find_of(&slot).and_then(|(f, _)| {
+                // SAFETY: a live find object.
+                unsafe {
+                    if ask == FindAsk::Next {
+                        f.FindNext()
+                    } else {
+                        f.FindPrevious()
+                    }
+                }
+                .map_err(|e| e.message())
+            }),
+            FindAsk::Stop => {
+                if let Some(f) = self.finds.get(&slot) {
+                    // SAFETY: a live find object.
+                    let _ = unsafe { f.find.Stop() };
+                }
+                Ok(())
+            }
+        };
+        if let Err(why) = r {
+            (self.sink)(WebEvent::Found {
+                tab: tab.to_string(),
+                seq,
+                result: Err(why),
+            });
+        }
     }
 
     fn runtime_checked(&mut self, result: Result<String, String>) {
@@ -1451,6 +1907,8 @@ impl WebBackend for WebHost {
                     for s in &slots {
                         self.drop_view(s);
                     }
+                    // The downloads under way died with the browser: they are told so, never asked again.
+                    self.end_running(DownloadState::Failed("crashed"));
                     self.state.env = None;
                     for s in slots {
                         ViewSink::new(&self.sink, &s).send(|tab| WebEvent::Gone {
@@ -1459,6 +1917,7 @@ impl WebBackend for WebHost {
                         });
                     }
                 }
+                Inbound::DownloadEnded => self.drop_idle_env(),
                 Inbound::Env(Ok(env)) => {
                     let slots = self.slots();
                     if slots.is_empty() {
@@ -1702,6 +2161,113 @@ fn autofill_on(webview: &ICoreWebView2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// A host with no window and no browser, and what it tells the window.
+    fn bare_host() -> (WebHost, Arc<Mutex<Vec<WebEvent>>>) {
+        let told: Arc<Mutex<Vec<WebEvent>>> = Arc::default();
+        let into = Arc::clone(&told);
+        let host = WebHost::new(HostConfig {
+            parent: 0,
+            data_dir: PathBuf::from("unused"),
+            download_dir: None,
+            sink: Arc::new(move |e| into.lock().unwrap().push(e)),
+            runtime: Arc::new(|| Err("no runtime in a unit test".to_string())),
+        });
+        (host, told)
+    }
+
+    fn progress(e: &WebEvent) -> Option<(u64, DownloadState)> {
+        match e {
+            WebEvent::DownloadProgress { id, state, .. } => Some((*id, *state)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_yes_to_a_download_let_go_before_it_came_ends_its_row() {
+        let (mut host, told) = bare_host();
+        host.answer_download(7, Some(PathBuf::from(r"C:\dl\a.bin")));
+        // A no needs no word: the window made no row for it.
+        host.answer_download(8, None);
+        let told = told.lock().unwrap();
+        let said: Vec<_> = told.iter().filter_map(progress).collect();
+        assert_eq!(said, [(7, DownloadState::Cancelled)]);
+    }
+
+    #[test]
+    fn the_downloads_under_way_are_all_told_they_ended_and_let_go() {
+        let running: RefCell<HashMap<u64, ()>> =
+            RefCell::new([(3, ()), (1, ()), (2, ())].into_iter().collect());
+        let ended = drain_running(&running, DownloadState::Failed("crashed"));
+        assert!(running.borrow().is_empty());
+        let said: Vec<_> = ended.iter().filter_map(|(_, e)| progress(e)).collect();
+        assert_eq!(
+            said,
+            [1, 2, 3].map(|id| (id, DownloadState::Failed("crashed")))
+        );
+        assert!(drain_running(&running, DownloadState::Cancelled).is_empty());
+    }
+
+    #[test]
+    fn a_lost_browser_with_no_download_under_way_tells_no_download() {
+        let (mut host, told) = bare_host();
+        host.inbox.borrow_mut().push_back(Inbound::BrowserExited);
+        host.pump();
+        assert!(told.lock().unwrap().iter().all(|e| progress(e).is_none()));
+    }
+
+    #[test]
+    fn the_engines_download_states_are_the_windows() {
+        let none = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
+        assert_eq!(
+            download_state(COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, none),
+            DownloadState::Running
+        );
+        assert_eq!(
+            download_state(COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, none),
+            DownloadState::Done
+        );
+        let stopped = |r| download_state(COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, r);
+        assert_eq!(
+            stopped(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED),
+            DownloadState::Paused
+        );
+        assert_eq!(
+            stopped(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED),
+            DownloadState::Cancelled
+        );
+        assert_eq!(
+            stopped(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT),
+            DownloadState::Failed("network")
+        );
+        assert_eq!(
+            stopped(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE),
+            DownloadState::Failed("disk-full")
+        );
+        assert_eq!(
+            stopped(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN),
+            DownloadState::Failed("server")
+        );
+        assert_eq!(
+            stopped(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS),
+            DownloadState::Failed("blocked")
+        );
+        assert_eq!(stopped(none), DownloadState::Failed("other"));
+        assert!(stopped(none).ended() && !DownloadState::Paused.ended());
+    }
+
+    #[test]
+    fn the_engines_find_counts_are_read_from_one() {
+        let m = |count, active| FindMatches { count, active };
+        assert_eq!(find_matches(3, 1), m(3, 1));
+        assert_eq!(find_matches(3, 3), m(3, 3));
+        assert_eq!(find_matches(0, -1), FindMatches::default());
+        assert_eq!(find_matches(0, 0), FindMatches::default());
+        // A count the engine got wrong never gives an active match past the last.
+        assert_eq!(find_matches(2, 9), m(2, 2));
+        assert_eq!(find_matches(-4, 1), FindMatches::default());
+    }
 
     #[test]
     fn a_pages_own_blob_opens_in_place_and_other_pop_ups_as_tabs() {

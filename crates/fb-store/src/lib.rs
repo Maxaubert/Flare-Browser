@@ -4,6 +4,8 @@
 //! - [`schema`]: the tables and the forward-only migrations, counted by SQLite's `user_version`.
 //! - [`Store`]: one connection, WAL mode, every call a short statement. History (`history.rs`), bookmarks
 //!   (`bookmarks.rs`) and the address bar's suggestions (`rank.rs` ranks them).
+//! - Downloads (`downloads.rs`): one [`DownloadRow`] per download, written at its start and at each change of
+//!   state, so the downloads list comes back after a restart.
 //! - [`Bookmarks`]: the bookmark tree in memory (folders one level deep). The app keeps this copy, so the star
 //!   and the sidebar never wait on the file; each change gives the [`Write`]s that put it on disk.
 //! - [`Db`]: the worker thread that owns the store. Every write and every read goes through it, in order, so
@@ -14,6 +16,7 @@
 //! can never make a read allocate more than the caps.
 
 mod bookmarks;
+mod downloads;
 mod history;
 mod rank;
 pub mod schema;
@@ -21,6 +24,7 @@ mod store;
 mod worker;
 
 pub use bookmarks::{Bookmark, BookmarkError, Bookmarks};
+pub use downloads::{DOWNLOADS_MAX, DownloadRow, PATH_MAX};
 pub use history::{HistoryEntry, words_of};
 pub use rank::{Suggestion, score};
 pub use store::{OpenError, Store};
@@ -56,6 +60,10 @@ pub enum Write {
     PutBookmark(Bookmark),
     /// A bookmark or a folder, with what is inside it.
     RemoveBookmark(i64),
+    /// A download, new or changed (by its id).
+    PutDownload(DownloadRow),
+    /// A download's row (the file stays).
+    RemoveDownload(i64),
 }
 
 /// A question to the store.
@@ -72,6 +80,8 @@ pub enum Read {
         now: i64,
         limit: usize,
     },
+    /// The downloads list, the newest first, at most `limit`.
+    Downloads { limit: usize },
 }
 
 /// The store's answer to a [`Read`].
@@ -80,6 +90,7 @@ pub enum Answer {
     Bookmarks(Vec<Bookmark>),
     History(Vec<HistoryEntry>),
     Suggest(Vec<Suggestion>),
+    Downloads(Vec<DownloadRow>),
     /// The store could not answer (it is not open, or the read failed).
     Failed(String),
 }

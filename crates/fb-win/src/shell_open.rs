@@ -153,6 +153,119 @@ pub fn open_app_uri_on_worker(uri: &str) -> Result<(), String> {
     r
 }
 
+/// A downloaded file's path as it may be handed to Windows: a whole path (a drive or a share and a name), no quote
+/// (no Windows name holds one, so one means the path was made up) and no control character.
+pub fn file_target(path: &std::path::Path) -> Result<String, String> {
+    let text = path.to_string_lossy();
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err("not a whole path".to_string());
+    }
+    if text.chars().any(|c| c == '"' || c.is_control()) {
+        return Err("a path with a quote or a control character".to_string());
+    }
+    Ok(text.into_owned())
+}
+
+/// Opens a downloaded file with the app Windows has for it (the downloads list's Open). Run on a worker of its own,
+/// as [`open_app_uri_on_worker`] is: the call may wait for the app's handler.
+#[cfg(windows)]
+pub fn open_file_on_worker(path: &std::path::Path) -> Result<(), String> {
+    let target = file_target(path)?;
+    if !path.is_file() {
+        return Err("the file is gone".to_string());
+    }
+    on_sta(|| shell_execute("open", &target, None))
+}
+
+/// Shows a downloaded file selected in its folder in Explorer (the downloads list's Show in folder); a file that is
+/// gone shows its folder. Run on a worker of its own.
+#[cfg(windows)]
+pub fn show_in_folder_on_worker(path: &std::path::Path) -> Result<(), String> {
+    let target = file_target(path)?;
+    if path.is_file() {
+        let params = format!("/select,\"{target}\"");
+        let explorer = explorer_path(&windows_dir()?);
+        on_sta(|| shell_execute("open", &explorer, Some(&params)))
+    } else {
+        let dir = path.parent().ok_or("no folder")?;
+        let dir = file_target(dir)?;
+        if !path.parent().is_some_and(std::path::Path::is_dir) {
+            return Err("the folder is gone".to_string());
+        }
+        on_sta(|| shell_execute("open", &dir, None))
+    }
+}
+
+/// Explorer by its whole path in the Windows folder, so no `explorer.exe` in the current folder or on the search path
+/// is the one that runs.
+pub fn explorer_path(windows: &str) -> String {
+    format!(r"{}\explorer.exe", windows.trim_end_matches(['\\', '/']))
+}
+
+/// The Windows folder (`C:\Windows`), from the system.
+#[cfg(windows)]
+fn windows_dir() -> Result<String, String> {
+    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` is a writable buffer of the length passed.
+    let n = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return Err("the Windows folder is not known".to_string());
+    }
+    let dir = String::from_utf16_lossy(&buf[..n]);
+    let whole = std::path::Path::new(&dir).is_absolute();
+    if whole {
+        Ok(dir)
+    } else {
+        Err("the Windows folder is not a whole path".to_string())
+    }
+}
+
+/// Runs `f` with this thread a single-threaded apartment with DDE off, as `ShellExecute`'s documentation asks.
+#[cfg(windows)]
+fn on_sta(f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    // SAFETY: no pointer is passed; the thread is the caller's own worker, so its apartment is set here only.
+    let hr = unsafe {
+        CoInitializeEx(
+            ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        )
+    };
+    let r = f();
+    if hr >= 0 {
+        // SAFETY: balances the successful CoInitializeEx above on the same thread.
+        unsafe { CoUninitialize() };
+    }
+    r
+}
+
+#[cfg(windows)]
+fn shell_execute(verb: &str, target: &str, params: Option<&str>) -> Result<(), String> {
+    let verb = utf16_with_nul(verb);
+    let target = utf16_with_nul(target);
+    let params = params.map(utf16_with_nul);
+    // SAFETY: every string is a zero-terminated UTF-16 buffer that lives across the call; a null window and
+    // directory are allowed by ShellExecuteW.
+    let code = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            params.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecuteW failed with {code}"))
+    }
+}
+
 /// Is an app registered for `scheme` (`HKEY_CLASSES_ROOT\<scheme>` with a `URL Protocol` value)? A read of the
 /// registry only; a scheme that is not letters, digits, `+`, `-` and `.` is never looked up.
 #[cfg(windows)]
@@ -187,6 +300,38 @@ pub fn url_handler_registered(scheme: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_is_named_by_its_whole_path() {
+        assert_eq!(explorer_path(r"C:\Windows"), r"C:\Windows\explorer.exe");
+        assert_eq!(explorer_path(r"D:\Win\"), r"D:\Win\explorer.exe");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_folder_is_a_whole_path() {
+        let dir = windows_dir().unwrap();
+        assert!(std::path::Path::new(&explorer_path(&dir)).is_absolute());
+    }
+
+    #[test]
+    fn only_a_whole_plain_path_is_handed_to_windows() {
+        use std::path::Path;
+        assert_eq!(
+            file_target(Path::new(r"C:\dl\a (1).zip")),
+            Ok(r"C:\dl\a (1).zip".to_string())
+        );
+        assert!(file_target(Path::new(r"\\server\share\a.txt")).is_ok());
+        for bad in [
+            r"a.zip",
+            r"dl\a.zip",
+            "C:\\dl\\a\"x.zip",
+            "C:\\dl\\a\u{7}.zip",
+            r"C:\",
+        ] {
+            assert!(file_target(Path::new(bad)).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn an_app_link_cannot_carry_quotes_or_arguments_to_its_app() {

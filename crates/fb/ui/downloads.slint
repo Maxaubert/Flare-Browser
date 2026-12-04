@@ -1,0 +1,164 @@
+// The downloads list (Ctrl+J, PR 6, a plain skeleton in the copied style; the design comes later through
+// mockups): over the page area, as the history page is, so the page is covered by its still while it shows
+// (spec section 3). Each row: the file's name, how it goes, a progress line while it runs, and labelled
+// buttons for what fits its state. Labelled buttons have no tooltip.
+import { Theme, Px } from "theme.slint";
+import { TextButton } from "library.slint";
+
+export struct DownloadItem {
+    // The list's id of the row, as text: each button names its row by it, never by its place.
+    id: string,
+    file: string,
+    status: string,
+    // 0 to 1; below 0 when the size is not known.
+    fraction: float,
+    // "running", "paused", "done" or "ended" (cancelled, failed, stopped).
+    state: string,
+}
+
+export component DownloadsPage inherits Rectangle {
+    in property <[DownloadItem]> rows;
+    in property <bool> loaded;
+    callback pause(string);
+    callback resume(string);
+    callback cancel(string);
+    callback open(string);
+    callback show(string);
+    callback remove(string);
+    callback close();
+    background: Theme.ground;
+
+    // Escape closes the list.
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    public function focus-list() { keys.focus(); }
+    out property <bool> list-has-focus: keys.has-focus;
+
+    head := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 52px;
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 16px;
+            padding-top: 13px;
+            padding-bottom: 13px;
+            spacing: 8px;
+            Text {
+                text: "Downloads";
+                font-family: Theme.font-ui;
+                font-size: 15px;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            TextButton {
+                label: "Close";
+                clicked => { root.close(); }
+            }
+        }
+    }
+    if root.loaded && root.rows.length == 0: Text {
+        y: head.height + 20px;
+        width: parent.width;
+        text: "No downloads yet";
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        color: Theme.dim;
+        horizontal-alignment: center;
+    }
+    Flickable {
+        y: head.height;
+        height: parent.height - head.height;
+        width: parent.width;
+        content-height: root.rows.length * 62px + 8px;
+        for row[i] in root.rows: Rectangle {
+            x: 12px;
+            y: i * 62px;
+            width: parent.width - 24px;
+            height: 58px;
+            border-radius: Theme.radius-row;
+            background: rta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
+            rta := TouchArea { }
+            Text {
+                x: 12px;
+                y: 8px;
+                width: parent.width - 360px;
+                height: 16px;
+                text: row.file;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: row.state == "ended" ? Theme.dim : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                x: 12px;
+                y: 26px;
+                width: parent.width - 360px;
+                height: 14px;
+                text: row.status;
+                font-family: Theme.font-ui;
+                font-size: 11px;
+                color: Theme.dim;
+                overflow: elide;
+            }
+            // How far it is, while it runs (a still line; no animation).
+            if row.state == "running" || row.state == "paused": Rectangle {
+                x: 12px;
+                y: 46px;
+                width: parent.width - 372px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.text.with-alpha(0.08);
+                Rectangle {
+                    x: 0px;
+                    width: row.fraction < 0 ? parent.width * 0.15 : parent.width * row.fraction;
+                    height: parent.height;
+                    border-radius: 1.5px;
+                    background: row.state == "paused" ? Theme.dim2 : Theme.accent;
+                }
+            }
+            HorizontalLayout {
+                x: parent.width - self.width - 10px;
+                width: self.preferred-width;
+                height: parent.height;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 6px;
+                alignment: end;
+                if row.state == "running": TextButton {
+                    label: "Pause";
+                    clicked => { root.pause(row.id); }
+                }
+                if row.state == "paused": TextButton {
+                    label: "Resume";
+                    clicked => { root.resume(row.id); }
+                }
+                if row.state == "running" || row.state == "paused": TextButton {
+                    label: "Cancel";
+                    clicked => { root.cancel(row.id); }
+                }
+                if row.state == "done": TextButton {
+                    label: "Open";
+                    clicked => { root.open(row.id); }
+                }
+                if row.state == "done": TextButton {
+                    label: "Show in folder";
+                    clicked => { root.show(row.id); }
+                }
+                if row.state == "done" || row.state == "ended": TextButton {
+                    label: "Remove";
+                    clicked => { root.remove(row.id); }
+                }
+            }
+        }
+    }
+}

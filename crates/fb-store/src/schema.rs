@@ -3,7 +3,7 @@
 //! the next. Migrations only go forward. A file of a newer version than [`VERSION`] is refused, never
 //! changed: an older build must not damage what a newer one wrote.
 //!
-//! PR 6 adds the downloads table as the next migration: append to [`MIGRATIONS`], never edit one that shipped.
+//! A new table is the next migration: append to [`MIGRATIONS`], never edit one that shipped.
 
 use rusqlite::Connection;
 
@@ -37,6 +37,18 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE INDEX bookmarks_by_url ON bookmarks (url);",
     // 2: the suggestions walk the most visited first, so a common text stops at the candidate cap.
     "CREATE INDEX urls_by_visits ON urls (visit_count DESC, last_visit DESC);",
+    // 3: downloads (PR 6), one row per download, the newest first in the list.
+    "CREATE TABLE downloads (
+        id INTEGER PRIMARY KEY,
+        url TEXT NOT NULL DEFAULT '',
+        path TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL DEFAULT '',
+        received INTEGER NOT NULL DEFAULT 0,
+        total INTEGER NOT NULL DEFAULT -1,
+        started INTEGER NOT NULL DEFAULT 0,
+        ended INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX downloads_by_started ON downloads (started DESC, id DESC);",
 ];
 
 /// The version this build writes.
@@ -112,7 +124,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         assert_eq!(migrate(&mut conn), Ok(0));
         assert_eq!(version(&conn), Ok(VERSION));
-        assert_eq!(tables(&conn), ["bookmarks", "urls", "visits"]);
+        assert_eq!(tables(&conn), ["bookmarks", "downloads", "urls", "visits"]);
         // A second run does nothing.
         assert_eq!(migrate(&mut conn), Ok(VERSION));
     }
@@ -142,7 +154,7 @@ mod tests {
             .unwrap();
         assert_eq!(migrate(&mut conn), Err(SchemaError::Newer(VERSION + 3)));
         assert_eq!(version(&conn), Ok(VERSION + 3));
-        assert_eq!(tables(&conn), ["bookmarks", "urls", "visits"]);
+        assert_eq!(tables(&conn), ["bookmarks", "downloads", "urls", "visits"]);
     }
 
     #[test]
