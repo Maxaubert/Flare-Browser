@@ -229,6 +229,12 @@ pub struct ShellView {
     /// The page in front may be bookmarked (an `http` or `https` page), and is.
     pub can_star: bool,
     pub starred: bool,
+}
+
+/// The records the window shows: read only when [`Shell::records_key`] changed, so a sync does not copy the
+/// history and rebuild the bookmark rows on every event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordsView {
     /// The address bar's suggestions (none: the list is closed), and the one the arrows picked.
     pub suggestions: Vec<fb_store::Suggestion>,
     pub suggest_selected: Option<usize>,
@@ -605,6 +611,7 @@ impl Shell {
             })
             .collect();
         let page = self.page();
+        let star = self.star_url();
         let window_title = match &page.failed {
             Some(_) if !page.ready => "The page could not be opened".to_string(),
             _ if page.title.is_empty() => fb_win::names::PRODUCT_TITLE.to_string(),
@@ -622,8 +629,19 @@ impl Shell {
             sidebar: self.sidebar,
             menu: self.menu.as_deref().and_then(|m| self.tabs.index_of(m)),
             show_still: matches!(self.air.phase, Phase::Still),
-            can_star: self.star_url().is_some() && self.lib.bookmarks().is_some(),
-            starred: self.star_url().is_some_and(|u| self.lib.is_bookmarked(&u)),
+            can_star: star.is_some() && self.lib.bookmarks().is_some(),
+            starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
+        }
+    }
+
+    /// Changes whenever what [`Shell::records`] gives changes.
+    pub fn records_key(&self) -> (u64, Option<i64>) {
+        (self.lib.generation(), self.bookmark_menu)
+    }
+
+    /// The records the window shows (see [`RecordsView`]).
+    pub fn records(&self) -> RecordsView {
+        RecordsView {
             suggestions: self.lib.suggestions().to_vec(),
             suggest_selected: self.lib.selected(),
             history: self.lib.history().cloned(),
@@ -1394,7 +1412,13 @@ impl Shell {
 
     /// What the store is to do now (taken, so each is sent once).
     pub fn take_store_ops(&mut self) -> Vec<StoreOp> {
-        self.lib.take_ops()
+        let now = (self.clock)();
+        self.lib.take_ops(now)
+    }
+
+    /// The app is ending: the titles still waiting for their gap go with the next ops.
+    pub fn flush_records(&mut self) {
+        self.lib.flush_titles();
     }
 
     /// The store's answer to the question `token`. True when what the window shows changed.
@@ -1458,6 +1482,9 @@ impl Shell {
             return Vec::new();
         };
         self.end_suggest();
+        let Some(url) = from_records(&url) else {
+            return vec![UiAct::FocusPage];
+        };
         match self.active().map(str::to_string) {
             Some(id) => {
                 self.go_to(&id, &url);
@@ -1518,6 +1545,9 @@ impl Shell {
             return Vec::new();
         };
         self.close_history();
+        let Some(url) = from_records(&url) else {
+            return vec![UiAct::FocusPage];
+        };
         match self.active().map(str::to_string) {
             Some(id) => {
                 self.go_to(&id, &url);
@@ -1538,9 +1568,12 @@ impl Shell {
             return Vec::new();
         }
         self.close_history();
+        let Some(url) = from_records(&row.url) else {
+            return vec![UiAct::FocusPage];
+        };
         match self.active().map(str::to_string) {
             Some(id) => {
-                self.go_to(&id, &row.url);
+                self.go_to(&id, &url);
                 vec![UiAct::FocusPage]
             }
             None => Vec::new(),
@@ -1585,6 +1618,9 @@ impl Shell {
         };
         match self.lib.bookmark_act(id, &act) {
             Ok(Some(url)) if act == BookmarkAct::OpenNewTab => {
+                let Some(url) = from_records(&url) else {
+                    return Vec::new();
+                };
                 let tab = self.new_tab(&url, Place::End, true);
                 self.focus_when_ready = Some(tab);
                 vec![UiAct::FocusPage]
@@ -1733,7 +1769,8 @@ impl Shell {
                 // The page already recorded changed its title: the history gets the new one.
                 if !p.visited.is_empty() && p.visited == p.committed {
                     let (url, title) = (p.visited.clone(), p.title.clone());
-                    self.lib.title(&url, &title);
+                    let now = (self.clock)();
+                    self.lib.title(&url, &title, now);
                 }
             }
             WebEvent::History {
@@ -1797,6 +1834,21 @@ impl Shell {
 pub fn recordable(url: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+/// An address read from `browser.db` that the engine may open: an `http` or `https` page, in its parsed
+/// form. The app writes no other, but the file may have been changed or damaged: a `javascript:` or `file:`
+/// address from it is never opened.
+pub fn from_records(url: &str) -> Option<String> {
+    let ok = if recordable(url) {
+        restorable(url)
+    } else {
+        None
+    };
+    if ok.is_none() {
+        log::warn!("an address from the records was not opened: it is not a web page");
+    }
+    ok
 }
 
 /// A saved address the engine may open (the address field's rule: `http`, `https`, `about:blank`), in its
@@ -3331,7 +3383,7 @@ mod tests {
         assert!(s.view().can_star);
         assert_eq!(s.toggle_star(), Some(true));
         assert!(s.view().starred);
-        assert_eq!(s.view().bookmarks.len(), 1);
+        assert_eq!(s.records().bookmarks.len(), 1);
         assert!(matches!(writes(&mut s).as_slice(), [Write::PutBookmark(b)] if b.title == "A"));
         s.on_key(&ctrl(vk::D), false);
         assert!(!s.view().starred);
@@ -3365,9 +3417,9 @@ mod tests {
                 b(3, Some(2), false, "http://127.0.0.1:1/c"),
             ],
         );
-        assert_eq!(s.view().bookmarks.len(), 2);
+        assert_eq!(s.records().bookmarks.len(), 2);
         assert!(s.bookmark_click(1).is_empty());
-        assert_eq!(s.view().bookmarks.len(), 3);
+        assert_eq!(s.records().bookmarks.len(), 3);
         assert_eq!(s.bookmark_click(2), [UiAct::FocusPage]);
         assert_eq!(
             navigations(&fake).last().map(String::as_str),
@@ -3375,10 +3427,10 @@ mod tests {
         );
         // The menu covers the page; Open in a new tab opens one in front.
         s.open_bookmark_menu(0);
-        assert_eq!(s.view().bookmark_menu[0], "Open in a new tab");
+        assert_eq!(s.records().bookmark_menu[0], "Open in a new tab");
         assert!(matches!(s.phase(), Phase::Capturing(_) | Phase::Still));
         s.bookmark_menu_pick(0);
-        assert!(s.view().bookmark_menu.is_empty());
+        assert!(s.records().bookmark_menu.is_empty());
         assert_eq!(s.tabs().len(), 2);
         assert_eq!(s.page().url, "http://127.0.0.1:1/a");
     }
@@ -3413,7 +3465,7 @@ mod tests {
                 sug("http://127.0.0.1:1/nav-2")
             ])
         ));
-        assert_eq!(s.view().suggestions.len(), 2);
+        assert_eq!(s.records().suggestions.len(), 2);
         // The list reaches over the page: its still is taken and the page hides behind it.
         assert!(matches!(s.phase(), Phase::Capturing(_)));
         drain(&mut s, &seen);
@@ -3421,13 +3473,13 @@ mod tests {
         // The arrows pick the second; Enter opens it, not the typed text.
         s.suggest_move(1);
         s.suggest_move(1);
-        assert_eq!(s.view().suggest_selected, Some(1));
+        assert_eq!(s.records().suggest_selected, Some(1));
         assert!(s.submit_address("nav"));
         assert_eq!(
             navigations(&fake).last().map(String::as_str),
             Some("http://127.0.0.1:1/nav-2")
         );
-        assert!(s.view().suggestions.is_empty());
+        assert!(s.records().suggestions.is_empty());
         assert_eq!(s.phase(), Phase::Live);
         // A click on a row opens it too.
         s.address_typed("na");
@@ -3445,6 +3497,99 @@ mod tests {
     }
 
     #[test]
+    fn enter_after_more_typing_opens_the_typed_text_not_the_old_row() {
+        let (mut s, fake, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.address_typed("nav");
+        let (token, _) = last_read(&mut s);
+        let sug = |u: &str| Suggestion {
+            url: u.into(),
+            title: String::new(),
+            visits: 1,
+            bookmarked: false,
+            score: 1.0,
+        };
+        s.on_store(
+            token,
+            Answer::Suggest(vec![sug("http://127.0.0.1:1/nav-1")]),
+        );
+        s.suggest_move(1);
+        assert_eq!(s.records().suggest_selected, Some(0));
+        // One more letter; Enter comes before the store's new answer.
+        s.address_typed("http://127.0.0.1:1/other");
+        assert!(s.submit_address("http://127.0.0.1:1/other"));
+        assert_eq!(
+            navigations(&fake).last().map(String::as_str),
+            Some("http://127.0.0.1:1/other")
+        );
+    }
+
+    #[test]
+    fn a_click_away_from_the_list_closes_it_and_the_page_comes_back() {
+        let (mut s, _fake, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.address_typed("nav");
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            Answer::Suggest(vec![Suggestion {
+                url: "http://127.0.0.1:1/nav-1".into(),
+                title: String::new(),
+                visits: 1,
+                bookmarked: false,
+                score: 1.0,
+            }]),
+        );
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Still);
+        // The window's dismiss area over the page (`suggest-dismissed`) ends the list.
+        s.end_suggest();
+        assert!(s.records().suggestions.is_empty());
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+    }
+
+    #[test]
+    fn an_address_from_the_records_that_is_not_a_web_page_is_not_opened() {
+        let (mut s, fake, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        let before = navigations(&fake).len();
+        s.address_typed("x");
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            Answer::Suggest(vec![Suggestion {
+                url: "javascript:alert(1)".into(),
+                title: "x".into(),
+                visits: 1,
+                bookmarked: false,
+                score: 1.0,
+            }]),
+        );
+        assert_eq!(s.pick_suggestion(0), [UiAct::FocusPage]);
+        assert_eq!(navigations(&fake).len(), before);
+        // The history page's row, the same.
+        s.on_key(&ctrl(vk::H), false);
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            Answer::History(vec![fb_store::HistoryEntry {
+                url: "file:///C:/secret.txt".into(),
+                title: String::new(),
+                visits: 1,
+                last_visit: 1,
+            }]),
+        );
+        s.history_open_row(0);
+        assert_eq!(navigations(&fake).len(), before);
+        assert!(from_records("https://ok.example/").is_some());
+        assert!(from_records("JAVASCRIPT:alert(1)").is_none());
+    }
+
+    #[test]
     fn ctrl_h_opens_the_history_page_over_the_page_and_a_row_opens_in_front() {
         let (mut s, fake, seen) = records();
         s.open("http://127.0.0.1:1/a", rect(800));
@@ -3452,7 +3597,7 @@ mod tests {
         assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
         let (token, read) = last_read(&mut s);
         assert!(matches!(read, Read::History { ref text, .. } if text.is_empty()));
-        assert!(s.view().history.is_some());
+        assert!(s.records().history.is_some());
         assert!(matches!(s.phase(), Phase::Capturing(_)));
         let entry = fb_store::HistoryEntry {
             url: "http://127.0.0.1:1/z".into(),
@@ -3461,7 +3606,7 @@ mod tests {
             last_visit: 5,
         };
         assert!(s.on_store(token, Answer::History(vec![entry])));
-        assert_eq!(s.view().history.unwrap().entries.len(), 1);
+        assert_eq!(s.records().history.unwrap().entries.len(), 1);
         s.history_delete_last(60);
         let w = writes(&mut s);
         assert_eq!(
@@ -3472,7 +3617,7 @@ mod tests {
             }]
         );
         assert_eq!(s.history_open_row(0), [UiAct::FocusPage]);
-        assert!(s.view().history.is_none());
+        assert!(s.records().history.is_none());
         assert_eq!(
             navigations(&fake).last().map(String::as_str),
             Some("http://127.0.0.1:1/z")
@@ -3481,7 +3626,7 @@ mod tests {
         // Ctrl+H twice: open, then closed again.
         s.on_key(&ctrl(vk::H), false);
         assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusPage]);
-        assert!(s.view().history.is_none());
+        assert!(s.records().history.is_none());
     }
 
     #[test]
@@ -3495,29 +3640,29 @@ mod tests {
         drain(&mut s, &seen);
         assert_eq!(s.phase(), Phase::Still);
         s.pick("t1");
-        assert!(s.view().history.is_none());
+        assert!(s.records().history.is_none());
         assert_eq!(s.phase(), Phase::Live);
         // An address typed and entered.
         s.toggle_history();
         drain(&mut s, &seen);
         assert!(s.submit_address("http://127.0.0.1:1/c"));
-        assert!(s.view().history.is_none());
+        assert!(s.records().history.is_none());
         assert_eq!(s.phase(), Phase::Live);
         // A new tab, and a second launch's address.
         s.toggle_history();
         s.new_blank_tab();
-        assert!(s.view().history.is_none());
+        assert!(s.records().history.is_none());
         assert_eq!(s.phase(), Phase::Live);
         s.toggle_history();
         s.open_handed("http://127.0.0.1:1/d");
-        assert!(s.view().history.is_none());
+        assert!(s.records().history.is_none());
         assert_eq!(s.phase(), Phase::Live);
         // The bookmark menu closes on a key too.
         assert_eq!(s.toggle_star(), Some(true));
         s.open_bookmark_menu(0);
-        assert!(!s.view().bookmark_menu.is_empty());
+        assert!(!s.records().bookmark_menu.is_empty());
         s.on_key(&ctrl(vk::R), false);
-        assert!(s.view().bookmark_menu.is_empty());
+        assert!(s.records().bookmark_menu.is_empty());
     }
 
     #[test]

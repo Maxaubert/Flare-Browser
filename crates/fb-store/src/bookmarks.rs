@@ -5,7 +5,7 @@
 
 use rusqlite::{Connection, params};
 
-use crate::{TITLE_MAX, URL_MAX, Write, cap};
+use crate::{TITLE_MAX, URL_MAX, Write, cap, web_address};
 
 /// A bookmark or a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub enum BookmarkError {
     NotAFolder,
     /// A folder cannot go into a folder (one level deep).
     TooDeep,
-    /// The address is empty or longer than [`URL_MAX`].
+    /// The address is empty, longer than [`URL_MAX`], or not an `http` or `https` page.
     BadUrl,
 }
 
@@ -40,7 +40,7 @@ impl std::fmt::Display for BookmarkError {
             BookmarkError::Missing => "no such bookmark",
             BookmarkError::NotAFolder => "not a folder at the top",
             BookmarkError::TooDeep => "folders go one level deep",
-            BookmarkError::BadUrl => "the address is empty or too long",
+            BookmarkError::BadUrl => "the address is empty, too long or not a web page",
         })
     }
 }
@@ -53,22 +53,32 @@ pub struct Bookmarks {
 
 impl Bookmarks {
     /// The tree from what the file holds. A row that breaks the rules (in a folder that is missing, in a
-    /// page, or a folder inside a folder) is lifted to the top, so nothing the file holds is lost.
-    pub fn new(mut items: Vec<Bookmark>) -> Self {
+    /// page, or a folder inside a folder) is lifted to the top, so nothing the file holds is lost. A page that
+    /// is not an `http` or `https` address is left out (the app never writes one).
+    pub fn new(items: Vec<Bookmark>) -> Self {
+        Self::load(items).0
+    }
+
+    /// [`Bookmarks::new`], with the writes that put the lifted rows at the top in the file too, so the file
+    /// and the tree agree (a folder removed later must not take a row the tree shows at the top).
+    pub fn load(mut items: Vec<Bookmark>) -> (Self, Vec<Write>) {
+        items.retain(|b| b.folder || web_address(&b.url));
         let top_folders: std::collections::BTreeSet<i64> = items
             .iter()
             .filter(|b| b.folder && b.parent.is_none())
             .map(|b| b.id)
             .collect();
+        let mut repairs = Vec::new();
         for b in &mut items {
             if let Some(p) = b.parent
                 && (b.folder || !top_folders.contains(&p))
             {
                 b.parent = None;
+                repairs.push(Write::PutBookmark(b.clone()));
             }
         }
         items.sort_by_key(|b| (b.position, b.id));
-        Self { items }
+        (Self { items }, repairs)
     }
 
     pub fn all(&self) -> &[Bookmark] {
@@ -103,16 +113,21 @@ impl Bookmarks {
             .collect()
     }
 
+    /// The id after the largest; when that is `i64::MAX` (a damaged file), the smallest free one.
     fn next_id(&self) -> i64 {
-        self.items.iter().map(|b| b.id).max().unwrap_or(0) + 1
+        let max = self.items.iter().map(|b| b.id).max().unwrap_or(0);
+        max.max(0).checked_add(1).unwrap_or_else(|| {
+            let used: std::collections::BTreeSet<i64> = self.items.iter().map(|b| b.id).collect();
+            (1..).find(|id| !used.contains(id)).unwrap_or(1)
+        })
     }
 
-    /// The place after the last one in `parent`.
+    /// The place after the last one in `parent` (it stays at `i64::MAX` once there: the id then orders).
     fn next_position(&self, parent: Option<i64>) -> i64 {
         self.items
             .iter()
             .filter(|b| b.parent == parent)
-            .map(|b| b.position + 1)
+            .map(|b| b.position.saturating_add(1))
             .max()
             .unwrap_or(0)
     }
@@ -136,7 +151,7 @@ impl Bookmarks {
         title: &str,
         parent: Option<i64>,
     ) -> Result<(i64, Vec<Write>), BookmarkError> {
-        if url.is_empty() || url.chars().count() > URL_MAX {
+        if !web_address(url) || url.chars().count() > URL_MAX {
             return Err(BookmarkError::BadUrl);
         }
         self.check_folder(parent)?;
@@ -282,7 +297,9 @@ pub(crate) fn matching(
             position: r.get(5)?,
         })
     })?;
-    rows.collect()
+    // Only web pages are suggested (the app writes no other; a changed file may hold one).
+    rows.filter(|b| b.as_ref().map_or(true, |b| web_address(&b.url)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -321,6 +338,61 @@ mod tests {
         );
         assert!(!t.is_bookmarked("https://a.example/"));
         assert_eq!(t.add("", "x", None), Err(BookmarkError::BadUrl));
+        assert_eq!(
+            t.add("javascript:alert(1)", "x", None),
+            Err(BookmarkError::BadUrl)
+        );
+        assert_eq!(
+            t.add("file:///C:/x.txt", "x", None),
+            Err(BookmarkError::BadUrl)
+        );
+    }
+
+    #[test]
+    fn ids_and_places_at_the_largest_number_do_not_overflow() {
+        let big = |id, position| Bookmark {
+            id,
+            parent: None,
+            folder: false,
+            url: format!("https://{id}.example/"),
+            title: String::new(),
+            position,
+        };
+        let mut t = Bookmarks::new(vec![big(i64::MAX, i64::MAX), big(1, 0)]);
+        let (id, _) = t.add("https://new.example/", "N", None).unwrap();
+        assert_eq!(id, 2);
+        assert_eq!(t.get(id).unwrap().position, i64::MAX);
+        let (f, _) = t.add_folder("F");
+        assert_eq!(f, 3);
+    }
+
+    #[test]
+    fn a_page_that_is_not_a_web_address_is_not_loaded_or_suggested() {
+        let c = db();
+        for (id, url) in [
+            (1, "javascript:alert(1)"),
+            (2, "file:///C:/secret.txt"),
+            (3, "https://ok.example/"),
+        ] {
+            put(
+                &c,
+                &Bookmark {
+                    id,
+                    parent: None,
+                    folder: false,
+                    url: url.into(),
+                    title: "page".into(),
+                    position: id,
+                },
+            )
+            .unwrap();
+        }
+        let t = Bookmarks::new(load(&c, 1000).unwrap());
+        let urls: Vec<&str> = t.all().iter().map(|b| b.url.as_str()).collect();
+        assert_eq!(urls, ["https://ok.example/"]);
+        let found = matching(&c, &["page".to_string()], 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].url, "https://ok.example/");
     }
 
     #[test]
@@ -389,6 +461,39 @@ mod tests {
         ]);
         let parents: Vec<Option<i64>> = t.all().iter().map(|b| b.parent).collect();
         assert_eq!(parents, [None, None, None, None, Some(1)]);
+    }
+
+    #[test]
+    fn a_lifted_row_is_lifted_in_the_file_too() {
+        let c = db();
+        let row = |id, parent, folder| Bookmark {
+            id,
+            parent,
+            folder,
+            url: if folder {
+                String::new()
+            } else {
+                format!("https://{id}.example/")
+            },
+            title: String::new(),
+            position: id,
+        };
+        // A folder inside a folder, with a page in it: the file allows it, the tree does not.
+        for b in [
+            row(1, None, true),
+            row(2, Some(1), true),
+            row(3, Some(2), false),
+        ] {
+            put(&c, &b).unwrap();
+        }
+        let (mut t, repairs) = Bookmarks::load(load(&c, 1000).unwrap());
+        assert_eq!(repairs.len(), 2);
+        apply(&c, &repairs);
+        // The top folder goes; the rows the tree shows at the top stay in the file.
+        apply(&c, &t.remove(1).unwrap());
+        let back = Bookmarks::new(load(&c, 1000).unwrap());
+        assert_eq!(back, t);
+        assert_eq!(back.all().len(), 2);
     }
 
     #[test]

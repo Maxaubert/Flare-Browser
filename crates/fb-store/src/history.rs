@@ -1,7 +1,9 @@
 //! History: one row per address (`urls`: its title, its number of visits and its last visit) and one row per
 //! visit (`visits`), so a range of time can be deleted exactly. Search is a `LIKE` per word on the address and
 //! the title (spec section 6: FTS5 only if this is too slow), walked newest first through the
-//! `urls_by_last_visit` index, so a common word stops at the limit.
+//! `urls_by_last_visit` index, so a common word stops at the limit. Every row is tested word by word and a
+//! row is dropped at its first miss, so the words go rarest first ([`ordered_words`]): a search of many common
+//! words and one that misses tests one word per row, not all of them.
 
 use rusqlite::{Connection, params, params_from_iter};
 
@@ -38,6 +40,39 @@ pub(crate) fn like_pattern(word: &str) -> String {
     }
     p.push('%');
     p
+}
+
+/// How many of the newest addresses [`ordered_words`] tests each word on.
+const SAMPLE: usize = 500;
+
+/// `words` in the order a search tests them: a word another one holds is dropped (the longer one implies it;
+/// `LIKE` folds ASCII case only, and so does this test), then the rest go by how many of the newest
+/// [`SAMPLE`] addresses hold them, fewest first (ties keep the typed order).
+pub(crate) fn ordered_words(conn: &Connection, words: &[String]) -> rusqlite::Result<Vec<String>> {
+    let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
+    let mut kept: Vec<usize> = Vec::new();
+    for (i, w) in lower.iter().enumerate() {
+        let implied = lower.iter().enumerate().any(|(j, other)| {
+            j != i && other.contains(w.as_str()) && (other.len() > w.len() || (other == w && j < i))
+        });
+        if !implied {
+            kept.push(i);
+        }
+    }
+    if kept.len() < 2 {
+        return Ok(kept.into_iter().map(|i| words[i].clone()).collect());
+    }
+    let mut st = conn.prepare(&format!(
+        "SELECT COUNT(*) FROM (SELECT url, title FROM urls ORDER BY last_visit DESC, last_seq DESC LIMIT {SAMPLE})
+         WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'"
+    ))?;
+    let mut hits = Vec::with_capacity(kept.len());
+    for &i in &kept {
+        let n: i64 = st.query_row([like_pattern(&words[i])], |r| r.get(0))?;
+        hits.push((n, i));
+    }
+    hits.sort_by_key(|&(n, _)| n);
+    Ok(hits.into_iter().map(|(_, i)| words[i].clone()).collect())
 }
 
 /// The `WHERE` part for `words` on the columns `url` and `title` (each word in one or the other), and its
@@ -132,7 +167,7 @@ pub(crate) fn search(
     text: &str,
     limit: usize,
 ) -> rusqlite::Result<Vec<HistoryEntry>> {
-    let words = words_of(text);
+    let words = ordered_words(conn, &words_of(text))?;
     let (filter, args) = word_filter(&words, "url", "title");
     // The limit is a number, written into the text (no parameter: SQLite wants an integer there).
     let sql = format!(
@@ -368,5 +403,35 @@ mod tests {
         assert_eq!(words_of("  a  b "), ["a", "b"]);
         assert_eq!(words_of(&"w ".repeat(50)).len(), WORDS_MAX);
         assert!(words_of("").is_empty());
+    }
+
+    #[test]
+    fn the_words_go_rarest_first_and_an_implied_one_is_dropped() {
+        let c = db();
+        for i in 0..50 {
+            record_visit(
+                &c,
+                &format!("https://site.example/page/{i}"),
+                &format!("Common title {i}"),
+                i,
+            )
+            .unwrap();
+        }
+        record_visit(&c, "https://rare.example/", "Common title", 100).unwrap();
+        let w = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            ordered_words(&c, &w(&["common", "site", "zzzz", "rare"])).unwrap(),
+            w(&["zzzz", "rare", "site", "common"])
+        );
+        // "e" is in "example", "Common" in "common" (ASCII case folds); a repeat goes too.
+        assert_eq!(
+            ordered_words(&c, &w(&["e", "example", "Common", "common", "example"])).unwrap(),
+            w(&["example", "Common"])
+        );
+        assert_eq!(ordered_words(&c, &w(&["one"])).unwrap(), w(&["one"]));
+        assert!(ordered_words(&c, &[]).unwrap().is_empty());
+        // The search still needs every word.
+        assert_eq!(search(&c, "rare common", 10).unwrap().len(), 1);
+        assert!(search(&c, "rare common zzzz", 10).unwrap().is_empty());
     }
 }

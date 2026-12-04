@@ -35,6 +35,8 @@ pub const MIGRATIONS: &[&str] = &[
         position INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX bookmarks_by_url ON bookmarks (url);",
+    // 2: the suggestions walk the most visited first, so a common text stops at the candidate cap.
+    "CREATE INDEX urls_by_visits ON urls (visit_count DESC, last_visit DESC);",
 ];
 
 /// The version this build writes.

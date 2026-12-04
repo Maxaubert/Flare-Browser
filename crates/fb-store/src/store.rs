@@ -2,12 +2,14 @@
 //! NORMAL` (a commit is safe from a crash of the app; only a power loss may lose the last ones), foreign keys
 //! on (a folder's removal takes its pages), and reads through a memory map of the file.
 //!
-//! A file that is not a database is set aside as `browser.db.bad` and a new one is made, so the browser keeps
-//! working. A file of a newer version is refused and left alone: the store is then not open for this run.
+//! A file that is not a database, or fails SQLite's quick check at the open, is set aside as `browser.db.bad`
+//! (or `browser.db.bad2` and on, an older one is kept) and a new one is made, so the browser keeps working. A
+//! file of a newer version is refused and left alone: its version is read before anything is set, and the
+//! store is then not open for this run.
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::schema::{SchemaError, migrate};
 use crate::{Answer, Read, Write, bookmarks, history, rank};
@@ -20,6 +22,8 @@ pub const BOOKMARKS_MAX: usize = 100_000;
 pub enum OpenError {
     /// The file belongs to a newer build (its version).
     Newer(i64),
+    /// The file is not a database, or it is damaged.
+    Damaged(String),
     /// SQLite or the file system refused.
     Failed(String),
 }
@@ -32,6 +36,7 @@ impl std::fmt::Display for OpenError {
                 "browser.db is of version {v}, newer than this build's {}: left alone, nothing is recorded",
                 crate::schema::VERSION
             ),
+            OpenError::Damaged(e) => write!(f, "browser.db is damaged: {e}"),
             OpenError::Failed(e) => write!(f, "{e}"),
         }
     }
@@ -46,8 +51,8 @@ impl Store {
     /// Opens (or makes) the file at `path` and brings it up to date.
     pub fn open(path: &Path) -> Result<Self, OpenError> {
         match Self::open_once(path) {
-            Err(OpenError::Failed(why)) if is_not_a_database(&why) => {
-                let bad = path.with_extension("db.bad");
+            Err(OpenError::Damaged(why)) => {
+                let bad = set_aside_name(path);
                 log::warn!(
                     "browser.db is damaged ({why}): set aside as {}",
                     bad.display()
@@ -64,19 +69,19 @@ impl Store {
     }
 
     fn open_once(path: &Path) -> Result<Self, OpenError> {
-        let failed = |e: rusqlite::Error| OpenError::Failed(e.to_string());
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
                 | OpenFlags::SQLITE_OPEN_CREATE
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
-        .map_err(failed)?;
+        .map_err(classify)?;
         let mut s = Self {
             conn,
             path: Some(path.to_path_buf()),
         };
         s.prepare()?;
+        s.check()?;
         Ok(s)
     }
 
@@ -89,26 +94,51 @@ impl Store {
     }
 
     fn prepare(&mut self) -> Result<(), OpenError> {
-        let failed = |e: rusqlite::Error| OpenError::Failed(e.to_string());
         self.conn
             .busy_timeout(std::time::Duration::from_secs(2))
-            .map_err(failed)?;
+            .map_err(classify)?;
+        // The version first: a newer build's file is left exactly as it is (no pragma that writes runs on it).
+        let at: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(classify)?;
+        if at > crate::schema::VERSION {
+            return Err(OpenError::Newer(at));
+        }
         // The journal mode answers with a row (the mode now).
         let _: String = self
             .conn
             .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
-            .map_err(failed)?;
+            .map_err(classify)?;
         self.conn
             .execute_batch(
                 // Reads map the file (the system's file cache, not the app's own memory), so a search over a
                 // large history reads pages without copying each into SQLite's small page cache.
                 "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA mmap_size = 268435456;",
             )
-            .map_err(failed)?;
+            .map_err(classify)?;
         match migrate(&mut self.conn) {
             Ok(_) => Ok(()),
             Err(SchemaError::Newer(v)) => Err(OpenError::Newer(v)),
             Err(SchemaError::Sql(e)) => Err(OpenError::Failed(e)),
+        }
+    }
+
+    /// SQLite's quick check: a page damaged inside a table is found now, not by a read that fails later on
+    /// every run.
+    fn check(&self) -> Result<(), OpenError> {
+        let mut st = self.conn.prepare("PRAGMA quick_check").map_err(classify)?;
+        let found: Vec<String> = st
+            .query_map([], |r| r.get(0))
+            .map_err(classify)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(classify)?;
+        if found.len() == 1 && found[0] == "ok" {
+            Ok(())
+        } else {
+            Err(OpenError::Damaged(
+                found.into_iter().take(3).collect::<Vec<_>>().join("; "),
+            ))
         }
     }
 
@@ -147,9 +177,33 @@ impl Store {
     }
 }
 
-/// SQLite said the file is not a database (`SQLITE_NOTADB`, or a damaged image).
-fn is_not_a_database(why: &str) -> bool {
-    why.contains("not a database") || why.contains("malformed")
+/// SQLite's error as an open error: a file that is not a database (`SQLITE_NOTADB`) or a damaged one
+/// (`SQLITE_CORRUPT`) is [`OpenError::Damaged`].
+fn classify(e: rusqlite::Error) -> OpenError {
+    match e.sqlite_error_code() {
+        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => {
+            OpenError::Damaged(e.to_string())
+        }
+        _ => OpenError::Failed(e.to_string()),
+    }
+}
+
+/// Where a damaged file goes: `browser.db.bad`, or the first free of `browser.db.bad2` and on, so an older
+/// damaged file is kept (the last name is used again when all are taken).
+fn set_aside_name(path: &Path) -> PathBuf {
+    const NAMES: u32 = 20;
+    for n in 1..NAMES {
+        let ext = if n == 1 {
+            "db.bad".to_string()
+        } else {
+            format!("db.bad{n}")
+        };
+        let p = path.with_extension(ext);
+        if !p.exists() {
+            return p;
+        }
+    }
+    path.with_extension(format!("db.bad{NAMES}"))
 }
 
 #[cfg(test)]
@@ -206,20 +260,65 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_page_inside_a_table_is_found_at_the_open_and_older_bad_files_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("browser.db");
+        // An older damaged file is already set aside.
+        std::fs::write(dir.path().join("browser.db.bad"), b"older").unwrap();
+        {
+            let s = Store::open(&path).unwrap();
+            let title = "a page title of some length ".repeat(8);
+            for i in 0..2000 {
+                visit(&s, &format!("https://site.example/page/{i}"), &title, i);
+            }
+        }
+        // The header page is whole (the file opens); pages in the middle of the tables are garbage.
+        let mut bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 64 * 1024, "{}", bytes.len());
+        let mid = bytes.len() / 2;
+        for b in &mut bytes[mid..mid + 16 * 1024] {
+            *b = 0xA5;
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        let s = Store::open(&path).unwrap();
+        assert!(history(&s, "").is_empty());
+        assert_eq!(
+            std::fs::read(dir.path().join("browser.db.bad")).unwrap(),
+            b"older"
+        );
+        assert!(dir.path().join("browser.db.bad2").is_file());
+    }
+
+    #[test]
     fn a_newer_file_is_refused_and_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("browser.db");
         {
-            let s = Store::open(&path).unwrap();
-            visit(&s, "https://a.example/", "A", 1);
-            s.conn
-                .pragma_update(None, "user_version", schema::VERSION + 1)
+            // A newer build's file as plain SQLite writes it: the rollback journal, not WAL.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT);
+                 INSERT INTO urls (url) VALUES ('https://a.example/');",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", schema::VERSION + 1)
                 .unwrap();
+            let mode: String = conn
+                .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(mode, "delete");
         }
+        let before = std::fs::read(&path).unwrap();
         assert!(matches!(Store::open(&path), Err(OpenError::Newer(_))));
-        // Still the newer build's file, with its rows.
+        // Still the newer build's file, byte for byte: its version, its rows, its journal mode.
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!path.with_extension("db-wal").exists());
         let conn = Connection::open(&path).unwrap();
         assert_eq!(schema::version(&conn), Ok(schema::VERSION + 1));
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete");
         let n: i64 = conn
             .query_row("SELECT COUNT(*) FROM urls", [], |r| r.get(0))
             .unwrap();
@@ -276,7 +375,9 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM urls", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 100_000);
-        // A common word (stops at the limit), a rare one (reads every row), two words, and the suggestions.
+        // A common word (stops at the limit), a rare one (reads every row), two words, many common words and
+        // one that misses (reads every row, testing each word), and the suggestions: a rare text, one letter
+        // and a common word (both match every row).
         let reads = [
             Read::History {
                 text: "topic".into(),
@@ -290,8 +391,26 @@ mod tests {
                 text: "site7 topic 42".into(),
                 limit: 200,
             },
+            Read::History {
+                text: "https site example page number about topic zzzz".into(),
+                limit: 200,
+            },
+            Read::History {
+                text: "https site zzzz example page number about topic".into(),
+                limit: 200,
+            },
             Read::Suggest {
                 text: "number 4242".into(),
+                now: 100_000,
+                limit: 8,
+            },
+            Read::Suggest {
+                text: "e".into(),
+                now: 100_000,
+                limit: 8,
+            },
+            Read::Suggest {
+                text: "topic".into(),
                 now: 100_000,
                 limit: 8,
             },

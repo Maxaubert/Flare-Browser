@@ -84,6 +84,12 @@ pub enum Answer {
     Failed(String),
 }
 
+/// An `http` or `https` address: the only kind the history and the bookmarks keep or open.
+pub fn web_address(url: &str) -> bool {
+    let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    head.starts_with("https://") || head.starts_with("http://")
+}
+
 /// `text` cut to at most `max` characters, on a character boundary.
 pub fn cap(text: &str, max: usize) -> &str {
     match text.char_indices().nth(max) {

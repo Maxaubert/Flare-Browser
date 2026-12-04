@@ -7,6 +7,9 @@
 //!   and a click on it opens the page in a new blank tab. The star then removes it.
 //! - `store-suggest`: typing part of a visited page's title into a new tab's address field suggests that
 //!   page (and not another), the list covers the page with its still, and a click on it opens the page.
+//! - `store-suggest-input`: the same through real input in the window (key and pointer events that Slint
+//!   routes, so the `.slint` bindings run): typed keys ask for suggestions, the arrows pick a row, a click on
+//!   the page closes the list, a click on a row opens it, and Enter on a picked row opens that row.
 
 use std::time::Duration;
 
@@ -197,6 +200,79 @@ pub fn suggest(ctx: &Ctx) -> Result<(), String> {
                 .as_array()
                 .is_some_and(Vec::is_empty)
     })?;
+    check_park(&s)?;
+    run.quit()
+}
+
+fn suggestions(s: &Value) -> Vec<Value> {
+    records(s)["suggestions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The list holds one row, for `url`.
+fn suggests(s: &Value, url: &str) -> bool {
+    let l = suggestions(s);
+    l.len() == 1 && l[0]["url"] == url
+}
+
+/// `store-suggest-input`.
+pub fn suggest_input(ctx: &Ctx) -> Result<(), String> {
+    let nav = url(ctx, "/nav-1");
+    let mut run = start(ctx, "/nav-1", "fb-e2e nav 1")?;
+    go(&mut run, ctx, "/page-b", "fb-e2e page b")?;
+    run.key("ctrl+t")?;
+    run.wait_for("a blank tab in front", WAIT, |s| tabs(s).len() == 2)?;
+    // Keys through the window: the field's own `edited` asks for the suggestions.
+    run.cmd(json!({"do": "keys", "text": "nav 1"}))?;
+    run.wait_for("a suggestion for the typed keys", WAIT, |s| {
+        suggests(s, &nav) && s["overlay"]["phase"] == "still"
+    })?;
+    // The arrow keys, caught by the field's key handler.
+    run.cmd(json!({"do": "press", "key": "down"}))?;
+    run.wait_for("the first row picked by the down arrow", WAIT, |s| {
+        records(s)["suggest_selected"] == 0
+    })?;
+    run.cmd(json!({"do": "press", "key": "up"}))?;
+    run.wait_for("back to the typed text by the up arrow", WAIT, |s| {
+        records(s)["suggest_selected"].is_null()
+    })?;
+    // A click on the page area (its still) closes the list: the page comes back.
+    run.cmd(json!({"do": "click-page"}))?;
+    run.wait_for("the list closed by a click on the page", WAIT, |s| {
+        suggestions(s).is_empty() && s["overlay"]["phase"] == "live"
+    })?;
+    // Typed again, then a click on the row opens it in the tab in front.
+    run.cmd(json!({"do": "keys", "text": "nav 1"}))?;
+    run.wait_for("the suggestion again", WAIT, |s| suggests(s, &nav))?;
+    run.cmd(json!({"do": "click-suggestion", "index": 0}))?;
+    run.wait_for("the row opened by a click", WAIT, |s| {
+        active(s) == "t2"
+            && front_title(s, "fb-e2e nav 1")
+            && s["overlay"]["phase"] == "live"
+            && suggestions(s).is_empty()
+    })?;
+    // Enter on a picked row opens that row, not the typed text.
+    run.key("ctrl+t")?;
+    run.wait_for("a third tab in front", WAIT, |s| tabs(s).len() == 3)?;
+    run.cmd(json!({"do": "keys", "text": "nav 1"}))?;
+    run.wait_for("the suggestion in the third tab", WAIT, |s| {
+        suggests(s, &nav)
+    })?;
+    run.cmd(json!({"do": "press", "key": "down"}))?;
+    run.wait_for("the row picked", WAIT, |s| {
+        records(s)["suggest_selected"] == 0
+    })?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("the picked row opened by Enter", WAIT, |s| {
+        tabs(s).len() == 3 && front_title(s, "fb-e2e nav 1") && suggestions(s).is_empty()
+    })?;
+    check(
+        s["url"] == nav.as_str(),
+        "the row's address, not a search",
+        &s,
+    )?;
     check_park(&s)?;
     run.quit()
 }

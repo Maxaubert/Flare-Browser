@@ -1,6 +1,6 @@
 //! The address bar's suggestions: history and bookmarks that hold every typed word, ranked by how often and
-//! how lately the address was visited. The candidates are the most visited matches (a capped number); the
-//! rank decides among them.
+//! how lately the address was visited. The candidates are the most visited matches (a capped number), walked
+//! through the `urls_by_visits` index so a common text stops at the cap; the rank decides among them.
 //!
 //! Score: `(1 + ln(1 + visits)) / (1 + age_days / 7)`, plus 1 for a bookmark, doubled when the typed text
 //! starts the address's host (after `www.`) or the title. So at the same age more visits rank higher, at the
@@ -8,7 +8,7 @@
 
 use rusqlite::Connection;
 
-use crate::history::{word_filter, words_of};
+use crate::history::{ordered_words, word_filter, words_of};
 use crate::{TITLE_MAX, URL_MAX};
 
 /// How many history rows are ranked at most.
@@ -80,7 +80,7 @@ pub(crate) fn suggest(
     if words.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
-    let (filter, args) = word_filter(&words, "url", "title");
+    let (filter, args) = word_filter(&ordered_words(conn, &words)?, "url", "title");
     let mut st = conn.prepare(&format!(
         "SELECT substr(url, 1, {URL_MAX}), substr(title, 1, {TITLE_MAX}), visit_count, last_visit
          FROM urls WHERE {filter} ORDER BY visit_count DESC, last_visit DESC LIMIT {CANDIDATES}"
@@ -249,5 +249,26 @@ mod tests {
         // The bookmark's title fills a history row with none.
         assert_eq!(docs.title, "Docs");
         assert_eq!(docs.visits, 1);
+    }
+
+    #[test]
+    fn the_candidates_are_walked_through_the_visits_index() {
+        let c = db();
+        let (filter, _) = word_filter(&["e".to_string()], "url", "title");
+        let plan: Vec<String> = c
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT url FROM urls WHERE {filter}
+                 ORDER BY visit_count DESC, last_visit DESC LIMIT {CANDIDATES}"
+            ))
+            .unwrap()
+            .query_map(["%e%", "%e%"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            plan.iter().any(|p| p.contains("urls_by_visits")),
+            "{plan:?}"
+        );
+        assert!(!plan.iter().any(|p| p.contains("TEMP B-TREE")), "{plan:?}");
     }
 }

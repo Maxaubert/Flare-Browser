@@ -190,6 +190,8 @@ fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
 
 /// How long the pointer rests on an icon before its tooltip shows.
 const TIP_WAIT: Duration = Duration::from_millis(450);
+/// The longest a quit waits for `browser.db`'s thread to finish its queue and close the file.
+const DB_CLOSE_WITHIN: Duration = Duration::from_secs(3);
 /// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
 const TIP_MARGIN: f32 = 12.0;
 
@@ -242,7 +244,13 @@ struct Shown {
     history_open: bool,
     bookmarks: Vec<BookmarkItem>,
     menu: Vec<slint::SharedString>,
+    /// What the rows were made from: the records' key and, while the history page is open, the minute (its
+    /// "min ago" text moves on with the clock). None: not made yet.
+    key: Option<ShownKey>,
 }
+
+/// `Shell::records_key` and the minute, when the history page is open.
+type ShownKey = ((u64, Option<i64>), Option<i64>);
 
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
@@ -327,6 +335,15 @@ impl Ctl {
     fn show_records(&mut self, app: &AppWindow, v: &ShellView) {
         app.set_can_star(v.can_star);
         app.set_starred(v.starred);
+        let now = library::now_ms();
+        let records = self.shell.records_key();
+        let minute = self.shell.library().history_open().then_some(now / 60_000);
+        let key = Some((records, minute));
+        if key == self.shown.key {
+            return;
+        }
+        self.shown.key = key;
+        let v = self.shell.records();
         let suggestions: Vec<SuggestRow> = v
             .suggestions
             .iter()
@@ -349,7 +366,6 @@ impl Ctl {
             app.set_history_open(open);
             self.shown.history_open = open;
         }
-        let now = library::now_ms();
         let history: Vec<HistRow> = v
             .history
             .as_ref()
@@ -818,6 +834,37 @@ impl Ctl {
                 let acts = self.shell.bookmark_menu_pick(i);
                 self.apply(acts);
             }
+            // Real input through the window: Slint routes it to the element that holds the keys or is under the
+            // point, so the `.slint` bindings and their callbacks run as for the person (nothing reaches the
+            // system's input: the window stays parked and unfocused).
+            Cmd::Keys(text) => {
+                self.apply(vec![UiAct::FocusAddress]);
+                for c in text.chars() {
+                    key_event(&app, slint::SharedString::from(c.to_string()));
+                }
+            }
+            Cmd::Press(name) => {
+                use slint::platform::Key;
+                let k = match name.as_str() {
+                    "down" => Key::DownArrow,
+                    "up" => Key::UpArrow,
+                    "enter" => Key::Return,
+                    _ => Key::Escape,
+                };
+                key_event(&app, slint::SharedString::from(k));
+            }
+            Cmd::ClickSuggestion(i) => {
+                let x = app.get_suggest_x() + 40.0;
+                let y = app.get_suggest_y() + 4.0 + 34.0 * i as f32 + 17.0;
+                click_at(&app, x, y);
+            }
+            Cmd::ClickPage => {
+                let r = page_rect(&app);
+                let scale = app.window().scale_factor();
+                let x = (r.x as f32 + r.w as f32 / 2.0) / scale;
+                let y = (r.y as f32 + r.h as f32 / 2.0) / scale;
+                click_at(&app, x, y);
+            }
         }
         self.cmd_done = id;
         self.sync();
@@ -828,14 +875,28 @@ impl Ctl {
         // The session and the window are written now, before the views go: what they say while they end
         // must not change the saved tabs.
         if !self.ending {
+            let t0 = Instant::now();
             self.persist();
             self.observe_window();
+            self.shell.flush_records();
             self.dispatch_store();
             self.ending = true;
             self.store.flush();
             self.window_store.flush();
-            // The records written so far reach the file; its thread ends and the file is closed.
-            self.db.close();
+            let saved = t0.elapsed();
+            // The records written so far reach the file; its thread ends and the file is closed. A quit never
+            // waits on the file for long: past the limit the thread is left to finish as the process ends.
+            let t1 = Instant::now();
+            let closed = self.db.close_within(DB_CLOSE_WITHIN);
+            log::info!(
+                "quit: session and window saved in {saved:?}, the records {} in {:?}",
+                if closed {
+                    "closed"
+                } else {
+                    "not closed (left)"
+                },
+                t1.elapsed()
+            );
         }
         // The hand-off pipe stops before the views go: a second launch from now on fails its hand-off (and
         // says so) instead of handing an address to a window that is going.
@@ -844,12 +905,41 @@ impl Ctl {
                 .ok()
                 .and_then(|mut l| l.as_mut().and_then(|l| l.server.take()))
         });
+        let t2 = Instant::now();
         if let Some(s) = server {
             s.stop();
         }
         self.shell.close_all();
+        log::info!(
+            "quit: the hand-off pipe stopped and the views closed in {:?}",
+            t2.elapsed()
+        );
         let _ = slint::quit_event_loop();
     }
+}
+
+/// One key pressed and let go, through the window (e2e).
+fn key_event(app: &AppWindow, text: slint::SharedString) {
+    use slint::platform::WindowEvent;
+    let w = app.window();
+    w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    w.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// A left click at a logical point of the window, through the window (e2e).
+fn click_at(app: &AppWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    let w = app.window();
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
 }
 
 thread_local! {
@@ -942,10 +1032,15 @@ fn run(
     {
         s.stop();
     }
+    let t0 = Instant::now();
     CTL.with(|c| c.borrow_mut().take());
     drop(boot);
     drop(app);
-    log::info!("{} ended", names::PRODUCT_TITLE);
+    log::info!(
+        "{} ended (the controller and the window let go in {:?})",
+        names::PRODUCT_TITLE,
+        t0.elapsed()
+    );
     if let Some(e) = FAILED.with(|f| f.borrow_mut().take()) {
         return Err(e);
     }
@@ -1199,6 +1294,13 @@ fn wire_records(app: &AppWindow) {
             c.apply(acts);
         })
     });
+    // The field lets the keys go (its own blur then closes the list) and the page takes them.
+    app.on_suggest_dismissed(|| {
+        with_ctl(|c| {
+            c.shell.end_suggest();
+            c.apply(vec![UiAct::FocusPage]);
+        })
+    });
     app.on_address_blurred(|| {
         with_ctl(|c| {
             c.shell.end_suggest();
@@ -1400,6 +1502,10 @@ fn start(
         move || {
             store.flush();
             window_store.flush();
+            // Known limit (accepted): this runs on the watch's thread, so records the window queued since its
+            // last event (a visit or a title not yet handed to the store's thread, at most one event's worth)
+            // are not in this flush. Handing them over would mean waiting on the window's thread while
+            // Windows is ending the session; losing the last event's visit is the smaller cost.
             db.flush(Duration::from_secs(2));
             log::info!("the Windows session ends: saved");
         }

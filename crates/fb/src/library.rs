@@ -4,7 +4,7 @@
 //! (`fb_store::Db`); a read's answer comes back through [`Library::on_answer`] with the token it was sent
 //! with, and an answer to an older question (a suggestion for text since typed over) is dropped.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use fb_store::{Answer, Bookmark, BookmarkError, Bookmarks, HistoryEntry, Read, Suggestion, Write};
 
@@ -14,6 +14,18 @@ pub const SUGGESTIONS_MAX: usize = 8;
 pub const HISTORY_ROWS: usize = 300;
 /// The title a new folder gets.
 pub const NEW_FOLDER: &str = "New folder";
+/// A page's title is written at most once in this time (ms): a page that animates its title (a ticker, an
+/// unread count) must not give a steady stream of commits. The newest one waits and is written after.
+pub const TITLE_GAP_MS: i64 = 5_000;
+
+/// The title writes of one address.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct TitleWrites {
+    /// When the last one was written (ms since the Unix epoch).
+    written: i64,
+    /// The newest title, not written yet.
+    pending: Option<String>,
+}
 
 /// One thing for the store.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +95,11 @@ pub struct Library {
     history: Option<HistoryPage>,
     /// What the store last said went wrong.
     error: Option<String>,
+    /// The title writes per address, kept for [`TITLE_GAP_MS`] after the last.
+    titles: HashMap<String, TitleWrites>,
+    /// Counts the changes to what the window shows of the records (the bookmarks, the suggestions, the
+    /// history page), so the glue copies them only when they changed.
+    generation: u64,
 }
 
 impl Library {
@@ -103,13 +120,62 @@ impl Library {
         self.ops.extend(w.into_iter().map(StoreOp::Write));
     }
 
-    /// What the store is to do now (taken, so each is sent once).
-    pub fn take_ops(&mut self) -> Vec<StoreOp> {
+    /// What the store is to do now (taken, so each is sent once). A waiting title whose gap has passed at
+    /// `now` goes with them.
+    pub fn take_ops(&mut self, now: i64) -> Vec<StoreOp> {
+        let mut due = Vec::new();
+        self.titles.retain(|url, t| {
+            if now.saturating_sub(t.written) < TITLE_GAP_MS {
+                return true;
+            }
+            match t.pending.take() {
+                Some(title) => {
+                    due.push((url.clone(), title));
+                    t.written = now;
+                    true
+                }
+                None => false,
+            }
+        });
+        due.sort();
+        for (url, title) in due {
+            self.ops.push(StoreOp::Write(Write::Title { url, title }));
+        }
         std::mem::take(&mut self.ops)
+    }
+
+    /// The app is ending: every waiting title is queued now.
+    pub fn flush_titles(&mut self) {
+        let mut due: Vec<(String, String)> = self
+            .titles
+            .drain()
+            .filter_map(|(url, t)| t.pending.map(|title| (url, title)))
+            .collect();
+        due.sort();
+        for (url, title) in due {
+            self.ops.push(StoreOp::Write(Write::Title { url, title }));
+        }
+    }
+
+    /// Changes with what the window shows of the records.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn changed(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// The store's answer to the question `token`. True when what the window shows changed.
     pub fn on_answer(&mut self, token: u64, answer: Answer) -> bool {
+        let changed = self.answer(token, answer);
+        if changed {
+            self.changed();
+        }
+        changed
+    }
+
+    fn answer(&mut self, token: u64, answer: Answer) -> bool {
         match answer {
             Answer::Failed(why) => {
                 log::warn!("the store could not answer: {why}");
@@ -118,7 +184,10 @@ impl Library {
             }
             Answer::Bookmarks(list) if self.bookmarks_token == Some(token) => {
                 self.bookmarks_token = None;
-                self.bookmarks = Some(Bookmarks::new(list));
+                // A row the tree lifts to the top is lifted in the file too.
+                let (tree, repairs) = Bookmarks::load(list);
+                self.write(repairs);
+                self.bookmarks = Some(tree);
                 true
             }
             Answer::Suggest(items)
@@ -148,6 +217,8 @@ impl Library {
 
     /// A page was visited at `now` (ms since the Unix epoch).
     pub fn visit(&mut self, url: &str, title: &str, now: i64) {
+        // The visit writes the title it has: an older one waiting must not overwrite it.
+        self.titles.remove(url);
         self.write(vec![Write::Visit {
             url: url.to_string(),
             title: title.to_string(),
@@ -155,12 +226,27 @@ impl Library {
         }]);
     }
 
-    /// A visited page changed its title.
-    pub fn title(&mut self, url: &str, title: &str) {
-        self.write(vec![Write::Title {
-            url: url.to_string(),
-            title: title.to_string(),
-        }]);
+    /// A visited page changed its title at `now`. The first change is written at once; later ones at most
+    /// once per [`TITLE_GAP_MS`] (the newest waits, see [`Library::take_ops`]).
+    pub fn title(&mut self, url: &str, title: &str, now: i64) {
+        match self.titles.get_mut(url) {
+            Some(t) if now.saturating_sub(t.written) < TITLE_GAP_MS => {
+                t.pending = Some(title.to_string());
+            }
+            _ => {
+                self.titles.insert(
+                    url.to_string(),
+                    TitleWrites {
+                        written: now,
+                        pending: None,
+                    },
+                );
+                self.write(vec![Write::Title {
+                    url: url.to_string(),
+                    title: title.to_string(),
+                }]);
+            }
+        }
     }
 
     pub fn history(&self) -> Option<&HistoryPage> {
@@ -173,6 +259,7 @@ impl Library {
 
     /// Opens the history page with every address, newest first.
     pub fn open_history(&mut self) {
+        self.changed();
         let token = self.ask(Read::History {
             text: String::new(),
             limit: HISTORY_ROWS,
@@ -184,11 +271,13 @@ impl Library {
     }
 
     pub fn close_history(&mut self) {
+        self.changed();
         self.history = None;
     }
 
     /// The history page's search text changed.
     pub fn search_history(&mut self, text: &str) {
+        self.changed();
         if self.history.is_none() {
             return;
         }
@@ -212,6 +301,7 @@ impl Library {
 
     /// Deletes the history page's row at `index` (the address and all its visits).
     pub fn delete_history_row(&mut self, index: usize) -> bool {
+        self.changed();
         let Some(url) = self
             .history
             .as_ref()
@@ -230,12 +320,14 @@ impl Library {
 
     /// Deletes the visits in `from..to` (ms since the Unix epoch).
     pub fn delete_range(&mut self, from: i64, to: i64) {
+        self.changed();
         self.write(vec![Write::DeleteRange { from, to }]);
         self.refresh_history();
     }
 
     /// Deletes all history.
     pub fn clear_history(&mut self) {
+        self.changed();
         if let Some(h) = &mut self.history {
             h.entries.clear();
         }
@@ -270,11 +362,17 @@ impl Library {
         });
         self.suggest.text = text.to_string();
         self.suggest.token = token;
+        // The row picked was for the old text: Enter now opens what was typed, not that row.
+        self.suggest.selected = None;
+        self.changed();
     }
 
     /// The list closes (the field let the keys go, Enter, Escape).
     pub fn end_suggest(&mut self) {
-        self.suggest = Suggest::default();
+        if self.suggest != Suggest::default() {
+            self.suggest = Suggest::default();
+            self.changed();
+        }
     }
 
     /// The list shows (it has rows for the text typed).
@@ -297,6 +395,7 @@ impl Library {
     /// The arrow keys: the selection moves by `delta` (down is +1); past either end it goes back to the
     /// typed text.
     pub fn move_selection(&mut self, delta: i32) {
+        self.changed();
         let n = self.suggest.items.len() as i64;
         if n == 0 {
             return;
@@ -331,6 +430,7 @@ impl Library {
     /// The star: bookmarks the page at `url`, or removes its bookmarks. The answer: it is bookmarked now.
     /// Refused (None) before the store's bookmarks came, and for an address that cannot be one.
     pub fn toggle_star(&mut self, url: &str, title: &str) -> Option<bool> {
+        self.changed();
         let b = self.bookmarks.as_mut()?;
         if b.is_bookmarked(url) {
             let w = b.remove_url(url);
@@ -352,6 +452,7 @@ impl Library {
 
     /// A new folder at the end of the top.
     pub fn add_folder(&mut self) -> Option<i64> {
+        self.changed();
         let b = self.bookmarks.as_mut()?;
         let (id, w) = b.add_folder(NEW_FOLDER);
         self.write(w);
@@ -365,6 +466,7 @@ impl Library {
         id: i64,
         act: &BookmarkAct,
     ) -> Result<Option<String>, BookmarkError> {
+        self.changed();
         let b = self.bookmarks.as_mut().ok_or(BookmarkError::Missing)?;
         match act {
             BookmarkAct::OpenNewTab => {
@@ -426,6 +528,7 @@ impl Library {
 
     /// A click on a folder row: it opens or closes.
     pub fn toggle_folder(&mut self, id: i64) {
+        self.changed();
         if !self.open_folders.remove(&id) {
             self.open_folders.insert(id);
         }
@@ -504,7 +607,7 @@ mod tests {
     fn loaded() -> Library {
         let mut l = Library::default();
         l.start();
-        let ops = l.take_ops();
+        let ops = l.take_ops(0);
         let StoreOp::Read { token, .. } = ops[0] else {
             panic!("{ops:?}")
         };
@@ -513,7 +616,7 @@ mod tests {
     }
 
     fn last_read(l: &mut Library) -> (u64, Read) {
-        match l.take_ops().pop() {
+        match l.take_ops(0).pop() {
             Some(StoreOp::Read { token, read }) => (token, read),
             other => panic!("{other:?}"),
         }
@@ -538,11 +641,11 @@ mod tests {
         assert_eq!(l.toggle_star("https://a.example/", "A"), Some(true));
         assert!(l.is_bookmarked("https://a.example/"));
         assert!(matches!(
-            l.take_ops().as_slice(),
+            l.take_ops(0).as_slice(),
             [StoreOp::Write(Write::PutBookmark(_))]
         ));
         assert_eq!(l.toggle_star("https://a.example/", "A"), Some(false));
-        assert_eq!(l.take_ops(), [StoreOp::Write(Write::RemoveBookmark(1))]);
+        assert_eq!(l.take_ops(0), [StoreOp::Write(Write::RemoveBookmark(1))]);
         // A page with no title is bookmarked under its address.
         l.toggle_star("https://b.example/", " ");
         assert_eq!(l.bookmark_rows()[0].title, "https://b.example/");
@@ -595,6 +698,110 @@ mod tests {
     }
 
     #[test]
+    fn typing_more_drops_the_row_the_arrows_picked() {
+        let mut l = loaded();
+        l.typed("a", 1);
+        let (t, _) = last_read(&mut l);
+        l.on_answer(
+            t,
+            Answer::Suggest(vec![suggestion("https://1/"), suggestion("https://2/")]),
+        );
+        l.move_selection(1);
+        assert_eq!(l.selected(), Some(0));
+        // One more letter, and Enter before the new answer: no row is picked, so the typed text opens.
+        l.typed("ab", 2);
+        assert_eq!(l.selected(), None);
+        assert!(l.suggesting());
+    }
+
+    #[test]
+    fn a_title_that_keeps_changing_is_written_once_per_gap() {
+        let mut l = loaded();
+        let titles = |ops: Vec<StoreOp>| -> Vec<String> {
+            ops.into_iter()
+                .filter_map(|o| match o {
+                    StoreOp::Write(Write::Title { title, .. }) => Some(title),
+                    _ => None,
+                })
+                .collect()
+        };
+        let url = "https://a.example/";
+        // The first change is written at once.
+        l.title(url, "(1) inbox", 1_000);
+        assert_eq!(titles(l.take_ops(1_000)), ["(1) inbox"]);
+        // A ticker: many changes within the gap, none written yet.
+        for i in 2..50 {
+            l.title(url, &format!("({i}) inbox"), 1_000 + i * 50);
+        }
+        assert!(titles(l.take_ops(3_000)).is_empty());
+        // After the gap only the newest one is written.
+        assert_eq!(titles(l.take_ops(1_000 + TITLE_GAP_MS)), ["(49) inbox"]);
+        assert!(titles(l.take_ops(20_000)).is_empty());
+        // A quiet address is forgotten: its next change is written at once.
+        l.title(url, "read", 30_000);
+        assert_eq!(titles(l.take_ops(30_000)), ["read"]);
+        // One waiting at the end of the app is written then.
+        l.title(url, "last", 30_100);
+        assert!(titles(l.take_ops(30_100)).is_empty());
+        l.flush_titles();
+        assert_eq!(titles(l.take_ops(30_100)), ["last"]);
+        // A visit writes its own title: an older one waiting is dropped.
+        l.title(url, "x", 40_000);
+        l.title(url, "y", 40_100);
+        l.visit(url, "z", 40_200);
+        let ops = l.take_ops(60_000);
+        assert_eq!(titles(ops.clone()), ["x"]);
+        assert!(matches!(
+            ops.last(),
+            Some(StoreOp::Write(Write::Visit { .. }))
+        ));
+    }
+
+    #[test]
+    fn the_generation_moves_with_what_the_window_shows() {
+        let mut l = loaded();
+        let g = l.generation();
+        l.visit("https://a.example/", "A", 1);
+        l.title("https://a.example/", "B", 2);
+        l.take_ops(3);
+        assert_eq!(l.generation(), g, "writes alone show nothing new");
+        l.typed("a", 4);
+        assert_ne!(l.generation(), g);
+        let g = l.generation();
+        l.toggle_star("https://a.example/", "A");
+        assert_ne!(l.generation(), g);
+        let g = l.generation();
+        l.open_history();
+        assert_ne!(l.generation(), g);
+    }
+
+    #[test]
+    fn a_lifted_bookmark_is_written_back_when_the_bookmarks_come() {
+        let mut l = Library::default();
+        l.start();
+        let ops = l.take_ops(0);
+        let StoreOp::Read { token, .. } = ops[0] else {
+            panic!("{ops:?}")
+        };
+        let row = Bookmark {
+            id: 2,
+            parent: Some(9),
+            folder: false,
+            url: "https://a.example/".into(),
+            title: "A".into(),
+            position: 0,
+        };
+        assert!(l.on_answer(token, Answer::Bookmarks(vec![row.clone()])));
+        assert_eq!(
+            l.take_ops(0),
+            [StoreOp::Write(Write::PutBookmark(Bookmark {
+                parent: None,
+                ..row
+            }))]
+        );
+    }
+
+    #[test]
     fn the_history_page_asks_again_after_a_delete() {
         let mut l = loaded();
         l.open_history();
@@ -611,7 +818,7 @@ mod tests {
         ));
         assert!(l.history().unwrap().loaded);
         assert!(l.delete_history_row(0));
-        let ops = l.take_ops();
+        let ops = l.take_ops(0);
         assert_eq!(
             ops[0],
             StoreOp::Write(Write::DeleteUrl("https://a/".into()))
@@ -635,7 +842,7 @@ mod tests {
             }
         );
         l.clear_history();
-        assert_eq!(l.take_ops()[0], StoreOp::Write(Write::ClearHistory));
+        assert_eq!(l.take_ops(0)[0], StoreOp::Write(Write::ClearHistory));
         l.close_history();
         assert!(!l.history_open());
     }

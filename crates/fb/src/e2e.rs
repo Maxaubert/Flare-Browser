@@ -111,6 +111,16 @@ pub enum Cmd {
     BookmarkMenu(usize),
     /// A row of the bookmark menu.
     BookmarkMenuPick(usize),
+    /// Text typed into the address field as key events through the window (`TextInput.edited` and its
+    /// handler run as for the person's typing), without Enter.
+    Keys(String),
+    /// One named key (`down`, `up`, `enter`, `escape`) as a key event through the window, to whatever holds
+    /// the keys there.
+    Press(String),
+    /// A left click through the window on the suggestion row at `index` (where the list draws it).
+    ClickSuggestion(usize),
+    /// A left click through the window in the middle of the page area.
+    ClickPage,
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -183,6 +193,16 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "suggest-move" => Cmd::SuggestMove(i32::try_from(v["delta"].as_i64()?).ok()?),
         "suggest-pick" => Cmd::SuggestPick(index("index")?),
         "star" => Cmd::Star,
+        "keys" => Cmd::Keys(v["text"].as_str()?.to_string()),
+        "press" => {
+            let key = v["key"].as_str()?;
+            if !matches!(key, "down" | "up" | "enter" | "escape") {
+                return None;
+            }
+            Cmd::Press(key.to_string())
+        }
+        "click-suggestion" => Cmd::ClickSuggestion(index("index")?),
+        "click-page" => Cmd::ClickPage,
         "history-search" => Cmd::HistorySearch(v["text"].as_str()?.to_string()),
         "history-delete" => Cmd::HistoryDelete(index("index")?),
         "history-last" => Cmd::HistoryLast(v["minutes"].as_i64()?),
@@ -390,19 +410,20 @@ pub fn scripts_json(shell: &Shell) -> Value {
 /// The records as the window shows them: the star, the suggestions, the history page and the bookmarks.
 pub fn records_json(shell: &Shell) -> Value {
     let v = shell.view();
+    let r = shell.records();
     let lib = shell.library();
     json!({
         "bookmarks_loaded": lib.bookmarks().is_some(),
         "can_star": v.can_star,
         "starred": v.starred,
-        "suggestions": v.suggestions.iter().map(|s| json!({
+        "suggestions": r.suggestions.iter().map(|s| json!({
             "url": s.url,
             "title": s.title,
             "visits": s.visits,
             "bookmarked": s.bookmarked,
         })).collect::<Vec<_>>(),
-        "suggest_selected": v.suggest_selected,
-        "history": v.history.as_ref().map(|h| json!({
+        "suggest_selected": r.suggest_selected,
+        "history": r.history.as_ref().map(|h| json!({
             "query": h.query,
             "loaded": h.loaded,
             "entries": h.entries.iter().map(|e| json!({
@@ -411,7 +432,7 @@ pub fn records_json(shell: &Shell) -> Value {
                 "visits": e.visits,
             })).collect::<Vec<_>>(),
         })),
-        "bookmarks": v.bookmarks.iter().map(|b| json!({
+        "bookmarks": r.bookmarks.iter().map(|b| json!({
             "id": b.id,
             "title": b.title,
             "url": b.url,
@@ -419,7 +440,7 @@ pub fn records_json(shell: &Shell) -> Value {
             "open": b.open,
             "inner": b.inner,
         })).collect::<Vec<_>>(),
-        "bookmark_menu": v.bookmark_menu,
+        "bookmark_menu": r.bookmark_menu,
         "store_error": lib.error(),
     })
 }
@@ -664,6 +685,23 @@ mod tests {
             Some((10, Cmd::SuggestMove(-1)))
         );
         assert_eq!(parse_cmd(r#"{"id":11,"do":"star"}"#), Some((11, Cmd::Star)));
+        assert_eq!(
+            parse_cmd(r#"{"id":12,"do":"keys","text":"nav"}"#),
+            Some((12, Cmd::Keys("nav".into())))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":13,"do":"press","key":"down"}"#),
+            Some((13, Cmd::Press("down".into())))
+        );
+        assert_eq!(parse_cmd(r#"{"id":1,"do":"press","key":"f1"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":14,"do":"click-suggestion","index":0}"#),
+            Some((14, Cmd::ClickSuggestion(0)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":15,"do":"click-page"}"#),
+            Some((15, Cmd::ClickPage))
+        );
         for bad in [
             "",
             r#"{"id":1,"do":"type"}"#,

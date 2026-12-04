@@ -2,12 +2,16 @@
 //! is applied (and committed) at once, a read is answered through its [`Reply`]. Sending never waits on the
 //! file, so the window and a page load never wait on the database. A store that could not be opened answers
 //! every read with [`Answer::Failed`] and drops the writes (the browser still works, unrecorded).
+//!
+//! A suggestion question that a newer one has already followed in the queue is skipped (its reply is never
+//! called): each keystroke asks one, and only the newest answer is shown.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{Answer, Read, Store, Write};
 
@@ -34,6 +38,9 @@ enum Opener {
 pub struct Db {
     tx: Mutex<Option<Sender<Job>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// Disconnects when the thread ends (its sender is dropped on the way out), so a close can wait a
+    /// bounded time.
+    ended: Mutex<Option<Receiver<()>>>,
 }
 
 impl Db {
@@ -50,9 +57,13 @@ impl Db {
 
     fn start(opener: Opener) -> Self {
         let (tx, rx) = channel();
+        let (ended_tx, ended_rx) = channel::<()>();
         let thread = std::thread::Builder::new()
             .name("fb-store".into())
-            .spawn(move || run(opener, rx));
+            .spawn(move || {
+                let _ended = ended_tx;
+                run(opener, rx);
+            });
         let thread = match thread {
             Ok(t) => Some(t),
             Err(e) => {
@@ -63,6 +74,7 @@ impl Db {
         Self {
             tx: Mutex::new(thread.as_ref().map(|_| tx)),
             thread: Mutex::new(thread),
+            ended: Mutex::new(Some(ended_rx)),
         }
     }
 
@@ -93,14 +105,47 @@ impl Db {
         self.send(Job::Flush(tx)) && rx.recv_timeout(within).is_ok()
     }
 
-    /// Ends the thread after the jobs sent before (the file is closed, its log folded in).
+    /// Ends the thread after the jobs sent before (the file is closed, its log folded in), waiting as long
+    /// as that takes.
     pub fn close(&self) {
-        if let Ok(mut tx) = self.tx.lock() {
-            tx.take();
-        }
+        self.stop_taking();
         let thread = self.thread.lock().ok().and_then(|mut t| t.take());
         if let Some(t) = thread {
             let _ = t.join();
+        }
+    }
+
+    /// Ends the thread after the jobs sent before, waiting at most `within`. True when it ended; else it is
+    /// left to finish on its own (the app is quitting, and a quit never waits on the file).
+    pub fn close_within(&self, within: Duration) -> bool {
+        self.stop_taking();
+        let ended = self.ended.lock().ok().and_then(|mut e| e.take());
+        let done = match ended {
+            // The thread's sender is dropped as it ends: a disconnect, never a message.
+            Some(rx) => matches!(rx.recv_timeout(within), Err(RecvTimeoutError::Disconnected)),
+            // Closed before: done when the thread is.
+            None => self
+                .thread
+                .lock()
+                .ok()
+                .is_none_or(|t| t.as_ref().is_none_or(JoinHandle::is_finished)),
+        };
+        let thread = self.thread.lock().ok().and_then(|mut t| t.take());
+        if let Some(t) = thread {
+            if done {
+                let _ = t.join();
+            } else {
+                // Detached: dropping a handle does not stop the thread.
+                drop(t);
+            }
+        }
+        done
+    }
+
+    /// No job is taken from now on.
+    fn stop_taking(&self) {
+        if let Ok(mut tx) = self.tx.lock() {
+            tx.take();
         }
     }
 
@@ -130,7 +175,19 @@ fn run(opener: Opener, rx: Receiver<Job>) {
         }
     };
     let why = "the store is not open".to_string();
-    for job in rx {
+    let mut queue: VecDeque<Job> = VecDeque::new();
+    loop {
+        if queue.is_empty() {
+            match rx.recv() {
+                Ok(job) => queue.push_back(job),
+                Err(_) => break,
+            }
+        }
+        // Everything already sent joins the queue, in order, so a stale question can be seen.
+        queue.extend(rx.try_iter());
+        let Some(job) = queue.pop_front() else {
+            continue;
+        };
         match job {
             Job::Write(w) => {
                 if let Some(s) = &store
@@ -139,10 +196,17 @@ fn run(opener: Opener, rx: Receiver<Job>) {
                     log::warn!("a store write failed: {e}");
                 }
             }
-            Job::Read(r, reply) => reply(match &store {
-                Some(s) => s.answer(&r),
-                None => Answer::Failed(why.clone()),
-            }),
+            Job::Read(r, reply) => {
+                if matches!(r, Read::Suggest { .. }) && queue.iter().any(is_suggest) {
+                    // A newer suggestion question follows: this answer would be dropped anyway.
+                    drop(reply);
+                    continue;
+                }
+                reply(match &store {
+                    Some(s) => s.answer(&r),
+                    None => Answer::Failed(why.clone()),
+                });
+            }
             Job::Flush(done) => {
                 let _ = done.send(());
             }
@@ -150,6 +214,13 @@ fn run(opener: Opener, rx: Receiver<Job>) {
             Job::Pause(d) => std::thread::sleep(d),
         }
     }
+    let t0 = Instant::now();
+    drop(store);
+    log::debug!("the store closed in {:?}", t0.elapsed());
+}
+
+fn is_suggest(job: &Job) -> bool {
+    matches!(job, Job::Read(Read::Suggest { .. }, _))
 }
 
 #[cfg(test)]
@@ -255,6 +326,49 @@ mod tests {
             limit: 10,
         }) {
             Answer::History(h) => assert_eq!(h.len(), 1),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_close_within_a_time_never_waits_longer_on_a_busy_store() {
+        let db = Db::in_memory();
+        db.pause(Duration::from_millis(1500));
+        let t0 = Instant::now();
+        assert!(!db.close_within(Duration::from_millis(100)));
+        assert!(t0.elapsed() < Duration::from_millis(1000));
+        // A store that is not busy ends in time.
+        let db = Db::in_memory();
+        db.write(visit("https://a.example/", 1));
+        assert!(db.close_within(Duration::from_secs(10)));
+        assert!(!db.flush(Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn a_suggestion_question_followed_by_a_newer_one_is_skipped() {
+        let db = Db::in_memory();
+        db.write(visit("https://alpha.example/", 1));
+        db.pause(Duration::from_millis(300));
+        let answered = Arc::new(Mutex::new(Vec::new()));
+        for text in ["a", "al", "alp"] {
+            let got = Arc::clone(&answered);
+            db.read(
+                Read::Suggest {
+                    text: text.into(),
+                    now: 2,
+                    limit: 8,
+                },
+                Box::new(move |a| got.lock().unwrap().push((text, a))),
+            );
+            // A write between the questions is still applied, in its place.
+            db.write(visit("https://alpine.example/", 2));
+        }
+        assert!(db.flush(Duration::from_secs(10)));
+        let got = answered.lock().unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].0, "alp");
+        match &got[0].1 {
+            Answer::Suggest(s) => assert_eq!(s.len(), 2),
             other => panic!("{other:?}"),
         }
     }

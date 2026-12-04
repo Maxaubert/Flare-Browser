@@ -109,6 +109,9 @@ export component AppWindow inherits Window {
     // Where the first tab row starts (logical pixels, window coordinates), for the drag's lanes.
     out property <length> list-top: side.list-top;
     out property <bool> address-focused: bar.input-has-focus;
+    // Where the suggestion list's first row starts (logical, in the window), for the e2e's real clicks.
+    out property <length> suggest-x: bar.field-x;
+    out property <length> suggest-y: Theme.bar-height - 2px;
     out property <string> draft: bar.draft;
 
     callback minimize-clicked();
@@ -141,6 +144,8 @@ export component AppWindow inherits Window {
     callback suggest-move(int);
     callback suggest-picked(int);
     callback address-blurred();
+    // A click on the page area while the suggestions show: the list closes and the page takes the keys.
+    callback suggest-dismissed();
     callback star-clicked();
     callback history-search(string);
     callback history-delete(int);
@@ -292,14 +297,21 @@ export component AppWindow inherits Window {
                         close => { root.history-close(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
+                    // The page hides behind its still while the suggestions show: a click on it is a way out
+                    // with the mouse (the list itself is drawn above, so its rows still take their clicks).
+                    if root.suggestions.length > 0: TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        clicked => { root.suggest-dismissed(); }
+                    }
                 }
             }
         }
     }
 
     if root.suggestions.length > 0: SuggestList {
-        x: bar.field-x;
-        y: Theme.bar-height - 2px;
+        x: root.suggest-x;
+        y: root.suggest-y;
         width: max(bar.field-w, 280px);
         rows: root.suggestions;
         picked(i) => { root.suggest-picked(i); }

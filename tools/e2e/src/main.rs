@@ -104,6 +104,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("store-history", store::history, Needs::Nothing),
     ("store-bookmark", store::bookmark, Needs::Nothing),
     ("store-suggest", store::suggest, Needs::Nothing),
+    ("store-suggest-input", store::suggest_input, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
