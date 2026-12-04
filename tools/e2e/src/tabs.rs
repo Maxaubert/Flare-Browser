@@ -1,0 +1,413 @@
+//! The tab and navigation scenarios (PR 3). Keys and clicks go through the app's own handlers by the e2e
+//! hook's `cmd.json` (no input goes through the system: the window is unfocusable and parked). A click a page
+//! must see as the person's (a `target=_blank` link) is sent through the DevTools Protocol.
+//!
+//! - `tabs-open-switch-close`: open three tabs by keyboard, switch by click and by key, close by button and
+//!   by key, and close the last one. The order, the tab in front and each view's visibility are checked.
+//! - `tabs-nav`: type an address, go back, forward, reload. The address and title are checked each time.
+//! - `tabs-popup`: a `target=_blank` click and a `window.open` with a gesture open a tab beside the page; a
+//!   `window.open` no click started opens nothing.
+//! - `tabs-menu-still`: the tab menu hides the page behind its still and the page comes back when it closes.
+//! - `tabs-layout`: the page view follows the page area after a sidebar collapse and a window resize, and a
+//!   hidden tab is placed when it comes to the front.
+//! - `tabs-drag-pin`: a drag in the sidebar reorders the tabs; a pinned tab leads and stays in its group.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::{Ctx, Run, check_park};
+
+const WAIT: Duration = Duration::from_secs(30);
+
+fn tabs(s: &Value) -> Vec<Value> {
+    s["tabs"].as_array().cloned().unwrap_or_default()
+}
+
+fn ids(s: &Value) -> Vec<String> {
+    tabs(s)
+        .iter()
+        .map(|t| t["id"].as_str().unwrap_or("?").to_string())
+        .collect()
+}
+
+fn active(s: &Value) -> String {
+    s["active"].as_str().unwrap_or("").to_string()
+}
+
+/// Every tab's view is visible exactly when its tab is in front (and nothing covers the page). A tab whose
+/// view is not made yet counts as not checked.
+fn views_follow_front(s: &Value) -> bool {
+    let front = active(s);
+    let live = s["overlay"]["phase"] == "live";
+    tabs(s).iter().all(|t| {
+        let p = &t["probe"];
+        p.is_null() || p["visible"].as_bool() == Some(live && t["id"].as_str() == Some(&front))
+    })
+}
+
+/// Every tab has its view.
+fn all_ready(s: &Value) -> bool {
+    tabs(s)
+        .iter()
+        .all(|t| t["ready"] == true && !t["probe"].is_null())
+}
+
+/// The front tab's title is `title`.
+fn front_title(s: &Value, title: &str) -> bool {
+    s["title"] == title && s["loaded"].as_u64().unwrap_or(0) >= 1
+}
+
+fn check(ok: bool, what: &str, s: &Value) -> Result<(), String> {
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what}; tabs {:?}, active {}, overlay {}, bar {}",
+            ids(s),
+            s["active"],
+            s["overlay"],
+            s["bar"]
+        ))
+    }
+}
+
+/// The address field's text for a test page: the server's address with no scheme, as a person types it.
+fn typed(ctx: &Ctx, path: &str) -> String {
+    format!("{}{path}", ctx.base.trim_start_matches("http://"))
+}
+
+/// Opens a tab by keyboard (Ctrl+T, the address, Enter) and waits for its page.
+fn open_tab(run: &mut Run, ctx: &Ctx, path: &str, title: &str) -> Result<Value, String> {
+    let before = run.state().map(|s| tabs(&s).len()).unwrap_or(0);
+    let s = run.key("ctrl+t")?;
+    check(tabs(&s).len() == before + 1, "Ctrl+T opened no tab", &s)?;
+    check(
+        s["ui"]["address_focused"] == true,
+        "the new tab's address field does not hold the keys",
+        &s,
+    )?;
+    run.cmd(json!({"do": "address", "text": typed(ctx, path)}))?;
+    run.wait_for(&format!("the tab {title}"), WAIT, |s| {
+        front_title(s, title) && views_follow_front(s)
+    })
+}
+
+fn start(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
+    let mut run = Run::start(ctx, &format!("{}{path}", ctx.base))?;
+    let s = run.wait_for(&format!("the page {title}"), Duration::from_secs(45), |s| {
+        front_title(s, title)
+    })?;
+    check_park(&s)?;
+    Ok(run)
+}
+
+/// `tabs-open-switch-close`.
+pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    open_tab(&mut run, ctx, "/page-b", "fb-e2e page b")?;
+    let s = open_tab(&mut run, ctx, "/page-c", "fb-e2e page c")?;
+    check(
+        ids(&s) == ["t1", "t2", "t3"],
+        "the order after three opens",
+        &s,
+    )?;
+    check(active(&s) == "t3", "the newest tab is in front", &s)?;
+    let s = run.wait_for("every view made", WAIT, all_ready)?;
+    check(views_follow_front(&s), "only the front view is visible", &s)?;
+    check(s["controllers"] == 3, "one view per tab", &s)?;
+
+    // A click on the first row.
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    let s = run.wait_for("t1 in front", WAIT, |s| {
+        active(s) == "t1" && front_title(s, "fb-e2e page a") && views_follow_front(s)
+    })?;
+    check_park(&s)?;
+    // Ctrl+Tab goes to the tab used before (t3), Ctrl+2 to the second row.
+    run.key("ctrl+tab")?;
+    run.cmd(json!({"do": "ctrl-up"}))?;
+    run.wait_for("Ctrl+Tab to t3", WAIT, |s| {
+        active(s) == "t3" && views_follow_front(s)
+    })?;
+    run.key("ctrl+2")?;
+    run.wait_for("Ctrl+2 to t2", WAIT, |s| {
+        active(s) == "t2" && views_follow_front(s)
+    })?;
+    // The close button of the second row (t2, in front): its right neighbour takes the front.
+    run.cmd(json!({"do": "close", "index": 1}))?;
+    let s = run.wait_for("t2 closed", WAIT, |s| {
+        ids(s) == ["t1", "t3"] && active(s) == "t3" && views_follow_front(s)
+    })?;
+    check(s["controllers"] == 2, "the closed tab's view is gone", &s)?;
+    // Ctrl+W twice: the last tab is replaced by a fresh one.
+    run.key("ctrl+w")?;
+    run.wait_for("t3 closed", WAIT, |s| ids(s) == ["t1"] && active(s) == "t1")?;
+    run.key("ctrl+w")?;
+    let s = run.wait_for("a fresh tab after the last one closed", WAIT, |s| {
+        ids(s) == ["t4"] && active(s) == "t4" && s["controllers"] == 1
+    })?;
+    check(
+        s["bar"]["address"] == "" && s["ui"]["address_focused"] == true,
+        "the fresh tab is blank with the keys in its address field",
+        &s,
+    )?;
+    check_park(&s)?;
+    run.quit()
+}
+
+/// `tabs-nav`.
+pub fn navigate(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/nav-1", "fb-e2e nav 1")?;
+    let nav1 = format!("{}/nav-1", ctx.base);
+    let nav2 = format!("{}/nav-2", ctx.base);
+    let at = |s: &Value, url: &str, title: &str| {
+        front_title(s, title)
+            && s["url"].as_str().is_some_and(|u| u.starts_with(url))
+            && s["bar"]["address"]
+                .as_str()
+                .is_some_and(|u| u.starts_with(url))
+    };
+    // Ctrl+L, then the address typed and Enter.
+    let s = run.key("ctrl+l")?;
+    check(
+        s["ui"]["address_focused"] == true,
+        "Ctrl+L gives the address field the keys",
+        &s,
+    )?;
+    run.cmd(json!({"do": "address", "text": typed(ctx, "/nav-2")}))?;
+    let s = run.wait_for("nav 2 by the address bar", WAIT, |s| {
+        at(s, &nav2, "fb-e2e nav 2") && s["bar"]["can_back"] == true && s["bar"]["loading"] == false
+    })?;
+    check(
+        s["ui"]["address_focused"] == false,
+        "the page takes the keys back after Enter",
+        &s,
+    )?;
+    check(s["bar"]["security"] == "plain", "an http page is plain", &s)?;
+    run.key("alt+left")?;
+    run.wait_for("nav 1 by Alt+Left", WAIT, |s| {
+        at(s, &nav1, "fb-e2e nav 1") && s["bar"]["can_forward"] == true
+    })?;
+    run.key("alt+right")?;
+    let s = run.wait_for("nav 2 by Alt+Right", WAIT, |s| at(s, &nav2, "fb-e2e nav 2"))?;
+    let loaded = s["loaded"].as_u64().unwrap_or(0);
+    run.key("ctrl+r")?;
+    let s = run.wait_for("a reload by Ctrl+R", WAIT, |s| {
+        at(s, &nav2, "fb-e2e nav 2") && s["loaded"].as_u64().unwrap_or(0) > loaded
+    })?;
+    let loaded = s["loaded"].as_u64().unwrap_or(0);
+    run.key("f5")?;
+    run.wait_for("a reload by F5", WAIT, |s| {
+        at(s, &nav2, "fb-e2e nav 2") && s["loaded"].as_u64().unwrap_or(0) > loaded
+    })?;
+    // A refused address changes nothing.
+    run.cmd(json!({"do": "address", "text": "javascript:alert(1)"}))?;
+    std::thread::sleep(Duration::from_millis(500));
+    let s = run.state().ok_or("no state")?;
+    check(
+        at(&s, &nav2, "fb-e2e nav 2"),
+        "a javascript: address is refused",
+        &s,
+    )?;
+    check_park(&s)?;
+    run.quit()
+}
+
+/// `tabs-popup`.
+pub fn popup(ctx: &Ctx) -> Result<(), String> {
+    // A page that calls window.open by itself, with no click: the blocker opens nothing. (A script the e2e runs
+    // through the engine counts as the person's gesture, so the page does it on its own.)
+    let mut run = start(ctx, "/auto-popup", "fb-e2e auto popup tried")?;
+    std::thread::sleep(Duration::from_millis(800));
+    let s = run.state().ok_or("no state")?;
+    check(
+        tabs(&s).len() == 1,
+        "a window.open with no click opens nothing",
+        &s,
+    )?;
+    run.cmd(json!({"do": "address", "text": typed(ctx, "/opener")}))?;
+    run.wait_for("the opener", WAIT, |s| front_title(s, "fb-e2e opener"))?;
+
+    // A real click (through DevTools) on the target=_blank link.
+    let r = run.script(
+        false,
+        "(() => { const r = document.getElementById('blank').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()",
+    )?;
+    let (x, y) = (
+        r["x"].as_f64().unwrap_or(0.0),
+        r["y"].as_f64().unwrap_or(0.0),
+    );
+    for kind in ["mousePressed", "mouseReleased"] {
+        run.cdp(
+            "Input.dispatchMouseEvent",
+            &json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}),
+        )?;
+    }
+    let target = format!("{}/popup-target", ctx.base);
+    let s = run.wait_for("the link's tab", WAIT, |s| {
+        let t = tabs(s);
+        t.len() == 2
+            && t[1]["url"].as_str().is_some_and(|u| u.starts_with(&target))
+            && s["active_index"] == 1
+            && front_title(s, "fb-e2e popup target")
+            && views_follow_front(s)
+    })?;
+    check(tabs(&s)[0]["opened"] == 1, "the opener counts its tab", &s)?;
+
+    // A window.open the page runs with a gesture lands beside its opener.
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    run.wait_for("the opener in front", WAIT, |s| active(s) == "t1")?;
+    run.cdp(
+        "Runtime.evaluate",
+        &json!({"expression": "window.open('/scripted'); 1", "userGesture": true}),
+    )?;
+    let scripted = format!("{}/scripted", ctx.base);
+    let s = run.wait_for("the window.open tab", WAIT, |s| {
+        let t = tabs(s);
+        t.len() == 3
+            && t[1]["url"]
+                .as_str()
+                .is_some_and(|u| u.starts_with(&scripted))
+            && s["active_index"] == 1
+            && front_title(s, "fb-e2e scripted")
+    })?;
+    check_park(&s)?;
+    run.quit()
+}
+
+/// `tabs-menu-still`.
+pub fn menu_still(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    run.wait_for("the page shown", WAIT, |s| s["probe"]["visible"] == true)?;
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    let s = run.wait_for("the page hidden under the menu", WAIT, |s| {
+        s["overlay"]["phase"] == "still"
+            && s["overlay"]["menu_shown"] == true
+            && s["overlay"]["still_shown"] == true
+            && s["probe"]["visible"] == false
+    })?;
+    println!(
+        "  the still: {} bytes, drawn: {}",
+        s["overlay"]["still_bytes"], s["overlay"]["still_picture"]
+    );
+    check_park(&s)?;
+    run.cmd(json!({"do": "menu-close"}))?;
+    let s = run.wait_for("the page back after the menu", WAIT, |s| {
+        s["overlay"]["phase"] == "live"
+            && s["overlay"]["menu_shown"] == false
+            && s["overlay"]["still_shown"] == false
+            && s["probe"]["visible"] == true
+    })?;
+    check(s["title"] == "fb-e2e page a", "the same page is back", &s)?;
+    // A row of the menu: the menu closes, then it acts (Reload).
+    let loaded = s["loaded"].as_u64().unwrap_or(0);
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.wait_for("the menu again", WAIT, |s| s["overlay"]["phase"] == "still")?;
+    run.cmd(json!({"do": "menu-pick", "item": 1}))?;
+    run.wait_for("the reload from the menu", WAIT, |s| {
+        s["overlay"]["phase"] == "live"
+            && s["probe"]["visible"] == true
+            && s["loaded"].as_u64().unwrap_or(0) > loaded
+    })?;
+    run.quit()
+}
+
+/// The front view's bounds are the page area the window lays out.
+fn placed_right(s: &Value) -> bool {
+    let probe = &s["probe"]["bounds"];
+    let area = &s["ui"]["page_rect"];
+    !probe.is_null() && probe == area && &s["bounds"] == area && area[2].as_i64().unwrap_or(0) > 0
+}
+
+/// `tabs-layout`.
+pub fn layout(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let s = run.wait_for("the page placed", WAIT, placed_right)?;
+    let side_w = s["sidebar"]["width"].as_i64().unwrap_or(0);
+    check(
+        s["sidebar"]["mode"] == "expanded" && side_w > 0,
+        "the sidebar starts expanded",
+        &s,
+    )?;
+    check(
+        s["ui"]["page_rect"][0].as_i64() == Some(side_w),
+        "the page area starts where the sidebar ends",
+        &s,
+    )?;
+    let x0 = side_w;
+    run.cmd(json!({"do": "sidebar"}))?;
+    let s = run.wait_for("the page after a collapse", WAIT, |s| {
+        s["sidebar"]["mode"] == "collapsed"
+            && placed_right(s)
+            && s["ui"]["page_rect"][0].as_i64().unwrap_or(i64::MAX) < x0
+    })?;
+    let side_w = s["sidebar"]["width"].as_i64().unwrap_or(0);
+    check(
+        s["ui"]["page_rect"][0].as_i64() == Some(side_w),
+        "the collapsed sidebar leaves the page its room",
+        &s,
+    )?;
+    // A second tab in front, then a resize, then the first tab back: it is placed when it shows.
+    open_tab(&mut run, ctx, "/page-b", "fb-e2e page b")?;
+    run.cmd(json!({"do": "resize", "w": 940, "h": 640}))?;
+    let s = run.wait_for("the page after a resize", WAIT, |s| {
+        s["ui"]["window"] == json!([940, 640]) && placed_right(s)
+    })?;
+    let area = s["ui"]["page_rect"].clone();
+    check(
+        area[0].as_i64().unwrap_or(0) + area[2].as_i64().unwrap_or(0) == 940
+            && area[1].as_i64().unwrap_or(0) + area[3].as_i64().unwrap_or(0) == 640,
+        "the page area reaches the window's right and bottom edges",
+        &s,
+    )?;
+    check(
+        tabs(&s)[0]["probe"]["visible"] == false,
+        "the hidden tab stays hidden",
+        &s,
+    )?;
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    let s = run.wait_for("the first tab placed when it shows", WAIT, |s| {
+        active(s) == "t1" && placed_right(s) && views_follow_front(s)
+    })?;
+    run.cmd(json!({"do": "sidebar"}))?;
+    let s2 = run.wait_for("the page after expanding again", WAIT, |s| {
+        s["sidebar"]["mode"] == "expanded" && placed_right(s)
+    })?;
+    check(
+        s2["ui"]["page_rect"][0].as_i64() == Some(x0),
+        "the expanded sidebar has its first width again",
+        &s2,
+    )?;
+    check_park(&s)?;
+    run.quit()
+}
+
+/// `tabs-drag-pin`.
+pub fn drag_pin(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    open_tab(&mut run, ctx, "/page-b", "fb-e2e page b")?;
+    open_tab(&mut run, ctx, "/page-c", "fb-e2e page c")?;
+    run.cmd(json!({"do": "drag", "from": 0, "to": 3}))?;
+    let s = run.wait_for("t1 dragged to the end", WAIT, |s| {
+        ids(s) == ["t2", "t3", "t1"]
+    })?;
+    check(active(&s) == "t1", "the dragged tab is in front", &s)?;
+    // Pin t1 from its menu: it leads.
+    run.cmd(json!({"do": "menu", "index": 2}))?;
+    run.wait_for("the menu", WAIT, |s| s["overlay"]["phase"] == "still")?;
+    run.cmd(json!({"do": "menu-pick", "item": 2}))?;
+    let s = run.wait_for("t1 pinned first", WAIT, |s| {
+        ids(s) == ["t1", "t2", "t3"]
+            && tabs(s)[0]["pinned"] == true
+            && s["overlay"]["phase"] == "live"
+            && views_follow_front(s)
+    })?;
+    check(tabs(&s)[1]["pinned"] == false, "only t1 is pinned", &s)?;
+    // An unpinned tab dragged to the top stays after the pinned one.
+    run.cmd(json!({"do": "drag", "from": 2, "to": 0}))?;
+    let s = run.wait_for("t3 dragged up to the pinned edge", WAIT, |s| {
+        ids(s) == ["t1", "t3", "t2"]
+    })?;
+    check_park(&s)?;
+    run.quit()
+}

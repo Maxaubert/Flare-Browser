@@ -4,12 +4,13 @@
 //!
 //! Each scenario starts the app with `--e2e` and a throwaway `--user-data-dir`, inside a Job Object of
 //! the runner's with kill-on-close, and talks to it through the e2e hook folder (`<profile>\e2e\`: the
-//! app writes `state.json`, the runner creates `quit`). Test pages come from a tiny HTTP server on
+//! app writes `state.json`, the runner creates `quit`, `script.json` and `cmd.json`). Test pages come from a tiny HTTP server on
 //! 127.0.0.1. The app's window is parked off-screen and unfocusable; a scenario fails if it is not.
 //! Processes are found and ended by job and PID only, never by name (build rule 4).
 
 mod ext;
 mod server;
+mod tabs;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,8 @@ use fb_win::job::Job;
 use serde_json::Value;
 
 use fb_win::names::{
-    E2E_QUIT_FILE as QUIT_FILE, E2E_SCRIPT_FILE as SCRIPT_FILE, E2E_STATE_FILE as STATE_FILE,
+    E2E_CMD_FILE as CMD_FILE, E2E_QUIT_FILE as QUIT_FILE, E2E_SCRIPT_FILE as SCRIPT_FILE,
+    E2E_STATE_FILE as STATE_FILE,
 };
 /// The title of the boot page.
 const BOOT_TITLE: &str = "fb-e2e boot";
@@ -82,6 +84,16 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("ext-tabs-api", ext::tabs_api, Needs::Nothing),
     ("ext-persist", ext::persist, Needs::Nothing),
     ("ext-real", ext::real, Needs::RealExt),
+    (
+        "tabs-open-switch-close",
+        tabs::open_switch_close,
+        Needs::Nothing,
+    ),
+    ("tabs-nav", tabs::navigate, Needs::Nothing),
+    ("tabs-popup", tabs::popup, Needs::Nothing),
+    ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
+    ("tabs-layout", tabs::layout, Needs::Nothing),
+    ("tabs-drag-pin", tabs::drag_pin, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
@@ -206,7 +218,7 @@ impl Run {
         profile: tempfile::TempDir,
     ) -> Result<Self, String> {
         let hook = profile.path().join(fb_win::names::E2E_FOLDER);
-        for name in [QUIT_FILE, STATE_FILE, SCRIPT_FILE] {
+        for name in [QUIT_FILE, STATE_FILE, SCRIPT_FILE, CMD_FILE] {
             let file = hook.join(name);
             if file.exists() {
                 std::fs::remove_file(&file).map_err(|e| format!("the old {name}: {e}"))?;
@@ -328,6 +340,58 @@ impl Run {
             }
             (_, Some(e)) => Err(format!("the script failed: {e}")),
             _ => Err(format!("a strange script answer: {answer}")),
+        }
+    }
+
+    /// Has the app do one thing the person would (`cmd` is the command's JSON without its id: `{"do": ...}`),
+    /// through the same path as a real key or click, and waits until it is done. The answer is the state
+    /// written right after it. Ids share the scripts' count.
+    fn cmd(&mut self, cmd: Value) -> Result<Value, String> {
+        self.scripts += 1;
+        let id = self.scripts;
+        let mut ask = cmd;
+        ask["id"] = serde_json::json!(id);
+        let what = ask["do"].as_str().unwrap_or("?").to_string();
+        let tmp = self.hook().join("cmd.json.tmp");
+        std::fs::write(&tmp, ask.to_string()).map_err(|e| format!("the command {what}: {e}"))?;
+        let target = self.hook().join(CMD_FILE);
+        let t0 = Instant::now();
+        while target.exists() && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::rename(&tmp, &target).map_err(|e| format!("the command {what}: {e}"))?;
+        self.wait_for(
+            &format!("the command {what} done"),
+            Duration::from_secs(15),
+            |s| s["cmd_done"].as_u64().unwrap_or(0) >= id,
+        )
+    }
+
+    /// A key press, as the runner names it (`ctrl+t`), through the app's key handler.
+    fn key(&mut self, key: &str) -> Result<Value, String> {
+        self.cmd(serde_json::json!({"do": "key", "key": key}))
+    }
+
+    /// A DevTools Protocol call in the tab in front; the answer is the call's JSON result.
+    fn cdp(&mut self, method: &str, params: &Value) -> Result<Value, String> {
+        let s = self.cmd(serde_json::json!({
+            "do": "cdp",
+            "method": method,
+            "params": params.to_string(),
+        }))?;
+        let key = s["cmd_done"].as_u64().unwrap_or(0).to_string();
+        let s = self.wait_for(
+            &format!("the answer of {method}"),
+            Duration::from_secs(15),
+            |s| !s["scripts"][&key].is_null(),
+        )?;
+        let answer = &s["scripts"][&key];
+        match (answer["ok"].as_str(), answer["err"].as_str()) {
+            (Some(text), _) => {
+                serde_json::from_str(text).map_err(|e| format!("the answer of {method}: {e}"))
+            }
+            (_, Some(e)) => Err(format!("{method} failed: {e}")),
+            _ => Err(format!("a strange answer of {method}: {answer}")),
         }
     }
 
