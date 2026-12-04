@@ -142,6 +142,8 @@ pub struct HostConfig {
 enum Inbound {
     /// The browser process ended: every view is dead.
     BrowserExited,
+    /// A download under way ended: a browser kept only for the downloads may go now.
+    DownloadEnded,
     Env(Result<ICoreWebView2Environment, String>),
     Controller {
         slot: Slot,
@@ -528,6 +530,7 @@ impl WebHost {
             let _ = unsafe { op.add_BytesReceivedChanged(&h, &mut token) };
         }
         let (sink, running) = (Arc::clone(&self.sink), Rc::clone(&self.running));
+        let inbox = Rc::clone(&self.inbox);
         let over = Cell::new(false);
         let h = StateChangedEventHandler::create(Box::new(move |op, _a| {
             let Some(op) = op else { return Ok(()) };
@@ -546,6 +549,10 @@ impl WebHost {
                 }
             }
             sink(event);
+            if state.ended() {
+                inbox.borrow_mut().push_back(Inbound::DownloadEnded);
+                sink(WebEvent::Pump);
+            }
             if let DownloadState::Failed(_) = state {
                 // The engine keeps a download that stopped on an error, with its partial file, and may go on with it
                 // by itself. The list says it failed, so the engine ends it too and the partial file goes.
@@ -752,25 +759,20 @@ impl WebHost {
         self.state.views.keys().cloned().collect()
     }
 
-    /// Drops the browser when no view uses it any more (its processes end with it).
+    /// Drops the browser when no view uses it any more (its processes end with it). A browser with downloads under
+    /// way is kept until the last one ends (`Inbound::DownloadEnded`): closing the last awake tab, or a reload that
+    /// makes a page's view anew, must not end them.
     fn drop_idle_env(&mut self) {
-        if self.state.views.is_empty() {
-            // The browser's processes end with it, and the downloads under way with them: they end now, told as
-            // failed (the app shut the browser) and cancelled in the engine, so their partial files go.
-            self.end_running(DownloadState::Failed("shutdown"), true);
+        if self.state.views.is_empty() && self.running.borrow().is_empty() {
             self.state.env = None;
         }
     }
 
-    /// Ends every download under way: each is told it ended in `state`; `cancel` asks the engine to cancel it too
-    /// (never for a browser that is gone).
-    fn end_running(&self, state: DownloadState, cancel: bool) {
-        for (op, e) in drain_running(&self.running, state) {
+    /// Ends every download under way, each told it ended in `state` (the browser behind them is gone, so nothing is
+    /// asked of it).
+    fn end_running(&self, state: DownloadState) {
+        for (_, e) in drain_running(&self.running, state) {
             (self.sink)(e);
-            if cancel {
-                // SAFETY: a live download operation (the state callback finds it gone from `running`).
-                let _ = unsafe { op.Cancel() };
-            }
         }
     }
 
@@ -1816,12 +1818,14 @@ impl WebBackend for WebHost {
         // The engine may not raise a change for a pause or a resume: the state is told again now. One that ended
         // leaves the downloads under way, whether its change came or not.
         let event = progress_of(id, &op);
-        if let WebEvent::DownloadProgress { state, .. } = &event
-            && state.ended()
-        {
+        let ended = matches!(&event, WebEvent::DownloadProgress { state, .. } if state.ended());
+        if ended {
             self.running.borrow_mut().remove(&id);
         }
         (self.sink)(event);
+        if ended {
+            self.drop_idle_env();
+        }
     }
 
     fn find(&mut self, tab: &str, ask: FindAsk) {
@@ -1904,7 +1908,7 @@ impl WebBackend for WebHost {
                         self.drop_view(s);
                     }
                     // The downloads under way died with the browser: they are told so, never asked again.
-                    self.end_running(DownloadState::Failed("crashed"), false);
+                    self.end_running(DownloadState::Failed("crashed"));
                     self.state.env = None;
                     for s in slots {
                         ViewSink::new(&self.sink, &s).send(|tab| WebEvent::Gone {
@@ -1913,6 +1917,7 @@ impl WebBackend for WebHost {
                         });
                     }
                 }
+                Inbound::DownloadEnded => self.drop_idle_env(),
                 Inbound::Env(Ok(env)) => {
                     let slots = self.slots();
                     if slots.is_empty() {

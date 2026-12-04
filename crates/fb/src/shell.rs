@@ -1746,10 +1746,22 @@ impl Shell {
     /// name in the downloads folder, or refused when there is none.
     fn begin_download(&mut self, id: u64, file: &str, url: &str) {
         let now = (self.clock)();
-        // The folder was made at the start, on a worker. The free name is looked up here, on the window's thread:
-        // at most `COPIES_MAX` + 2 checks, as few as the copies of the name the folder holds.
-        // sync-ok: a bounded name check, once per download
-        let path = self.downloads.begin(id, url, file, now, Path::exists);
+        // The folder was made at the start, on a worker; it is made here only when it is gone (a download in the
+        // first moment, or the folder was deleted), and a folder that cannot be made refuses the download. The free
+        // name is looked up here, on the window's thread: at most `COPIES_MAX` + 2 checks, as few as the copies of
+        // the name the folder holds.
+        // sync-ok: one folder check and a bounded name check, once per download
+        let ready = self.downloads.folder().is_some_and(|f| {
+            f.is_dir()
+                || std::fs::create_dir_all(f)
+                    .inspect_err(|e| log::warn!("the downloads folder could not be made: {e}"))
+                    .is_ok()
+        });
+        let path = if ready {
+            self.downloads.begin(id, url, file, now, Path::exists)
+        } else {
+            None
+        };
         if path.is_none() {
             log::info!("a download was refused (no folder, or no free name)");
         }
@@ -2889,8 +2901,8 @@ mod tests {
     }
 
     #[test]
-    fn a_download_never_makes_the_folder_on_the_windows_thread() {
-        // The folder is made once at the start, on a worker; a download only looks for a free name.
+    fn a_missing_folder_is_made_and_one_that_cannot_be_refuses() {
+        // The folder is made at the start, on a worker; a download makes it only when it is gone.
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("new").join("dl");
         let (mut s, fake, _) = shell_with(Some(folder.clone()));
@@ -2901,11 +2913,23 @@ mod tests {
             host: String::new(),
             url: "http://a/x.bin".into(),
         });
-        assert!(!folder.exists());
+        assert!(folder.is_dir());
         assert!(
             fake.calls()
                 .contains(&Call::Download(1, Some(folder.join("x.bin"))))
         );
+        // A file where the folder should be: refused.
+        let blocked = dir.path().join("file");
+        std::fs::write(&blocked, b"").unwrap();
+        let (mut s, fake, _) = shell_with(Some(blocked));
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 2,
+            file: "x.bin".into(),
+            host: String::new(),
+            url: "http://a/x.bin".into(),
+        });
+        assert!(fake.calls().contains(&Call::Download(2, None)));
     }
 
     #[test]

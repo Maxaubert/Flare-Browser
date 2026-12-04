@@ -1694,7 +1694,7 @@ fn wire_find_downloads(app: &AppWindow) {
 }
 
 /// Makes the downloads folder once, at the start, on a worker of its own: a folder on a slow or offline share never
-/// holds up the window. A download that comes before it is made fails in the engine and says so in its row.
+/// holds up the window. A download that comes before it is made makes it then (`Shell::begin_download`).
 fn make_folder_on_worker(folder: std::path::PathBuf) {
     let spawned = std::thread::Builder::new()
         .name("fb-downloads-folder".into())
