@@ -6,12 +6,14 @@
 //! single-instance lock (a second launch hands its address to the first and exits), then the window
 //! (at its saved size and place) and the engine, with the saved tabs. Everything the app writes is under
 //! the profile folder (spec section 6): `session.json` (the tabs, saved on a short delay after each change
-//! and at the quit) and `window.json` (the window's normal size, place and maximised flag). A Windows log-off or
-//! shutdown writes both at once.
+//! and at the quit), `window.json` (the window's normal size, place and maximised flag) and `browser.db`
+//! (history and bookmarks, written by the store's own thread: the window never waits on it). A Windows log-off
+//! or shutdown writes them at once.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod args;
 mod e2e;
+mod library;
 mod png_image;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
@@ -26,6 +28,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fb_store::Db;
 use fb_web::host::{HostConfig, WebHost, installed_runtime};
 use fb_web::{Sink, WebEvent};
 use fb_win::job::Job;
@@ -45,7 +48,8 @@ use fb_web::Nav;
 use slint::Model;
 
 use crate::args::Args;
-use crate::shell::{ExtPlan, MenuItem, RowView, Security, Shell, UiAct};
+use crate::library::StoreOp;
+use crate::shell::{ExtPlan, MenuItem, RowView, Security, Shell, ShellView, UiAct};
 
 slint::include_modules!();
 
@@ -191,6 +195,8 @@ fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
 
 /// How long the pointer rests on an icon before its tooltip shows.
 const TIP_WAIT: Duration = Duration::from_millis(450);
+/// The longest a quit waits for `browser.db`'s thread to finish its queue and close the file.
+const DB_CLOSE_WITHIN: Duration = Duration::from_secs(3);
 /// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
 const TIP_MARGIN: f32 = 12.0;
 
@@ -227,7 +233,29 @@ struct Ctl {
     window_saved: Option<WindowState>,
     /// The window is ending: nothing more is saved (the views' last words must not write a session).
     ending: bool,
+    /// `browser.db`'s thread.
+    db: Arc<Db>,
+    /// The records' rows as last handed to the window (set again only when they change).
+    shown: Shown,
+    /// Where the bookmark menu opens (logical pixels, window coordinates).
+    bookmark_menu_at: (f32, f32),
 }
+
+/// The records' rows the window shows now.
+#[derive(Default)]
+struct Shown {
+    suggestions: Vec<SuggestRow>,
+    history: Vec<HistRow>,
+    history_open: bool,
+    bookmarks: Vec<BookmarkItem>,
+    menu: Vec<slint::SharedString>,
+    /// What the rows were made from: the records' key and, while the history page is open, the minute (its
+    /// "min ago" text moves on with the clock). None: not made yet.
+    key: Option<ShownKey>,
+}
+
+/// `Shell::records_key` and the minute, when the history page is open.
+type ShownKey = ((u64, Option<i64>), Option<i64>);
 
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
@@ -266,9 +294,126 @@ impl Ctl {
                         self.shell.focus_page();
                     }
                 }
+                UiAct::FocusHistory => {
+                    if let Some(app) = self.app.upgrade() {
+                        if !self.e2e {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The page was blank, the field empty: the search starts empty.
+                        app.set_history_query("".into());
+                        app.invoke_focus_history();
+                    }
+                }
             }
         }
         self.sync();
+    }
+
+    /// Hands what the shell wants of the store to the store's thread. A read's answer comes back on the
+    /// window's thread.
+    fn dispatch_store(&mut self) {
+        for op in self.shell.take_store_ops() {
+            match op {
+                StoreOp::Write(w) => self.db.write(w),
+                StoreOp::Read { token, read } => self.db.read(
+                    read,
+                    Box::new(move |answer| {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            with_ctl(move |c| {
+                                if c.shell.on_store(token, answer) {
+                                    c.sync();
+                                }
+                            })
+                        });
+                    }),
+                ),
+            }
+        }
+    }
+
+    /// Shows the records: the star, the suggestions, the history page, the bookmarks and their menu.
+    fn show_records(&mut self, app: &AppWindow, v: &ShellView) {
+        app.set_can_star(v.can_star);
+        app.set_starred(v.starred);
+        let now = library::now_ms();
+        let records = self.shell.records_key();
+        let minute = self.shell.library().history_open().then_some(now / 60_000);
+        let key = Some((records, minute));
+        if key == self.shown.key {
+            return;
+        }
+        self.shown.key = key;
+        let v = self.shell.records();
+        let suggestions: Vec<SuggestRow> = v
+            .suggestions
+            .iter()
+            .enumerate()
+            .map(|(i, s)| SuggestRow {
+                title: s.title.as_str().into(),
+                url: s.url.as_str().into(),
+                bookmarked: s.bookmarked,
+                selected: v.suggest_selected == Some(i),
+            })
+            .collect();
+        if suggestions != self.shown.suggestions {
+            app.set_suggestions(slint::ModelRc::new(slint::VecModel::from(
+                suggestions.clone(),
+            )));
+            self.shown.suggestions = suggestions;
+        }
+        let open = v.history.is_some();
+        if open != self.shown.history_open {
+            app.set_history_open(open);
+            self.shown.history_open = open;
+        }
+        let history: Vec<HistRow> = v
+            .history
+            .as_ref()
+            .map(|h| {
+                h.entries
+                    .iter()
+                    .map(|e| HistRow {
+                        title: e.title.as_str().into(),
+                        url: e.url.as_str().into(),
+                        when: library::ago(e.last_visit, now).into(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if history != self.shown.history {
+            app.set_history_rows(slint::ModelRc::new(slint::VecModel::from(history.clone())));
+            self.shown.history = history;
+        }
+        app.set_history_loaded(v.history.as_ref().is_some_and(|h| h.loaded));
+        let bookmarks: Vec<BookmarkItem> = v
+            .bookmarks
+            .iter()
+            .map(|b| BookmarkItem {
+                title: b.title.as_str().into(),
+                folder: b.folder,
+                open: b.open,
+                inner: b.inner,
+            })
+            .collect();
+        if bookmarks != self.shown.bookmarks {
+            app.set_bookmarks(slint::ModelRc::new(slint::VecModel::from(
+                bookmarks.clone(),
+            )));
+            self.shown.bookmarks = bookmarks;
+        }
+        let menu: Vec<slint::SharedString> =
+            v.bookmark_menu.iter().map(|m| m.as_str().into()).collect();
+        if menu != self.shown.menu {
+            app.set_bookmark_menu_x(self.bookmark_menu_at.0);
+            app.set_bookmark_menu_y(self.bookmark_menu_at.1);
+            app.set_bookmark_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
+            self.shown.menu = menu;
+        }
     }
 
     /// Shows the shell's state in the window and writes the e2e state.
@@ -336,6 +481,8 @@ impl Ctl {
             app.set_still(img);
         }
         app.set_show_still(v.show_still);
+        self.show_records(&app, &v);
+        self.dispatch_store();
         self.persist();
         self.write_state();
     }
@@ -649,6 +796,80 @@ impl Ctl {
                 self.apply(acts);
             }
             Cmd::Cdp { method, params } => self.shell.run_cdp(id, &method, &params),
+            Cmd::Type(text) => {
+                // The field takes the keys, then the text is typed into it (the same path as the field's own
+                // edit: its text, then the handler).
+                self.apply(vec![UiAct::FocusAddress]);
+                app.invoke_type_address(text.as_str().into());
+                self.shell.address_typed(&text);
+            }
+            Cmd::SuggestMove(d) => self.shell.suggest_move(d),
+            Cmd::SuggestPick(i) => {
+                let acts = self.shell.pick_suggestion(i);
+                self.apply(acts);
+            }
+            Cmd::Star => {
+                self.shell.toggle_star();
+            }
+            Cmd::HistorySearch(text) => {
+                app.set_history_query(text.as_str().into());
+                self.shell.history_search(&text);
+            }
+            Cmd::HistoryDelete(i) => self.shell.history_delete(i),
+            Cmd::HistoryLast(minutes) => self.shell.history_delete_last(minutes),
+            Cmd::HistoryClear => self.shell.history_clear(),
+            Cmd::HistoryOpen(i) => {
+                let acts = self.shell.history_open_row(i);
+                self.apply(acts);
+            }
+            Cmd::HistoryClose => {
+                self.shell.close_history();
+                self.apply(vec![UiAct::FocusPage]);
+            }
+            Cmd::BookmarkClick(i) => {
+                let acts = self.shell.bookmark_click(i);
+                self.apply(acts);
+            }
+            Cmd::BookmarkFolder => self.shell.add_bookmark_folder(),
+            Cmd::BookmarkMenu(i) => {
+                self.bookmark_menu_at = (40.0, 200.0);
+                self.shell.open_bookmark_menu(i);
+            }
+            Cmd::BookmarkMenuPick(i) => {
+                let acts = self.shell.bookmark_menu_pick(i);
+                self.apply(acts);
+            }
+            // Real input through the window: Slint routes it to the element that holds the keys or is under the
+            // point, so the `.slint` bindings and their callbacks run as for the person (nothing reaches the
+            // system's input: the window stays parked and unfocused).
+            Cmd::Keys(text) => {
+                self.apply(vec![UiAct::FocusAddress]);
+                for c in text.chars() {
+                    key_event(&app, slint::SharedString::from(c.to_string()));
+                }
+            }
+            Cmd::Press(name) => {
+                use slint::platform::Key;
+                let k = match name.as_str() {
+                    "down" => Key::DownArrow,
+                    "up" => Key::UpArrow,
+                    "enter" => Key::Return,
+                    _ => Key::Escape,
+                };
+                key_event(&app, slint::SharedString::from(k));
+            }
+            Cmd::ClickSuggestion(i) => {
+                let x = app.get_suggest_x() + 40.0;
+                let y = app.get_suggest_y() + 4.0 + 34.0 * i as f32 + 17.0;
+                click_at(&app, x, y);
+            }
+            Cmd::ClickPage => {
+                let r = page_rect(&app);
+                let scale = app.window().scale_factor();
+                let x = (r.x as f32 + r.w as f32 / 2.0) / scale;
+                let y = (r.y as f32 + r.h as f32 / 2.0) / scale;
+                click_at(&app, x, y);
+            }
         }
         self.cmd_done = id;
         self.sync();
@@ -659,11 +880,28 @@ impl Ctl {
         // The session and the window are written now, before the views go: what they say while they end
         // must not change the saved tabs.
         if !self.ending {
+            let t0 = Instant::now();
             self.persist();
             self.observe_window();
+            self.shell.flush_records();
+            self.dispatch_store();
             self.ending = true;
             self.store.flush();
             self.window_store.flush();
+            let saved = t0.elapsed();
+            // The records written so far reach the file; its thread ends and the file is closed. A quit never
+            // waits on the file for long: past the limit the thread is left to finish as the process ends.
+            let t1 = Instant::now();
+            let closed = self.db.close_within(DB_CLOSE_WITHIN);
+            log::info!(
+                "quit: session and window saved in {saved:?}, the records {} in {:?}",
+                if closed {
+                    "closed"
+                } else {
+                    "not closed (left)"
+                },
+                t1.elapsed()
+            );
         }
         // The hand-off pipe stops before the views go: a second launch from now on fails its hand-off (and
         // says so) instead of handing an address to a window that is going.
@@ -672,12 +910,41 @@ impl Ctl {
                 .ok()
                 .and_then(|mut l| l.as_mut().and_then(|l| l.server.take()))
         });
+        let t2 = Instant::now();
         if let Some(s) = server {
             s.stop();
         }
         self.shell.close_all();
+        log::info!(
+            "quit: the hand-off pipe stopped and the views closed in {:?}",
+            t2.elapsed()
+        );
         let _ = slint::quit_event_loop();
     }
+}
+
+/// One key pressed and let go, through the window (e2e).
+fn key_event(app: &AppWindow, text: slint::SharedString) {
+    use slint::platform::WindowEvent;
+    let w = app.window();
+    w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    w.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// A left click at a logical point of the window, through the window (e2e).
+fn click_at(app: &AppWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    let w = app.window();
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
 }
 
 thread_local! {
@@ -771,9 +1038,11 @@ fn run(
     {
         s.stop();
     }
+    let t0 = Instant::now();
     CTL.with(|c| c.borrow_mut().take());
     drop(boot);
     drop(app);
+    log::info!("the controller and the window let go in {:?}", t0.elapsed());
     if let Some(job) = job {
         wait_for_engine(job);
     }
@@ -934,6 +1203,7 @@ fn wire_window(app: &AppWindow) {
         }
     });
     wire_tabs(app);
+    wire_records(app);
     app.on_close_clicked(|| {
         with_ctl(Ctl::shut_down);
         if CTL.with(|c| c.borrow().is_none()) {
@@ -1051,6 +1321,138 @@ fn wire_tabs(app: &AppWindow) {
     });
 }
 
+/// The star, the suggestions, the history page and the bookmarks.
+fn wire_records(app: &AppWindow) {
+    app.on_typed(|text| {
+        let text = text.to_string();
+        with_ctl(move |c| {
+            c.shell.address_typed(&text);
+            c.sync();
+        })
+    });
+    app.on_suggest_move(|d| {
+        with_ctl(move |c| {
+            c.shell.suggest_move(d);
+            c.sync();
+        })
+    });
+    app.on_suggest_picked(|i| {
+        with_ctl(move |c| {
+            let acts = c
+                .shell
+                .pick_suggestion(usize::try_from(i).unwrap_or(usize::MAX));
+            c.apply(acts);
+        })
+    });
+    // The field lets the keys go (its own blur then closes the list) and the page takes them.
+    app.on_suggest_dismissed(|| {
+        with_ctl(|c| {
+            c.shell.end_suggest();
+            c.apply(vec![UiAct::FocusPage]);
+        })
+    });
+    app.on_address_blurred(|| {
+        with_ctl(|c| {
+            c.shell.end_suggest();
+            c.sync();
+        })
+    });
+    app.on_star_clicked(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            c.shell.toggle_star();
+            c.sync();
+        })
+    });
+    app.on_history_search(|text| {
+        let text = text.to_string();
+        with_ctl(move |c| {
+            c.shell.history_search(&text);
+            c.sync();
+        })
+    });
+    app.on_history_delete(|i| {
+        with_ctl(move |c| {
+            c.hide_tip();
+            c.shell
+                .history_delete(usize::try_from(i).unwrap_or(usize::MAX));
+            c.sync();
+        })
+    });
+    app.on_history_open_row(|i| {
+        with_ctl(move |c| {
+            let acts = c
+                .shell
+                .history_open_row(usize::try_from(i).unwrap_or(usize::MAX));
+            c.apply(acts);
+        })
+    });
+    app.on_history_clear(|| {
+        with_ctl(|c| {
+            c.shell.history_clear();
+            c.sync();
+        })
+    });
+    app.on_history_last_hour(|| {
+        with_ctl(|c| {
+            c.shell.history_delete_last(60);
+            c.sync();
+        })
+    });
+    app.on_history_last_day(|| {
+        with_ctl(|c| {
+            c.shell.history_delete_last(24 * 60);
+            c.sync();
+        })
+    });
+    app.on_history_close(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            c.shell.close_history();
+            c.apply(vec![UiAct::FocusPage]);
+        })
+    });
+    app.on_bookmark_clicked(|i| {
+        with_ctl(move |c| {
+            c.hide_tip();
+            let acts = c
+                .shell
+                .bookmark_click(usize::try_from(i).unwrap_or(usize::MAX));
+            c.apply(acts);
+        })
+    });
+    app.on_bookmark_menu(|i, x, y| {
+        with_ctl(move |c| {
+            c.hide_tip();
+            c.bookmark_menu_at = (x, y);
+            c.shell
+                .open_bookmark_menu(usize::try_from(i).unwrap_or(usize::MAX));
+            c.sync();
+        })
+    });
+    app.on_bookmark_folder(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            c.shell.add_bookmark_folder();
+            c.sync();
+        })
+    });
+    app.on_bookmark_menu_picked(|i| {
+        with_ctl(move |c| {
+            let acts = c
+                .shell
+                .bookmark_menu_pick(usize::try_from(i).unwrap_or(usize::MAX));
+            c.apply(acts);
+        })
+    });
+    app.on_bookmark_menu_dismissed(|| {
+        with_ctl(|c| {
+            c.shell.close_bookmark_menu();
+            c.sync();
+        })
+    });
+}
+
 /// Ctrl is held down now (the physical key, wherever the keyboard is: the page's process gets the key
 /// messages, so this thread's own key state would be stale).
 fn ctrl_held() -> bool {
@@ -1139,11 +1541,22 @@ fn start(
     ));
     // A log-off or a shutdown flushes both stores on the watch's own thread (Windows ends the app right
     // after): the last save of the session and the window is on the disk, not still in its delay.
+    // The records' own thread opens `browser.db` (the window never waits on the file).
+    let db = Arc::new(Db::open(profile.join(names::DB_FILE)));
     let session_end = SessionEndWatch::start({
-        let (store, window_store) = (Arc::clone(&store), Arc::clone(&window_store));
+        let (store, window_store, db) = (
+            Arc::clone(&store),
+            Arc::clone(&window_store),
+            Arc::clone(&db),
+        );
         move || {
             store.flush();
             window_store.flush();
+            // Known limit (accepted): this runs on the watch's thread, so records the window has not handed to
+            // the store's thread yet are not in this flush: those queued since its last event (at most one
+            // event's worth) and a title still waiting for its gap (`library::TITLE_GAP_MS`). Handing them over would mean waiting on the window's thread while
+            // Windows is ending the session; losing the last event's visit is the smaller cost.
+            db.flush(Duration::from_secs(2));
             log::info!("the Windows session ends: saved");
         }
     });
@@ -1183,6 +1596,9 @@ fn start(
         normal: NormalBounds::new(),
         window_saved: None,
         ending: false,
+        db,
+        shown: Shown::default(),
+        bookmark_menu_at: (0.0, 0.0),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
     ctl.borrow_mut().sync();
