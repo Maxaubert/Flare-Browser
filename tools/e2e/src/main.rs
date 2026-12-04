@@ -1,6 +1,6 @@
 //! fb-e2e: the headless end-to-end runner (the pattern of Flare's `tools/e2e`, written new).
 //!
-//! `fb-e2e --exe <path>\FlareBrowser.exe [--list] [--keep] [filter ...]`
+//! `fb-e2e --exe <path>\FlareBrowser.exe [--list] [--keep] [--real-ext <crx, zip or folder>] [filter ...]`
 //!
 //! Each scenario starts the app with `--e2e` and a throwaway `--user-data-dir`, inside a Job Object of
 //! the runner's with kill-on-close, and talks to it through the e2e hook folder (`<profile>\e2e\`: the
@@ -8,8 +8,10 @@
 //! 127.0.0.1. The app's window is parked off-screen and unfocusable; a scenario fails if it is not.
 //! Processes are found and ended by job and PID only, never by name (build rule 4).
 
+mod ext;
 mod server;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode};
 use std::time::{Duration, Instant};
@@ -17,7 +19,9 @@ use std::time::{Duration, Instant};
 use fb_win::job::Job;
 use serde_json::Value;
 
-use fb_win::names::{E2E_QUIT_FILE as QUIT_FILE, E2E_STATE_FILE as STATE_FILE};
+use fb_win::names::{
+    E2E_QUIT_FILE as QUIT_FILE, E2E_SCRIPT_FILE as SCRIPT_FILE, E2E_STATE_FILE as STATE_FILE,
+};
 /// The title of the boot page.
 const BOOT_TITLE: &str = "fb-e2e boot";
 
@@ -25,18 +29,21 @@ struct Opts {
     exe: PathBuf,
     keep: bool,
     list: bool,
+    real_ext: Option<PathBuf>,
     filters: Vec<String>,
 }
 
 fn parse() -> Result<Opts, String> {
     let mut exe = None;
     let (mut keep, mut list, mut filters) = (false, false, Vec::new());
+    let mut real_ext = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--exe" => exe = it.next().map(PathBuf::from),
             "--keep" => keep = true,
             "--list" => list = true,
+            "--real-ext" => real_ext = it.next().map(PathBuf::from),
             f if f.starts_with('-') => return Err(format!("unknown flag {f}")),
             f => filters.push(f.to_string()),
         }
@@ -50,19 +57,39 @@ fn parse() -> Result<Opts, String> {
         exe,
         keep,
         list,
+        real_ext,
         filters,
     })
 }
 
 type Scenario = fn(&Ctx) -> Result<(), String>;
 
-const SCENARIOS: &[(&str, Scenario)] = &[("boot", boot), ("reap", reap), ("fail-exit", fail_exit)];
+/// What a scenario needs beyond the exe and the test server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    Nothing,
+    /// A real extension given with `--real-ext` (never in CI: it is fetched by hand, never committed).
+    RealExt,
+}
+
+const SCENARIOS: &[(&str, Scenario, Needs)] = &[
+    ("boot", boot, Needs::Nothing),
+    ("reap", reap, Needs::Nothing),
+    ("fail-exit", fail_exit, Needs::Nothing),
+    ("ext-content-script", ext::content_script, Needs::Nothing),
+    ("ext-service-worker", ext::service_worker, Needs::Nothing),
+    ("ext-popup", ext::popup, Needs::Nothing),
+    ("ext-tabs-api", ext::tabs_api, Needs::Nothing),
+    ("ext-persist", ext::persist, Needs::Nothing),
+    ("ext-real", ext::real, Needs::RealExt),
+];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
 struct Ctx {
     exe: PathBuf,
     base: String,
     keep: bool,
+    real_ext: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -75,12 +102,12 @@ fn main() -> ExitCode {
     };
     let chosen: Vec<_> = SCENARIOS
         .iter()
-        .filter(|(name, _)| {
+        .filter(|(name, _, _)| {
             opts.filters.is_empty() || opts.filters.iter().any(|f| name.contains(f.as_str()))
         })
         .collect();
     if opts.list {
-        for (name, _) in &chosen {
+        for (name, _, _) in &chosen {
             println!("{name}");
         }
         return ExitCode::SUCCESS;
@@ -100,9 +127,15 @@ fn main() -> ExitCode {
         exe: opts.exe,
         base,
         keep: opts.keep,
+        real_ext: opts.real_ext,
     };
-    let mut failed = 0;
-    for (name, run) in &chosen {
+    let (mut failed, mut skipped) = (0, 0);
+    for (name, run, needs) in &chosen {
+        if *needs == Needs::RealExt && ctx.real_ext.is_none() {
+            skipped += 1;
+            println!("SKIP {name}: needs --real-ext <crx, zip or folder>");
+            continue;
+        }
         let t0 = Instant::now();
         match run(&ctx) {
             Ok(()) => println!("PASS {name} ({} ms)", t0.elapsed().as_millis()),
@@ -112,10 +145,10 @@ fn main() -> ExitCode {
             }
         }
     }
+    let run = chosen.len() - skipped;
     println!(
-        "{} scenarios run: {} passed, {failed} failed",
-        chosen.len(),
-        chosen.len() - failed
+        "{run} scenarios run: {} passed, {failed} failed, {skipped} skipped",
+        run - failed
     );
     if failed == 0 {
         ExitCode::SUCCESS
@@ -131,6 +164,8 @@ struct Run {
     child: Child,
     job: Option<Job>,
     keep: bool,
+    /// The last script id used.
+    scripts: u64,
 }
 
 impl Run {
@@ -144,16 +179,45 @@ impl Run {
         url: &str,
         prepare: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<Self, String> {
+        Self::start_with(ctx, url, &[], prepare)
+    }
+
+    /// As `start_in`, with more flags for the app.
+    fn start_with(
+        ctx: &Ctx,
+        url: &str,
+        flags: &[OsString],
+        prepare: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<Self, String> {
         let profile = tempfile::Builder::new()
             .prefix("fb-e2e-")
             .tempdir()
             .map_err(|e| format!("a profile folder: {e}"))?;
         prepare(profile.path()).map_err(|e| format!("the profile could not be prepared: {e}"))?;
+        Self::start_on(ctx, url, flags, profile)
+    }
+
+    /// As `start_with`, on a profile a run before used (see `take_profile`). The old hook files are removed
+    /// first, so the new run neither quits at once nor is read from the old state.
+    fn start_on(
+        ctx: &Ctx,
+        url: &str,
+        flags: &[OsString],
+        profile: tempfile::TempDir,
+    ) -> Result<Self, String> {
+        let hook = profile.path().join(fb_win::names::E2E_FOLDER);
+        for name in [QUIT_FILE, STATE_FILE, SCRIPT_FILE] {
+            let file = hook.join(name);
+            if file.exists() {
+                std::fs::remove_file(&file).map_err(|e| format!("the old {name}: {e}"))?;
+            }
+        }
         let job = Job::kill_on_close().map_err(|e| format!("the runner's job: {e}"))?;
         let mut child = Command::new(&ctx.exe)
             .arg("--e2e")
             .arg("--user-data-dir")
             .arg(profile.path())
+            .args(flags)
             .arg(url)
             .spawn()
             .map_err(|e| format!("the app did not start: {e}"))?;
@@ -169,7 +233,21 @@ impl Run {
             child,
             job: Some(job),
             keep: ctx.keep,
+            scripts: 0,
         })
+    }
+
+    /// Takes the profile out of an ended run, to start another run on it. Waits until nothing is left in
+    /// the job, so the profile is no longer held.
+    fn take_profile(&mut self) -> Result<tempfile::TempDir, String> {
+        let t0 = Instant::now();
+        while !self.job_pids()?.is_empty() {
+            if t0.elapsed() > Duration::from_secs(15) {
+                return Err("the first run's processes did not end".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.profile.take().ok_or_else(|| "no profile".to_string())
     }
 
     fn profile(&self) -> &Path {
@@ -217,6 +295,61 @@ impl Run {
             std::thread::sleep(Duration::from_millis(50));
         }
         Err(format!("no {what} within {within:?}; last state: {last:?}"))
+    }
+
+    /// Has the app run `js` in the page (`popup` false) or the popup view, and gives the script's value
+    /// (the engine's JSON, parsed). Ids start at 1 and count up per run.
+    fn script(&mut self, popup: bool, js: &str) -> Result<Value, String> {
+        self.scripts += 1;
+        let id = self.scripts;
+        let ask = serde_json::json!({
+            "id": id,
+            "view": if popup { "popup" } else { "page" },
+            "js": js,
+        });
+        // Whole, through a temporary name and a rename: the app never reads half a request.
+        let tmp = self.hook().join("script.json.tmp");
+        std::fs::write(&tmp, ask.to_string()).map_err(|e| format!("the script request: {e}"))?;
+        // The app takes one request at a time: wait for the last one to be taken first.
+        let target = self.hook().join(SCRIPT_FILE);
+        let t0 = Instant::now();
+        while target.exists() && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::rename(&tmp, &target).map_err(|e| format!("the script request: {e}"))?;
+        let key = id.to_string();
+        let s = self.wait_for("a script's answer", Duration::from_secs(15), |s| {
+            !s["scripts"][&key].is_null()
+        })?;
+        let answer = &s["scripts"][&key];
+        match (answer["ok"].as_str(), answer["err"].as_str()) {
+            (Some(text), _) => {
+                serde_json::from_str(text).map_err(|e| format!("the script's answer {text}: {e}"))
+            }
+            (_, Some(e)) => Err(format!("the script failed: {e}")),
+            _ => Err(format!("a strange script answer: {answer}")),
+        }
+    }
+
+    /// Runs `js` again and again until `done` holds for its value, or fails with the last value.
+    fn script_until(
+        &mut self,
+        popup: bool,
+        what: &str,
+        js: &str,
+        within: Duration,
+        done: impl Fn(&Value) -> bool,
+    ) -> Result<Value, String> {
+        let t0 = Instant::now();
+        let mut last = Value::Null;
+        while t0.elapsed() < within {
+            last = self.script(popup, js)?;
+            if done(&last) {
+                return Ok(last);
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Err(format!("no {what} within {within:?}; last value: {last}"))
     }
 
     /// Asks the app to quit through the hook and waits for it to end with code 0.

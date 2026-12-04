@@ -3,7 +3,8 @@
 //! puts them up through its events (`host.rs`), so the decisions are tested here without a browser.
 //!
 //! - Navigation: a page's main frame goes to http, https and `about:blank`, or to a `blob:` it made
-//!   itself; its frames go anywhere the engine allows.
+//!   itself; its frames go anywhere the engine allows. An overlay view (an extension popup) may also open
+//!   a page of an extension the engine added in this run ([`extension_page_allowed`]).
 //! - Permissions (camera, microphone, location, notifications and the rest): denied by default
 //!   (spec section 7). Asking in the UI comes with the permission prompt in a later PR.
 
@@ -13,6 +14,24 @@ use crate::url::{navigation_allowed, own_blob};
 /// address or a blob the page made itself; a sub-frame anywhere.
 pub fn nav_allowed(url: &str, from: &str, main: bool) -> bool {
     !main || navigation_allowed(url) || own_blob(url, from)
+}
+
+/// The schemes an extension's own pages use: Chromium's, and the one Edge shows for the same pages.
+pub const EXTENSION_SCHEMES: [&str; 2] = ["chrome-extension", "extension"];
+
+/// May an overlay view (an extension popup, spec section 3) go to `url`? Only to a page of an extension the
+/// engine added in this run, named by its id in `loaded`. A page's main frame never may: an extension page
+/// in a tab comes with the extensions page (PR 9).
+pub fn extension_page_allowed(url: &str, loaded: &[String]) -> bool {
+    let Ok(u) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    EXTENSION_SCHEMES.contains(&u.scheme())
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.port().is_none()
+        && u.host_str()
+            .is_some_and(|h| loaded.iter().any(|id| id.eq_ignore_ascii_case(h)))
 }
 
 /// Whether a permission request of `kind` (the WebView2 `COREWEBVIEW2_PERMISSION_KIND` number) is
@@ -25,6 +44,40 @@ pub fn permission_allowed(kind: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_overlay_opens_only_pages_of_extensions_the_engine_added() {
+        let loaded = vec!["abcdefghijklmnopabcdefghijklmnop".to_string()];
+        assert!(extension_page_allowed(
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+            &loaded
+        ));
+        assert!(extension_page_allowed(
+            "extension://ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP/ui/p.html?x=1",
+            &loaded
+        ));
+        for bad in [
+            "chrome-extension://pppppppppppppppppppppppppppppppp/popup.html",
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop.evil/popup.html",
+            "chrome-extension://u:p@abcdefghijklmnopabcdefghijklmnop/popup.html",
+            "https://abcdefghijklmnopabcdefghijklmnop/popup.html",
+            "chrome://abcdefghijklmnopabcdefghijklmnop/",
+            "javascript:alert(1)",
+            "not a url",
+        ] {
+            assert!(!extension_page_allowed(bad, &loaded), "{bad}");
+        }
+        assert!(!extension_page_allowed(
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+            &[]
+        ));
+        // A page's main frame still never goes to an extension page.
+        assert!(!nav_allowed(
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+            "",
+            true
+        ));
+    }
 
     #[test]
     fn a_main_frame_goes_only_to_web_addresses_and_its_own_blob() {

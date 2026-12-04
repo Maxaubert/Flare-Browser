@@ -30,7 +30,7 @@ use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 
 use crate::args::Args;
-use crate::shell::{Shell, UiAct};
+use crate::shell::{ExtPlan, Shell, UiAct};
 
 slint::include_modules!();
 
@@ -188,13 +188,7 @@ impl Ctl {
             foreground: r.foreground,
             problems: r.problems(),
         };
-        let probe = self.shell.web().probe(shell::TAB);
-        hook.write(&e2e::state_json(
-            self.hwnd,
-            self.shell.page(),
-            probe.as_ref(),
-            &park,
-        ));
+        hook.write(&e2e::shell_json(self.hwnd, &self.shell, &park));
     }
 
     /// The window is ending: the views and the browser go, then the event loop.
@@ -340,6 +334,26 @@ fn wire_window(app: &AppWindow) {
     });
 }
 
+/// The extension the probe flags ask for: its folder made absolute (the engine needs a full path) and
+/// its popup page from the manifest. A manifest this app refuses is noted; the engine is asked anyway, so
+/// the probe records the engine's own answer.
+fn ext_plan(folder: &Path, open_popup: bool) -> ExtPlan {
+    let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let (popup, manifest_error) = match fb_ext::Manifest::read_dir(&folder) {
+        Ok(m) => (m.popup().map(str::to_string), None),
+        Err(e) => {
+            log::warn!("the extension's manifest: {e}");
+            (None, Some(e.to_string()))
+        }
+    };
+    ExtPlan {
+        folder,
+        popup,
+        open_popup,
+        manifest_error,
+    }
+}
+
 /// The start, once the native window exists: its styles, the engine, the e2e hook, the timers and the
 /// hand-off pipe.
 fn start(
@@ -380,6 +394,14 @@ fn start(
         None
     };
     let mut shell = Shell::new(Box::new(host), e2e);
+    if args.probe_flags_ignored() {
+        log::warn!(
+            "--load-extension and --ext-popup work only with --e2e and --user-data-dir: ignored"
+        );
+    }
+    if let Some((folder, popup)) = args.probe_extension() {
+        shell = shell.with_extension(ext_plan(folder, popup));
+    }
     shell.open(&args::start_url(args.url.as_deref()), page_rect(app));
     let ctl = Rc::new(RefCell::new(Ctl {
         app: app.as_weak(),
@@ -392,7 +414,8 @@ fn start(
 
     let mut timers = Vec::new();
     // The window's place on the screen, looked at four times a second: a move tells the engine, so the
-    // popups it draws itself (a select's list) open at the right place.
+    // popups it draws itself (a select's list) open at the right place. The same timer gives up on an
+    // extension the engine has not answered for (`Shell::tick`).
     let moved = slint::Timer::default();
     {
         let weak = app.as_weak();
@@ -407,6 +430,12 @@ fn start(
                     *last.borrow_mut() = now;
                     with_ctl(|c| c.shell.parent_moved());
                 }
+                // The engine's answer for an extension may never come: the page then loads anyway.
+                with_ctl(|c| {
+                    if c.shell.tick(std::time::Instant::now()) {
+                        c.write_state();
+                    }
+                });
             },
         );
     }
@@ -422,6 +451,11 @@ fn start(
                     if c.hook.as_ref().is_some_and(e2e::Hook::quit_asked) {
                         log::info!("e2e: quit asked");
                         c.shut_down();
+                        return;
+                    }
+                    if let Some(ask) = c.hook.as_ref().and_then(e2e::Hook::take_script) {
+                        c.shell.run_script(ask.popup, ask.id, &ask.js);
+                        c.write_state();
                     }
                 })
             },
