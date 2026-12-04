@@ -1,7 +1,10 @@
 //! The tiny test server: plain HTTP/1.1 on 127.0.0.1 at a free port, one thread per connection.
 //! It serves the e2e pages from memory and nothing else. Every answer closes its connection.
+//!
+//! Two pages play a site with a login (PR 4): `/login` sets a lasting, HttpOnly cookie (a script cannot
+//! read it; only the server sees it come back), and `/whoami` answers by that cookie, in its title.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 
 /// The pages, by path: (path, title, body).
@@ -77,27 +80,69 @@ pub fn page(path: &str) -> Option<String> {
     })
 }
 
+/// The login cookie `/login` sets: a lasting one (a session cookie may end with the browser).
+pub const LOGIN_COOKIE: &str = "fb_login=yes";
+/// `/whoami`'s titles.
+pub const LOGGED_IN: &str = "fb-e2e logged in";
+pub const LOGGED_OUT: &str = "fb-e2e logged out";
+/// `/login`'s title.
+pub const LOGIN_DONE: &str = "fb-e2e login done";
+
+fn html(title: &str, body: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body>{body}</body></html>"
+    )
+}
+
+/// The answer to `path` given the request's `Cookie` header: status, extra headers and body.
+pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
+    let bare = path.split(['?', '#']).next().unwrap_or("");
+    match bare {
+        "/login" => (
+            "200 OK",
+            format!("Set-Cookie: {LOGIN_COOKIE}; Max-Age=86400; Path=/; HttpOnly\r\n"),
+            html(LOGIN_DONE, "<p>Logged in.</p>"),
+        ),
+        "/whoami" => {
+            let logged_in = cookie.split(';').any(|c| c.trim() == LOGIN_COOKIE);
+            let title = if logged_in { LOGGED_IN } else { LOGGED_OUT };
+            ("200 OK", String::new(), html(title, "<p>Who am I?</p>"))
+        }
+        _ => match page(path) {
+            Some(b) => ("200 OK", String::new(), b),
+            None => (
+                "404 Not Found",
+                String::new(),
+                "<!doctype html><title>404</title>".to_string(),
+            ),
+        },
+    }
+}
+
+/// The longest request head read (the request line and the headers); the rest is ignored.
+const HEAD_MAX: usize = 16 * 1024;
+
 fn answer(stream: TcpStream) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut reader = BufReader::new(stream.try_clone()?).take(HEAD_MAX as u64);
     let mut line = String::new();
     reader.read_line(&mut line)?;
-    // Read the headers to the blank line, so the client is not cut off mid-send.
+    // Read the headers to the blank line, so the client is not cut off mid-send; the cookie is kept.
     let mut header = String::new();
+    let mut cookie = String::new();
     while reader.read_line(&mut header)? > 2 {
+        if let Some((name, value)) = header.split_once(':')
+            && name.trim().eq_ignore_ascii_case("cookie")
+        {
+            cookie = value.trim().to_string();
+        }
         header.clear();
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
-    let (status, body) = match page(path) {
-        Some(b) => ("200 OK", b),
-        None => (
-            "404 Not Found",
-            "<!doctype html><title>404</title>".to_string(),
-        ),
-    };
+    let (status, extra, body) = respond(path, &cookie);
     let mut out = stream;
     write!(
         out,
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{extra}Connection: close\r\n\r\n{body}",
         body.len()
     )?;
     out.flush()
@@ -106,7 +151,6 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
     #[test]
     fn the_boot_page_has_its_title_and_others_are_missing() {
@@ -116,6 +160,22 @@ mod tests {
                 .contains("<title>fb-e2e boot</title>")
         );
         assert!(page("/nope").is_none());
+    }
+
+    #[test]
+    fn the_login_pages_answer_by_the_cookie() {
+        let (_, set, body) = respond("/login", "");
+        assert!(set.contains("fb_login=yes; Max-Age=86400"));
+        assert!(set.contains("HttpOnly"));
+        assert!(body.contains(LOGIN_DONE));
+        assert!(respond("/whoami", "").2.contains(LOGGED_OUT));
+        assert!(
+            respond("/whoami", "a=b; fb_login=yes")
+                .2
+                .contains(LOGGED_IN)
+        );
+        assert!(respond("/whoami", "fb_login=yesno").2.contains(LOGGED_OUT));
+        assert_eq!(respond("/nope", "").0, "404 Not Found");
     }
 
     #[test]
