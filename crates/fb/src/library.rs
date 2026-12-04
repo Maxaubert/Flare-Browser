@@ -1,0 +1,684 @@
+//! The browser's own records as the window sees them: the bookmarks (a copy in memory, so the star and the
+//! sidebar never wait on the file), the address bar's suggestions and the history page. Pure: it never
+//! touches the store. What it wants done is queued as [`StoreOp`]s that the glue hands to the store's thread
+//! (`fb_store::Db`); a read's answer comes back through [`Library::on_answer`] with the token it was sent
+//! with, and an answer to an older question (a suggestion for text since typed over) is dropped.
+
+use std::collections::BTreeSet;
+
+use fb_store::{Answer, Bookmark, BookmarkError, Bookmarks, HistoryEntry, Read, Suggestion, Write};
+
+/// How many suggestions the address bar shows at most.
+pub const SUGGESTIONS_MAX: usize = 8;
+/// How many rows the history page shows at most.
+pub const HISTORY_ROWS: usize = 300;
+/// The title a new folder gets.
+pub const NEW_FOLDER: &str = "New folder";
+
+/// One thing for the store.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StoreOp {
+    Write(Write),
+    /// A read; its answer comes back with `token`.
+    Read {
+        token: u64,
+        read: Read,
+    },
+}
+
+/// The address bar's suggestion list.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Suggest {
+    /// The text the list is for.
+    text: String,
+    /// The question asked for it.
+    token: u64,
+    items: Vec<Suggestion>,
+    /// The row picked by the arrow keys.
+    selected: Option<usize>,
+}
+
+/// The history page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HistoryPage {
+    /// The search text.
+    pub query: String,
+    token: u64,
+    pub entries: Vec<HistoryEntry>,
+    /// An answer for the newest search has come.
+    pub loaded: bool,
+}
+
+/// One row of the sidebar's bookmarks section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookmarkRow {
+    pub id: i64,
+    pub title: String,
+    pub url: String,
+    pub folder: bool,
+    /// A folder shows its pages.
+    pub open: bool,
+    /// Inside a folder.
+    pub inner: bool,
+}
+
+/// One action of the bookmark menu (a right click on a bookmark row).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BookmarkAct {
+    OpenNewTab,
+    Remove,
+    /// Moves a page to the folder (none: the top).
+    MoveTo(Option<i64>),
+}
+
+#[derive(Debug, Default)]
+pub struct Library {
+    ops: Vec<StoreOp>,
+    next_token: u64,
+    /// None until the store's answer came.
+    bookmarks: Option<Bookmarks>,
+    bookmarks_token: Option<u64>,
+    open_folders: BTreeSet<i64>,
+    suggest: Suggest,
+    history: Option<HistoryPage>,
+    /// What the store last said went wrong.
+    error: Option<String>,
+}
+
+impl Library {
+    /// Asks the store for the bookmarks.
+    pub fn start(&mut self) {
+        let token = self.ask(Read::Bookmarks);
+        self.bookmarks_token = Some(token);
+    }
+
+    fn ask(&mut self, read: Read) -> u64 {
+        self.next_token += 1;
+        let token = self.next_token;
+        self.ops.push(StoreOp::Read { token, read });
+        token
+    }
+
+    fn write(&mut self, w: Vec<Write>) {
+        self.ops.extend(w.into_iter().map(StoreOp::Write));
+    }
+
+    /// What the store is to do now (taken, so each is sent once).
+    pub fn take_ops(&mut self) -> Vec<StoreOp> {
+        std::mem::take(&mut self.ops)
+    }
+
+    /// The store's answer to the question `token`. True when what the window shows changed.
+    pub fn on_answer(&mut self, token: u64, answer: Answer) -> bool {
+        match answer {
+            Answer::Failed(why) => {
+                log::warn!("the store could not answer: {why}");
+                self.error = Some(why);
+                true
+            }
+            Answer::Bookmarks(list) if self.bookmarks_token == Some(token) => {
+                self.bookmarks_token = None;
+                self.bookmarks = Some(Bookmarks::new(list));
+                true
+            }
+            Answer::Suggest(items)
+                if self.suggest.token == token && !self.suggest.text.is_empty() =>
+            {
+                self.suggest.items = items;
+                self.suggest.selected = None;
+                true
+            }
+            Answer::History(entries) => match &mut self.history {
+                Some(h) if h.token == token => {
+                    h.entries = entries;
+                    h.loaded = true;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    // ---- history ----
+
+    /// A page was visited at `now` (ms since the Unix epoch).
+    pub fn visit(&mut self, url: &str, title: &str, now: i64) {
+        self.write(vec![Write::Visit {
+            url: url.to_string(),
+            title: title.to_string(),
+            time: now,
+        }]);
+    }
+
+    /// A visited page changed its title.
+    pub fn title(&mut self, url: &str, title: &str) {
+        self.write(vec![Write::Title {
+            url: url.to_string(),
+            title: title.to_string(),
+        }]);
+    }
+
+    pub fn history(&self) -> Option<&HistoryPage> {
+        self.history.as_ref()
+    }
+
+    pub fn history_open(&self) -> bool {
+        self.history.is_some()
+    }
+
+    /// Opens the history page with every address, newest first.
+    pub fn open_history(&mut self) {
+        let token = self.ask(Read::History {
+            text: String::new(),
+            limit: HISTORY_ROWS,
+        });
+        self.history = Some(HistoryPage {
+            token,
+            ..HistoryPage::default()
+        });
+    }
+
+    pub fn close_history(&mut self) {
+        self.history = None;
+    }
+
+    /// The history page's search text changed.
+    pub fn search_history(&mut self, text: &str) {
+        if self.history.is_none() {
+            return;
+        }
+        let token = self.ask(Read::History {
+            text: text.to_string(),
+            limit: HISTORY_ROWS,
+        });
+        if let Some(h) = &mut self.history {
+            h.query = text.to_string();
+            h.token = token;
+            h.loaded = false;
+        }
+    }
+
+    /// Asks again for the page's rows (after a delete).
+    fn refresh_history(&mut self) {
+        if let Some(q) = self.history.as_ref().map(|h| h.query.clone()) {
+            self.search_history(&q);
+        }
+    }
+
+    /// Deletes the history page's row at `index` (the address and all its visits).
+    pub fn delete_history_row(&mut self, index: usize) -> bool {
+        let Some(url) = self
+            .history
+            .as_ref()
+            .and_then(|h| h.entries.get(index))
+            .map(|e| e.url.clone())
+        else {
+            return false;
+        };
+        if let Some(h) = &mut self.history {
+            h.entries.remove(index);
+        }
+        self.write(vec![Write::DeleteUrl(url)]);
+        self.refresh_history();
+        true
+    }
+
+    /// Deletes the visits in `from..to` (ms since the Unix epoch).
+    pub fn delete_range(&mut self, from: i64, to: i64) {
+        self.write(vec![Write::DeleteRange { from, to }]);
+        self.refresh_history();
+    }
+
+    /// Deletes all history.
+    pub fn clear_history(&mut self) {
+        if let Some(h) = &mut self.history {
+            h.entries.clear();
+        }
+        self.write(vec![Write::ClearHistory]);
+        self.refresh_history();
+    }
+
+    /// The address of the history page's row at `index`.
+    pub fn history_url(&self, index: usize) -> Option<String> {
+        self.history
+            .as_ref()
+            .and_then(|h| h.entries.get(index))
+            .map(|e| e.url.clone())
+    }
+
+    // ---- suggestions ----
+
+    /// The address field's text changed while it holds the keys: the store is asked for suggestions. Empty
+    /// text closes the list.
+    pub fn typed(&mut self, text: &str, now: i64) {
+        if text.trim().is_empty() {
+            self.end_suggest();
+            return;
+        }
+        if text == self.suggest.text {
+            return;
+        }
+        let token = self.ask(Read::Suggest {
+            text: text.to_string(),
+            now,
+            limit: SUGGESTIONS_MAX,
+        });
+        self.suggest.text = text.to_string();
+        self.suggest.token = token;
+    }
+
+    /// The list closes (the field let the keys go, Enter, Escape).
+    pub fn end_suggest(&mut self) {
+        self.suggest = Suggest::default();
+    }
+
+    /// The list shows (it has rows for the text typed).
+    pub fn suggesting(&self) -> bool {
+        !self.suggest.items.is_empty() && !self.suggest.text.is_empty()
+    }
+
+    pub fn suggestions(&self) -> &[Suggestion] {
+        if self.suggesting() {
+            &self.suggest.items
+        } else {
+            &[]
+        }
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        self.suggest.selected.filter(|_| self.suggesting())
+    }
+
+    /// The arrow keys: the selection moves by `delta` (down is +1); past either end it goes back to the
+    /// typed text.
+    pub fn move_selection(&mut self, delta: i32) {
+        let n = self.suggest.items.len() as i64;
+        if n == 0 {
+            return;
+        }
+        let at = self.suggest.selected.map_or(-1, |s| s as i64) + i64::from(delta);
+        self.suggest.selected = if (0..n).contains(&at) {
+            Some(at as usize)
+        } else if at < -1 {
+            Some((n - 1) as usize)
+        } else {
+            None
+        };
+    }
+
+    /// The address of the suggestion at `index`.
+    pub fn suggestion_url(&self, index: usize) -> Option<String> {
+        self.suggestions().get(index).map(|s| s.url.clone())
+    }
+
+    // ---- bookmarks ----
+
+    pub fn bookmarks(&self) -> Option<&Bookmarks> {
+        self.bookmarks.as_ref()
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> bool {
+        self.bookmarks
+            .as_ref()
+            .is_some_and(|b| b.is_bookmarked(url))
+    }
+
+    /// The star: bookmarks the page at `url`, or removes its bookmarks. The answer: it is bookmarked now.
+    /// Refused (None) before the store's bookmarks came, and for an address that cannot be one.
+    pub fn toggle_star(&mut self, url: &str, title: &str) -> Option<bool> {
+        let b = self.bookmarks.as_mut()?;
+        if b.is_bookmarked(url) {
+            let w = b.remove_url(url);
+            self.write(w);
+            return Some(false);
+        }
+        let title = if title.trim().is_empty() { url } else { title };
+        match b.add(url, title, None) {
+            Ok((_, w)) => {
+                self.write(w);
+                Some(true)
+            }
+            Err(e) => {
+                log::info!("the page could not be bookmarked: {e}");
+                None
+            }
+        }
+    }
+
+    /// A new folder at the end of the top.
+    pub fn add_folder(&mut self) -> Option<i64> {
+        let b = self.bookmarks.as_mut()?;
+        let (id, w) = b.add_folder(NEW_FOLDER);
+        self.write(w);
+        self.open_folders.insert(id);
+        Some(id)
+    }
+
+    /// Does `act` on the bookmark `id`; the answer is an address to open in a new tab.
+    pub fn bookmark_act(
+        &mut self,
+        id: i64,
+        act: &BookmarkAct,
+    ) -> Result<Option<String>, BookmarkError> {
+        let b = self.bookmarks.as_mut().ok_or(BookmarkError::Missing)?;
+        match act {
+            BookmarkAct::OpenNewTab => {
+                let m = b.get(id).ok_or(BookmarkError::Missing)?;
+                Ok((!m.folder).then(|| m.url.clone()))
+            }
+            BookmarkAct::Remove => {
+                let w = b.remove(id)?;
+                self.write(w);
+                self.open_folders.remove(&id);
+                Ok(None)
+            }
+            BookmarkAct::MoveTo(parent) => {
+                let w = b.move_to(id, *parent)?;
+                self.write(w);
+                if let Some(p) = parent {
+                    self.open_folders.insert(*p);
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// The bookmark menu's actions for `id`, with their labels: open, remove, and a move to each other place.
+    pub fn bookmark_menu(&self, id: i64) -> Vec<(BookmarkAct, String)> {
+        let Some(b) = self.bookmarks.as_ref() else {
+            return Vec::new();
+        };
+        let Some(m) = b.get(id) else {
+            return Vec::new();
+        };
+        let mut v = Vec::new();
+        if !m.folder {
+            v.push((BookmarkAct::OpenNewTab, "Open in a new tab".to_string()));
+        }
+        v.push((
+            BookmarkAct::Remove,
+            if m.folder {
+                "Remove the folder".to_string()
+            } else {
+                "Remove".to_string()
+            },
+        ));
+        if !m.folder {
+            if m.parent.is_some() {
+                v.push((BookmarkAct::MoveTo(None), "Move to the top".to_string()));
+            }
+            for f in b.folders() {
+                if Some(f.id) != m.parent {
+                    v.push((
+                        BookmarkAct::MoveTo(Some(f.id)),
+                        format!("Move to {}", folder_name(f)),
+                    ));
+                }
+            }
+        }
+        v
+    }
+
+    /// A click on a folder row: it opens or closes.
+    pub fn toggle_folder(&mut self, id: i64) {
+        if !self.open_folders.remove(&id) {
+            self.open_folders.insert(id);
+        }
+    }
+
+    /// The sidebar's bookmark rows: the top in order, an open folder's pages under it.
+    pub fn bookmark_rows(&self) -> Vec<BookmarkRow> {
+        let Some(b) = self.bookmarks.as_ref() else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for m in b.children(None) {
+            let open = m.folder && self.open_folders.contains(&m.id);
+            rows.push(row_of(m, open, false));
+            if open {
+                rows.extend(
+                    b.children(Some(m.id))
+                        .into_iter()
+                        .map(|c| row_of(c, false, true)),
+                );
+            }
+        }
+        rows
+    }
+}
+
+fn folder_name(f: &Bookmark) -> &str {
+    if f.title.trim().is_empty() {
+        NEW_FOLDER
+    } else {
+        &f.title
+    }
+}
+
+fn row_of(m: &Bookmark, open: bool, inner: bool) -> BookmarkRow {
+    BookmarkRow {
+        id: m.id,
+        title: if m.title.trim().is_empty() {
+            if m.folder {
+                NEW_FOLDER.to_string()
+            } else {
+                m.url.clone()
+            }
+        } else {
+            m.title.clone()
+        },
+        url: m.url.clone(),
+        folder: m.folder,
+        open,
+        inner,
+    }
+}
+
+/// How long ago `then` was at `now` (both ms since the Unix epoch), for the history page.
+pub fn ago(then: i64, now: i64) -> String {
+    let s = (now - then).max(0) / 1000;
+    match s {
+        0..60 => "just now".to_string(),
+        60..3600 => format!("{} min ago", s / 60),
+        3600..86_400 => format!("{} h ago", s / 3600),
+        _ => format!("{} d ago", s / 86_400),
+    }
+}
+
+/// The time now (ms since the Unix epoch).
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loaded() -> Library {
+        let mut l = Library::default();
+        l.start();
+        let ops = l.take_ops();
+        let StoreOp::Read { token, .. } = ops[0] else {
+            panic!("{ops:?}")
+        };
+        assert!(l.on_answer(token, Answer::Bookmarks(Vec::new())));
+        l
+    }
+
+    fn last_read(l: &mut Library) -> (u64, Read) {
+        match l.take_ops().pop() {
+            Some(StoreOp::Read { token, read }) => (token, read),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn suggestion(url: &str) -> Suggestion {
+        Suggestion {
+            url: url.into(),
+            title: String::new(),
+            visits: 1,
+            bookmarked: false,
+            score: 1.0,
+        }
+    }
+
+    #[test]
+    fn the_star_waits_for_the_bookmarks_then_toggles() {
+        let mut l = Library::default();
+        l.start();
+        assert_eq!(l.toggle_star("https://a.example/", "A"), None);
+        let mut l = loaded();
+        assert_eq!(l.toggle_star("https://a.example/", "A"), Some(true));
+        assert!(l.is_bookmarked("https://a.example/"));
+        assert!(matches!(
+            l.take_ops().as_slice(),
+            [StoreOp::Write(Write::PutBookmark(_))]
+        ));
+        assert_eq!(l.toggle_star("https://a.example/", "A"), Some(false));
+        assert_eq!(l.take_ops(), [StoreOp::Write(Write::RemoveBookmark(1))]);
+        // A page with no title is bookmarked under its address.
+        l.toggle_star("https://b.example/", " ");
+        assert_eq!(l.bookmark_rows()[0].title, "https://b.example/");
+    }
+
+    #[test]
+    fn a_suggestion_for_older_text_is_dropped() {
+        let mut l = loaded();
+        l.typed("ne", 5);
+        let (old, _) = last_read(&mut l);
+        l.typed("new", 6);
+        let (new, read) = last_read(&mut l);
+        assert_eq!(
+            read,
+            Read::Suggest {
+                text: "new".into(),
+                now: 6,
+                limit: SUGGESTIONS_MAX
+            }
+        );
+        assert!(!l.on_answer(old, Answer::Suggest(vec![suggestion("https://old/")])));
+        assert!(!l.suggesting());
+        assert!(l.on_answer(new, Answer::Suggest(vec![suggestion("https://n/")])));
+        assert!(l.suggesting());
+        assert_eq!(l.suggestion_url(0).as_deref(), Some("https://n/"));
+        // Cleared text closes the list, and a late answer does not open it again.
+        l.typed("", 7);
+        assert!(!l.suggesting());
+        assert!(!l.on_answer(new, Answer::Suggest(vec![suggestion("https://n/")])));
+    }
+
+    #[test]
+    fn the_arrows_walk_the_list_and_back_to_the_text() {
+        let mut l = loaded();
+        l.typed("a", 1);
+        let (t, _) = last_read(&mut l);
+        l.on_answer(
+            t,
+            Answer::Suggest(vec![suggestion("https://1/"), suggestion("https://2/")]),
+        );
+        assert_eq!(l.selected(), None);
+        l.move_selection(1);
+        assert_eq!(l.selected(), Some(0));
+        l.move_selection(1);
+        assert_eq!(l.selected(), Some(1));
+        l.move_selection(1);
+        assert_eq!(l.selected(), None);
+        l.move_selection(-1);
+        assert_eq!(l.selected(), Some(1));
+    }
+
+    #[test]
+    fn the_history_page_asks_again_after_a_delete() {
+        let mut l = loaded();
+        l.open_history();
+        let (t, _) = last_read(&mut l);
+        let entry = |u: &str| HistoryEntry {
+            url: u.into(),
+            title: String::new(),
+            visits: 1,
+            last_visit: 0,
+        };
+        assert!(l.on_answer(
+            t,
+            Answer::History(vec![entry("https://a/"), entry("https://b/")])
+        ));
+        assert!(l.history().unwrap().loaded);
+        assert!(l.delete_history_row(0));
+        let ops = l.take_ops();
+        assert_eq!(
+            ops[0],
+            StoreOp::Write(Write::DeleteUrl("https://a/".into()))
+        );
+        assert!(matches!(
+            ops[1],
+            StoreOp::Read {
+                read: Read::History { .. },
+                ..
+            }
+        ));
+        assert_eq!(l.history().unwrap().entries.len(), 1);
+        assert!(!l.delete_history_row(5));
+        l.search_history("x");
+        let (_, read) = last_read(&mut l);
+        assert_eq!(
+            read,
+            Read::History {
+                text: "x".into(),
+                limit: HISTORY_ROWS
+            }
+        );
+        l.clear_history();
+        assert_eq!(l.take_ops()[0], StoreOp::Write(Write::ClearHistory));
+        l.close_history();
+        assert!(!l.history_open());
+    }
+
+    #[test]
+    fn folders_open_and_pages_move_into_them() {
+        let mut l = loaded();
+        l.toggle_star("https://a.example/", "A");
+        let f = l.add_folder().unwrap();
+        let rows = l.bookmark_rows();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[1].folder && rows[1].open);
+        let menu = l.bookmark_menu(1);
+        assert!(menu.iter().any(|(a, _)| *a == BookmarkAct::MoveTo(Some(f))));
+        l.bookmark_act(1, &BookmarkAct::MoveTo(Some(f))).unwrap();
+        let rows = l.bookmark_rows();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].folder);
+        assert!(rows[1].inner);
+        l.toggle_folder(f);
+        assert_eq!(l.bookmark_rows().len(), 1);
+        // A folder's menu has no move: folders stay at the top.
+        assert!(
+            l.bookmark_menu(f)
+                .iter()
+                .all(|(a, _)| !matches!(a, BookmarkAct::MoveTo(_)))
+        );
+        assert_eq!(
+            l.bookmark_act(1, &BookmarkAct::OpenNewTab)
+                .unwrap()
+                .as_deref(),
+            Some("https://a.example/")
+        );
+        l.bookmark_act(f, &BookmarkAct::Remove).unwrap();
+        assert!(l.bookmark_rows().is_empty());
+    }
+
+    #[test]
+    fn ago_reads_as_a_person_says_it() {
+        assert_eq!(ago(0, 5_000), "just now");
+        assert_eq!(ago(0, 125_000), "2 min ago");
+        assert_eq!(ago(0, 7_200_000), "2 h ago");
+        assert_eq!(ago(0, 3 * 86_400_000), "3 d ago");
+        assert_eq!(ago(10, 0), "just now");
+    }
+}

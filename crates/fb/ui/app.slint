@@ -4,12 +4,13 @@
 // page's still while a menu or a tooltip is open. The title bar's window buttons and move area are copied
 // from Flare's `app.slint`.
 import { Theme, Px } from "theme.slint";
-import { Sidebar, TabRow } from "sidebar.slint";
+import { Sidebar, TabRow, BookmarkItem } from "sidebar.slint";
 import { WebBar } from "bar.slint";
-import { TabMenu } from "menus.slint";
+import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
+import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
 
-export { TabRow }
+export { TabRow, BookmarkItem, SuggestRow, HistRow }
 
 // One window button: an icon drawn as a path, a hover fill, red for Close.
 component TitleButton inherits Rectangle {
@@ -65,6 +66,20 @@ export component AppWindow inherits Window {
     in property <bool> can-back;
     in property <bool> can-forward;
     in property <int> security;
+    in property <bool> can-star;
+    in property <bool> starred;
+    // The address bar's suggestions (empty: the list is closed).
+    in property <[SuggestRow]> suggestions;
+    // The history page.
+    in property <bool> history-open;
+    in property <[HistRow]> history-rows;
+    in property <bool> history-loaded;
+    in-out property <string> history-query;
+    // The sidebar's bookmarks, and the bookmark menu (open while it has rows).
+    in property <[BookmarkItem]> bookmarks;
+    in property <[string]> bookmark-menu-items;
+    in property <length> bookmark-menu-x;
+    in property <length> bookmark-menu-y;
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
     in property <image> still;
@@ -121,6 +136,24 @@ export component AppWindow inherits Window {
     callback menu-dismissed();
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
+    // The records.
+    callback typed(string);
+    callback suggest-move(int);
+    callback suggest-picked(int);
+    callback address-blurred();
+    callback star-clicked();
+    callback history-search(string);
+    callback history-delete(int);
+    callback history-open-row(int);
+    callback history-clear();
+    callback history-last-hour();
+    callback history-last-day();
+    callback history-close();
+    callback bookmark-clicked(int);
+    callback bookmark-menu(int, length, length);
+    callback bookmark-folder();
+    callback bookmark-menu-picked(int);
+    callback bookmark-menu-dismissed();
     // A key the window's own widgets did not take: true when it was one of the app's chords.
     callback key(string, bool, bool, bool, bool) -> bool;
 
@@ -129,6 +162,10 @@ export component AppWindow inherits Window {
     public function show-address() { bar.show-address(); }
     // Lets the address field go (the page takes the keys back).
     public function blur-address() { keys.focus(); }
+    // Puts text in the address field as if it was typed (the e2e's typing; the handler is called by Rust).
+    public function type-address(text: string) { bar.draft = text; }
+    // The history page's search field takes the keys.
+    public function focus-history() { history.focus-search(); }
 
     changed page-w => { root.page-moved(); }
     changed page-h => { root.page-moved(); }
@@ -160,6 +197,10 @@ export component AppWindow inherits Window {
                 new-tab => { root.new-tab(); }
                 toggle => { root.toggle-sidebar(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                bookmarks: root.bookmarks;
+                bookmark-clicked(i) => { root.bookmark-clicked(i); }
+                bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
+                bookmark-folder => { root.bookmark-folder(); }
             }
             VerticalLayout {
                 top-row := Rectangle {
@@ -180,6 +221,12 @@ export component AppWindow inherits Window {
                         can-back: root.can-back;
                         can-forward: root.can-forward;
                         security: root.security;
+                        can-star: root.can-star;
+                        starred: root.starred;
+                        typed(t) => { root.typed(t); }
+                        suggest-move(d) => { root.suggest-move(d); }
+                        blurred => { root.address-blurred(); }
+                        star-clicked => { root.star-clicked(); }
                         back => { root.back(); }
                         forward => { root.forward(); }
                         reload => { root.reload(); }
@@ -229,9 +276,43 @@ export component AppWindow inherits Window {
                         source: root.still;
                         image-fit: fill;
                     }
+                    history := HistoryPage {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.history-open;
+                        rows: root.history-rows;
+                        loaded: root.history-loaded;
+                        query <=> root.history-query;
+                        search(t) => { root.history-search(t); }
+                        delete(i) => { root.history-delete(i); }
+                        open-row(i) => { root.history-open-row(i); }
+                        clear => { root.history-clear(); }
+                        last-hour => { root.history-last-hour(); }
+                        last-day => { root.history-last-day(); }
+                        close => { root.history-close(); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    }
                 }
             }
         }
+    }
+
+    if root.suggestions.length > 0: SuggestList {
+        x: bar.field-x;
+        y: Theme.bar-height - 2px;
+        width: max(bar.field-w, 280px);
+        rows: root.suggestions;
+        picked(i) => { root.suggest-picked(i); }
+    }
+
+    if root.bookmark-menu-items.length > 0: ListMenu {
+        width: root.width;
+        height: root.height;
+        at-x: root.bookmark-menu-x;
+        at-y: root.bookmark-menu-y;
+        items: root.bookmark-menu-items;
+        picked(i) => { root.bookmark-menu-picked(i); }
+        dismissed => { root.bookmark-menu-dismissed(); }
     }
 
     if root.menu-open: TabMenu {

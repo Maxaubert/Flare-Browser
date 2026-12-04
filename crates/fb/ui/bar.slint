@@ -54,8 +54,14 @@ export component WebBar inherits Rectangle {
     in property <bool> can-forward;
     // 0: no mark (a blank page), 1: https, 2: http.
     in property <int> security;
+    // The page may be bookmarked, and is (the star at the field's end).
+    in property <bool> can-star;
+    in property <bool> starred;
     in-out property <string> draft;
     out property <bool> input-has-focus: input.has-focus;
+    // The field's place in the window and its width, for the suggestion list under it.
+    out property <length> field-x: field.absolute-position.x;
+    out property <length> field-w: field.width;
     callback back();
     callback forward();
     callback reload();
@@ -63,6 +69,12 @@ export component WebBar inherits Rectangle {
     callback submit(string);
     callback escape();
     callback tip(string, length, length, length, length);
+    // The person typed in the field (not the app setting its text), the arrows in it, and the field let the
+    // keys go.
+    callback typed(string);
+    callback suggest-move(int);
+    callback blurred();
+    callback star-clicked();
     public function focus-address() { input.focus(); input.select-all(); }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
@@ -131,7 +143,7 @@ export component WebBar inherits Rectangle {
         }
         FocusScope {
             x: root.security != 0 ? Px.snap(30px) : Px.snap(10px);
-            width: parent.width - self.x - Px.snap(10px);
+            width: parent.width - self.x - (root.can-star ? Px.snap(34px) : Px.snap(10px));
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {
@@ -141,6 +153,14 @@ export component WebBar inherits Rectangle {
                 if (event.text == Key.Escape) {
                     root.draft = root.url;
                     root.escape();
+                    return accept;
+                }
+                if (event.text == Key.UpArrow) {
+                    root.suggest-move(-1);
+                    return accept;
+                }
+                if (event.text == Key.DownArrow) {
+                    root.suggest-move(1);
                     return accept;
                 }
                 reject
@@ -156,11 +176,13 @@ export component WebBar inherits Rectangle {
                 single-line: true;
                 accessible-role: text-input;
                 accessible-label: "Address";
+                edited => { root.typed(self.text); }
                 changed has-focus => {
                     if (self.has-focus) {
                         self.select-all();
                     } else {
                         root.draft = root.url;
+                        root.blurred();
                     }
                 }
             }
@@ -173,6 +195,42 @@ export component WebBar inherits Rectangle {
                 color: Theme.dim2;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+        }
+        // The star: an icon only, so it has a tooltip.
+        star := Rectangle {
+            x: parent.width - self.width - Px.snap(3px);
+            y: (parent.height - self.height) / 2;
+            width: Px.snap(22px);
+            height: Px.snap(22px);
+            visible: root.can-star;
+            border-radius: Theme.radius-button;
+            background: sta.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: root.starred ? "Remove the bookmark" : "Bookmark this page";
+            accessible-action-default => { root.star-clicked(); }
+            Path {
+                x: (parent.width - 13px) / 2 - self.stroke-width / 2;
+                y: (parent.height - 13px) / 2 - self.stroke-width / 2;
+                width: 13px + self.stroke-width;
+                height: 13px + self.stroke-width;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: Glyphs.star;
+                fill: root.starred ? Theme.accent : transparent;
+                stroke: root.starred ? Theme.accent : (sta.has-hover ? Theme.text : Theme.icon);
+                stroke-width: 1.7 * 13px / 24;
+                stroke-line-join: round;
+            }
+            sta := TouchArea {
+                enabled: root.can-star;
+                clicked => {
+                    root.tip("", 0px, 0px, 0px, 0px);
+                    root.star-clicked();
+                }
+                changed has-hover => {
+                    root.tip(self.has-hover ? (root.starred ? "Remove the bookmark" : "Bookmark this page") : "", star.absolute-position.x, star.absolute-position.y, star.width, star.height);
+                }
             }
         }
         // A page that loads: a thin line along the field's foot (still, no animation).

@@ -83,6 +83,34 @@ pub enum Cmd {
     /// A DevTools Protocol call in the tab in front (a click the page sees as the person's); the answer is
     /// kept under `scripts` by the command's id.
     Cdp { method: String, params: String },
+    /// Text typed into the address field, without Enter (the suggestions are asked for).
+    Type(String),
+    /// The arrow keys in the address field (`delta`: down is 1).
+    SuggestMove(i32),
+    /// A click on the suggestion at `index`.
+    SuggestPick(usize),
+    /// A click on the star.
+    Star,
+    /// Text typed into the history page's search.
+    HistorySearch(String),
+    /// The history page's delete button on the row at `index`.
+    HistoryDelete(usize),
+    /// Deletes the last `minutes` of history.
+    HistoryLast(i64),
+    /// The history page's Clear all.
+    HistoryClear,
+    /// A click on the history page's row at `index`.
+    HistoryOpen(usize),
+    /// The history page's Close.
+    HistoryClose,
+    /// A click on the sidebar's bookmark row at `index`.
+    BookmarkClick(usize),
+    /// The bookmarks section's new folder button.
+    BookmarkFolder,
+    /// A right click on the bookmark row at `index`.
+    BookmarkMenu(usize),
+    /// A row of the bookmark menu.
+    BookmarkMenuPick(usize),
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -151,6 +179,20 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             method: v["method"].as_str()?.to_string(),
             params: v["params"].as_str().unwrap_or("{}").to_string(),
         },
+        "type" => Cmd::Type(v["text"].as_str()?.to_string()),
+        "suggest-move" => Cmd::SuggestMove(i32::try_from(v["delta"].as_i64()?).ok()?),
+        "suggest-pick" => Cmd::SuggestPick(index("index")?),
+        "star" => Cmd::Star,
+        "history-search" => Cmd::HistorySearch(v["text"].as_str()?.to_string()),
+        "history-delete" => Cmd::HistoryDelete(index("index")?),
+        "history-last" => Cmd::HistoryLast(v["minutes"].as_i64()?),
+        "history-clear" => Cmd::HistoryClear,
+        "history-open" => Cmd::HistoryOpen(index("index")?),
+        "history-close" => Cmd::HistoryClose,
+        "bookmark-click" => Cmd::BookmarkClick(index("index")?),
+        "bookmark-folder" => Cmd::BookmarkFolder,
+        "bookmark-menu" => Cmd::BookmarkMenu(index("index")?),
+        "bookmark-menu-pick" => Cmd::BookmarkMenuPick(index("item")?),
         _ => return None,
     };
     Some((id, cmd))
@@ -345,6 +387,43 @@ pub fn scripts_json(shell: &Shell) -> Value {
     Value::Object(map)
 }
 
+/// The records as the window shows them: the star, the suggestions, the history page and the bookmarks.
+pub fn records_json(shell: &Shell) -> Value {
+    let v = shell.view();
+    let lib = shell.library();
+    json!({
+        "bookmarks_loaded": lib.bookmarks().is_some(),
+        "can_star": v.can_star,
+        "starred": v.starred,
+        "suggestions": v.suggestions.iter().map(|s| json!({
+            "url": s.url,
+            "title": s.title,
+            "visits": s.visits,
+            "bookmarked": s.bookmarked,
+        })).collect::<Vec<_>>(),
+        "suggest_selected": v.suggest_selected,
+        "history": v.history.as_ref().map(|h| json!({
+            "query": h.query,
+            "loaded": h.loaded,
+            "entries": h.entries.iter().map(|e| json!({
+                "url": e.url,
+                "title": e.title,
+                "visits": e.visits,
+            })).collect::<Vec<_>>(),
+        })),
+        "bookmarks": v.bookmarks.iter().map(|b| json!({
+            "id": b.id,
+            "title": b.title,
+            "url": b.url,
+            "folder": b.folder,
+            "open": b.open,
+            "inner": b.inner,
+        })).collect::<Vec<_>>(),
+        "bookmark_menu": v.bookmark_menu,
+        "store_error": lib.error(),
+    })
+}
+
 /// The whole state of a run of the shell. The top level (`url`, `title`, `loaded`, `probe`) is the tab in
 /// front's, so a scenario with one tab reads it as before; `tabs` holds every tab.
 pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Value {
@@ -404,6 +483,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "can_forward": view.can_forward,
         "window_title": view.window_title,
     });
+    v["records"] = records_json(shell);
     v["cmd_done"] = json!(ui.cmd_done);
     v
 }
@@ -567,8 +647,27 @@ mod tests {
                 }
             ))
         );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"type","text":"nav 1"}"#),
+            Some((7, Cmd::Type("nav 1".into())))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":8,"do":"history-last","minutes":60}"#),
+            Some((8, Cmd::HistoryLast(60)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"bookmark-menu-pick","item":1}"#),
+            Some((9, Cmd::BookmarkMenuPick(1)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":10,"do":"suggest-move","delta":-1}"#),
+            Some((10, Cmd::SuggestMove(-1)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":11,"do":"star"}"#), Some((11, Cmd::Star)));
         for bad in [
             "",
+            r#"{"id":1,"do":"type"}"#,
+            r#"{"id":1,"do":"history-open","index":-1}"#,
             r#"{"do":"new-tab"}"#,
             r#"{"id":1,"do":"fly"}"#,
             r#"{"id":1,"do":"pick"}"#,
