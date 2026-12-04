@@ -1,5 +1,5 @@
 // The browser window: the tab sidebar on the left, and on the right the address row (merged with the title
-// bar, the window buttons at its end) over the page area. The page itself is a WebView2 child window placed
+// bar, the window buttons at its end), the find bar's row while it is open, and the page area. The page itself is a WebView2 child window placed
 // over the page area in device pixels (spec section 3); Slint draws nothing there but the ground, or the
 // page's still while a menu or a tooltip is open. The title bar's window buttons and move area are copied
 // from Flare's `app.slint`.
@@ -9,8 +9,10 @@ import { WebBar } from "bar.slint";
 import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
+import { FindBar } from "find.slint";
+import { DownloadsPage, DownloadItem } from "downloads.slint";
 
-export { TabRow, BookmarkItem, SuggestRow, HistRow }
+export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem }
 
 // One window button: an icon drawn as a path, a hover fill, red for Close.
 component TitleButton inherits Rectangle {
@@ -80,6 +82,17 @@ export component AppWindow inherits Window {
     in property <[string]> bookmark-menu-items;
     in property <length> bookmark-menu-x;
     in property <length> bookmark-menu-y;
+    // The find bar (a row above the page: the page area shrinks while it is open).
+    in property <bool> find-open;
+    in-out property <string> find-query;
+    in property <string> find-readout;
+    in property <bool> find-can-step;
+    // The downloads list, and the downloads button's mark.
+    in property <bool> downloads-open;
+    in property <[DownloadItem]> download-rows;
+    in property <bool> downloads-loaded;
+    in property <int> dl-active;
+    in property <float> dl-fraction: -1;
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
     in property <image> still;
@@ -113,6 +126,7 @@ export component AppWindow inherits Window {
     out property <length> suggest-x: bar.field-x;
     out property <length> suggest-y: Theme.bar-height - 2px;
     out property <string> draft: bar.draft;
+    out property <bool> find-focused: find-row.input-has-focus;
 
     callback minimize-clicked();
     callback maximize-clicked();
@@ -159,6 +173,20 @@ export component AppWindow inherits Window {
     callback bookmark-folder();
     callback bookmark-menu-picked(int);
     callback bookmark-menu-dismissed();
+    // The find bar.
+    callback find-edited(string);
+    callback find-next();
+    callback find-previous();
+    callback find-close();
+    // The downloads button and list.
+    callback downloads-clicked();
+    callback download-pause(int);
+    callback download-resume(int);
+    callback download-cancel(int);
+    callback download-open(int);
+    callback download-show(int);
+    callback download-remove(int);
+    callback downloads-close();
     // A key the window's own widgets did not take: true when it was one of the app's chords.
     callback key(string, bool, bool, bool, bool) -> bool;
 
@@ -171,6 +199,10 @@ export component AppWindow inherits Window {
     public function type-address(text: string) { bar.draft = text; }
     // The history page's search field takes the keys.
     public function focus-history() { history.focus-search(); }
+    // The find bar's field takes the keys, its text selected (the bar is made when it opens: called after).
+    public function focus-find() { find-row.focus-input(); }
+    // The downloads list takes the keys (Escape closes it).
+    public function focus-downloads() { downloads.focus-list(); }
 
     changed page-w => { root.page-moved(); }
     changed page-h => { root.page-moved(); }
@@ -232,6 +264,10 @@ export component AppWindow inherits Window {
                         suggest-move(d) => { root.suggest-move(d); }
                         blurred => { root.address-blurred(); }
                         star-clicked => { root.star-clicked(); }
+                        dl-active: root.dl-active;
+                        dl-fraction: root.dl-fraction;
+                        downloads-open: root.downloads-open;
+                        downloads => { root.downloads-clicked(); }
                         back => { root.back(); }
                         forward => { root.forward(); }
                         reload => { root.reload(); }
@@ -273,6 +309,19 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+                // Always made (its field keeps the text), shown as a row only while open.
+                find-row := FindBar {
+                    height: root.find-open ? Px.snap(36px) : 0px;
+                    visible: root.find-open;
+                    query <=> root.find-query;
+                    readout: root.find-readout;
+                    can-step: root.find-can-step;
+                    query-edited(t) => { root.find-edited(t); }
+                    next => { root.find-next(); }
+                    previous => { root.find-previous(); }
+                    close => { root.find-close(); }
+                    tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                }
                 page := Rectangle {
                     background: Theme.ground;
                     if root.show-still && root.has-still: Image {
@@ -296,6 +345,20 @@ export component AppWindow inherits Window {
                         last-day => { root.history-last-day(); }
                         close => { root.history-close(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    }
+                    downloads := DownloadsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.downloads-open;
+                        rows: root.download-rows;
+                        loaded: root.downloads-loaded;
+                        pause(i) => { root.download-pause(i); }
+                        resume(i) => { root.download-resume(i); }
+                        cancel(i) => { root.download-cancel(i); }
+                        open(i) => { root.download-open(i); }
+                        show(i) => { root.download-show(i); }
+                        remove(i) => { root.download-remove(i); }
+                        close => { root.downloads-close(); }
                     }
                     // The page hides behind its still while the suggestions show: a click on it is a way out
                     // with the mouse (the list itself is drawn above, so its rows still take their clicks).

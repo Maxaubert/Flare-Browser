@@ -81,7 +81,7 @@ export component SuggestList inherits Rectangle {
 }
 
 // A labelled button (no tooltip: it says what it does).
-component TextButton inherits Rectangle {
+export component TextButton inherits Rectangle {
     in property <string> label;
     callback clicked();
     width: txt.preferred-width + 20px;

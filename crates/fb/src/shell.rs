@@ -23,9 +23,15 @@
 //!   comes to: a reload, a restored tab's first load and a woken tab's are not. The suggestion list, the
 //!   history page and the bookmark menu reach over the page, so they cover it with its still, as the tab menu
 //!   does. Nothing here waits on the store: what it is to do is taken by the glue ([`Shell::take_store_ops`]).
+//! - Downloads (PR 6): a download the engine starts is saved to the downloads folder under a clean, unique name
+//!   ([`crate::downloads`]); the engine's own download UI stays hidden. The list (Ctrl+J) reaches over the page,
+//!   as the history page does. With no folder (the e2e's could not be made) every download is refused.
+//! - Find (PR 6): the find bar (Ctrl+F) is a layout row above the page, not an overlay: the page area shrinks
+//!   and the page stays live while the person types. The engine's own find marks the matches and counts them.
+//!   A new front tab gets the same search; a page that loads again is searched again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
@@ -37,8 +43,11 @@ use fb_tabs::tabs::Place;
 use fb_web::url::{
     CAPTURE_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search, normalize_url, site_of, step,
 };
-use fb_web::{LoadedExtension, Nav, Slot, WebBackend, WebEvent};
+use fb_web::{
+    DownloadControl, FindAsk, FindMatches, LoadedExtension, Nav, Slot, WebBackend, WebEvent,
+};
 
+use crate::downloads::{DOWNLOADS_TOKEN, Downloads, Mark};
 use crate::library::{BookmarkAct, BookmarkRow, HistoryPage, Library, StoreOp, now_ms};
 
 /// The page a new tab opens.
@@ -54,6 +63,46 @@ pub enum UiAct {
     FocusPage,
     /// The history page's search field takes the keys.
     FocusHistory,
+    /// The find bar's field takes the keys, its text selected.
+    FocusFind,
+    /// Opens a downloaded file with its app (never under the e2e).
+    OpenFile(PathBuf),
+    /// Shows a downloaded file in its folder (never under the e2e).
+    ShowInFolder(PathBuf),
+}
+
+/// The find bar.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FindBar {
+    pub open: bool,
+    /// The text searched for.
+    pub query: String,
+    /// What the engine found for it (None: not answered yet, or nothing searched).
+    pub matches: Option<FindMatches>,
+    /// Why the find could not run.
+    pub error: Option<String>,
+}
+
+impl FindBar {
+    /// What the bar says beside the field: "2 of 7", "No matches", or nothing.
+    pub fn readout(&self) -> String {
+        if self.query.is_empty() {
+            return String::new();
+        }
+        if self.error.is_some() {
+            return "Find is not available".to_string();
+        }
+        match self.matches {
+            Some(m) if m.count == 0 => "No matches".to_string(),
+            Some(m) => format!("{} of {}", m.active.max(1), m.count),
+            None => String::new(),
+        }
+    }
+
+    /// Next and previous may act.
+    pub fn can_step(&self) -> bool {
+        self.matches.is_some_and(|m| m.count > 0)
+    }
 }
 
 /// What a tab's page has said so far.
@@ -229,6 +278,11 @@ pub struct ShellView {
     /// The page in front may be bookmarked (an `http` or `https` page), and is.
     pub can_star: bool,
     pub starred: bool,
+    pub find: FindBar,
+    /// The downloads list is open.
+    pub downloads_open: bool,
+    /// The downloads button's mark.
+    pub downloads_mark: Mark,
 }
 
 /// The records the window shows: read only when [`Shell::records_key`] changed, so a sync does not copy the
@@ -282,8 +336,9 @@ struct Airspace {
 
 pub struct Shell {
     web: Box<dyn WebBackend>,
-    /// Downloads are refused, not asked (the e2e: tests never write to the Downloads folder).
-    refuse_downloads: bool,
+    /// The downloads and their list.
+    downloads: Downloads,
+    find: FindBar,
     tabs: TabModel,
     pages: BTreeMap<String, PageState>,
     /// The page area (device pixels).
@@ -328,10 +383,12 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(web: Box<dyn WebBackend>, refuse_downloads: bool) -> Self {
+    /// The shell over `web`. Downloads are saved in `downloads_folder` (None: they are refused).
+    pub fn new(web: Box<dyn WebBackend>, downloads_folder: Option<PathBuf>) -> Self {
         Self {
             web,
-            refuse_downloads,
+            downloads: Downloads::new(downloads_folder),
+            find: FindBar::default(),
             tabs: TabModel::new(),
             pages: BTreeMap::new(),
             bounds: PhysRect::default(),
@@ -631,7 +688,15 @@ impl Shell {
             show_still: matches!(self.air.phase, Phase::Still),
             can_star: star.is_some() && self.lib.bookmarks().is_some(),
             starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
+            find: self.find.clone(),
+            downloads_open: self.downloads.is_open(),
+            downloads_mark: self.downloads.mark(),
         }
+    }
+
+    /// The downloads and their list.
+    pub fn downloads(&self) -> &Downloads {
+        &self.downloads
     }
 
     /// Changes whenever what [`Shell::records`] gives changes.
@@ -777,11 +842,16 @@ impl Shell {
         // the new front page is not left hidden under them.
         self.lib.close_history();
         self.lib.end_suggest();
+        self.downloads.set_open(false);
         self.bookmark_menu = None;
         if let Some(b) = before
             && self.has_view(b)
         {
             self.web.set_visible(b, false);
+            // The find's marks stay with nobody: the old page's go, and the new front page is searched below.
+            if self.find.open && !self.find.query.is_empty() {
+                self.web.find(b, FindAsk::Stop);
+            }
         }
         let Some(now) = self.active().map(str::to_string) else {
             return;
@@ -807,6 +877,12 @@ impl Shell {
             if !woke {
                 self.web.set_visible(&now, true);
             }
+        }
+        // The find bar stays open and searches the new front page (a woken one once its page has loaded).
+        self.find.matches = None;
+        self.find.error = None;
+        if self.find.open && !self.find.query.is_empty() && !woke {
+            self.web.find(&now, FindAsk::Start(self.find.query.clone()));
         }
     }
 
@@ -926,6 +1002,7 @@ impl Shell {
             || self.tip
             || self.lib.suggesting()
             || self.lib.history_open()
+            || self.downloads.is_open()
             || self.bookmark_menu.is_some()
     }
 
@@ -1181,6 +1258,14 @@ impl Shell {
                 self.toggle_star();
             }
             Chord::History => return self.toggle_history(),
+            Chord::Downloads => return self.toggle_downloads(),
+            Chord::Find => return self.open_find(),
+            Chord::FindNext | Chord::FindPrevious => {
+                if !self.find.open || self.find.query.is_empty() {
+                    return self.open_find();
+                }
+                self.find_step(chord == Chord::FindNext);
+            }
             Chord::NextTab | Chord::PrevTab => {
                 let dir = if chord == Chord::NextTab { 1 } else { -1 };
                 if self.tabs.step(dir) {
@@ -1403,7 +1488,7 @@ impl Shell {
                 self.new_tab(&url, Place::After(tab), true);
             }
             // The host holds a download until it is answered: one from the popup is answered as the page's is.
-            WebEvent::Download { id, .. } => self.web.answer_download(id, !self.refuse_downloads),
+            WebEvent::Download { id, file, url, .. } => self.begin_download(id, &file, &url),
             _ => {}
         }
     }
@@ -1413,16 +1498,32 @@ impl Shell {
     /// What the store is to do now (taken, so each is sent once).
     pub fn take_store_ops(&mut self) -> Vec<StoreOp> {
         let now = (self.clock)();
-        self.lib.take_ops(now)
+        // The downloads' ops first: they touch their own table only, so the order between the two is free.
+        let mut ops = self.downloads.take_ops();
+        ops.extend(self.lib.take_ops(now));
+        ops
     }
 
-    /// The app is ending: the titles still waiting for their gap go with the next ops.
+    /// The app is ending: the titles still waiting for their gap go with the next ops, and the downloads under
+    /// way (the engine ends them with the app) are written as interrupted.
     pub fn flush_records(&mut self) {
         self.lib.flush_titles();
+        let now = (self.clock)();
+        self.downloads.ending(now);
     }
 
     /// The store's answer to the question `token`. True when what the window shows changed.
     pub fn on_store(&mut self, token: u64, answer: fb_store::Answer) -> bool {
+        if token == DOWNLOADS_TOKEN {
+            match answer {
+                fb_store::Answer::Downloads(rows) => self.downloads.on_loaded(rows),
+                other => {
+                    log::warn!("the downloads list could not be read: {other:?}");
+                    self.downloads.load_failed();
+                }
+            }
+            return true;
+        }
         let changed = self.lib.on_answer(token, answer);
         if changed {
             // The suggestions may have come (or gone): the page is covered, or comes back.
@@ -1503,6 +1604,7 @@ impl Shell {
         self.close_menu();
         self.close_bookmark_menu();
         self.end_suggest();
+        self.downloads.set_open(false);
         self.lib.open_history();
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusHistory]
@@ -1633,6 +1735,157 @@ impl Shell {
         }
     }
 
+    // ---- downloads ----
+
+    /// The engine asks about a download (`file` is the name it proposes): it is saved under a clean, unique
+    /// name in the downloads folder, or refused when there is none.
+    fn begin_download(&mut self, id: u64, file: &str, url: &str) {
+        let now = (self.clock)();
+        let folder = self.downloads.folder().map(Path::to_path_buf);
+        let ready = folder
+            .as_deref()
+            .is_some_and(|f| match std::fs::create_dir_all(f) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::warn!("the downloads folder could not be made: {e}");
+                    false
+                }
+            });
+        let path = if ready {
+            self.downloads.begin(id, url, file, now, Path::exists)
+        } else {
+            None
+        };
+        if path.is_none() {
+            log::info!("a download was refused (no folder, or no free name)");
+        }
+        self.web.answer_download(id, path);
+    }
+
+    /// Ctrl+J and the downloads button: the list opens over the page area, or closes.
+    pub fn toggle_downloads(&mut self) -> Vec<UiAct> {
+        if self.downloads.is_open() {
+            self.close_downloads();
+            return vec![UiAct::FocusPage];
+        }
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        self.close_history();
+        self.downloads.set_open(true);
+        self.follow_overlay(Instant::now());
+        Vec::new()
+    }
+
+    /// The list closes: the page comes back.
+    pub fn close_downloads(&mut self) {
+        if self.downloads.is_open() {
+            self.downloads.set_open(false);
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// Pause, resume or cancel on the list's row at `index`.
+    pub fn download_control(&mut self, index: usize, control: DownloadControl) {
+        if let Some(engine) = self.downloads.control(index, control) {
+            self.web.download_control(engine, control);
+        }
+    }
+
+    /// Open on the list's row at `index`: a finished download's file opens with its app.
+    pub fn download_open(&mut self, index: usize) -> Vec<UiAct> {
+        match self.downloads.open_target(index) {
+            Some(p) => vec![UiAct::OpenFile(p)],
+            None => Vec::new(),
+        }
+    }
+
+    /// Show in folder on the list's row at `index`.
+    pub fn download_show(&mut self, index: usize) -> Vec<UiAct> {
+        match self.downloads.folder_target(index) {
+            Some(p) => vec![UiAct::ShowInFolder(p)],
+            None => Vec::new(),
+        }
+    }
+
+    /// Remove from the list on the row at `index` (the file stays).
+    pub fn download_remove(&mut self, index: usize) {
+        self.downloads.remove(index);
+    }
+
+    // ---- find in page ----
+
+    /// Ctrl+F: the bar opens (or its field takes the keys again, its text selected). A text it holds is
+    /// searched again.
+    pub fn open_find(&mut self) -> Vec<UiAct> {
+        self.close_menu();
+        self.close_bookmark_menu();
+        if !self.find.open {
+            self.find.open = true;
+            if !self.find.query.is_empty()
+                && let Some(id) = self.active().map(str::to_string)
+            {
+                self.find.matches = None;
+                self.web.find(&id, FindAsk::Start(self.find.query.clone()));
+            }
+        }
+        vec![UiAct::FocusFind]
+    }
+
+    /// The find field's text changed: it is searched for (an empty one ends the search).
+    pub fn find_typed(&mut self, text: &str) {
+        if !self.find.open || self.find.query == text {
+            return;
+        }
+        self.find.query = text.to_string();
+        self.find.matches = None;
+        self.find.error = None;
+        let Some(id) = self.active().map(str::to_string) else {
+            return;
+        };
+        if text.is_empty() {
+            self.web.find(&id, FindAsk::Stop);
+        } else {
+            self.web.find(&id, FindAsk::Start(text.to_string()));
+        }
+    }
+
+    /// Enter, Shift+Enter, the arrows, F3: the next match (`forward`) or the one before.
+    pub fn find_step(&mut self, forward: bool) {
+        if !self.find.open || self.find.query.is_empty() {
+            return;
+        }
+        if let Some(id) = self.active().map(str::to_string) {
+            let ask = if forward {
+                FindAsk::Next
+            } else {
+                FindAsk::Previous
+            };
+            self.web.find(&id, ask);
+        }
+    }
+
+    /// Escape or the close button: the marks go and the page takes the keys. The text is kept for the next
+    /// Ctrl+F.
+    pub fn close_find(&mut self) -> Vec<UiAct> {
+        if !self.find.open {
+            return Vec::new();
+        }
+        self.find.open = false;
+        self.find.matches = None;
+        self.find.error = None;
+        if !self.find.query.is_empty()
+            && let Some(id) = self.active().map(str::to_string)
+        {
+            self.web.find(&id, FindAsk::Stop);
+        }
+        vec![UiAct::FocusPage]
+    }
+
+    pub fn find_bar(&self) -> &FindBar {
+        &self.find
+    }
+
     // ---- the engine's events ----
 
     /// Takes in one event of the engine. A key the page handed over may ask the window for something.
@@ -1664,11 +1917,40 @@ impl Shell {
                 self.focus_when_ready = Some(id);
                 return vec![UiAct::FocusPage];
             }
-            WebEvent::Download { tab, id, .. } => {
-                // No downloads list yet (PR 6): the engine saves to the Downloads folder with its own UI. The
-                // e2e never saves. The page stays where it was, so the bar shows its address again.
-                self.web.answer_download(id, !self.refuse_downloads);
+            WebEvent::Download {
+                tab, id, file, url, ..
+            } => {
+                self.begin_download(id, &file, &url);
+                // The page stays where it was, so the bar shows its address again.
                 self.back_to_committed(&tab);
+            }
+            WebEvent::DownloadProgress {
+                id,
+                received,
+                total,
+                state,
+            } => {
+                let now = (self.clock)();
+                self.downloads.progress(id, received, total, state, now);
+            }
+            WebEvent::Found { tab, result } => {
+                // Only the front page's find is shown; an answer that comes after the bar closed is dropped.
+                if self.find.open
+                    && self.active() == Some(tab.as_str())
+                    && !self.find.query.is_empty()
+                {
+                    match result {
+                        Ok(m) => {
+                            self.find.matches = Some(m);
+                            self.find.error = None;
+                        }
+                        Err(why) => {
+                            log::info!("find: {why}");
+                            self.find.matches = None;
+                            self.find.error = Some(why);
+                        }
+                    }
+                }
             }
             WebEvent::AppLink { scheme, site, .. } => {
                 log::info!("an app link ({scheme}) from {site} was not opened");
@@ -1812,6 +2094,14 @@ impl Shell {
                     if probe_tab && url != START_PAGE {
                         self.maybe_open_popup();
                     }
+                    // A front page that loaded (anew, or a woken one) is searched for the open bar's text.
+                    if self.find.open
+                        && !self.find.query.is_empty()
+                        && self.active() == Some(tab.as_str())
+                    {
+                        self.find.matches = None;
+                        self.web.find(&tab, FindAsk::Start(self.find.query.clone()));
+                    }
                 }
             }
             WebEvent::Gone { why, .. } => {
@@ -1901,15 +2191,17 @@ mod tests {
 
     type Seen = Arc<Mutex<Vec<WebEvent>>>;
 
-    fn shell(refuse_downloads: bool) -> (Shell, FakeWeb, Seen) {
+    /// A shell with no downloads folder (every download refused).
+    fn shell() -> (Shell, FakeWeb, Seen) {
+        shell_with(None)
+    }
+
+    /// A shell whose downloads go to `folder`.
+    fn shell_with(folder: Option<PathBuf>) -> (Shell, FakeWeb, Seen) {
         let seen: Seen = Arc::default();
         let keep = Arc::clone(&seen);
         let fake = FakeWeb::new(Arc::new(move |e| keep.lock().unwrap().push(e)));
-        (
-            Shell::new(Box::new(fake.clone()), refuse_downloads),
-            fake,
-            seen,
-        )
+        (Shell::new(Box::new(fake.clone()), folder), fake, seen)
     }
 
     fn rect(w: i32) -> PhysRect {
@@ -1959,7 +2251,7 @@ mod tests {
 
     /// A shell with three tabs open, the third in front.
     fn three() -> (Shell, FakeWeb, Seen) {
-        let (mut s, fake, seen) = shell(true);
+        let (mut s, fake, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
         s.new_tab("http://127.0.0.1:1/b", Place::End, true);
         s.new_tab("http://127.0.0.1:1/c", Place::End, true);
@@ -1973,7 +2265,7 @@ mod tests {
 
     #[test]
     fn open_makes_one_visible_view_at_the_page_area() {
-        let (mut s, fake, seen) = shell(false);
+        let (mut s, fake, seen) = shell();
         s.open("http://127.0.0.1:1/", rect(800));
         assert_eq!(fake.controllers(), 1);
         let p = fake.probe("t1").expect("a view");
@@ -2017,7 +2309,7 @@ mod tests {
 
     #[test]
     fn closing_the_last_tab_opens_a_fresh_one() {
-        let (mut s, fake, _) = shell(true);
+        let (mut s, fake, _) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
         let acts = s.close_tab("t1");
         assert_eq!(acts, vec![UiAct::FocusAddress]);
@@ -2349,7 +2641,7 @@ mod tests {
 
     #[test]
     fn the_first_page_takes_the_keys_once_its_view_exists() {
-        let (mut s, _, seen) = shell(true);
+        let (mut s, _, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
         let acts: Vec<UiAct> = seen
             .lock()
@@ -2361,7 +2653,7 @@ mod tests {
             .collect();
         assert_eq!(acts, vec![UiAct::FocusPage]);
         // A blank start page gives the address field the keys.
-        let (mut s, _, seen) = shell(true);
+        let (mut s, _, seen) = shell();
         s.open(START_PAGE, rect(800));
         let acts: Vec<UiAct> = seen
             .lock()
@@ -2376,7 +2668,7 @@ mod tests {
 
     #[test]
     fn a_refused_certificate_is_never_shown_as_secure() {
-        let (mut s, _, seen) = shell(true);
+        let (mut s, _, seen) = shell();
         s.open("https://bad.example/", rect(800));
         drain(&mut s, &seen);
         s.on_event(WebEvent::Url {
@@ -2406,7 +2698,7 @@ mod tests {
 
     #[test]
     fn a_navigation_that_did_not_happen_puts_the_pages_address_back() {
-        let (mut s, _, seen) = shell(true);
+        let (mut s, _, seen) = shell();
         let page = "http://127.0.0.1:1/a";
         s.open(page, rect(800));
         drain(&mut s, &seen);
@@ -2453,6 +2745,7 @@ mod tests {
             id: 1,
             file: "a.zip".into(),
             host: "files.example".into(),
+            url: "https://files.example/a.zip".into(),
         });
         assert_eq!(s.view().address, page);
     }
@@ -2497,7 +2790,7 @@ mod tests {
 
     #[test]
     fn the_sidebar_collapses_and_expands() {
-        let (mut s, _, _) = shell(true);
+        let (mut s, _, _) = shell();
         assert_eq!(s.view().sidebar, SidebarMode::Expanded);
         s.toggle_sidebar();
         assert_eq!(s.sidebar(), SidebarMode::Collapsed);
@@ -2507,7 +2800,7 @@ mod tests {
 
     #[test]
     fn a_missing_runtime_is_said_in_the_title() {
-        let (mut s, _, _) = shell(false);
+        let (mut s, _, _) = shell();
         s.open("about:blank", rect(100));
         s.on_event(WebEvent::Failed {
             tab: "t1".into(),
@@ -2522,7 +2815,7 @@ mod tests {
 
     #[test]
     fn a_lost_page_is_made_again_by_a_reload() {
-        let (mut s, fake, seen) = shell(false);
+        let (mut s, fake, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(100));
         drain(&mut s, &seen);
         s.on_event(WebEvent::Gone {
@@ -2546,17 +2839,302 @@ mod tests {
     }
 
     #[test]
-    fn a_download_is_saved_normally_and_refused_in_the_e2e() {
-        for (refuse, want) in [(false, true), (true, false)] {
-            let (mut s, fake, _) = shell(refuse);
-            s.on_event(WebEvent::Download {
-                tab: "t1".into(),
-                id: 4,
-                file: "a.zip".into(),
-                host: "example.com".into(),
-            });
-            assert!(fake.calls().contains(&Call::Download(4, want)));
+    fn a_download_is_saved_in_the_folder_and_refused_with_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("dl");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.zip"), b"older").unwrap();
+        let (mut s, fake, _) = shell_with(Some(folder.clone()));
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 4,
+            file: r"..\a.zip".into(),
+            host: "example.com".into(),
+            url: "https://example.com/a.zip".into(),
+        });
+        // The proposed name is cleaned and a file already there is never written over.
+        let want = folder.join("a (1).zip");
+        assert!(
+            fake.calls()
+                .contains(&Call::Download(4, Some(want.clone())))
+        );
+        let item = &s.downloads().items()[0];
+        assert_eq!((item.path.clone(), item.engine), (want, Some(4)));
+        // With no folder, nothing is saved.
+        let (mut s, fake, _) = shell();
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 5,
+            file: "a.zip".into(),
+            host: "example.com".into(),
+            url: "https://example.com/a.zip".into(),
+        });
+        assert!(fake.calls().contains(&Call::Download(5, None)));
+        assert!(s.downloads().items().is_empty());
+    }
+
+    #[test]
+    fn a_missing_folder_is_made_and_one_that_cannot_be_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("new").join("dl");
+        let (mut s, fake, _) = shell_with(Some(folder.clone()));
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 1,
+            file: "x.bin".into(),
+            host: String::new(),
+            url: "http://a/x.bin".into(),
+        });
+        assert!(folder.is_dir());
+        assert!(
+            fake.calls()
+                .contains(&Call::Download(1, Some(folder.join("x.bin"))))
+        );
+        // A file where the folder should be: refused.
+        let blocked = dir.path().join("file");
+        std::fs::write(&blocked, b"").unwrap();
+        let (mut s, fake, _) = shell_with(Some(blocked));
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 2,
+            file: "x.bin".into(),
+            host: String::new(),
+            url: "http://a/x.bin".into(),
+        });
+        assert!(fake.calls().contains(&Call::Download(2, None)));
+    }
+
+    #[test]
+    fn the_downloads_list_drives_the_engine_and_writes_its_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, fake, _) = shell_with(Some(dir.path().to_path_buf()));
+        s.set_clock(|| 5_000);
+        s.take_store_ops();
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 9,
+            file: "big.iso".into(),
+            host: String::new(),
+            url: "http://a/big.iso".into(),
+        });
+        let progress = |state| WebEvent::DownloadProgress {
+            id: 9,
+            received: 10,
+            total: Some(100),
+            state,
+        };
+        s.on_event(progress(fb_web::DownloadState::Running));
+        assert_eq!(s.view().downloads_mark.active, 1);
+        s.download_control(0, DownloadControl::Pause);
+        // Resume does nothing while it runs.
+        s.download_control(0, DownloadControl::Resume);
+        s.on_event(progress(fb_web::DownloadState::Paused));
+        s.download_control(0, DownloadControl::Resume);
+        s.download_control(0, DownloadControl::Cancel);
+        let controls: Vec<Call> = fake
+            .calls()
+            .into_iter()
+            .filter(|c| matches!(c, Call::DownloadControl(..)))
+            .collect();
+        assert_eq!(
+            controls,
+            [
+                Call::DownloadControl(9, DownloadControl::Pause),
+                Call::DownloadControl(9, DownloadControl::Resume),
+                Call::DownloadControl(9, DownloadControl::Cancel),
+            ]
+        );
+        // A download under way is not opened, and a removal leaves it.
+        assert!(s.download_open(0).is_empty());
+        s.download_remove(0);
+        assert_eq!(s.downloads().items().len(), 1);
+        s.on_event(progress(fb_web::DownloadState::Done));
+        assert_eq!(
+            s.download_open(0),
+            [UiAct::OpenFile(dir.path().join("big.iso"))]
+        );
+        assert_eq!(
+            s.download_show(0),
+            [UiAct::ShowInFolder(dir.path().join("big.iso"))]
+        );
+        let states: Vec<String> = s
+            .take_store_ops()
+            .into_iter()
+            .filter_map(|o| match o {
+                StoreOp::Write(fb_store::Write::PutDownload(r)) => Some(r.state),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, ["running", "paused", "done"]);
+        s.download_remove(0);
+        assert!(s.downloads().items().is_empty());
+    }
+
+    #[test]
+    fn ctrl_j_covers_the_page_and_the_quit_writes_downloads_under_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, fake, seen) = shell_with(Some(dir.path().to_path_buf()));
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.on_key(&ctrl(vk::J), false);
+        drain(&mut s, &seen);
+        assert!(s.view().downloads_open);
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(!fake.view(&Slot::page("t1")).unwrap().visible);
+        // Ctrl+H opens the history in its place, and Ctrl+J closes the list again.
+        s.on_key(&ctrl(vk::H), false);
+        assert!(!s.view().downloads_open && s.library().history_open());
+        s.on_key(&ctrl(vk::J), false);
+        assert!(s.view().downloads_open && !s.library().history_open());
+        assert_eq!(s.on_key(&ctrl(vk::J), false), [UiAct::FocusPage]);
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(fake.view(&Slot::page("t1")).unwrap().visible);
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 3,
+            file: "a".into(),
+            host: String::new(),
+            url: "http://a/a".into(),
+        });
+        s.take_store_ops();
+        s.flush_records();
+        let ops = s.take_store_ops();
+        assert!(ops.iter().any(|o| matches!(
+            o,
+            StoreOp::Write(fb_store::Write::PutDownload(r)) if r.state == "interrupted"
+        )));
+    }
+
+    #[test]
+    fn the_stored_list_is_answered_by_its_own_token() {
+        let (mut s, _, _) = shell();
+        let ops = s.take_store_ops();
+        assert!(ops.contains(&StoreOp::Read {
+            token: DOWNLOADS_TOKEN,
+            read: fb_store::Read::Downloads {
+                limit: crate::downloads::LIST_MAX
+            },
+        }));
+        assert!(!s.downloads().loaded());
+        assert!(s.on_store(DOWNLOADS_TOKEN, fb_store::Answer::Downloads(Vec::new())));
+        assert!(s.downloads().loaded());
+    }
+
+    fn found(tab: &str, count: u32, active: u32) -> WebEvent {
+        WebEvent::Found {
+            tab: tab.into(),
+            result: Ok(FindMatches { count, active }),
         }
+    }
+
+    fn finds(fake: &FakeWeb) -> Vec<(String, FindAsk)> {
+        fake.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Find(t, a) => Some((t, a)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_find_bar_searches_steps_and_closes_with_the_page_live() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        assert_eq!(s.on_key(&ctrl(vk::F), false), [UiAct::FocusFind]);
+        assert!(s.view().find.open);
+        // The bar is a row of its own: nothing covers the page.
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(fake.view(&Slot::page("t1")).unwrap().visible);
+        s.find_typed("kiwi");
+        assert_eq!(s.view().find.readout(), "");
+        s.on_event(found("t1", 3, 1));
+        assert_eq!(s.view().find.readout(), "1 of 3");
+        assert!(s.view().find.can_step());
+        s.find_step(true);
+        s.on_key(&Key::new(vk::F3, false, true, false), false);
+        s.on_event(found("t1", 3, 2));
+        assert_eq!(s.view().find.readout(), "2 of 3");
+        // Another tab's answer is not this bar's.
+        s.on_event(found("t9", 7, 7));
+        assert_eq!(s.view().find.readout(), "2 of 3");
+        s.find_typed("");
+        s.find_typed("zzz");
+        s.on_event(found("t1", 0, 0));
+        assert_eq!(s.view().find.readout(), "No matches");
+        assert!(!s.view().find.can_step());
+        assert_eq!(s.close_find(), [UiAct::FocusPage]);
+        assert!(!s.view().find.open);
+        // An answer after the close is dropped.
+        s.on_event(found("t1", 4, 1));
+        assert_eq!(s.view().find.matches, None);
+        assert_eq!(
+            finds(&fake),
+            [
+                ("t1".to_string(), FindAsk::Start("kiwi".into())),
+                ("t1".to_string(), FindAsk::Next),
+                ("t1".to_string(), FindAsk::Previous),
+                ("t1".to_string(), FindAsk::Stop),
+                ("t1".to_string(), FindAsk::Start("zzz".into())),
+                ("t1".to_string(), FindAsk::Stop),
+            ]
+        );
+        // Ctrl+F again searches the kept text at once.
+        s.on_key(&ctrl(vk::F), false);
+        assert_eq!(
+            finds(&fake).last(),
+            Some(&("t1".to_string(), FindAsk::Start("zzz".into())))
+        );
+    }
+
+    #[test]
+    fn f3_with_no_text_opens_the_bar_and_an_engine_with_no_find_says_so() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        assert_eq!(
+            s.on_key(&Key::new(vk::F3, false, false, false), false),
+            [UiAct::FocusFind]
+        );
+        assert!(finds(&fake).is_empty());
+        s.find_typed("a");
+        s.on_event(WebEvent::Found {
+            tab: "t1".into(),
+            result: Err("this WebView2 Runtime has no find".into()),
+        });
+        assert_eq!(s.view().find.readout(), "Find is not available");
+    }
+
+    #[test]
+    fn a_new_front_tab_and_a_new_page_are_searched_again() {
+        let (mut s, fake, seen) = three();
+        s.on_key(&ctrl(vk::F), false);
+        s.find_typed("kiwi");
+        s.on_event(found("t3", 2, 1));
+        // Another tab in front: the old page's marks go and the new one is searched.
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert_eq!(s.view().find.matches, None);
+        let f = finds(&fake);
+        assert_eq!(
+            f[f.len() - 2..],
+            [
+                ("t3".to_string(), FindAsk::Stop),
+                ("t1".to_string(), FindAsk::Start("kiwi".into())),
+            ]
+        );
+        // The front page loads anew: searched again.
+        s.on_event(loaded_in("t1", "http://127.0.0.1:1/next"));
+        assert_eq!(
+            finds(&fake).last(),
+            Some(&("t1".to_string(), FindAsk::Start("kiwi".into())))
+        );
+        // A page behind that loads is left alone.
+        let n = finds(&fake).len();
+        s.on_event(loaded_in("t2", "http://127.0.0.1:1/other"));
+        assert_eq!(finds(&fake).len(), n);
     }
 
     fn plan(open_popup: bool) -> ExtPlan {
@@ -2577,7 +3155,7 @@ mod tests {
     }
 
     fn ext_shell(open_popup: bool) -> (Shell, FakeWeb, Seen) {
-        let (s, fake, seen) = shell(true);
+        let (s, fake, seen) = shell();
         fake.state.borrow_mut().extension = Some(Ok(probe_ext()));
         (s.with_extension(plan(open_popup)), fake, seen)
     }
@@ -2618,7 +3196,7 @@ mod tests {
 
     #[test]
     fn a_refused_extension_is_said_and_the_page_still_loads() {
-        let (s, fake, seen) = shell(true);
+        let (s, fake, seen) = shell();
         fake.state.borrow_mut().extension = Some(Err("bad manifest".into()));
         let mut s = s.with_extension(plan(true));
         s.open("http://127.0.0.1:1/page", rect(800));
@@ -2656,7 +3234,7 @@ mod tests {
 
     #[test]
     fn the_popups_events_are_kept_apart_from_the_pages() {
-        let (mut s, _, _) = shell(true);
+        let (mut s, _, _) = shell();
         s.open("about:blank", rect(100));
         let wrap = |event: WebEvent| WebEvent::View {
             slot: Slot::overlay("t1"),
@@ -2680,7 +3258,7 @@ mod tests {
 
     #[test]
     fn scripts_and_devtools_calls_go_to_the_front_tab_or_the_popup() {
-        let (s, fake, _) = shell(true);
+        let (s, fake, _) = shell();
         let mut s = s.with_extension(plan(true));
         s.open("about:blank", rect(100));
         s.new_tab("about:blank", Place::End, true);
@@ -2715,7 +3293,7 @@ mod tests {
 
     #[test]
     fn the_runtime_version_is_kept() {
-        let (mut s, _, _) = shell(true);
+        let (mut s, _, _) = shell();
         s.on_event(WebEvent::Runtime(Ok("143.0.1.2".into())));
         assert_eq!(s.runtime(), Some("143.0.1.2"));
     }
@@ -2753,7 +3331,7 @@ mod tests {
     #[test]
     fn an_unanswered_extension_times_out_and_the_page_still_loads() {
         // The fake never answers `add_extension` (its `extension` is None), like a hung engine.
-        let (s, fake, seen) = shell(true);
+        let (s, fake, seen) = shell();
         let mut s = s.with_extension(plan(true));
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
@@ -2779,7 +3357,7 @@ mod tests {
 
     #[test]
     fn without_an_extension_the_tick_does_nothing() {
-        let (mut s, fake, seen) = shell(true);
+        let (mut s, fake, seen) = shell();
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
         assert!(!s.tick(Instant::now() + EXT_TIMEOUT * 2));
@@ -2788,7 +3366,7 @@ mod tests {
 
     #[test]
     fn a_typed_address_replaces_the_held_one() {
-        let (s, fake, seen) = shell(true);
+        let (s, fake, seen) = shell();
         let mut s = s.with_extension(plan(false));
         s.open("http://127.0.0.1:1/first", rect(800));
         // The engine has not answered yet: the address is held, not sent.
@@ -2807,8 +3385,10 @@ mod tests {
 
     #[test]
     fn a_download_from_the_popup_is_answered() {
-        for (refuse, want) in [(false, true), (true, false)] {
-            let (mut s, fake, _) = shell(refuse);
+        let dir = tempfile::tempdir().unwrap();
+        let saved = Some(dir.path().join("a.zip"));
+        for (folder, want) in [(Some(dir.path().to_path_buf()), saved), (None, None)] {
+            let (mut s, fake, _) = shell_with(folder);
             s.on_event(WebEvent::View {
                 slot: Slot::overlay("t1"),
                 event: Box::new(WebEvent::Download {
@@ -2816,9 +3396,10 @@ mod tests {
                     id: 5,
                     file: "a.zip".into(),
                     host: "example.com".into(),
+                    url: "https://example.com/a.zip".into(),
                 }),
             });
-            assert!(fake.calls().contains(&Call::Download(5, want)));
+            assert!(fake.calls().contains(&Call::Download(5, want.clone())));
         }
     }
 
@@ -2848,7 +3429,7 @@ mod tests {
 
     #[test]
     fn a_missing_popup_page_is_its_own_error_and_said_once() {
-        let (s, fake, seen) = shell(true);
+        let (s, fake, seen) = shell();
         fake.state.borrow_mut().extension = Some(Ok(probe_ext()));
         let mut s = s.with_extension(ExtPlan {
             popup: None,
@@ -2868,7 +3449,7 @@ mod tests {
 
     #[test]
     fn only_the_newest_script_answers_are_kept() {
-        let (mut s, _, _) = shell(true);
+        let (mut s, _, _) = shell();
         for id in 1..=20 {
             s.on_event(WebEvent::Script {
                 id,
@@ -2917,7 +3498,7 @@ mod tests {
 
     #[test]
     fn a_restore_makes_one_view_and_the_others_sleep() {
-        let (mut s, fake, seen) = shell(true);
+        let (mut s, fake, seen) = shell();
         let urls: Vec<String> = (0..20)
             .map(|i| format!("http://127.0.0.1:1/p{i}"))
             .collect();
@@ -2981,7 +3562,7 @@ mod tests {
         // Through the file's text and into a new shell.
         let text = fb_tabs::restore::session_json(&saved);
         let back = fb_tabs::restore::parse_session(&text).unwrap().session;
-        let (mut s2, fake2, _) = shell(true);
+        let (mut s2, fake2, _) = shell();
         s2.restore(&back, None, rect(800));
         assert_eq!(s2.session(), saved);
         assert_eq!(fake2.controllers(), 1);
@@ -2992,7 +3573,7 @@ mod tests {
 
     #[test]
     fn the_saved_address_is_the_one_the_page_is_at() {
-        let (mut s, _, seen) = shell(true);
+        let (mut s, _, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
         drain(&mut s, &seen);
         s.on_event(WebEvent::Url {
@@ -3019,7 +3600,7 @@ mod tests {
         let text = fb_tabs::restore::session_json(&saved);
         let back = fb_tabs::restore::parse_session(&text).unwrap().session;
         assert_eq!(back.tabs.len(), 3);
-        let (mut s2, fake2, _) = shell(true);
+        let (mut s2, fake2, _) = shell();
         s2.restore(&back, None, rect(800));
         assert_eq!(s2.tabs().len(), 3);
         // It is still the tab in front, at its origin.
@@ -3050,7 +3631,7 @@ mod tests {
 
     #[test]
     fn a_failed_page_is_saved_without_its_error_title() {
-        let (mut s, _, _) = shell(false);
+        let (mut s, _, _) = shell();
         s.open("http://127.0.0.1:1/a", rect(100));
         s.on_event(WebEvent::Failed {
             tab: "t1".into(),
@@ -3075,7 +3656,7 @@ mod tests {
 
     #[test]
     fn an_address_given_at_the_start_opens_after_the_restored_tabs() {
-        let (mut s, fake, _) = shell(true);
+        let (mut s, fake, _) = shell();
         s.restore(
             &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
             Some("http://127.0.0.1:1/new"),
@@ -3105,14 +3686,14 @@ mod tests {
                 0,
             ),
         ] {
-            let (mut s, fake, _) = shell(true);
+            let (mut s, fake, _) = shell();
             s.restore(&session, None, rect(800));
             assert_eq!(order(&s), ["t1"]);
             assert_eq!(s.page().url, START_PAGE);
             assert_eq!(fake.controllers(), 1);
         }
         // Bad addresses are dropped alone; the front tab follows its tab.
-        let (mut s, _, _) = shell(true);
+        let (mut s, _, _) = shell();
         s.restore(
             &saved(
                 &["file:///C:/x", "http://127.0.0.1:1/a", "https://b.example/"],
@@ -3127,7 +3708,7 @@ mod tests {
 
     #[test]
     fn the_probe_ignores_a_saved_session() {
-        let (s, _, _) = shell(true);
+        let (s, _, _) = shell();
         let mut s = s.with_extension(plan(false));
         s.restore(
             &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 1),
@@ -3140,7 +3721,7 @@ mod tests {
 
     #[test]
     fn closing_a_sleeping_tab_closes_no_view() {
-        let (mut s, fake, _) = shell(true);
+        let (mut s, fake, _) = shell();
         s.restore(
             &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 1),
             None,
@@ -3152,7 +3733,7 @@ mod tests {
         assert_eq!(s.closed().len(), 1);
         assert_eq!(s.closed()[0].tab.title, "Title 0");
         // The menu's Reload on a sleeping tab behind loads it, still behind.
-        let (mut s, fake, _) = shell(true);
+        let (mut s, fake, _) = shell();
         s.restore(
             &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 1),
             None,
@@ -3208,7 +3789,7 @@ mod tests {
 
     #[test]
     fn the_closed_list_keeps_the_last_25() {
-        let (mut s, _, _) = shell(true);
+        let (mut s, _, _) = shell();
         s.open("http://127.0.0.1:1/0", rect(800));
         for i in 1..=30 {
             s.new_tab(&format!("http://127.0.0.1:1/{i}"), Place::End, true);
@@ -3242,7 +3823,7 @@ mod tests {
 
     /// A shell whose bookmarks came (empty), the start's ops taken.
     fn records() -> (Shell, FakeWeb, Seen) {
-        let (mut s, fake, seen) = shell(true);
+        let (mut s, fake, seen) = shell();
         s.set_clock(clock);
         answer_bookmarks(&mut s, Vec::new());
         (s, fake, seen)
@@ -3342,7 +3923,7 @@ mod tests {
 
     #[test]
     fn a_restored_tabs_first_load_is_not_a_visit() {
-        let (mut s, _, seen) = shell(true);
+        let (mut s, _, seen) = shell();
         s.set_clock(clock);
         s.restore(
             &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
@@ -3369,7 +3950,7 @@ mod tests {
 
     #[test]
     fn the_star_and_ctrl_d_bookmark_the_page_in_front() {
-        let (mut s, _, seen) = shell(true);
+        let (mut s, _, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
         drain(&mut s, &seen);
         visit_in(&mut s, "t1", "http://127.0.0.1:1/a", "A");
@@ -3395,7 +3976,7 @@ mod tests {
 
     #[test]
     fn a_bookmark_opens_in_the_tab_in_front_and_a_folder_opens_its_pages() {
-        let (mut s, fake, seen) = shell(true);
+        let (mut s, fake, seen) = shell();
         s.open("about:blank", rect(800));
         drain(&mut s, &seen);
         let b = |id, parent, folder, url: &str| fb_store::Bookmark {
@@ -3667,7 +4248,7 @@ mod tests {
 
     #[test]
     fn a_store_that_failed_is_said_and_the_browser_goes_on() {
-        let (mut s, _, seen) = shell(true);
+        let (mut s, _, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
         drain(&mut s, &seen);
         let (token, _) = last_read(&mut s);
