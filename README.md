@@ -1,6 +1,6 @@
 # Flare Browser
 
-A fast native browser for Windows with vertical tabs. Built with Rust, Slint and CEF.
+A fast native browser for Windows with vertical tabs. Built with Rust, Slint and Microsoft Edge WebView2.
 It shares its look with [Flare](https://github.com/Maxaubert/Flare), the terminal for AI CLIs.
 
 Status: early work. The first version is being built.
@@ -12,6 +12,17 @@ Status: early work. The first version is being built.
 - Bookmarks and searchable history
 - Downloads list and find in page (Ctrl+F)
 - Built-in ad and tracker blocking
+
+## Build
+Needs Windows 10 or 11 with the WebView2 Runtime (part of Windows 11) and Rust (the version in `rust-toolchain.toml`).
+
+```sh
+cargo build --release -p fb          # target/release/FlareBrowser.exe
+FlareBrowser.exe [--user-data-dir <dir>] [url]
+```
+
+Tests: `cargo nextest run --workspace`, and the headless end-to-end suite:
+`cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe`.
 
 ## Licence
 Proprietary. See [LICENSE](LICENSE).
