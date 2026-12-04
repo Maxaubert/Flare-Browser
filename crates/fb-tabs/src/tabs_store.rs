@@ -1,0 +1,268 @@
+//! SessionStore: `session.json` over fb-win's debounced atomic writer (Flare's `tabs_store.rs` pattern).
+//!
+//! - A save is written on a delay, whole (a temporary file renamed over the real one), so the file is always
+//!   the old session or the new one. The quit flushes at once; a crash or a kill leaves the last save.
+//! - Nothing is saved before the restore answered: that is the caller's rule, this type only stores what it
+//!   is handed.
+//! - A file that is too big, not JSON, or JSON of the wrong shape is moved aside as `session.json.bad` before
+//!   anything can replace it, and the session starts with one blank tab. When even the move fails, the store
+//!   saves nothing for the rest of the run, so the person's file survives.
+//! - A file of a newer layout is copied to `session.json.v<N>` once before the first save, so going back to
+//!   an older build never loses what the newer one wrote.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use fb_win::atomic::{Opened, open_text_capped, set_aside};
+use fb_win::debounce::Debounced;
+
+use crate::restore::{SESSION_VERSION, Session, parse_session, session_json};
+
+/// The most `session.json` may hold. 500 tabs of the longest address and title and 25 closed ones fit
+/// several times over; anything larger is damage and is never read into memory.
+pub const SESSION_FILE_MAX: u64 = 8 * 1024 * 1024;
+
+/// How long a save waits for more changes before it is written.
+pub const SAVE_DELAY: Duration = Duration::from_millis(400);
+
+pub struct SessionStore {
+    file: PathBuf,
+    out: Debounced,
+    read_only: AtomicBool,
+}
+
+impl SessionStore {
+    pub fn new(file: impl Into<PathBuf>, delay: Duration) -> Self {
+        let file = file.into();
+        Self {
+            out: Debounced::new(file.clone(), delay),
+            file,
+            read_only: AtomicBool::new(false),
+        }
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// The file could not be read nor set aside: saves are dropped for the run.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only.load(Ordering::SeqCst)
+    }
+
+    /// The startup read. A save still inside its delay is the newest state; else the file. A missing file
+    /// is an empty session; a broken one is set aside (see the module docs) and also reads as empty.
+    pub fn load(&self) -> Session {
+        if let Some(p) = self.out.pending()
+            && let Ok(l) = parse_session(&p)
+        {
+            return l.session;
+        }
+        match open_text_capped(&self.file, SESSION_FILE_MAX) {
+            Opened::Missing => Session::default(),
+            Opened::Unreadable { moved_aside } => {
+                if !moved_aside {
+                    self.read_only.store(true, Ordering::SeqCst);
+                }
+                Session::default()
+            }
+            Opened::Text(raw) => match parse_session(&raw) {
+                Ok(l) => {
+                    if l.version > SESSION_VERSION {
+                        self.keep_newer(l.version);
+                    }
+                    l.session
+                }
+                Err(why) => {
+                    if let Opened::Unreadable { moved_aside: false } =
+                        set_aside(&self.file, &format!("cannot be used ({why})"))
+                    {
+                        self.read_only.store(true, Ordering::SeqCst);
+                    }
+                    Session::default()
+                }
+            },
+        }
+    }
+
+    /// A copy of a newer build's file, made once, before this build writes its own layout over it.
+    fn keep_newer(&self, version: u64) {
+        let mut name = self.file.as_os_str().to_owned();
+        name.push(format!(".v{version}"));
+        let copy = PathBuf::from(name);
+        if copy.exists() {
+            return;
+        }
+        match std::fs::copy(&self.file, &copy) {
+            Ok(_) => log::info!(
+                "session.json of version {version} kept as {}",
+                copy.display()
+            ),
+            Err(e) => {
+                log::warn!(
+                    "session.json of version {version} could not be copied: {e}; not saved this run"
+                );
+                self.read_only.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    pub fn save(&self, s: &Session) {
+        if self.is_read_only() {
+            return;
+        }
+        self.out.save(session_json(s));
+    }
+
+    /// The quit: a pending save is written now.
+    pub fn flush(&self) {
+        self.out.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::restore::SavedTab;
+    use std::time::Instant;
+
+    fn one(url: &str) -> Session {
+        Session {
+            tabs: vec![SavedTab {
+                url: url.into(),
+                title: "T".into(),
+                pinned: false,
+            }],
+            ..Session::default()
+        }
+    }
+
+    fn store(dir: &Path) -> SessionStore {
+        SessionStore::new(dir.join("session.json"), Duration::from_secs(60))
+    }
+
+    #[test]
+    fn no_file_is_an_empty_session() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(store(d.path()).load(), Session::default());
+    }
+
+    #[test]
+    fn save_flush_and_load_round_trip() {
+        let d = tempfile::tempdir().unwrap();
+        let s = store(d.path());
+        s.save(&one("https://a/"));
+        // The pending save is the newest state before it is written.
+        assert_eq!(s.load(), one("https://a/"));
+        s.flush();
+        let again = store(d.path());
+        assert_eq!(again.load(), one("https://a/"));
+        assert!(!d.path().join("session.json.tmp").exists());
+    }
+
+    #[test]
+    fn a_save_lands_after_the_delay() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        let s = SessionStore::new(&f, Duration::from_millis(20));
+        s.save(&one("https://a/"));
+        s.save(&one("https://b/"));
+        let t = Instant::now();
+        while !f.exists() && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let raw = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(parse_session(&raw).unwrap().session, one("https://b/"));
+    }
+
+    #[test]
+    fn a_broken_file_falls_back_and_is_kept_as_bad() {
+        for raw in ["{\"tabs\":", "[1,2,3]", "{\"version\":1,\"tabs\":\"x\"}"] {
+            let d = tempfile::tempdir().unwrap();
+            let f = d.path().join("session.json");
+            std::fs::write(&f, raw).unwrap();
+            let s = store(d.path());
+            assert_eq!(s.load(), Session::default(), "raw: {raw}");
+            assert!(!s.is_read_only());
+            assert_eq!(
+                std::fs::read_to_string(d.path().join("session.json.bad")).unwrap(),
+                raw
+            );
+            // The first save makes a good file again; the backup stays.
+            s.save(&one("https://a/"));
+            s.flush();
+            assert_eq!(store(d.path()).load(), one("https://a/"));
+            assert!(d.path().join("session.json.bad").exists());
+        }
+    }
+
+    #[test]
+    fn an_oversized_file_is_never_read() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        let file = std::fs::File::create(&f).unwrap();
+        file.set_len(SESSION_FILE_MAX + 1).unwrap();
+        drop(file);
+        assert_eq!(store(d.path()).load(), Session::default());
+        assert!(d.path().join("session.json.bad").exists());
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn an_old_version_is_migrated_and_saved_new() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        std::fs::write(&f, r#"{"tabs":["https://a/","https://b/"],"active":1}"#).unwrap();
+        let s = store(d.path());
+        let loaded = s.load();
+        assert_eq!(loaded.tabs.len(), 2);
+        assert_eq!(loaded.active, 1);
+        s.save(&loaded);
+        s.flush();
+        let raw = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(parse_session(&raw).unwrap().version, SESSION_VERSION);
+    }
+
+    #[test]
+    fn a_newer_version_is_copied_before_it_is_replaced() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        let newer = r#"{"version":9,"tabs":["https://a/"],"more":1}"#;
+        std::fs::write(&f, newer).unwrap();
+        let s = store(d.path());
+        assert_eq!(s.load().tabs.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("session.json.v9")).unwrap(),
+            newer
+        );
+        s.save(&one("https://b/"));
+        s.flush();
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("session.json.v9")).unwrap(),
+            newer
+        );
+    }
+
+    // Windows-only: the lock is a share_mode(0) handle; Unix has no mandatory locks.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_file_is_never_overwritten() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        std::fs::write(&f, r#"{"version":1,"tabs":["https://keep/"]}"#).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&f)
+            .unwrap();
+        let s = store(d.path());
+        assert_eq!(s.load(), Session::default());
+        assert!(s.is_read_only());
+        s.save(&one("https://lost/"));
+        s.flush();
+        drop(held);
+        assert_eq!(store(d.path()).load().tabs[0].url, "https://keep/");
+    }
+}

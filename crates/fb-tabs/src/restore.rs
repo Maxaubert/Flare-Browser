@@ -1,0 +1,414 @@
+//! The saved session (`session.json`, spec section 6): the open tabs in order with their address, title and
+//! pinned flag, the tab in front, the sidebar's mode and the closed-tab list Ctrl+Shift+T reopens from. The
+//! idea of Flare's `flare-tabs/src/restore.rs` (parse leniently, write whole), written new for page tabs.
+//!
+//! The file holds a `version`. Version 1 is this layout:
+//!
+//! ```json
+//! {"version":1,"tabs":[{"url":"https://a/","title":"A","pinned":false}],"active":0,
+//!  "sidebar":"expanded","closed":[{"url":"https://b/","title":"B","pinned":false,"index":1}]}
+//! ```
+//!
+//! A file with no `version` is version 0, the first draft: `tabs` was a list of plain addresses (or of
+//! objects with a `url` only) and `active` the place of the tab in front. It is read and migrated.
+//!
+//! Reading is lenient where it can be (rule of the copied code: one bad tab never costs the others): a tab
+//! entry that is not shaped right is dropped alone, a title is cut to [`TITLE_MAX`] characters, pinned tabs
+//! are put first, the list is cut to [`MAX_TABS`] and the tab in front is kept when it survives. Only a file
+//! whose top level is not shaped right is broken ([`parse_session`] says why); the store then keeps it aside.
+//! Whether an address may be opened at all is the app's rule (the engine's), checked when it restores.
+
+use serde_json::{Map, Value, json};
+
+use crate::sidebar::SidebarMode;
+
+/// The layout this build writes.
+pub const SESSION_VERSION: u64 = 1;
+/// Most tabs a saved session keeps: a sanity cap on a damaged or hand-edited file.
+pub const MAX_TABS: usize = 500;
+/// Most closed tabs kept for Ctrl+Shift+T (plan, PR 4).
+pub const MAX_CLOSED: usize = 25;
+/// The longest address kept (the engine's own limit, `fb_web::url::TARGET_MAX`).
+pub const URL_MAX: usize = 2048;
+/// The longest title kept, in characters.
+pub const TITLE_MAX: usize = 512;
+
+/// One saved tab.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedTab {
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+}
+
+/// A closed tab: what it was and where it stood when it closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClosedTab {
+    pub tab: SavedTab,
+    pub index: usize,
+}
+
+/// The whole saved session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Session {
+    /// In sidebar order, pinned tabs first.
+    pub tabs: Vec<SavedTab>,
+    /// The place of the tab in front in `tabs` (0 when `tabs` is empty).
+    pub active: usize,
+    pub sidebar: SidebarMode,
+    /// Oldest first: Ctrl+Shift+T takes the last one.
+    pub closed: Vec<ClosedTab>,
+}
+
+/// A session read from a file, and the version the file had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Loaded {
+    pub session: Session,
+    pub version: u64,
+}
+
+/// An address a saved tab may hold: not empty, at most [`URL_MAX`] characters, no space or control
+/// character.
+fn saved_url(v: Option<&Value>) -> Option<String> {
+    let s = v?.as_str()?.trim();
+    let ok = !s.is_empty()
+        && s.chars().count() <= URL_MAX
+        && !s.chars().any(|c| c.is_control() || c.is_whitespace());
+    ok.then(|| s.to_string())
+}
+
+/// A title as kept: control characters out, at most [`TITLE_MAX`] characters.
+pub fn clean_title(t: &str) -> String {
+    t.chars()
+        .filter(|c| !c.is_control())
+        .take(TITLE_MAX)
+        .collect()
+}
+
+/// One tab entry: a plain address (version 0) or an object with `url`, `title` and `pinned`.
+fn parse_tab(v: &Value) -> Option<SavedTab> {
+    match v {
+        Value::String(_) => Some(SavedTab {
+            url: saved_url(Some(v))?,
+            ..SavedTab::default()
+        }),
+        Value::Object(o) => Some(SavedTab {
+            url: saved_url(o.get("url"))?,
+            title: o
+                .get("title")
+                .and_then(Value::as_str)
+                .map(clean_title)
+                .unwrap_or_default(),
+            pinned: o.get("pinned").and_then(Value::as_bool) == Some(true),
+        }),
+        _ => None,
+    }
+}
+
+fn parse_closed(v: &Value) -> Option<ClosedTab> {
+    let tab = parse_tab(v)?;
+    let index = v
+        .get("index")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(usize::MAX);
+    Some(ClosedTab { tab, index })
+}
+
+/// Reads `session.json`'s text. A blank text is an empty session. The error says why a file whose top level
+/// is not shaped right cannot be used.
+pub fn parse_session(raw: &str) -> Result<Loaded, String> {
+    let raw = raw.trim_start_matches('\u{feff}');
+    if raw.trim().is_empty() {
+        return Ok(Loaded {
+            session: Session::default(),
+            version: SESSION_VERSION,
+        });
+    }
+    let v: Value = serde_json::from_str(raw).map_err(|e| format!("not JSON: {e}"))?;
+    let Value::Object(o) = v else {
+        return Err("the top level is not an object".into());
+    };
+    let version = match o.get("version") {
+        None => 0,
+        Some(n) => n.as_u64().ok_or("the version is not a number")?,
+    };
+    let session = match version {
+        0 => migrate_v0(&o)?,
+        // Version 1, and any newer one: a newer build may add keys, never change these (read what is known).
+        _ => read_v1(&o)?,
+    };
+    Ok(Loaded { session, version })
+}
+
+/// The tab list and the place of the tab in front: bad entries dropped, pinned tabs first, at most
+/// [`MAX_TABS`]. The tab in front follows its tab through the moves; when it was dropped, the first tab is.
+fn read_tabs(o: &Map<String, Value>) -> Result<(Vec<SavedTab>, usize), String> {
+    let list = match o.get("tabs") {
+        None | Some(Value::Null) => return Ok((Vec::new(), 0)),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err("`tabs` is not a list".into()),
+    };
+    let want = o
+        .get("active")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
+    // (place in the file, tab), kept in file order inside each group.
+    let good: Vec<(usize, SavedTab)> = list
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| parse_tab(v).map(|t| (i, t)))
+        .collect();
+    let (pinned, rest): (Vec<_>, Vec<_>) = good.into_iter().partition(|(_, t)| t.pinned);
+    let mut ordered: Vec<(usize, SavedTab)> = pinned.into_iter().chain(rest).collect();
+    ordered.truncate(MAX_TABS);
+    let active = want
+        .and_then(|w| ordered.iter().position(|(i, _)| *i == w))
+        .unwrap_or(0);
+    Ok((ordered.into_iter().map(|(_, t)| t).collect(), active))
+}
+
+/// Version 0: the tabs and the tab in front only.
+fn migrate_v0(o: &Map<String, Value>) -> Result<Session, String> {
+    let (tabs, active) = read_tabs(o)?;
+    Ok(Session {
+        tabs,
+        active,
+        ..Session::default()
+    })
+}
+
+fn read_v1(o: &Map<String, Value>) -> Result<Session, String> {
+    let (tabs, active) = read_tabs(o)?;
+    let sidebar = match o.get("sidebar").and_then(Value::as_str) {
+        Some("collapsed") => SidebarMode::Collapsed,
+        _ => SidebarMode::Expanded,
+    };
+    let mut closed: Vec<ClosedTab> = o
+        .get("closed")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(parse_closed).collect())
+        .unwrap_or_default();
+    if closed.len() > MAX_CLOSED {
+        closed.drain(..closed.len() - MAX_CLOSED);
+    }
+    Ok(Session {
+        tabs,
+        active,
+        sidebar,
+        closed,
+    })
+}
+
+fn tab_json(t: &SavedTab) -> Value {
+    json!({"url": t.url, "title": t.title, "pinned": t.pinned})
+}
+
+/// The text of `session.json` for `s` (always the newest layout).
+pub fn session_json(s: &Session) -> String {
+    let closed: Vec<Value> = s
+        .closed
+        .iter()
+        .map(|c| {
+            let mut v = tab_json(&c.tab);
+            v["index"] = json!(c.index);
+            v
+        })
+        .collect();
+    json!({
+        "version": SESSION_VERSION,
+        "tabs": s.tabs.iter().map(tab_json).collect::<Vec<_>>(),
+        "active": s.active,
+        "sidebar": s.sidebar.word(),
+        "closed": closed,
+    })
+    .to_string()
+}
+
+/// Adds a closed tab to the list, keeping the newest [`MAX_CLOSED`].
+pub fn push_closed(list: &mut Vec<ClosedTab>, c: ClosedTab) {
+    list.push(c);
+    if list.len() > MAX_CLOSED {
+        list.drain(..list.len() - MAX_CLOSED);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab(url: &str, title: &str, pinned: bool) -> SavedTab {
+        SavedTab {
+            url: url.into(),
+            title: title.into(),
+            pinned,
+        }
+    }
+
+    fn sample() -> Session {
+        Session {
+            tabs: vec![
+                tab("https://p.example/", "Pinned", true),
+                tab("http://127.0.0.1:9/a", "A \"quoted\" title", false),
+                tab("about:blank", "", false),
+            ],
+            active: 1,
+            sidebar: SidebarMode::Collapsed,
+            closed: vec![ClosedTab {
+                tab: tab("https://c.example/", "C", false),
+                index: 2,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_session_round_trips() {
+        let s = sample();
+        let text = session_json(&s);
+        let back = parse_session(&text).unwrap();
+        assert_eq!(back.version, SESSION_VERSION);
+        assert_eq!(back.session, s);
+        // The empty session too.
+        let empty = Session::default();
+        assert_eq!(parse_session(&session_json(&empty)).unwrap().session, empty);
+    }
+
+    #[test]
+    fn blank_text_is_an_empty_session() {
+        for raw in ["", "  \n", "\u{feff}"] {
+            assert_eq!(parse_session(raw).unwrap().session, Session::default());
+        }
+    }
+
+    #[test]
+    fn a_broken_top_level_says_why() {
+        for raw in [
+            "not json",
+            "[1,2]",
+            "null",
+            "\"text\"",
+            r#"{"version":"one"}"#,
+            r#"{"version":1,"tabs":{"url":"x"}}"#,
+        ] {
+            assert!(parse_session(raw).is_err(), "raw: {raw}");
+        }
+    }
+
+    #[test]
+    fn version_zero_is_migrated() {
+        let raw = r#"{"tabs":["https://a.example/",{"url":"https://b.example/"},"  "],"active":1}"#;
+        let l = parse_session(raw).unwrap();
+        assert_eq!(l.version, 0);
+        assert_eq!(
+            l.session,
+            Session {
+                tabs: vec![
+                    tab("https://a.example/", "", false),
+                    tab("https://b.example/", "", false)
+                ],
+                active: 1,
+                sidebar: SidebarMode::Expanded,
+                closed: Vec::new(),
+            }
+        );
+        // Written again, it is the newest layout.
+        assert!(session_json(&l.session).starts_with("{\"version\":1,"));
+    }
+
+    #[test]
+    fn a_newer_version_is_read_for_what_is_known() {
+        let raw =
+            r#"{"version":7,"tabs":[{"url":"https://a/","title":"A","extra":1}],"future":true}"#;
+        let l = parse_session(raw).unwrap();
+        assert_eq!(l.version, 7);
+        assert_eq!(l.session.tabs, vec![tab("https://a/", "A", false)]);
+    }
+
+    #[test]
+    fn bad_tabs_are_dropped_alone_and_the_front_follows_its_tab() {
+        let long = "x".repeat(URL_MAX + 1);
+        let raw = format!(
+            r#"{{"version":1,"tabs":[{{"url":"{long}"}},7,{{"title":"no url"}},{{"url":"https://a/"}},{{"url":"https://b/ c"}},{{"url":"https://c/"}}],"active":5}}"#
+        );
+        let s = parse_session(&raw).unwrap().session;
+        assert_eq!(
+            s.tabs,
+            vec![tab("https://a/", "", false), tab("https://c/", "", false)]
+        );
+        assert_eq!(s.active, 1);
+        // A front tab that was dropped, or a place past the end: the first tab.
+        let s = parse_session(r#"{"version":1,"tabs":["https://a/",5],"active":1}"#)
+            .unwrap()
+            .session;
+        assert_eq!(s.active, 0);
+        let s = parse_session(r#"{"version":1,"tabs":["https://a/"],"active":99}"#)
+            .unwrap()
+            .session;
+        assert_eq!(s.active, 0);
+    }
+
+    #[test]
+    fn pinned_tabs_come_first_and_the_front_follows() {
+        let raw = r#"{"version":1,"tabs":[{"url":"https://a/"},{"url":"https://p/","pinned":true},{"url":"https://b/"}],"active":2}"#;
+        let s = parse_session(raw).unwrap().session;
+        let urls: Vec<&str> = s.tabs.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(urls, ["https://p/", "https://a/", "https://b/"]);
+        assert_eq!(s.active, 2);
+    }
+
+    #[test]
+    fn titles_are_cleaned_and_cut() {
+        let t = format!("a\u{7}b{}", "y".repeat(TITLE_MAX * 2));
+        let raw = json!({"version": 1, "tabs": [{"url": "https://a/", "title": t}]}).to_string();
+        let s = parse_session(&raw).unwrap().session;
+        assert_eq!(s.tabs[0].title.chars().count(), TITLE_MAX);
+        assert!(s.tabs[0].title.starts_with("ab"));
+    }
+
+    #[test]
+    fn the_lists_are_capped() {
+        let tabs: Vec<Value> = (0..MAX_TABS + 20)
+            .map(|i| json!(format!("https://t{i}/")))
+            .collect();
+        let closed: Vec<Value> = (0..MAX_CLOSED + 5)
+            .map(|i| json!({"url": format!("https://c{i}/"), "index": i}))
+            .collect();
+        let raw = json!({"version": 1, "tabs": tabs, "active": MAX_TABS + 3, "closed": closed})
+            .to_string();
+        let s = parse_session(&raw).unwrap().session;
+        assert_eq!(s.tabs.len(), MAX_TABS);
+        assert_eq!(s.active, 0);
+        assert_eq!(s.closed.len(), MAX_CLOSED);
+        // The newest closed tabs are the ones kept.
+        assert_eq!(
+            s.closed.last().unwrap().tab.url,
+            format!("https://c{}/", MAX_CLOSED + 4)
+        );
+        assert_eq!(s.closed[0].tab.url, "https://c5/");
+    }
+
+    #[test]
+    fn a_closed_tab_without_an_index_goes_to_the_end() {
+        let raw = r#"{"version":1,"closed":[{"url":"https://c/"},{"nope":1}]}"#;
+        let s = parse_session(raw).unwrap().session;
+        assert_eq!(s.closed.len(), 1);
+        assert_eq!(s.closed[0].index, usize::MAX);
+    }
+
+    #[test]
+    fn push_closed_keeps_the_newest() {
+        let mut list = Vec::new();
+        for i in 0..MAX_CLOSED + 3 {
+            push_closed(
+                &mut list,
+                ClosedTab {
+                    tab: tab(&format!("https://{i}/"), "", false),
+                    index: i,
+                },
+            );
+        }
+        assert_eq!(list.len(), MAX_CLOSED);
+        assert_eq!(list[0].index, 3);
+        assert_eq!(list.last().unwrap().index, MAX_CLOSED + 2);
+    }
+}
