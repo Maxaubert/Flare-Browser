@@ -6,7 +6,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 ## Layout
 - `crates/fb`: the app (`FlareBrowser.exe`). `main.rs` is glue; `shell.rs` is the logic (tabs, address bar, keys,
   the menu over the page), tested with the fake backend. `ui/*.slint` is the window (sidebar, address row, menu).
-- `crates/fb-tabs`: pure tab logic (tab list with pinned group, used list and Ctrl walk, drag, chord table).
+- `crates/fb-tabs`: tab logic (tab list with pinned group, used list and Ctrl walk, drag, chord table) and the
+  saved session (`restore.rs` reads and writes `session.json`, `tabs_store.rs` keeps the file).
+- Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs) and `window.json` (normal size,
+  place, maximised). Restored tabs sleep (no view) until first picked; only the front tab loads.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
