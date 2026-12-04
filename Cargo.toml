@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/fb",
+    "crates/fb-theme",
+    "crates/fb-win",
+    "crates/fb-web",
+    "tools/e2e",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "LicenseRef-FlareBrowser-Proprietary"
+rust-version = "1.99"
+
+[workspace.lints.rust]
+# Unsafe is allowed only where a SAFETY comment explains it (Win32 and COM glue, mostly).
+unsafe_code = "allow"
+
+[workspace.lints.clippy]
+# Pedantic stays off; the default set plus a check that every unsafe block is explained.
+undocumented_unsafe_blocks = "warn"
+
+# Every version is pinned with `=` (build rule 9). The versions are Flare's, taken 2026-12-04.
+[workspace.dependencies]
+# The software renderer only for now: the page is a WebView2 child window, so the shell draws little. The GPU
+# renderer comes with the terminal (PR 8) if it is needed.
+slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-software", "unstable-winit-030", "accessibility"] }
+slint-build = "=1.18.1"
+log = "=0.4.35"
+env_logger = "=0.11.12"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_System_SystemInformation", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Diagnostics_Debug"] }
+windows = { version = "=0.62.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
+raw-window-handle = "=0.6.2"
+url = "=2.5.9"
+uuid = { version = "=1.29.3", features = ["v4"] }
+tempfile = "=3.27.0"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+embed-resource = "=3.0.12"
+# The page engine: the WebView2 COM bindings. Its sys crate links Microsoft's STATIC loader, so no
+# WebView2Loader.dll ships beside FlareBrowser.exe.
+webview2-com = "=0.39.1"

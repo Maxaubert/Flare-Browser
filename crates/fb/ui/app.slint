@@ -1,0 +1,136 @@
+// The skeleton window (PR 1): a custom title bar with the page's title and the window buttons, and
+// one page area under it. The page itself is a WebView2 child window placed over the page area in
+// device pixels (spec section 3); Slint draws nothing there but the ground. The title bar, its window
+// buttons and the window move area are copied from Flare's `app.slint`.
+import { Theme, Px } from "theme.slint";
+
+// One window button: an icon drawn as a path, a hover fill, red for Close.
+component TitleButton inherits Rectangle {
+    in property <string> commands;
+    in property <length> icon-size: 13px;
+    in property <float> stroke-units: 1.8;
+    in property <bool> danger: false;
+    in property <string> label;
+    callback clicked();
+    width: 32px;
+    height: 28px;
+    border-radius: Theme.radius-button;
+    background: ta.has-hover ? (root.danger ? Theme.close-hover : Theme.hover-hi) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    // Slint fits the path into its box LESS the stroke, so the box is the icon grown by one stroke.
+    Path {
+        width: root.icon-size + self.stroke-width;
+        height: root.icon-size + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.commands;
+        fill: transparent;
+        stroke: ta.has-hover ? (root.danger ? #ffffff : Theme.text) : Theme.icon;
+        stroke-width: root.stroke-units * root.icon-size / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Flare Browser";
+    no-frame: true;
+    background: Theme.ground-solid;
+    preferred-width: 1180px;
+    preferred-height: 780px;
+    min-width: 560px;
+    min-height: 400px;
+
+    // The page's title, shown in the title bar.
+    in property <string> page-title;
+    // The window's scale (device pixels per logical pixel).
+    out property <float> scale: 1px / 1phx;
+    // The page area in device pixels, read by Rust to place the web view (`SetBounds`).
+    out property <int> page-x: round(page.absolute-position.x / 1phx);
+    out property <int> page-y: round(page.absolute-position.y / 1phx);
+    out property <int> page-w: round((page.absolute-position.x + page.width) / 1phx) - self.page-x;
+    out property <int> page-h: round((page.absolute-position.y + page.height) / 1phx) - self.page-y;
+
+    callback minimize-clicked();
+    callback maximize-clicked();
+    callback close-clicked();
+    // The page area changed size or place: Rust moves the web view.
+    callback page-moved();
+
+    changed page-w => { root.page-moved(); }
+    changed page-h => { root.page-moved(); }
+    changed page-x => { root.page-moved(); }
+    changed page-y => { root.page-moved(); }
+    changed scale => { Px.scale = root.scale; }
+    init => { Px.scale = root.scale; }
+
+    VerticalLayout {
+        title-bar := Rectangle {
+            height: Theme.bar-height;
+            background: Theme.title;
+            WindowMoveArea {
+                x: 0px;
+                y: 0px;
+                width: parent.width - buttons.width;
+                height: parent.height;
+            }
+            Text {
+                x: 12px;
+                width: parent.width - buttons.width - 24px;
+                height: parent.height;
+                text: root.page-title == "" ? "Flare Browser" : root.page-title;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            buttons := HorizontalLayout {
+                x: parent.width - self.width;
+                width: 122px;
+                padding-left: 8px;
+                padding-right: 6px;
+                spacing: 4px;
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        label: "Minimize";
+                        commands: "M6 12h12";
+                        clicked => { root.minimize-clicked(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        label: "Maximize";
+                        commands: "M7.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5v-9a1.5 1.5 0 0 1 1.5-1.5z";
+                        clicked => { root.maximize-clicked(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        label: "Close";
+                        danger: true;
+                        commands: "M7 7l10 10M17 7L7 17";
+                        clicked => { root.close-clicked(); }
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - Px.hair();
+                height: Px.hair();
+                background: Theme.divider;
+            }
+        }
+        page := Rectangle {
+            background: Theme.ground;
+        }
+    }
+}

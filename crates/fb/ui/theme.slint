@@ -1,0 +1,28 @@
+// The chrome tokens (copied from Flare's `theme.slint`, cut to what the skeleton uses). Dark first;
+// the values are Flare's default theme. A later restyle sets them from `fb-theme` (spec section 13).
+
+export global Theme {
+    in property <color> ground: #171717;
+    in property <color> text: #dedacf;
+    in property <color> icon: #929089;
+    in property <color> dim: #929089;
+    in property <color> hover-hi: #ffffff1c;
+    in property <color> divider: #ffffff12;
+    in property <color> accent: #fe8f34;
+    in property <color> accent-hi: #f6a25b;
+    out property <color> close-hover: #fb2c36cc;
+    in property <color> title: #171717;
+    in property <color> ground-solid: #171717;
+    out property <length> bar-height: 36px;
+    out property <length> radius-button: 4px;
+    out property <string> font-ui: "Segoe UI";
+}
+
+// Device-pixel helpers. A global cannot use phx, so the window sets Px.scale from `1px / 1phx`.
+export global Px {
+    in-out property <float> scale: 1.0;
+    // Rounds a length to a whole number of device pixels.
+    pure public function snap(l: length) -> length { return round(l / 1px * scale) / scale * 1px; }
+    // A hairline: max(1, floor(scale)) device pixels.
+    pure public function hair() -> length { return max(1.0, floor(scale)) / scale * 1px; }
+}

@@ -1,0 +1,40 @@
+# Flare Browser
+
+A native Windows browser with vertical tabs: Rust, Slint (winit, software renderer) and WebView2.
+Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](docs/plan.md).
+
+## Layout
+- `crates/fb`: the app (`FlareBrowser.exe`). `main.rs` is glue; `shell.rs` is the logic, tested with the fake backend.
+- `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
+- `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
+- `crates/fb-theme`: theme tokens (copied from Flare).
+- `tools/e2e`: `fb-e2e`, the headless end-to-end runner with its own tiny HTTP server.
+
+## Build rules (from docs/plan.md, every PR)
+1. Own target folder: `export CARGO_TARGET_DIR=C:/Users/Admin/Documents/Claude/Github/Flare-Browser/target`
+   in every shell before cargo (the session may point it at Flare's). Never pass `--target-dir`.
+2. One cargo build at a time, in any worktree.
+3. Tests are headless. `--e2e` parks the window at (-32000, -32000), unfocusable, shown without activation.
+4. Kill test processes by PID or job only, never by image name: Flare and its `msedgewebview2.exe` run on this PC.
+5. Never touch Flare's data folders (its own folders under `%APPDATA%` and `%LOCALAPPDATA%`). Every run uses a
+   throwaway `--user-data-dir`.
+6. The Flare repo is read-only: copy out of it, never edit, build or run there.
+7. Ad-block filter lists are fetched at run time; tests use small fixture lists.
+8. ConPTY binaries are fetched by script and hash-checked, never committed.
+9. Every dependency is pinned with `=` in `[workspace.dependencies]`. Rust 1.99 from `rust-toolchain.toml`.
+10. No em-dashes anywhere (`tools/check-no-emdash.sh`).
+11. Gates before a PR is ready, the same as CI:
+    `bash tools/check-no-emdash.sh`, `bash tools/check-identity.sh`, `cargo fmt --all --check`,
+    `cargo clippy --workspace --all-targets -- -D warnings`,
+    `cargo nextest run --workspace --no-tests=pass --no-fail-fast`, `cargo deny check`, then the e2e suite.
+12. Identity: no Flare name (its mutex, pipe, AUMID, env prefix or data folders) in the tree; see
+    `tools/check-identity.sh`. Our names live in `crates/fb-win/src/names.rs`.
+13. The engine is used only through `WebBackend` outside `fb-web`.
+
+## Commands
+- Build: `cargo build --release -p fb`
+- E2E: `cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe [filters]` (`--list`, `--keep`)
+- The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit`.
+
+## Git
+- Code goes on a branch and a PR, never on main. Never merge without Max's yes.

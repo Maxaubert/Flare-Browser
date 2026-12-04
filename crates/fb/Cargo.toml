@@ -1,0 +1,30 @@
+[package]
+name = "fb"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "FlareBrowser"
+path = "src/main.rs"
+
+[dependencies]
+fb-web = { path = "../fb-web" }
+fb-win = { path = "../fb-win" }
+slint.workspace = true
+log.workspace = true
+env_logger.workspace = true
+serde_json.workspace = true
+raw-window-handle.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+embed-resource.workspace = true
+
+[lints]
+workspace = true
