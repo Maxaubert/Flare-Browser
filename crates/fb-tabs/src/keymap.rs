@@ -3,8 +3,8 @@
 //! own key handler, so a chord does the same thing wherever the keyboard is. Pure: a key is its Win32
 //! virtual-key code and its modifiers.
 //!
-//! The keys of spec section 7 that need later PRs (Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J) are not in the table yet,
-//! so the page still gets them.
+//! The keys of spec section 7 that need later PRs (Ctrl+F, Ctrl+J) are not in the table yet, so the page still
+//! gets them. Ctrl+D (bookmark) and Ctrl+H (history) came with PR 5.
 
 /// A key press: the Win32 virtual-key code and the modifiers held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,10 @@ pub enum Chord {
     Back,
     /// Alt+Right, the keyboard's Forward key.
     Forward,
+    /// Ctrl+D: the page in front is bookmarked, or its bookmark removed.
+    Bookmark,
+    /// Ctrl+H: the history page opens, or closes.
+    History,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -72,6 +76,7 @@ pub mod vk {
     pub const KEY_1: u32 = 0x31;
     pub const KEY_9: u32 = 0x39;
     pub const D: u32 = 0x44;
+    pub const H: u32 = 0x48;
     pub const L: u32 = 0x4C;
     pub const R: u32 = 0x52;
     pub const T: u32 = 0x54;
@@ -104,6 +109,8 @@ pub fn chord_of(k: &Key) -> Option<Chord> {
         n @ vk::KEY_1..=vk::KEY_9 if c && !s && !a => Chord::Jump((n - vk::KEY_0) as u8),
         vk::L if c && !s && !a => Chord::Address,
         vk::D if a && !c && !s => Chord::Address,
+        vk::D if c && !s && !a => Chord::Bookmark,
+        vk::H if c && !s && !a => Chord::History,
         vk::F6 if !c && !s && !a => Chord::Address,
         vk::R if c && !a => Chord::Reload,
         vk::F5 if !s && !a => Chord::Reload,
@@ -122,7 +129,12 @@ pub fn chord_of(k: &Key) -> Option<Chord> {
 pub fn repeats(chord: Chord) -> bool {
     !matches!(
         chord,
-        Chord::NewTab | Chord::CloseTab | Chord::ReopenTab | Chord::Address
+        Chord::NewTab
+            | Chord::CloseTab
+            | Chord::ReopenTab
+            | Chord::Address
+            | Chord::Bookmark
+            | Chord::History
     )
 }
 
@@ -234,11 +246,11 @@ mod tests {
             Key::new(vk::LEFT, true, false, false),
             Key::new(vk::TAB, false, false, false),
             Key::new(vk::ESCAPE, false, false, false),
-            // Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J come with later PRs.
+            // Ctrl+F and Ctrl+J come with later PRs; Ctrl+Shift+D and Ctrl+Shift+H are not chords.
             ctrl(0x46),
-            ctrl(vk::D),
-            ctrl(0x48),
             ctrl(0x4A),
+            Key::new(vk::D, true, true, false),
+            Key::new(vk::H, true, true, false),
             // Ctrl+Alt is AltGr on many layouts: never a chord.
             Key::new(vk::T, true, false, true),
             Key::new(vk::TAB, true, false, true),
@@ -254,6 +266,19 @@ mod tests {
         assert!(!repeats(Chord::NewTab));
         assert!(!repeats(Chord::CloseTab));
         assert!(!repeats(Chord::ReopenTab));
+        assert!(!repeats(Chord::Bookmark));
+        assert!(!repeats(Chord::History));
+    }
+
+    #[test]
+    fn the_bookmark_and_history_keys() {
+        assert_eq!(chord_of(&ctrl(vk::D)), Some(Chord::Bookmark));
+        assert_eq!(chord_of(&ctrl(vk::H)), Some(Chord::History));
+        // Alt+D stays the address field's.
+        assert_eq!(
+            chord_of(&Key::new(vk::D, false, false, true)),
+            Some(Chord::Address)
+        );
     }
 
     #[test]
