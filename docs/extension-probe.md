@@ -52,7 +52,7 @@ resolved, and the value is what it returned.
 | worker | `chrome.runtime.getManifest().version`, `chrome.runtime.id` | ok, `"1.0.0"`, the engine's id |
 | worker | message `sender` | `tabId` of the page, `url`, `origin`, `frameId: 0` |
 | content script | `chrome.runtime.id` | ok, the engine's id |
-| content script | `chrome.storage.local.get(null)` | ok (`{}` before the worker wrote, the token after) |
+| content script | `chrome.storage.local.get(null)` | ok, `{}` (read at page load, before the worker's write was seen) |
 | content script | `chrome.runtime.sendMessage` | ok, the worker's answer |
 | popup | `chrome.runtime.sendMessage` | ok, the worker's answer. `sender.tabId` is the popup's own tab id. |
 | popup | `chrome.storage.local.get(null)` | ok, the worker's token |
@@ -82,9 +82,11 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
    Options to test in PR 9: open the popup with a query that names the page's tab id, if the extension reads it (most do not).
    Or a small script, put in the popup before its own scripts, that makes `chrome.tabs.query` with `currentWindow` return the page tab.
    Or ask Microsoft for a parent-tab hint (WebView2Feedback). Not solved here.
-2. **`chrome.tabs.create` lands in our only tab.** Dark Reader opens its help page on install, and that page replaced
-   the test page in the single tab. PR 3 (tabs) must open extension `tabs.create` calls as new tabs. It must also not let them
-   replace the active page.
+2. **An extension's new tab lands in our only tab.** Dark Reader opens its help page on install, and that page
+   replaced the test page in the single tab. Traced with `FB_LOG=debug`: the engine raised `NewWindowRequested`
+   (log `web Popup darkreader.org from 127.0.0.1 page`), and the skeleton's pop-up rule opens such a request in the
+   view that asked. So PR 3's "pop-ups open as tabs" catches it. PR 3 must also make sure a request that no click
+   started, but an extension made, opens as a new background tab and never replaces the active page.
 3. **Badge and action state stay inside the engine.** `setBadgeText` and `setTitle` round-trip for the extension.
    WebView2 has no host API to read them, so our toolbar button cannot show the badge. (Spec section 12 already accepts this.)
 4. **The popup view is a tab to extensions.** Every open popup shows up in `chrome.tabs.query({})` as a second tab
