@@ -1,0 +1,185 @@
+// The address row (copied from the `WebBar` of Flare's `panel.slint`, adapted): back, forward, reload (stop
+// while a page loads), the address field with the page's security mark, merged with the window's title bar
+// (spec section 13). Enter opens what is typed; Escape puts the page's address back and hands the keys to
+// the page.
+import { Theme, Px } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+
+// One of the bar's buttons: a 26 px square with a 13 px glyph, dimmed when it cannot act.
+export component WebButton inherits Rectangle {
+    in property <string> path;
+    in property <string> label;
+    in property <bool> live: true;
+    callback activated();
+    // The pointer came onto the button or left it (for its tooltip).
+    callback hovered(bool);
+    property <bool> over: ta.has-hover;
+    changed over => { root.hovered(root.over); }
+    width: Px.snap(26px);
+    height: Px.snap(26px);
+    border-radius: Theme.radius-button;
+    background: root.live && ta.has-hover ? Theme.hover : transparent;
+    opacity: root.live ? 1 : 0.35;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if (root.live) { root.activated(); } }
+    Path {
+        x: (parent.width - 13px) / 2 - self.stroke-width / 2;
+        y: (parent.height - 13px) / 2 - self.stroke-width / 2;
+        width: 13px + self.stroke-width;
+        height: 13px + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.path;
+        fill: transparent;
+        stroke: root.live && ta.has-hover ? Theme.text : Theme.icon;
+        stroke-width: 2.0 * 13px / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    ta := TouchArea {
+        enabled: root.live;
+        clicked => { root.activated(); }
+        // A press ends the tooltip (and its wait): the page must not stay covered after a click.
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.hovered(false); }
+        }
+    }
+}
+
+export component WebBar inherits Rectangle {
+    in property <string> url;
+    in property <bool> loading;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    // 0: no mark (a blank page), 1: https, 2: http.
+    in property <int> security;
+    in-out property <string> draft;
+    out property <bool> input-has-focus: input.has-focus;
+    callback back();
+    callback forward();
+    callback reload();
+    callback stop();
+    callback submit(string);
+    callback escape();
+    callback tip(string, length, length, length, length);
+    public function focus-address() { input.focus(); input.select-all(); }
+    // Another tab came to the front: the field shows its address, typed text or not (selected while the
+    // field holds the keys).
+    public function show-address() {
+        root.draft = root.url;
+        if (input.has-focus) { input.select-all(); }
+    }
+
+    // The field shows the page's address unless it is being typed in.
+    changed url => {
+        if (!input.has-focus) {
+            root.draft = root.url;
+        }
+    }
+    init => { root.draft = root.url; }
+
+    back-btn := WebButton {
+        x: Px.snap(6px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.chevron-left;
+        label: "Back";
+        live: root.can-back;
+        activated => { root.back(); }
+        hovered(on) => { root.tip(on ? "Back" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    fwd-btn := WebButton {
+        x: back-btn.x + self.width + Px.snap(2px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.chevron-right;
+        label: "Forward";
+        live: root.can-forward;
+        activated => { root.forward(); }
+        hovered(on) => { root.tip(on ? "Forward" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    reload-btn := WebButton {
+        x: fwd-btn.x + self.width + Px.snap(2px);
+        y: (parent.height - self.height) / 2;
+        path: root.loading ? Glyphs.close : Glyphs.reload;
+        label: root.loading ? "Stop loading" : "Reload";
+        activated => { if (root.loading) { root.stop(); } else { root.reload(); } }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    field := Rectangle {
+        x: reload-btn.x + reload-btn.width + Px.snap(8px);
+        y: (parent.height - self.height) / 2;
+        width: max(0px, parent.width - self.x - Px.snap(8px));
+        height: Px.snap(26px);
+        background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
+        border-radius: Theme.radius-row;
+        clip: true;
+        // The page's security: a closed lock for https, an open one for http, nothing for a blank page.
+        mark := Path {
+            x: Px.snap(10px) - self.stroke-width / 2;
+            y: (parent.height - 12px) / 2 - self.stroke-width / 2;
+            width: 12px + self.stroke-width;
+            height: 12px + self.stroke-width;
+            visible: root.security != 0;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.security == 1 ? Glyphs.badge-lock : Glyphs.lock-open;
+            fill: transparent;
+            stroke: root.security == 1 ? Theme.dim : Theme.dim2;
+            stroke-width: 1.8 * 12px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        FocusScope {
+            x: root.security != 0 ? Px.snap(30px) : Px.snap(10px);
+            width: parent.width - self.x - Px.snap(10px);
+            height: parent.height;
+            capture-key-pressed(event) => {
+                if (event.text == Key.Return) {
+                    root.submit(input.text);
+                    return accept;
+                }
+                if (event.text == Key.Escape) {
+                    root.draft = root.url;
+                    root.escape();
+                    return accept;
+                }
+                reject
+            }
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.draft;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-role: text-input;
+                accessible-label: "Address";
+                changed has-focus => {
+                    if (self.has-focus) {
+                        self.select-all();
+                    } else {
+                        root.draft = root.url;
+                    }
+                }
+            }
+            if input.text == "": Text {
+                width: parent.width;
+                height: parent.height;
+                text: "Search or type an address";
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.dim2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        // A page that loads: a thin line along the field's foot (still, no animation).
+        if root.loading: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.accent.with-alpha(0.6);
+        }
+    }
+}

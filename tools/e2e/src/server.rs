@@ -16,6 +16,39 @@ const PAGES: &[(&str, &str, &str)] = &[
         "fb-e2e ext page",
         "<p id=\"ext\">A page for the extension probe's content script.</p>",
     ),
+    ("/page-a", "fb-e2e page a", "<p>Page A.</p>"),
+    ("/page-b", "fb-e2e page b", "<p>Page B.</p>"),
+    ("/page-c", "fb-e2e page c", "<p>Page C.</p>"),
+    (
+        "/nav-1",
+        "fb-e2e nav 1",
+        "<p>The first page of the navigation test.</p>",
+    ),
+    (
+        "/nav-2",
+        "fb-e2e nav 2",
+        "<p>The second page of the navigation test.</p>",
+    ),
+    (
+        "/opener",
+        "fb-e2e opener",
+        "<p><a id=\"blank\" href=\"/popup-target\" target=\"_blank\" style=\"display:inline-block;padding:20px\">a link that opens a new window</a></p>",
+    ),
+    (
+        "/popup-target",
+        "fb-e2e popup target",
+        "<p>Opened in a tab of its own.</p>",
+    ),
+    (
+        "/scripted",
+        "fb-e2e scripted",
+        "<p>Opened by window.open.</p>",
+    ),
+    (
+        "/auto-popup",
+        "fb-e2e auto popup",
+        "<p>This page tries to open a window by itself.</p><script>setTimeout(() => { window.open('/scripted'); document.title = 'fb-e2e auto popup tried'; }, 50);</script>",
+    ),
 ];
 
 /// Starts the server on its own thread; the answer is its base address (`http://127.0.0.1:<port>`).
