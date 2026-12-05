@@ -12,11 +12,13 @@ Status: early work. The first version is being built.
 - Bookmarks and searchable history
 - Downloads list and find in page (Ctrl+F)
 - Built-in ad and tracker blocking
+- A terminal panel (Ctrl+`), docked right, bottom or left, or in its own window
 
 ## Build
 Needs Windows 10 or 11 with the WebView2 Runtime (part of Windows 11) and Rust (the version in `rust-toolchain.toml`).
 
 ```sh
+pwsh -NoProfile -File tools/fetch-conpty.ps1   # the terminal's ConPTY, hash-checked
 cargo build --release -p fb          # target/release/FlareBrowser.exe
 FlareBrowser.exe [--user-data-dir <dir>] [url]
 ```

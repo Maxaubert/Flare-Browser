@@ -42,6 +42,12 @@ jobs:
         shell: bash
         run: rustup show active-toolchain || rustup toolchain install
 
+      # The terminal's ConPTY (conpty.dll + OpenConsole.exe) from NuGet, every file checked against its pinned
+      # SHA-256. Before the build: build.rs copies them next to the exe, and the tests load them.
+      - name: Fetch ConPTY
+        shell: pwsh
+        run: ./tools/fetch-conpty.ps1
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
@@ -78,6 +84,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: FlareBrowser-${{ github.sha }}
-          path: target/release/FlareBrowser.exe
+          path: |
+            target/release/FlareBrowser.exe
+            target/release/conpty.dll
+            target/release/OpenConsole.exe
           if-no-files-found: ignore
           retention-days: 7
