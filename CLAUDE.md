@@ -44,6 +44,13 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
+- Terminal (PR 8): `crates/fb-term` (emulator on alacritty_terminal, pty over the bundled ConPTY, links, paths),
+  `crates/fb-render` (CPU cell painter), `crates/fb-shells` (shell detection and the shell's
+  environment), all copied from Flare with the agent, remote and macOS parts cut. App side: `crates/fb/src/term.rs` (tabs,
+  keys, painter frames), `term_glue.rs` (Ctrl+`, dock, detached window, splitter), `dock.rs` (the layout maths),
+  `ui/term.slint`. Nothing starts before the first Ctrl+`. The dock is saved in `<profile>\settings.json`.
+- ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
+  copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
 - `tools/e2e`: `fb-e2e`, the headless end-to-end runner with its own tiny HTTP server.
 
 ## Build rules (from docs/plan.md, every PR)

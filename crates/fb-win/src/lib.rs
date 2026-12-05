@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod debounce;
 pub mod dwm;
 pub mod job;
+pub mod keyboard;
 pub mod monitors;
 pub mod names;
 pub mod paths;

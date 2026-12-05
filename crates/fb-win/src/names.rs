@@ -53,6 +53,8 @@ pub const E2E_DOWNLOADS_FOLDER: &str = "downloads";
 /// The ad blocker's folder, inside the profile folder (spec section 6): the filter lists as fetched, the compiled
 /// engine and the switches.
 pub const ADBLOCK_FOLDER: &str = "adblock";
+/// The few settings, inside the profile folder (spec section 6): the terminal dock's place and sizes (PR 8).
+pub const SETTINGS_FILE: &str = "settings.json";
 /// The public repository.
 pub const REPO_URL: &str = "https://github.com/Maxaubert/Flare-Browser";
 

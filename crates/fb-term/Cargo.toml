@@ -1,0 +1,32 @@
+[package]
+name = "fb-term"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+# Copied from Flare's flare-term with the agent hooks, the remote PTY and the dev-server watch cut out
+# (plan PR 8). The bundled ConPTY files are fetched by tools/fetch-conpty.ps1 into bundled/x64 (never committed).
+[dependencies]
+fb-theme = { path = "../fb-theme" }
+fb-render = { path = "../fb-render" }
+fb-shells = { path = "../fb-shells" }
+alacritty_terminal.workspace = true
+portable-pty.workspace = true
+anyhow.workspace = true
+regex.workspace = true
+memchr.workspace = true
+base64.workspace = true
+url.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+log.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

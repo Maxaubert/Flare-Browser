@@ -222,14 +222,14 @@ Acceptance checks:
 ### PR 8: `feat/terminal-dock`
 
 Scope:
-- Copy `fb-term`, `fb-render`, `fb-shells`, `fb-proc` and the patched `third_party/femtovg`. Remove every `flare-agent` hook, the remote PTY and the dev-server code.
+- Copy `fb-term`, `fb-render`, `fb-shells` and the patched `third_party/femtovg`. Remove every `flare-agent` hook, the remote PTY and the dev-server code.
 - `tools/fetch-conpty.ps1` and the `build.rs` copy step.
 - Terminal panel with toggle Ctrl+`. Dock right, bottom or left with a splitter. Detach into its own window. Position and size are saved in `settings.json`.
 - Terminal tabs inside the panel.
 - Copy, paste, selection, scrollback, links, find in the terminal.
 - Nothing terminal-related starts before the first open.
 
-Files and crates: `crates/fb-term`, `crates/fb-render`, `crates/fb-shells`, `crates/fb-proc`, `third_party/femtovg`, `tools/fetch-conpty.ps1`, `crates/fb/ui` (dock layout), `crates/fb/src` (terminal glue).
+Files and crates: `crates/fb-term`, `crates/fb-render`, `crates/fb-shells`, `third_party/femtovg`, `tools/fetch-conpty.ps1`, `crates/fb/ui` (dock layout), `crates/fb/src` (terminal glue).
 
 Tests:
 - Copied unit tests of the four crates pass after the cuts.
@@ -243,6 +243,11 @@ Acceptance checks:
 - With the panel never opened, no PTY process exists and the RAM of our process is unchanged from PR 7 (within 5 MB).
 - The detached window in e2e mode is also off-screen and unfocusable.
 - The ConPTY hashes match the pinned values.
+
+Note (2026-12-05, review of PR 8): `fb-proc` was dropped. Its only callers were the macOS parts of `fb-shells` and the
+`fb-term` tests, which this Windows app never builds, so the crate was compiled and tested for nothing. The
+terminal's process cleanup is the kill-on-close job in `fb-term`'s pty code. The agent parts of `fb-shells`
+(`resume.rs`, and the control pipe, tab token, MCP and plugin variables of `env.rs`) were removed too.
 
 ### PR 9: `feat/extensions`
 

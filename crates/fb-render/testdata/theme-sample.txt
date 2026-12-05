@@ -1,0 +1,10 @@
+PS C:\Users\Admin\Documents> Get-ChildItem -Recurse
+
+\e[1mFlare theme sample\e[0m  https://example.com/themes
+normal : \e[30m 0 \e[0m\e[31m 1 \e[0m\e[32m 2 \e[0m\e[33m 3 \e[0m\e[34m 4 \e[0m\e[35m 5 \e[0m\e[36m 6 \e[0m\e[37m 7 \e[0m
+bright : \e[90m 8 \e[0m\e[91m 9 \e[0m\e[92m10 \e[0m\e[93m11 \e[0m\e[94m12 \e[0m\e[95m13 \e[0m\e[96m14 \e[0m\e[97m15 \e[0m
+blocks : \e[40m  \e[0m\e[41m  \e[0m\e[42m  \e[0m\e[43m  \e[0m\e[44m  \e[0m\e[45m  \e[0m\e[46m  \e[0m\e[47m  \e[0m\e[100m  \e[0m\e[101m  \e[0m\e[102m  \e[0m\e[103m  \e[0m\e[104m  \e[0m\e[105m  \e[0m\e[106m  \e[0m\e[107m  \e[0m
+bold   : \e[1;31mred\e[0m \e[1;32mgreen\e[0m \e[1;33myellow\e[0m \e[1;34mblue\e[0m \e[1;35mmagenta\e[0m \e[1;36mcyan\e[0m
+style  : \e[4munderline\e[0m \e[7minverse\e[0m \e[90mprediction\e[0m
+
+PS C:\Users\Admin\Documents> 

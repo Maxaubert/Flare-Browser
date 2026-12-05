@@ -1,0 +1,23 @@
+[package]
+name = "fb-render"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+# Copied from Flare's flare-render without its GPU painter (wgpu): the browser paints the grid on the CPU into
+# a Slint image (spec section 11, the fallback path).
+[dependencies]
+cosmic-text.workspace = true
+ttf-parser.workspace = true
+unicode-width.workspace = true
+log.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
