@@ -9,7 +9,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - `crates/fb-tabs`: tab logic (tab list with pinned group, used list and Ctrl walk, drag, chord table) and the
   saved session (`restore.rs` reads and writes `session.json`, `tabs_store.rs` keeps the file).
 - Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs), `window.json` (normal size,
-  place, maximised) and `browser.db` (history, bookmarks). Restored tabs sleep (no view) until first picked; only
+  place, maximised) and `browser.db` (history, bookmarks, downloads). Restored tabs sleep (no view) until first picked; only
   the front tab loads.
 - `crates/fb-store`: `browser.db` (SQLite, WAL, `user_version` migrations): history, bookmarks (folders one level
   deep), suggestion ranking. `Db` is its own thread: every read and write goes through it, the UI never waits.
@@ -19,6 +19,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - `crates/fb/src/library.rs`: the shell's side of the records (bookmark copy in memory, suggestions, history
   page); it queues `StoreOp`s that `main.rs` hands to `Db`. A visit is a good load at a new http(s) address
   (not a reload, not a restored or woken tab's first load).
+- `crates/fb/src/downloads.rs`: the downloads list (file name clean-up, unique names, states, rows in
+  `browser.db`). Downloads go to the Downloads folder; under `--e2e` only to `<profile>\downloads`, and Open and
+  Show in folder launch nothing there (they are noted in the state). The find bar (Ctrl+F, `ui/find.slint`) is a
+  layout row above the page, never an overlay: the page stays live. The downloads list covers the page (still).
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
@@ -53,7 +57,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   never committed, never in CI). Results: [docs/extension-probe.md](docs/extension-probe.md).
 - The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit`,
   `script.json` (one script to run in the page or the popup view) and `cmd.json` (one key or click, run through
-  the same handler as the person's; never system input). `keys`, `press`, `click-suggestion` and `click-page`
+  the same handler as the person's; never system input). `keys`, `type-here`, `press`, `click-suggestion` and `click-page`
   go further: Slint key and pointer events through `Window::dispatch_event`, so the `.slint` bindings run too.
 
 ## Git

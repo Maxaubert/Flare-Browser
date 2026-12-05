@@ -1,0 +1,167 @@
+// The find bar (copied from Flare's `find.slint`, adapted, PR 6): the field, the readout ("2 of 7"), previous,
+// next and close. Flare's bar floats over its grid; here it is a row of the layout above the page (spec
+// section 3), so the page area shrinks and the page stays live while the person types. Enter is the next match,
+// Shift+Enter the one before, Escape closes. The buttons are icons only, so they have tooltips.
+import { Theme, Px } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+
+component FindButton inherits Rectangle {
+    in property <string> path;
+    in property <string> label;
+    in property <bool> live: true;
+    callback activated();
+    callback hovered(bool);
+
+    width: Px.snap(22px);
+    height: Px.snap(22px);
+    border-radius: Theme.radius-button;
+    background: root.live && ta.has-hover ? Theme.hover : transparent;
+    opacity: root.live ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if (root.live) { root.activated(); } }
+
+    // Slint fits a stroked path into its box less the stroke: the box is the 12 px glyph grown by one stroke.
+    Path {
+        x: (parent.width - 12px) / 2 - self.stroke-width / 2;
+        y: (parent.height - 12px) / 2 - self.stroke-width / 2;
+        width: 12px + self.stroke-width;
+        height: 12px + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.path;
+        fill: transparent;
+        stroke: root.live && ta.has-hover ? Theme.text : Theme.icon;
+        stroke-width: 2.2 * 12px / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    ta := TouchArea {
+        enabled: root.live;
+        clicked => {
+            root.hovered(false);
+            root.activated();
+        }
+        changed has-hover => { root.hovered(self.has-hover); }
+    }
+}
+
+export component FindBar inherits Rectangle {
+    in-out property <string> query;
+    // "", "No matches", "3 of 12".
+    in property <string> readout;
+    // False: previous and next are dimmed and do nothing.
+    in property <bool> can-step;
+    out property <bool> input-has-focus: input.has-focus;
+    callback query-edited(string);
+    callback next();
+    callback previous();
+    callback close();
+    // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
+    callback tip(string, length, length, length, length);
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
+
+    height: Px.snap(36px);
+    background: Theme.title;
+
+    // A line between the bar and the page.
+    Rectangle {
+        y: parent.height - Px.hair();
+        height: Px.hair();
+        background: Theme.divider;
+    }
+
+    field := Rectangle {
+        x: Px.snap(8px);
+        y: (parent.height - self.height) / 2;
+        width: Px.snap(min(320px, max(140px, parent.width - 220px)));
+        height: Px.snap(26px);
+        background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
+        border-radius: Theme.radius-row;
+        FocusScope {
+            x: Px.snap(10px);
+            width: parent.width - Px.snap(20px);
+            height: parent.height;
+            capture-key-pressed(event) => {
+                if (event.text == Key.Return) {
+                    if (event.modifiers.shift) {
+                        root.previous();
+                    } else {
+                        root.next();
+                    }
+                    return accept;
+                }
+                if (event.text == Key.Escape) {
+                    root.close();
+                    return accept;
+                }
+                reject
+            }
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.query;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-role: text-input;
+                accessible-label: "Find in page";
+                edited => { root.query-edited(self.text); }
+            }
+            if input.text == "": Text {
+                width: parent.width;
+                height: parent.height;
+                text: "Find in page";
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.dim2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    readout := Text {
+        x: field.x + field.width + Px.snap(10px);
+        width: Px.snap(110px);
+        height: parent.height;
+        text: root.readout;
+        font-family: Theme.font-ui;
+        font-size: 11.5px;
+        color: Theme.dim;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    prev := FindButton {
+        x: readout.x + readout.width + Px.snap(4px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.chevron-up;
+        label: "Previous match";
+        live: root.can-step;
+        activated => { root.previous(); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    next := FindButton {
+        x: prev.x + prev.width + Px.snap(2px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.chevron-down;
+        label: "Next match";
+        live: root.can-step;
+        activated => { root.next(); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    FindButton {
+        x: parent.width - self.width - Px.snap(8px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.close;
+        label: "Close find";
+        activated => { root.close(); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+}
