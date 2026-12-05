@@ -3117,11 +3117,15 @@ impl Shell {
                 p.can_forward = can_forward;
             }
             WebEvent::Favicon { png, url, .. } => {
-                if p.favicon != png || p.favicon_url != url {
+                // Another site with the same bytes is a change too (that site gets the icon); another page of the
+                // same site is not.
+                let other_site =
+                    fb_web::url::host_label(&p.favicon_url) != fb_web::url::host_label(&url);
+                if p.favicon != png || other_site {
                     p.favicon = png;
-                    p.favicon_url = url;
                     p.favicon_gen += 1;
                 }
+                p.favicon_url = url;
             }
             WebEvent::Loaded { ok, url, nav, .. } => {
                 p.loading = false;
@@ -3789,6 +3793,13 @@ mod tests {
         s.on_event(WebEvent::Favicon {
             tab: "t2".into(),
             url: "https://b.example/".into(),
+            png: Some(vec![1, 2, 3]),
+        });
+        assert_eq!(s.page_of("t2").unwrap().favicon_gen, before + 1);
+        // Another page of the same site with the same bytes changes nothing.
+        s.on_event(WebEvent::Favicon {
+            tab: "t2".into(),
+            url: "https://b.example/other".into(),
             png: Some(vec![1, 2, 3]),
         });
         assert_eq!(s.page_of("t2").unwrap().favicon_gen, before + 1);
