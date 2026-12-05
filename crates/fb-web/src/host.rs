@@ -65,8 +65,10 @@ use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
     ControllerProbe, DownloadControl, DownloadState, FindAsk, FindMatches, KeyFilter, KeyPress,
-    LoadedExtension, Nav, NoteKind, Sink, Slot, ViewSink, WebBackend, WebEvent, WebNote,
+    LoadedExtension, Nav, NoteKind, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend,
+    WebEvent, WebNote,
 };
+use crate::filter::{DocScripts, filter_requests};
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
     failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob,
@@ -339,6 +341,9 @@ pub struct WebHost {
     finds: HashMap<Slot, PageFind>,
     /// The ids of the extensions the engine added in this run: an overlay view may open their pages.
     extensions: Rc<RefCell<Vec<String>>>,
+    /// The ad blocker's request filter and page scripts (a tab's page only, [`crate::filter`]).
+    requests: crate::filter::Cell<RequestFilter>,
+    page_scripts: crate::filter::Cell<PageScripts>,
 }
 
 fn to_rect(r: PhysRect) -> RECT {
@@ -430,6 +435,8 @@ impl WebHost {
             running: Rc::default(),
             finds: HashMap::new(),
             extensions: Rc::default(),
+            requests: Rc::default(),
+            page_scripts: Rc::default(),
         }
     }
 
@@ -912,11 +919,16 @@ impl WebHost {
         // The view's app links: its navigations, its new-window requests and the browser's launch share one
         // memory, so a link the browser tells twice is asked about once.
         let app_links = AppLinks::new(ViewSink::new(&self.sink, slot));
+        // A tab's page gets the app's script for each address it goes to (the ad blocker's hide rules).
+        let scripts = slot
+            .is_page()
+            .then(|| DocScripts::new(Rc::clone(&self.page_scripts)));
 
         // ---- navigation ----
         {
             let sink = ViewSink::new(&self.sink, slot);
             let started = Rc::clone(&started);
+            let scripts = scripts.clone();
             let links = app_links.clone();
             // An overlay may open the pages of the extensions added in this run (an extension popup).
             let extensions = (!slot.is_page()).then(|| Rc::clone(&self.extensions));
@@ -927,6 +939,7 @@ impl WebHost {
                 // The page the navigation leaves (the address only changes once the new one commits).
                 // SAFETY: `w` is the live sender of this callback.
                 let from = w
+                    .as_ref()
                     .map(|w| get_string(|p| unsafe { w.Source(p) }))
                     .unwrap_or_default();
                 let allowed = walls::nav_allowed(&uri, &from, true)
@@ -949,6 +962,9 @@ impl WebHost {
                         note: WebNote::new(NoteKind::Nav, &uri, &from),
                     });
                     *started.borrow_mut() = Some((nav, uri.clone(), from));
+                    if let (Some(scripts), Some(w)) = (&scripts, &w) {
+                        scripts.navigating(w, &uri);
+                    }
                     sink.send(|tab| WebEvent::Loading { tab, url: uri, nav });
                 } else {
                     // SAFETY: as above.
@@ -1060,6 +1076,22 @@ impl WebHost {
             }));
             // SAFETY: as above.
             let _ = unsafe { webview.add_DocumentTitleChanged(&h, &mut token) };
+        }
+        if let Some(scripts) = &scripts {
+            scripts.hear_loading(&webview);
+            scripts.hear_dom_loaded(&webview);
+        }
+        if slot.is_page()
+            && self.requests.borrow().is_some()
+            && let Some(Env::Ready(env)) = &self.state.env
+        {
+            filter_requests(
+                &webview,
+                env,
+                Rc::clone(&self.requests),
+                Rc::clone(&started),
+                ViewSink::new(&self.sink, slot),
+            );
         }
         take_new_windows(&webview, ViewSink::new(&self.sink, slot), app_links.clone());
         read_favicons(&webview, ViewSink::new(&self.sink, slot));
@@ -1963,6 +1995,14 @@ impl WebBackend for WebHost {
 
     fn set_key_filter(&mut self, filter: KeyFilter) {
         *self.filter.borrow_mut() = Some(filter);
+    }
+
+    fn set_request_filter(&mut self, filter: Option<RequestFilter>) {
+        *self.requests.borrow_mut() = filter;
+    }
+
+    fn set_page_scripts(&mut self, scripts: Option<PageScripts>) {
+        *self.page_scripts.borrow_mut() = scripts;
     }
 
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {

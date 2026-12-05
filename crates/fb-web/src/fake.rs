@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::backend::{
-    ControllerProbe, DownloadControl, FindAsk, KeyFilter, LoadedExtension, Nav, Sink, Slot,
-    ViewSink, WebBackend, WebEvent,
+    ControllerProbe, DownloadControl, FindAsk, KeyFilter, LoadedExtension, Nav, PageScripts,
+    RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
 };
 use crate::url::PhysRect;
 
@@ -82,6 +82,9 @@ pub struct FakeState {
     /// When set, a still is never answered (a page that is hung).
     pub still_silent: bool,
     pub filter: Option<KeyFilter>,
+    /// The request filter and the page scripts the window handed over (a test asks them as the engine would).
+    pub requests: Option<RequestFilter>,
+    pub page_scripts: Option<PageScripts>,
     /// Answers a DevTools call at once with this (else the call stays unanswered, like a hung page).
     pub cdp: Option<CdpResponder>,
     /// Answers `add_extension` at once with this when a view exists (else the call stays unanswered). With no
@@ -290,6 +293,14 @@ impl WebBackend for FakeWeb {
 
     fn set_key_filter(&mut self, filter: KeyFilter) {
         self.state.borrow_mut().filter = Some(filter);
+    }
+
+    fn set_request_filter(&mut self, filter: Option<RequestFilter>) {
+        self.state.borrow_mut().requests = filter;
+    }
+
+    fn set_page_scripts(&mut self, scripts: Option<PageScripts>) {
+        self.state.borrow_mut().page_scripts = scripts;
     }
 
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
