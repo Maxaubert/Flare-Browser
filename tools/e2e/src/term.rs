@@ -267,7 +267,29 @@ pub fn dock(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("a hidden panel has a box: {}", term(&s)));
     }
     println!("  hidden: page {page:?}");
+    // Hidden, the timer slows down; opened again it is fast and the shell still answers.
+    run.wait_for("the hidden panel's slow timer", WAIT, |s| {
+        term(s)["tick_ms"] == 500
+    })?;
+    std::thread::sleep(Duration::from_millis(1200));
+    run.key("ctrl+`")?;
+    run.wait_for("the panel open again", WAIT, |s| {
+        term(s)["open"] == true && term(s)["tick_ms"] == 16
+    })?;
+    run_line(&mut run, "echo fb-again", "fb-again")?;
     run.quit()
+}
+
+/// The detached window is owned by the main window (spec section 11).
+fn check_owner(s: &Value) -> Result<(), String> {
+    let owner = term(s)["window"]["owner"].as_i64().unwrap_or(0);
+    let main = s["hwnd"].as_i64().unwrap_or(-1);
+    if owner != main {
+        return Err(format!(
+            "the detached window's owner is {owner}, not the main window {main}"
+        ));
+    }
+    Ok(())
 }
 
 /// `term-detach`: out into its own window and back, the same shell all along.
@@ -284,6 +306,7 @@ pub fn detach(ctx: &Ctx) -> Result<(), String> {
             && w["body"][0].as_i64().unwrap_or(0) > 0
     })?;
     check_park(&s)?;
+    check_owner(&s)?;
     let w = &term(&s)["window"];
     let problems = w["problems"].as_array().cloned().unwrap_or_default();
     if !problems.is_empty() {
@@ -313,6 +336,7 @@ pub fn detach(ctx: &Ctx) -> Result<(), String> {
         w["styled"] == true && w["hwnd"].as_i64().unwrap_or(0) != 0
     })?;
     check_park(&s)?;
+    check_owner(&s)?;
     let problems = term(&s)["window"]["problems"]
         .as_array()
         .cloned()

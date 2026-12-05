@@ -150,6 +150,8 @@ impl Ctl {
         let want = if fast { TICK } else { IDLE_TICK };
         if timer.interval() != want {
             timer.set_interval(want);
+            // The e2e sees the rate (`tick_ms`).
+            self.write_state();
         }
     }
 
@@ -617,8 +619,17 @@ impl Ctl {
         let window = self.term.window.as_ref().map(|w| {
             let hwnd = hwnd_of_window(w.window()).unwrap_or(0);
             let r = fb_win::window_park::report(hwnd);
+            // SAFETY: GetWindow takes a plain handle and only reads; a stale handle gives null.
+            let owner = unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetWindow(
+                    hwnd as *mut _,
+                    windows_sys::Win32::UI::WindowsAndMessaging::GW_OWNER,
+                )
+            } as isize;
             serde_json::json!({
                 "hwnd": hwnd,
+                // The window that owns it: the main window's HWND (spec section 11).
+                "owner": owner,
                 "rect": [r.rect.0, r.rect.1, r.rect.2, r.rect.3],
                 "problems": r.problems(),
                 "body": [w.get_body_w(), w.get_body_h()],
@@ -639,6 +650,8 @@ impl Ctl {
                 "left": self.term.dock.left,
             },
             "window": window,
+            // The panel timer's period in ms (16 while it shows, 500 while hidden and idle), none before the first open.
+            "tick_ms": self.term.timer.as_ref().map(|t| t.interval().as_millis()),
             // Which ConPTY this process has loaded (none before the first open).
             "conpty": fb_term::conpty::loaded_module_path().map(|p| p.to_string_lossy().into_owned()),
             "panel": self.term.panel.as_ref().map(Panel::state_json),

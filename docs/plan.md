@@ -222,14 +222,14 @@ Acceptance checks:
 ### PR 8: `feat/terminal-dock`
 
 Scope:
-- Copy `fb-term`, `fb-render`, `fb-shells`, `fb-proc` and the patched `third_party/femtovg`. Remove every `flare-agent` hook, the remote PTY and the dev-server code.
+- Copy `fb-term`, `fb-render`, `fb-shells` and the patched `third_party/femtovg`. Remove every `flare-agent` hook, the remote PTY and the dev-server code.
 - `tools/fetch-conpty.ps1` and the `build.rs` copy step.
 - Terminal panel with toggle Ctrl+`. Dock right, bottom or left with a splitter. Detach into its own window. Position and size are saved in `settings.json`.
 - Terminal tabs inside the panel.
 - Copy, paste, selection, scrollback, links, find in the terminal.
 - Nothing terminal-related starts before the first open.
 
-Files and crates: `crates/fb-term`, `crates/fb-render`, `crates/fb-shells`, `crates/fb-proc`, `third_party/femtovg`, `tools/fetch-conpty.ps1`, `crates/fb/ui` (dock layout), `crates/fb/src` (terminal glue).
+Files and crates: `crates/fb-term`, `crates/fb-render`, `crates/fb-shells`, `third_party/femtovg`, `tools/fetch-conpty.ps1`, `crates/fb/ui` (dock layout), `crates/fb/src` (terminal glue).
 
 Tests:
 - Copied unit tests of the four crates pass after the cuts.
