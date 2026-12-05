@@ -203,6 +203,16 @@ pub enum Cmd {
         shift: bool,
         alt: bool,
     },
+    /// The sidebar's slide held `ms` into its time (`"ms": 60`), or let go on (`"ms": null`) (PR 11).
+    SlideHold(Option<u32>),
+    /// The sidebar's collapse button, its slide held at once `ms` into its time (a slide is shorter than a
+    /// command's round trip) (PR 11).
+    SidebarAt(u32),
+    /// A left click through the window on the address row's "Add to Flare Browser" button, at the middle of the
+    /// box the bar draws it in, so its TouchArea and callback run (PR 11). No click while it is hidden or 0 wide.
+    StoreAdd,
+    /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
+    ExtGet,
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -354,6 +364,13 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             shift: v["shift"].as_bool().unwrap_or(false),
             alt: v["alt"].as_bool().unwrap_or(false),
         },
+        "sidebar-hold" => Cmd::SlideHold(match &v["ms"] {
+            serde_json::Value::Null => None,
+            ms => Some(u32::try_from(ms.as_u64()?).ok()?),
+        }),
+        "sidebar-at" => Cmd::SidebarAt(u32::try_from(v["ms"].as_u64()?).ok()?),
+        "store-add" => Cmd::StoreAdd,
+        "ext-get" => Cmd::ExtGet,
         _ => return None,
     };
     Some((id, cmd))
@@ -525,6 +542,24 @@ pub struct UiFacts {
     pub extensions_focused: bool,
     /// Where the first extension button sits (logical pixels, window coordinates).
     pub ext_row: (f32, f32),
+    /// The sidebar slides now, and its width now (logical pixels) (PR 11).
+    pub sidebar_sliding: bool,
+    pub sidebar_now: f32,
+    /// The last slide's steps: by a frame, by the fallback tick, and how many showed a width strictly between the
+    /// rests (PR 11).
+    pub sidebar_steps: (u32, u32, u32),
+    /// The slide's 16 ms fallback timer runs (it must stop once nothing is owed) (PR 11).
+    pub sidebar_timer: bool,
+    /// The tools' left end (the extensions button), their right end (the terminal button) and where the window
+    /// buttons start (logical pixels, window coordinates) (PR 11).
+    pub tools: (f32, f32, f32),
+    /// The address row shows "Add to Flare Browser" (PR 11).
+    pub store_add: bool,
+    /// The Add button's box and the address row's right end, and the "Get extensions" button's box (logical
+    /// pixels, window coordinates; x, y, width, height) (PR 11).
+    pub store_btn: [f32; 4],
+    pub bar_right: f32,
+    pub ext_get_btn: [f32; 4],
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -760,6 +795,12 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         })).collect::<Vec<_>>(),
         "button_row": [ui.ext_row.0, ui.ext_row.1],
         "scale": ui.scale,
+        "store_on": shell.store().is_some(),
+        "store_page": shell.store_page(),
+        "store_add_shown": ui.store_add,
+        "store_btn": ui.store_btn,
+        "bar_right": ui.bar_right,
+        "get_btn": ui.ext_get_btn,
         "popup": popup.map(|(tab, id, a)| json!({
             "tab": tab,
             "id": id,
@@ -810,6 +851,19 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["sidebar"] = json!({
         "mode": shell.sidebar().word(),
         "width": ui.sidebar_w,
+        "sliding": ui.sidebar_sliding,
+        "now": ui.sidebar_now,
+        "steps": {
+            "frames": ui.sidebar_steps.0,
+            "ticks": ui.sidebar_steps.1,
+            "between": ui.sidebar_steps.2,
+        },
+        "timer": ui.sidebar_timer,
+    });
+    v["toolbar"] = json!({
+        "ext_x": ui.tools.0,
+        "right": ui.tools.1,
+        "window_buttons_x": ui.tools.2,
     });
     let (still, _) = shell.still();
     v["overlay"] = json!({

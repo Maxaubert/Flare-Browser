@@ -11,8 +11,9 @@
 //!   the first tab waits on `about:blank` (the shell's hold), so the first page never loads with an extension the
 //!   person turned off. Only the first view is held: a tab opened or switched to during the settle (at most 10 s)
 //!   loads at once. Only the start's own calls end the settle; answers to the person's calls meanwhile do not.
-//! - Install: the page's field takes the path of a folder, `.crx` or `.zip` (a Chrome Web Store link or id only
-//!   when install by store id is on: the e2e's local store, until Max says yes to the real one). The
+//! - Install: the page's field takes a Chrome Web Store link or id, or the path of a folder, `.crx` or `.zip` (store
+//!   installs are on in a normal run, Max's yes 2026-12-05; an e2e run has only its local store, or none). The
+//!   address row's "Add to Flare Browser" on a store detail page installs that page's id the same way (PR 11). The
 //!   thread stages it ([`fb_ext::install`]); the prompt shows its name, version and permissions; a yes moves it in
 //!   place and the engine adds it. A new version of an installed extension replaces it (the engine's copy is
 //!   removed first, then the new folder added).
@@ -517,12 +518,34 @@ impl Extensions {
             return;
         }
         if text.is_empty() {
-            self.say(true, "Type the full path of a folder, .crx or .zip file.");
+            self.say(
+                true,
+                "Paste a Chrome Web Store link, or type the full path of a folder, .crx or .zip file.",
+            );
             return;
         }
         self.busy = true;
         self.say(false, "Getting the extension ready...");
         self.jobs.push(ExtJob::Stage(text.to_string()));
+    }
+
+    /// The address row's "Add to Flare Browser" for the store id `id`. A prompt left open for another extension
+    /// (the person went to another page without an answer) is cancelled, and `id` is fetched in its place; a
+    /// prompt for `id` itself stays. While an install is under way the page says so, instead of nothing.
+    pub fn install_store(&mut self, id: &str) {
+        if self.busy {
+            self.say(
+                true,
+                "Another install is under way. Press Add again once it has ended.",
+            );
+            return;
+        }
+        match &self.staged {
+            Some(s) if s.id == id => return,
+            Some(_) => self.cancel(),
+            None => {}
+        }
+        self.install(id);
     }
 
     /// The thread staged (or could not stage) an extension: the prompt shows it.

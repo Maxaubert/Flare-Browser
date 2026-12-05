@@ -106,7 +106,7 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
 ## PR 9: what was built on these results (2026-12-05)
 
 - **Install.** The extensions page (puzzle button in the address row) takes the full path of a folder, `.crx` or
-  `.zip` file. Install by Chrome Web Store link or id is built but off (review of PR 9, 2026-12-05): with no yes
+  `.zip` file. (PR 11 turned the store on: see below.) Install by Chrome Web Store link or id is built but off (review of PR 9, 2026-12-05): with no yes
   from Max it runs only when the e2e names its local endpoint (`--ext-store-endpoint`, with `--e2e` and a profile of
   its own), and a store id typed in a normal run is refused before any connection; the app never calls
   `clients2.google.com`. Staging (copy, unpack, download) runs on a thread of its own; the list's writes, file
@@ -156,14 +156,32 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
   the keys when ready is skipped under `--e2e` (as every focus move is). An HTTPS-to-HTTP redirect from the store
   is refused by ureq's `https_only`; the unit test covers a plain HTTP address (no connection made), not a redirect.
 
+## PR 11: the Chrome Web Store is on (2026-12-05)
+
+- **Decision.** Max said yes to Chrome Web Store installs on 2026-12-05 ("install through the Mozilla or Chrome store";
+  WebView2 is Chromium, so it is the Chrome Web Store). Install by store link or id is now on in a normal run: the CRX
+  comes from the store's update endpoint over HTTPS only, and its signature must prove the id asked for, as before.
+  Under `--e2e` it stays off unless the test names its own local endpoint (`--ext-store-endpoint`), so a test never
+  reaches the store.
+- **Get extensions.** The extensions page has a "Get extensions" button: `https://chromewebstore.google.com/` opens in a
+  new tab in front. The install field also takes a store link.
+- **Add to Flare Browser.** When the page in front is a store detail page (`chromewebstore.google.com/detail/<name>/<id>`,
+  or the older `chrome.google.com/webstore/detail/...`), the address row shows an "Add to Flare Browser" button after
+  the address field. It is the browser's own button, not an injected banner (the page script runs once per document
+  and gets no second run), so it works whatever the store's page says ("Switch to Chrome"). It opens the extensions
+  page and runs the usual install by id: fetch, signature check, then the prompt with the permissions, and "Add
+  extension" installs it.
+- **Tests.** E2E `ext-store-add` uses a fake store site (`--ext-store-site <url>`, `--e2e` on a profile of its own only):
+  "Get extensions" opens its home, its detail page shows the button, the button opens the prompt for the probe's id
+  (fetched from the local endpoint), and the install runs. Unit tests: `fb_ext::store::detail_page_id`, the shell's
+  `ext_get` and `store_add`, the store's on/off rules in `args`.
+- **By hand.** One real store install, headless, on a throwaway profile: see the PR 11 description for the result.
+  Nothing of it is committed.
+
 ## Open questions for Max
 
-- **Chrome Web Store download.** The store's update endpoint
-  (`clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3&prodversion=<ver>&x=id%3D<id>%26uc`)
-  served both CRX files without trouble. Its terms of use for a browser that is not Chrome are still not checked
-  (spec sections 12 and 14). PR 9 has the store install built (signature checked, HTTPS only) but turned off: only
-  the e2e's local endpoint turns it on. If you say yes, it is switched on for normal runs; if no, `fb_ext::store` and
-  the store branch of `ext_worker::stage` come out. Folder, `.crx` and `.zip` installs work either way.
+- **Chrome Web Store terms.** Turned on with your yes (2026-12-05). The store's terms of use for a browser that is
+  not Chrome were not checked (spec sections 12 and 14).
 - **Two real extensions (acceptance check, still open).** The plan asks for one content blocker and one password
   manager or dark-mode extension that you name, run headless (`ext-real`, or an install of the `.crx` from a file),
   with the results here. Not done yet: only the CRX signatures of Dark Reader and uBlock Origin Lite were checked by

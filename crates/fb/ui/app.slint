@@ -5,7 +5,7 @@
 // from Flare's `app.slint`.
 import { Theme, Px } from "theme.slint";
 import { Sidebar, TabRow, BookmarkItem } from "sidebar.slint";
-import { WebBar, ExtButtonItem } from "bar.slint";
+import { WebBar, ToolRow, ExtButtonItem } from "bar.slint";
 import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
@@ -66,6 +66,10 @@ export component AppWindow inherits Window {
     in property <[TabRow]> rows;
     in property <bool> collapsed;
     in property <bool> carrying;
+    // The sidebar's width now, eased by the glue frame by frame between the rail and the full width (PR 11,
+    // `side_slide.rs`, Flare's curve), and whether that slide runs. Unset, the rest widths.
+    in property <length> side-w-now: root.collapsed ? 48px : 224px;
+    in property <bool> side-sliding;
     // The address row, for the tab in front.
     in property <string> url;
     in property <bool> loading;
@@ -120,8 +124,30 @@ export component AppWindow inherits Window {
     in-out property <string> ext-field;
     // A toolbar popup is open: Escape in the window closes it.
     in property <bool> ext-popup-open;
-    out property <length> ext-row-x: bar.ext-row-x;
-    out property <length> ext-row-y: bar.ext-row-y;
+    out property <length> ext-row-x: tools.ext-row-x;
+    out property <length> ext-row-y: tools.ext-row-y;
+    // The tools' left end (the extensions button) and right end (the terminal button), and where the window
+    // buttons start (logical, window coordinates): the e2e checks they sit side by side at the row's end.
+    out property <length> tools-ext-x: tools.ext-btn-x;
+    out property <length> tools-right: tools.term-btn-right;
+    out property <length> window-buttons-x: buttons.absolute-position.x;
+    // The front tab is a Chrome Web Store detail page: the address row offers "Add to Flare Browser" (PR 11).
+    in property <bool> store-add;
+    callback store-add-clicked();
+    // The Add button's box and the address row's right end (logical, window coordinates), for the e2e.
+    out property <length> store-btn-x: bar.store-btn-x;
+    out property <length> store-btn-y: bar.store-btn-y;
+    out property <length> store-btn-w: bar.store-btn-w;
+    out property <length> store-btn-h: bar.store-btn-h;
+    out property <length> bar-right: bar.bar-right;
+    // Install by store id is on: the extensions page offers "Get extensions" (the store in a tab).
+    in property <bool> ext-store-on;
+    callback ext-get();
+    // The "Get extensions" button's box (logical, window coordinates; 0 wide while it is not offered), for the e2e.
+    out property <length> ext-get-x: extensions.get-x;
+    out property <length> ext-get-y: extensions.get-y;
+    out property <length> ext-get-w: extensions.get-w;
+    out property <length> ext-get-h: extensions.get-h;
     // The terminal panel (PR 8): docked (it then takes layout space beside the page), its frame and tabs. The boxes
     // are Rust's (`dock::layout`), in logical pixels inside the content area.
     in property <bool> term-docked;
@@ -336,9 +362,11 @@ export component AppWindow inherits Window {
 
         HorizontalLayout {
             side := Sidebar {
-                width: root.collapsed ? 48px : 224px;
+                // Whole device pixels at every step, as Flare's sliding panel keeps to.
+                width: Px.snap(root.side-w-now);
                 rows: root.rows;
-                collapsed: root.collapsed;
+                // The rail's layout only at rest: while it slides it keeps the full layout, clipped (PR 11).
+                collapsed: root.collapsed && !root.side-sliding;
                 carrying: root.carrying;
                 tab-pressed(i, y) => { root.tab-pressed(i, y); }
                 tab-moved(y) => { root.tab-moved(y); }
@@ -360,12 +388,12 @@ export component AppWindow inherits Window {
                     WindowMoveArea {
                         x: 0px;
                         y: 0px;
-                        width: parent.width - buttons.width;
+                        width: parent.width - buttons.width - tools.width;
                         height: parent.height;
                     }
                     bar := WebBar {
                         x: 0px;
-                        width: min(parent.width - buttons.width - 8px, 1100px);
+                        width: max(0px, min(parent.width - buttons.width - tools.width - 8px, 1100px));
                         height: parent.height;
                         url: root.url;
                         loading: root.loading;
@@ -374,10 +402,24 @@ export component AppWindow inherits Window {
                         security: root.security;
                         can-star: root.can-star;
                         starred: root.starred;
+                        store-add: root.store-add;
                         typed(t) => { root.typed(t); }
                         suggest-move(d) => { root.suggest-move(d); }
                         blurred => { root.address-blurred(); }
                         star-clicked => { root.star-clicked(); }
+                        store-add-clicked => { root.store-add-clicked(); }
+                        back => { root.back(); }
+                        forward => { root.forward(); }
+                        reload => { root.reload(); }
+                        stop => { root.stop(); }
+                        submit(t) => { root.submit(t); }
+                        escape => { root.address-escape(); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    }
+                    // The tools sit at the row's right end, just left of the window buttons (PR 11).
+                    tools := ToolRow {
+                        x: parent.width - buttons.width - self.width;
+                        height: parent.height;
                         dl-active: root.dl-active;
                         dl-fraction: root.dl-fraction;
                         downloads-open: root.downloads-open;
@@ -392,12 +434,6 @@ export component AppWindow inherits Window {
                         extensions => { root.extensions-clicked(); }
                         ext-action(i, x, y, w, h) => { root.ext-action(i, x, y, w, h); }
                         terminal => { root.terminal-clicked(); }
-                        back => { root.back(); }
-                        forward => { root.forward(); }
-                        reload => { root.reload(); }
-                        stop => { root.stop(); }
-                        submit(t) => { root.submit(t); }
-                        escape => { root.address-escape(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                     buttons := HorizontalLayout {
@@ -521,6 +557,8 @@ export component AppWindow inherits Window {
                         prompt-source: root.ext-prompt-source;
                         prompt-permissions: root.ext-prompt-permissions;
                         field <=> root.ext-field;
+                        store-on: root.ext-store-on;
+                        get-extensions => { root.ext-get(); }
                         install(t) => { root.ext-install(t); }
                         confirm(yes) => { root.ext-confirm(yes); }
                         toggle(i) => { root.ext-toggle(i); }

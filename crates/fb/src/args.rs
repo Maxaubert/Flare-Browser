@@ -13,10 +13,12 @@
 //! fetched at all: a test never reaches the network. `--no-request-filter` (same rule) sets no request filter and no
 //! page script in the engine at all: the baseline of the ad blocker's perf test.
 //!
-//! Hidden flag of the extensions' tests (PR 9): `--ext-store-endpoint <url>` turns on install by store id, fetched
-//! from this address (the e2e's local server, plain HTTP allowed). Same rule: only with `--e2e` and an explicit
-//! `--user-data-dir` ([`Args::store_endpoint`]). Without it install by store id is off and the Chrome Web Store is
-//! never asked.
+//! Install by Chrome Web Store id is on in a normal run (Max's yes, 2026-12-05): packages come from the store's
+//! update endpoint over HTTPS only. Hidden flags of the extensions' tests (PR 9, PR 11): `--ext-store-endpoint <url>`
+//! fetches store installs from this address instead (the e2e's local server, plain HTTP allowed), and
+//! `--ext-store-site <url>` makes `<url>/detail/<name>/<id>` count as a store page and `<url>/` the store's home.
+//! Same rule: only with `--e2e` and an explicit `--user-data-dir` ([`Args::store_endpoint`], [`Args::store_site`]).
+//! Under `--e2e` without the endpoint flag install by store id is off, so a test never reaches the store.
 //!
 //! Hidden flags of tab sleeping and the RAM tool (PR 10): `--sleep-after-ms <n>` and `--discard-after-ms <n>` replace
 //! the times before level 1 and level 2 (short ones for the tests), `--engine-switch-off <name>` (again for more)
@@ -48,6 +50,8 @@ pub struct Args {
     pub no_request_filter: bool,
     /// `--ext-store-endpoint <url>`: where store installs are fetched from (the e2e's server).
     pub ext_store_endpoint: Option<String>,
+    /// `--ext-store-site <url>`: the e2e's fake store pages (its home and detail pages).
+    pub ext_store_site: Option<String>,
     /// `--sleep-after-ms <n>` and `--discard-after-ms <n>`: the times before level 1 and level 2 of tab sleeping.
     pub sleep_after_ms: Option<u64>,
     pub discard_after_ms: Option<u64>,
@@ -98,9 +102,13 @@ impl Args {
                         out.filter_resources = Some(url);
                     }
                 }
-            } else if a == "--ext-store-endpoint" {
+            } else if a == "--ext-store-endpoint" || a == "--ext-store-site" {
                 if let Some(url) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
-                    out.ext_store_endpoint = Some(url);
+                    if a == "--ext-store-endpoint" {
+                        out.ext_store_endpoint = Some(url);
+                    } else {
+                        out.ext_store_site = Some(url);
+                    }
                 }
             } else if a == "--load-extension" {
                 if let Some(dir) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
@@ -174,19 +182,33 @@ impl Args {
         self.probe_allowed() && self.no_request_filter
     }
 
-    /// Where store installs are fetched from, and whether plain HTTP is refused. None (install by store id is
-    /// off) unless, under `--e2e` on a profile of its own, `--ext-store-endpoint` names the test's server. The
-    /// Chrome Web Store itself is never asked until Max says yes to it (spec section 14, plan PR 9).
+    /// Where store installs are fetched from, and whether plain HTTP is refused. A normal run: the Chrome Web
+    /// Store's update endpoint, HTTPS only (on with Max's yes, 2026-12-05). Under `--e2e`: only the test's server
+    /// that `--ext-store-endpoint` names (on a profile of its own), else None (install by store id is off), so a
+    /// test never reaches the store.
     pub fn store_endpoint(&self) -> Option<(String, bool)> {
+        if !self.e2e {
+            return Some((fb_ext::store::UPDATE_ENDPOINT.to_string(), true));
+        }
         match (&self.ext_store_endpoint, self.probe_allowed()) {
             (Some(url), true) => Some((url.clone(), false)),
             _ => None,
         }
     }
 
-    /// The store flag was given outside the e2e mode on a profile of its own, so it is ignored.
+    /// The e2e's fake store pages (`--ext-store-site`, under `--e2e` on a profile of its own): None in a normal run,
+    /// where only the Chrome Web Store's own pages count.
+    pub fn store_site(&self) -> Option<String> {
+        self.ext_store_site
+            .clone()
+            .filter(|_| self.probe_allowed())
+            .map(|s| s.trim_end_matches('/').to_string())
+    }
+
+    /// A store flag was given outside the e2e mode on a profile of its own, so it is ignored.
     pub fn store_flag_ignored(&self) -> bool {
-        !self.probe_allowed() && self.ext_store_endpoint.is_some()
+        !self.probe_allowed()
+            && (self.ext_store_endpoint.is_some() || self.ext_store_site.is_some())
     }
 
     /// The RAM and sleep test flags, when they count (`--e2e` on a profile of its own): the times before level 1
@@ -389,6 +411,46 @@ mod tests {
         assert!(!e2e.probe_flags_ignored());
         assert!(!parse(&["http://a/"]).probe_flags_ignored());
         assert_eq!(parse(&["--e2e"]).probe_extension(), None);
+    }
+
+    #[test]
+    fn the_store_is_on_in_a_normal_run_and_only_the_tests_server_in_the_e2e() {
+        // A normal run: the Chrome Web Store, HTTPS only; the test flags are ignored.
+        let normal = parse(&["--ext-store-endpoint", "http://127.0.0.1:5/crx"]);
+        assert_eq!(
+            normal.store_endpoint(),
+            Some((fb_ext::store::UPDATE_ENDPOINT.to_string(), true))
+        );
+        assert!(normal.store_flag_ignored());
+        assert_eq!(normal.store_site(), None);
+        assert!(!parse(&["http://a/"]).store_flag_ignored());
+        // The e2e: off unless its own server is named (never the real store).
+        assert_eq!(parse(&["--e2e"]).store_endpoint(), None);
+        assert_eq!(
+            parse(&["--e2e", "--ext-store-endpoint", "http://127.0.0.1:5/crx"]).store_endpoint(),
+            None
+        );
+        let e2e = parse(&[
+            "--e2e",
+            "--user-data-dir",
+            r"C:\t\p",
+            "--ext-store-endpoint",
+            "http://127.0.0.1:5/crx",
+            "--ext-store-site",
+            "http://127.0.0.1:5/store/",
+        ]);
+        assert_eq!(
+            e2e.store_endpoint(),
+            Some(("http://127.0.0.1:5/crx".to_string(), false))
+        );
+        assert_eq!(
+            e2e.store_site().as_deref(),
+            Some("http://127.0.0.1:5/store")
+        );
+        assert!(!e2e.store_flag_ignored());
+        let site_only = parse(&["--ext-store-site", "http://127.0.0.1:5/store"]);
+        assert!(site_only.store_flag_ignored());
+        assert_eq!(site_only.store_site(), None);
     }
 
     #[test]
