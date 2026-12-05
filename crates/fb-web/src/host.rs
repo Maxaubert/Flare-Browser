@@ -46,12 +46,14 @@ use webview2_com::{
     DocumentTitleChangedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler,
     FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler,
     FindMatchCountChangedEventHandler, FindStartCompletedHandler, FocusChangedEventHandler,
-    GetFaviconCompletedHandler, HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
+    GetFaviconCompletedHandler, HistoryChangedEventHandler,
+    IsDocumentPlayingAudioChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
-    StateChangedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
+    StateChangedEventHandler, TrySuspendCompletedHandler, WindowCloseRequestedEventHandler,
+    take_pwstr,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -140,6 +142,10 @@ pub struct HostConfig {
     pub download_dir: Option<PathBuf>,
     pub sink: Sink,
     pub runtime: RuntimeCheck,
+    /// The engine's extra switches (`AdditionalBrowserArguments`, [`crate::switches`]); empty: none.
+    pub browser_args: String,
+    /// A page behind the front one gets the memory target Low (`MemoryUsageTargetLevel`, spec section 10.1).
+    pub low_memory_hidden: bool,
 }
 
 enum Inbound {
@@ -329,6 +335,8 @@ struct State {
 pub struct WebHost {
     parent: HWND,
     data_dir: PathBuf,
+    browser_args: String,
+    low_memory_hidden: bool,
     download_dir: Option<PathBuf>,
     sink: Sink,
     runtime: RuntimeCheck,
@@ -553,6 +561,8 @@ impl WebHost {
         Self {
             parent: HWND(cfg.parent as *mut std::ffi::c_void),
             data_dir: cfg.data_dir,
+            browser_args: cfg.browser_args,
+            low_memory_hidden: cfg.low_memory_hidden,
             download_dir: cfg.download_dir,
             sink: cfg.sink,
             runtime: cfg.runtime,
@@ -880,6 +890,10 @@ impl WebHost {
             // Chrome extensions (spec section 12): the profile can then take unpacked ones through
             // `AddBrowserExtension`. Nothing is loaded until the app asks.
             o.set_are_browser_extensions_enabled(true);
+            // The RAM and hygiene switches (spec section 4.3).
+            if !self.browser_args.is_empty() {
+                o.set_additional_browser_arguments(self.browser_args.clone());
+            }
         }
         let options: Option<ICoreWebView2EnvironmentOptions> = Some(o.into());
         // SAFETY: `folder` is a NUL-terminated UTF-16 string that outlives the call; the options and
@@ -978,7 +992,7 @@ impl WebHost {
                     webview,
                 };
                 view.creating = false;
-                Self::go_live(view, live);
+                Self::go_live(view, live, self.low_memory_hidden && slot.is_page());
                 ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
             }
             Err(why) => {
@@ -1012,13 +1026,16 @@ impl WebHost {
     }
 
     /// Puts the view where it was asked to be and sends it to its address.
-    fn go_live(view: &mut View, live: Live) {
+    fn go_live(view: &mut View, live: Live, low_memory: bool) {
         let url = wide(&view.url);
         // SAFETY: `live` holds live COM objects owned here; `url` is NUL-terminated and outlives the call.
         unsafe {
             let _ = live.controller.SetBounds(to_rect(view.bounds));
             let _ = live.controller.SetIsVisible(view.visible);
             let _ = live.webview.Navigate(PCWSTR(url.as_ptr()));
+        }
+        if low_memory {
+            set_memory_low(&live.webview, !view.visible);
         }
         view.live = Some(live);
     }
@@ -1318,6 +1335,24 @@ impl WebHost {
             // SAFETY: as above.
             let _ = unsafe { webview.add_ContainsFullScreenElementChanged(&h, &mut token) };
         }
+        // A page that plays sound is told, so its tab never sleeps (spec section 10.1). An older Runtime without
+        // `ICoreWebView2_8` tells nothing.
+        if slot.is_page()
+            && let Ok(w8) = webview.cast::<ICoreWebView2_8>()
+        {
+            let sink = ViewSink::new(&self.sink, slot);
+            let h = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |w, _a| {
+                let Some(w8) = w.and_then(|w| w.cast::<ICoreWebView2_8>().ok()) else {
+                    return Ok(());
+                };
+                // SAFETY: `w8` is the live sender of this callback.
+                let playing = get_bool(|b| unsafe { w8.IsDocumentPlayingAudio(b) });
+                sink.send(|tab| WebEvent::Audio { tab, playing });
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { w8.add_IsDocumentPlayingAudioChanged(&h, &mut token) };
+        }
         self.hold_downloads(&webview, slot)?;
         self.hear_keys(controller, slot);
         Ok(webview)
@@ -1455,6 +1490,14 @@ impl WebHost {
         self.live(&Slot::page(tab))
     }
 
+    /// The live view of `slot`, woken first when it is suspended: a call that makes the page do something (a
+    /// navigation, a script, a find, a still) must not land in a page whose scripts are stopped.
+    fn awake(&self, slot: &Slot) -> Option<&Live> {
+        let l = self.live(slot)?;
+        resume_if_suspended(&l.webview);
+        Some(l)
+    }
+
     fn child_windows(&self) -> Vec<(String, PhysRect)> {
         struct Acc {
             parent: HWND,
@@ -1559,7 +1602,7 @@ impl WebHost {
         if let Some(v) = self.state.views.get_mut(slot) {
             v.url = url.to_string();
         }
-        if let Some(l) = self.live(slot) {
+        if let Some(l) = self.awake(slot) {
             let u = wide(url);
             // SAFETY: `webview` is live; `u` is NUL-terminated and outlives the call.
             let _ = unsafe { l.webview.Navigate(PCWSTR(u.as_ptr())) };
@@ -1871,7 +1914,7 @@ impl WebBackend for WebHost {
     }
 
     fn go(&mut self, tab: &str, nav: Nav) {
-        if let Some(l) = self.page(tab) {
+        if let Some(l) = self.awake(&Slot::page(tab)) {
             // SAFETY: `webview` is a live COM object.
             let _ = unsafe {
                 match nav {
@@ -1910,7 +1953,45 @@ impl WebBackend for WebHost {
         if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetIsVisible(visible) };
+            // A page behind the front one may give memory back; the front one gets the normal target again.
+            if self.low_memory_hidden && slot.is_page() {
+                set_memory_low(&l.webview, !visible);
+            }
         }
+    }
+
+    fn suspend(&mut self, tab: &str) {
+        let answer = |sink: &Sink, ok: bool| {
+            sink(WebEvent::Suspended {
+                tab: tab.to_string(),
+                ok,
+            })
+        };
+        let slot = Slot::page(tab);
+        let hidden = self.state.views.get(&slot).is_some_and(|v| !v.visible);
+        let w3 = self
+            .live(&slot)
+            .and_then(|l| l.webview.cast::<ICoreWebView2_3>().ok());
+        let (Some(w3), true) = (w3, hidden) else {
+            answer(&self.sink, false);
+            return;
+        };
+        let (sink, name) = (Arc::clone(&self.sink), tab.to_string());
+        let h = TrySuspendCompletedHandler::create(Box::new(move |err, done| {
+            sink(WebEvent::Suspended {
+                tab: name.clone(),
+                ok: err.is_ok() && done,
+            });
+            Ok(())
+        }));
+        // SAFETY: `w3` and the handler are live COM objects.
+        if unsafe { w3.TrySuspend(&h) }.is_err() {
+            answer(&self.sink, false);
+        }
+    }
+
+    fn resume(&mut self, tab: &str) {
+        let _ = self.awake(&Slot::page(tab));
     }
 
     fn capture_still(&mut self, tab: &str, token: u64) {
@@ -1921,7 +2002,7 @@ impl WebBackend for WebHost {
                 png: None,
             });
         };
-        let Some(l) = self.page(tab).cloned() else {
+        let Some(l) = self.awake(&Slot::page(tab)).cloned() else {
             none(&self.sink);
             return;
         };
@@ -2018,6 +2099,7 @@ impl WebBackend for WebHost {
 
     fn find(&mut self, tab: &str, ask: FindAsk) {
         let slot = Slot::page(tab);
+        let _ = self.awake(&slot);
         // An error belongs to the find it was asked for: a new one's number, or the one under way.
         let seq = match &ask {
             FindAsk::Start { seq, .. } => *seq,
@@ -2163,7 +2245,7 @@ impl WebBackend for WebHost {
 
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
         let name = tab.to_string();
-        let Some(l) = self.page(tab) else {
+        let Some(l) = self.awake(&Slot::page(tab)) else {
             (self.sink)(WebEvent::Cdp {
                 tab: name,
                 id,
@@ -2209,7 +2291,7 @@ impl WebBackend for WebHost {
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {
-        let Some(l) = self.live(slot) else {
+        let Some(l) = self.awake(slot) else {
             (self.sink)(WebEvent::Script {
                 id,
                 result: Err("no web view".to_string()),
@@ -2329,6 +2411,13 @@ impl WebBackend for WebHost {
                 autofill_on(&l.webview),
             )
         };
+        let suspended = is_suspended(&l.webview);
+        let memory_low = l.webview.cast::<ICoreWebView2_19>().ok().is_some_and(|w| {
+            let mut level = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL;
+            // SAFETY: `w` is live; `level` is a valid out value.
+            unsafe { w.MemoryUsageTargetLevel(&mut level) }.is_ok()
+                && level == COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        });
         Some(ControllerProbe {
             bounds: from_rect(r),
             visible,
@@ -2337,7 +2426,43 @@ impl WebBackend for WebHost {
             title,
             browser_pid: pid,
             autofill,
+            suspended,
+            memory_low,
         })
+    }
+}
+
+/// The engine says the page is suspended (an older Runtime without `ICoreWebView2_3` never suspends).
+fn is_suspended(webview: &ICoreWebView2) -> bool {
+    webview
+        .cast::<ICoreWebView2_3>()
+        .ok()
+        // SAFETY: a live COM object.
+        .is_some_and(|w| get_bool(|b| unsafe { w.IsSuspended(b) }))
+}
+
+/// Wakes a suspended page (`Resume`); a page that is not suspended is left alone.
+fn resume_if_suspended(webview: &ICoreWebView2) {
+    if let Ok(w3) = webview.cast::<ICoreWebView2_3>()
+        // SAFETY: a live COM object.
+        && get_bool(|b| unsafe { w3.IsSuspended(b) })
+    {
+        // SAFETY: as above.
+        let _ = unsafe { w3.Resume() };
+    }
+}
+
+/// Sets the page's memory target: Low for a page behind the front one, Normal for the front one. An older
+/// Runtime without `ICoreWebView2_19` keeps its default.
+fn set_memory_low(webview: &ICoreWebView2, low: bool) {
+    if let Ok(w) = webview.cast::<ICoreWebView2_19>() {
+        let level = if low {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        // SAFETY: a live COM object.
+        let _ = unsafe { w.SetMemoryUsageTargetLevel(level) };
     }
 }
 
@@ -2382,6 +2507,8 @@ mod tests {
             download_dir: None,
             sink: Arc::new(move |e| into.lock().unwrap().push(e)),
             runtime: Arc::new(|| Err("no runtime in a unit test".to_string())),
+            browser_args: String::new(),
+            low_memory_hidden: true,
         });
         (host, told)
     }

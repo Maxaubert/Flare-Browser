@@ -32,6 +32,9 @@ pub enum Call {
     Focus(String),
     FocusView(Slot),
     Close(String),
+    /// `suspend` and `resume` of the tab's page.
+    Suspend(String),
+    Resume(String),
     /// `close_all` (the window is ending).
     CloseAll,
     /// The answer to a download: its id and the file it is saved to (None: refused).
@@ -75,6 +78,8 @@ pub struct FakeView {
     pub url: String,
     pub bounds: PhysRect,
     pub visible: bool,
+    /// Suspended by `suspend` (a resume, a show, a navigation or a script wakes it, as the engine's does).
+    pub suspended: bool,
 }
 
 /// What a test sees of the fake from outside (the window owns the fake itself).
@@ -102,6 +107,8 @@ pub struct FakeState {
     pub installed: Vec<LoadedExtension>,
     /// When set, `list_extensions`, `enable_extension` and `remove_extension` are never answered.
     pub ext_silent: bool,
+    /// When set, `suspend` is never answered (a test answers with `say`).
+    pub suspend_silent: bool,
 }
 
 #[derive(Clone)]
@@ -176,6 +183,7 @@ impl WebBackend for FakeWeb {
                 url: url.into(),
                 bounds,
                 visible,
+                suspended: false,
             },
         );
         drop(s);
@@ -187,6 +195,7 @@ impl WebBackend for FakeWeb {
         s.calls.push(Call::Navigate(tab.into(), url.into()));
         if let Some(v) = s.views.get_mut(&Slot::page(tab)) {
             v.url = url.into();
+            v.suspended = false;
         }
     }
 
@@ -222,6 +231,7 @@ impl WebBackend for FakeWeb {
         });
         if let Some(v) = s.views.get_mut(slot) {
             v.visible = visible;
+            v.suspended &= !visible;
         }
     }
 
@@ -250,6 +260,36 @@ impl WebBackend for FakeWeb {
             .borrow_mut()
             .calls
             .push(Call::FocusView(slot.clone()));
+    }
+
+    fn suspend(&mut self, tab: &str) {
+        let ok = {
+            let mut s = self.state.borrow_mut();
+            s.calls.push(Call::Suspend(tab.into()));
+            if s.suspend_silent {
+                return;
+            }
+            match s.views.get_mut(&Slot::page(tab)) {
+                // The engine suspends only a hidden page.
+                Some(v) if !v.visible => {
+                    v.suspended = true;
+                    true
+                }
+                _ => false,
+            }
+        };
+        (self.sink)(WebEvent::Suspended {
+            tab: tab.into(),
+            ok,
+        });
+    }
+
+    fn resume(&mut self, tab: &str) {
+        let mut s = self.state.borrow_mut();
+        s.calls.push(Call::Resume(tab.into()));
+        if let Some(v) = s.views.get_mut(&Slot::page(tab)) {
+            v.suspended = false;
+        }
     }
 
     fn close_view(&mut self, slot: &Slot) {
@@ -350,7 +390,11 @@ impl WebBackend for FakeWeb {
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {
-        self.state.borrow_mut().calls.push(if slot.is_page() {
+        let mut s = self.state.borrow_mut();
+        if let Some(v) = s.views.get_mut(slot) {
+            v.suspended = false;
+        }
+        s.calls.push(if slot.is_page() {
             Call::Script(slot.owner.clone(), id, js.into())
         } else {
             Call::ViewScript(slot.clone(), id, js.into())
@@ -452,6 +496,8 @@ impl WebBackend for FakeWeb {
             visible: v.visible,
             url: v.url.clone(),
             autofill: true,
+            suspended: v.suspended,
+            memory_low: slot.is_page() && !v.visible,
             ..ControllerProbe::default()
         })
     }
