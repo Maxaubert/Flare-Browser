@@ -1,0 +1,402 @@
+// The pages' parts (PR 12): the pieces the history, downloads, shield and extensions pages and the sidebar's
+// bookmarks share, so the pages read as one family. Quiet surfaces on the page's ground, one accent for what is on
+// or wanted next, labelled buttons with no tooltip, icon-only buttons with one, and short motion through `Motion.d`
+// (spec section 13).
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+
+// The ink on the accent (a primary button's label, a switch's knob) and the soft red of a removal.
+export global Ink {
+    out property <color> on-accent: #1d1306;
+    out property <color> knob: #f2efe6;
+    out property <color> danger: #f0a39a;
+    // A surface on the page's ground (a group of rows), its hover, and the line between its rows.
+    out property <color> surface: #ffffff08;
+    out property <color> row-hover: #ffffff0a;
+    out property <color> line: #ffffff0f;
+    // The text selection in the pages' fields.
+    out property <color> selection: #fe8f3459;
+}
+
+// The pages' one column: every page's head and rows have this width at most, so the head stays in place from page
+// to page.
+export global PageColumn {
+    out property <length> max: 760px;
+}
+
+// A drawn icon: one path on the 24-unit viewbox, stroked (and filled when asked).
+export component Icon inherits Rectangle {
+    in property <string> path;
+    in property <length> size: 16px;
+    in property <color> ink: Theme.icon;
+    in property <float> stroke-units: 1.7;
+    in property <color> fill: transparent;
+    width: root.size;
+    height: root.size;
+    // Slint fits the path into its box less the stroke, so the box is the icon grown by one stroke.
+    Path {
+        x: -self.stroke-width / 2;
+        y: -self.stroke-width / 2;
+        width: root.size + self.stroke-width;
+        height: root.size + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.path;
+        fill: root.fill;
+        stroke: root.ink;
+        stroke-width: root.stroke-units * root.size / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
+
+// A labelled button (no tooltip: it says what it does). `kind`: 0 quiet (a soft fill), 1 primary (the accent, for
+// the one thing the page wants next), 2 ghost (no fill until the pointer is on it). `danger` reddens a ghost's label
+// on hover (a removal).
+export component TextButton inherits Rectangle {
+    in property <string> label;
+    in property <int> kind: 0;
+    in property <bool> danger: false;
+    in property <string> icon;
+    callback clicked();
+    width: txt.preferred-width + (root.icon != "" ? 34px : 22px);
+    height: 28px;
+    border-radius: Theme.radius-row;
+    background: root.kind == 1
+        ? (ta.pressed ? Theme.accent.darker(0.12) : ta.has-hover ? Theme.accent-hi : Theme.accent)
+        : root.kind == 2
+            ? (ta.pressed ? Theme.hover-hi : ta.has-hover ? Theme.hover : transparent)
+            : (ta.pressed ? Theme.text.with-alpha(0.13) : ta.has-hover ? Theme.text.with-alpha(0.09) : Theme.field);
+    animate background { duration: Motion.d(90ms); easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    property <color> ink: root.kind == 1 ? Ink.on-accent
+        : (root.danger && ta.has-hover) ? Ink.danger
+        : ta.has-hover ? Theme.text
+        : root.kind == 2 ? Theme.dim : Theme.text-soft;
+    if root.icon != "": Icon {
+        x: 10px;
+        y: (parent.height - self.height) / 2;
+        size: 14px;
+        path: root.icon;
+        ink: root.ink;
+        stroke-units: 1.9;
+    }
+    txt := Text {
+        x: root.icon != "" ? 28px : 11px;
+        height: parent.height;
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 12px;
+        font-weight: root.kind == 1 ? 600 : 400;
+        color: root.ink;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// An icon-only button: it asks for its tooltip while the pointer is on it (`tip`, "" when it left or on a press).
+export component IconButton inherits Rectangle {
+    in property <string> path;
+    in property <string> label;
+    in property <length> size: 28px;
+    in property <length> glyph: 14px;
+    in property <bool> danger: false;
+    callback clicked();
+    callback tip(string, length, length, length, length);
+    out property <bool> over: ta.has-hover;
+    width: root.size;
+    height: root.size;
+    border-radius: Theme.radius-row;
+    background: ta.pressed ? Theme.hover-hi : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Motion.d(90ms); easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: root.glyph;
+        path: root.path;
+        ink: ta.has-hover ? (root.danger ? Ink.danger : Theme.text) : Theme.icon;
+        stroke-units: 2.1;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.tip("", 0px, 0px, 0px, 0px);
+            root.clicked();
+        }
+        changed has-hover => {
+            root.tip(self.has-hover ? root.label : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
+    }
+}
+
+// An on and off switch: the accent track when on, its knob sliding across. A switch with no text beside it shows
+// its label as a tooltip (`tip`, connected only there).
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled();
+    callback tip(string, length, length, length, length);
+    width: 34px;
+    height: 20px;
+    border-radius: self.height / 2;
+    background: root.checked ? (ta.has-hover ? Theme.accent-hi : Theme.accent) : (ta.has-hover ? Theme.text.with-alpha(0.22) : Theme.text.with-alpha(0.15));
+    opacity: root.enabled ? 1 : 0.45;
+    animate background { duration: Motion.d(120ms); easing: ease-out; }
+    accessible-role: checkbox;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-action-default => { if (root.enabled) { root.toggled(); } }
+    knob := Rectangle {
+        x: root.checked ? root.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.checked ? Ink.knob : Theme.text-soft;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-blur: 2px;
+        drop-shadow-color: #00000059;
+        animate x { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.tip("", 0px, 0px, 0px, 0px);
+            root.toggled();
+        }
+        changed has-hover => {
+            root.tip(self.has-hover ? root.label : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
+    }
+}
+
+// A site's mark: its icon when one is known, else its first letter on a colour of its own.
+export component SiteMark inherits Rectangle {
+    in property <bool> has-icon;
+    in property <image> icon;
+    in property <string> letter;
+    in property <color> tint: #3b3f46;
+    in property <length> size: 16px;
+    width: root.size;
+    height: root.size;
+    if root.has-icon: Image {
+        width: root.size;
+        height: root.size;
+        source: root.icon;
+        image-fit: contain;
+    }
+    if !root.has-icon: Rectangle {
+        border-radius: root.size * 0.28;
+        background: root.tint;
+        Text {
+            text: root.letter;
+            font-family: Theme.font-ui;
+            font-size: root.size * 0.6;
+            font-weight: 700;
+            color: Ink.knob;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A page's head: its icon on a soft tile, its title and one line under it, the page's own buttons, and the close
+// button (an icon, with its tooltip).
+export component PageHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> glyph;
+    callback close();
+    callback tip(string, length, length, length, length);
+    spacing: 12px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            background: Theme.text.with-alpha(0.06);
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                path: root.glyph;
+                ink: Theme.text-soft;
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Text {
+            text: root.title;
+            font-family: Theme.font-ui;
+            font-size: 18px;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            text: root.subtitle;
+            font-family: Theme.font-ui;
+            font-size: 12.5px;
+            color: Theme.dim;
+            overflow: elide;
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 6px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        @children
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            path: Glyphs.close;
+            label: "Close";
+            glyph: 12px;
+            clicked => { root.close(); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        }
+    }
+}
+
+// A field on a page: its icon, the text, a hint while it is empty. The accent rings it while it holds the keys.
+export component Field inherits Rectangle {
+    in property <string> placeholder;
+    in property <string> glyph: Glyphs.search;
+    in-out property <string> text;
+    callback edited(string);
+    callback accepted(string);
+    callback escape();
+    out property <bool> focused: input.has-focus;
+    public function focus-in() {
+        input.focus();
+        input.select-all();
+    }
+    height: 34px;
+    border-radius: 8px;
+    background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
+    border-width: Px.hair();
+    border-color: input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.divider;
+    animate background, border-color { duration: Motion.d(120ms); easing: ease-out; }
+    Icon {
+        x: 11px;
+        y: (parent.height - self.height) / 2;
+        size: 14px;
+        path: root.glyph;
+        ink: input.has-focus ? Theme.text-soft : Theme.dim;
+        stroke-units: 1.9;
+    }
+    FocusScope {
+        x: 34px;
+        width: parent.width - 44px;
+        height: parent.height;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Return) {
+                root.accepted(input.text);
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                root.escape();
+                return accept;
+            }
+            reject
+        }
+        input := TextInput {
+            width: parent.width;
+            height: parent.height;
+            text <=> root.text;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            color: Theme.text;
+            selection-background-color: Ink.selection;
+            selection-foreground-color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            accessible-role: text-input;
+            accessible-label: root.placeholder;
+            edited => { root.edited(self.text); }
+        }
+        if input.text == "": Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.placeholder;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            color: Theme.dim;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// A heading over a group of rows.
+export component Section inherits Text {
+    font-family: Theme.font-ui;
+    font-size: 12px;
+    font-weight: 600;
+    color: Theme.dim;
+    letter-spacing: 0.2px;
+}
+
+// A page with nothing to list: an icon, what is missing, and one helpful line.
+export component EmptyState inherits VerticalLayout {
+    in property <string> glyph;
+    in property <string> title;
+    in property <string> line;
+    alignment: center;
+    spacing: 6px;
+    padding-top: 36px;
+    padding-bottom: 36px;
+    HorizontalLayout {
+        alignment: center;
+        padding-bottom: 6px;
+        Rectangle {
+            width: 52px;
+            height: 52px;
+            border-radius: 26px;
+            background: Theme.text.with-alpha(0.05);
+            border-width: Px.hair();
+            border-color: Theme.divider;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 22px;
+                path: root.glyph;
+                ink: Theme.dim;
+                stroke-units: 1.5;
+            }
+        }
+    }
+    Text {
+        text: root.title;
+        font-family: Theme.font-ui;
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text-soft;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        Text {
+            max-width: 360px;
+            text: root.line;
+            font-family: Theme.font-ui;
+            font-size: 12.5px;
+            color: Theme.dim;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

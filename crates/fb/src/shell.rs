@@ -169,6 +169,8 @@ pub struct PageState {
     pub can_forward: bool,
     /// The page's icon (PNG), when it has one.
     pub favicon: Option<Vec<u8>>,
+    /// The address the icon was seen on (its site's icon; the tab may be on another site by now).
+    pub favicon_url: String,
     /// Counts the icon's changes, so the window decodes each icon once.
     pub favicon_gen: u64,
     /// Pop-ups the page opened as tabs.
@@ -810,6 +812,7 @@ impl Shell {
             can_back: false,
             can_forward: false,
             favicon: None,
+            favicon_url: String::new(),
             favicon_gen: 0,
             opened: 0,
             committed: String::new(),
@@ -3113,11 +3116,16 @@ impl Shell {
                 p.can_back = can_back;
                 p.can_forward = can_forward;
             }
-            WebEvent::Favicon { png, .. } => {
-                if p.favicon != png {
+            WebEvent::Favicon { png, url, .. } => {
+                // Another site with the same bytes is a change too (that site gets the icon); another page of the
+                // same site is not.
+                let other_site =
+                    fb_web::url::host_label(&p.favicon_url) != fb_web::url::host_label(&url);
+                if p.favicon != png || other_site {
                     p.favicon = png;
                     p.favicon_gen += 1;
                 }
+                p.favicon_url = url;
             }
             WebEvent::Loaded { ok, url, nav, .. } => {
                 p.loading = false;
@@ -3743,10 +3751,12 @@ mod tests {
         let (mut s, _, _) = three();
         s.on_event(WebEvent::Favicon {
             tab: "t2".into(),
+            url: "https://a.example/".into(),
             png: Some(vec![1, 2, 3]),
         });
         s.on_event(WebEvent::Favicon {
             tab: "t2".into(),
+            url: "https://a.example/".into(),
             png: Some(vec![1, 2, 3]),
         });
         let v = s.view();
@@ -3756,9 +3766,43 @@ mod tests {
         s.close_tab("t2");
         s.on_event(WebEvent::Favicon {
             tab: "t2".into(),
+            url: String::new(),
             png: None,
         });
         assert!(s.page_of("t2").is_none());
+    }
+
+    #[test]
+    fn a_late_favicon_keeps_the_site_it_was_seen_on() {
+        let (mut s, _, _) = three();
+        // The tab went on to site B; the icon read on site A arrives only now.
+        s.on_event(WebEvent::Url {
+            tab: "t2".into(),
+            url: "https://b.example/".into(),
+        });
+        s.on_event(WebEvent::Favicon {
+            tab: "t2".into(),
+            url: "https://a.example/".into(),
+            png: Some(vec![1, 2, 3]),
+        });
+        let p = s.page_of("t2").unwrap();
+        assert_eq!(p.url, "https://b.example/");
+        assert_eq!(p.favicon_url, "https://a.example/");
+        // The same bytes seen on another site are a change: that site gets them.
+        let before = p.favicon_gen;
+        s.on_event(WebEvent::Favicon {
+            tab: "t2".into(),
+            url: "https://b.example/".into(),
+            png: Some(vec![1, 2, 3]),
+        });
+        assert_eq!(s.page_of("t2").unwrap().favicon_gen, before + 1);
+        // Another page of the same site with the same bytes changes nothing.
+        s.on_event(WebEvent::Favicon {
+            tab: "t2".into(),
+            url: "https://b.example/other".into(),
+            png: Some(vec![1, 2, 3]),
+        });
+        assert_eq!(s.page_of("t2").unwrap().favicon_gen, before + 1);
     }
 
     #[test]

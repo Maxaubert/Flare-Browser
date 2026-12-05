@@ -212,9 +212,12 @@ pub enum WebEvent {
         tab: String,
         url: String,
     },
-    /// The page's icon changed: its PNG bytes, or None when the page has none or it could not be read.
+    /// The page's icon changed: its PNG bytes, or None when the page has none or it could not be read. `url` is the
+    /// page's address when the engine said the icon changed (the bytes come later, and the tab may have gone on to
+    /// another site by then): the icon belongs to that address's site.
     Favicon {
         tab: String,
+        url: String,
         png: Option<Vec<u8>>,
     },
     /// A navigation to an address that may not open here was cancelled.
@@ -764,6 +767,7 @@ mod tests {
         assert_eq!(format!("{n:?}"), "WebEvent::NewTab");
         let f = WebEvent::Favicon {
             tab: "t1".into(),
+            url: "https://private.example/?token=abc".into(),
             png: Some(vec![1, 2]),
         };
         assert_eq!(format!("{f:?}"), "WebEvent::Favicon");

@@ -1,9 +1,10 @@
-// The downloads list (Ctrl+J, PR 6, a plain skeleton in the copied style; the design comes later through
-// mockups): over the page area, as the history page is, so the page is covered by its still while it shows
-// (spec section 3). Each row: the file's name, how it goes, a progress line while it runs, and labelled
-// buttons for what fits its state. Labelled buttons have no tooltip.
-import { Theme, Px } from "theme.slint";
-import { TextButton } from "library.slint";
+// The downloads list (Ctrl+J, PR 6; its design PR 12): over the page area, as the history page is, so the page is
+// covered by its still while it shows (spec section 3). Each row: the file's kind on a tile, its name, how it goes,
+// a progress line while it runs, and labelled buttons for what fits its state. Labelled buttons have no tooltip.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { ViewThumb } from "scrollbar.slint";
+import { TextButton, PageHead, EmptyState, Ink, PageColumn } from "page.slint";
 
 export struct DownloadItem {
     // The list's id of the row, as text: each button names its row by it, never by its place.
@@ -14,6 +15,8 @@ export struct DownloadItem {
     fraction: float,
     // "running", "paused", "done" or "ended" (cancelled, failed, stopped).
     state: string,
+    // The file's kind for its tile (`PDF`, `ZIP`, `FILE`).
+    kind: string,
 }
 
 export component DownloadsPage inherits Rectangle {
@@ -26,7 +29,12 @@ export component DownloadsPage inherits Rectangle {
     callback show(string);
     callback remove(string);
     callback close();
+    // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
+    callback tip(string, length, length, length, length);
     background: Theme.ground;
+    // The page comes in with a short fade over the page's still.
+    opacity: self.visible ? 1 : 0;
+    animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
     // Escape closes the list.
     keys := FocusScope {
@@ -41,124 +49,157 @@ export component DownloadsPage inherits Rectangle {
     public function focus-list() { keys.focus(); }
     out property <bool> list-has-focus: keys.has-focus;
 
-    head := Rectangle {
-        x: 0px;
+    list := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.preferred-height + 48px;
+        body := VerticalLayout {
+            width: min(parent.width - 48px, PageColumn.max);
+            x: (parent.width - self.width) / 2;
+            padding-top: 24px;
+            spacing: 0px;
+            alignment: start;
+            PageHead {
+                title: "Downloads";
+                subtitle: root.rows.length == 0 ? "Files you save from pages."
+                    : root.rows.length == 1 ? "1 file" : root.rows.length + " files";
+                glyph: Glyphs.download;
+                close => { root.close(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            Rectangle { height: 24px; }
+            if root.loaded && root.rows.length == 0: EmptyState {
+                glyph: Glyphs.download;
+                title: "No downloads yet";
+                line: "Files you download show here while they come in, ready to open.";
+            }
+            if root.rows.length > 0: Rectangle {
+                background: Ink.surface;
+                border-radius: 10px;
+                border-width: Px.hair();
+                border-color: Theme.divider;
+                VerticalLayout {
+                    for row[i] in root.rows: line := Rectangle {
+                        property <bool> live: row.state == "running" || row.state == "paused";
+                        height: 64px;
+                        background: rta.has-hover ? Ink.row-hover : transparent;
+                        animate background { duration: Motion.d(90ms); }
+                        rta := TouchArea { }
+                        if i > 0: Rectangle {
+                            x: 66px;
+                            y: 0px;
+                            width: parent.width - 66px;
+                            height: Px.hair();
+                            background: Ink.line;
+                        }
+                        // The file's kind on a tile, the accent's while it comes in.
+                        Rectangle {
+                            x: 16px;
+                            y: (parent.height - self.height) / 2;
+                            width: 36px;
+                            height: 36px;
+                            border-radius: 9px;
+                            background: line.live ? Theme.accent.with-alpha(0.14) : Theme.text.with-alpha(0.06);
+                            Text {
+                                text: row.kind;
+                                font-family: Theme.font-ui;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                                letter-spacing: 0.3px;
+                                color: line.live ? Theme.accent-hi : row.state == "ended" ? Theme.dim : Theme.text-soft;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            x: 66px;
+                            y: line.live ? 12px : 14px;
+                            width: parent.width - 66px - acts.width - 20px;
+                            height: 18px;
+                            text: row.file;
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: row.state == "ended" ? Theme.dim : Theme.text;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 66px;
+                            y: line.live ? 31px : 33px;
+                            width: parent.width - 66px - acts.width - 20px;
+                            height: 16px;
+                            text: row.status;
+                            font-family: Theme.font-ui;
+                            font-size: 12px;
+                            color: Theme.dim;
+                            overflow: elide;
+                        }
+                        // How far it is, while it runs: the bar glides to each new step.
+                        if line.live: Rectangle {
+                            x: 66px;
+                            y: 51px;
+                            width: parent.width - 66px - acts.width - 20px;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: Theme.text.with-alpha(0.08);
+                            Rectangle {
+                                x: 0px;
+                                width: row.fraction < 0 ? parent.width * 0.15 : parent.width * row.fraction;
+                                height: parent.height;
+                                border-radius: 1.5px;
+                                background: row.state == "paused" ? Theme.dim : Theme.accent;
+                                animate width { duration: Motion.d(150ms); easing: ease-out; }
+                            }
+                        }
+                        acts := HorizontalLayout {
+                            x: parent.width - self.width - 14px;
+                            width: self.preferred-width;
+                            height: parent.height;
+                            padding-top: 18px;
+                            padding-bottom: 18px;
+                            spacing: 4px;
+                            alignment: end;
+                            if row.state == "running": TextButton {
+                                kind: 2;
+                                label: "Pause";
+                                clicked => { root.pause(row.id); }
+                            }
+                            if row.state == "paused": TextButton {
+                                kind: 2;
+                                label: "Resume";
+                                clicked => { root.resume(row.id); }
+                            }
+                            if row.state == "running" || row.state == "paused": TextButton {
+                                kind: 2;
+                                danger: true;
+                                label: "Cancel";
+                                clicked => { root.cancel(row.id); }
+                            }
+                            if row.state == "done": TextButton {
+                                label: "Open";
+                                clicked => { root.open(row.id); }
+                            }
+                            if row.state == "done": TextButton {
+                                kind: 2;
+                                label: "Show in folder";
+                                clicked => { root.show(row.id); }
+                            }
+                            if row.state == "done" || row.state == "ended": TextButton {
+                                kind: 2;
+                                label: "Remove";
+                                clicked => { root.remove(row.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ViewThumb {
+        x: root.width - self.width - 3px;
         y: 0px;
-        width: parent.width;
-        height: 52px;
-        HorizontalLayout {
-            padding-left: 20px;
-            padding-right: 16px;
-            padding-top: 13px;
-            padding-bottom: 13px;
-            spacing: 8px;
-            Text {
-                text: "Downloads";
-                font-family: Theme.font-ui;
-                font-size: 15px;
-                color: Theme.text;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            TextButton {
-                label: "Close";
-                clicked => { root.close(); }
-            }
-        }
-    }
-    if root.loaded && root.rows.length == 0: Text {
-        y: head.height + 20px;
-        width: parent.width;
-        text: "No downloads yet";
-        font-family: Theme.font-ui;
-        font-size: 13px;
-        color: Theme.dim;
-        horizontal-alignment: center;
-    }
-    Flickable {
-        y: head.height;
-        height: parent.height - head.height;
-        width: parent.width;
-        content-height: root.rows.length * 62px + 8px;
-        for row[i] in root.rows: Rectangle {
-            x: 12px;
-            y: i * 62px;
-            width: parent.width - 24px;
-            height: 58px;
-            border-radius: Theme.radius-row;
-            background: rta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
-            rta := TouchArea { }
-            Text {
-                x: 12px;
-                y: 8px;
-                width: parent.width - 360px;
-                height: 16px;
-                text: row.file;
-                font-family: Theme.font-ui;
-                font-size: 12.5px;
-                color: row.state == "ended" ? Theme.dim : Theme.text;
-                overflow: elide;
-            }
-            Text {
-                x: 12px;
-                y: 26px;
-                width: parent.width - 360px;
-                height: 14px;
-                text: row.status;
-                font-family: Theme.font-ui;
-                font-size: 11px;
-                color: Theme.dim;
-                overflow: elide;
-            }
-            // How far it is, while it runs (a still line; no animation).
-            if row.state == "running" || row.state == "paused": Rectangle {
-                x: 12px;
-                y: 46px;
-                width: parent.width - 372px;
-                height: 3px;
-                border-radius: 1.5px;
-                background: Theme.text.with-alpha(0.08);
-                Rectangle {
-                    x: 0px;
-                    width: row.fraction < 0 ? parent.width * 0.15 : parent.width * row.fraction;
-                    height: parent.height;
-                    border-radius: 1.5px;
-                    background: row.state == "paused" ? Theme.dim2 : Theme.accent;
-                }
-            }
-            HorizontalLayout {
-                x: parent.width - self.width - 10px;
-                width: self.preferred-width;
-                height: parent.height;
-                padding-top: 16px;
-                padding-bottom: 16px;
-                spacing: 6px;
-                alignment: end;
-                if row.state == "running": TextButton {
-                    label: "Pause";
-                    clicked => { root.pause(row.id); }
-                }
-                if row.state == "paused": TextButton {
-                    label: "Resume";
-                    clicked => { root.resume(row.id); }
-                }
-                if row.state == "running" || row.state == "paused": TextButton {
-                    label: "Cancel";
-                    clicked => { root.cancel(row.id); }
-                }
-                if row.state == "done": TextButton {
-                    label: "Open";
-                    clicked => { root.open(row.id); }
-                }
-                if row.state == "done": TextButton {
-                    label: "Show in folder";
-                    clicked => { root.show(row.id); }
-                }
-                if row.state == "done" || row.state == "ended": TextButton {
-                    label: "Remove";
-                    clicked => { root.remove(row.id); }
-                }
-            }
-        }
+        view-h: list.height;
+        content-h: list.content-height;
+        scrolled: list.content-y;
     }
 }

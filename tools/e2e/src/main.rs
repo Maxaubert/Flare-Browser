@@ -1,6 +1,6 @@
 //! fb-e2e: the headless end-to-end runner (the pattern of Flare's `tools/e2e`, written new).
 //!
-//! `fb-e2e --exe <path>\FlareBrowser.exe [--list] [--keep] [--real-ext <crx, zip or folder>] [filter ...]`
+//! `fb-e2e --exe <path>\FlareBrowser.exe [--list] [--keep] [--real-ext <crx, zip or folder>] [--shots <folder>] [filter ...]`
 //!
 //! Each scenario starts the app with `--e2e` and a throwaway `--user-data-dir`, inside a Job Object of
 //! the runner's with kill-on-close, and talks to it through the e2e hook folder (`<profile>\e2e\`: the
@@ -12,6 +12,7 @@ mod adblock;
 mod downloads;
 mod ext;
 mod ext_install;
+mod pages;
 mod server;
 mod session;
 mod sleep;
@@ -41,6 +42,7 @@ struct Opts {
     keep: bool,
     list: bool,
     real_ext: Option<PathBuf>,
+    shots: Option<PathBuf>,
     filters: Vec<String>,
 }
 
@@ -48,6 +50,7 @@ fn parse() -> Result<Opts, String> {
     let mut exe = None;
     let (mut keep, mut list, mut filters) = (false, false, Vec::new());
     let mut real_ext = None;
+    let mut shots = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -55,6 +58,10 @@ fn parse() -> Result<Opts, String> {
             "--keep" => keep = true,
             "--list" => list = true,
             "--real-ext" => real_ext = it.next().map(PathBuf::from),
+            "--shots" => match it.next() {
+                Some(dir) if !dir.starts_with('-') => shots = Some(PathBuf::from(dir)),
+                _ => return Err("--shots needs a folder".to_string()),
+            },
             f if f.starts_with('-') => return Err(format!("unknown flag {f}")),
             f => filters.push(f.to_string()),
         }
@@ -69,6 +76,7 @@ fn parse() -> Result<Opts, String> {
         keep,
         list,
         real_ext,
+        shots,
         filters,
     })
 }
@@ -161,6 +169,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("sleep-levels", sleep::levels, Needs::Nothing),
     ("sleep-download", sleep::download, Needs::Nothing),
     ("sleep-ram", sleep::ram, Needs::Nothing),
+    ("page-design", pages::design, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
@@ -172,6 +181,8 @@ struct Ctx {
     ad_base: String,
     keep: bool,
     real_ext: Option<PathBuf>,
+    /// Where `page-design` writes its shots (`--shots`); None: in the run's throwaway profile.
+    shots: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -215,6 +226,7 @@ fn main() -> ExitCode {
         ad_base,
         keep: opts.keep,
         real_ext: opts.real_ext,
+        shots: opts.shots,
     };
     let (mut failed, mut skipped) = (0, 0);
     for (name, run, needs) in &chosen {

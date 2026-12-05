@@ -16,6 +16,8 @@
 //! from the ad host), `/redirect?to=<url>` (a 302 there), `/many?n=<count>` (a page of `n` images, `/px.gif`, that no
 //! rule names) and `/hang` (takes the request and never answers, up to [`HANG_LIMIT`]). [`start_on`] runs a second
 //! server on another loopback address, the "ad" host.
+//!
+//! `/icon-page` is a page with an icon of its own, `/icon.png` ([`icon_png`], PR 12); the other pages have none.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -64,6 +66,68 @@ const AD_PAGE: &str = "<p class=\"fb-ad-box\" id=\"ad-box\">An ad box.</p><p cla
 <script>window.fbAd = 'waiting'; var host = new URLSearchParams(location.search).get('ad'); \
 if (host) { var s = document.createElement('script'); s.src = 'http://' + host + '/fb-ad.js'; \
 s.onerror = function(){ window.fbAd = 'blocked'; }; document.head.appendChild(s); } else { window.fbAd = 'none'; }</script>";
+
+/// `/icon-page`'s title.
+pub const ICON_PAGE_TITLE: &str = "fb-e2e icon page";
+/// The side of [`icon_png`], in pixels.
+pub const ICON_SIDE: u32 = 32;
+
+/// `/icon.png`, also the e2e extension's icon (PR 12): a [`ICON_SIDE`] square PNG of many colours (a gradient), so
+/// a row that draws it has colours no letter mark has. Written here (stored, not compressed): no image file is
+/// committed.
+pub fn icon_png() -> Vec<u8> {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut c = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(data);
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&crc(&body).to_be_bytes());
+    }
+    let side = ICON_SIDE;
+    // The rows, each after its filter byte (0: none), RGBA.
+    let mut raw = Vec::new();
+    for y in 0..side {
+        raw.push(0);
+        for x in 0..side {
+            raw.extend_from_slice(&[(x * 255 / side) as u8, (y * 255 / side) as u8, 200, 255]);
+        }
+    }
+    // zlib: its header, one stored deflate block (the rows fit in one), and the Adler-32 of the rows.
+    let mut z = vec![0x78, 0x01, 0x01];
+    let len = raw.len() as u16;
+    z.extend_from_slice(&len.to_le_bytes());
+    z.extend_from_slice(&(!len).to_le_bytes());
+    z.extend_from_slice(&raw);
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&side.to_be_bytes());
+    ihdr.extend_from_slice(&side.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
 
 /// The pages, by path: (path, title, body).
 const PAGES: &[(&str, &str, &str)] = &[
@@ -200,6 +264,15 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
                 .min(HEAVY_MAX_MB);
             ("200 OK", String::new(), heavy_page(mb))
         }
+        // A page with an icon of its own (PR 12): its `<link>` is in the head, where the engine looks for it.
+        "/icon-page" => (
+            "200 OK",
+            String::new(),
+            format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>{ICON_PAGE_TITLE}</title>\
+<link rel=\"icon\" type=\"image/png\" href=\"/icon.png\"></head><body><p>A page with an icon.</p></body></html>"
+            ),
+        ),
         "/many" => {
             let n = query(path, "n")
                 .and_then(|n| n.parse::<usize>().ok())
@@ -316,6 +389,17 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
                 PX_GIF.len()
             )?;
             out.write_all(PX_GIF)?;
+            return out.flush();
+        }
+        "/icon.png" => {
+            let png = icon_png();
+            let mut out = stream;
+            write!(
+                out,
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                png.len()
+            )?;
+            out.write_all(&png)?;
             return out.flush();
         }
         "/lists/resources.json" => {
