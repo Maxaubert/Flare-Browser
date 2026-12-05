@@ -15,6 +15,10 @@ export struct TabRow {
     active: bool,
     pinned: bool,
     loading: bool,
+    // How deep it sleeps: 0 awake, 1 suspended, 2 no view (spec section 10.1).
+    sleep: int,
+    // The person keeps it awake.
+    keep-awake: bool,
     // The carry's offset of the row along the list.
     offset: length,
 }
@@ -164,7 +168,20 @@ component SideRow inherits Rectangle {
             y: (parent.height - 16px) / 2;
             icon: root.tab.icon;
             has-icon: root.tab.has-icon;
-            dim: root.tab.loading;
+            dim: root.tab.loading || root.tab.sleep > 0;
+        }
+        // A sleeping tab: a small crescent over its icon's corner (a plain mark until the design pass).
+        if root.tab.sleep > 0: Path {
+            x: root.collapsed ? (parent.width - 16px) / 2 + 10px : 8px + 10px;
+            y: (parent.height - 16px) / 2 - 2px;
+            width: 8px;
+            height: 8px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Glyphs.moon;
+            fill: root.tab.sleep > 1 ? Theme.dim2 : transparent;
+            stroke: Theme.dim2;
+            stroke-width: 1.2px;
         }
         // A page that loads: a small dot under its icon (no spinner: nothing moves for long, spec section 13).
         if root.tab.loading: Rectangle {
@@ -182,7 +199,7 @@ component SideRow inherits Rectangle {
             text: root.tab.title;
             font-family: Theme.font-ui;
             font-size: 12.5px;
-            color: root.tab.active ? Theme.text : Theme.text-soft;
+            color: root.tab.active ? Theme.text : (root.tab.sleep > 0 ? Theme.dim2 : Theme.text-soft);
             vertical-alignment: center;
             overflow: elide;
         }

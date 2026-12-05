@@ -27,6 +27,7 @@ mod png_image;
 mod rc_text;
 mod shell;
 mod shield;
+mod sleep_settings;
 mod term;
 mod term_glue;
 
@@ -783,6 +784,8 @@ impl Ctl {
         app.set_menu_open(v.menu.is_some());
         if let Some(i) = v.menu {
             app.set_menu_pinned(v.rows.get(i).is_some_and(|r| r.pinned));
+            app.set_menu_can_sleep(v.rows.get(i).is_some_and(|r| !r.active && r.sleep < 2));
+            app.set_menu_keep_awake(v.rows.get(i).is_some_and(|r| r.keep_awake));
         }
         let (png, generation) = self.shell.still();
         if png.is_none() {
@@ -919,6 +922,8 @@ impl Ctl {
             active: r.active,
             pinned: r.pinned,
             loading: r.loading,
+            sleep: r.sleep,
+            keep_awake: r.keep_awake,
             offset: r.offset,
         }
     }
@@ -2356,19 +2361,45 @@ fn start(
         Some(folder) => make_folder_on_worker(folder.clone()),
         None => log::warn!("no Downloads folder: downloads are refused"),
     }
+    // The RAM tool's and the sleep tests' flags (e2e on a profile of its own only).
+    if args.ram_flags_ignored() {
+        log::warn!(
+            "--sleep-after-ms, --discard-after-ms, --engine-switch-off and --ram-baseline work only with --e2e and --user-data-dir: ignored"
+        );
+    }
+    let ram = args.ram_flags();
+    let switches_off = ram
+        .as_ref()
+        .map(|r| r.switches_off.clone())
+        .unwrap_or_default();
     let host = WebHost::new(HostConfig {
         parent: hwnd,
         data_dir: paths::webview_dir(profile),
         download_dir: downloads_folder.clone(),
         sink,
         runtime: Arc::new(installed_runtime),
+        browser_args: fb_web::switches::browser_args(&switches_off),
+        low_memory_hidden: !ram.as_ref().is_some_and(|r| r.baseline),
     });
     let hook = if e2e {
         Some(e2e::Hook::new(profile).map_err(|err| format!("the e2e folder: {err}"))?)
     } else {
         None
     };
-    let mut shell = Shell::new(Box::new(host), downloads_folder);
+    let sleep = sleep_settings::config(&profile.join(names::SETTINGS_FILE), ram.as_ref());
+    log::info!(
+        "tab sleeping: {} (level 1 after {:?}, level 2 after {:?}, pinned awake: {}); engine switches: {}",
+        if sleep.on { "on" } else { "off" },
+        sleep.suspend_after,
+        sleep.discard_after,
+        sleep.pinned_awake,
+        if switches_off.is_empty() {
+            "all".to_string()
+        } else {
+            format!("without {}", switches_off.join(", "))
+        },
+    );
+    let mut shell = Shell::new(Box::new(host), downloads_folder).with_sleep(sleep);
     if args.probe_flags_ignored() {
         log::warn!(
             "--load-extension and --ext-popup work only with --e2e and --user-data-dir: ignored"

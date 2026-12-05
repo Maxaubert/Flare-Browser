@@ -51,7 +51,11 @@ export component TabMenu inherits Rectangle {
     in property <length> at-y;
     // The tab is pinned (the third row says Unpin).
     in property <bool> pinned;
-    // The menu's rows in order: 0 new tab, 1 reload, 2 pin or unpin, 3 close.
+    // The tab is behind the front one with a view: "Sleep now" shows.
+    in property <bool> can-sleep;
+    // The tab is kept awake (the row says Allow sleep).
+    in property <bool> keep-awake;
+    // The menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep.
     callback picked(int);
     callback dismissed();
 
@@ -89,6 +93,16 @@ export component TabMenu inherits Rectangle {
                 label: root.pinned ? "Unpin tab" : "Pin tab";
                 icon: root.pinned ? Glyphs.pin-off : Glyphs.pin;
                 picked => { root.picked(2); }
+            }
+            if root.can-sleep: MenuItem {
+                label: "Sleep now";
+                icon: Glyphs.moon;
+                picked => { root.picked(4); }
+            }
+            MenuItem {
+                label: root.keep-awake ? "Allow sleep" : "Keep awake";
+                icon: Glyphs.moon;
+                picked => { root.picked(5); }
             }
             Rectangle {
                 height: 9px;
