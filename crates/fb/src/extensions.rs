@@ -528,6 +528,18 @@ impl Extensions {
     /// The thread staged (or could not stage) an extension: the prompt shows it.
     pub fn on_done(&mut self, done: ExtDone) {
         match done {
+            // An unsigned package (zip or folder) may claim any id through its manifest key. It never replaces a
+            // signed extension: that would hand the signed one's id, and so its data, to unproven code.
+            ExtDone::Staged(Ok(s))
+                if !s.signed && self.reg.get(&s.id).is_some_and(|e| e.signed) =>
+            {
+                self.busy = false;
+                self.jobs.push(ExtJob::Discard(s.folder));
+                self.say(
+                    true,
+                    "Not installed: an unsigned package cannot replace a signed extension with the same id.",
+                );
+            }
             ExtDone::Staged(Ok(s)) => {
                 self.busy = false;
                 self.message = None;
@@ -867,6 +879,25 @@ mod tests {
         assert!(matches!(x.take_jobs().last(), Some(ExtJob::Save(_))));
         // A folder that is not ours is the probe's.
         assert!(x.on_added(r"C:\other", &Ok(loaded(EA, true))).is_none());
+    }
+
+    #[test]
+    fn an_unsigned_package_never_replaces_a_signed_extension() {
+        let mut x = installed();
+        x.install("spoof.zip");
+        x.take_jobs();
+        let mut s = staged(A, "9.0");
+        s.signed = false;
+        let folder = s.folder.clone();
+        x.on_done(ExtDone::Staged(Ok(s)));
+        assert!(x.prompt().is_none() && !x.busy());
+        assert!(x.message().unwrap().0);
+        assert_eq!(x.take_jobs(), vec![ExtJob::Discard(folder)]);
+        assert_eq!(x.registry().get(A).unwrap().version, "1.0");
+        // A signed new version still replaces it.
+        x.install("again");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.1"))));
+        assert_eq!(x.prompt().unwrap().replaces.as_deref(), Some("1.0"));
     }
 
     #[test]
