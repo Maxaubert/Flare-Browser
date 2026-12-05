@@ -104,6 +104,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         ext_install::install_store,
         Needs::Nothing,
     ),
+    ("ext-store-add", ext_install::store_add, Needs::Nothing),
     (
         "ext-disable-restart",
         ext_install::disable_restart,
@@ -130,6 +131,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
     ("tabs-layout", tabs::layout, Needs::Nothing),
     ("tabs-drag-pin", tabs::drag_pin, Needs::Nothing),
+    ("tabs-sidebar-slide", tabs::sidebar_slide, Needs::Nothing),
+    ("toolbar-right", tabs::toolbar_right, Needs::Nothing),
     ("session-restore", session::restore, Needs::Nothing),
     ("session-cookie", session::cookie, Needs::Nothing),
     ("session-kill", session::kill, Needs::Nothing),

@@ -9,6 +9,9 @@
 //!   same CRX with one byte changed is refused and nothing is installed.
 //! - `ext-install-store`: a store id fetched from the e2e's endpoint installs as a store extension; an id the
 //!   package is not signed for is refused.
+//! - `ext-store-add` (PR 11): with a fake store site (`--ext-store-site`), "Get extensions" opens its home in a new
+//!   tab; on its detail page the address row offers "Add to Flare Browser", which opens the usual prompt for that
+//!   id (fetched from the local endpoint, signature checked) and installs it; a plain page offers nothing.
 //! - `ext-disable-restart`: turned off, a reload has no mark; after a restart it is still off and still has no
 //!   mark; turned on again, the mark is back.
 //! - `ext-remove`: removed, a reload has no mark and its folder goes.
@@ -291,6 +294,88 @@ pub fn install_store(ctx: &Ctx) -> Result<(), String> {
     reload(ctx, &mut run, "1")?;
     has_mark(&mut run, &engine)?;
     println!("  a new page load has the content script's mark");
+    run.quit()
+}
+
+/// `ext-store-add` (PR 11).
+pub fn store_add(ctx: &Ctx) -> Result<(), String> {
+    let (crx, id) = probe_crx()?;
+    let endpoint = serve_crx(crx)?;
+    let site = format!("{}/store", ctx.base);
+    let flags = [
+        OsString::from("--ext-store-endpoint"),
+        OsString::from(&endpoint),
+        OsString::from("--ext-store-site"),
+        OsString::from(&site),
+    ];
+    let mut run = start(ctx, &flags)?;
+    let s = run.cmd(json!({"do": "extensions"}))?;
+    let x = &s["extensions"];
+    if x["store_on"] != true || x["store_add_shown"] != false || !x["store_page"].is_null() {
+        return Err(format!(
+            "the store is not on, or a plain page offers Add: {x}"
+        ));
+    }
+    // "Get extensions": the (fake) store's home in a new tab in front, the extensions page closed.
+    run.cmd(json!({"do": "ext-get"}))?;
+    let s = run.wait_for(
+        "the store's home in a new tab",
+        Duration::from_secs(30),
+        |s| {
+            s["tabs"].as_array().map_or(0, Vec::len) == 2
+                && s["active_index"] == 1
+                && s["url"].as_str().is_some_and(|u| u.starts_with(&site))
+                && s["extensions"]["open"] == false
+        },
+    )?;
+    println!("  Get extensions opened {}", s["url"]);
+    // A detail page: the address row offers "Add to Flare Browser".
+    let page = format!("{site}/detail/fb-probe/{id}");
+    run.cmd(json!({"do": "address", "text": page}))?;
+    let s = run.wait_for("Add on the detail page", Duration::from_secs(30), |s| {
+        s["extensions"]["store_add_shown"] == true && s["extensions"]["store_page"] == id.as_str()
+    })?;
+    check_park(&s)?;
+    run.cmd(json!({"do": "store-add"}))?;
+    let s = run.wait_for("the install prompt", Duration::from_secs(30), |s| {
+        !s["extensions"]["prompt"].is_null() || s["extensions"]["message"]["error"] == true
+    })?;
+    let p = &s["extensions"]["prompt"];
+    if p.is_null() || s["extensions"]["open"] != true {
+        return Err(format!(
+            "no prompt on the extensions page: {}",
+            s["extensions"]["message"]["text"]
+        ));
+    }
+    let perms = p["permissions"].as_array().cloned().unwrap_or_default();
+    if p["signed"] != true || !perms.iter().any(|x| x.as_str() == Some("storage")) {
+        return Err(format!("the prompt is not the signed probe's: {p}"));
+    }
+    println!(
+        "  Add opened the prompt: {} {} (signed), {} permission lines",
+        p["name"],
+        p["version"],
+        perms.len()
+    );
+    run.cmd(json!({"do": "ext-confirm", "yes": true}))?;
+    let s = run.wait_for("the engine's copy", Duration::from_secs(30), |s| {
+        let x = &s["extensions"];
+        (x["entries"][0]["engine_id"].is_string() && x["busy"] == false)
+            || x["message"]["error"] == true
+    })?;
+    let e = s["extensions"]["entries"][0].clone();
+    if e["source"]["kind"] != "store" || e["signed"] != true || e["id"] != id.as_str() {
+        return Err(format!("not the store install of {id}: {e}"));
+    }
+    run.cmd(json!({"do": "ext-close"}))?;
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    reload(ctx, &mut run, "1")?;
+    has_mark(&mut run, &engine)?;
+    let s = run.wait_for("no Add on a plain page", Duration::from_secs(10), |s| {
+        s["extensions"]["store_add_shown"] == false
+    })?;
+    check_park(&s)?;
+    println!("  installed from the store page; a plain page has the mark and no Add");
     run.quit()
 }
 
