@@ -2376,6 +2376,105 @@ mod tests {
         s.tabs().ids()
     }
 
+    /// A shell whose ad blocker has an engine with one network rule and one hide rule.
+    fn blocking() -> (Shell, FakeWeb, Seen) {
+        let (s, fake, seen) = shell();
+        let mut s = s.with_shield(Shield::new(
+            fb_adblock::Switches::default(),
+            vec!["a".into()],
+        ));
+        s.take_requests();
+        s.adblock_update(fb_adblock::Update::Engine {
+            engine: Box::new(fb_adblock::engine::compile([
+                "||ads.example^\nshop.example##.ad",
+            ])),
+            resources: Vec::new(),
+            status: fb_adblock::Status::default(),
+        });
+        (s, fake, seen)
+    }
+
+    #[test]
+    fn the_engine_asks_the_shells_blocker_and_each_tab_counts_its_blocked_requests() {
+        let (mut s, fake, seen) = blocking();
+        s.open("https://shop.example/", rect(800));
+        drain(&mut s, &seen);
+        let filter = fake.state.borrow().requests.clone().unwrap();
+        let scripts = fake.state.borrow().page_scripts.clone().unwrap();
+        let ask = |url: &str| {
+            filter(&fb_web::WebRequest {
+                url,
+                page: "https://shop.example/",
+                kind: fb_web::ResourceKind::Script,
+                method: "get",
+            })
+        };
+        assert!(ask("https://ads.example/a.js"));
+        assert!(!ask("https://shop.example/app.js"));
+        assert!(
+            scripts
+                .script("https://shop.example/")
+                .unwrap()
+                .contains(".ad{")
+        );
+        for _ in 0..2 {
+            s.on_event(WebEvent::Blocked { tab: "t1".into() });
+        }
+        // A closed tab's word is dropped.
+        s.on_event(WebEvent::Blocked { tab: "t9".into() });
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://shop.example/".into(),
+        });
+        let v = s.view().shield;
+        assert_eq!(
+            (v.count, v.site.as_str(), v.site_on, v.on),
+            (2, "shop.example", true, true)
+        );
+        // A new navigation starts the page's count again.
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            nav: 2,
+        });
+        assert_eq!(s.view().shield.count, 0);
+    }
+
+    #[test]
+    fn the_shield_page_covers_the_page_and_a_switch_reloads_it() {
+        let (mut s, fake, seen) = blocking();
+        s.open("https://shop.example/", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://shop.example/".into(),
+        });
+        assert_eq!(s.toggle_shield(), vec![UiAct::FocusShield]);
+        assert!(s.view().shield.open);
+        assert!(fake.calls().contains(&Call::Capture("t1".into(), 1)));
+        // The downloads list replaces it; the shield replaces the list.
+        s.toggle_downloads();
+        assert!(!s.view().shield.open && s.view().downloads_open);
+        s.toggle_shield();
+        assert!(s.view().shield.open && !s.view().downloads_open);
+        let before = fake.calls().len();
+        assert_eq!(s.shield_switch(false), vec![UiAct::FocusPage]);
+        let v = s.view().shield;
+        assert!(!v.open && !v.site_on && v.on);
+        assert!(fake.calls()[before..].contains(&Call::Go("t1".into(), Nav::Reload)));
+        let ops = s.take_adblock_ops();
+        assert!(matches!(&ops[..], [AdblockOp::Save(sw)] if sw.is_off("shop.example")));
+        // Everywhere off, then the lists asked again.
+        s.shield_switch(true);
+        assert!(!s.view().shield.on);
+        s.shield_refresh();
+        assert_eq!(s.take_adblock_ops().last(), Some(&AdblockOp::Refresh));
+        // Escape-like close brings the page back.
+        s.toggle_shield();
+        assert_eq!(s.toggle_shield(), vec![UiAct::FocusPage]);
+        assert!(!s.view().shield.open);
+    }
+
     /// A shell with three tabs open, the third in front.
     fn three() -> (Shell, FakeWeb, Seen) {
         let (mut s, fake, seen) = shell();

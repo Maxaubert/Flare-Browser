@@ -783,6 +783,19 @@ mod tests {
     }
 
     #[test]
+    fn the_shield_commands_are_read() {
+        for (word, cmd) in [
+            ("shield", Cmd::Shield),
+            ("shield-site", Cmd::ShieldSite),
+            ("shield-all", Cmd::ShieldAll),
+            ("shield-close", Cmd::ShieldClose),
+        ] {
+            let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
+            assert_eq!(parse_cmd(&text), Some((7, cmd)));
+        }
+    }
+
+    #[test]
     fn commands_are_read_with_their_ids_and_bad_ones_dropped() {
         assert_eq!(
             parse_cmd(r#"{"id":1,"do":"key","key":"ctrl+w"}"#),
