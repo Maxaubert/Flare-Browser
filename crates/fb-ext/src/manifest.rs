@@ -76,6 +76,9 @@ pub struct ContentScript {
 pub struct Action {
     pub default_popup: Option<String>,
     pub default_title: Option<String>,
+    /// One path, or sizes to paths (`{"16": "icon16.png"}`).
+    #[serde(default)]
+    pub default_icon: Option<serde_json::Value>,
 }
 
 /// `options_ui`.
@@ -102,6 +105,8 @@ struct Raw {
     options_ui: Option<OptionsUi>,
     key: Option<String>,
     default_locale: Option<String>,
+    #[serde(default)]
+    icons: Option<serde_json::Value>,
 }
 
 /// A checked V3 manifest.
@@ -122,6 +127,32 @@ pub struct Manifest {
     /// The public key (base64) that fixes the extension's id, when the manifest has one.
     pub key: Option<String>,
     pub default_locale: Option<String>,
+    /// The extension's icons by size (`icons`), paths checked like the others (bad ones are left out).
+    pub icons: Vec<(u32, String)>,
+}
+
+/// Sizes to paths from an icon value: one path (size 0, any size) or an object of sizes. Paths that leave the
+/// extension, and sizes that are not numbers, are left out.
+fn icon_list(v: Option<&serde_json::Value>) -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = match v {
+        Some(serde_json::Value::String(p)) => vec![(0, p.clone())],
+        Some(serde_json::Value::Object(m)) => m
+            .iter()
+            .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
+            .collect(),
+        _ => Vec::new(),
+    };
+    out.retain(|(_, p)| relative_path_ok(p));
+    out.sort();
+    out
+}
+
+/// The icon closest to `want` pixels: the smallest at least that large, else the largest.
+fn pick_icon(list: &[(u32, String)], want: u32) -> Option<&str> {
+    list.iter()
+        .find(|(size, _)| *size >= want)
+        .or_else(|| list.last())
+        .map(|(_, p)| p.as_str())
 }
 
 impl Manifest {
@@ -165,6 +196,7 @@ impl Manifest {
             options_page,
             key: raw.key,
             default_locale: raw.default_locale,
+            icons: icon_list(raw.icons.as_ref()),
         };
         for p in m.own_paths() {
             if !relative_path_ok(p) {
@@ -185,6 +217,27 @@ impl Manifest {
             .as_ref()
             .and_then(|a| a.default_popup.as_deref())
             .filter(|p| !p.is_empty())
+    }
+
+    /// The toolbar button's icon for about `want` pixels: the action's own, else the extension's.
+    pub fn action_icon(&self, want: u32) -> Option<String> {
+        let own = self
+            .action
+            .as_ref()
+            .map(|a| icon_list(a.default_icon.as_ref()))
+            .unwrap_or_default();
+        pick_icon(&own, want)
+            .or_else(|| pick_icon(&self.icons, want))
+            .map(str::to_string)
+    }
+
+    /// The toolbar button's title: the action's, else the extension's name.
+    pub fn action_title(&self) -> &str {
+        self.action
+            .as_ref()
+            .and_then(|a| a.default_title.as_deref())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or(&self.name)
     }
 
     /// The service worker's script, when the extension has one.
@@ -290,7 +343,7 @@ fn non_empty(s: Option<String>) -> Option<String> {
 }
 
 /// Chrome's rule: one to four dot-separated integers, each 0 to 65535, with no leading zero.
-fn version_ok(v: &str) -> bool {
+pub fn version_ok(v: &str) -> bool {
     let parts: Vec<&str> = v.split('.').collect();
     (1..=4).contains(&parts.len())
         && parts.iter().all(|p| {
@@ -389,6 +442,36 @@ mod tests {
                 _ => assert_eq!(&got, want, "{text}"),
             }
         }
+    }
+
+    #[test]
+    fn the_button_icon_and_title_come_from_the_action_else_the_extension() {
+        let m = Manifest::parse(
+            r#"{"manifest_version":3,"name":"N","version":"1",
+                "icons":{"16":"i16.png","128":"i128.png","x":"bad.png","48":"../up.png"},
+                "action":{"default_icon":{"32":"a32.png","16":"a16.png"},"default_title":"T"}}"#,
+        )
+        .unwrap();
+        assert_eq!(m.action_icon(24).as_deref(), Some("a32.png"));
+        assert_eq!(m.action_icon(64).as_deref(), Some("a32.png"));
+        assert_eq!(m.action_title(), "T");
+        assert_eq!(
+            m.icons,
+            vec![(16, "i16.png".into()), (128, "i128.png".into())]
+        );
+        let m = Manifest::parse(
+            r#"{"manifest_version":3,"name":"N","version":"1","icons":{"16":"i16.png","128":"i128.png"},"action":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(m.action_icon(32).as_deref(), Some("i128.png"));
+        assert_eq!(m.action_title(), "N");
+        let m = Manifest::parse(
+            r#"{"manifest_version":3,"name":"N","version":"1","action":{"default_icon":"one.png"}}"#,
+        )
+        .unwrap();
+        assert_eq!(m.action_icon(32).as_deref(), Some("one.png"));
+        let m = Manifest::parse(r#"{"manifest_version":3,"name":"N","version":"1"}"#).unwrap();
+        assert_eq!(m.action_icon(32), None);
     }
 
     #[test]
