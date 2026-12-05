@@ -35,6 +35,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   about 0.27 ms per request (+40 % on that page, over the plan's 10 %); our handler about 6 us; the page scripts
   nothing measurable. WebView2 narrows the filter by resource context only, so a fix drops kinds from blocking:
   Max's decision, open.
+- Brave's `dist/resources.json` (checked 2026-12-05) holds 34 Brave-only resources (consent rejecters, YouTube
+  fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
+- ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).

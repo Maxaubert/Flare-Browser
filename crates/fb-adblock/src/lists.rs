@@ -133,12 +133,14 @@ pub enum Fetched {
     Failed(String),
 }
 
-/// The agent every fetch uses: the system's TLS and certificate store, the time limits above, no cookies, and
+/// The agent every fetch uses: the system's TLS and certificate store (ureq's default roots are its built-in
+/// WebPki ones, which this build leaves out: asked for, they panic the fetch), the time limits above, no cookies, and
 /// any HTTP status kept as an answer (not an error), so a 304 reads as one. `https_only`: a plain HTTP address,
 /// or a redirect to one, is refused (the default sources; the e2e's fixtures are local plain HTTP).
 pub fn agent(https_only: bool) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
@@ -379,6 +381,18 @@ mod tests {
         ));
         assert!(!looks_like_resources("{}"));
         assert!(!looks_like_resources("||a^"));
+    }
+
+    /// An HTTPS fetch sets up TLS with the system's roots: it fails as a fetch (the server is no TLS server), it
+    /// does not panic on roots the build left out.
+    #[test]
+    fn an_https_fetch_uses_the_systems_roots() {
+        let base = serve(|_| Vec::new());
+        let url = format!("{}/list.txt", base.replace("http://", "https://"));
+        let got = std::thread::spawn(move || fetch(&agent(true), &url, None, LIST_MAX, Body::List))
+            .join()
+            .expect("the fetch panicked");
+        assert!(matches!(got, Fetched::Failed(_)), "{got:?}");
     }
 
     #[test]
