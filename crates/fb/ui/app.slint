@@ -351,7 +351,8 @@ export component AppWindow inherits Window {
 
         HorizontalLayout {
             side := Sidebar {
-                width: root.side-w-now;
+                // Whole device pixels at every step, as Flare's sliding panel keeps to.
+                width: Px.snap(root.side-w-now);
                 rows: root.rows;
                 // The rail's layout only at rest: while it slides it keeps the full layout, clipped (PR 11).
                 collapsed: root.collapsed && !root.side-sliding;

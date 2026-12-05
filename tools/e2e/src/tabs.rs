@@ -499,10 +499,17 @@ pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     // Each width: the tools' left end, their width and the window's width (logical).
     let mut seen: Vec<(f64, f64, f64)> = Vec::new();
-    for (w, h) in [(1500u32, 800u32), (900, 640)] {
+    // 900 x 600 and 640 x 480 logical pixels (above the 560 x 400 floor, inside a small screen), in device pixels.
+    let scale = run
+        .state()
+        .and_then(|s| s["ui"]["scale"].as_f64())
+        .unwrap_or(1.0);
+    for (lw, lh) in [(900.0, 600.0), (640.0, 480.0)] {
+        let (w, h) = ((lw * scale).round() as i64, (lh * scale).round() as i64);
         run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
         let s = run.wait_for(&format!("the window at {w} x {h}"), WAIT, |s| {
-            s["ui"]["window"] == json!([w, h]) && placed_right(s)
+            let got = |i: usize| s["ui"]["window"][i].as_i64().unwrap_or(-100);
+            (got(0) - w).abs() <= 2 && (got(1) - h).abs() <= 2 && placed_right(s)
         })?;
         let t = &s["toolbar"];
         let (ext_x, right, buttons_x) = (
@@ -510,8 +517,7 @@ pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
             t["right"].as_f64().unwrap_or(-1.0),
             t["window_buttons_x"].as_f64().unwrap_or(-1.0),
         );
-        let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0);
-        let win_w = f64::from(w) / scale;
+        let win_w = s["ui"]["window"][0].as_f64().unwrap_or(0.0) / scale;
         check(
             buttons_x > 0.0 && (buttons_x - right).abs() <= 6.0 && right <= buttons_x + 0.5,
             &format!(

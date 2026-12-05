@@ -336,6 +336,34 @@ pub fn store_add(ctx: &Ctx) -> Result<(), String> {
         s["extensions"]["store_add_shown"] == true && s["extensions"]["store_page"] == id.as_str()
     })?;
     check_park(&s)?;
+    // The store moves between its pages without a new load: the button follows the address (another item, then
+    // the home with no button), and comes back for the probe's page.
+    let other = "b".repeat(32);
+    for (path, want) in [
+        (
+            format!("/store/detail/other/{other}"),
+            Value::from(other.as_str()),
+        ),
+        ("/store/".to_string(), Value::Null),
+        (
+            format!("/store/detail/fb-probe/{id}"),
+            Value::from(id.as_str()),
+        ),
+    ] {
+        run.script(
+            false,
+            &format!("history.pushState({{}}, '', {path:?}); 'moved'"),
+        )?;
+        run.wait_for(
+            &format!("the button after a move to {path}"),
+            Duration::from_secs(15),
+            |s| {
+                s["extensions"]["store_page"] == want
+                    && s["extensions"]["store_add_shown"] == !want.is_null()
+            },
+        )?;
+    }
+    println!("  the button follows the store's in-page moves");
     run.cmd(json!({"do": "store-add"}))?;
     let s = run.wait_for("the install prompt", Duration::from_secs(30), |s| {
         !s["extensions"]["prompt"].is_null() || s["extensions"]["message"]["error"] == true

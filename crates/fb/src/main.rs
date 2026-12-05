@@ -863,7 +863,9 @@ impl Ctl {
         if !more {
             self.slide_timer.stop();
             app.set_side_sliding(false);
-            // The terminal's grid was held at its size during the slide: it fits once now.
+            // The terminal's grid was held at its size during the slide: it fits once now, to the boxes of the
+            // last width (laid out here first: `content-moved` would come only after this frame).
+            self.layout_terminal();
             self.term_tick();
             self.write_state();
         }
