@@ -199,7 +199,8 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 1. Restored tabs start asleep (section 7).
 2. Tab sleeping in two levels. Level 1: a hidden tab is suspended after 5 minutes (`TrySuspend`, memory target level Low). Level 2: after 30 minutes the controller is closed. Only the URL, title, favicon and scroll position are kept. A click reloads the tab. Tabs that play audio, have a download, or are pinned as "keep awake" never sleep.
 3. One environment and one profile, so one browser process and one GPU process.
-4. `--process-per-site`, if measured to help.
+4. `--process-per-site`, if measured to help. Measured: -26 % with 10 tabs of one site, no change with 10 sites. Kept.
+   Hidden pages get memory target level Low: -33 % with 10 tabs. Kept.
 5. The terminal crates start nothing until the panel is first opened. No PTY, no shell, no glyph atlas before that.
 6. The compiled ad-block engine is one shared copy.
 7. Extensions cost RAM (one service worker each, started on demand). The extension page shows this.
@@ -216,12 +217,26 @@ These are targets, not measurements. The only public comparison found is from 20
 | Each level-2 sleeping tab | under 1 MB extra |
 | Whole tree with 10 awake test pages | not above Edge with the same 10 pages |
 
+Measured in PR 10 (2026-12-05, [docs/ram.md](ram.md)): every target above is met with room (22.9, 83.0 and 111.3 MiB;
+about 0.03 MiB per level-2 tab; 268.4 MiB against 401.5 MiB for a stock WebView2 with the same 10 pages). Proposed
+tighter targets, not in force until Max says yes:
+
+| Scenario | Proposed target |
+|---|---|
+| `FlareBrowser.exe` alone, one blank tab | under 40 MB |
+| Whole process tree, one blank tab | under 120 MB |
+| Whole process tree, 20 tabs restored, 1 awake | under 160 MB |
+| Each level-2 sleeping tab | under 1 MB extra (unchanged) |
+| Whole tree with 10 awake test pages | at least 20 % under a stock WebView2 with the same pages |
+
 ### 10.3 How we measure
 
 - A tool, `tools/ram`, starts the release exe headless with a throwaway profile.
 - It opens a fixed set of pages from a local test server, so results do not depend on the network.
 - It waits for a fixed settle time, then sums private working set over the app's Job Object members. Processes are found by Job Object and PID, never by name.
-- It writes a table to `docs/ram.md` with date, commit and machine.
+- It writes a table (`--out`) with date, commit, machine and WebView2 Runtime version; it is copied into `docs/ram.md`.
+- The comparison is the same exe with `--ram-baseline` (a stock WebView2: no switches, no low memory target, no
+  sleeping). Real Edge is not started, because it shows a window.
 - It runs by hand before a merge that touches the engine, tabs or terminal. It is not a CI gate, because CI machines differ.
 
 ## 11. Terminal panel

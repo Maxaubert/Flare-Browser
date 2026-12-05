@@ -89,6 +89,9 @@ struct Sample {
     tree: u64,
     app: u64,
     procs: usize,
+    /// Private bytes committed by the whole tree (in RAM or paged out): a low memory target trims the working set,
+    /// not this.
+    commit: u64,
 }
 
 /// The middle value (the lower middle of an even count).
@@ -100,7 +103,7 @@ fn median(mut v: Vec<u64>) -> u64 {
 /// Waits `settle`, then takes five looks a second apart: the median of each.
 fn measure(app: &App, settle: Duration) -> Result<Sample, String> {
     std::thread::sleep(settle);
-    let (mut tree, mut own, mut procs) = (Vec::new(), Vec::new(), 0);
+    let (mut tree, mut own, mut commit, mut procs) = (Vec::new(), Vec::new(), Vec::new(), 0);
     for i in 0..5 {
         if i > 0 {
             std::thread::sleep(Duration::from_secs(1));
@@ -108,12 +111,14 @@ fn measure(app: &App, settle: Duration) -> Result<Sample, String> {
         let m = app.mem()?;
         tree.push(m.private_ws());
         own.push(m.private_ws_of(app.pid()));
+        commit.push(m.procs.iter().map(|p| p.private_commit).sum());
         procs = m.procs.len();
     }
     Ok(Sample {
         tree: median(tree),
         app: median(own),
         procs,
+        commit: median(commit),
     })
 }
 
@@ -364,6 +369,7 @@ fn row(r: &Results, config: &str, name: &str) -> Option<Sample> {
         tree: median(v.iter().map(|s| s.tree).collect()),
         app: median(v.iter().map(|s| s.app).collect()),
         procs: median(v.iter().map(|s| s.procs as u64).collect()) as usize,
+        commit: median(v.iter().map(|s| s.commit).collect()),
     })
 }
 
@@ -379,7 +385,7 @@ fn procs(s: Option<Sample>) -> String {
 fn table(r: &Results, head: &str) -> String {
     let mut t = String::new();
     t.push_str(head);
-    t.push_str("\n| Scenario | Flare Browser, whole tree (MiB) | FlareBrowser.exe alone (MiB) | Processes | Stock WebView2, whole tree (MiB) | Processes |\n|---|---:|---:|---:|---:|---:|\n");
+    t.push_str("\n| Scenario | Flare Browser, whole tree (MiB) | FlareBrowser.exe alone (MiB) | Processes | Private commit (MiB) | Stock WebView2, whole tree (MiB) | Processes | Stock commit (MiB) |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");
     for (name, label) in [
         ("empty", "Empty start (one blank tab)"),
         ("1 tab", "1 tab"),
@@ -394,20 +400,23 @@ fn table(r: &Results, head: &str) -> String {
             row(r, "baseline", name)
         };
         t.push_str(&format!(
-            "| {label} | {} | {} | {} | {} | {} |\n",
+            "| {label} | {} | {} | {} | {} | {} | {} | {} |\n",
             mb(f, |s| s.tree),
             mb(f, |s| s.app),
             procs(f),
+            mb(f, |s| s.commit),
             mb(b, |s| s.tree),
-            procs(b)
+            procs(b),
+            mb(b, |s| s.commit)
         ));
     }
     let rs = row(r, "restore", "restore");
     t.push_str(&format!(
-        "| {RESTORED} restored tabs, 1 awake | {} | {} | {} | n/a | n/a |\n",
+        "| {RESTORED} restored tabs, 1 awake | {} | {} | {} | {} | n/a | n/a | n/a |\n",
         mb(rs, |s| s.tree),
         mb(rs, |s| s.app),
-        procs(rs)
+        procs(rs),
+        mb(rs, |s| s.commit)
     ));
     t.push_str("\nThe stock column's level rows repeat its 10-tab number: it does not sleep.\n");
     if r.keys().any(|(c, _)| *c == "no-pps") {
@@ -463,10 +472,11 @@ fn main() -> ExitCode {
                 Ok(rows) => {
                     for (name, s) in rows {
                         eprintln!(
-                            "  {name}: {:.1} MiB tree, {:.1} MiB app, {} processes",
+                            "  {name}: {:.1} MiB tree, {:.1} MiB app, {} processes, {:.1} MiB commit",
                             fb_win::mem::mib(s.tree),
                             fb_win::mem::mib(s.app),
-                            s.procs
+                            s.procs,
+                            fb_win::mem::mib(s.commit)
                         );
                         results.entry((c.key, name)).or_default().push(s);
                     }
@@ -550,13 +560,18 @@ mod tests {
             tree: 300 * 1024 * 1024,
             app: 40 * 1024 * 1024,
             procs: 6,
+            commit: 500 * 1024 * 1024,
         };
         r.insert(("flare", "empty"), vec![s]);
         r.insert(("baseline", "10 tabs"), vec![s, s]);
         let t = table(&r, "head\n");
         assert!(t.starts_with("head\n"));
-        assert!(t.contains("| Empty start (one blank tab) | 300.0 | 40.0 | 6 | n/a | n/a |"));
-        assert!(t.contains("| 10 tabs, 9 at level 2 (no view) | n/a | n/a | n/a | 300.0 | 6 |"));
+        assert!(t.contains(
+            "| Empty start (one blank tab) | 300.0 | 40.0 | 6 | 500.0 | n/a | n/a | n/a |"
+        ));
+        assert!(t.contains(
+            "| 10 tabs, 9 at level 2 (no view) | n/a | n/a | n/a | n/a | 300.0 | 6 | 500.0 |"
+        ));
         assert!(t.contains("| 20 restored tabs, 1 awake | n/a |"));
         // No switch table without its runs.
         assert!(!t.contains("Without"));
