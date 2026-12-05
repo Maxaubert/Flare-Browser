@@ -957,6 +957,8 @@ impl Panel {
             }
             None => (Vec::new(), 0, 0),
         };
+        let m = self.view.metrics();
+        let cell = [m.cell_w, m.cell_h, m.padding];
         serde_json::json!({
             "tabs": tabs,
             "active": self.active,
@@ -968,6 +970,8 @@ impl Panel {
             "find_open": self.find_open,
             "find_readout": self.find_readout(),
             "clip": self.e2e_clip,
+            // Device pixels: the cell's width and height and the body's padding (the e2e points at cells).
+            "cell": cell,
             "conpty": conpty_state(),
         })
     }

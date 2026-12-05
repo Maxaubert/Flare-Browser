@@ -175,6 +175,7 @@ impl Ctl {
             let _ = w.hide();
         }
         let side = self.term.dock.docked_side();
+        app.set_term_open(self.term.dock.open);
         app.set_term_docked(side.is_some());
         app.set_term_side(match (side, detached) {
             (Some(s), _) => s.index(),
@@ -607,6 +608,12 @@ fn tab_title(title: &str, id: u64) -> String {
 /// The docked panel's callbacks.
 pub fn wire_term(app: &AppWindow) {
     app.on_content_moved(|| with_ctl(Ctl::layout_terminal));
+    app.on_terminal_clicked(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            c.toggle_terminal();
+        })
+    });
     app.on_split_press(|x, y| with_ctl(move |c| c.split_press(x, y)));
     app.on_split_drag(|x, y| with_ctl(move |c| c.split_drag(x, y)));
     app.on_term_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));

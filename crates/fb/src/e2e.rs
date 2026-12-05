@@ -160,6 +160,8 @@ pub enum Cmd {
     TermDock(i32),
     /// The panel's New, a tab's close button, and Hide.
     TermNewTab,
+    /// The bar's terminal button, through its Slint callback.
+    TermButton,
     TermCloseTab(usize),
     TermHide,
     /// The terminal's body takes the keys (the person's click on it).
@@ -175,6 +177,14 @@ pub enum Cmd {
     TermFind(String),
     /// The detached window's own close (its title bar's X).
     TermCloseWindow,
+    /// A key with its modifiers into the panel's key handler (the one its body's key callback calls): `"key"` is
+    /// the key's text, one character.
+    TermKey {
+        text: String,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+    },
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -292,6 +302,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             _ => return None,
         }),
         "term-new-tab" => Cmd::TermNewTab,
+        "term-button" => Cmd::TermButton,
         "term-close-tab" => Cmd::TermCloseTab(index("index")?),
         "term-hide" => Cmd::TermHide,
         "term-focus" => Cmd::TermFocus,
@@ -305,6 +316,15 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "term-find" => Cmd::TermFind(v["text"].as_str()?.to_string()),
         "term-close-window" => Cmd::TermCloseWindow,
+        "term-key" => Cmd::TermKey {
+            text: v["key"]
+                .as_str()
+                .filter(|k| k.chars().count() == 1)?
+                .to_string(),
+            ctrl: v["ctrl"].as_bool().unwrap_or(false),
+            shift: v["shift"].as_bool().unwrap_or(false),
+            alt: v["alt"].as_bool().unwrap_or(false),
+        },
         _ => return None,
     };
     Some((id, cmd))
@@ -829,6 +849,19 @@ mod tests {
     #[test]
     fn the_terminal_commands_are_read() {
         assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"term-key","key":"c","ctrl":true}"#),
+            Some((
+                9,
+                Cmd::TermKey {
+                    text: "c".into(),
+                    ctrl: true,
+                    shift: false,
+                    alt: false
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"term-key","key":"cc"}"#), None);
+        assert_eq!(
             parse_cmd(r#"{"id":1,"do":"key","key":"ctrl+`"}"#),
             Some((
                 1,
@@ -869,6 +902,7 @@ mod tests {
         );
         for (word, cmd) in [
             ("term-new-tab", Cmd::TermNewTab),
+            ("term-button", Cmd::TermButton),
             ("term-hide", Cmd::TermHide),
             ("term-focus", Cmd::TermFocus),
             ("term-close-window", Cmd::TermCloseWindow),

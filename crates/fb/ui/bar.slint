@@ -66,6 +66,8 @@ export component WebBar inherits Rectangle {
     in property <int> shield-count;
     in property <bool> shield-on: true;
     in property <bool> shield-open;
+    // The terminal panel is open (PR 8).
+    in property <bool> terminal-open;
     in-out property <string> draft;
     out property <bool> input-has-focus: input.has-focus;
     // The field's place in the window and its width, for the suggestion list under it.
@@ -86,6 +88,7 @@ export component WebBar inherits Rectangle {
     callback star-clicked();
     callback downloads();
     callback shield();
+    callback terminal();
     public function focus-address() { input.focus(); input.select-all(); }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
@@ -131,7 +134,7 @@ export component WebBar inherits Rectangle {
     field := Rectangle {
         x: reload-btn.x + reload-btn.width + Px.snap(8px);
         y: (parent.height - self.height) / 2;
-        width: max(0px, parent.width - self.x - Px.snap(8px) - dl-btn.width - shield-btn.width - Px.snap(6px));
+        width: max(0px, parent.width - self.x - Px.snap(8px) - dl-btn.width - shield-btn.width - term-btn.width - Px.snap(8px));
         height: Px.snap(26px);
         background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
         border-radius: Theme.radius-row;
@@ -281,6 +284,20 @@ export component WebBar inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
+        }
+    }
+    // The terminal button (PR 8): an icon only, so it has a tooltip. Opens and hides the panel, like Ctrl+`.
+    term-btn := WebButton {
+        x: dl-btn.x + dl-btn.width + Px.snap(2px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.terminal;
+        label: "Terminal (Ctrl+`)";
+        activated => { root.terminal(); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.terminal-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
         }
     }
     // The downloads button: an icon only, so it has a tooltip. While downloads run, a line under it shows how

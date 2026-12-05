@@ -237,6 +237,9 @@ export component AppWindow inherits Window {
     callback downloads-close();
     // The shield button and page.
     callback shield-clicked();
+    // The bar's terminal button (PR 8), and whether the panel is open (docked or in its window).
+    callback terminal-clicked();
+    in property <bool> term-open;
     callback shield-site-toggled();
     callback shield-all-toggled();
     callback shield-refresh();
@@ -349,6 +352,8 @@ export component AppWindow inherits Window {
                         shield-on: root.shield-all-on && (root.shield-site == "" || root.shield-site-on);
                         shield-open: root.shield-open;
                         shield => { root.shield-clicked(); }
+                        terminal-open: root.term-open;
+                        terminal => { root.terminal-clicked(); }
                         back => { root.back(); }
                         forward => { root.forward(); }
                         reload => { root.reload(); }

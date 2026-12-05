@@ -888,7 +888,7 @@ impl Ctl {
         self.sync();
     }
 
-    fn hide_tip(&mut self) {
+    pub(crate) fn hide_tip(&mut self) {
         self.tip_want = None;
         self.tip_timer.stop();
         if let Some(app) = self.app.upgrade()
@@ -1106,6 +1106,7 @@ impl Ctl {
             }
             Cmd::TermDock(i) => self.term_dock(i),
             Cmd::TermNewTab => self.term_new_tab(),
+            Cmd::TermButton => app.invoke_terminal_clicked(),
             Cmd::TermCloseTab(i) => self.term_close_tab(i),
             Cmd::TermHide => self.toggle_terminal(),
             Cmd::TermFocus => self.focus_terminal(),
@@ -1114,6 +1115,14 @@ impl Ctl {
             }
             Cmd::TermFind(text) => {
                 self.term_find(&text, None);
+            }
+            Cmd::TermKey {
+                text,
+                ctrl,
+                shift,
+                alt,
+            } => {
+                self.term_key(&text, ctrl, shift, alt);
             }
             Cmd::TermCloseWindow => {
                 // The same path as the detached window's own X.
