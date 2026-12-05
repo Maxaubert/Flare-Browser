@@ -83,6 +83,12 @@ impl JobMem {
         self.procs.iter().map(|p| p.private_ws).sum()
     }
 
+    /// The private commit of all the processes, in bytes: memory they wrote to, whether Windows keeps it in RAM
+    /// or has trimmed it to the page file.
+    pub fn private_commit(&self) -> u64 {
+        self.procs.iter().map(|p| p.private_commit).sum()
+    }
+
     /// The private working set of the process `pid` alone (0 when it is not here).
     pub fn private_ws_of(&self, pid: u32) -> u64 {
         self.procs
@@ -133,6 +139,7 @@ mod tests {
         assert_eq!(m.procs.len(), 1);
         assert_eq!(m.private_ws(), m.private_ws_of(std::process::id()));
         assert_eq!(m.private_ws_of(1), 0);
+        assert_eq!(m.private_commit(), m.procs[0].private_commit);
         // An id no process has (ids are multiples of 4; 3 is never one).
         let gone = of_pids(&[3]).unwrap();
         assert_eq!((gone.procs.len(), gone.gone), (0, 1));
