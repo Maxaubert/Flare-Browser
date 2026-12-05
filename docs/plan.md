@@ -255,6 +255,8 @@ Scope:
 - Depends on the PR 2 report. Build only what the probe showed to work.
 - Install from an unpacked folder and from a `.crx` or `.zip` file, into `<profile>\extensions\`.
 - Install by Chrome Web Store id only if Max has said yes to it (spec section 14). If not, leave it out.
+  (2026-12-05: built in PR 9 as its task asked, with no recorded yes; the first open question in the PR and in
+  `docs/extension-probe.md`.)
 - Install prompt with the permissions from the manifest.
 - Extensions page: list, enable, disable, remove, version, permissions, options page link.
 - Action buttons in the address bar, with a popup in a second WebView2 view.

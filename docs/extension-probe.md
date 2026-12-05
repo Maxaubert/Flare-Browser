@@ -100,14 +100,46 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
    run (today it knows only this run's). This is why the probe flags work only with `--e2e` on a profile of its own.
 7. **Manifest comments.** Chrome accepts `//` and `/* */` comments in `manifest.json`. `fb_ext` drops them before it
    parses (outside strings), and a CRX unpack rewrites the manifest without them when it adds the key.
-8. Not checked: extension options pages, `declarativeNetRequest` blocking (uBlock Origin Lite on a page with ads),
-   and permission prompts.
+8. Not checked: `declarativeNetRequest` blocking (uBlock Origin Lite on a page with ads). Options pages and the
+   permission prompt came in PR 9.
+
+## PR 9: what was built on these results (2026-12-05)
+
+- **Install.** The extensions page (puzzle button in the address row) takes a Chrome Web Store link or id, or the
+  full path of a folder, `.crx` or `.zip` file. The work runs on a thread of its own (`crates/fb/src/ext_worker.rs`).
+  A package is unpacked into `<profile>\extensions\.staging\` first; the prompt lists its permissions and host
+  permissions; only "Add extension" moves it to `<profile>\extensions\<id>\<version>\` and adds it to the engine.
+  A folder is copied (symlinks and reparse points refused, size and file limits). The zip unpack refuses `..`,
+  absolute paths and drive letters (unit tests in `fb_ext::crx` and `fb_ext::install`).
+- **Signature check (gap 5 closed).** `fb_ext::verify` checks every RSA (PKCS#1 v1.5, SHA-256) and ECDSA P-256 proof of
+  a CRX3 with Windows CNG, as Chromium's `crx_verifier` does, and needs one proof by the key whose hash is the signed
+  id. Checked by hand on the store CRX files of Dark Reader 4.9.135 and uBlock Origin Lite 2026.1127.1828 (2 RSA and
+  1 ECDSA proof each): both pass, and one changed byte fails. A store install must be signed for the id asked for.
+  A `.crx` from a file must verify; a `.zip` or folder is installed as "not signed".
+- **The app's list (gap 6).** `<profile>\extensions\extensions.json` holds each extension's source, switch and pin.
+  At start the app reads the engine's list (`GetBrowserExtensions`) and brings it in step: it turns extensions on
+  or off, adds the missing ones and removes the ones its list does not have (so `ext-persist` now reports "not
+  kept"). The first tab waits on `about:blank` until this is done (at most 10 s), so a turned-off extension never
+  runs on the first page.
+- **Buttons and popups.** Each enabled, pinned extension with an `action` gets a button left of the shield, with its
+  manifest icon (PNG only, size-capped) or a puzzle piece. Its popup opens in the tab's overlay view under the
+  button, inside the page. It closes on Escape (the key hook passes Escape from the overlay view), on the popup's
+  own `window.close()`, on a click in the page, on a second click of its button and when a Slint overlay opens.
+- **Options.** A row's Options opens the extension's `options_ui.page` or `options_page` in a new tab. Its page is
+  allowed in a tab only when it is opened by the app or by the same extension.
+- **Still open.** The badge and changing icons (gap 3: no host API). An action without a popup: its
+  `action.onClicked` cannot be fired from the host, so its button does nothing. The popup's current tab (gap 1).
+- **Tests.** E2E `ext-install-folder`, `ext-install-crx`, `ext-install-store` (a local endpoint, `--ext-store-endpoint`,
+  only with `--e2e` and a profile of its own), `ext-disable-restart`, `ext-remove`, `ext-action-popup`.
 
 ## Open questions for Max
 
 - **Chrome Web Store download.** The store's update endpoint
   (`clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3&prodversion=<ver>&x=id%3D<id>%26uc`)
   served both CRX files without trouble. Its terms of use for a browser that is not Chrome are still not checked
-  (spec sections 12 and 14). Install by store id stays out of the app until you decide.
+  (spec sections 12 and 14). PR 9 builds install by store link or id (signature checked, HTTPS only), as its task
+  asked, but no yes from you is recorded. If the answer is no, the store branch of `ext_worker::stage` and
+  `fb_ext::store` come out; folder, `.crx` and `.zip` installs stay. Not tried in a run: a real store install
+  (by hand only, never in CI) of the two real extensions the plan's acceptance check asks you to name.
 - **Popup "current tab" gap (gap 1).** Is a shim acceptable (our script in the popup page), or should PR 9
   ship with the gap documented?
