@@ -5,7 +5,8 @@
 //!   engine yet, while blocking is off, on a site switched off, or for an address that is not http(s) or ws(s).
 //! - A page's script holds its hide rules (one CSS rule per selector, each put in a constructed style sheet on its
 //!   own, so one bad selector drops only itself and a page's CSP cannot stop them) and its scriptlets. It runs in
-//!   every frame of the page as each document is made, so it checks the host itself and runs once per document.
+//!   every frame of the page as each document is made (once per document: the engine's own document-created
+//!   script is its only way in), so it checks the host itself. It leaves nothing on `window` for a page to read.
 //! - The lists' generic rules (`##.ad-banner`) are keyed by class name and id: once a page's document is parsed,
 //!   its class names and ids give the selectors to hide ([`Blocker::generic_hides`]), run once in that document.
 
@@ -45,8 +46,6 @@ pub struct Blocker {
     engine: Option<Engine>,
     switches: Switches,
     status: Status,
-    /// The page script's once-per-document mark (see [`page_script`]).
-    mark: String,
 }
 
 impl Default for Blocker {
@@ -78,7 +77,6 @@ impl Blocker {
             engine: None,
             switches,
             status: Status::default(),
-            mark: new_mark(),
         }
     }
 
@@ -144,7 +142,7 @@ impl Blocker {
         let host = host_of(url)?;
         let res = engine.url_cosmetic_resources(url);
         let selectors: BTreeSet<&str> = res.hide_selectors.iter().map(String::as_str).collect();
-        page_script(&host, &selectors, &res.injected_script, &self.mark)
+        page_script(&host, &selectors, &res.injected_script)
     }
 }
 
@@ -214,28 +212,12 @@ fn js_array(items: &[String]) -> String {
         .replace('<', "\\u003c")
 }
 
-/// A name for the once-per-document mark that a page cannot know ahead: random for each run of the app.
-fn new_mark() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u64(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| u64::from(d.subsec_nanos())),
-    );
-    format!("__fb{:016x}", h.finish())
-}
-
 /// The script for a page of `host`: hides `selectors` and runs `scriptlets` (adblock-rust's injected script, made
-/// from the lists' resources). It runs once per document of that host and does nothing elsewhere: the first run
-/// marks the window with `mark` (a name the page cannot know ahead, so it cannot set it first to stop the script).
+/// from the lists' resources). It does nothing outside that host. It is run once per document by the engine's
+/// document-created script alone, so it needs no mark: it defines nothing on `window` (no name or symbol a page
+/// could read, which a mark of the run would be: the same id on every site, a way to follow the person across them).
 /// None when there is nothing to do.
-pub fn page_script(
-    host: &str,
-    selectors: &BTreeSet<&str>,
-    scriptlets: &str,
-    mark: &str,
-) -> Option<String> {
+pub fn page_script(host: &str, selectors: &BTreeSet<&str>, scriptlets: &str) -> Option<String> {
     if selectors.is_empty() && scriptlets.trim().is_empty() {
         return None;
     }
@@ -246,14 +228,6 @@ pub fn page_script(
         "if (location.hostname.toLowerCase() !== {}) return;\n",
         js_string(host)
     ));
-    // Once per document: the ContentLoading pass and the document-created one share this mark.
-    js.push_str(&format!(
-        "var k = {}; if (Object.prototype.hasOwnProperty.call(window, k)) return;\n",
-        js_string(mark)
-    ));
-    js.push_str(
-        "try { Object.defineProperty(window, k, { value: true }); } catch (e) { return; }\n",
-    );
     if !rules.is_empty() {
         js.push_str(HIDE_JS);
         js.push_str(&format!("hide({});\n", js_array(&rules)));
@@ -402,7 +376,7 @@ example.com#@#.not-an-ad
     fn the_script_cannot_be_ended_early_and_skips_odd_selectors() {
         let sel: BTreeSet<&str> =
             ["div</script><script>alert(1)", "a{}b", ".a[href=\"x", ".ok"].into();
-        let js = page_script("x.example", &sel, "", "__fbmark").unwrap();
+        let js = page_script("x.example", &sel, "").unwrap();
         assert!(!js.contains("</script>"));
         assert!(!js.contains("a{}b"));
         // Each rule is its own item, given to `insertRule` on its own: the unclosed one cannot take `.ok` with it.
@@ -417,7 +391,7 @@ example.com#@#.not-an-ad
         assert!(js.contains("\".ok{display:none!important}\""));
         assert!(js.contains("insertRule(rules[i]"));
         assert!(!js.contains("createElement('style')"));
-        assert!(page_script("x.example", &BTreeSet::new(), "  ", "__fbmark").is_none());
+        assert!(page_script("x.example", &BTreeSet::new(), "  ").is_none());
     }
 
     /// The e2e's fixture holds a hide rule with an unclosed `[` before the box's own: the lists keep it, so the
@@ -443,20 +417,34 @@ example.com#@#.not-an-ad
         );
     }
 
+    /// The wrapper (hide rules and a stand-in scriptlet) defines nothing on the page's global object: no mark of the
+    /// run, which every site could read. Real scriptlets are the lists' and may define what they mean to.
     #[test]
-    fn the_once_per_document_mark_is_a_name_of_this_run() {
-        let (a, b) = (Blocker::default(), Blocker::default());
+    fn the_page_script_leaves_nothing_on_window() {
+        let sel: BTreeSet<&str> = [".ad", "#banner"].into();
+        let js = page_script("x.example", &sel, "FB_SCRIPTLET_BODY();").unwrap();
+        let wrapper = js.replace("FB_SCRIPTLET_BODY();", "");
+        for bad in [
+            "defineProperty",
+            "defineProperties",
+            "window",
+            "globalThis",
+            "self.",
+            "this.",
+            "Symbol",
+            "Reflect",
+            "__fb",
+        ] {
+            assert!(!wrapper.contains(bad), "{bad} in {wrapper}");
+        }
+        // Every name it makes is a `var` inside its own function, never at the top level.
+        assert!(wrapper.starts_with("(function(){"), "{wrapper}");
+        assert!(wrapper.trim_end().ends_with("})();"), "{wrapper}");
+        let js = blocker().page_script("https://example.com/").unwrap();
         assert!(
-            a.mark.starts_with("__fb") && a.mark.len() == 20,
-            "{}",
-            a.mark
+            !js.contains("window") && !js.contains("defineProperty"),
+            "{js}"
         );
-        assert_ne!(a.mark, b.mark);
-        let mut a = a;
-        a.set_engine(compile([FIXTURE]), Vec::new(), Status::default());
-        let js = a.page_script("https://example.com/").unwrap();
-        assert!(js.contains(&format!("var k = \"{}\"", a.mark)));
-        assert!(!js.contains("__fbCosmetic"));
     }
 
     #[test]

@@ -1078,7 +1078,6 @@ impl WebHost {
             let _ = unsafe { webview.add_DocumentTitleChanged(&h, &mut token) };
         }
         if let Some(scripts) = &scripts {
-            scripts.hear_loading(&webview);
             scripts.hear_dom_loaded(&webview);
         }
         if slot.is_page()

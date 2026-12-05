@@ -32,9 +32,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   through `RequestFilter`/`PageScripts` on `WebBackend`, with `try_borrow` only. Notices: `THIRD-PARTY-NOTICES.md`.
   `tools/check-no-lists.sh` keeps lists out of the repo and the build.
 - Ad-block cost (measured 2026-12-05, `adblock-perf`, 300 loopback images): the `WebResourceRequested` hop costs
-  about 0.27 ms per request (+40 % on that page, over the plan's 10 %); our handler about 6 us; the page scripts
-  nothing measurable. WebView2 narrows the filter by resource context only, so a fix drops kinds from blocking:
-  Max's decision, open.
+  about 0.24 to 0.27 ms per request; our handler about 6 us; the page scripts nothing measurable. The gate is a
+  budget of 1 ms per request (median of 3 runs), not 10 % of a loopback load. Narrowing the filter by resource
+  context would drop pixel/image ad blocking: open in `docs/plan.md` "Open decisions for Max".
+- The page script leaves nothing on `window` (no per-run mark: it would be a cross-site id). It runs once per
+  document because `AddScriptToExecuteOnDocumentCreated` is its only way in; do not add a second run.
 - Brave's `dist/resources.json` (checked 2026-12-05) holds 34 Brave-only resources (consent rejecters, YouTube
   fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.

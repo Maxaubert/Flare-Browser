@@ -53,9 +53,9 @@ pub const MANY_MAX: usize = 2000;
 const PX_GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
 /// The fixture list's ETag.
 pub const FIXTURE_ETAG: &str = "\"fb-e2e-1\"";
-/// The fixture resources: one scriptlet, `fb-mark.js`, that marks the page's root element
-/// (`data-fb-mark="yes"`). Its content is that script in base64.
-pub const FIXTURE_RESOURCES: &str = r#"[{"name":"fb-mark.js","aliases":[],"kind":"template","content":"KGZ1bmN0aW9uKCl7IHZhciBtID0gZnVuY3Rpb24oKXsgZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50LnNldEF0dHJpYnV0ZSgnZGF0YS1mYi1tYXJrJywgJ3llcycpOyB9OyBpZiAoZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50KSB7IG0oKTsgfSBlbHNlIHsgZG9jdW1lbnQuYWRkRXZlbnRMaXN0ZW5lcignRE9NQ29udGVudExvYWRlZCcsIG0pOyB9IH0pKCk7"}]"#;
+/// The fixture resources: one scriptlet, `fb-mark.js`, that adds a `y` to the page's root element's `data-fb-mark`
+/// each time it runs (so `y` is exactly one run: a second run or none shows). Its content is that script in base64.
+pub const FIXTURE_RESOURCES: &str = r#"[{"name":"fb-mark.js","aliases":[],"kind":"template","content":"KGZ1bmN0aW9uKCl7IHZhciBtID0gZnVuY3Rpb24oKXsgdmFyIGUgPSBkb2N1bWVudC5kb2N1bWVudEVsZW1lbnQ7IGUuc2V0QXR0cmlidXRlKCdkYXRhLWZiLW1hcmsnLCAoZS5nZXRBdHRyaWJ1dGUoJ2RhdGEtZmItbWFyaycpIHx8ICcnKSArICd5Jyk7IH07IGlmIChkb2N1bWVudC5kb2N1bWVudEVsZW1lbnQpIHsgbSgpOyB9IGVsc2UgeyBkb2N1bWVudC5hZGRFdmVudExpc3RlbmVyKCdET01Db250ZW50TG9hZGVkJywgbSk7IH0gfSkoKTs="}]"#;
 /// How long `/hang` holds a request before it closes it unanswered.
 pub const HANG_LIMIT: Duration = Duration::from_secs(120);
 /// The ad page: it loads `/fb-ad.js` from the host its `ad` query names (`window.fbAd` says `loaded` or
@@ -193,9 +193,12 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
                 .and_then(|n| n.parse::<usize>().ok())
                 .unwrap_or(100)
                 .min(MANY_MAX);
-            let imgs: String = (0..n)
-                .map(|i| format!("<img src=\"/px.gif?{i}\" width=\"1\" height=\"1\">"))
-                .collect();
+            // The page keeps a timing entry for every image (the default holds 250), so the test can count them.
+            let imgs: String = std::iter::once(
+                "<script>performance.setResourceTimingBufferSize(5000);</script>".to_string(),
+            )
+            .chain((0..n).map(|i| format!("<img src=\"/px.gif?{i}\" width=\"1\" height=\"1\">")))
+            .collect();
             ("200 OK", String::new(), html("fb-e2e many", &imgs))
         }
         _ => match page(path) {
@@ -442,6 +445,7 @@ mod tests {
         let many = respond("/many?n=7", "").2;
         assert_eq!(many.matches("<img src=\"/px.gif?").count(), 7);
         assert!(many.contains("/px.gif?6\""));
+        assert!(many.contains("setResourceTimingBufferSize"));
         assert!(page("/frame-page").unwrap().contains("iframe"));
         let base = start().unwrap();
         let mut s = TcpStream::connect(base.trim_start_matches("http://")).unwrap();
