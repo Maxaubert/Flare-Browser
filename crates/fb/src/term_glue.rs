@@ -408,9 +408,14 @@ impl Ctl {
         if showing && panel.find_tick(now) {
             changed = true;
         }
+        // While the sidebar slides (PR 11) a docked grid keeps its size: it fits once, at the slide's end (Flare's
+        // fit hold), not at every frame.
+        let hold = !detached && self.slide.running();
         if showing && w > 0 && h > 0 {
             panel.view.set_scale(scale);
-            panel.set_body(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
+            if !hold {
+                panel.set_body(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
+            }
             let force = self.term.painted_detached != Some(detached);
             if let Some(img) = panel.frame(focused || self.e2e, force) {
                 match self.term.window.as_ref() {

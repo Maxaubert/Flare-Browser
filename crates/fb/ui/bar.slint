@@ -1,9 +1,10 @@
 // The address row (copied from the `WebBar` of Flare's `panel.slint`, adapted): back, forward, reload (stop
 // while a page loads), the address field with the page's security mark, merged with the window's title bar
 // (spec section 13). Enter opens what is typed; Escape puts the page's address back and hands the keys to
-// the page. At the end of the row, the pinned extensions' buttons and the extensions button (PR 9), the shield
-// button (PR 7) with the page's blocked count, the downloads button (PR 6) with a small mark while downloads run,
-// and the terminal button (PR 8).
+// the page. On a Chrome Web Store detail page, an "Add to Flare Browser" button follows the field (PR 11).
+// The tools (`ToolRow`, PR 11) sit apart at the row's right end, next to the window buttons: the pinned
+// extensions' buttons and the extensions button (PR 9), the shield button (PR 7) with the page's blocked count,
+// the downloads button (PR 6) with a small mark while downloads run, and the terminal button (PR 8).
 import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 
@@ -111,22 +112,8 @@ export component WebBar inherits Rectangle {
     // The page may be bookmarked, and is (the star at the field's end).
     in property <bool> can-star;
     in property <bool> starred;
-    // Downloads under way (the button's mark), and how far they are together (below 0: not known).
-    in property <int> dl-active;
-    in property <float> dl-fraction: -1;
-    in property <bool> downloads-open;
-    // Requests the ad blocker blocked on the page in front, whether blocking is on for it, and the shield page.
-    in property <int> shield-count;
-    in property <bool> shield-on: true;
-    in property <bool> shield-open;
-    // The terminal panel is open (PR 8).
-    in property <bool> terminal-open;
-    // The extensions' buttons and the extensions page (PR 9).
-    in property <[ExtButtonItem]> ext-buttons;
-    in property <bool> extensions-open;
-    // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
-    out property <length> ext-row-x: ext-row.absolute-position.x;
-    out property <length> ext-row-y: ext-row.absolute-position.y;
+    // The page in front is a Chrome Web Store detail page: the "Add to Flare Browser" button shows (PR 11).
+    in property <bool> store-add;
     in-out property <string> draft;
     out property <bool> input-has-focus: input.has-focus;
     // The field's place in the window and its width, for the suggestion list under it.
@@ -145,12 +132,7 @@ export component WebBar inherits Rectangle {
     callback suggest-move(int);
     callback blurred();
     callback star-clicked();
-    callback downloads();
-    callback shield();
-    callback terminal();
-    callback extensions();
-    // An extension's button (its place) at its box in the window.
-    callback ext-action(int, length, length, length, length);
+    callback store-add-clicked();
     public function focus-address() { input.focus(); input.select-all(); }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
@@ -196,7 +178,7 @@ export component WebBar inherits Rectangle {
     field := Rectangle {
         x: reload-btn.x + reload-btn.width + Px.snap(8px);
         y: (parent.height - self.height) / 2;
-        width: max(0px, parent.width - self.x - Px.snap(8px) - ext-row.width - ext-btn.width - dl-btn.width - shield-btn.width - term-btn.width - Px.snap(10px));
+        width: max(0px, parent.width - self.x - Px.snap(8px) - (root.store-add ? store-btn.width + Px.snap(8px) : 0px));
         height: Px.snap(26px);
         background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
         border-radius: Theme.radius-row;
@@ -316,11 +298,69 @@ export component WebBar inherits Rectangle {
             background: Theme.accent.with-alpha(0.6);
         }
     }
-    // The shield button: an icon only, so it has a tooltip. The page's blocked count sits on its corner; the icon
-    // dims while blocking is off for the page.
+    // On a Chrome Web Store detail page (PR 11): installs the page's extension through the usual prompt. It is the
+    // browser's own button, so it works whatever the store's page says ("Switch to Chrome"). Labelled: no tooltip.
+    store-btn := Rectangle {
+        x: field.x + field.width + Px.snap(8px);
+        y: (parent.height - self.height) / 2;
+        width: store-label.preferred-width + Px.snap(20px);
+        height: Px.snap(26px);
+        visible: root.store-add;
+        border-radius: Theme.radius-row;
+        background: store-ta.pressed ? Theme.accent.darker(0.2) : store-ta.has-hover ? Theme.accent.brighter(0.12) : Theme.accent;
+        accessible-role: button;
+        accessible-label: "Add to Flare Browser";
+        accessible-action-default => { root.store-add-clicked(); }
+        store-label := Text {
+            text: "Add to Flare Browser";
+            font-family: Theme.font-ui;
+            font-size: 12px;
+            font-weight: 600;
+            color: #ffffff;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        store-ta := TouchArea {
+            enabled: root.store-add;
+            clicked => { root.store-add-clicked(); }
+        }
+    }
+}
+
+// The tools at the right end of the top row, next to the window buttons (PR 11): the pinned extensions' buttons,
+// the extensions button, the shield, the downloads and the terminal buttons. Its width is what they take.
+export component ToolRow inherits Rectangle {
+    // Downloads under way (the button's mark), and how far they are together (below 0: not known).
+    in property <int> dl-active;
+    in property <float> dl-fraction: -1;
+    in property <bool> downloads-open;
+    // Requests the ad blocker blocked on the page in front, whether blocking is on for it, and the shield page.
+    in property <int> shield-count;
+    in property <bool> shield-on: true;
+    in property <bool> shield-open;
+    // The terminal panel is open (PR 8).
+    in property <bool> terminal-open;
+    // The extensions' buttons and the extensions page (PR 9).
+    in property <[ExtButtonItem]> ext-buttons;
+    in property <bool> extensions-open;
+    // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
+    out property <length> ext-row-x: ext-row.absolute-position.x;
+    out property <length> ext-row-y: ext-row.absolute-position.y;
+    // Where the extensions button and the terminal button sit in the window, for the e2e's order check.
+    out property <length> ext-btn-x: ext-btn.absolute-position.x;
+    out property <length> term-btn-right: term-btn.absolute-position.x + term-btn.width;
+    callback downloads();
+    callback shield();
+    callback terminal();
+    callback extensions();
+    // An extension's button (its place) at its box in the window.
+    callback ext-action(int, length, length, length, length);
+    callback tip(string, length, length, length, length);
+    width: term-btn.x + term-btn.width + Px.snap(4px);
+
     // The extensions' buttons, then the extensions button.
     ext-row := Rectangle {
-        x: field.x + field.width + Px.snap(4px);
+        x: Px.snap(4px);
         y: (parent.height - Px.snap(26px)) / 2;
         width: root.ext-buttons.length * Px.snap(28px);
         height: Px.snap(26px);
@@ -345,6 +385,8 @@ export component WebBar inherits Rectangle {
             background: Theme.text.with-alpha(0.35);
         }
     }
+    // The shield button: an icon only, so it has a tooltip. The page's blocked count sits on its corner; the icon
+    // dims while blocking is off for the page.
     shield-btn := WebButton {
         x: ext-btn.x + ext-btn.width + Px.snap(2px);
         y: (parent.height - self.height) / 2;

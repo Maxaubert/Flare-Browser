@@ -203,6 +203,15 @@ pub enum Cmd {
         shift: bool,
         alt: bool,
     },
+    /// The sidebar's slide held `ms` into its time (`"ms": 60`), or let go on (`"ms": null`) (PR 11).
+    SlideHold(Option<u32>),
+    /// The sidebar's collapse button, its slide held at once `ms` into its time (a slide is shorter than a
+    /// command's round trip) (PR 11).
+    SidebarAt(u32),
+    /// The address row's "Add to Flare Browser" button, through its Slint callback (PR 11).
+    StoreAdd,
+    /// The extensions page's "Get extensions" button, through its Slint callback (PR 11).
+    ExtGet,
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -354,6 +363,13 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             shift: v["shift"].as_bool().unwrap_or(false),
             alt: v["alt"].as_bool().unwrap_or(false),
         },
+        "sidebar-hold" => Cmd::SlideHold(match &v["ms"] {
+            serde_json::Value::Null => None,
+            ms => Some(u32::try_from(ms.as_u64()?).ok()?),
+        }),
+        "sidebar-at" => Cmd::SidebarAt(u32::try_from(v["ms"].as_u64()?).ok()?),
+        "store-add" => Cmd::StoreAdd,
+        "ext-get" => Cmd::ExtGet,
         _ => return None,
     };
     Some((id, cmd))
@@ -525,6 +541,14 @@ pub struct UiFacts {
     pub extensions_focused: bool,
     /// Where the first extension button sits (logical pixels, window coordinates).
     pub ext_row: (f32, f32),
+    /// The sidebar slides now, and its width now (logical pixels) (PR 11).
+    pub sidebar_sliding: bool,
+    pub sidebar_now: f32,
+    /// The tools' left end (the extensions button), their right end (the terminal button) and where the window
+    /// buttons start (logical pixels, window coordinates) (PR 11).
+    pub tools: (f32, f32, f32),
+    /// The address row shows "Add to Flare Browser" (PR 11).
+    pub store_add: bool,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -760,6 +784,9 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         })).collect::<Vec<_>>(),
         "button_row": [ui.ext_row.0, ui.ext_row.1],
         "scale": ui.scale,
+        "store_on": shell.store().is_some(),
+        "store_page": shell.store_page(),
+        "store_add_shown": ui.store_add,
         "popup": popup.map(|(tab, id, a)| json!({
             "tab": tab,
             "id": id,
@@ -810,6 +837,13 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["sidebar"] = json!({
         "mode": shell.sidebar().word(),
         "width": ui.sidebar_w,
+        "sliding": ui.sidebar_sliding,
+        "now": ui.sidebar_now,
+    });
+    v["toolbar"] = json!({
+        "ext_x": ui.tools.0,
+        "right": ui.tools.1,
+        "window_buttons_x": ui.tools.2,
     });
     let (still, _) = shell.still();
     v["overlay"] = json!({
