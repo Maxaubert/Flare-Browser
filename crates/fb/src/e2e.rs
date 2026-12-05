@@ -149,6 +149,13 @@ pub enum Cmd {
     DownloadOpen(usize),
     DownloadShow(usize),
     DownloadRemove(usize),
+    /// The shield button (its page opens or closes).
+    Shield,
+    /// The shield page's switches: blocking for the site in front, and everywhere.
+    ShieldSite,
+    ShieldAll,
+    /// The shield page's Close.
+    ShieldClose,
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -253,6 +260,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "download-open" => Cmd::DownloadOpen(index("index")?),
         "download-show" => Cmd::DownloadShow(index("index")?),
         "download-remove" => Cmd::DownloadRemove(index("index")?),
+        "shield" => Cmd::Shield,
+        "shield-site" => Cmd::ShieldSite,
+        "shield-all" => Cmd::ShieldAll,
+        "shield-close" => Cmd::ShieldClose,
         _ => return None,
     };
     Some((id, cmd))
@@ -394,6 +405,12 @@ pub struct UiFacts {
     /// The downloads list is drawn, and it holds the keys.
     pub downloads_shown: bool,
     pub downloads_focused: bool,
+    /// The shield page is drawn, it holds the keys, and the count its button shows.
+    pub shield_shown: bool,
+    pub shield_focused: bool,
+    pub shield_count: i32,
+    /// The shield page's line about the lists (its status, with the last check's trouble).
+    pub shield_lists: String,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -556,6 +573,30 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
     })
 }
 
+/// The ad blocker: its engine's status and what the shield shows for the page in front.
+pub fn adblock_json(shell: &Shell, ui: &UiFacts) -> Value {
+    let v = shell.view().shield;
+    json!({
+        "ready": v.status.ready,
+        "lists": v.status.lists,
+        "checked_ms": v.status.checked_ms,
+        "trouble": v.status.trouble,
+        "count": v.count,
+        "site": v.site,
+        "site_on": v.site_on,
+        "on": v.on,
+        "open": v.open,
+        "shown": ui.shield_shown,
+        "focused": ui.shield_focused,
+        "button_count": ui.shield_count,
+        "lists_line": ui.shield_lists,
+        "blocked": shell.tabs().tabs().iter()
+            .map(|t| shell.page_of(&t.id).map_or(0, |p| p.blocked))
+            .collect::<Vec<_>>(),
+        "credits": shell.shield().credits().len(),
+    })
+}
+
 /// The whole state of a run of the shell. The top level (`url`, `title`, `loaded`, `probe`) is the tab in
 /// front's, so a scenario with one tab reads it as before; `tabs` holds every tab.
 pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Value {
@@ -618,6 +659,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["records"] = records_json(shell);
     v["find"] = find_json(shell, ui);
     v["downloads"] = downloads_json(shell, ui);
+    v["adblock"] = adblock_json(shell, ui);
     v["cmd_done"] = json!(ui.cmd_done);
     v
 }
@@ -740,6 +782,19 @@ mod tests {
         assert_eq!(parse_key("ctrl+pgdn").map(|k| k.vk), Some(vk::NEXT));
         for bad in ["", "ctrl", "ctrl+", "f13", "ctrl+%", "banana"] {
             assert_eq!(parse_key(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_shield_commands_are_read() {
+        for (word, cmd) in [
+            ("shield", Cmd::Shield),
+            ("shield-site", Cmd::ShieldSite),
+            ("shield-all", Cmd::ShieldAll),
+            ("shield-close", Cmd::ShieldClose),
+        ] {
+            let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
+            assert_eq!(parse_cmd(&text), Some((7, cmd)));
         }
     }
 

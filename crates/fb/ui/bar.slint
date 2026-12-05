@@ -1,7 +1,8 @@
 // The address row (copied from the `WebBar` of Flare's `panel.slint`, adapted): back, forward, reload (stop
 // while a page loads), the address field with the page's security mark, merged with the window's title bar
 // (spec section 13). Enter opens what is typed; Escape puts the page's address back and hands the keys to
-// the page. At the end of the row, the downloads button (PR 6) with a small mark while downloads run.
+// the page. At the end of the row, the shield button (PR 7) with the page's blocked count, and the downloads button
+// (PR 6) with a small mark while downloads run.
 import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 
@@ -61,6 +62,10 @@ export component WebBar inherits Rectangle {
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
     in property <bool> downloads-open;
+    // Requests the ad blocker blocked on the page in front, whether blocking is on for it, and the shield page.
+    in property <int> shield-count;
+    in property <bool> shield-on: true;
+    in property <bool> shield-open;
     in-out property <string> draft;
     out property <bool> input-has-focus: input.has-focus;
     // The field's place in the window and its width, for the suggestion list under it.
@@ -80,6 +85,7 @@ export component WebBar inherits Rectangle {
     callback blurred();
     callback star-clicked();
     callback downloads();
+    callback shield();
     public function focus-address() { input.focus(); input.select-all(); }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
@@ -125,7 +131,7 @@ export component WebBar inherits Rectangle {
     field := Rectangle {
         x: reload-btn.x + reload-btn.width + Px.snap(8px);
         y: (parent.height - self.height) / 2;
-        width: max(0px, parent.width - self.x - Px.snap(8px) - dl-btn.width - Px.snap(4px));
+        width: max(0px, parent.width - self.x - Px.snap(8px) - dl-btn.width - shield-btn.width - Px.snap(6px));
         height: Px.snap(26px);
         background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
         border-radius: Theme.radius-row;
@@ -245,10 +251,42 @@ export component WebBar inherits Rectangle {
             background: Theme.accent.with-alpha(0.6);
         }
     }
+    // The shield button: an icon only, so it has a tooltip. The page's blocked count sits on its corner; the icon
+    // dims while blocking is off for the page.
+    shield-btn := WebButton {
+        x: field.x + field.width + Px.snap(4px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.shield;
+        label: "Ad blocking";
+        opacity: root.shield-on ? 1 : 0.45;
+        activated => { root.shield(); }
+        hovered(on) => { root.tip(on ? "Ad blocking" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.shield-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+        if root.shield-count > 0 && root.shield-on: Rectangle {
+            x: parent.width - self.width;
+            y: 0px;
+            width: max(Px.snap(12px), badge.preferred-width + Px.snap(4px));
+            height: Px.snap(11px);
+            border-radius: self.height / 2;
+            background: Theme.accent;
+            badge := Text {
+                text: root.shield-count > 99 ? "99+" : root.shield-count;
+                font-family: Theme.font-ui;
+                font-size: 8px;
+                color: #ffffff;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
     // The downloads button: an icon only, so it has a tooltip. While downloads run, a line under it shows how
     // far they are (a short one when a size is not known).
     dl-btn := WebButton {
-        x: field.x + field.width + Px.snap(4px);
+        x: shield-btn.x + shield-btn.width + Px.snap(2px);
         y: (parent.height - self.height) / 2;
         path: Glyphs.download;
         label: "Downloads";

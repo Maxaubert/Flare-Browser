@@ -29,6 +29,9 @@
 //! - Find (PR 6): the find bar (Ctrl+F) is a layout row above the page, not an overlay: the page area shrinks
 //!   and the page stays live while the person types. The engine's own find marks the matches and counts them.
 //!   A new front tab gets the same search; a page that loads again is searched again.
+//! - Ad blocking (PR 7): [`crate::shield::Shield`] holds the blocker the engine asks for each request of a tab's
+//!   page and for each page's hide rules. Each tab counts the requests blocked since its page began to load. The
+//!   shield page reaches over the page, as the downloads list does; a switch loads the page in front again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -49,6 +52,7 @@ use fb_web::{
 
 use crate::downloads::{DOWNLOADS_TOKEN, Downloads, Mark};
 use crate::library::{BookmarkAct, BookmarkRow, HistoryPage, Library, StoreOp, now_ms};
+use crate::shield::{AdblockOp, Shield, ShieldView};
 
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";
@@ -67,6 +71,8 @@ pub enum UiAct {
     FocusFind,
     /// The downloads list takes the keys (Escape closes it).
     FocusDownloads,
+    /// The shield page takes the keys (Escape closes it).
+    FocusShield,
     /// Opens a downloaded file with its app (never under the e2e).
     OpenFile(PathBuf),
     /// Shows a downloaded file in its folder (never under the e2e).
@@ -134,6 +140,11 @@ pub struct PageState {
     pub nav: u64,
     /// The address last recorded as a visit (or the saved one of a restored tab), so a reload is not one.
     pub visited: String,
+    /// Requests the ad blocker blocked since the page began to load.
+    pub blocked: u32,
+    /// The count of the document in front while a navigation is under way (None: none is). A navigation that
+    /// leaves that document in place (a download, a failure) gives it back its count.
+    pub blocked_kept: Option<u32>,
 }
 
 /// How safe the page's connection is, as the address bar shows it.
@@ -285,6 +296,8 @@ pub struct ShellView {
     pub downloads_open: bool,
     /// The downloads button's mark.
     pub downloads_mark: Mark,
+    /// The shield button and page.
+    pub shield: ShieldView,
 }
 
 /// The records the window shows: read only when [`Shell::records_key`] changed, so a sync does not copy the
@@ -384,6 +397,8 @@ pub struct Shell {
     clock: fn() -> i64,
     /// The bookmark the menu is open for.
     bookmark_menu: Option<i64>,
+    /// The ad blocker and the shield page.
+    shield: Shield,
 }
 
 impl Shell {
@@ -428,7 +443,14 @@ impl Shell {
             },
             clock: now_ms,
             bookmark_menu: None,
+            shield: Shield::default(),
         }
+    }
+
+    /// The ad blocker the shell starts with (its saved switches and the About section's credits).
+    pub fn with_shield(mut self, shield: Shield) -> Self {
+        self.shield = shield;
+        self
     }
 
     /// The clock the visits are stamped with (tests).
@@ -587,6 +609,8 @@ impl Shell {
             committed: String::new(),
             nav: 0,
             visited: String::new(),
+            blocked: 0,
+            blocked_kept: None,
         };
         self.active()
             .and_then(|a| self.pages.get(a))
@@ -696,6 +720,7 @@ impl Shell {
             find: self.find.clone(),
             downloads_open: self.downloads.is_open(),
             downloads_mark: self.downloads.mark(),
+            shield: self.shield.view(&page.url, page.blocked),
         }
     }
 
@@ -1008,6 +1033,7 @@ impl Shell {
             || self.lib.suggesting()
             || self.lib.history_open()
             || self.downloads.is_open()
+            || self.shield.is_open()
             || self.bookmark_menu.is_some()
     }
 
@@ -1216,6 +1242,75 @@ impl Shell {
         } else {
             self.web.go(id, Nav::Reload);
         }
+    }
+
+    // ---- ad blocking ----
+
+    /// Hands the engine the ad blocker's request filter and page scripts (before the first view).
+    pub fn take_requests(&mut self) {
+        self.web
+            .set_request_filter(Some(self.shield.request_filter()));
+        self.web.set_page_scripts(Some(self.shield.page_scripts()));
+    }
+
+    /// What the ad blocker's thread handed over (a new engine, or its status).
+    pub fn adblock_update(&mut self, u: fb_adblock::Update) {
+        self.shield.update(u);
+    }
+
+    /// What the glue is to hand the ad blocker's thread.
+    pub fn take_adblock_ops(&mut self) -> Vec<AdblockOp> {
+        self.shield.take_ops()
+    }
+
+    pub fn shield(&self) -> &Shield {
+        &self.shield
+    }
+
+    /// The shield button: its page opens over the page area, or closes.
+    pub fn toggle_shield(&mut self) -> Vec<UiAct> {
+        if self.shield.is_open() {
+            self.close_shield();
+            return vec![UiAct::FocusPage];
+        }
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        self.close_history();
+        self.close_downloads();
+        self.shield.set_open(true);
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusShield]
+    }
+
+    /// The shield page closes: the page comes back.
+    pub fn close_shield(&mut self) {
+        if self.shield.is_open() {
+            self.shield.set_open(false);
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// Blocking off or on for the site in front (`all`: everywhere). The page closes and the page in front loads
+    /// again, under the switch as it is now.
+    pub fn shield_switch(&mut self, all: bool) -> Vec<UiAct> {
+        let url = self.page().url.clone();
+        let changed = if all {
+            self.shield.toggle_all();
+            true
+        } else {
+            self.shield.toggle_site(&url)
+        };
+        self.close_shield();
+        if changed && (url.starts_with("http://") || url.starts_with("https://")) {
+            self.go(Nav::Reload);
+        }
+        vec![UiAct::FocusPage]
+    }
+
+    /// The About section's "check the lists now".
+    pub fn shield_refresh(&mut self) {
+        self.shield.refresh();
     }
 
     // ---- keys ----
@@ -1610,6 +1705,7 @@ impl Shell {
         self.close_bookmark_menu();
         self.end_suggest();
         self.downloads.set_open(false);
+        self.shield.set_open(false);
         self.lib.open_history();
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusHistory]
@@ -1778,6 +1874,7 @@ impl Shell {
         self.close_bookmark_menu();
         self.end_suggest();
         self.close_history();
+        self.shield.set_open(false);
         self.downloads.set_open(true);
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusDownloads]
@@ -1941,8 +2038,9 @@ impl Shell {
                 tab, id, file, url, ..
             } => {
                 self.begin_download(id, &file, &url);
-                // The page stays where it was, so the bar shows its address again.
+                // The page stays where it was, so the bar shows its address again, and its count.
                 self.back_to_committed(&tab);
+                self.keep_blocked_count(&tab);
             }
             WebEvent::DownloadProgress {
                 id,
@@ -1995,10 +2093,25 @@ impl Shell {
                 log::info!("a navigation was refused");
                 self.back_to_committed(&tab);
             }
+            WebEvent::Blocked { tab } => {
+                if let Some(p) = self.pages.get_mut(&tab) {
+                    p.blocked = p.blocked.saturating_add(1);
+                }
+            }
             WebEvent::Focus { .. } | WebEvent::FullScreen { .. } => {}
             e => return self.on_page_event(e),
         }
         Vec::new()
+    }
+
+    /// A navigation left the document in front in place (a download, a failure): it gets its count back, with
+    /// what was blocked for it since.
+    fn keep_blocked_count(&mut self, tab: &str) {
+        if let Some(p) = self.pages.get_mut(tab)
+            && let Some(kept) = p.blocked_kept.take()
+        {
+            p.blocked = p.blocked.saturating_add(kept);
+        }
     }
 
     /// A navigation that did not happen (refused, failed, a download): the bar shows the address the page
@@ -2063,8 +2176,23 @@ impl Shell {
             WebEvent::Loading { nav, .. } => {
                 p.loading = true;
                 p.nav = nav;
+                // A new page (or a redirect on the way to it): its own count starts. The count of the document
+                // in front is kept until the navigation commits, for a navigation that leaves it in place.
+                p.blocked_kept = Some(p.blocked_kept.unwrap_or(0).saturating_add(p.blocked));
+                p.blocked = 0;
             }
-            WebEvent::Url { url, .. } | WebEvent::SameDocument { url, .. } => {
+            WebEvent::Url { url, .. } => {
+                // A new document: the count since the navigation began is its own.
+                p.blocked_kept = None;
+                p.committed.clone_from(&url);
+                p.url = url;
+            }
+            WebEvent::SameDocument { url, .. } => {
+                // The same document stays (a `#fragment`, `history.pushState`): should a navigation have begun for
+                // it, the document keeps its count.
+                if let Some(kept) = p.blocked_kept.take() {
+                    p.blocked = p.blocked.saturating_add(kept);
+                }
                 p.committed.clone_from(&url);
                 p.url = url;
             }
@@ -2093,6 +2221,15 @@ impl Shell {
             }
             WebEvent::Loaded { ok, url, nav, .. } => {
                 p.loading = false;
+                if ok {
+                    // A document committed (a reload changes no address, so it raises no `Url`).
+                    p.blocked_kept = None;
+                } else if nav == p.nav
+                    && let Some(kept) = p.blocked_kept.take()
+                {
+                    // The navigation failed (or became a download): the document in front stays, with its count.
+                    p.blocked = p.blocked.saturating_add(kept);
+                }
                 // A failed load (the newest one) leaves the page where it was: the bar shows it again.
                 if !ok && nav == p.nav && !p.committed.is_empty() {
                     p.url = p.committed.clone();
@@ -2274,6 +2411,174 @@ mod tests {
     /// The tabs' ids in order.
     fn order(s: &Shell) -> Vec<String> {
         s.tabs().ids()
+    }
+
+    /// A shell whose ad blocker has an engine with one network rule and one hide rule.
+    fn blocking() -> (Shell, FakeWeb, Seen) {
+        let (s, fake, seen) = shell();
+        let mut s = s.with_shield(Shield::new(
+            fb_adblock::Switches::default(),
+            vec!["a".into()],
+        ));
+        s.take_requests();
+        s.adblock_update(fb_adblock::Update::Engine {
+            engine: Box::new(fb_adblock::engine::compile([
+                "||ads.example^\nshop.example##.ad",
+            ])),
+            resources: Vec::new(),
+            status: fb_adblock::Status::default(),
+        });
+        (s, fake, seen)
+    }
+
+    #[test]
+    fn the_engine_asks_the_shells_blocker_and_each_tab_counts_its_blocked_requests() {
+        let (mut s, fake, seen) = blocking();
+        s.open("https://shop.example/", rect(800));
+        drain(&mut s, &seen);
+        let filter = fake.state.borrow().requests.clone().unwrap();
+        let scripts = fake.state.borrow().page_scripts.clone().unwrap();
+        let ask = |url: &str| {
+            filter(&fb_web::WebRequest {
+                url,
+                page: "https://shop.example/",
+                kind: fb_web::ResourceKind::Script,
+                method: "get",
+            })
+        };
+        assert!(ask("https://ads.example/a.js"));
+        assert!(!ask("https://shop.example/app.js"));
+        assert!(
+            scripts
+                .script("https://shop.example/")
+                .unwrap()
+                .contains(".ad{")
+        );
+        for _ in 0..2 {
+            s.on_event(WebEvent::Blocked { tab: "t1".into() });
+        }
+        // A closed tab's word is dropped.
+        s.on_event(WebEvent::Blocked { tab: "t9".into() });
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://shop.example/".into(),
+        });
+        let v = s.view().shield;
+        assert_eq!(
+            (v.count, v.site.as_str(), v.site_on, v.on),
+            (2, "shop.example", true, true)
+        );
+        // A new navigation starts the page's count again.
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            nav: 2,
+        });
+        assert_eq!(s.view().shield.count, 0);
+        // It became a download: the document in front stays, and so does its count (with one blocked since).
+        s.on_event(WebEvent::Blocked { tab: "t1".into() });
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 1,
+            file: "a.zip".into(),
+            host: "shop.example".into(),
+            url: "https://shop.example/a.zip".into(),
+        });
+        s.on_event(WebEvent::Loaded {
+            tab: "t1".into(),
+            url: "https://shop.example/".into(),
+            ok: false,
+            status: "0".into(),
+            nav: 2,
+        });
+        assert_eq!(s.view().shield.count, 3);
+        // A navigation that commits a new document: its own count only.
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            nav: 3,
+        });
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+        });
+        s.on_event(WebEvent::Blocked { tab: "t1".into() });
+        s.on_event(WebEvent::Loaded {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            ok: true,
+            status: "0".into(),
+            nav: 3,
+        });
+        assert_eq!(s.view().shield.count, 1);
+        // A reload (no new address, so no `Url`): its count starts again.
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            nav: 4,
+        });
+        s.on_event(WebEvent::Loaded {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            ok: true,
+            status: "0".into(),
+            nav: 4,
+        });
+        assert_eq!(s.view().shield.count, 0);
+        // A navigation inside the same document (a `#fragment`): the document keeps its count.
+        s.on_event(WebEvent::Blocked { tab: "t1".into() });
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://shop.example/next#part".into(),
+            nav: 5,
+        });
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "https://shop.example/next#part".into(),
+        });
+        s.on_event(WebEvent::Loaded {
+            tab: "t1".into(),
+            url: "https://shop.example/next#part".into(),
+            ok: true,
+            status: "0".into(),
+            nav: 5,
+        });
+        assert_eq!(s.view().shield.count, 1);
+    }
+
+    #[test]
+    fn the_shield_page_covers_the_page_and_a_switch_reloads_it() {
+        let (mut s, fake, seen) = blocking();
+        s.open("https://shop.example/", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://shop.example/".into(),
+        });
+        assert_eq!(s.toggle_shield(), vec![UiAct::FocusShield]);
+        assert!(s.view().shield.open);
+        assert!(fake.calls().contains(&Call::Capture("t1".into(), 1)));
+        // The downloads list replaces it; the shield replaces the list.
+        s.toggle_downloads();
+        assert!(!s.view().shield.open && s.view().downloads_open);
+        s.toggle_shield();
+        assert!(s.view().shield.open && !s.view().downloads_open);
+        let before = fake.calls().len();
+        assert_eq!(s.shield_switch(false), vec![UiAct::FocusPage]);
+        let v = s.view().shield;
+        assert!(!v.open && !v.site_on && v.on);
+        assert!(fake.calls()[before..].contains(&Call::Go("t1".into(), Nav::Reload)));
+        let ops = s.take_adblock_ops();
+        assert!(matches!(&ops[..], [AdblockOp::Save(sw)] if sw.is_off("shop.example")));
+        // Everywhere off, then the lists asked again.
+        s.shield_switch(true);
+        assert!(!s.view().shield.on);
+        s.shield_refresh();
+        assert_eq!(s.take_adblock_ops().last(), Some(&AdblockOp::Refresh));
+        // Escape-like close brings the page back.
+        s.toggle_shield();
+        assert_eq!(s.toggle_shield(), vec![UiAct::FocusPage]);
+        assert!(!s.view().shield.open);
     }
 
     /// A shell with three tabs open, the third in front.

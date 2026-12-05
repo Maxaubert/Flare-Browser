@@ -9,7 +9,9 @@
 //! and at the quit), `window.json` (the window's normal size, place and maximised flag) and `browser.db`
 //! (history, bookmarks and downloads, written by the store's own thread: the window never waits on it). A
 //! Windows log-off or shutdown writes them at once. Downloads are saved to the person's Downloads folder; under
-//! `--e2e` to `<profile>\downloads` only, and a downloaded file is never opened or shown there.
+//! `--e2e` to `<profile>\downloads` only, and a downloaded file is never opened or shown there. The ad blocker
+//! keeps its lists, its compiled engine and its switches in `<profile>\adblock\`, fetched and written by its own
+//! thread; under `--e2e` it fetches only the lists the test names (none by default).
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod args;
@@ -21,6 +23,7 @@ mod png_image;
 #[cfg(test)]
 mod rc_text;
 mod shell;
+mod shield;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -199,6 +202,8 @@ fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
 const TIP_WAIT: Duration = Duration::from_millis(450);
 /// The longest a quit waits for `browser.db`'s thread to finish its queue and close the file.
 const DB_CLOSE_WITHIN: Duration = Duration::from_secs(3);
+/// The longest a quit waits for the ad blocker's switches to be written.
+const ADBLOCK_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 /// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
 const TIP_MARGIN: f32 = 12.0;
 
@@ -245,6 +250,10 @@ struct Ctl {
     downloads_shown: Option<u64>,
     /// What Open and Show in folder would have done under the e2e (they launch nothing there).
     launched: Vec<String>,
+    /// The ad blocker's thread (None until it started, or when it could not).
+    adblock: Option<fb_adblock::Worker>,
+    /// The shield page's lists line as last handed to the window.
+    shield_lists: String,
 }
 
 /// The records' rows the window shows now.
@@ -345,6 +354,21 @@ impl Ctl {
                         app.invoke_focus_downloads();
                     }
                 }
+                UiAct::FocusShield => {
+                    if let Some(app) = self.app.upgrade() {
+                        if !self.e2e {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The page shows first, so it can take the keys.
+                        app.set_shield_open(true);
+                        app.invoke_focus_shield();
+                    }
+                }
                 UiAct::OpenFile(path) => self.launch("open", path),
                 UiAct::ShowInFolder(path) => self.launch("show", path),
             }
@@ -409,6 +433,32 @@ impl Ctl {
             })
             .collect();
         app.set_download_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    }
+
+    /// Shows the shield button and page.
+    fn show_shield(&mut self, app: &AppWindow, v: &ShellView) {
+        let s = &v.shield;
+        app.set_shield_open(s.open);
+        app.set_shield_count(i32::try_from(s.count).unwrap_or(i32::MAX));
+        app.set_shield_site(s.site.as_str().into());
+        app.set_shield_site_on(s.site_on);
+        app.set_shield_all_on(s.on);
+        let line = shield::lists_line(&s.status, library::now_ms());
+        if line != self.shield_lists {
+            app.set_shield_lists(line.as_str().into());
+            self.shield_lists = line;
+        }
+    }
+
+    /// Hands what the shell wants of the ad blocker to its thread.
+    fn dispatch_adblock(&mut self) {
+        for op in self.shell.take_adblock_ops() {
+            match (op, &self.adblock) {
+                (shield::AdblockOp::Save(s), Some(w)) => w.save_switches(&s),
+                (shield::AdblockOp::Refresh, Some(w)) => w.refresh_now(),
+                (_, None) => log::warn!("the ad blocker's thread is not running"),
+            }
+        }
     }
 
     /// Hands what the shell wants of the store to the store's thread. A read's answer comes back on the
@@ -579,8 +629,10 @@ impl Ctl {
         }
         app.set_show_still(v.show_still);
         self.show_find_and_downloads(&app, &v);
+        self.show_shield(&app, &v);
         self.show_records(&app, &v);
         self.dispatch_store();
+        self.dispatch_adblock();
         self.persist();
         self.write_state();
     }
@@ -730,6 +782,10 @@ impl Ctl {
             find_text: app.get_find_query().to_string(),
             downloads_shown: app.get_downloads_open(),
             downloads_focused: app.get_downloads_focused(),
+            shield_shown: app.get_shield_open(),
+            shield_focused: app.get_shield_focused(),
+            shield_count: app.get_shield_count(),
+            shield_lists: app.get_shield_lists().to_string(),
             cmd_done: self.cmd_done,
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
@@ -1016,6 +1072,22 @@ impl Ctl {
                 let id = self.download_id(i);
                 self.shell.download_remove(id);
             }
+            Cmd::Shield => {
+                let acts = self.shell.toggle_shield();
+                self.apply(acts);
+            }
+            Cmd::ShieldSite => {
+                let acts = self.shell.shield_switch(false);
+                self.apply(acts);
+            }
+            Cmd::ShieldAll => {
+                let acts = self.shell.shield_switch(true);
+                self.apply(acts);
+            }
+            Cmd::ShieldClose => {
+                self.shell.close_shield();
+                self.apply(vec![UiAct::FocusPage]);
+            }
             Cmd::ClickPage => {
                 let r = page_rect(&app);
                 let scale = app.window().scale_factor();
@@ -1047,6 +1119,22 @@ impl Ctl {
             self.observe_window();
             self.shell.flush_records();
             self.dispatch_store();
+            // The last switches go to the ad blocker's writer, which is waited for a little (it never waits on a
+            // fetch, so this is a small file's write).
+            self.dispatch_adblock();
+            if let Some(w) = self.adblock.take() {
+                let t = Instant::now();
+                let written = w.close_within(ADBLOCK_CLOSE_WITHIN);
+                log::info!(
+                    "quit: the ad-block switches {} in {:?}",
+                    if written {
+                        "written"
+                    } else {
+                        "not written (left)"
+                    },
+                    t.elapsed()
+                );
+            }
             self.ending = true;
             self.store.flush();
             self.window_store.flush();
@@ -1367,6 +1455,7 @@ fn wire_window(app: &AppWindow) {
     wire_tabs(app);
     wire_records(app);
     wire_find_downloads(app);
+    wire_shield(app);
     app.on_close_clicked(|| {
         with_ctl(Ctl::shut_down);
         if CTL.with(|c| c.borrow().is_none()) {
@@ -1693,6 +1782,90 @@ fn wire_find_downloads(app: &AppWindow) {
     });
 }
 
+/// The shield button's and page's callbacks.
+fn wire_shield(app: &AppWindow) {
+    app.on_shield_clicked(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_shield();
+            c.apply(acts);
+        })
+    });
+    app.on_shield_close(|| {
+        with_ctl(|c| {
+            c.shell.close_shield();
+            c.apply(vec![UiAct::FocusPage]);
+        })
+    });
+    app.on_shield_site_toggled(|| {
+        with_ctl(|c| {
+            let acts = c.shell.shield_switch(false);
+            c.apply(acts);
+        })
+    });
+    app.on_shield_all_toggled(|| {
+        with_ctl(|c| {
+            let acts = c.shell.shield_switch(true);
+            c.apply(acts);
+        })
+    });
+    app.on_shield_refresh(|| {
+        with_ctl(|c| {
+            c.shell.shield_refresh();
+            c.sync();
+        })
+    });
+}
+
+/// The ad blocker's lists, its folder and its credits: the defaults, or under `--e2e` only the lists the test
+/// names (none: nothing is fetched).
+fn adblock_config(args: &Args, profile: &Path) -> (fb_adblock::Config, Vec<String>) {
+    use fb_adblock::lists;
+    let sources = args.adblock_sources();
+    // The default sources are HTTPS only; the e2e's fixtures are local plain HTTP.
+    let https_only = sources.is_none();
+    let (lists, resources) = match sources {
+        None => (lists::default_lists(), Some(lists::default_resources())),
+        Some((given, res)) => {
+            let resources = res.map(|u| {
+                let mut r = lists::default_resources();
+                r.url = u;
+                r.sha256 = None;
+                r
+            });
+            (lists::given_lists(&given), resources)
+        }
+    };
+    let credits = shield::credits(&lists, resources.as_ref());
+    let config = fb_adblock::Config {
+        cache: profile.join(names::ADBLOCK_FOLDER),
+        lists,
+        resources,
+        refresh: fb_adblock::worker::REFRESH,
+        https_only,
+    };
+    (config, credits)
+}
+
+/// Starts the ad blocker's thread; its updates come to the window's thread.
+fn start_adblock(config: fb_adblock::Config) -> Option<fb_adblock::Worker> {
+    let started = fb_adblock::worker::start(config, |u| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_ctl(move |c| {
+                c.shell.adblock_update(u);
+                c.sync();
+            })
+        });
+    });
+    match started {
+        Ok(w) => Some(w),
+        Err(e) => {
+            log::warn!("the ad blocker's thread could not start: {e}");
+            None
+        }
+    }
+}
+
 /// Makes the downloads folder once, at the start, on a worker of its own: a folder on a slow or offline share never
 /// holds up the window. A download that comes before it is made makes it then (`Shell::begin_download`).
 fn make_folder_on_worker(folder: std::path::PathBuf) {
@@ -1798,6 +1971,29 @@ fn start(
         shell = shell.with_extension(ext_plan(folder, popup));
     }
     shell.take_keys();
+    // The ad blocker: its switches as saved (a small capped file), its credits for the About section, and the
+    // filter and scripts the engine asks (before the first view). Its thread starts once the controller exists.
+    if args.filter_flags_ignored() {
+        log::warn!(
+            "--filter-list, --filter-resources and --no-request-filter work only with --e2e and --user-data-dir: ignored"
+        );
+    }
+    let (adblock_config, credits) = adblock_config(args, profile);
+    let switches = fb_adblock::worker::read_switches(&adblock_config.cache);
+    app.set_shield_credits(slint::ModelRc::new(slint::VecModel::from(
+        credits
+            .iter()
+            .map(|c| slint::SharedString::from(c.as_str()))
+            .collect::<Vec<_>>(),
+    )));
+    app.set_shield_notice(shield::ENGINE_NOTICE.into());
+    shell = shell.with_shield(shield::Shield::new(switches, credits));
+    // The e2e's perf baseline (`--no-request-filter`): no request filter and no page script at all.
+    if args.request_filter_off() {
+        log::info!("e2e: the ad blocker's request filter is not set");
+    } else {
+        shell.take_requests();
+    }
     let store = Arc::new(SessionStore::new(
         profile.join(names::SESSION_FILE),
         SAVE_DELAY,
@@ -1868,8 +2064,12 @@ fn start(
         bookmark_menu_at: (0.0, 0.0),
         downloads_shown: None,
         launched: Vec::new(),
+        adblock: None,
+        shield_lists: String::new(),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
+    // Its updates go through the controller, so the thread starts once the controller is there.
+    ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().sync();
 
     let mut timers = Vec::new();

@@ -8,6 +8,8 @@
 pub mod backend;
 pub mod fake;
 #[cfg(windows)]
+pub mod filter;
+#[cfg(windows)]
 pub mod host;
 pub mod slot;
 pub mod url;
