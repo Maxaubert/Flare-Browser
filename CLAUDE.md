@@ -23,6 +23,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `browser.db`). Downloads go to the Downloads folder; under `--e2e` only to `<profile>\downloads`, and Open and
   Show in folder launch nothing there (they are noted in the state). The find bar (Ctrl+F, `ui/find.slint`) is a
   layout row above the page, never an overlay: the page stays live. The downloads list covers the page (still).
+- `crates/fb-adblock`: ad blocking (adblock-rust 0.13.6, MPL-2.0, unmodified). Lists are fetched at run time with
+  ETags into `<profile>dblock\`, refreshed daily, the compiled engine cached; its own thread (`Worker`). Under
+  `--e2e` only `--filter-list` URLs are fetched (none by default). `crates/fb/src/shield.rs` is the shell's side
+  (the shield page, switches, credits); the engine asks it through `RequestFilter`/`PageScripts` on `WebBackend`,
+  with `try_borrow` only. Notices: `THIRD-PARTY-NOTICES.md`. `tools/check-no-lists.sh` keeps lists out of the repo.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
@@ -38,7 +43,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 5. Never touch Flare's data folders (its own folders under `%APPDATA%` and `%LOCALAPPDATA%`). Every run uses a
    throwaway `--user-data-dir`.
 6. The Flare repo is read-only: copy out of it, never edit, build or run there.
-7. Ad-block filter lists are fetched at run time; tests use small fixture lists.
+7. Ad-block filter lists are fetched at run time; tests use small fixture lists (consts in `tools/e2e/src/server.rs`).
 8. ConPTY binaries are fetched by script and hash-checked, never committed.
 9. Every dependency is pinned with `=` in `[workspace.dependencies]`. Rust 1.99 from `rust-toolchain.toml`.
 10. No em-dashes anywhere (`tools/check-no-emdash.sh`).
