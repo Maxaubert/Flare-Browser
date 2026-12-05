@@ -406,6 +406,24 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
 const RAIL_W: f64 = 48.0;
 const FULL_W: f64 = 224.0;
 
+/// CSS `cubic-bezier(0.16, 1, 0.3, 1)` at time fraction `t` (Flare's sidebar curve), worked out here on its own so
+/// the check does not take the app's word for it.
+fn flare_curve(t: f64) -> f64 {
+    let at = |a: f64, b: f64, s: f64| {
+        3.0 * a * (1.0 - s).powi(2) * s + 3.0 * b * (1.0 - s) * s * s + s.powi(3)
+    };
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..60 {
+        let mid = (lo + hi) / 2.0;
+        if at(0.16, 0.3, mid) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    at(1.0, 1.0, (lo + hi) / 2.0)
+}
+
 /// `tabs-sidebar-slide` (PR 11): the sidebar slides between the rail and the full width both ways, on Flare's
 /// curve, and the page's view follows the page area at every step (held at an offset for the check).
 pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
@@ -429,11 +447,14 @@ pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
                 && placed_right(s)
         })?;
         let now = mid["sidebar"]["now"].as_f64().unwrap_or(0.0);
-        // Flare's curve at 60/240 (cubic-bezier(0.16, 1, 0.3, 1)) is about 0.70 of the way.
+        // Flare's curve, cubic-bezier(0.16, 1, 0.3, 1), at 60 of 240 ms (the hold puts it exactly there).
         let k = (now - from) / (to - from);
+        let want = flare_curve(60.0 / 240.0);
         check(
-            (0.55..0.85).contains(&k),
-            &format!("{word}: the curve is Flare's (at 60 ms: {k:.2} of the way)"),
+            (k - want).abs() < 0.01,
+            &format!(
+                "{word}: the curve is Flare's (at 60 ms: {k:.3} of the way, the curve says {want:.3})"
+            ),
             &mid,
         )?;
         check(
@@ -476,6 +497,8 @@ pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
 /// next to the window buttons, at any width.
 pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    // Each width: the tools' left end, their width and the window's width (logical).
+    let mut seen: Vec<(f64, f64, f64)> = Vec::new();
     for (w, h) in [(1500u32, 800u32), (900, 640)] {
         run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
         let s = run.wait_for(&format!("the window at {w} x {h}"), WAIT, |s| {
@@ -497,13 +520,31 @@ pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
             &s,
         )?;
         check(
-            ext_x > win_w * 0.5 && ext_x < right,
-            &format!("{w}: the tools sit at the row's right end (from {ext_x} of {win_w})"),
+            ext_x > 0.0 && ext_x < right,
+            &format!("{w}: the tools are laid out ({ext_x} to {right})"),
             &s,
         )?;
         println!(
             "  {w} x {h}: tools from {ext_x:.0} to {right:.0}, window buttons at {buttons_x:.0}"
         );
+        if seen.is_empty() {
+            check(
+                ext_x > win_w * 0.5,
+                &format!("{w}: the tools sit at the row's right end (from {ext_x} of {win_w})"),
+                &s,
+            )?;
+        }
+        if let Some(&(x0, tw0, ww0)) = seen.first() {
+            // The tools move as one block with the window's right edge, the field takes the rest.
+            check(
+                ((right - ext_x) - tw0).abs() < 1.0 && ((x0 - ext_x) - (ww0 - win_w)).abs() < 1.5,
+                &format!(
+                    "{w}: the tools moved with the right edge ({x0} to {ext_x}, window {ww0} to {win_w})"
+                ),
+                &s,
+            )?;
+        }
+        seen.push((ext_x, right - ext_x, win_w));
     }
     run.quit()
 }
