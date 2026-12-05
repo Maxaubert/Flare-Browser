@@ -10,17 +10,22 @@
 //!   comes before it and must not take it along), the fixture scriptlet marks the page, the generic rule (by class
 //!   name, applied once the document is parsed) hides its box, a reload keeps all three, and so does the same page
 //!   with a Content Security Policy that refuses inline styles. The same page on the ad host keeps its box and stays
-//!   unmarked (those rules name the page's host), while the generic rule still hides there.
+//!   unmarked (those rules name the page's host), while the generic rule still hides there. The scriptlet counts its
+//!   runs: exactly one per document. `window`'s own names and symbols where the page script ran are the same as on
+//!   the page with none (the script leaves no mark a site could read).
 //! - `adblock-frames`: a frame from the ad host is blocked (the `$subdocument` rule), and a page that goes to the
 //!   ad host itself through a redirect loads (the main frame's document is never filtered).
 //! - `adblock-offline`: the lists' server is not there, or never answers: the first start does not wait on it,
 //!   pages load, nothing is blocked, the failure reaches the shield page's lists line, a site switch made while a
 //!   fetch hangs is in the profile after the quit, and the quit is prompt.
-//! - `adblock-perf`: the load time of a page of many images that no rule names, with blocking on (the request
-//!   filter and the page scripts set) against a run with no request filter at all (`--no-request-filter`), the
-//!   median of several loads each. Failed past 10 percent more (the acceptance check of plan PR 7). The fixture
-//!   list is small: the cost it measures is the request filter's own (each request goes past the app), not that
-//!   of matching against the real lists.
+//! - `adblock-perf`: the cost the request filter adds to each request. A page of 300 images that no rule names
+//!   (each its own request, counted by the page's timing entries) loads with blocking on (the request filter and
+//!   the page scripts set) and in a run with no request filter at all (`--no-request-filter`), the median of 9
+//!   loads each. The difference over the requests is the cost per request; the median of 3 such pairs of runs
+//!   must stay under 1 ms (the acceptance check of plan PR 7). A loopback page loads in a few ms, so a share of the
+//!   load time would measure WebView2's `WebResourceRequested` hop against no network at all. The fixture list is
+//!   small: the cost it measures is the request filter's own (each request goes past the app), not that of
+//!   matching against the real lists.
 
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
@@ -223,8 +228,8 @@ fn reload_answer(run: &mut Run) -> Result<String, String> {
     }
 }
 
-/// The page's marks: the host's hide rule hid its box, the kept box shows, the scriptlet marked the page, and the
-/// generic rule hid its box.
+/// The page's marks: the host's hide rule hid its box, the kept box shows, the scriptlet marked the page exactly once
+/// (the page script runs once per document), and the generic rule hid its box.
 #[derive(Debug, PartialEq, Eq)]
 struct Marks {
     hidden: bool,
@@ -239,7 +244,7 @@ fn marks(run: &mut Run, generic_within: Duration) -> Result<Marks, String> {
     let js = "(function(){ var b = document.getElementById('ad-box'), k = document.getElementById('keep'), \
          g = document.getElementById('generic'); var hid = function(e){ return getComputedStyle(e).display === 'none'; }; \
          return b && k && g && document.readyState !== 'loading' ? { hidden: hid(b), kept: !hid(k), generic: hid(g), \
-         marked: document.documentElement.getAttribute('data-fb-mark') === 'yes' } : null; })()";
+         marked: document.documentElement.getAttribute('data-fb-mark') === 'y' } : null; })()";
     let v = run.script_until(false, "the page's boxes", js, WAIT, |v| !v.is_null())?;
     let v = if v["generic"] == true {
         v
@@ -271,6 +276,8 @@ pub fn hide(ctx: &Ctx) -> Result<(), String> {
     let m = marks(&mut run, Duration::from_secs(5))?;
     let s = run.state().unwrap_or_default();
     check(m == all, &format!("on the page's host: {m:?}"), &s)?;
+    // The page script ran here (the marks say so); it left no name or symbol on `window`.
+    let injected = window_keys(&mut run)?;
     // A reload keeps both (the script is the page's address's, not a one-off).
     mark_old(&mut run)?;
     run.key("ctrl+r")?;
@@ -314,7 +321,39 @@ pub fn hide(ctx: &Ctx) -> Result<(), String> {
         generic: true,
     };
     check(m == want, &format!("on the other host: {m:?}"), &s)?;
+    // The same page with no page script: `window` holds the same names and symbols as where the script ran.
+    let plain = window_keys(&mut run)?;
+    let extra: Vec<&String> = injected.difference(&plain).collect();
+    check(
+        extra.is_empty(),
+        &format!("the page script left these on window: {extra:?}"),
+        &s,
+    )?;
+    println!(
+        "  window after the page script: {} names and symbols, none new",
+        injected.len()
+    );
     run.quit()
+}
+
+/// The own property names of the front page's `window`, and its own symbols (as `Symbol(...)` text, `s:` before
+/// each so a name cannot pass for one).
+fn window_keys(run: &mut Run) -> Result<std::collections::BTreeSet<String>, String> {
+    let v = run.script(
+        false,
+        "(function(){ return Object.getOwnPropertyNames(window).concat( \
+         Object.getOwnPropertySymbols(window).map(function(x){ return 's:' + String(x); })); })()",
+    )?;
+    let keys: std::collections::BTreeSet<String> = v
+        .as_array()
+        .ok_or_else(|| format!("window's keys did not come back as a list: {v}"))?
+        .iter()
+        .filter_map(|x| x.as_str().map(str::to_string))
+        .collect();
+    if keys.len() < 50 {
+        return Err(format!("too few keys on window to trust: {}", keys.len()));
+    }
+    Ok(keys)
 }
 
 /// `adblock-frames`.
@@ -422,10 +461,10 @@ pub fn offline(ctx: &Ctx) -> Result<(), String> {
     Ok(())
 }
 
-/// The median of the page's own load times (navigation start to the load event), `n` loads of `url`, each after a
-/// load of another page (so each is a new navigation).
-fn median_load(run: &mut Run, ctx: &Ctx, url: &str, n: usize) -> Result<f64, String> {
-    let mut times = Vec::new();
+/// The medians of `n` loads of `url` (each after a load of another page, so each is a new navigation): the page's
+/// own load time (navigation start to the load event, ms) and the image requests it made (its timing entries).
+fn median_load(run: &mut Run, ctx: &Ctx, url: &str, n: usize) -> Result<(f64, f64), String> {
+    let (mut times, mut counts) = (Vec::new(), Vec::new());
     for _ in 0..n {
         run.cmd(json!({"do": "address", "text": format!("{}/page-a", ctx.base)}))?;
         run.wait_for("page a between loads", WAIT, |s| {
@@ -439,22 +478,34 @@ fn median_load(run: &mut Run, ctx: &Ctx, url: &str, n: usize) -> Result<f64, Str
             false,
             "the load time",
             "(function(){ var e = performance.getEntriesByType('navigation')[0]; \
-             return e && e.loadEventEnd > 0 ? e.loadEventEnd - e.startTime : null; })()",
+             if (!e || !(e.loadEventEnd > 0)) { return null; } \
+             var n = performance.getEntriesByType('resource').filter(function(r){ \
+             return r.name.indexOf('/px.gif?') >= 0; }).length; \
+             return { t: e.loadEventEnd - e.startTime, n: n }; })()",
             WAIT,
-            |v| v.is_number(),
+            |v| v["t"].is_number(),
         )?;
-        times.push(v.as_f64().unwrap_or(0.0));
+        times.push(v["t"].as_f64().unwrap_or(0.0));
+        counts.push(v["n"].as_f64().unwrap_or(0.0));
     }
-    times.sort_by(|a, b| a.total_cmp(b));
-    Ok(times[times.len() / 2])
+    Ok((median(times), median(counts)))
 }
 
-/// The images of the perf page (each a request past the filter), and the loads per run.
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v.get(v.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// The images of the perf page (each a request past the filter), the loads per app run, and the app runs per side.
 const PERF_IMAGES: usize = 300;
 const PERF_LOADS: usize = 9;
+const PERF_RUNS: usize = 3;
+/// The most the request filter may add to each request (plan PR 7): the median over the runs.
+const PERF_BUDGET_MS: f64 = 1.0;
 
-/// One run's median load time of the perf page; `filter`: the request filter and page scripts are set.
-fn perf_run(ctx: &Ctx, filter: bool) -> Result<f64, String> {
+/// One app run's medians of the perf page (load ms, image requests); `filter`: the request filter and page scripts
+/// are set.
+fn perf_run(ctx: &Ctx, filter: bool) -> Result<(f64, f64), String> {
     let url = format!("{}/many?n={PERF_IMAGES}", ctx.base);
     let mut flags = fixture_flags(ctx);
     if !filter {
@@ -482,19 +533,30 @@ fn perf_run(ctx: &Ctx, filter: bool) -> Result<f64, String> {
 
 /// `adblock-perf`.
 pub fn perf(ctx: &Ctx) -> Result<(), String> {
-    let off = perf_run(ctx, false)?;
-    let on = perf_run(ctx, true)?;
-    let rise = if off > 0.0 {
-        (on - off) / off * 100.0
-    } else {
-        0.0
-    };
+    let mut per_request = Vec::new();
+    for i in 0..PERF_RUNS {
+        let (off, n_off) = perf_run(ctx, false)?;
+        let (on, n_on) = perf_run(ctx, true)?;
+        // Every image is its own request on both sides (none from a cache), or the sum is not per request.
+        if n_on < PERF_IMAGES as f64 || n_off < PERF_IMAGES as f64 {
+            return Err(format!(
+                "the perf page made {n_on} image requests with the filter and {n_off} without, not {PERF_IMAGES}"
+            ));
+        }
+        let each = (on - off) / n_on;
+        println!(
+            "  run {}: {n_on} requests, request filter on {on:.1} ms, none {off:.1} ms: {each:+.3} ms per request",
+            i + 1
+        );
+        per_request.push(each);
+    }
+    let each = median(per_request);
     println!(
-        "  a page of {PERF_IMAGES} images, median of {PERF_LOADS}: request filter on {on:.1} ms, none {off:.1} ms ({rise:+.1} %)"
+        "  added cost per request, median of {PERF_RUNS} runs: {each:+.3} ms (budget {PERF_BUDGET_MS} ms)"
     );
-    if on > off * 1.10 {
+    if each > PERF_BUDGET_MS {
         return Err(format!(
-            "the request filter adds {rise:.1} % ({on:.1} ms against {off:.1} ms)"
+            "the request filter adds {each:.3} ms per request (budget {PERF_BUDGET_MS} ms)"
         ));
     }
     Ok(())

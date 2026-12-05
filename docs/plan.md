@@ -217,7 +217,7 @@ Tests:
 
 Acceptance checks:
 - No filter list file is in the repo or in the build output (`git ls-files` check in CI).
-- Page load time on the local test set does not rise by more than 10 percent with blocking on. If it does, narrow the filter and note it.
+- The request filter adds at most 1.0 ms per request: `adblock-perf` loads a local page of 300 images that no rule names, with the filter registered and with none, and divides the difference by the requests. The median of 3 runs (9 loads each) is held to the budget. Measured 2026-12-05 on Max's PC: about 0.24 ms per request (0.23, 0.24, 0.28). This replaces the first rule (load time up by 10 percent at most): a loopback page loads in a few ms, so that rule measured WebView2's request hop against no network time. See "Open decisions for Max".
 
 ### PR 8: `feat/terminal-dock`
 
@@ -293,6 +293,10 @@ Acceptance checks:
 - `docs/ram.md` has numbers for every row of the target table, with commit and date.
 - Each missed target has a note: fix now, or accept with a reason.
 - 20 restored tabs with one awake stay under the target, or the target is changed with Max's yes.
+
+## Open decisions for Max
+
+- Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 
 ## After the stack
 

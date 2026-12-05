@@ -1,7 +1,9 @@
 //! The engine's side of the ad blocker (spec section 9): every request of a tab's page goes past the app's
 //! [`RequestFilter`] (`WebResourceRequested` on `*`), and each navigation of the page swaps in the script the app's
-//! [`PageScripts`] gives for its address (`AddScriptToExecuteOnDocumentCreated`). Only a tab's page is filtered,
-//! never an overlay view (an extension's popup), and the page's own main-frame document is never asked about.
+//! [`PageScripts`] gives for its address (`AddScriptToExecuteOnDocumentCreated`, added as the navigation starts).
+//! That add is the script's only way into a document, so it runs once per document with no mark on the page's
+//! `window` (a mark would be readable by every site). Only a tab's page is filtered, never an overlay view (an
+//! extension's popup), and the page's own main-frame document is never asked about.
 //! Once the main frame's document is parsed, its class names and ids are read (a script of ours, so the page never
 //! talks to the app) and the scripter's generic hide rules for them are run in it.
 //!
@@ -18,8 +20,8 @@ use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    CallDevToolsProtocolMethodCompletedHandler, ContentLoadingEventHandler,
-    DOMContentLoadedEventHandler, WebResourceRequestedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, DOMContentLoadedEventHandler,
+    WebResourceRequestedEventHandler,
 };
 use windows::core::{Interface, PCWSTR, PWSTR, w};
 
@@ -190,9 +192,6 @@ struct Current {
     id: Option<String>,
     /// Counts the swaps: an answer for an older one removes its script at once.
     seq: u64,
-    /// The script, run once more as the document starts to load, in case the engine made the document before
-    /// the add was done (the script runs once per document: it marks the window).
-    js: Option<String>,
 }
 
 /// One page's scripts from the app's [`PageScripts`].
@@ -225,7 +224,6 @@ impl DocScripts {
             // SAFETY: a live view; `old` is NUL-terminated and outlives the call.
             let _ = unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(old.as_ptr())) };
         }
-        cur.js.clone_from(&js);
         let Some(js) = js else {
             return;
         };
@@ -259,22 +257,6 @@ impl DocScripts {
         if let Err(e) = r {
             log::warn!("the page's script could not be added: {}", e.message());
         }
-    }
-
-    /// Runs the address's script once more as the document starts to load (it does nothing when it already ran).
-    pub(crate) fn hear_loading(&self, webview: &ICoreWebView2) {
-        let current = Rc::clone(&self.current);
-        let h = ContentLoadingEventHandler::create(Box::new(move |w, _args| {
-            let Some(w) = w else { return Ok(()) };
-            let js = current.try_borrow().ok().and_then(|c| c.js.clone());
-            if let Some(js) = js {
-                evaluate(&w, &js, |_| {});
-            }
-            Ok(())
-        }));
-        let mut token = 0i64;
-        // SAFETY: `webview` and the handler are live COM objects.
-        let _ = unsafe { webview.add_ContentLoading(&h, &mut token) };
     }
 }
 
