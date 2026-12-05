@@ -305,6 +305,8 @@ struct Ctl {
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
+    /// The centered bar's fade-out (PR 13): its end brings the live page back.
+    omni_timer: slint::Timer,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
     front: Option<String>,
     /// The last e2e command done.
@@ -436,7 +438,8 @@ impl Ctl {
                         app.invoke_focus_address();
                     }
                 }
-                UiAct::FocusOmni => {
+                UiAct::FocusOmni | UiAct::SelectOmni => {
+                    let fresh = matches!(act, UiAct::FocusOmni);
                     if let Some(app) = self.app.upgrade() {
                         if !self.e2e {
                             // SAFETY: SetFocus on our own live window, from its own thread.
@@ -449,7 +452,12 @@ impl Ctl {
                         // The bar is made visible first, so its field can take the keys at once (it shows once the
                         // page's still covers the page).
                         app.set_omni_open(true);
-                        app.invoke_focus_omni();
+                        if fresh {
+                            app.invoke_focus_omni();
+                        } else {
+                            // Open already (Ctrl+L again): its text and list stay, the text selected again.
+                            app.invoke_reselect_omni();
+                        }
                     }
                 }
                 UiAct::FocusPage => {
@@ -1363,23 +1371,57 @@ impl Ctl {
         }
     }
 
-    /// The centered bar fades out (PR 13): not when Windows' "Animation effects" are off.
+    /// The centered bar fades out (PR 13): not when the window's motions are off (`Motion.reduce`, Windows'
+    /// "Animation effects" at start; never under --e2e). One source, so the bar and every other motion agree.
     fn omni_fade(&self) -> bool {
-        self.e2e || !animations_off()
+        self.app
+            .upgrade()
+            .is_none_or(|app| !app.global::<Motion>().get_reduce())
     }
 
     /// The centered bar was closed by `acts`' call (`Shell::close_omni` and its kin): while it fades out over the
-    /// still, a timer waits for the fade's end, then the live page comes back and takes the keys.
+    /// still, a timer waits for the fade's end, then the live page comes back and what is in front takes the keys.
+    /// One timer, started again by each close: a close, a reopen and a close within the fade leave only the last
+    /// fade's end, so an earlier one cannot end the later fade early.
     fn omni_closed(&mut self, acts: Vec<UiAct>) {
         if self.shell.omni() == shell::Omni::Closing {
-            slint::Timer::single_shot(OMNI_FADE, || {
-                with_ctl(|c| {
-                    let acts = c.shell.finish_omni();
-                    c.apply(acts);
-                })
-            });
+            self.omni_timer
+                .start(slint::TimerMode::SingleShot, OMNI_FADE, || {
+                    with_ctl(Ctl::omni_faded)
+                });
         }
         self.apply(acts);
+    }
+
+    /// The centered bar's fade is over. When another control took the keys during the fade (a click on the toolbar
+    /// field, the terminal, the find row), it keeps them: the page comes back live without taking them.
+    fn omni_faded(&mut self) {
+        let mut acts = self.shell.finish_omni();
+        let taken = self.app.upgrade().is_some_and(|app| {
+            app.get_address_focused()
+                || app.get_find_focused()
+                || app.get_term_focused()
+                || app.get_downloads_focused()
+                || app.get_shield_focused()
+                || app.get_extensions_focused()
+        });
+        if taken {
+            acts.clear();
+        }
+        self.apply(acts);
+    }
+
+    /// The centered bar's field lost the keys while it was open: to another control in the window (a Tab, a click
+    /// on the toolbar field or the terminal), the bar closes. Not when the whole window lost the keys to another
+    /// app: the bar stays, and its field has them again when the window comes back.
+    fn omni_blurred(&mut self) {
+        // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
+        let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if !self.e2e && front as isize != self.hwnd {
+            return;
+        }
+        let acts = self.shell.close_omni(self.omni_fade());
+        self.omni_closed(acts);
     }
 
     /// Enter in the centered bar.
@@ -2444,6 +2486,7 @@ fn wire_records(app: &AppWindow) {
     };
     app.on_omni_escape(close);
     app.on_omni_dismissed(close);
+    app.on_omni_blurred(|| with_ctl(Ctl::omni_blurred));
     app.on_omni_picked(|i| {
         with_ctl(move |c| {
             let i = usize::try_from(i).unwrap_or(usize::MAX);
@@ -3067,6 +3110,7 @@ fn start(
         still: (0, None),
         tip_want: None,
         tip_timer: slint::Timer::default(),
+        omni_timer: slint::Timer::default(),
         front: None,
         cmd_done: 0,
         store,

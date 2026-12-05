@@ -404,28 +404,42 @@ Scope:
 - Ctrl+L opens a floating address bar (`ui/omni.slint`) centered across the window, in its upper third (18 % down,
   under the address row), 640 px wide at most (48 px less than the window when narrower), rounded, raised with a
   layered shadow (the software renderer draws no blur), in the theme's tokens. The page area dims (black at 32 %). It
-  opens with the page's address selected. Ctrl+L again selects it again. Ctrl+T, a new tab and a click on the toolbar
-  field keep the inline field.
+  opens with the page's address selected. Ctrl+L again selects it again (the text typed, the list and the row picked
+  stay). Ctrl+T, a new tab and a click on the toolbar field keep the inline field.
 - Its list: open tabs that hold every typed word ("Switch to tab", 3 at most, not the front tab, first), then the
-  history and bookmarks from the existing suggestions (a record at an open tab's address is not listed twice), each
-  with its site's mark (PR 12). Up and down, Enter, a click on a row; Escape or a click outside closes it and the page
-  takes the keys. Another chord from it closes it at once.
+  history and bookmarks from the existing suggestions (a record of an open tab's page, fragment aside, is not listed
+  twice), each with its site's mark (PR 12). Up and down, Enter, a click on a row; Escape or a click on the dimmed page
+  area closes it (the title row, its buttons, the sidebar and the terminal take their own clicks). Its field losing
+  the keys to another control in the window (Tab, a click on the toolbar field or the terminal) closes it; the window
+  losing the keys to another app does not. Once it is gone, what is in front takes the keys: an open history,
+  shield, extensions or downloads page, else the page, or the toolbar field for a blank tab; a control that took the
+  keys during the fade keeps them. Another chord from it closes it at once.
 - The page is a child window: the bar counts as an overlay (`Shell::overlay_open`), so the page's still is taken and
   the view hidden; the bar's entrance (fade and a slight grow, 140 ms through `Motion.d`) starts once the still covers
   the page. It fades out over the still (`Omni::Closing`); the window brings the live page back when the fade is over
-  (`finish_omni`, 160 ms), so it is seen and nothing flickers. `Motion.reduce` (new) is set from Windows' "Animation
-  effects": off, every motion in the window is 0 ms and the bar closes at once.
+  (`finish_omni`, 160 ms, one timer that each close starts again), so it is seen and nothing flickers. `Motion.reduce`
+  (new) is set from Windows' "Animation effects" at start: off, every motion in the window is 0 ms and the bar closes
+  at once (the bar reads the same `Motion.reduce`, so a change of the setting while the app runs shows after a
+  restart, for the bar and every other motion alike).
 
 Tests:
 - Unit: `match_tabs` (every word, title or address, not the front or a blank tab, 3 at most); the list's order and
   selection over tabs and records, no record twice; the shell's bar: Ctrl+L over the still, a reopen during the fade,
   the fade's end live, Enter (and a refused text that keeps it open), "Switch to tab" (no load, no new tab), a click on
-  a record's row, the toolbar field with no tabs, another chord closing it.
+  a record's row, the toolbar field with no tabs, another chord closing it, Ctrl+L again keeping the text, list and
+  row, the keys going to the history page or the toolbar field (blank tab) after it; a record of an open tab's page
+  (fragment aside) listed once, and back when the tab no longer matches.
 - E2E `omni-bar`: Ctrl+L shows the bar over the still (the view hidden), centered, in the upper third, at most 640 px,
   the page's address in it and the keys in its field; typing offers the other tab, Down and Enter switch to it; an
   address typed and Enter goes there, the page live; Escape closes it (and its fade ends); a click outside closes it; a
-  click on the toolbar field gives that field the keys and opens no bar. Shots: `omni-bar-open.png`, `omni-bar.png`.
-  `tabs-nav` checks Ctrl+L gives the bar the keys.
+  real click on the tab's row switches to it; a click on the toolbar field gives that field the keys and opens no bar.
+  Shots: `omni-bar-open.png`, `omni-bar.png`, `omni-bar-click.png`, `omni-bar-closed.png`. `tabs-nav` checks Ctrl+L
+  gives the bar the keys.
+- Known gaps (not checked end to end): the no-fade close (`Motion.reduce` is never on under `--e2e`, which waits on the
+  motions it checks; only the shell's half has a unit test); the real hand-off of the keys from the page (`SetFocus`
+  is skipped under `--e2e`, as for the other fields); the width of 48 px less than a narrow window (the test window is
+  wide); another chord from the bar and the keys' place over the other pages (unit tests only); the close when the
+  field loses the keys (window glue, not tested).
 
 Acceptance checks:
 - The shots looked at by eye; the gates of build rule 11 pass.

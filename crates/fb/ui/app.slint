@@ -101,6 +101,8 @@ export component AppWindow inherits Window {
     callback omni-escape();
     callback omni-dismissed();
     callback omni-picked(int);
+    // The centered bar's field lost the keys while it was open.
+    callback omni-blurred();
     // The history page.
     in property <bool> history-open;
     in property <[HistRow]> history-rows;
@@ -354,6 +356,8 @@ export component AppWindow inherits Window {
     public function focus-address() { bar.focus-address(); }
     // The centered bar takes the keys, the page's address in it, selected (PR 13).
     public function focus-omni() { omni.show(root.url); }
+    // Ctrl+L with the centered bar open: the keys back in its field, its text selected; text and list stay.
+    public function reselect-omni() { omni.reselect(); }
     // The tab in front changed: the address field shows its address.
     public function show-address() { bar.show-address(); }
     // Lets the address field go (the page takes the keys back).
@@ -679,6 +683,8 @@ export component AppWindow inherits Window {
             typed(t) => { root.typed(t); }
             move(d) => { root.suggest-move(d); }
             picked(i) => { root.omni-picked(i); }
+            blurred => { root.omni-blurred(); }
+            let-go => { keys.focus(); }
         }
     }
 

@@ -1,8 +1,8 @@
 //! The centered address bar (PR 13). `omni-bar`: Ctrl+L opens the bar centered in the window, in its upper third,
 //! over the page's still (the page's view hidden), with the page's address in it and the keys in its field. Typing
 //! offers an open tab ("Switch to tab") and Enter on it brings that tab to the front. Typing an address and Enter
-//! goes there; Escape closes the bar; a click outside it closes it; each time the page is live again with its view
-//! shown. A click on the toolbar's own field types there and opens no centered bar. A shot of the open bar with its
+//! goes there; Escape closes the bar; a click outside it closes it; a real click on the tab's row switches to it;
+//! each time the page is live again with its view shown. A click on the toolbar's own field types there and opens no centered bar. A shot of the open bar with its
 //! list is written (`--shots <folder>` keeps it; else the run's profile).
 
 use std::path::PathBuf;
@@ -73,6 +73,11 @@ fn gone(run: &mut Run, path: &std::path::Path) -> Result<Value, String> {
     let t0 = Instant::now();
     loop {
         let s = run.cmd(json!({"do": "snapshot", "path": want}))?;
+        check(
+            s["snapshot"]["error"].is_null() && s["snapshot"]["path"] == want.as_str(),
+            &format!("the closed bar's shot written ({})", s["snapshot"]),
+            &s,
+        )?;
         if omni(&s)["drawn"] == false && f(&omni(&s)["shown"]) <= 0.001 {
             return Ok(s);
         }
@@ -231,6 +236,26 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the bar for a click outside", WAIT, shown)?;
     run.cmd(json!({"do": "click-page"}))?;
     run.wait_for("the bar closed by a click outside", WAIT, live_again)?;
+
+    // A real click on the tab's row in the bar's list (its rows' place and their click areas): the tab comes to
+    // the front.
+    run.key("ctrl+l")?;
+    run.wait_for("the bar for a click on a row", WAIT, shown)?;
+    run.cmd(json!({"do": "type-here", "text": "page b"}))?;
+    run.wait_for("the other tab offered for a click", WAIT, |s| {
+        shown(s)
+            && s["records"]["tab_hits"]
+                .as_array()
+                .is_some_and(|h| h.len() == 1 && h[0]["url"] == page_b.as_str())
+    })?;
+    // The click lands only once the entrance is over (the rows take clicks while the bar is open).
+    let path = shot_path(ctx, &run, "omni-bar-click")?;
+    settle(&mut run, &path)?;
+    run.cmd(json!({"do": "click-suggestion", "index": 0}))?;
+    let s = run.wait_for("switched to the other tab by a click", WAIT, |s| {
+        active(s) == "t2" && front_title(s, "fb-e2e page b") && live_again(s)
+    })?;
+    check(tabs(&s).len() == 2, "a click on a row opens no tab", &s)?;
 
     // A click on the toolbar's field types there: no centered bar.
     run.cmd(json!({"do": "click-address"}))?;

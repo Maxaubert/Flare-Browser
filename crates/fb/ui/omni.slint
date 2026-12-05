@@ -135,11 +135,28 @@ export component OmniBar inherits Rectangle {
     callback typed(string);
     callback move(int);
     callback picked(int);
+    // Its field lost the keys while it is open (a Tab, a click on another field): the window decides whether that
+    // closes it.
+    callback blurred();
+    // It closed with the keys still in its field: the window takes them, so the hidden field holds none.
+    callback let-go();
     // Opens with `url` in the field, selected, and the keys in the field.
     public function show(url: string) {
         root.text = url;
         input.focus();
         input.select-all();
+    }
+    // Open already (Ctrl+L again): the keys come back to its field and its text is selected again; the text and
+    // the list stay.
+    public function reselect() {
+        input.focus();
+        input.select-all();
+    }
+
+    changed open => {
+        if (!root.open && input.has-focus) {
+            root.let-go();
+        }
     }
 
     // 0: gone, 1: fully shown. It heads for 1 once the page's still covers the page, and back to 0 on close.
@@ -148,10 +165,15 @@ export component OmniBar inherits Rectangle {
     // Made always (its field keeps the keys from the first moment), drawn only while open or fading.
     visible: root.open || root.grow > 0.001;
 
-    // A click anywhere outside the bar closes it.
-    // Only while open: a bar that fades out (or is left undrawn) takes no clicks from the window under it.
+    // A click on the dimmed page area outside the bar closes it. The window's chrome (the title row and its buttons,
+    // the sidebar, the terminal) stays outside it and takes its own clicks. Only while the bar shows: a bar that
+    // fades out (or is not drawn yet) takes no clicks from the window under it.
     TouchArea {
-        enabled: root.open;
+        x: root.dim-x;
+        y: root.dim-y;
+        width: root.dim-w;
+        height: root.dim-h;
+        enabled: root.open && root.covered;
         clicked => {
             if (root.open) {
                 root.dismissed();
@@ -226,7 +248,8 @@ export component OmniBar inherits Rectangle {
             width: parent.width - self.x - Px.snap(18px);
             height: OmniLook.input-h;
             capture-key-pressed(event) => {
-                // Fading out: the keys do nothing more here.
+                // Closed: the keys do nothing more here (a guard only: `let-go` takes the keys from the field as
+                // it closes, so they do not stay in a hidden field; a reject would type into it).
                 if (!root.open) {
                     return accept;
                 }
@@ -263,6 +286,11 @@ export component OmniBar inherits Rectangle {
                 edited => {
                     if (root.open) {
                         root.typed(self.text);
+                    }
+                }
+                changed has-focus => {
+                    if (!self.has-focus && root.open) {
+                        root.blurred();
                     }
                 }
             }

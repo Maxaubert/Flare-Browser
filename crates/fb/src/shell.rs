@@ -100,6 +100,9 @@ pub enum UiAct {
     FocusAddress,
     /// The centered address bar opens and takes the keys, the page's address selected (Ctrl+L, PR 13).
     FocusOmni,
+    /// Ctrl+L with the centered bar open: the keys come back to its field and its text is selected again; the
+    /// text typed and the list stay.
+    SelectOmni,
     /// The page in front takes the keys.
     FocusPage,
     /// The history page's search field takes the keys.
@@ -1921,7 +1924,7 @@ impl Shell {
         let mut acts = self.on_chord(chord);
         self.follow_overlay(Instant::now());
         if acts.is_empty() {
-            acts.push(UiAct::FocusPage);
+            acts.push(self.focus_under_omni());
         }
         acts
     }
@@ -2544,20 +2547,37 @@ impl Shell {
     }
 
     /// Ctrl+L: the centered bar opens over the page (its still), the page's address selected in it. Open already,
-    /// it stays and its text is selected again.
+    /// it stays and its text is selected again: the text typed, the list and the row the arrows picked stay.
     pub fn open_omni(&mut self) -> Vec<UiAct> {
         if self.active().is_none() {
             return Vec::new();
         }
-        if self.omni != Omni::Open {
-            // The inline field's list and the menus close; the pages over the page area stay under the bar.
-            self.lib.end_suggest();
-            self.close_menu();
-            self.close_bookmark_menu();
-            self.omni = Omni::Open;
-            self.follow_overlay(Instant::now());
+        if self.omni == Omni::Open {
+            return vec![UiAct::SelectOmni];
         }
+        // The inline field's list and the menus close; the pages over the page area stay under the bar.
+        self.lib.end_suggest();
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.omni = Omni::Open;
+        self.follow_overlay(Instant::now());
         vec![UiAct::FocusOmni]
+    }
+
+    /// Where the keys go once the centered bar is gone: the page open over the page area (history, shield,
+    /// extensions, downloads), else the tab in front's page, or the toolbar field for a blank tab.
+    fn focus_under_omni(&self) -> UiAct {
+        if self.lib.history_open() {
+            UiAct::FocusHistory
+        } else if self.shield.is_open() {
+            UiAct::FocusShield
+        } else if self.exts.is_open() {
+            UiAct::FocusExtensions
+        } else if self.downloads.is_open() {
+            UiAct::FocusDownloads
+        } else {
+            self.focus_front()
+        }
     }
 
     /// Escape, a click outside it, or Enter: the centered bar closes. `fade`: it fades out over the still first
@@ -2574,7 +2594,9 @@ impl Shell {
         self.finish_omni()
     }
 
-    /// The centered bar's fade is over: the page comes back live and takes the keys. Nothing when it was opened
+    /// The centered bar's fade is over: the page comes back live, and what is in front takes the keys (an open
+    /// history, shield, extensions or downloads page, else the page, or the toolbar field for a blank tab; see
+    /// `focus_under_omni`). Nothing when it was opened
     /// again (or closed another way) in the meantime.
     pub fn finish_omni(&mut self) -> Vec<UiAct> {
         if self.omni != Omni::Closing {
@@ -2582,7 +2604,7 @@ impl Shell {
         }
         self.omni = Omni::Closed;
         self.follow_overlay(Instant::now());
-        vec![UiAct::FocusPage]
+        vec![self.focus_under_omni()]
     }
 
     /// Enter in the centered bar: the row the arrows picked (an open tab comes to the front), else the text, as
@@ -2626,7 +2648,7 @@ impl Shell {
         // `pick` brought it to the front (which ends the bar's still); a tab gone since gives nothing.
         self.follow_overlay(Instant::now());
         if acts.is_empty() {
-            vec![UiAct::FocusPage]
+            vec![self.focus_under_omni()]
         } else {
             acts
         }
@@ -3708,7 +3730,7 @@ mod tests {
         assert_eq!(s.phase(), Phase::Still);
         assert!(s.view().show_still && !visible(&fake, "t3"));
         // Ctrl+L again: it stays open, its text selected again.
-        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::FocusOmni]);
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::SelectOmni]);
         assert_eq!(s.omni(), Omni::Open);
         // Escape: it fades out over the still, the page still hidden...
         assert!(s.close_omni(true).is_empty());
@@ -3730,6 +3752,59 @@ mod tests {
         assert!(visible(&fake, "t3"));
         // Closed already: nothing.
         assert!(s.close_omni(true).is_empty());
+    }
+
+    #[test]
+    fn ctrl_l_again_keeps_the_text_typed_its_list_and_the_row_picked() {
+        let (mut s, _, seen) = three();
+        s.set_clock(clock);
+        s.open_omni();
+        drain(&mut s, &seen);
+        s.address_typed("127.0.0.1 /a");
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            fb_store::Answer::Suggest(vec![fb_store::Suggestion {
+                url: "http://127.0.0.1:1/a/more".into(),
+                title: "A".into(),
+                visits: 3,
+                bookmarked: false,
+                score: 1.0,
+            }]),
+        );
+        s.suggest_move(1);
+        s.suggest_move(1);
+        let before = s.records();
+        assert_eq!(before.suggest_selected, Some(1));
+        // Only selects the field's text again: no reset to the page's address, so the list and the row stay.
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::SelectOmni]);
+        assert_eq!(s.omni(), Omni::Open);
+        let after = s.records();
+        assert_eq!(after.tab_hits, before.tab_hits);
+        assert_eq!(after.suggestions, before.suggestions);
+        assert_eq!(after.suggest_selected, Some(1));
+    }
+
+    #[test]
+    fn the_keys_go_to_what_is_in_front_once_the_bar_is_gone() {
+        let (mut s, _, seen) = three();
+        // Over the history page: its search field takes them, not the hidden page.
+        assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::FocusOmni]);
+        drain(&mut s, &seen);
+        assert_eq!(s.close_omni(false), [UiAct::FocusHistory]);
+        assert!(s.library().history_open());
+        // At the end of a fade too.
+        s.open_omni();
+        drain(&mut s, &seen);
+        s.close_omni(true);
+        assert_eq!(s.finish_omni(), [UiAct::FocusHistory]);
+        // A blank tab: the toolbar field takes them.
+        assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+        drain(&mut s, &seen);
+        s.open_omni();
+        drain(&mut s, &seen);
+        assert_eq!(s.close_omni(false), [UiAct::FocusAddress]);
     }
 
     #[test]

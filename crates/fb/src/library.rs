@@ -45,6 +45,8 @@ struct Suggest {
     text: String,
     /// The question asked for it.
     token: u64,
+    /// The store's answer as it came, and the rows shown from it (without the records an open tab's row offers).
+    answer: Vec<Suggestion>,
     items: Vec<Suggestion>,
     /// Open tabs whose title or address holds every typed word ("Switch to tab", the centered bar only, PR 13):
     /// they come first in the list, before the records.
@@ -54,11 +56,27 @@ struct Suggest {
 }
 
 impl Suggest {
-    /// A record whose address an open tab's row already offers is not listed twice.
+    /// A record whose page an open tab's row already offers is not listed twice. The rows are made again from the
+    /// whole answer each time, so a record left out for a tab comes back when that tab no longer matches.
     fn drop_open_tabs(&mut self) {
         let tabs = &self.tabs;
-        self.items.retain(|s| !tabs.iter().any(|t| t.url == s.url));
+        self.items = self
+            .answer
+            .iter()
+            .filter(|s| !tabs.iter().any(|t| same_page(&t.url, &s.url)))
+            .cloned()
+            .collect();
     }
+}
+
+/// Two addresses of the same page for the list: equal once a fragment (`#...`) is left off. The store and the tabs
+/// both hold the engine's own form of an address (its host already lower case, `/` after a bare host), so nothing
+/// else needs to be made alike.
+fn same_page(a: &str, b: &str) -> bool {
+    fn page(u: &str) -> &str {
+        u.split_once('#').map_or(u, |(p, _)| p)
+    }
+    page(a) == page(b)
 }
 
 /// How many open tabs the centered bar's list offers at most (PR 13).
@@ -256,7 +274,7 @@ impl Library {
             Answer::Suggest(items)
                 if self.suggest.token == token && !self.suggest.text.is_empty() =>
             {
-                self.suggest.items = items;
+                self.suggest.answer = items;
                 self.suggest.selected = None;
                 self.suggest.drop_open_tabs();
                 true
@@ -862,6 +880,40 @@ mod tests {
             title: String::new(),
         }]);
         assert!(!l.suggesting());
+    }
+
+    #[test]
+    fn a_record_of_an_open_tabs_page_is_left_out_and_comes_back_when_the_tab_goes() {
+        let mut l = loaded();
+        l.typed("news", 1);
+        let (token, _) = last_read(&mut l);
+        let hit = TabHit {
+            id: "t2".into(),
+            url: "https://news.example/a#top".into(),
+            title: "News".into(),
+        };
+        l.set_tab_hits(vec![hit]);
+        l.on_answer(
+            token,
+            Answer::Suggest(vec![
+                suggestion("https://news.example/a"),
+                suggestion("https://news.example/a#more"),
+                suggestion("https://news.example/b"),
+            ]),
+        );
+        // Only the fragment differs: the same page, listed once (as the tab's row).
+        assert_eq!(
+            l.suggestions()
+                .iter()
+                .map(|s| s.url.as_str())
+                .collect::<Vec<_>>(),
+            ["https://news.example/b"]
+        );
+        // The tab no longer matches (no new answer comes): its page's records are listed again.
+        l.set_tab_hits(Vec::new());
+        assert_eq!(l.suggestions().len(), 3);
+        assert!(same_page("https://x/#a", "https://x/"));
+        assert!(!same_page("https://x/a", "https://x/b"));
     }
 
     #[test]
