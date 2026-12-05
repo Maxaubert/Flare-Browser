@@ -67,7 +67,9 @@ use fb_web::{
 
 use crate::downloads::{DOWNLOADS_TOKEN, Downloads, Mark};
 use crate::extensions::{EngineOp, ExtDone, ExtJob, Extensions, Settle};
-use crate::library::{BookmarkAct, BookmarkRow, HistoryPage, Library, StoreOp, now_ms};
+use crate::library::{
+    BookmarkAct, BookmarkRow, HistoryPage, Library, Picked, StoreOp, TabHit, match_tabs, now_ms,
+};
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
 /// The page a new tab opens.
@@ -94,8 +96,13 @@ struct ScrollRead {
 #[allow(clippy::enum_variant_names)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiAct {
-    /// The address field takes the keys, its text selected (Ctrl+L, a new tab).
+    /// The address field takes the keys, its text selected (a new tab, a click on it).
     FocusAddress,
+    /// The centered address bar opens and takes the keys, the page's address selected (Ctrl+L, PR 13).
+    FocusOmni,
+    /// Ctrl+L with the centered bar open: the keys come back to its field and its text is selected again; the
+    /// text typed and the list stay.
+    SelectOmni,
     /// The page in front takes the keys.
     FocusPage,
     /// The history page's search field takes the keys.
@@ -367,6 +374,19 @@ pub struct ShellView {
     pub ext_popup: Option<String>,
     /// The page in front is a store detail page: the address row offers "Add to Flare Browser" (PR 11).
     pub store_add: bool,
+    /// The centered address bar is open (Ctrl+L, PR 13); false while it fades out.
+    pub omni: bool,
+}
+
+/// The centered address bar (Ctrl+L, PR 13). It covers the page with its still while it is open, and while it fades
+/// out: the page comes back live only once the fade is over, so the fade is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Omni {
+    #[default]
+    Closed,
+    Open,
+    /// Fading out over the still; [`Shell::finish_omni`] ends it.
+    Closing,
 }
 
 /// The Chrome Web Store as the shell uses it (PR 11): its home page, and which pages count as its detail pages.
@@ -415,9 +435,12 @@ impl StoreSite {
 /// history and rebuild the bookmark rows on every event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordsView {
-    /// The address bar's suggestions (none: the list is closed), and the one the arrows picked.
+    /// The address bar's suggestions (none: the list is closed), and the one the arrows picked (counted over the
+    /// whole list: the open tabs' rows, then these).
     pub suggestions: Vec<fb_store::Suggestion>,
     pub suggest_selected: Option<usize>,
+    /// The open tabs that match the text in the centered bar ("Switch to tab"), first in its list (PR 13).
+    pub tab_hits: Vec<TabHit>,
     /// The history page, while it is open.
     pub history: Option<HistoryPage>,
     /// The sidebar's bookmark rows.
@@ -548,6 +571,8 @@ pub struct Shell {
     scroll_reads: BTreeMap<u64, ScrollRead>,
     /// The last own script id used.
     own_seq: u64,
+    /// The centered address bar (PR 13).
+    omni: Omni,
 }
 
 impl Shell {
@@ -608,6 +633,7 @@ impl Shell {
             restore: BTreeMap::new(),
             scroll_reads: BTreeMap::new(),
             own_seq: OWN_SCRIPTS,
+            omni: Omni::Closed,
         }
     }
 
@@ -936,6 +962,7 @@ impl Shell {
             extensions_open: self.exts.is_open(),
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
             store_add: self.store_page().is_some(),
+            omni: self.omni == Omni::Open,
         }
     }
 
@@ -954,6 +981,7 @@ impl Shell {
         RecordsView {
             suggestions: self.lib.suggestions().to_vec(),
             suggest_selected: self.lib.selected(),
+            tab_hits: self.lib.tab_hits().to_vec(),
             history: self.lib.history().cloned(),
             bookmarks: self.lib.bookmark_rows(),
             bookmark_menu: self
@@ -1100,6 +1128,8 @@ impl Shell {
         // the new front page is not left hidden under them.
         self.lib.close_history();
         self.lib.end_suggest();
+        // The centered bar belonged to the page before too (a tab it switched to, Ctrl+T from it).
+        self.omni = Omni::Closed;
         self.downloads.set_open(false);
         self.exts.set_open(false);
         self.bookmark_menu = None;
@@ -1275,7 +1305,8 @@ impl Shell {
     /// An overlay is open over the page: the menu, a tooltip, the suggestions, the history page or the
     /// bookmark menu.
     fn overlay_open(&self) -> bool {
-        self.menu.is_some()
+        self.omni != Omni::Closed
+            || self.menu.is_some()
             || self.tip
             || self.lib.suggesting()
             || self.lib.history_open()
@@ -1341,8 +1372,13 @@ impl Shell {
     /// The address field's Enter: an address or a search, in the tab in front. Text that may not open
     /// (`javascript:`, `file:`) is refused and changes nothing. True when the page goes somewhere.
     pub fn submit_address(&mut self, text: &str) -> bool {
-        let picked = self.lib.selected().and_then(|i| self.lib.suggestion_url(i));
+        let picked = self.lib.selected().and_then(|i| self.lib.pick(i));
         self.end_suggest();
+        let picked = match picked {
+            Some(Picked::Tab(id)) => return !self.pick(&id).is_empty(),
+            Some(Picked::Url(u)) => Some(u),
+            None => None,
+        };
         let text = picked.as_deref().unwrap_or(text);
         let url = match address_or_search(text) {
             Ok(u) => u,
@@ -1878,6 +1914,22 @@ impl Shell {
         if repeat && !repeats(chord) {
             return Vec::new();
         }
+        // Another chord from the centered bar closes it at once (no fade: the chord's own result shows), and the
+        // page takes the keys unless the chord gives them to something else.
+        if chord == Chord::Address || self.omni == Omni::Closed {
+            return self.on_chord(chord);
+        }
+        self.omni = Omni::Closed;
+        self.lib.end_suggest();
+        let mut acts = self.on_chord(chord);
+        self.follow_overlay(Instant::now());
+        if acts.is_empty() {
+            acts.push(self.focus_under_omni());
+        }
+        acts
+    }
+
+    fn on_chord(&mut self, chord: Chord) -> Vec<UiAct> {
         self.close_menu();
         self.close_bookmark_menu();
         let before = self.active().map(str::to_string);
@@ -1890,7 +1942,7 @@ impl Shell {
                     None => Vec::new(),
                 };
             }
-            Chord::Address => return vec![UiAct::FocusAddress],
+            Chord::Address => return self.open_omni(),
             Chord::Reload => self.go(Nav::Reload),
             Chord::Back => self.go(Nav::Back),
             Chord::Forward => self.go(Nav::Forward),
@@ -2468,7 +2520,138 @@ impl Shell {
     pub fn address_typed(&mut self, text: &str) {
         let now = (self.clock)();
         self.lib.typed(text, now);
+        // The centered bar offers the open tabs that match too ("Switch to tab").
+        if self.omni == Omni::Open {
+            let front = self.active();
+            let tabs: Vec<(&str, &str, &str)> = self
+                .tabs
+                .tabs()
+                .iter()
+                .filter_map(|t| {
+                    self.pages
+                        .get(&t.id)
+                        .map(|p| (t.id.as_str(), p.url.as_str(), p.title.as_str()))
+                })
+                .collect();
+            let hits = match_tabs(text, tabs, front, START_PAGE);
+            self.lib.set_tab_hits(hits);
+        }
         self.follow_overlay(Instant::now());
+    }
+
+    // ---- the centered address bar (Ctrl+L, PR 13) ----
+
+    /// The centered bar now.
+    pub fn omni(&self) -> Omni {
+        self.omni
+    }
+
+    /// Ctrl+L: the centered bar opens over the page (its still), the page's address selected in it. Open already,
+    /// it stays and its text is selected again: the text typed, the list and the row the arrows picked stay.
+    pub fn open_omni(&mut self) -> Vec<UiAct> {
+        if self.active().is_none() {
+            return Vec::new();
+        }
+        if self.omni == Omni::Open {
+            return vec![UiAct::SelectOmni];
+        }
+        // The inline field's list and the menus close; the pages over the page area stay under the bar.
+        self.lib.end_suggest();
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.omni = Omni::Open;
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusOmni]
+    }
+
+    /// Where the keys go once the centered bar is gone: the page open over the page area (history, shield,
+    /// extensions, downloads), else the tab in front's page, or the toolbar field for a blank tab.
+    fn focus_under_omni(&self) -> UiAct {
+        if self.lib.history_open() {
+            UiAct::FocusHistory
+        } else if self.shield.is_open() {
+            UiAct::FocusShield
+        } else if self.exts.is_open() {
+            UiAct::FocusExtensions
+        } else if self.downloads.is_open() {
+            UiAct::FocusDownloads
+        } else {
+            self.focus_front()
+        }
+    }
+
+    /// Escape, a click outside it, or Enter: the centered bar closes. `fade`: it fades out over the still first
+    /// (the window calls [`Shell::finish_omni`] when the fade is over); else the page comes back live now.
+    pub fn close_omni(&mut self, fade: bool) -> Vec<UiAct> {
+        if self.omni != Omni::Open {
+            return Vec::new();
+        }
+        self.lib.end_suggest();
+        self.omni = Omni::Closing;
+        if fade {
+            return Vec::new();
+        }
+        self.finish_omni()
+    }
+
+    /// The centered bar's fade is over: the page comes back live, and what is in front takes the keys (an open
+    /// history, shield, extensions or downloads page, else the page, or the toolbar field for a blank tab; see
+    /// `focus_under_omni`). Nothing when it was opened
+    /// again (or closed another way) in the meantime.
+    pub fn finish_omni(&mut self) -> Vec<UiAct> {
+        if self.omni != Omni::Closing {
+            return Vec::new();
+        }
+        self.omni = Omni::Closed;
+        self.follow_overlay(Instant::now());
+        vec![self.focus_under_omni()]
+    }
+
+    /// Enter in the centered bar: the row the arrows picked (an open tab comes to the front), else the text, as
+    /// the inline field's Enter. A refused text keeps the bar open.
+    pub fn submit_omni(&mut self, text: &str, fade: bool) -> Vec<UiAct> {
+        if self.omni != Omni::Open {
+            return Vec::new();
+        }
+        let picked = self.lib.selected().and_then(|i| self.lib.pick(i));
+        if let Some(Picked::Tab(id)) = picked {
+            return self.switch_from_omni(&id);
+        }
+        if !self.submit_address(text) {
+            return Vec::new();
+        }
+        self.close_omni(fade)
+    }
+
+    /// A click on the row at `index` of the centered bar's list.
+    pub fn pick_omni(&mut self, index: usize, fade: bool) -> Vec<UiAct> {
+        match self.lib.pick(index) {
+            Some(Picked::Tab(id)) => self.switch_from_omni(&id),
+            Some(Picked::Url(url)) => {
+                self.lib.end_suggest();
+                if let (Some(url), Some(id)) =
+                    (from_records(&url), self.active().map(str::to_string))
+                {
+                    self.go_to(&id, &url);
+                }
+                self.close_omni(fade)
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// "Switch to tab": the bar closes at once and the tab comes to the front (its page, live, takes the keys).
+    fn switch_from_omni(&mut self, id: &str) -> Vec<UiAct> {
+        self.lib.end_suggest();
+        self.omni = Omni::Closed;
+        let acts = self.pick(id);
+        // `pick` brought it to the front (which ends the bar's still); a tab gone since gives nothing.
+        self.follow_overlay(Instant::now());
+        if acts.is_empty() {
+            vec![self.focus_under_omni()]
+        } else {
+            acts
+        }
     }
 
     /// The address field let the keys go (or Enter, or Escape): the suggestions close.
@@ -2488,8 +2671,18 @@ impl Shell {
 
     /// A click on the suggestion at `index`: the page in front goes there.
     pub fn pick_suggestion(&mut self, index: usize) -> Vec<UiAct> {
-        let Some(url) = self.lib.suggestion_url(index) else {
-            return Vec::new();
+        let url = match self.lib.pick(index) {
+            Some(Picked::Url(url)) => url,
+            Some(Picked::Tab(id)) => {
+                self.end_suggest();
+                let acts = self.pick(&id);
+                return if acts.is_empty() {
+                    vec![UiAct::FocusPage]
+                } else {
+                    acts
+                };
+            }
+            None => return Vec::new(),
         };
         self.end_suggest();
         let Some(url) = from_records(&url) else {
@@ -3523,6 +3716,226 @@ mod tests {
         fake.probe(tab).is_some_and(|p| p.visible)
     }
 
+    // ---- the centered address bar (PR 13) ----
+
+    #[test]
+    fn ctrl_l_opens_the_centered_bar_over_the_still_and_its_fade_ends_live() {
+        let (mut s, fake, seen) = three();
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::FocusOmni]);
+        assert!(s.view().omni);
+        assert_eq!(s.omni(), Omni::Open);
+        // The page is covered by its still before the bar shows (the view is a window above the bar).
+        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(s.view().show_still && !visible(&fake, "t3"));
+        // Ctrl+L again: it stays open, its text selected again.
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::SelectOmni]);
+        assert_eq!(s.omni(), Omni::Open);
+        // Escape: it fades out over the still, the page still hidden...
+        assert!(s.close_omni(true).is_empty());
+        assert_eq!(s.omni(), Omni::Closing);
+        assert!(!s.view().omni);
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(!visible(&fake, "t3"));
+        // ...and at the fade's end the page is live and takes the keys.
+        assert_eq!(s.finish_omni(), [UiAct::FocusPage]);
+        assert_eq!(s.omni(), Omni::Closed);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        assert!(s.finish_omni().is_empty());
+        // With no fade (Windows' animations off) the page comes back at once.
+        s.open_omni();
+        drain(&mut s, &seen);
+        assert_eq!(s.close_omni(false), [UiAct::FocusPage]);
+        assert_eq!((s.omni(), s.phase()), (Omni::Closed, Phase::Live));
+        assert!(visible(&fake, "t3"));
+        // Closed already: nothing.
+        assert!(s.close_omni(true).is_empty());
+    }
+
+    #[test]
+    fn ctrl_l_again_keeps_the_text_typed_its_list_and_the_row_picked() {
+        let (mut s, _, seen) = three();
+        s.set_clock(clock);
+        s.open_omni();
+        drain(&mut s, &seen);
+        s.address_typed("127.0.0.1 /a");
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            fb_store::Answer::Suggest(vec![fb_store::Suggestion {
+                url: "http://127.0.0.1:1/a/more".into(),
+                title: "A".into(),
+                visits: 3,
+                bookmarked: false,
+                score: 1.0,
+            }]),
+        );
+        s.suggest_move(1);
+        s.suggest_move(1);
+        let before = s.records();
+        assert_eq!(before.suggest_selected, Some(1));
+        // Only selects the field's text again: no reset to the page's address, so the list and the row stay.
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::SelectOmni]);
+        assert_eq!(s.omni(), Omni::Open);
+        let after = s.records();
+        assert_eq!(after.tab_hits, before.tab_hits);
+        assert_eq!(after.suggestions, before.suggestions);
+        assert_eq!(after.suggest_selected, Some(1));
+    }
+
+    #[test]
+    fn the_keys_go_to_what_is_in_front_once_the_bar_is_gone() {
+        let (mut s, _, seen) = three();
+        // Over the history page: its search field takes them, not the hidden page.
+        assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::FocusOmni]);
+        drain(&mut s, &seen);
+        assert_eq!(s.close_omni(false), [UiAct::FocusHistory]);
+        assert!(s.library().history_open());
+        // At the end of a fade too.
+        s.open_omni();
+        drain(&mut s, &seen);
+        s.close_omni(true);
+        assert_eq!(s.finish_omni(), [UiAct::FocusHistory]);
+        // A blank tab: the toolbar field takes them.
+        assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+        drain(&mut s, &seen);
+        s.open_omni();
+        drain(&mut s, &seen);
+        assert_eq!(s.close_omni(false), [UiAct::FocusAddress]);
+    }
+
+    #[test]
+    fn a_reopen_during_the_fade_keeps_the_bar_and_the_stale_fade_end_does_nothing() {
+        let (mut s, fake, seen) = three();
+        s.open_omni();
+        drain(&mut s, &seen);
+        s.close_omni(true);
+        assert_eq!(s.open_omni(), [UiAct::FocusOmni]);
+        assert!(s.finish_omni().is_empty());
+        assert_eq!(s.omni(), Omni::Open);
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(!visible(&fake, "t3"));
+    }
+
+    #[test]
+    fn enter_in_the_centered_bar_goes_there_and_a_refused_text_keeps_it_open() {
+        let (mut s, fake, seen) = three();
+        s.open_omni();
+        drain(&mut s, &seen);
+        assert!(s.submit_omni("javascript:alert(1)", true).is_empty());
+        assert_eq!(s.omni(), Omni::Open);
+        assert!(s.submit_omni("127.0.0.1:1/x", true).is_empty());
+        assert_eq!(
+            navigations(&fake).last().map(String::as_str),
+            Some("http://127.0.0.1:1/x")
+        );
+        assert_eq!(s.omni(), Omni::Closing);
+        assert_eq!(s.finish_omni(), [UiAct::FocusPage]);
+        assert_eq!(s.phase(), Phase::Live);
+        // Not open: Enter does nothing there.
+        assert!(s.submit_omni("127.0.0.1:1/y", true).is_empty());
+    }
+
+    #[test]
+    fn the_centered_bar_offers_the_open_tabs_first_and_switches_to_one() {
+        let (mut s, fake, seen) = three();
+        s.set_clock(clock);
+        s.open_omni();
+        drain(&mut s, &seen);
+        // Every tab but the one in front whose address holds the words.
+        s.address_typed("127.0.0.1 /a");
+        let r = s.records();
+        assert_eq!(
+            r.tab_hits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["t1"]
+        );
+        // The list shows before the store answers; the store's rows come after the tab's.
+        assert!(s.library().suggesting());
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            fb_store::Answer::Suggest(vec![fb_store::Suggestion {
+                url: "http://127.0.0.1:1/a/more".into(),
+                title: "A".into(),
+                visits: 3,
+                bookmarked: false,
+                score: 1.0,
+            }]),
+        );
+        assert_eq!(s.records().tab_hits.len(), 1);
+        assert_eq!(s.records().suggestions.len(), 1);
+        // Down picks the tab's row; Enter brings that tab to the front (no new load, no new tab).
+        s.suggest_move(1);
+        assert_eq!(s.records().suggest_selected, Some(0));
+        let loads = navigations(&fake).len();
+        assert_eq!(s.submit_omni("127.0.0.1 /a", true), [UiAct::FocusPage]);
+        assert_eq!(s.active(), Some("t1"));
+        assert_eq!(s.tabs().len(), 3);
+        assert_eq!(navigations(&fake).len(), loads);
+        // The bar is gone at once and the tab's page is live.
+        assert_eq!((s.omni(), s.phase()), (Omni::Closed, Phase::Live));
+        assert!(visible(&fake, "t1") && !visible(&fake, "t3"));
+        // A click on a record's row (after the tabs') opens its address in the tab in front.
+        s.open_omni();
+        drain(&mut s, &seen);
+        s.address_typed("127.0.0.1 /b");
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            fb_store::Answer::Suggest(vec![fb_store::Suggestion {
+                url: "http://127.0.0.1:1/z".into(),
+                title: "Z".into(),
+                visits: 1,
+                bookmarked: false,
+                score: 1.0,
+            }]),
+        );
+        assert_eq!(s.records().tab_hits.len(), 1);
+        assert!(s.pick_omni(1, false).contains(&UiAct::FocusPage));
+        assert_eq!(s.active(), Some("t1"));
+        assert_eq!(
+            navigations(&fake).last().map(String::as_str),
+            Some("http://127.0.0.1:1/z")
+        );
+        assert_eq!((s.omni(), s.phase()), (Omni::Closed, Phase::Live));
+    }
+
+    #[test]
+    fn the_toolbar_fields_list_has_no_open_tabs() {
+        let (mut s, _, seen) = three();
+        drain(&mut s, &seen);
+        s.address_typed("127.0.0.1 /a");
+        assert!(s.records().tab_hits.is_empty());
+        assert_eq!(s.omni(), Omni::Closed);
+    }
+
+    #[test]
+    fn another_chord_from_the_centered_bar_closes_it_at_once() {
+        let (mut s, fake, seen) = three();
+        s.open_omni();
+        drain(&mut s, &seen);
+        // A reload: the bar goes, the page is live and takes the keys.
+        assert_eq!(s.on_key(&ctrl(vk::R), false), [UiAct::FocusPage]);
+        assert_eq!((s.omni(), s.phase()), (Omni::Closed, Phase::Live));
+        assert!(visible(&fake, "t3"));
+        // Ctrl+T: the new tab's field takes the keys (inline, not the centered bar).
+        s.open_omni();
+        drain(&mut s, &seen);
+        assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+        assert_eq!(s.omni(), Omni::Closed);
+        assert_eq!(s.tabs().len(), 4);
+        // Ctrl+H: the history page takes over the cover.
+        s.open_omni();
+        drain(&mut s, &seen);
+        assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
+        assert_eq!(s.omni(), Omni::Closed);
+        assert!(s.library().history_open());
+        assert_ne!(s.phase(), Phase::Live);
+    }
+
     #[test]
     fn open_makes_one_visible_view_at_the_page_area() {
         let (mut s, fake, seen) = shell();
@@ -3629,7 +4042,8 @@ mod tests {
         s.on_key(&ctrl(vk::W), false);
         assert_eq!(order(&s), ["t1", "t2", "t4"]);
         assert!(visible(&fake, "t4"));
-        assert_eq!(s.on_key(&ctrl(vk::L), false), vec![UiAct::FocusAddress]);
+        // Ctrl+L opens the centered bar (PR 13).
+        assert_eq!(s.on_key(&ctrl(vk::L), false), vec![UiAct::FocusOmni]);
         // A key that is no chord does nothing.
         assert!(
             s.on_key(&Key::new(vk::T, false, false, false), false)

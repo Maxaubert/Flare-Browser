@@ -180,13 +180,16 @@ pub fn navigate(ctx: &Ctx) -> Result<(), String> {
                 .as_str()
                 .is_some_and(|u| u.starts_with(url))
     };
-    // Ctrl+L, then the address typed and Enter.
-    let s = run.key("ctrl+l")?;
-    check(
-        s["ui"]["address_focused"] == true,
-        "Ctrl+L gives the address field the keys",
-        &s,
-    )?;
+    // Ctrl+L opens the centered bar with the keys (PR 13; `omni-bar` tests it), Escape closes it; then the address
+    // typed into the toolbar's field and Enter.
+    run.key("ctrl+l")?;
+    run.wait_for("Ctrl+L gives the centered bar the keys", WAIT, |s| {
+        s["omni"]["state"] == "open" && s["omni"]["focused"] == true
+    })?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the centered bar closed, the page live", WAIT, |s| {
+        s["omni"]["state"] == "closed" && views_follow_front(s)
+    })?;
     run.cmd(json!({"do": "address", "text": typed(ctx, "/nav-2")}))?;
     let s = run.wait_for("nav 2 by the address bar", WAIT, |s| {
         at(s, &nav2, "fb-e2e nav 2") && s["bar"]["can_back"] == true && s["bar"]["loading"] == false

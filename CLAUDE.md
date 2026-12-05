@@ -50,6 +50,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   16 ms timer; the page's view follows each step; e2e `sidebar-at`/`sidebar-hold` hold it at an offset, state
   `sidebar.sliding`). Chrome Web Store installs are on in normal runs (Max's yes 2026-12-05; `--e2e` only with its own
   `--ext-store-endpoint` and `--ext-store-site`); a store detail page gets "Add to Flare Browser" in the address row.
+- PR 13: Ctrl+L opens the centered address bar (`ui/omni.slint`, `Shell::open_omni`); a click on the toolbar field
+  types inline. It is an overlay (still, view hidden), fades out over the still and goes live at `finish_omni`.
+  `Motion.reduce` follows Windows' "Animation effects" (not under `--e2e`). The parked e2e window draws only on a
+  `snapshot`, so the e2e takes shots until an animation ends.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
 - Terminal (PR 8): `crates/fb-term` (emulator on alacritty_terminal, pty over the bundled ConPTY, links, paths),
