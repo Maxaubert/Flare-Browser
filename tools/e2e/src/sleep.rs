@@ -162,18 +162,21 @@ pub fn download(ctx: &Ctx) -> Result<(), String> {
 }
 
 /// The private working set of every process in the run's job, in bytes, once two looks 1 s apart agree within 3 %
-/// (or after `within`). A process that ends between the job's list and the look is looked at again.
+/// (or after `within`). A process that ends between the job's list and the look is looked at again (10 tries).
 pub(crate) fn settled_ram(run: &Run, within: Duration) -> Result<u64, String> {
     let t0 = Instant::now();
     let mut last = None;
     loop {
-        let m = loop {
+        let mut look = None;
+        for _ in 0..10 {
             let pids = run.job_pids()?;
             let m = fb_win::mem::of_pids(&pids).map_err(|e| format!("the job's memory: {e}"))?;
             if m.gone == 0 {
-                break m;
+                look = Some(m);
+                break;
             }
-        };
+        }
+        let m = look.ok_or("the job's processes kept ending while they were looked at")?;
         let now = m.private_ws();
         if let Some(prev) = last {
             let diff = (now as f64 - prev as f64).abs();
@@ -188,7 +191,8 @@ pub(crate) fn settled_ram(run: &Run, within: Duration) -> Result<u64, String> {
 
 /// `sleep-ram`.
 pub fn ram(ctx: &Ctx) -> Result<(), String> {
-    // Each tab on a site of its own (127.0.0.1 to .10): a renderer process each, as the web has.
+    // Each tab on a site of its own (the runner's 127.0.0.1, then 127.0.0.3 to .11; .2 is the ad host): a
+    // renderer process each, as the web has.
     let mut bases = vec![ctx.base.clone()];
     for n in 3..=11 {
         bases.push(

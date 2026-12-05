@@ -245,6 +245,17 @@ fn open_tab(app: &mut App, url: &str, n: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// An error when the app's window is not parked off-screen (the state's `park` lists what is wrong).
+fn headless(s: &Value) -> Result<(), String> {
+    if s["park"]["problems"]
+        .as_array()
+        .is_some_and(|p| !p.is_empty())
+    {
+        return Err(format!("the window is not headless: {}", s["park"]));
+    }
+    Ok(())
+}
+
 /// One run of a config: its rows, by name.
 fn run_config(
     o: &Opts,
@@ -278,6 +289,7 @@ fn run_config(
                 s["controllers"]
             ));
         }
+        headless(&s)?;
         rows.push(("restore", measure(&app, o.settle)?));
         app.quit()?;
         return Ok(rows);
@@ -289,12 +301,7 @@ fn run_config(
     if let Some(r) = s["runtime"].as_str() {
         runtime.clone_from(&r.to_string());
     }
-    if s["park"]["problems"]
-        .as_array()
-        .is_some_and(|p| !p.is_empty())
-    {
-        return Err(format!("the window is not headless: {}", s["park"]));
-    }
+    headless(&s)?;
     rows.push(("empty", measure(&app, o.settle)?));
     app.cmd(json!({"do": "address", "text": page_url(sites, 0, c.one_site)}))?;
     let first = server::ready_title(0);
@@ -326,15 +333,23 @@ fn run_config(
     Ok(rows)
 }
 
-/// The commit measured (`git rev-parse`), or `?`.
+/// The commit measured (`git rev-parse`), with `-dirty` when the tree has changes not committed, or `?`.
 fn commit() -> String {
-    std::process::Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_else(|| "?".into())
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let Some(head) = git(&["rev-parse", "--short", "HEAD"]) else {
+        return "?".into();
+    };
+    match git(&["status", "--porcelain"]) {
+        Some(changes) if changes.is_empty() => head,
+        _ => format!("{head}-dirty"),
+    }
 }
 
 /// The machine: processor, logical processors and RAM.

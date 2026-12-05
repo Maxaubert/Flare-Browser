@@ -784,7 +784,7 @@ impl Ctl {
         app.set_menu_open(v.menu.is_some());
         if let Some(i) = v.menu {
             app.set_menu_pinned(v.rows.get(i).is_some_and(|r| r.pinned));
-            app.set_menu_can_sleep(v.rows.get(i).is_some_and(|r| !r.active && r.sleep < 2));
+            app.set_menu_can_sleep(v.rows.get(i).is_some_and(|r| r.can_sleep));
             app.set_menu_keep_awake(v.rows.get(i).is_some_and(|r| r.keep_awake));
         }
         let (png, generation) = self.shell.still();

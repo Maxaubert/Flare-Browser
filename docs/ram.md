@@ -16,7 +16,9 @@ Then copy its table here, with what changed. CI runs `fb-ram --quick` only, to s
 
 ## 2026-12-05, PR 10
 
-Measured 2026-12-05 with `fb-ram`: commit 7838228, WebView2 Runtime 158.0.4370.61, AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD, 32 logical processors, 62 GiB RAM. 3 run(s), median; each number is the median of 5 looks taken after 8 s to settle. Pages: `tools/ram/src/server.rs` (8 MiB of script memory each, a canvas, 150 paragraphs, a 300-row table, a 1 s timer), one loopback site per tab. Took 1078 s.
+Measured 2026-12-05 with `fb-ram`: app code at commit 7838228, `fb-ram` as committed in eb8e2ef (its "Private commit"
+columns were not yet committed when it ran, and the tool printed 7838228; it now adds `-dirty` to a tree with changes).
+WebView2 Runtime 158.0.4370.61, AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD, 32 logical processors, 62 GiB RAM. 3 run(s), median; each number is the median of 5 looks taken after 8 s to settle. Pages: `tools/ram/src/server.rs` (8 MiB of script memory each, a canvas, 150 paragraphs, a 300-row table, a 1 s timer), one loopback site per tab. Took 1078 s.
 
 | Scenario | Flare Browser, whole tree (MiB) | FlareBrowser.exe alone (MiB) | Processes | Private commit (MiB) | Stock WebView2, whole tree (MiB) | Processes | Stock commit (MiB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -49,23 +51,31 @@ stands in for "Edge with the same pages" (the spec's comparison): the same engin
 | `FlareBrowser.exe` alone, one blank tab: under 100 MB | 22.9 MiB | Met. |
 | Whole tree, one blank tab: under 350 MB | 83.0 MiB | Met, with room. |
 | Whole tree, 20 restored tabs, 1 awake: under 500 MB | 111.3 MiB | Met, with room. |
-| Each level-2 sleeping tab: under 1 MB extra | about 0.03 MiB ((111.3 - 110.7) / 19) | Met. |
-| Whole tree, 10 awake pages: not above Edge | 268.4 MiB against 401.5 MiB stock | Met (against stock WebView2, not real Edge). |
+| Each level-2 sleeping tab, never loaded (a restored tab): under 1 MB extra | about 0.03 MiB ((111.3 - 110.7) / 19, two launches, within run-to-run noise) | Met. |
+| Each level-2 sleeping tab, discarded after it was awake: under 1 MB extra | about 1.8 MiB ((127.1 - 110.7) / 9, same run, 7 processes both) | Missed. See the note below. |
+| Whole tree, 10 pages, 1 awake and 9 hidden behind it: not above Edge | 268.4 MiB against 401.5 MiB stock | Met for the working set (against stock WebView2, not real Edge). Commit is the same (648.5 against 660.5 MiB): the low target trims, it does not free. |
 
-No target is missed. The targets were set far above what is real; spec 10.2 now lists proposed tighter ones, for Max
-to say yes or no to.
+One target is missed: a tab discarded after use leaves about 1.8 MiB behind, against 1 MB. Of the 16.4 MiB the 9 tabs
+leave, 1.2 MiB is in `FlareBrowser.exe` (24.1 against 22.9 MiB); the rest is in the WebView2 processes that stay (the
+same 7 in both rows). Which of them holds it, and whether it goes later, was not measured. Commit says more: 287.8
+against 223.3 MiB, about 7.2 MiB per discarded tab. Not fixed in PR 10. Proposed: accept it for now (it is a small
+fraction of the 15.7 MiB a level-2 step frees per tab), and measure per process before the next RAM pass. Max to say
+yes or no (plan, open decisions).
+
+The other targets were set far above what is real; spec 10.2 now lists proposed tighter ones, for Max to say yes or no
+to.
 
 The levers, one by one:
 
-- **Low memory target for pages behind the front one** (`MemoryUsageTargetLevel` Low, set as a page is hidden): the
-  biggest lever. 10 tabs: 268.4 MiB against 401.5 MiB stock (-33 %). Its commit stays (648.5 against 660.5 MiB): the
+- **Low memory target for pages behind the front one** (`MemoryUsageTargetLevel` Low, set as a page goes behind the
+  front one; an overlay that hides the front page does not lower it): the biggest lever. 10 tabs: 268.4 MiB against 401.5 MiB stock (-33 %). Its commit stays (648.5 against 660.5 MiB): the
   engine trims the hidden pages' working sets, it does not free them. A page brought back pays soft page faults, not
   a reload. Kept.
 - **Level 1, suspend** (`TrySuspend`, 5 min by default): no RAM on top of the low target (268.2 against 268.4 MiB;
   commit -14 MiB). What it buys is CPU and battery: the page's timers and scripts stop. Kept, for that.
 - **Level 2, no view** (30 min by default, or "Sleep now"): 9 tabs to level 2 take the tree from 268.4 to 127.1 MiB,
-  about 15.7 MiB per tab with these pages, and 9 renderer processes end (16 to 7). A sleeping tab then costs about
-  0.03 MiB. Kept.
+  about 15.7 MiB per tab with these pages, and 9 renderer processes end (16 to 7). A tab discarded after use then
+  costs about 1.8 MiB (against 1 tab awake); a restored tab never loaded costs about 0.03 MiB. Kept.
 - **`--process-per-site`**: no change with one site per tab (268.4 against 268.4 MiB, 16 processes both), and -26 %
   with 10 tabs of one site (197.4 against 268.4 MiB, 7 processes against 16): tabs of one site share a renderer. Kept.
   The cost: tabs of one site also share a crash and a busy main thread.
@@ -82,5 +92,8 @@ The empty start is 7 processes: the app, and WebView2's browser, GPU, network, s
   (headless Edge is a different program shape). Max to say if that comparison is wanted, and how it may run.
 - The pages are synthetic (8 MiB of script memory, a canvas, text, a table). Real sites (mail, video, docs) weigh more
   and differ more between awake and asleep; a by-hand run on real sites would make the per-tab numbers concrete.
+- The audio guard (a tab that plays sound never sleeps) is tested with the fake engine only. An e2e against the real
+  engine needs a page that plays without a click and without a sound on the PC that runs it (a muted page and an
+  autoplay switch for the e2e only); not done in PR 10.
 - The terminal's cost (spec 11) is not in these rows: the panel is never opened here. The PR 8 check stands
   (unchanged within 5 MB while the panel is never opened).

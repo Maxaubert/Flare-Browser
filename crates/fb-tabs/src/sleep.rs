@@ -177,7 +177,9 @@ impl Sleeper {
                 // Level 2 already: nothing more to do, and its clock starts again once it has a view.
                 t = TabSleep::default();
             } else if !self.cfg.on || guard(&self.cfg, &f).is_some() {
-                t.idle_since = None;
+                // Kept awake: the clock stops and the level-1 mark goes, so level 1 is asked again once the
+                // reason ends (an ask made before the guard came up may have done nothing).
+                t = TabSleep::default();
             } else {
                 let since = *t.idle_since.get_or_insert(now);
                 let idle = now.saturating_duration_since(since);
@@ -193,8 +195,9 @@ impl Sleeper {
         steps
     }
 
-    /// The engine was asked to suspend the tab. Whatever it answers, it is not asked again until the tab is woken:
-    /// a page the engine will not suspend waits for level 2 instead of being asked at each tick.
+    /// The engine was asked to suspend the tab. Whatever it answers, it is not asked again until the tab is woken
+    /// or kept awake for a while: a page the engine will not suspend waits for level 2 instead of being asked at
+    /// each tick.
     pub fn suspend_asked(&mut self, id: &str) {
         self.tabs.entry(id.to_string()).or_default().suspended = true;
     }
@@ -414,6 +417,23 @@ mod tests {
         s.tick(t0 + S, [("b", behind())]);
         assert_eq!(s.idle_for("a", t0 + S), None);
         assert_eq!(s.idle_for("b", t0 + S), Some(S));
+    }
+
+    #[test]
+    fn a_guard_after_the_ask_lets_level_1_be_asked_again() {
+        let t0 = Instant::now();
+        let mut s = Sleeper::new(cfg());
+        at(&mut s, t0, 0, behind());
+        assert_eq!(at(&mut s, t0, 5, behind()), [Step::Suspend]);
+        s.suspend_asked("a");
+        let audio = TabFacts {
+            audio: true,
+            ..behind()
+        };
+        assert!(at(&mut s, t0, 6, audio).is_empty());
+        assert!(!s.suspend_was_asked("a"));
+        assert!(at(&mut s, t0, 7, behind()).is_empty());
+        assert_eq!(at(&mut s, t0, 12, behind()), [Step::Suspend]);
     }
 
     #[test]

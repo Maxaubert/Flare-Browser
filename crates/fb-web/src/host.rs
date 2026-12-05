@@ -191,6 +191,8 @@ struct View {
     url: String,
     bounds: PhysRect,
     visible: bool,
+    /// A page behind the front tab (`set_background`): its memory target is Low.
+    background: bool,
 }
 
 /// A download the browser started and is holding until it is told yes or no.
@@ -1035,7 +1037,7 @@ impl WebHost {
             let _ = live.webview.Navigate(PCWSTR(url.as_ptr()));
         }
         if low_memory {
-            set_memory_low(&live.webview, !view.visible);
+            set_memory_low(&live.webview, view.background);
         }
         view.live = Some(live);
     }
@@ -1491,10 +1493,15 @@ impl WebHost {
     }
 
     /// The live view of `slot`, woken first when it is suspended: a call that makes the page do something (a
-    /// navigation, a script, a find, a still) must not land in a page whose scripts are stopped.
+    /// navigation, a script, a find, a still) must not land in a page whose scripts are stopped. A page it woke
+    /// says so with `Resumed`, so the window does not keep it at level 1.
     fn awake(&self, slot: &Slot) -> Option<&Live> {
         let l = self.live(slot)?;
-        resume_if_suspended(&l.webview);
+        if resume_if_suspended(&l.webview) && slot.is_page() {
+            (self.sink)(WebEvent::Resumed {
+                tab: slot.owner.clone(),
+            });
+        }
         Some(l)
     }
 
@@ -1589,6 +1596,7 @@ impl WebHost {
                 url: url.to_string(),
                 bounds,
                 visible,
+                background: slot.is_page() && !visible,
             },
         );
         self.ensure(slot);
@@ -1953,10 +1961,20 @@ impl WebBackend for WebHost {
         if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetIsVisible(visible) };
-            // A page behind the front one may give memory back; the front one gets the normal target again.
-            if self.low_memory_hidden && slot.is_page() {
-                set_memory_low(&l.webview, !visible);
-            }
+        }
+    }
+
+    fn set_background(&mut self, tab: &str, background: bool) {
+        let slot = Slot::page(tab);
+        if let Some(v) = self.state.views.get_mut(&slot) {
+            v.background = background;
+        }
+        // A page behind the front one may give memory back; the front one gets the normal target again. A view
+        // still being made takes it as it goes live.
+        if self.low_memory_hidden
+            && let Some(l) = self.live(&slot)
+        {
+            set_memory_low(&l.webview, background);
         }
     }
 
@@ -2441,14 +2459,17 @@ fn is_suspended(webview: &ICoreWebView2) -> bool {
         .is_some_and(|w| get_bool(|b| unsafe { w.IsSuspended(b) }))
 }
 
-/// Wakes a suspended page (`Resume`); a page that is not suspended is left alone.
-fn resume_if_suspended(webview: &ICoreWebView2) {
+/// Wakes a suspended page (`Resume`); a page that is not suspended is left alone. True when it was suspended.
+fn resume_if_suspended(webview: &ICoreWebView2) -> bool {
     if let Ok(w3) = webview.cast::<ICoreWebView2_3>()
         // SAFETY: a live COM object.
         && get_bool(|b| unsafe { w3.IsSuspended(b) })
     {
         // SAFETY: as above.
         let _ = unsafe { w3.Resume() };
+        true
+    } else {
+        false
     }
 }
 
