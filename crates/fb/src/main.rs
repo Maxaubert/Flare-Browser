@@ -1124,6 +1124,7 @@ impl Ctl {
                 self.slide_steps.ticks,
                 self.slide_steps.between,
             ),
+            sidebar_timer: self.slide_timer.running(),
             tools: (
                 app.get_tools_ext_x(),
                 app.get_tools_right(),

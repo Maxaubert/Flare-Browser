@@ -501,6 +501,23 @@ pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
         "  a free slide: {} frames, {} ticks, {between} widths between the rests",
         steps["frames"], steps["ticks"]
     );
+    // Once nothing is owed the 16 ms fallback timer stops: after a free slide, after a slide held past its end and
+    // let go, and after two toggles in a row.
+    let idle = |s: &Value| s["sidebar"]["sliding"] == false && s["sidebar"]["timer"] == false;
+    run.wait_for("the fallback timer stopped after a free slide", WAIT, idle)?;
+    run.cmd(json!({"do": "sidebar-at", "ms": 400}))?;
+    run.cmd(json!({"do": "sidebar-hold", "ms": null}))?;
+    run.wait_for(
+        "the fallback timer stopped after a hold past the end",
+        WAIT,
+        |s| idle(s) && s["sidebar"]["now"].as_f64() == Some(FULL_W),
+    )?;
+    run.cmd(json!({"do": "sidebar"}))?;
+    run.cmd(json!({"do": "sidebar"}))?;
+    let s = run.wait_for("the fallback timer stopped after two toggles", WAIT, |s| {
+        idle(s) && s["sidebar"]["now"].as_f64() == Some(FULL_W)
+    })?;
+    println!("  the fallback timer stops once nothing is owed");
     check_park(&s)?;
     run.quit()
 }

@@ -548,6 +548,8 @@ pub struct UiFacts {
     /// The last slide's steps: by a frame, by the fallback tick, and how many showed a width strictly between the
     /// rests (PR 11).
     pub sidebar_steps: (u32, u32, u32),
+    /// The slide's 16 ms fallback timer runs (it must stop once nothing is owed) (PR 11).
+    pub sidebar_timer: bool,
     /// The tools' left end (the extensions button), their right end (the terminal button) and where the window
     /// buttons start (logical pixels, window coordinates) (PR 11).
     pub tools: (f32, f32, f32),
@@ -856,6 +858,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
             "ticks": ui.sidebar_steps.1,
             "between": ui.sidebar_steps.2,
         },
+        "timer": ui.sidebar_timer,
     });
     v["toolbar"] = json!({
         "ext_x": ui.tools.0,
