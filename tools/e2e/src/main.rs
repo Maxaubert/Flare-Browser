@@ -8,6 +8,7 @@
 //! 127.0.0.1. The app's window is parked off-screen and unfocusable; a scenario fails if it is not.
 //! Processes are found and ended by job and PID only, never by name (build rule 4).
 
+mod adblock;
 mod downloads;
 mod ext;
 mod server;
@@ -111,12 +112,19 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("downloads-save", downloads::save, Needs::Nothing),
     ("downloads-cancel", downloads::cancel, Needs::Nothing),
     ("find-count", downloads::find, Needs::Nothing),
+    ("adblock-block", adblock::block, Needs::Nothing),
+    ("adblock-hide", adblock::hide, Needs::Nothing),
+    ("adblock-offline", adblock::offline, Needs::Nothing),
+    ("adblock-perf", adblock::perf, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
 struct Ctx {
     exe: PathBuf,
     base: String,
+    /// The second test server, on 127.0.0.2: another site (the ad blocker's "ad" host). Empty when it could not
+    /// start (the ad-block scenarios then fail and say so).
+    ad_base: String,
     keep: bool,
     real_ext: Option<PathBuf>,
 }
@@ -152,9 +160,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let ad_base = server::start_on("127.0.0.2").unwrap_or_else(|e| {
+        eprintln!("fb-e2e: the ad host's server (127.0.0.2): {e}");
+        String::new()
+    });
     let ctx = Ctx {
         exe: opts.exe,
         base,
+        ad_base,
         keep: opts.keep,
         real_ext: opts.real_ext,
     };
@@ -586,6 +599,7 @@ fn check_profile(profile: &Path) -> Result<(), String> {
         fb_win::names::WINDOW_FILE,
         fb_win::names::DB_FILE,
         fb_win::names::E2E_DOWNLOADS_FOLDER,
+        fb_win::names::ADBLOCK_FOLDER,
         // SQLite's write-ahead log beside it (gone once the file is closed, unless the app was killed).
         "browser.db-wal",
         "browser.db-shm",

@@ -8,6 +8,12 @@
 //! attachment named [`FILE_NAME`], and `/slow.bin` claims [`SLOW_LEN`] bytes but sends a first piece and then a
 //! little at a time, so a test can cancel it while it runs. It stops when the browser goes away, and after
 //! [`SLOW_LIMIT`] at most.
+//!
+//! The ad blocker's fixtures (PR 7), written here, never a real list: `/lists/fixture.txt` ([`FIXTURE_LIST`],
+//! with an ETag, 304 to it), `/lists/resources.json` (one scriptlet, [`FIXTURE_RESOURCES`]), `/ad-page` (a page
+//! that loads `/fb-ad.js` from the "ad" host its query names, and holds an element the hide rule hides) and
+//! `/hang` (takes the request and never answers, up to [`HANG_LIMIT`]). [`start_on`] runs a second server on
+//! another loopback address, the "ad" host.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -30,6 +36,24 @@ pub fn file_bytes() -> Vec<u8> {
         .map(|i| ((i * 31 + i / 251 + 7) % 251) as u8)
         .collect()
 }
+
+/// The fixture filter list: the ad script from a third-party host is blocked, `.fb-ad-box` is hidden on the
+/// page's host only, the fixture scriptlet marks that host's pages, and the generic rule hides `.fb-generic-ad` on
+/// every host.
+pub const FIXTURE_LIST: &str = "! Title: fb-e2e fixture list\n/fb-ad.js$third-party\n127.0.0.1##.fb-ad-box\n127.0.0.1##+js(fb-mark)\n##.fb-generic-ad\n";
+/// The fixture list's ETag.
+pub const FIXTURE_ETAG: &str = "\"fb-e2e-1\"";
+/// The fixture resources: one scriptlet, `fb-mark.js`, that marks the page's root element
+/// (`data-fb-mark="yes"`). Its content is that script in base64.
+pub const FIXTURE_RESOURCES: &str = r#"[{"name":"fb-mark.js","aliases":[],"kind":"template","content":"KGZ1bmN0aW9uKCl7IHZhciBtID0gZnVuY3Rpb24oKXsgZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50LnNldEF0dHJpYnV0ZSgnZGF0YS1mYi1tYXJrJywgJ3llcycpOyB9OyBpZiAoZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50KSB7IG0oKTsgfSBlbHNlIHsgZG9jdW1lbnQuYWRkRXZlbnRMaXN0ZW5lcignRE9NQ29udGVudExvYWRlZCcsIG0pOyB9IH0pKCk7"}]"#;
+/// How long `/hang` holds a request before it closes it unanswered.
+pub const HANG_LIMIT: Duration = Duration::from_secs(120);
+/// The ad page: it loads `/fb-ad.js` from the host its `ad` query names (`window.fbAd` says `loaded` or
+/// `blocked`), and holds a box the fixture's hide rule hides and one it keeps.
+const AD_PAGE: &str = "<p class=\"fb-ad-box\" id=\"ad-box\">An ad box.</p><p class=\"fb-keep\" id=\"keep\">Kept.</p><p class=\"fb-generic-ad\" id=\"generic\">A generic ad.</p>\
+<script>window.fbAd = 'waiting'; var host = new URLSearchParams(location.search).get('ad'); \
+if (host) { var s = document.createElement('script'); s.src = 'http://' + host + '/fb-ad.js'; \
+s.onerror = function(){ window.fbAd = 'blocked'; }; document.head.appendChild(s); } else { window.fbAd = 'none'; }</script>";
 
 /// The pages, by path: (path, title, body).
 const PAGES: &[(&str, &str, &str)] = &[
@@ -76,6 +100,7 @@ const PAGES: &[(&str, &str, &str)] = &[
         "fb-e2e find",
         "<p>A kiwi is a bird.</p><p style=\"margin-top:900px\">The second kiwi is far down.</p><p style=\"margin-top:900px\">The third kiwi ends the page.</p>",
     ),
+    ("/ad-page", "fb-e2e ad page", AD_PAGE),
     (
         "/auto-popup",
         "fb-e2e auto popup",
@@ -85,7 +110,12 @@ const PAGES: &[(&str, &str, &str)] = &[
 
 /// Starts the server on its own thread; the answer is its base address (`http://127.0.0.1:<port>`).
 pub fn start() -> std::io::Result<String> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
+    start_on("127.0.0.1")
+}
+
+/// Starts a server on the loopback address `ip` (the ad host is `127.0.0.2`: another site to the browser).
+pub fn start_on(ip: &str) -> std::io::Result<String> {
+    let listener = TcpListener::bind(format!("{ip}:0"))?;
     let base = format!("http://{}", listener.local_addr()?);
     std::thread::Builder::new()
         .name("fb-e2e-server".into())
@@ -158,16 +188,57 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
     // Read the headers to the blank line, so the client is not cut off mid-send; the cookie is kept.
     let mut header = String::new();
     let mut cookie = String::new();
+    let mut if_none_match = String::new();
     while reader.read_line(&mut header)? > 2 {
-        if let Some((name, value)) = header.split_once(':')
-            && name.trim().eq_ignore_ascii_case("cookie")
-        {
-            cookie = value.trim().to_string();
+        if let Some((name, value)) = header.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("cookie") {
+                cookie = value.trim().to_string();
+            } else if name.trim().eq_ignore_ascii_case("if-none-match") {
+                if_none_match = value.trim().to_string();
+            }
         }
         header.clear();
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
     let bare = path.split(['?', '#']).next().unwrap_or("");
+    match bare {
+        "/hang" => {
+            // Takes the request and says nothing: a network that never answers.
+            std::thread::sleep(HANG_LIMIT);
+            return Ok(());
+        }
+        "/fb-ad.js" => {
+            return send_text(
+                stream,
+                "200 OK",
+                "application/javascript",
+                "",
+                "window.fbAd = 'loaded';",
+            );
+        }
+        "/lists/fixture.txt" => {
+            if if_none_match.trim() == FIXTURE_ETAG {
+                return send_text(
+                    stream,
+                    "304 Not Modified",
+                    "text/plain",
+                    &format!("ETag: {FIXTURE_ETAG}\r\n"),
+                    "",
+                );
+            }
+            return send_text(
+                stream,
+                "200 OK",
+                "text/plain; charset=utf-8",
+                &format!("ETag: {FIXTURE_ETAG}\r\n"),
+                FIXTURE_LIST,
+            );
+        }
+        "/lists/resources.json" => {
+            return send_text(stream, "200 OK", "application/json", "", FIXTURE_RESOURCES);
+        }
+        _ => {}
+    }
     if bare == "/file.bin" {
         return send_file(stream, FILE_NAME, &file_bytes(), file_bytes().len(), None);
     }
@@ -180,6 +251,22 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
     write!(
         out,
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{extra}Connection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    out.flush()
+}
+
+/// Sends a short text answer with its type and extra headers.
+fn send_text(
+    mut out: TcpStream,
+    status: &str,
+    kind: &str,
+    extra: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    write!(
+        out,
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{extra}Connection: close\r\n\r\n{body}",
         body.len()
     )?;
     out.flush()
@@ -261,6 +348,40 @@ mod tests {
         assert!(head.contains(&format!("Content-Length: {FILE_LEN}")));
         assert_eq!(&got[at + 4..], &file_bytes()[..]);
         assert!(page("/find").unwrap().matches("kiwi").count() == 3);
+    }
+
+    fn get(base: &str, path: &str, extra: &str) -> String {
+        let addr = base.trim_start_matches("http://");
+        let mut s = TcpStream::connect(addr).unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n").unwrap();
+        let mut got = String::new();
+        s.read_to_string(&mut got).unwrap();
+        got
+    }
+
+    #[test]
+    fn the_fixture_list_has_an_etag_and_answers_304_to_it() {
+        let base = start().unwrap();
+        let first = get(&base, "/lists/fixture.txt", "");
+        assert!(first.starts_with("HTTP/1.1 200 OK"));
+        assert!(first.contains(&format!("ETag: {FIXTURE_ETAG}")));
+        assert!(first.ends_with(FIXTURE_LIST));
+        let again = get(
+            &base,
+            "/lists/fixture.txt",
+            &format!("If-None-Match: {FIXTURE_ETAG}\r\n"),
+        );
+        assert!(again.starts_with("HTTP/1.1 304"));
+        assert!(get(&base, "/fb-ad.js", "").contains("application/javascript"));
+        assert!(get(&base, "/lists/resources.json", "").contains("fb-mark.js"));
+        assert!(page("/ad-page").unwrap().contains("fb-ad-box"));
+    }
+
+    #[test]
+    fn the_fixture_resources_hold_the_marking_scriptlet() {
+        let v: serde_json::Value = serde_json::from_str(FIXTURE_RESOURCES).unwrap();
+        assert_eq!(v[0]["name"], "fb-mark.js");
+        assert_eq!(v[0]["kind"], "template");
     }
 
     #[test]
