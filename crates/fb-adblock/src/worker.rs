@@ -319,16 +319,15 @@ impl Job {
         }
         self.trouble = trouble;
         self.save_meta();
-        if changed || !self.delivered {
-            if self
+        if (changed || !self.delivered)
+            && self
                 .config
                 .lists
                 .iter()
                 .any(|l| self.meta.lists.contains_key(&l.id))
-            {
-                self.rebuild(deliver);
-                return;
-            }
+        {
+            self.rebuild(deliver);
+            return;
         }
         deliver(Update::Status(self.status()));
     }

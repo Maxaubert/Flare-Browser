@@ -2,9 +2,11 @@
 //! [`RequestFilter`] (`WebResourceRequested` on `*`), and each navigation of the page swaps in the script the app's
 //! [`PageScripts`] gives for its address (`AddScriptToExecuteOnDocumentCreated`). Only a tab's page is filtered,
 //! never an overlay view (an extension's popup), and the page's own main-frame document is never asked about.
-//! Once the main frame's document is parsed, its class names and ids are read (a script of ours, run through
-//! `ExecuteScript`, so the page never talks to the app) and the scripter's generic hide rules for them are run in
-//! it.
+//! Once the main frame's document is parsed, its class names and ids are read (a script of ours, so the page never
+//! talks to the app) and the scripter's generic hide rules for them are run in it.
+//!
+//! Our scripts run through DevTools' `Runtime.evaluate` with `userGesture: false`, never `ExecuteScript`: a script
+//! run by `ExecuteScript` counts as the person's click, and the page could then open a popup on its own.
 //!
 //! The handlers hold the filter's cell and the view's sink, never the host: a callback that comes while the app is
 //! busy cannot re-enter it. The filter is asked with the cell borrowed for the call only; a cell that is being set
@@ -15,8 +17,9 @@ use std::rc::Rc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AddScriptToExecuteOnDocumentCreatedCompletedHandler, ContentLoadingEventHandler,
-    DOMContentLoadedEventHandler, ExecuteScriptCompletedHandler, WebResourceRequestedEventHandler,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    CallDevToolsProtocolMethodCompletedHandler, ContentLoadingEventHandler,
+    DOMContentLoadedEventHandler, WebResourceRequestedEventHandler,
 };
 use windows::core::{Interface, PCWSTR, PWSTR, w};
 
@@ -31,6 +34,32 @@ pub(crate) type MainDocument = Rc<RefCell<Option<(u64, String, String)>>>;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// The `Runtime.evaluate` parameters for `js`: its value comes back as JSON, and it is never the person's gesture.
+pub fn evaluate_params(js: &str) -> String {
+    serde_json::json!({
+        "expression": js,
+        "returnByValue": true,
+        "userGesture": false,
+        "silent": true,
+    })
+    .to_string()
+}
+
+/// Runs `js` in the main frame's page world with no gesture; `then` gets the answer's JSON (None: it failed).
+fn evaluate(webview: &ICoreWebView2, js: &str, then: impl FnOnce(Option<String>) + 'static) {
+    let mut then = Some(then);
+    let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
+        if let Some(f) = then.take() {
+            f(err.is_ok().then_some(json));
+        }
+        Ok(())
+    }));
+    let (m, p) = (wide("Runtime.evaluate"), wide(&evaluate_params(js)));
+    // SAFETY: a live view and handler; both strings are NUL-terminated and outlive the call.
+    let _ =
+        unsafe { webview.CallDevToolsProtocolMethod(PCWSTR(m.as_ptr()), PCWSTR(p.as_ptr()), &h) };
 }
 
 fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
@@ -239,10 +268,7 @@ impl DocScripts {
             let Some(w) = w else { return Ok(()) };
             let js = current.try_borrow().ok().and_then(|c| c.js.clone());
             if let Some(js) = js {
-                let script = wide(&js);
-                let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
-                // SAFETY: the live sender of this callback; `script` is NUL-terminated and outlives the call.
-                let _ = unsafe { w.ExecuteScript(PCWSTR(script.as_ptr()), &done) };
+                evaluate(&w, &js, |_| {});
             }
             Ok(())
         }));
@@ -263,9 +289,11 @@ if (e.id && i.size < max) { i.add(e.id); } \
 var l = e.classList; if (l) { for (var k = 0; k < l.length && c.size < max; k++) { c.add(l[k]); } } } \
 return { c: Array.from(c), i: Array.from(i) }; })()";
 
-/// The class names and ids [`COLLECT_JS`] gave (its JSON), capped at [`NAMES_MAX`] each; None when it is not that.
+/// The class names and ids [`COLLECT_JS`] gave (`Runtime.evaluate`'s answer), capped at [`NAMES_MAX`] each; None
+/// when it is not that.
 pub fn names_of(json: &str) -> Option<(Vec<String>, Vec<String>)> {
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let answer: serde_json::Value = serde_json::from_str(json).ok()?;
+    let v = answer.get("result")?.get("value")?;
     let list = |key: &str| -> Option<Vec<String>> {
         Some(
             v.get(key)?
@@ -295,12 +323,9 @@ impl DocScripts {
             // SAFETY: `w` is the live sender of this callback.
             let url = get_string(|p| unsafe { w.Source(p) });
             let (source, view) = (Rc::clone(&source), w.clone());
-            let read = ExecuteScriptCompletedHandler::create(Box::new(move |err, json| {
-                if err.is_err() {
-                    return Ok(());
-                }
-                let Some((classes, ids)) = names_of(&json) else {
-                    return Ok(());
+            evaluate(&w, COLLECT_JS, move |json| {
+                let Some((classes, ids)) = json.as_deref().and_then(names_of) else {
+                    return;
                 };
                 let js = source
                     .try_borrow()
@@ -308,16 +333,9 @@ impl DocScripts {
                     .and_then(|s| s.clone())
                     .and_then(|s| s.hides(&url, &classes, &ids));
                 if let Some(js) = js {
-                    let script = wide(&js);
-                    let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
-                    // SAFETY: a live view; `script` is NUL-terminated and outlives the call.
-                    let _ = unsafe { view.ExecuteScript(PCWSTR(script.as_ptr()), &done) };
+                    evaluate(&view, &js, |_| {});
                 }
-                Ok(())
-            }));
-            let collect = wide(COLLECT_JS);
-            // SAFETY: the live sender of this callback; `collect` is NUL-terminated and outlives the call.
-            let _ = unsafe { w.ExecuteScript(PCWSTR(collect.as_ptr()), &read) };
+            });
             Ok(())
         }));
         let mut token = 0i64;
@@ -348,7 +366,13 @@ mod tests {
 
     #[test]
     fn the_pages_names_are_read_from_the_collect_scripts_answer() {
-        let (c, i) = names_of(r#"{"c":["ad","banner"],"i":["top"]}"#).unwrap();
+        let answer = |v: serde_json::Value| {
+            serde_json::json!({"result": {"type": "object", "value": v}}).to_string()
+        };
+        let (c, i) = names_of(&answer(
+            serde_json::json!({"c":["ad","banner"],"i":["top"]}),
+        ))
+        .unwrap();
         assert_eq!(
             (c, i),
             (
@@ -357,11 +381,18 @@ mod tests {
             )
         );
         assert!(names_of("null").is_none());
-        assert!(names_of(r#"{"c":["a"]}"#).is_none());
+        assert!(names_of(&answer(serde_json::json!({"c":["a"]}))).is_none());
+        assert!(names_of(r#"{"c":[],"i":[]}"#).is_none());
         let many: Vec<String> = (0..NAMES_MAX + 10).map(|n| format!("c{n}")).collect();
-        let json = serde_json::json!({"c": many, "i": []}).to_string();
+        let json = answer(serde_json::json!({"c": many, "i": []}));
         assert_eq!(names_of(&json).unwrap().0.len(), NAMES_MAX);
         assert!(COLLECT_JS.contains("max = 4000"));
+        // Never the person's gesture (a page could open a popup with one).
+        let p: serde_json::Value = serde_json::from_str(&evaluate_params("1")).unwrap();
+        assert_eq!(
+            (p["userGesture"].clone(), p["returnByValue"].clone()),
+            (false.into(), true.into())
+        );
     }
 
     #[test]
