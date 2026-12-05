@@ -1,3 +1,4 @@
 /target/
 .claude/
 .playwright-mcp/
+/crates/fb-term/bundled/

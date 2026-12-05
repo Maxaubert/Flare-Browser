@@ -1,0 +1,13 @@
+[package]
+name = "fb-shells"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+# Copied from Flare's flare-shells, Windows parts only.
+[dependencies]
+log.workspace = true
+
+[lints]
+workspace = true

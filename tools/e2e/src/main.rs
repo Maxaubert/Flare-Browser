@@ -15,6 +15,7 @@ mod server;
 mod session;
 mod store;
 mod tabs;
+mod term;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -117,6 +118,13 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("adblock-frames", adblock::frames, Needs::Nothing),
     ("adblock-offline", adblock::offline, Needs::Nothing),
     ("adblock-perf", adblock::perf, Needs::Nothing),
+    ("term-lazy", term::lazy, Needs::Nothing),
+    ("term-echo", term::echo, Needs::Nothing),
+    ("term-dock", term::dock, Needs::Nothing),
+    ("term-detach", term::detach, Needs::Nothing),
+    ("term-quit", term::quit, Needs::Nothing),
+    ("term-settings", term::settings, Needs::Nothing),
+    ("term-features", term::features, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
@@ -601,6 +609,7 @@ fn check_profile(profile: &Path) -> Result<(), String> {
         fb_win::names::DB_FILE,
         fb_win::names::E2E_DOWNLOADS_FOLDER,
         fb_win::names::ADBLOCK_FOLDER,
+        fb_win::names::SETTINGS_FILE,
         // SQLite's write-ahead log beside it (gone once the file is closed, unless the app was killed).
         "browser.db-wal",
         "browser.db-shm",

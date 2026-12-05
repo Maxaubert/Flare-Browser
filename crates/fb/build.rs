@@ -1,11 +1,14 @@
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
 #[path = "src/rc_text.rs"]
 #[allow(dead_code)]
 mod rc_text;
+
+/// The ConPTY files the terminal loads (fetched by tools/fetch-conpty.ps1, hash-checked again at run time).
+const BUNDLED: [&str; 2] = ["conpty.dll", "OpenConsole.exe"];
 
 fn main() {
     slint_build::compile("ui/app.slint").expect("Slint UI failed to compile");
@@ -13,6 +16,7 @@ fn main() {
     let target_windows = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
     if target_windows {
         write_resource();
+        copy_bundled_conpty();
         // An 8 MiB main thread stack, as macOS and Linux give. Windows gives 1 MiB, and in a debug build
         // Slint's window constructor puts several copies of the window struct on it (Flare, #346).
         if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
@@ -41,4 +45,40 @@ fn write_resource() {
 #[cfg(not(windows))]
 fn write_resource() {
     panic!("the Windows exe resource (fb.rc) can only be built on a Windows host");
+}
+
+/// Copies the fetched ConPTY files next to the built exe (the profile folder), so a debug or release run finds
+/// them (copied from Flare's build step). Best effort: a missing file is a build warning (run
+/// tools/fetch-conpty.ps1), and the terminal says so at run time; the app itself starts without them.
+fn copy_bundled_conpty() {
+    let src_dir = Path::new("../fb-term/bundled/x64");
+    for name in BUNDLED {
+        println!("cargo:rerun-if-changed={}", src_dir.join(name).display());
+    }
+    let Some(profile) = profile_dir() else {
+        println!("cargo:warning=cannot find the profile folder; the bundled ConPTY is not copied");
+        return;
+    };
+    for name in BUNDLED {
+        let from = src_dir.join(name);
+        if !from.is_file() {
+            println!(
+                "cargo:warning={} is missing: run tools/fetch-conpty.ps1 (the terminal needs it)",
+                from.display()
+            );
+            continue;
+        }
+        if let Err(e) = fs::copy(&from, profile.join(name)) {
+            println!(
+                "cargo:warning=cannot copy {} next to the exe: {e}",
+                from.display()
+            );
+        }
+    }
+}
+
+/// OUT_DIR is `<profile>/build/<pkg>-<hash>/out`, so the profile folder is its third ancestor.
+fn profile_dir() -> Option<PathBuf> {
+    let out = env::var("OUT_DIR").ok()?;
+    Path::new(&out).ancestors().nth(3).map(Path::to_path_buf)
 }

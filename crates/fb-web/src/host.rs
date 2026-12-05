@@ -1206,6 +1206,8 @@ impl WebHost {
                 let _ = unsafe { args.PhysicalKeyStatus(&mut status) };
                 let key = KeyPress {
                     vk,
+                    scan: status.ScanCode,
+                    extended: status.IsExtendedKey.as_bool(),
                     ctrl: modifier_down(0x11),
                     shift: modifier_down(0x10),
                     alt: modifier_down(0x12),

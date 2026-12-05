@@ -1,0 +1,1218 @@
+//! The terminal panel's glue (plan PR 8, spec section 11): its tabs, each a shell in the bundled ConPTY with the
+//! emulator from `fb-term`, and the grid painted on the CPU (`fb-render`) into a Slint image.
+//!
+//! Nothing here exists before the person first opens the panel: no PTY, no shell, no font database (spec 10.1,
+//! lever 5). Each tab has one worker thread that starts the shell (the start blocks) and then reads its output,
+//! and one writer thread that owns the pipe into the shell, so the UI thread never waits on the console host.
+//! A quit ends every shell with a time limit ([`Panel::close_within`]): the UI thread waits for them at most 2 s,
+//! once, at the end. The first open loads the font database on the UI thread (one time, logged with its
+//! duration).
+
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use fb_render::color::Palette;
+use fb_render::cpu::{RgbaImage, paint_scene};
+use fb_render::decor::{DecorInk, build_scene_decor, hair_px};
+use fb_render::glyph::GlyphSource;
+use fb_render::grid::Grid;
+use fb_render::hit::hit_cell;
+use fb_render::metrics::{BASE_FONT_PX, CellMetrics, cell_metrics_at, grid_dims};
+use fb_render::raster::{DEFAULT_FAMILIES, Rasterizer};
+use fb_term::emulator::{DecorReq, Emulator, TermEvent};
+use fb_term::keys::KeyEvent;
+use fb_term::link_scan::LinkTarget;
+use fb_term::link_target::LinkAction;
+use fb_term::pty::{PortableSpawner, PtyProcess, PtySpawner, SpawnSpec};
+
+/// The longest paste written to a shell, in UTF-16 units (a bigger clipboard text is refused).
+pub const PASTE_MAX: usize = 1 << 20;
+/// How long a find keystroke may count matches on the UI thread before the tick takes over.
+const FIND_BURST: Duration = Duration::from_millis(8);
+/// The shortest gap between two recounts of the find matches while output arrives.
+const FIND_REFRESH_GAP: Duration = Duration::from_millis(200);
+/// The rows of the screen the e2e state carries (the last ones of the live screen).
+const STATE_ROWS: usize = 60;
+
+fn lk<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// What one tab's threads and the UI thread share.
+struct Shared {
+    emu: Mutex<Emulator>,
+    /// Bytes for the shell, to the writer thread. None once the tab is closing.
+    input: Mutex<Option<Sender<Vec<u8>>>>,
+    pty: Mutex<Option<Box<dyn PtyProcess>>>,
+    pid: AtomicU32,
+    /// Output (or an end) arrived since the last paint.
+    dirty: AtomicBool,
+    /// Chunks of output read so far (find counts again when it moves).
+    output: AtomicU64,
+    /// The shell has ended, or never started.
+    ended: AtomicBool,
+    /// The tab is being closed: a shell that starts now is ended at once.
+    closing: AtomicBool,
+    error: Mutex<Option<String>>,
+    title: Mutex<String>,
+    /// The size the UI last asked for (cols, rows); the worker applies it once the shell exists.
+    size: Mutex<(u16, u16)>,
+}
+
+impl Shared {
+    fn send(&self, bytes: Vec<u8>) {
+        if let Some(tx) = lk(&self.input).as_ref() {
+            let _ = tx.send(bytes);
+        }
+    }
+}
+
+/// How a shell is started.
+#[derive(Clone, Debug)]
+pub struct StartOpts {
+    /// The e2e run: the shell starts without the person's profile scripts (`-NoProfile`), so a test never runs
+    /// them and a slow profile never makes a test wait.
+    pub e2e: bool,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// One terminal tab.
+pub struct TermTab {
+    pub id: u64,
+    shared: Arc<Shared>,
+    worker: Option<JoinHandle<()>>,
+    writer: Option<JoinHandle<()>>,
+}
+
+/// The shell a tab starts: PowerShell 7 when it is installed, else Windows PowerShell (`fb_shells`). The first
+/// call probes (BLOCKING): the start worker only.
+fn pick_shell(e2e: bool) -> Option<(String, String, Vec<String>)> {
+    let list = fb_shells::detect::cached_shells();
+    let def = fb_shells::list::shell_by_id(None, list)?;
+    let mut args = def.args.clone();
+    if e2e && (def.id == "pwsh" || def.id == "powershell") {
+        args.insert(0, "-NoProfile".into());
+    }
+    Some((def.id.clone(), def.exe.clone(), args))
+}
+
+/// The shell's environment: this process's through `fb_shells::env::pty_env` (another app's session and tab
+/// variables dropped, the terminal's own TERM and COLORTERM), with the tab's id as `FB_TERM_ID`.
+fn shell_env(id: u64, shell_id: &str) -> Vec<(String, String)> {
+    let from: Vec<(String, String)> = std::env::vars().collect();
+    let mut env = fb_shells::env::pty_env(&from, Some(shell_id), &[fb_win::names::ENV_TERM_ID]);
+    env.push((fb_win::names::ENV_TERM_ID.into(), id.to_string()));
+    env
+}
+
+/// The folder a shell starts in: the person's home folder.
+fn home_dir() -> String {
+    std::env::var("USERPROFILE")
+        .ok()
+        .filter(|h| std::path::Path::new(h).is_dir())
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|d| d.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "C:\\".into())
+}
+
+impl TermTab {
+    /// Starts a tab: its emulator now, its shell on a worker.
+    pub fn start(id: u64, opts: StartOpts) -> std::io::Result<Self> {
+        let (tx, rx) = channel::<Vec<u8>>();
+        let shared = Arc::new(Shared {
+            emu: Mutex::new(Emulator::new(
+                usize::from(opts.cols.max(2)),
+                usize::from(opts.rows.max(1)),
+            )),
+            input: Mutex::new(Some(tx)),
+            pty: Mutex::new(None),
+            pid: AtomicU32::new(0),
+            dirty: AtomicBool::new(true),
+            output: AtomicU64::new(0),
+            ended: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
+            error: Mutex::new(None),
+            title: Mutex::new(String::new()),
+            size: Mutex::new((opts.cols.max(2), opts.rows.max(1))),
+        });
+        let (writer_rx, writer_slot) = (rx, Arc::new(Mutex::new(None::<Box<dyn Write + Send>>)));
+        let w_slot = Arc::clone(&writer_slot);
+        let writer = std::thread::Builder::new()
+            .name("fb-term-write".into())
+            .spawn(move || writer_loop(writer_rx, w_slot))?;
+        let sh = Arc::clone(&shared);
+        let worker = std::thread::Builder::new()
+            .name("fb-term-read".into())
+            .spawn(move || run_shell(id, opts, sh, writer_slot))?;
+        Ok(Self {
+            id,
+            shared,
+            worker: Some(worker),
+            writer: Some(writer),
+        })
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.shared.pid.load(Ordering::SeqCst)
+    }
+
+    pub fn ended(&self) -> bool {
+        self.shared.ended.load(Ordering::SeqCst)
+    }
+
+    pub fn error(&self) -> Option<String> {
+        lk(&self.shared.error).clone()
+    }
+
+    pub fn title(&self) -> String {
+        lk(&self.shared.title).clone()
+    }
+
+    /// Takes the "output arrived" mark.
+    pub fn take_dirty(&self) -> bool {
+        self.shared.dirty.swap(false, Ordering::SeqCst)
+    }
+
+    /// Chunks of output read so far.
+    pub fn output_count(&self) -> u64 {
+        self.shared.output.load(Ordering::SeqCst)
+    }
+
+    pub fn mark_dirty(&self) {
+        self.shared.dirty.store(true, Ordering::SeqCst);
+    }
+
+    /// The emulator, locked (the reader holds it only while it feeds one chunk).
+    pub fn emu(&self) -> MutexGuard<'_, Emulator> {
+        lk(&self.shared.emu)
+    }
+
+    /// Bytes for the shell (typed keys, a paste), through the writer thread.
+    pub fn write(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.shared.send(bytes);
+        }
+    }
+
+    /// The grid's size changed: the emulator and the console host follow.
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let (cols, rows) = (cols.max(2), rows.max(1));
+        {
+            let mut size = lk(&self.shared.size);
+            if *size == (cols, rows) {
+                return;
+            }
+            *size = (cols, rows);
+        }
+        lk(&self.shared.emu).resize(usize::from(cols), usize::from(rows));
+        if let Some(p) = lk(&self.shared.pty).as_mut()
+            && let Err(e) = p.resize(cols, rows)
+        {
+            log::warn!("a terminal resize: {e}");
+        }
+        self.mark_dirty();
+    }
+
+    /// Ends the shell (and what it started) without waiting: the console host is closed on a thread of its own,
+    /// which is what ends the reader's blocked read.
+    pub fn close(&mut self) {
+        self.shared.closing.store(true, Ordering::SeqCst);
+        lk(&self.shared.input).take();
+        let pty = lk(&self.shared.pty).take();
+        if let Some(mut p) = pty {
+            p.kill();
+            let spawned = std::thread::Builder::new()
+                .name("fb-term-close".into())
+                .spawn(move || drop(p));
+            if let Err(e) = spawned {
+                log::warn!("the terminal's close thread: {e}");
+            }
+        }
+    }
+
+    /// Both threads have ended.
+    pub fn finished(&self) -> bool {
+        self.worker.as_ref().is_none_or(JoinHandle::is_finished)
+            && self.writer.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Joins the threads once they have ended (never waits on a live one).
+    fn reap(&mut self) {
+        for h in [&mut self.worker, &mut self.writer] {
+            if h.as_ref().is_some_and(JoinHandle::is_finished)
+                && let Some(h) = h.take()
+            {
+                let _ = h.join(); // sync-ok: the thread has finished
+            }
+        }
+    }
+}
+
+impl Drop for TermTab {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// The writer thread: owns the pipe into the shell once the worker has made it, and writes what the UI and the
+/// reader (the emulator's replies) send, in order. Ends when every sender is gone.
+fn writer_loop(rx: Receiver<Vec<u8>>, slot: Arc<Mutex<Option<Box<dyn Write + Send>>>>) {
+    let mut held: Vec<Vec<u8>> = Vec::new();
+    let mut writer: Option<Box<dyn Write + Send>> = None;
+    while let Ok(bytes) = rx.recv() {
+        if writer.is_none() {
+            writer = lk(&slot).take();
+        }
+        match writer.as_mut() {
+            Some(w) => {
+                for b in held.drain(..) {
+                    let _ = w.write_all(&b);
+                }
+                if w.write_all(&bytes).and_then(|()| w.flush()).is_err() {
+                    break;
+                }
+            }
+            // Typed before the shell existed: kept (bounded) until it does.
+            None if held.len() < 256 => held.push(bytes),
+            None => {}
+        }
+    }
+}
+
+/// The worker: starts the shell, then reads its output into the emulator until the console host closes.
+fn run_shell(
+    id: u64,
+    opts: StartOpts,
+    sh: Arc<Shared>,
+    writer_slot: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
+) {
+    let fail = |msg: String| {
+        log::warn!("terminal {id}: {msg}");
+        let text = format!("\r\n  {msg}\r\n");
+        lk(&sh.emu).feed(text.as_bytes());
+        *lk(&sh.error) = Some(msg);
+        sh.ended.store(true, Ordering::SeqCst);
+        sh.dirty.store(true, Ordering::SeqCst);
+    };
+    let Some((shell_id, exe, args)) = pick_shell(opts.e2e) else {
+        fail("No shell was found.".into());
+        return;
+    };
+    let (cols, rows) = *lk(&sh.size);
+    let spec = SpawnSpec {
+        exe,
+        args,
+        cwd: home_dir(),
+        env: shell_env(id, &shell_id),
+        cols,
+        rows,
+    };
+    let t0 = Instant::now();
+    let mut pty = match PortableSpawner.spawn(&spec) {
+        Ok(p) => p,
+        Err(e) => {
+            fail(format!("The terminal could not start: {e}"));
+            return;
+        }
+    };
+    let pid = pty.pid();
+    log::info!(
+        "terminal {id}: {shell_id} started as pid {pid} in {:?}",
+        t0.elapsed()
+    );
+    let reader = pty.take_reader();
+    *lk(&writer_slot) = pty.take_writer();
+    sh.pid.store(pid, Ordering::SeqCst);
+    {
+        // The size may have changed while the shell started.
+        let now = *lk(&sh.size);
+        if now != (cols, rows) {
+            let _ = pty.resize(now.0, now.1);
+        }
+    }
+    *lk(&sh.pty) = Some(pty);
+    // Closed while it started: it ends now.
+    if sh.closing.load(Ordering::SeqCst)
+        && let Some(mut p) = lk(&sh.pty).take()
+    {
+        p.kill();
+        drop(p);
+    }
+    // An empty write wakes the writer, so it takes the pipe and writes what was typed early.
+    sh.send(Vec::new());
+    let Some(mut reader) = reader else {
+        // The shell and its console host end now; the tab stays to show why.
+        if let Some(mut p) = lk(&sh.pty).take() {
+            p.kill();
+        }
+        fail("The terminal has no output.".into());
+        return;
+    };
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let evs = {
+            let mut e = lk(&sh.emu);
+            let mut evs = e.feed(&buf[..n]);
+            evs.extend(e.release_sync_if_due(Instant::now()));
+            evs
+        };
+        for ev in evs {
+            match ev {
+                TermEvent::Reply(bytes) => sh.send(bytes),
+                TermEvent::Title(t) => *lk(&sh.title) = t,
+                TermEvent::ResetTitle => lk(&sh.title).clear(),
+                _ => {}
+            }
+        }
+        sh.output.fetch_add(1, Ordering::SeqCst);
+        sh.dirty.store(true, Ordering::SeqCst);
+    }
+    sh.ended.store(true, Ordering::SeqCst);
+    sh.dirty.store(true, Ordering::SeqCst);
+    log::info!("terminal {id}: the shell's output ended");
+}
+
+/// The key a Slint key event names, as the terminal's encoder takes it (W3C `key` and `code` names). None for a
+/// lone modifier and for keys the terminal has no use for.
+pub fn key_event(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<KeyEvent> {
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        // More than one char: typed text (an IME commit) goes as it is.
+        let mut e = KeyEvent::new("Unidentified", "");
+        e.key = text.to_string();
+        e.text = Some(text.to_string());
+        return Some(e);
+    }
+    let named = |key: &str| Some((key.to_string(), key.to_string()));
+    let (key, code) = match ch {
+        '\r' | '\n' => named("Enter")?,
+        '\t' => named("Tab")?,
+        // Shift+Tab, as Slint names it (Shift is held). With Ctrl and no Shift it is Ctrl+Y as a control character.
+        '\u{19}' if shift || !ctrl => named("Tab")?,
+        '\u{8}' => named("Backspace")?,
+        '\u{7f}' => named("Delete")?,
+        '\u{1b}' => named("Escape")?,
+        '\u{F700}' => named("ArrowUp")?,
+        '\u{F701}' => named("ArrowDown")?,
+        '\u{F702}' => named("ArrowLeft")?,
+        '\u{F703}' => named("ArrowRight")?,
+        '\u{F704}'..='\u{F70F}' => {
+            let n = ch as u32 - 0xF704 + 1;
+            (format!("F{n}"), format!("F{n}"))
+        }
+        '\u{F727}' => named("Insert")?,
+        '\u{F729}' => named("Home")?,
+        '\u{F72B}' => named("End")?,
+        '\u{F72C}' => named("PageUp")?,
+        '\u{F72D}' => named("PageDown")?,
+        // A control character with Ctrl held is the letter (Ctrl+C can come as U+0003); without Ctrl these are
+        // Slint's modifier keys (Shift is U+0010), which send nothing.
+        '\u{1}'..='\u{1a}' if ctrl => {
+            let l = char::from(b'a' + (ch as u8 - 1));
+            (l.to_string(), format!("Key{}", l.to_ascii_uppercase()))
+        }
+        c if c.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&c) => return None,
+        c => {
+            let code = if c.is_ascii_alphabetic() {
+                format!("Key{}", c.to_ascii_uppercase())
+            } else if c.is_ascii_digit() {
+                format!("Digit{c}")
+            } else if c == ' ' {
+                "Space".into()
+            } else {
+                match c {
+                    '[' | '{' => "BracketLeft".into(),
+                    ']' | '}' => "BracketRight".into(),
+                    '\\' | '|' => "Backslash".into(),
+                    '-' | '_' => "Minus".into(),
+                    '/' | '?' => "Slash".into(),
+                    _ => String::new(),
+                }
+            };
+            (c.to_string(), code)
+        }
+    };
+    let mut e = KeyEvent::new(&key, &code);
+    e.ctrl = ctrl;
+    e.shift = shift || (ch == '\u{19}' && key == "Tab");
+    e.alt = alt;
+    // Printable keys carry their text (the encoder sends it); named keys and Ctrl chords do not.
+    if key.chars().count() == 1 && !ctrl {
+        e.text = Some(key);
+    }
+    Some(e)
+}
+
+/// What the panel does with a key before the shell sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelKey {
+    /// Ctrl+Shift+C, or Ctrl+C with a selection: the selection is copied.
+    Copy,
+    /// Ctrl+Shift+V or Ctrl+V: the clipboard is pasted.
+    Paste,
+    /// Ctrl+Shift+F: the panel's find row opens.
+    Find,
+    /// Shift+PageUp / Shift+PageDown: the view scrolls a page.
+    ScrollPage(i32),
+    /// Everything else goes to the shell.
+    Shell,
+}
+
+/// The panel's own keys (pure).
+pub fn panel_key(e: &KeyEvent, has_selection: bool) -> PanelKey {
+    let letter = e.key.to_ascii_lowercase();
+    match (e.ctrl, e.shift, e.alt, letter.as_str()) {
+        (true, true, false, "c") => PanelKey::Copy,
+        (true, false, false, "c") if has_selection => PanelKey::Copy,
+        (true, _, false, "v") => PanelKey::Paste,
+        (true, true, false, "f") => PanelKey::Find,
+        (false, true, false, "pageup") => PanelKey::ScrollPage(1),
+        (false, true, false, "pagedown") => PanelKey::ScrollPage(-1),
+        _ => PanelKey::Shell,
+    }
+}
+
+/// A paste as the shell gets it: line ends as CR, and the program's bracketed-paste marks when it asked for them
+/// (a paste can then never run a command by itself). Control characters other than tab and line ends are dropped.
+pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    let clean: String = text
+        .replace("\r\n", "\r")
+        .replace('\n', "\r")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\r' | '\t'))
+        .collect();
+    let mut out = Vec::with_capacity(clean.len() + 12);
+    if bracketed {
+        out.extend_from_slice(b"\x1b[200~");
+    }
+    out.extend_from_slice(clean.as_bytes());
+    if bracketed {
+        out.extend_from_slice(b"\x1b[201~");
+    }
+    out
+}
+
+/// The grid painter: the glyph rasterizer (made at the first open), the palette, and the frame buffers.
+pub struct View {
+    glyphs: Rasterizer,
+    palette: Palette,
+    image: RgbaImage,
+    grid: Grid,
+    scale: f32,
+}
+
+impl View {
+    pub fn new(scale: f32) -> Self {
+        Self {
+            glyphs: Rasterizer::new(DEFAULT_FAMILIES, scale),
+            palette: Palette::pt_default(),
+            image: RgbaImage::new(0, 0),
+            grid: Grid::new(1, 1),
+            scale,
+        }
+    }
+
+    pub fn set_scale(&mut self, scale: f32) {
+        if (scale - self.scale).abs() > f32::EPSILON && scale > 0.0 {
+            self.scale = scale;
+            self.glyphs.set_scale(scale);
+        }
+    }
+
+    pub fn metrics(&self) -> CellMetrics {
+        cell_metrics_at(&self.glyphs.font_units(), BASE_FONT_PX, self.scale)
+    }
+
+    /// The columns and rows a body of `w` x `h` device pixels holds.
+    pub fn dims(&self, w: u32, h: u32) -> (u16, u16) {
+        let (c, r) = grid_dims(w, h, &self.metrics());
+        (
+            u16::try_from(c.max(2)).unwrap_or(u16::MAX),
+            u16::try_from(r.max(1)).unwrap_or(u16::MAX),
+        )
+    }
+
+    /// Paints the emulator's screen into a `w` x `h` device-pixel image.
+    pub fn render(
+        &mut self,
+        emu: &mut Emulator,
+        w: u32,
+        h: u32,
+        focused: bool,
+        find_open: bool,
+    ) -> slint::Image {
+        let (w, h) = (w.max(1), h.max(1));
+        self.glyphs.apply_fallbacks();
+        let metrics = self.metrics();
+        emu.snapshot_into(&mut self.grid);
+        self.grid.cursor.hollow = !focused;
+        let mut req = DecorReq {
+            cwd: None,
+            ink_key: 0,
+            hover: None,
+            find_open,
+            ink: Some(DecorInk::pt_default()),
+        };
+        let decor = emu.decor(&mut req);
+        let scene = build_scene_decor(
+            &mut self.grid,
+            &self.palette,
+            &metrics,
+            w,
+            h,
+            &decor,
+            hair_px(self.scale),
+        );
+        paint_scene(&scene, &mut self.glyphs, &mut self.image);
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+            &self.image.data,
+            self.image.width,
+            self.image.height,
+        );
+        slint::Image::from_rgba8_premultiplied(buf)
+    }
+
+    /// The cell under (x, y) device pixels in a body holding `cols` x `rows`: (view row, column), clamped.
+    pub fn cell_at(&self, x: f64, y: f64, cols: usize, rows: usize) -> (usize, usize) {
+        let hit = hit_cell(x, y, &self.metrics(), cols, rows);
+        let row = hit.row.clamp(0, rows.saturating_sub(1) as i64) as usize;
+        (row, hit.col)
+    }
+}
+
+/// The terminal panel: its tabs, the one in front, the painter, and the pointer's selection.
+pub struct Panel {
+    pub tabs: Vec<TermTab>,
+    pub active: usize,
+    next_id: u64,
+    pub view: View,
+    e2e: bool,
+    /// The body's size in device pixels, as last painted.
+    pub body: (u32, u32),
+    /// Where a selection drag started: (absolute row, column).
+    anchor: Option<(usize, usize)>,
+    /// The panel's find row: open, and its text.
+    pub find_open: bool,
+    pub find_query: String,
+    /// The active tab's output count the find matches were last counted at, and when they are counted again.
+    find_seen: u64,
+    find_refresh_at: Option<Instant>,
+    /// The e2e's clipboard (a test never touches the person's own).
+    pub e2e_clip: Option<String>,
+    /// Frames painted, for the e2e.
+    pub frames: u64,
+}
+
+impl Panel {
+    /// The panel at its first open: the painter is made here (the font database loads now, never before).
+    pub fn new(scale: f32, e2e: bool) -> Self {
+        Self {
+            tabs: Vec::new(),
+            active: 0,
+            next_id: 1,
+            view: View::new(scale),
+            e2e,
+            body: (0, 0),
+            anchor: None,
+            find_open: false,
+            find_query: String::new(),
+            find_seen: 0,
+            find_refresh_at: None,
+            e2e_clip: None,
+            frames: 0,
+        }
+    }
+
+    pub fn active_tab(&self) -> Option<&TermTab> {
+        self.tabs.get(self.active)
+    }
+
+    /// A new tab in front, its shell starting.
+    pub fn new_tab(&mut self) -> Result<(), String> {
+        let (cols, rows) = if self.body.0 > 0 && self.body.1 > 0 {
+            self.view.dims(self.body.0, self.body.1)
+        } else {
+            (100, 30)
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        let tab = TermTab::start(
+            id,
+            StartOpts {
+                e2e: self.e2e,
+                cols,
+                rows,
+            },
+        )
+        .map_err(|e| format!("a terminal tab: {e}"))?;
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        Ok(())
+    }
+
+    pub fn pick(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.active = index;
+            self.anchor = None;
+            self.tabs[index].mark_dirty();
+        }
+    }
+
+    /// Closes the tab at `index` (its shell ends). The one after it comes to the front.
+    pub fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let mut tab = self.tabs.remove(index);
+        tab.close();
+        self.graveyard(tab);
+        if self.active >= self.tabs.len() {
+            self.active = self.tabs.len().saturating_sub(1);
+        }
+        if let Some(t) = self.tabs.get(self.active) {
+            t.mark_dirty();
+        }
+    }
+
+    /// A closed tab's threads end on their own; the tab is dropped on a thread of its own so its joins never
+    /// wait here.
+    fn graveyard(&mut self, mut tab: TermTab) {
+        tab.reap();
+        if !tab.finished() {
+            let _ = std::thread::Builder::new()
+                .name("fb-term-reap".into())
+                .spawn(move || {
+                    let t0 = Instant::now();
+                    while !tab.finished() && t0.elapsed() < Duration::from_secs(30) {
+                        std::thread::sleep(Duration::from_millis(50)); // sync-ok: a reaper thread
+                    }
+                    // After 30 s the reaper gives up: what is left of the tab is dropped here, its threads
+                    // detached (the job ends them with the process).
+                    tab.reap();
+                });
+        }
+    }
+
+    /// Tabs whose shell ended on its own (`exit`) close; true when one did.
+    pub fn drop_ended(&mut self) -> bool {
+        let ended: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.ended() && t.error().is_none())
+            .map(|(i, _)| i)
+            .collect();
+        for i in ended.iter().rev() {
+            self.close_tab(*i);
+        }
+        !ended.is_empty()
+    }
+
+    /// The body's size changed (device pixels): every tab's grid follows.
+    pub fn set_body(&mut self, w: u32, h: u32) {
+        if (w, h) == self.body || w == 0 || h == 0 {
+            return;
+        }
+        self.body = (w, h);
+        let (cols, rows) = self.view.dims(w, h);
+        for t in &self.tabs {
+            t.resize(cols, rows);
+        }
+    }
+
+    /// A key on the panel: the panel's own (copy, paste, find, scroll) or the shell's. True when it was taken.
+    pub fn key(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+        let Some(e) = key_event(text, ctrl, shift, alt) else {
+            return false;
+        };
+        let Some(tab) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let has_sel = tab.emu().has_selection();
+        match panel_key(&e, has_sel) {
+            PanelKey::Copy => {
+                self.copy();
+            }
+            PanelKey::Paste => self.paste(),
+            PanelKey::Find => self.find_open = true,
+            PanelKey::ScrollPage(dir) => {
+                let mut emu = tab.emu();
+                let rows = i32::try_from(emu.view_rows()).unwrap_or(1);
+                emu.scroll_view(dir * rows.max(1));
+                drop(emu);
+                tab.mark_dirty();
+            }
+            PanelKey::Shell => {
+                let bytes = {
+                    let mut emu = tab.emu();
+                    let app_cursor = emu.mode().app_cursor;
+                    let bytes = fb_term::key_encode::encode_key(&e, app_cursor);
+                    if bytes.is_some() {
+                        // Typing ends a selection and brings the view back to the prompt.
+                        emu.sel_clear();
+                        emu.scroll_to_bottom();
+                    }
+                    bytes
+                };
+                match bytes {
+                    Some(b) => {
+                        tab.write(b);
+                        tab.mark_dirty();
+                    }
+                    None => return false,
+                }
+            }
+        }
+        true
+    }
+
+    /// The selection's text to the clipboard (the e2e's own under the e2e). The selection then ends.
+    pub fn copy(&mut self) -> Option<String> {
+        let tab = self.tabs.get(self.active)?;
+        let text = {
+            let mut emu = tab.emu();
+            if !emu.has_selection() {
+                return None;
+            }
+            let t = emu.sel_text();
+            emu.sel_clear();
+            t
+        };
+        tab.mark_dirty();
+        if self.e2e {
+            self.e2e_clip = Some(text.clone());
+        } else if let Err(e) = fb_win::clipboard::set_text(&text) {
+            log::warn!("the terminal's copy: {e}");
+        }
+        Some(text)
+    }
+
+    /// The clipboard's text into the shell.
+    pub fn paste(&mut self) {
+        let text = if self.e2e {
+            self.e2e_clip.clone()
+        } else {
+            fb_win::clipboard::get_text(PASTE_MAX)
+        };
+        let (Some(text), Some(tab)) = (text, self.tabs.get(self.active)) else {
+            return;
+        };
+        let bracketed = tab.emu().mode().bracketed_paste;
+        tab.write(paste_bytes(&text, bracketed));
+    }
+
+    /// A pointer press, move or release on the body at (x, y) device pixels. A press starts a selection, a move
+    /// grows it; a Ctrl+press on a link gives the link's web address (the caller opens it as a browser tab).
+    pub fn pointer(&mut self, kind: PointerKind, x: f64, y: f64, ctrl: bool) -> Option<String> {
+        let tab = self.tabs.get(self.active)?;
+        let mut emu = tab.emu();
+        let (cols, rows) = (emu.cols(), emu.view_rows());
+        let (row, col) = self.view.cell_at(x, y, cols, rows);
+        let abs = emu.viewport_top() + row;
+        let mut open = None;
+        match kind {
+            PointerKind::Down => {
+                if ctrl {
+                    open = emu
+                        .link_at_view(row, col)
+                        .and_then(|m| link_to_open(&m.target, emu.shown_for(&m).as_deref()));
+                }
+                emu.sel_clear();
+                self.anchor = Some((abs, col));
+            }
+            PointerKind::Move => {
+                if let Some(a) = self.anchor
+                    && a != (abs, col)
+                {
+                    let (s, e) = if (abs, col) < a {
+                        ((abs, col), (a.0, a.1 + 1))
+                    } else {
+                        (a, (abs, col + 1))
+                    };
+                    emu.sel_cells(s, e);
+                }
+            }
+            PointerKind::Up => self.anchor = None,
+        }
+        drop(emu);
+        tab.mark_dirty();
+        open
+    }
+
+    /// The wheel: `lines` up (positive) or down.
+    pub fn wheel(&mut self, lines: i32) {
+        if let Some(tab) = self.tabs.get(self.active) {
+            tab.emu().scroll_view(lines);
+            tab.mark_dirty();
+        }
+    }
+
+    /// The find row's text changed (or Enter: `step`): the matches are counted and the next one is shown.
+    pub fn find(&mut self, query: &str, step: Option<bool>) {
+        self.find_query = query.to_string();
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let mut emu = tab.emu();
+        emu.find_set(query);
+        let found = match step {
+            Some(true) | None => emu.find_next(query, step.is_none()),
+            Some(false) => emu.find_prev(query),
+        };
+        if let Some((_, Some(scroll))) = found {
+            emu.scroll_view(-scroll);
+        }
+        // The count walks in time-boxed slices: a few now (a panel this size usually finishes in them), the rest
+        // one per tick ([`Panel::find_tick`]), so a long scrollback never holds the UI thread or the reader.
+        let clock = Instant::now();
+        let now = move || clock.elapsed().as_secs_f64() * 1000.0;
+        while emu.find_busy() && clock.elapsed() < FIND_BURST {
+            if let Some(scroll) = emu.find_step(&now) {
+                emu.scroll_view(-scroll);
+            }
+        }
+        drop(emu);
+        self.find_seen = tab.output_count();
+        self.find_refresh_at = None;
+        tab.mark_dirty();
+    }
+
+    /// The panel's tick for find: new output counts the matches again (at most every [`FIND_REFRESH_GAP`]), and a
+    /// count still running takes one slice. True when the screen changed.
+    pub fn find_tick(&mut self, now: Instant) -> bool {
+        if !self.find_open || self.find_query.is_empty() {
+            return false;
+        }
+        let Some(tab) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let out = tab.output_count();
+        if out != self.find_seen {
+            self.find_seen = out;
+            self.find_refresh_at.get_or_insert(now + FIND_REFRESH_GAP);
+        }
+        let mut emu = tab.emu();
+        let mut changed = false;
+        if self.find_refresh_at.is_some_and(|t| now >= t) {
+            self.find_refresh_at = None;
+            emu.find_refresh();
+            changed = true;
+        }
+        if emu.find_busy() {
+            let clock = Instant::now();
+            let ms = move || clock.elapsed().as_secs_f64() * 1000.0;
+            if let Some(scroll) = emu.find_step(&ms) {
+                emu.scroll_view(-scroll);
+            }
+            changed = true;
+        }
+        drop(emu);
+        if changed {
+            tab.mark_dirty();
+        }
+        changed
+    }
+
+    pub fn find_close(&mut self) {
+        self.find_open = false;
+        if let Some(tab) = self.tabs.get(self.active) {
+            tab.emu().find_close();
+            tab.mark_dirty();
+        }
+    }
+
+    /// The find row's readout: "3 of 7", "No results", or "" while nothing is searched.
+    pub fn find_readout(&self) -> String {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return String::new();
+        };
+        if self.find_query.is_empty() {
+            return String::new();
+        }
+        let v = tab.emu().find_view();
+        match (v.count, v.index) {
+            (0, _) if v.done => "No results".into(),
+            (n, Some(i)) => format!("{} of {n}", i + 1),
+            (n, None) => format!("{n}"),
+        }
+    }
+
+    /// Paints the tab in front when it changed (or `force`). None when nothing needs painting.
+    pub fn frame(&mut self, focused: bool, force: bool) -> Option<slint::Image> {
+        let (w, h) = self.body;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let tab = self.tabs.get(self.active)?;
+        if !tab.take_dirty() && !force {
+            return None;
+        }
+        let find_open = self.find_open;
+        let mut emu = tab.emu();
+        let img = self.view.render(&mut emu, w, h, focused, find_open);
+        self.frames += 1;
+        Some(img)
+    }
+
+    /// Ends every shell and waits at most `within` for their threads (a quit never hangs on a console host).
+    pub fn close_within(&mut self, within: Duration) -> bool {
+        for t in &mut self.tabs {
+            t.close();
+        }
+        let t0 = Instant::now();
+        while t0.elapsed() < within {
+            if self.tabs.iter().all(TermTab::finished) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20)); // sync-ok: the quit's bounded wait for the shells
+        }
+        let all = self.tabs.iter().all(TermTab::finished);
+        for t in &mut self.tabs {
+            t.reap();
+        }
+        all
+    }
+
+    /// The e2e's view of the panel: each tab's shell, and the screen of the one in front as text.
+    pub fn state_json(&self) -> serde_json::Value {
+        let tabs: Vec<serde_json::Value> = self
+            .tabs
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "id": t.id,
+                    "pid": t.pid(),
+                    "ended": t.ended(),
+                    "error": t.error(),
+                    "title": t.title(),
+                })
+            })
+            .collect();
+        let (screen, cols, rows, scrolled, history) = match self.tabs.get(self.active) {
+            Some(t) => {
+                let emu = t.emu();
+                let rows = emu.view_rows();
+                let from = rows.saturating_sub(STATE_ROWS);
+                let lines: Vec<String> = (from..rows)
+                    .map(|r| emu.row_text(i32::try_from(r).unwrap_or(0)))
+                    .collect();
+                (
+                    lines,
+                    emu.cols(),
+                    rows,
+                    emu.display_offset(),
+                    emu.history_size(),
+                )
+            }
+            None => (Vec::new(), 0, 0, 0, 0),
+        };
+        let m = self.view.metrics();
+        let cell = [m.cell_w, m.cell_h, m.padding];
+        serde_json::json!({
+            "tabs": tabs,
+            "active": self.active,
+            "screen": screen,
+            "cols": cols,
+            "rows": rows,
+            // The scrollback: lines the view is scrolled up from the bottom, and lines held above the screen.
+            "scrolled": scrolled,
+            "history": history,
+            "body": [self.body.0, self.body.1],
+            "frames": self.frames,
+            "find_open": self.find_open,
+            "find_readout": self.find_readout(),
+            "clip": self.e2e_clip,
+            // Device pixels: the cell's width and height and the body's padding (the e2e points at cells).
+            "cell": cell,
+            "conpty": conpty_state(),
+        })
+    }
+}
+
+/// Which ConPTY this process loaded (the e2e checks it is the bundled one).
+fn conpty_state() -> serde_json::Value {
+    match fb_term::conpty::loaded_module_path() {
+        Some(p) => serde_json::json!(p.to_string_lossy()),
+        None => serde_json::Value::Null,
+    }
+}
+
+/// The address a Ctrl+click on a link opens as a browser tab, if any. Only an http or https address passes
+/// (`fb_term::link_target::click_action`: an OSC 8 link's target and the address its label shows are both
+/// checked), and then the same check as an address handed over by a second launch (`fb_web::url::normalize_url`:
+/// no login in the address, at most `TARGET_MAX` characters). A file path, `file:`, `javascript:`, `data:` or a
+/// browser page opens nothing: any program's output can print such a link.
+fn link_to_open(target: &LinkTarget, shown: Option<&str>) -> Option<String> {
+    match fb_term::link_target::click_action(target, shown, None, 0) {
+        LinkAction::OpenUrl(u) => fb_web::url::normalize_url(&u).ok(),
+        LinkAction::OpenPath { .. } | LinkAction::Nothing => None,
+    }
+}
+
+/// A pointer event on the terminal body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    Down,
+    Move,
+    Up,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn osc8(uri: &str) -> LinkTarget {
+        LinkTarget::Osc8 { uri: uri.into() }
+    }
+
+    #[test]
+    fn a_ctrl_click_opens_only_web_addresses() {
+        assert_eq!(
+            link_to_open(&LinkTarget::Web("https://example.com/a".into()), None).as_deref(),
+            Some("https://example.com/a")
+        );
+        assert_eq!(
+            link_to_open(&osc8("http://127.0.0.1:8080/x"), None).as_deref(),
+            Some("http://127.0.0.1:8080/x")
+        );
+        for bad in [
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "edge://settings",
+            "about:config",
+            "ms-settings:privacy",
+            "http://user:pass@example.com/",
+        ] {
+            assert_eq!(link_to_open(&osc8(bad), None), None, "{bad}");
+            assert_eq!(
+                link_to_open(&LinkTarget::Web(bad.into()), None),
+                None,
+                "{bad}"
+            );
+        }
+        // A label that shows another web address opens the address it shows.
+        assert_eq!(
+            link_to_open(
+                &osc8("https://other.example/"),
+                Some("https://shown.example/p")
+            )
+            .as_deref(),
+            Some("https://shown.example/p")
+        );
+        let long = format!(
+            "https://example.com/{}",
+            "a".repeat(fb_web::url::TARGET_MAX)
+        );
+        assert_eq!(link_to_open(&osc8(&long), None), None);
+        assert_eq!(
+            link_to_open(
+                &LinkTarget::Path {
+                    text: "C:/x.txt".into(),
+                    line: None,
+                    col: None,
+                    alts: Vec::new(),
+                },
+                None
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn ctrl_y_as_a_control_character_is_not_shift_tab() {
+        let e = key_event("\u{19}", true, false, false).unwrap();
+        assert_eq!(
+            (e.key.as_str(), e.code.as_str(), e.ctrl),
+            ("y", "KeyY", true)
+        );
+        let e = key_event("\u{19}", false, true, false).unwrap();
+        assert_eq!((e.key.as_str(), e.shift), ("Tab", true));
+        let e = key_event("\u{19}", true, true, false).unwrap();
+        assert_eq!(e.key, "Tab");
+        // Ctrl+H as U+0008 is Ctrl+Backspace, which the encoder sends as ^H (0x08), as Ctrl+H.
+        let e = key_event("\u{8}", true, false, false).unwrap();
+        assert_eq!((e.key.as_str(), e.ctrl), ("Backspace", true));
+    }
+
+    #[test]
+    fn slint_keys_become_the_encoders_keys() {
+        let e = key_event("a", false, false, false).unwrap();
+        assert_eq!((e.key.as_str(), e.code.as_str()), ("a", "KeyA"));
+        assert_eq!(e.text.as_deref(), Some("a"));
+        let up = key_event("\u{F700}", false, false, false).unwrap();
+        assert_eq!(up.key, "ArrowUp");
+        assert_eq!(
+            key_event("\u{F704}", false, false, false).unwrap().key,
+            "F1"
+        );
+        assert_eq!(
+            key_event("\u{F70F}", false, false, false).unwrap().key,
+            "F12"
+        );
+        let ret = key_event("\n", false, false, false).unwrap();
+        assert_eq!(ret.key, "Enter");
+        let back = key_event("\u{19}", false, true, false).unwrap();
+        assert_eq!((back.key.as_str(), back.shift), ("Tab", true));
+        // Ctrl+C as a control character is the letter, with no text.
+        let c = key_event("\u{3}", true, false, false).unwrap();
+        assert_eq!(
+            (c.key.as_str(), c.code.as_str(), c.text),
+            ("c", "KeyC", None)
+        );
+        // A lone Shift (Slint's U+0010) sends nothing.
+        assert!(key_event("\u{10}", false, true, false).is_none());
+        assert!(key_event("", false, false, false).is_none());
+    }
+
+    #[test]
+    fn the_encoded_bytes_are_the_shells() {
+        let enc = |t: &str, c: bool| {
+            fb_term::key_encode::encode_key(&key_event(t, c, false, false).unwrap(), false)
+        };
+        assert_eq!(enc("x", false), Some(b"x".to_vec()));
+        assert_eq!(enc("\n", false), Some(b"\r".to_vec()));
+        assert_eq!(enc("c", true), Some(vec![3]));
+        assert_eq!(enc("\u{F702}", false), Some(b"\x1b[D".to_vec()));
+        assert_eq!(enc("\u{8}", false), Some(vec![0x7f]));
+    }
+
+    #[test]
+    fn the_panel_keys_copy_paste_find_and_scroll() {
+        let k = |t: &str, c: bool, s: bool| key_event(t, c, s, false).unwrap();
+        assert_eq!(panel_key(&k("C", true, true), false), PanelKey::Copy);
+        assert_eq!(panel_key(&k("c", true, false), true), PanelKey::Copy);
+        assert_eq!(
+            panel_key(&k("c", true, false), false),
+            PanelKey::Shell,
+            "Ctrl+C with no selection interrupts the program"
+        );
+        assert_eq!(panel_key(&k("v", true, false), false), PanelKey::Paste);
+        assert_eq!(panel_key(&k("F", true, true), false), PanelKey::Find);
+        assert_eq!(
+            panel_key(&k("\u{F72C}", false, true), false),
+            PanelKey::ScrollPage(1)
+        );
+        assert_eq!(panel_key(&k("l", true, false), false), PanelKey::Shell);
+    }
+
+    #[test]
+    fn a_paste_is_bracketed_when_asked_and_never_carries_control_bytes() {
+        assert_eq!(paste_bytes("a\r\nb\nc", false), b"a\rb\rc".to_vec());
+        assert_eq!(paste_bytes("ls\x1b[2J\x03", false), b"ls[2J".to_vec());
+        assert_eq!(paste_bytes("x", true), b"\x1b[200~x\x1b[201~".to_vec());
+    }
+}
