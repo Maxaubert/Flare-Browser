@@ -4,7 +4,10 @@
 //!
 //! - Navigation: a page's main frame goes to http, https and `about:blank`, or to a `blob:` it made
 //!   itself; its frames go anywhere the engine allows. An overlay view (an extension popup) may also open
-//!   a page of an extension the engine added in this run ([`extension_page_allowed`]).
+//!   a page of an enabled extension the engine has ([`extension_page_allowed`]). A tab may open one (an
+//!   extension's options page) only when the app sent it to that very address (the host keeps a one-shot mark
+//!   per view), or from a page of the same extension; never when a web page, a redirect or a new window did
+//!   ([`extension_tab_allowed`]).
 //! - Permissions (camera, microphone, location, notifications and the rest): denied by default
 //!   (spec section 7). Asking in the UI comes with the permission prompt in a later PR.
 
@@ -19,9 +22,8 @@ pub fn nav_allowed(url: &str, from: &str, main: bool) -> bool {
 /// The schemes an extension's own pages use: Chromium's, and the one Edge shows for the same pages.
 pub const EXTENSION_SCHEMES: [&str; 2] = ["chrome-extension", "extension"];
 
-/// May an overlay view (an extension popup, spec section 3) go to `url`? Only to a page of an extension the
-/// engine added in this run, named by its id in `loaded`. A page's main frame never may: an extension page
-/// in a tab comes with the extensions page (PR 9).
+/// May an overlay view (an extension popup, spec section 3) go to `url`? Only to a page of an enabled extension
+/// the engine has, named by its id in `loaded`.
 pub fn extension_page_allowed(url: &str, loaded: &[String]) -> bool {
     let Ok(u) = url::Url::parse(url.trim()) else {
         return false;
@@ -32,6 +34,34 @@ pub fn extension_page_allowed(url: &str, loaded: &[String]) -> bool {
         && u.port().is_none()
         && u.host_str()
             .is_some_and(|h| loaded.iter().any(|id| id.eq_ignore_ascii_case(h)))
+}
+
+/// May a tab's main frame go to `url`, coming from `from`? To a page of an enabled extension (`loaded`) only when
+/// the app sent the tab to this very address (`app_sent`, the host's one-shot mark of the app's last open or
+/// navigate) or that same extension's own page did. A web page, a server's redirect or a new window never sends a
+/// tab to an extension's page: an empty or `about:blank` `from` alone proves nothing.
+pub fn extension_tab_allowed(
+    url: &str,
+    from: &str,
+    app_sent: Option<&str>,
+    loaded: &[String],
+) -> bool {
+    if !extension_page_allowed(url, loaded) {
+        return false;
+    }
+    let parsed = |u: &str| url::Url::parse(u.trim()).ok();
+    if app_sent
+        .and_then(parsed)
+        .is_some_and(|a| Some(a) == parsed(url))
+    {
+        return true;
+    }
+    let host = |u: &str| {
+        parsed(u)
+            .filter(|u| EXTENSION_SCHEMES.contains(&u.scheme()))
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    };
+    host(from).is_some_and(|f| Some(f) == host(url))
 }
 
 /// Whether a permission request of `kind` (the WebView2 `COREWEBVIEW2_PERMISSION_KIND` number) is
@@ -76,6 +106,56 @@ mod tests {
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
             "",
             true
+        ));
+    }
+
+    #[test]
+    fn a_tab_opens_an_extension_page_only_from_the_app_or_that_extension() {
+        let loaded = vec!["abcdefghijklmnopabcdefghijklmnop".to_string()];
+        let opts = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html";
+        // The app sent the tab there (the same address, parsed).
+        assert!(extension_tab_allowed(opts, "", Some(opts), &loaded));
+        assert!(extension_tab_allowed(
+            opts,
+            "about:blank",
+            Some(" chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html "),
+            &loaded
+        ));
+        // A new view's first navigation or a page on about:blank with no mark: a redirect or a web page did it.
+        assert!(!extension_tab_allowed(opts, "", None, &loaded));
+        assert!(!extension_tab_allowed(opts, "about:blank", None, &loaded));
+        // The app sent the tab to a web page, which redirects to the extension.
+        assert!(!extension_tab_allowed(
+            opts,
+            "",
+            Some("https://evil.example/r"),
+            &loaded
+        ));
+        // The same extension's own page.
+        assert!(extension_tab_allowed(
+            opts,
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+            None,
+            &loaded
+        ));
+        assert!(!extension_tab_allowed(
+            opts,
+            "https://evil.example/",
+            None,
+            &loaded
+        ));
+        assert!(!extension_tab_allowed(
+            opts,
+            "chrome-extension://pppppppppppppppppppppppppppppppp/x.html",
+            None,
+            &loaded
+        ));
+        assert!(!extension_tab_allowed(opts, "", Some(opts), &[]));
+        assert!(!extension_tab_allowed(
+            "https://a.example/",
+            "",
+            Some("https://a.example/"),
+            &loaded
         ));
     }
 

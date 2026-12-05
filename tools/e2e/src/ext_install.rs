@@ -1,0 +1,541 @@
+//! Installed extensions (PR 9): the extensions page installs the probe extension (`fixtures/ext-probe`) from a
+//! folder, from a signed `.crx` file and from a store endpoint (a local server here: the real store is only tried
+//! by hand), and turns it off, on and removes it. Each step goes through the page's own handlers (the e2e hook's
+//! commands), and the content script's mark on a test page says whether the engine runs the extension.
+//!
+//! - `ext-install-folder`: no mark before; the prompt lists the permissions; after the install the folder is
+//!   copied into the profile and a new page load has the mark, from the engine's id.
+//! - `ext-install-crx`: a CRX signed with a fresh key installs with its signature checked and the key's id; the
+//!   same CRX with one byte changed is refused and nothing is installed.
+//! - `ext-install-store`: a store id fetched from the e2e's endpoint installs as a store extension; an id the
+//!   package is not signed for is refused.
+//! - `ext-disable-restart`: turned off, a reload has no mark; after a restart it is still off and still has no
+//!   mark; turned on again, the mark is back.
+//! - `ext-remove`: removed, a reload has no mark and its folder goes.
+//! - `ext-action-popup`: a click on its button in the address row opens the popup under the button, inside the
+//!   page; Escape in the popup, or in the window after the click, closes it, and so does a second click. What
+//!   this proves of Escape in the popup: the shell's handling of a key the engine's hook passes from the overlay
+//!   view (`popup-key` hands the shell that event). The engine's own hook on the overlay view is not driven here:
+//!   a parked, unfocusable window gets no real key input, and the e2e never sends system input.
+//! - `ext-options-reinstall`: a web page cannot send its tab to the extension's options page; the row's Options
+//!   opens it in a new tab. The same folder installed again replaces the entry (one entry, the same id), and with
+//!   its version raised it replaces it again: the old version's folder goes and the new copy runs.
+
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::ext::{FIXTURE, PAGE_TITLE, attr_js, fixture};
+use crate::{Ctx, Run, check_park};
+
+/// The probe's version (its folder's name under the extension's id).
+const VERSION: &str = "1.0.0";
+
+/// Starts the app on the test page and waits until the start's extensions are settled and the page loaded.
+fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
+    let url = format!("{}/ext-page", ctx.base);
+    let mut run = Run::start_with(ctx, &url, flags, |_| Ok(()))?;
+    let s = run.wait_for("the page", Duration::from_secs(45), |s| {
+        s["extensions"]["settle"] == "done"
+            && s["title"] == PAGE_TITLE
+            && s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    check_park(&s)?;
+    Ok(run)
+}
+
+/// Types `text` into the extensions page's field, takes its prompt (which must list the permissions) and waits
+/// until the engine has the extension. The answer is its entry in the list.
+fn install(run: &mut Run, text: &str) -> Result<Value, String> {
+    install_version(run, text, VERSION)
+}
+
+/// [`install`], for a package of `version`.
+fn install_version(run: &mut Run, text: &str, version: &str) -> Result<Value, String> {
+    let s = run.cmd(json!({"do": "extensions"}))?;
+    if s["extensions"]["open"] != true {
+        return Err("the extensions page did not open".into());
+    }
+    run.cmd(json!({"do": "ext-install", "text": text}))?;
+    let s = run.wait_for("the install prompt", Duration::from_secs(30), |s| {
+        !s["extensions"]["prompt"].is_null() || s["extensions"]["message"]["error"] == true
+    })?;
+    let p = &s["extensions"]["prompt"];
+    if p.is_null() {
+        return Err(format!("no prompt: {}", s["extensions"]["message"]["text"]));
+    }
+    let perms = p["permissions"].as_array().cloned().unwrap_or_default();
+    let listed = |word: &str| {
+        perms
+            .iter()
+            .any(|x| x.as_str().is_some_and(|t| t.to_lowercase().contains(word)))
+    };
+    if !listed("storage") || !listed("tabs") {
+        return Err(format!(
+            "the prompt does not list the probe's permissions (storage, tabs): {p}"
+        ));
+    }
+    println!(
+        "  prompt: {} {} (signed {}), {} permission lines",
+        p["name"],
+        p["version"],
+        p["signed"],
+        perms.len()
+    );
+    run.cmd(json!({"do": "ext-confirm", "yes": true}))?;
+    let s = run.wait_for("the engine's copy", Duration::from_secs(30), |s| {
+        let x = &s["extensions"];
+        (x["entries"][0]["engine_id"].is_string() && x["busy"] == false)
+            || x["message"]["error"] == true
+    })?;
+    if s["extensions"]["message"]["error"] == true {
+        return Err(format!(
+            "the install failed: {}",
+            s["extensions"]["message"]["text"]
+        ));
+    }
+    let e = s["extensions"]["entries"][0].clone();
+    let folder = PathBuf::from(e["folder"].as_str().unwrap_or_default());
+    if !folder.join("manifest.json").is_file() || !folder.ends_with(version) {
+        return Err(format!("no copy of the extension at {}", folder.display()));
+    }
+    println!(
+        "  installed {} as {} (engine id {}, source {}, signed {})",
+        e["name"], e["id"], e["engine_id"], e["source"]["kind"], e["signed"]
+    );
+    run.cmd(json!({"do": "ext-close"}))?;
+    Ok(e)
+}
+
+/// Loads the test page again at `?<n>` and waits for it.
+fn reload(ctx: &Ctx, run: &mut Run, n: &str) -> Result<(), String> {
+    let url = format!("{}/ext-page?{n}", ctx.base);
+    run.script(false, &format!("location.href = {url:?}; 'going'"))?;
+    run.wait_for("the page again", Duration::from_secs(30), |s| {
+        s["url"].as_str().is_some_and(|u| u.starts_with(&url))
+            && s["title"] == PAGE_TITLE
+            && s["loading"] != true
+    })?;
+    Ok(())
+}
+
+/// The content script marked the page, with the engine's id for the extension.
+fn has_mark(run: &mut Run, engine_id: &str) -> Result<(), String> {
+    run.script_until(
+        false,
+        "the content script's mark",
+        &attr_js("data-fb-probe-cs"),
+        Duration::from_secs(10),
+        |v| v == "ran",
+    )?;
+    let id = run.script(false, &attr_js("data-fb-probe-cs-id"))?;
+    if id != engine_id {
+        return Err(format!(
+            "the content script's chrome.runtime.id is {id}, the list says {engine_id}"
+        ));
+    }
+    Ok(())
+}
+
+/// The page has no mark, three seconds after it loaded.
+fn no_mark(run: &mut Run, what: &str) -> Result<(), String> {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(3) {
+        let mark = run.script(false, &attr_js("data-fb-probe-cs"))?;
+        if !mark.is_null() {
+            return Err(format!("{what}: the content script ran ({mark})"));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
+}
+
+/// The probe packed as a zip, then signed into a CRX with a fresh key. The answer: the CRX and its id.
+fn probe_crx() -> Result<(Vec<u8>, String), String> {
+    let files: Vec<(&str, &[u8])> = FIXTURE.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+    let zip = fb_ext::verify::sign::zip(&files)?;
+    let key = fb_ext::verify::sign::TestKey::new()?;
+    let crx = fb_ext::verify::sign::crx(&zip, &key)?;
+    let id = fb_ext::id_from_key(&key.public_der);
+    Ok((crx, id))
+}
+
+/// `ext-install-folder`.
+pub fn install_folder(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let mut run = start(ctx, &[])?;
+    no_mark(&mut run, "before the install")?;
+    let e = install(&mut run, &ext.path().to_string_lossy())?;
+    if e["source"]["kind"] != "folder" || e["signed"] != false {
+        return Err(format!("not a folder install: {e}"));
+    }
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    reload(ctx, &mut run, "1")?;
+    has_mark(&mut run, &engine)?;
+    println!("  a new page load has the content script's mark");
+    run.quit()
+}
+
+/// `ext-install-crx`.
+pub fn install_crx(ctx: &Ctx) -> Result<(), String> {
+    let (crx, id) = probe_crx()?;
+    let dir = tempfile::Builder::new()
+        .prefix("fb-e2e-crx-")
+        .tempdir()
+        .map_err(|e| format!("a folder for the CRX: {e}"))?;
+    let good = dir.path().join("probe.crx");
+    std::fs::write(&good, &crx).map_err(|e| format!("the CRX: {e}"))?;
+    let mut bad_bytes = crx.clone();
+    let last = bad_bytes.len() - 30;
+    bad_bytes[last] ^= 0x55;
+    let bad = dir.path().join("changed.crx");
+    std::fs::write(&bad, &bad_bytes).map_err(|e| format!("the changed CRX: {e}"))?;
+
+    let mut run = start(ctx, &[])?;
+    // The changed package is refused before any prompt, and nothing is installed.
+    run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-install", "text": bad.to_string_lossy()}))?;
+    let s = run.wait_for("the refusal", Duration::from_secs(30), |s| {
+        s["extensions"]["message"]["error"] == true || !s["extensions"]["prompt"].is_null()
+    })?;
+    if !s["extensions"]["prompt"].is_null() || !s["extensions"]["entries"][0].is_null() {
+        return Err("a CRX with a changed byte was offered for install".into());
+    }
+    println!(
+        "  the changed CRX is refused: {}",
+        s["extensions"]["message"]["text"]
+    );
+    run.cmd(json!({"do": "ext-close"}))?;
+
+    let e = install(&mut run, &good.to_string_lossy())?;
+    if e["source"]["kind"] != "file" || e["signed"] != true || e["id"] != id.as_str() {
+        return Err(format!("not the signed CRX's install (id {id}): {e}"));
+    }
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    reload(ctx, &mut run, "1")?;
+    has_mark(&mut run, &engine)?;
+    println!("  a new page load has the content script's mark");
+    run.quit()
+}
+
+/// A local stand-in for the store's update endpoint: every request gets `crx`. The answer is its address.
+fn serve_crx(crx: Vec<u8>) -> Result<String, String> {
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("the CRX server: {e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("the CRX server: {e}"))?;
+    let crx = std::sync::Arc::new(crx);
+    std::thread::Builder::new()
+        .name("fb-e2e-crx".into())
+        .spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let crx = std::sync::Arc::clone(&crx);
+                std::thread::spawn(move || {
+                    let Ok(clone) = stream.try_clone() else {
+                        return;
+                    };
+                    let mut reader = BufReader::new(clone).take(16 * 1024);
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                        line.clear();
+                    }
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/x-chrome-extension\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        crx.len()
+                    );
+                    let _ = stream.write_all(&crx);
+                    let _ = stream.flush();
+                });
+            }
+        })
+        .map_err(|e| format!("the CRX server: {e}"))?;
+    Ok(format!("http://{addr}/service/update2/crx"))
+}
+
+/// `ext-install-store`.
+pub fn install_store(ctx: &Ctx) -> Result<(), String> {
+    let (crx, id) = probe_crx()?;
+    let endpoint = serve_crx(crx)?;
+    let flags = [
+        OsString::from("--ext-store-endpoint"),
+        OsString::from(&endpoint),
+    ];
+    let mut run = start(ctx, &flags)?;
+    // An id the package is not signed for is refused.
+    let other = "a".repeat(32);
+    run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-install", "text": other}))?;
+    let s = run.wait_for("the refusal", Duration::from_secs(30), |s| {
+        s["extensions"]["message"]["error"] == true || !s["extensions"]["prompt"].is_null()
+    })?;
+    if !s["extensions"]["prompt"].is_null() {
+        return Err("a package signed for another id was offered for install".into());
+    }
+    println!(
+        "  a package for another id is refused: {}",
+        s["extensions"]["message"]["text"]
+    );
+    run.cmd(json!({"do": "ext-close"}))?;
+
+    let link = format!("https://chromewebstore.google.com/detail/fb-probe/{id}");
+    let e = install(&mut run, &link)?;
+    if e["source"]["kind"] != "store" || e["signed"] != true || e["id"] != id.as_str() {
+        return Err(format!("not the store install of {id}: {e}"));
+    }
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    reload(ctx, &mut run, "1")?;
+    has_mark(&mut run, &engine)?;
+    println!("  a new page load has the content script's mark");
+    run.quit()
+}
+
+/// `ext-disable-restart`.
+pub fn disable_restart(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let mut run = start(ctx, &[])?;
+    let e = install(&mut run, &ext.path().to_string_lossy())?;
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    reload(ctx, &mut run, "1")?;
+    has_mark(&mut run, &engine)?;
+    run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-toggle", "index": 0}))?;
+    run.wait_for("the extension off", Duration::from_secs(15), |s| {
+        s["extensions"]["entries"][0]["enabled"] == false && s["extensions"]["busy"] == false
+    })?;
+    run.cmd(json!({"do": "ext-close"}))?;
+    reload(ctx, &mut run, "2")?;
+    no_mark(&mut run, "turned off")?;
+    println!("  turned off: a reload has no mark");
+    run.quit()?;
+    let profile = run.take_profile()?;
+    drop(run);
+
+    let url = format!("{}/ext-page?after", ctx.base);
+    let mut again = Run::start_on(ctx, &url, &[], profile)?;
+    let s = again.wait_for("the page after the restart", Duration::from_secs(45), |s| {
+        s["extensions"]["settle"] == "done"
+            && s["title"] == PAGE_TITLE
+            && s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    check_park(&s)?;
+    if s["extensions"]["entries"][0]["enabled"] != false {
+        return Err(format!(
+            "after the restart the extension is not off: {}",
+            s["extensions"]["entries"]
+        ));
+    }
+    no_mark(&mut again, "after the restart")?;
+    println!("  after a restart it is still off and the page has no mark");
+    again.cmd(json!({"do": "extensions"}))?;
+    again.cmd(json!({"do": "ext-toggle", "index": 0}))?;
+    again.wait_for("the extension on", Duration::from_secs(15), |s| {
+        s["extensions"]["entries"][0]["enabled"] == true && s["extensions"]["busy"] == false
+    })?;
+    again.cmd(json!({"do": "ext-close"}))?;
+    reload(ctx, &mut again, "3")?;
+    has_mark(&mut again, &engine)?;
+    println!("  turned on again: the mark is back");
+    again.quit()
+}
+
+/// `ext-remove`.
+pub fn remove(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let mut run = start(ctx, &[])?;
+    let e = install(&mut run, &ext.path().to_string_lossy())?;
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    let folder = PathBuf::from(e["folder"].as_str().unwrap_or_default());
+    let id_folder = folder.parent().map(Path::to_path_buf).unwrap_or_default();
+    reload(ctx, &mut run, "1")?;
+    has_mark(&mut run, &engine)?;
+    run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-remove", "index": 0}))?;
+    run.wait_for("the list without it", Duration::from_secs(15), |s| {
+        s["extensions"]["entries"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+            && s["extensions"]["busy"] == false
+    })?;
+    run.cmd(json!({"do": "ext-close"}))?;
+    reload(ctx, &mut run, "2")?;
+    no_mark(&mut run, "removed")?;
+    let t0 = Instant::now();
+    while id_folder.exists() {
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("{} is still there", id_folder.display()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!("  removed: a reload has no mark and its folder is gone");
+    run.quit()
+}
+
+/// `ext-action-popup`.
+pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let mut run = start(ctx, &[])?;
+    let e = install(&mut run, &ext.path().to_string_lossy())?;
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    let s = run.wait_for("the extension's button", Duration::from_secs(10), |s| {
+        s["extensions"]["buttons"]
+            .as_array()
+            .is_some_and(|b| b.len() == 1)
+    })?;
+    println!("  button: {}", s["extensions"]["buttons"][0]);
+    run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    let s = run.wait_for("the popup", Duration::from_secs(30), |s| {
+        let p = &s["extensions"]["popup"];
+        p["page"]["loaded"].as_u64().unwrap_or(0) >= 1 && !s["extensions"]["popup_probe"].is_null()
+    })?;
+    let x = &s["extensions"];
+    let want = format!("chrome-extension://{engine}/popup.html");
+    let url = x["popup_probe"]["url"].as_str().unwrap_or_default();
+    if !url.eq_ignore_ascii_case(&want) {
+        return Err(format!("the popup is at {url}, not {want}"));
+    }
+    let n = |v: &Value| v.as_i64().unwrap_or(i64::MIN);
+    let f = |v: &Value| v.as_f64().unwrap_or(f64::NAN);
+    let pop = &x["popup_probe"]["bounds"];
+    let anchor = &x["popup"]["anchor"];
+    let page = &s["probe"]["bounds"];
+    let (px, py, pw, ph) = (n(&pop[0]), n(&pop[1]), n(&pop[2]), n(&pop[3]));
+    let (ax, ay, aw, ah) = (n(&anchor[0]), n(&anchor[1]), n(&anchor[2]), n(&anchor[3]));
+    let (gx, gy, gw, gh) = (n(&page[0]), n(&page[1]), n(&page[2]), n(&page[3]));
+    // The anchor is the button the click landed on: where the bar draws the first button, in device pixels.
+    let scale = f(&x["scale"]);
+    let bx = (f(&x["button_row"][0]) * scale).round() as i64;
+    let by = (f(&x["button_row"][1]) * scale).round() as i64;
+    if (ax - bx).abs() > 2 || (ay - by).abs() > 2 || aw <= 0 || ah <= 0 {
+        return Err(format!(
+            "the popup's anchor {anchor} is not the button at ({bx}, {by})"
+        ));
+    }
+    let inside = px >= gx && py >= gy && px + pw <= gx + gw && py + ph <= gy + gh;
+    // Under the button: its top on the page's top edge (the button sits above it), its right edge on the
+    // button's (or pushed inside the page).
+    let under = py == gy.max(ay + ah) && (px + pw == (ax + aw).min(gx + gw) || px == gx);
+    if pw <= 0 || ph <= 0 || !inside || !under {
+        return Err(format!(
+            "the popup {pop} is not under the button {anchor} inside the page {page}"
+        ));
+    }
+    check_park(&s)?;
+    println!("  popup {pop} under the button {anchor}, inside the page {page}");
+    let s = run.cmd(json!({"do": "popup-key", "key": "esc"}))?;
+    let closed =
+        |s: &Value| s["extensions"]["popup"].is_null() && s["extensions"]["popup_probe"].is_null();
+    if !closed(&s) {
+        run.wait_for("the popup closed", Duration::from_secs(10), closed)?;
+    }
+    println!("  Escape in the popup closes it");
+    // After a click on the button the keys stay in the window: Escape there closes the popup too (a Slint key
+    // event through the window, as the person's).
+    run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    run.wait_for("the popup again", Duration::from_secs(30), |s| {
+        !s["extensions"]["popup_probe"].is_null()
+    })?;
+    let s = run.cmd(json!({"do": "press", "key": "escape"}))?;
+    if !closed(&s) {
+        run.wait_for(
+            "the popup closed by the window's Escape",
+            Duration::from_secs(10),
+            closed,
+        )?;
+    }
+    println!("  Escape in the window closes it");
+    // A second click opens it again; a click on the button while it is open closes it.
+    run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    run.wait_for("the popup again", Duration::from_secs(30), |s| {
+        !s["extensions"]["popup_probe"].is_null()
+    })?;
+    let s = run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    if !closed(&s) {
+        run.wait_for(
+            "the popup closed by its button",
+            Duration::from_secs(10),
+            closed,
+        )?;
+    }
+    println!("  its button closes it again");
+    run.quit()
+}
+
+/// `ext-options-reinstall`.
+pub fn options_reinstall(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let path = ext.path().to_string_lossy().into_owned();
+    let mut run = start(ctx, &[])?;
+    let e = install(&mut run, &path)?;
+    let id = e["id"].as_str().unwrap_or_default().to_string();
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    let options = format!("chrome-extension://{engine}/options.html");
+
+    // A web page cannot send its tab to the extension's page (only the app, or the extension itself, may).
+    run.script(false, &format!("location.href = {options:?}; 'going'"))?;
+    std::thread::sleep(Duration::from_secs(2));
+    let s = run.cmd(json!({"do": "extensions"}))?;
+    let at = s["url"].as_str().unwrap_or_default();
+    if at.eq_ignore_ascii_case(&options) || s["title"] == "fb-probe options" {
+        return Err(format!("a web page sent its tab to {at}"));
+    }
+    println!("  a web page's navigation to the options page is refused (the tab is at {at})");
+
+    // The row's Options opens it in a new tab in front.
+    run.cmd(json!({"do": "ext-options", "index": 0}))?;
+    let s = run.wait_for("the options page", Duration::from_secs(30), |s| {
+        s["url"]
+            .as_str()
+            .is_some_and(|u| u.eq_ignore_ascii_case(&options))
+            && s["title"] == "fb-probe options"
+            && s["loading"] != true
+    })?;
+    println!("  Options opens {} in a new tab", s["url"]);
+
+    // The same folder again: the same id, one entry, the engine's copy replaced.
+    let again = install(&mut run, &path)?;
+    let s = run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-close"}))?;
+    let n = s["extensions"]["entries"].as_array().map_or(0, Vec::len);
+    if again["id"] != id.as_str() || n != 1 {
+        return Err(format!(
+            "the same folder installed again is not a replace ({n} entries, id {} then {})",
+            id, again["id"]
+        ));
+    }
+    println!("  the same folder again replaces it (id {id}, one entry)");
+
+    // A raised version replaces it again; the old version's folder goes.
+    let manifest = ext.path().join("manifest.json");
+    let text = std::fs::read_to_string(&manifest).map_err(|e| format!("the manifest: {e}"))?;
+    std::fs::write(
+        &manifest,
+        text.replace("\"version\": \"1.0.0\"", "\"version\": \"1.0.1\""),
+    )
+    .map_err(|e| format!("the manifest: {e}"))?;
+    let old_folder = PathBuf::from(e["folder"].as_str().unwrap_or_default());
+    let newer = install_version(&mut run, &path, "1.0.1")?;
+    let s = run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-close"}))?;
+    let n = s["extensions"]["entries"].as_array().map_or(0, Vec::len);
+    if newer["id"] != id.as_str() || newer["version"] != "1.0.1" || n != 1 {
+        return Err(format!("1.0.1 did not replace 1.0.0: {n} entries, {newer}"));
+    }
+    let t0 = Instant::now();
+    while old_folder.exists() {
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("{} is still there", old_folder.display()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // The tab in front is the options page; the test page is loaded in it again.
+    let engine = newer["engine_id"].as_str().unwrap_or_default().to_string();
+    reload(ctx, &mut run, "1")?;
+    has_mark(&mut run, &engine)?;
+    println!("  1.0.1 replaces 1.0.0, its folder goes and the new copy runs");
+    run.quit()
+}

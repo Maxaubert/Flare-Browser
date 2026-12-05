@@ -2,10 +2,10 @@
 //! (3), the length of a protobuf header, the header, then a plain zip of the extension's folder. The header
 //! holds the publisher's public keys and signatures and, signed, the extension's id.
 //!
-//! This module reads the header for the id and the public key, and unpacks the zip into a folder the engine
-//! can load (`AddBrowserExtension` loads unpacked folders only). It does NOT verify the signatures yet: a
-//! file from anywhere but the store's own HTTPS endpoint must be treated as unsigned. A bare `.zip` of an
-//! extension folder is unpacked the same way.
+//! This module reads the header for the id, the public keys and the signatures, and unpacks the zip into a
+//! folder the engine can load (`AddBrowserExtension` loads unpacked folders only). The signatures are checked
+//! by [`crate::verify`] before an install. A bare `.zip` of an extension folder is unpacked the same way (it
+//! has no signature).
 //!
 //! The unpack refuses anything that could write outside the target folder: absolute paths, `..`, drive
 //! letters, backslashes, Windows device names, names ending in a dot or a space, symlinks, and archives
@@ -76,6 +76,8 @@ pub enum CrxError {
     TargetNotEmpty,
     /// The unpacked folder has no valid manifest.
     Manifest(ManifestError),
+    /// The CRX's signatures were refused ([`crate::verify`]).
+    Signature(String),
     Io(String),
 }
 
@@ -98,12 +100,21 @@ impl std::fmt::Display for CrxError {
             CrxError::TooLarge => write!(f, "the package is larger than allowed"),
             CrxError::TargetNotEmpty => write!(f, "the target folder is not empty"),
             CrxError::Manifest(e) => write!(f, "{e}"),
+            CrxError::Signature(e) => write!(f, "{e}"),
             CrxError::Io(e) => write!(f, "{e}"),
         }
     }
 }
 
 impl std::error::Error for CrxError {}
+
+/// One signature of a CRX3 header: a public key (DER, SubjectPublicKeyInfo) and its signature over the
+/// signed data ([`crate::verify`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Proof {
+    pub public_key: Vec<u8>,
+    pub signature: Vec<u8>,
+}
 
 /// What the CRX3 header says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -112,8 +123,14 @@ pub struct CrxHeader {
     pub crx_id: Option<[u8; 16]>,
     /// The public key (DER, SubjectPublicKeyInfo) whose hash is the id.
     pub public_key: Option<Vec<u8>>,
-    /// How many RSA and ECDSA proofs the header carries (not verified).
+    /// How many RSA and ECDSA proofs the header carries.
     pub proofs: usize,
+    /// The `sha256_with_rsa` proofs (RSA PKCS #1 v1.5 over SHA-256).
+    pub rsa: Vec<Proof>,
+    /// The `sha256_with_ecdsa` proofs (ECDSA P-256 over SHA-256, DER signatures).
+    pub ecdsa: Vec<Proof>,
+    /// The `signed_header_data` bytes as they are in the file (the signatures cover them).
+    pub signed_data: Vec<u8>,
 }
 
 impl CrxHeader {
@@ -173,7 +190,7 @@ pub fn id_from_key(der: &[u8]) -> String {
     id_from_bytes(&first)
 }
 
-fn id_from_bytes(b: &[u8; 16]) -> String {
+pub(crate) fn id_from_bytes(b: &[u8; 16]) -> String {
     b.iter()
         .flat_map(|x| [x >> 4, x & 0x0f])
         .map(|n| char::from(b'a' + n))
@@ -183,19 +200,30 @@ fn id_from_bytes(b: &[u8; 16]) -> String {
 /// Reads the `CrxFileHeader` protobuf: field 2 (RSA proofs) and 3 (ECDSA proofs) each hold an
 /// `AsymmetricKeyProof` whose field 1 is the public key; field 10000 is `SignedData`, whose field 1 is the id.
 fn parse_header(buf: &[u8]) -> Result<CrxHeader, CrxError> {
-    let mut keys = Vec::new();
+    let mut rsa = Vec::new();
+    let mut ecdsa = Vec::new();
     let mut crx_id = None;
+    let mut signed_data = Vec::new();
     for field in Fields::new(buf) {
         let (number, value) = field?;
         match (number, value) {
-            (2 | 3, Value::Bytes(proof)) => {
-                for f in Fields::new(proof) {
-                    if let (1, Value::Bytes(key)) = f? {
-                        keys.push(key.to_vec());
+            (2 | 3, Value::Bytes(raw)) => {
+                let mut proof = Proof::default();
+                for f in Fields::new(raw) {
+                    match f? {
+                        (1, Value::Bytes(key)) => proof.public_key = key.to_vec(),
+                        (2, Value::Bytes(sig)) => proof.signature = sig.to_vec(),
+                        _ => {}
                     }
+                }
+                if number == 2 {
+                    rsa.push(proof);
+                } else {
+                    ecdsa.push(proof);
                 }
             }
             (10000, Value::Bytes(signed)) => {
+                signed_data = signed.to_vec();
                 for f in Fields::new(signed) {
                     if let (1, Value::Bytes(id)) = f? {
                         let id: [u8; 16] = id
@@ -208,22 +236,26 @@ fn parse_header(buf: &[u8]) -> Result<CrxHeader, CrxError> {
             _ => {}
         }
     }
-    let proofs = keys.len();
+    let proofs = rsa.len() + ecdsa.len();
+    let keys = || rsa.iter().chain(&ecdsa).map(|p| &p.public_key);
     let public_key = match crx_id {
         Some(id) => {
             let want = id_from_bytes(&id);
-            let key = keys.into_iter().find(|k| id_from_key(k) == want);
+            let key = keys().find(|k| id_from_key(k) == want).cloned();
             if key.is_none() && proofs > 0 {
                 return Err(CrxError::IdMismatch);
             }
             key
         }
-        None => keys.into_iter().next(),
+        None => keys().next().cloned(),
     };
     Ok(CrxHeader {
         crx_id,
         public_key,
         proofs,
+        rsa,
+        ecdsa,
+        signed_data,
     })
 }
 

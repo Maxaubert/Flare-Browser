@@ -13,6 +13,11 @@
 //! fetched at all: a test never reaches the network. `--no-request-filter` (same rule) sets no request filter and no
 //! page script in the engine at all: the baseline of the ad blocker's perf test.
 //!
+//! Hidden flag of the extensions' tests (PR 9): `--ext-store-endpoint <url>` turns on install by store id, fetched
+//! from this address (the e2e's local server, plain HTTP allowed). Same rule: only with `--e2e` and an explicit
+//! `--user-data-dir` ([`Args::store_endpoint`]). Without it install by store id is off and the Chrome Web Store is
+//! never asked.
+//!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
 //! hook writes the page's state into `<profile>\e2e\` (see `e2e.rs`). A `--user-data-dir` value may
@@ -35,6 +40,8 @@ pub struct Args {
     pub filter_resources: Option<String>,
     /// `--no-request-filter`: no request filter nor page script is set (the perf test's baseline).
     pub no_request_filter: bool,
+    /// `--ext-store-endpoint <url>`: where store installs are fetched from (the e2e's server).
+    pub ext_store_endpoint: Option<String>,
     /// The address or search text the person gave, as typed.
     pub url: Option<String>,
     /// Flags that were not understood (logged, never fatal).
@@ -60,6 +67,10 @@ impl Args {
                     } else {
                         out.filter_resources = Some(url);
                     }
+                }
+            } else if a == "--ext-store-endpoint" {
+                if let Some(url) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
+                    out.ext_store_endpoint = Some(url);
                 }
             } else if a == "--load-extension" {
                 if let Some(dir) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
@@ -131,6 +142,21 @@ impl Args {
     /// its own only.
     pub fn request_filter_off(&self) -> bool {
         self.probe_allowed() && self.no_request_filter
+    }
+
+    /// Where store installs are fetched from, and whether plain HTTP is refused. None (install by store id is
+    /// off) unless, under `--e2e` on a profile of its own, `--ext-store-endpoint` names the test's server. The
+    /// Chrome Web Store itself is never asked until Max says yes to it (spec section 14, plan PR 9).
+    pub fn store_endpoint(&self) -> Option<(String, bool)> {
+        match (&self.ext_store_endpoint, self.probe_allowed()) {
+            (Some(url), true) => Some((url.clone(), false)),
+            _ => None,
+        }
+    }
+
+    /// The store flag was given outside the e2e mode on a profile of its own, so it is ignored.
+    pub fn store_flag_ignored(&self) -> bool {
+        !self.probe_allowed() && self.ext_store_endpoint.is_some()
     }
 
     fn probe_allowed(&self) -> bool {
