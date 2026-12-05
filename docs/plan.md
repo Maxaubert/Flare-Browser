@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Eleven PRs (PR 11 added 2026-12-05 at Max's request). Each one is a branch stacked on the one before it.
+Twelve PRs (PR 11 and PR 12 added 2026-12-05 at Max's request). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -49,6 +49,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 9 | `feat/extensions` | Extension install, extensions page, action buttons, popups. |
 | 10 | `feat/tab-sleep-ram` | Tab sleeping, RAM tool, measured numbers. |
 | 11 | `feat/toolbar-store-anim` | Tools at the top row's right end, the sidebar's slide, Chrome Web Store installs on. |
+| 12 | `feat/page-design` | The pages' design: history, downloads, shield, extensions, the sidebar's bookmarks. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -347,12 +348,48 @@ Acceptance checks:
 - One real store install by hand, headless, on a throwaway profile; nothing committed (result in the PR).
 - The gates of build rule 11 pass.
 
+### PR 12: `feat/page-design`
+
+Asked for by Max on 2026-12-05 ("the pages look boring, make them look better"). Stacked on PR 11. Designed straight
+in code with no mockups, per the PR 12 task (this differs from spec section 13 and the line above on mockups; see
+"Open decisions for Max").
+
+Scope:
+- `ui/page.slint`, the pages' shared parts: a page head (icon tile, title, one line, the page's buttons, a close icon
+  with its tooltip), labelled buttons in three kinds (quiet, primary in the accent, ghost; a red hover for removals),
+  an icon button with a tooltip, an on and off switch, a site mark (the site's icon, else its letter on a colour of
+  its own), a field with an icon and an accent ring while it has the keys, a section heading and an empty state.
+- History: the visits grouped under their day (Today, Yesterday, the weekday, then the date), each with its site's
+  mark, title, host and local clock time; the delete cross shows on hover. Downloads: rows on one surface, the file's
+  kind on a tile, a progress line that glides. Shield: switches for the site and everywhere, the lists and credits in
+  a group. Extensions: the extension's icon (from its manifest), a version chip, switches for on and off, the
+  install prompt as a raised panel with the permissions ticked off. The sidebar's bookmarks: site marks, a folder's
+  chevron, and a line on how to bookmark when there are none.
+- Short motion through `Motion.d`: each page fades in over the still (140 ms), hover and press fills (90 ms), the
+  switch's knob (140 ms). Helper text uses `Theme.dim` (5.6:1 on the ground), not `dim2` (3.6:1).
+- Site icons are kept in memory for this session only, by host, from the tabs' icons (no schema change).
+- E2E hook `snapshot`: the window as Slint draws it, written as a PNG, with its colours and ink.
+
+Tests:
+- Unit: `page_look` (host, letter, the mark's colour reads on every hue, day headings and clock time with the local
+  offset, a file's kind); `png_image` encode, crop, colours and ink; the snapshot command's parse.
+- E2E `page-design`: the four pages empty, then with rows (three visits, a bookmark and a folder, a download, an
+  extension), each shot written (`--shots <folder>` keeps them), each page area drawn, each filled shot different
+  from its empty one, the downloads and extensions pages with more ink filled than empty.
+
+Acceptance checks:
+- The shots looked at by eye; the gates of build rule 11 pass.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
   not Chrome were not checked.
-- "Make the pages look better" (Max, 2026-12-05): the pages (extensions, shield, downloads, history) are still the
-  plain skeleton. Per this plan, visual design goes through mockups Max picks from; not done in PR 11.
+- The pages' design (PR 12) was made straight in code, not through mockups Max picks from (the PR 12 task said so;
+  spec section 13 and this plan say mockups first). Max to say if the look stands or wants mockup variants.
+- Site icons on the history page and the bookmarks are known only for sites open in a tab this session; keeping them
+  on disk needs a `browser.db` schema change (not done).
+- There is no settings page yet (spec section 1: "a few toggles"); PR 12 restyled the switches that exist (shield,
+  extensions).
 
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
