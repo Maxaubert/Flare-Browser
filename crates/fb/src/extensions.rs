@@ -529,6 +529,25 @@ impl Extensions {
         self.jobs.push(ExtJob::Stage(text.to_string()));
     }
 
+    /// The address row's "Add to Flare Browser" for the store id `id`. A prompt left open for another extension
+    /// (the person went to another page without an answer) is cancelled, and `id` is fetched in its place; a
+    /// prompt for `id` itself stays. While an install is under way the page says so, instead of nothing.
+    pub fn install_store(&mut self, id: &str) {
+        if self.busy {
+            self.say(
+                true,
+                "Another install is under way. Press Add again once it has ended.",
+            );
+            return;
+        }
+        match &self.staged {
+            Some(s) if s.id == id => return,
+            Some(_) => self.cancel(),
+            None => {}
+        }
+        self.install(id);
+    }
+
     /// The thread staged (or could not stage) an extension: the prompt shows it.
     pub fn on_done(&mut self, done: ExtDone) {
         match done {

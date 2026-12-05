@@ -144,6 +144,11 @@ impl SideSlide {
         self.track.as_ref().map_or(FULL_W, |t| t.shown) as f32
     }
 
+    /// The width the sidebar heads for (or rests at); `None` before the first aim.
+    pub fn target(&self) -> Option<f64> {
+        self.track.as_ref().map(|t| t.to)
+    }
+
     /// A slide is waiting for its first frame or still moving.
     pub fn running(&self) -> bool {
         self.track.as_ref().is_some_and(Track::moving)
@@ -239,6 +244,27 @@ mod tests {
         // Past its end it has arrived.
         assert_eq!(s.place(9000.0, 260.0), RAIL_W as f32);
         assert!(!s.running());
+    }
+
+    #[test]
+    fn toggled_back_before_the_first_frame_owes_nothing() {
+        let mut s = SideSlide::default();
+        s.aim(false, false);
+        assert!(s.aim(true, false), "the first toggle owes a frame");
+        // A second toggle (a key repeat, a double click) before any frame: back at the rest it never left. The
+        // glue stops its fallback step on this `false`.
+        assert!(!s.aim(false, false));
+        assert!(!s.running());
+        assert_eq!(s.target(), Some(FULL_W));
+        assert_eq!(s.shown(), FULL_W as f32);
+        assert_eq!(s.frame(100.0), FULL_W as f32, "a late frame moves nothing");
+        // Animation effects turned off mid-slide: the jump owes nothing either.
+        assert!(s.aim(true, false));
+        s.frame(0.0);
+        s.frame(60.0);
+        assert!(!s.aim(false, true));
+        assert!(!s.running());
+        assert_eq!(s.shown(), FULL_W as f32);
     }
 
     #[test]

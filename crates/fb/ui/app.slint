@@ -134,9 +134,20 @@ export component AppWindow inherits Window {
     // The front tab is a Chrome Web Store detail page: the address row offers "Add to Flare Browser" (PR 11).
     in property <bool> store-add;
     callback store-add-clicked();
+    // The Add button's box and the address row's right end (logical, window coordinates), for the e2e.
+    out property <length> store-btn-x: bar.store-btn-x;
+    out property <length> store-btn-y: bar.store-btn-y;
+    out property <length> store-btn-w: bar.store-btn-w;
+    out property <length> store-btn-h: bar.store-btn-h;
+    out property <length> bar-right: bar.bar-right;
     // Install by store id is on: the extensions page offers "Get extensions" (the store in a tab).
     in property <bool> ext-store-on;
     callback ext-get();
+    // The "Get extensions" button's box (logical, window coordinates; 0 wide while it is not offered), for the e2e.
+    out property <length> ext-get-x: extensions.get-x;
+    out property <length> ext-get-y: extensions.get-y;
+    out property <length> ext-get-w: extensions.get-w;
+    out property <length> ext-get-h: extensions.get-h;
     // The terminal panel (PR 8): docked (it then takes layout space beside the page), its frame and tabs. The boxes
     // are Rust's (`dock::layout`), in logical pixels inside the content area.
     in property <bool> term-docked;

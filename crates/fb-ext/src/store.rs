@@ -15,8 +15,23 @@ use std::time::Duration;
 
 /// The store's update endpoint.
 pub const UPDATE_ENDPOINT: &str = "https://clients2.google.com/service/update2/crx";
-/// The Chrome version the endpoint is told (it serves the newest package that version can run).
+/// The Chrome version the endpoint is told while the engine's own is not known (it serves the newest package that
+/// version can run). [`prod_version`] gives the engine's when it is known.
 pub const PROD_VERSION: &str = "131.0.0.0";
+
+/// The Chrome version to tell the endpoint: the engine's (the WebView2 runtime's version, whose major number is
+/// its Chromium's), as `<major>.0.0.0`, or [`PROD_VERSION`] when it is not known or older.
+pub fn prod_version(engine: Option<&str>) -> String {
+    let floor: u32 = PROD_VERSION
+        .split('.')
+        .next()
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(0);
+    engine
+        .and_then(|v| v.trim().split('.').next()?.parse::<u32>().ok())
+        .filter(|m| *m > floor)
+        .map_or_else(|| PROD_VERSION.to_string(), |m| format!("{m}.0.0.0"))
+}
 /// The largest CRX fetched (real ones are up to a few tens of MB).
 pub const MAX_DOWNLOAD: u64 = 200 * 1024 * 1024;
 
@@ -45,8 +60,18 @@ pub fn store_id(text: &str) -> Option<String> {
         "chrome.google.com" => path.strip_prefix("/webstore/detail/")?,
         _ => return None,
     };
-    let id = rest.rsplit('/').next()?;
-    is_id(id).then(|| id.to_string())
+    detail_rest_id(rest)
+}
+
+/// The id in a detail path after `/detail/`: `<name>/<id>` or `<id>`, maybe followed by a sub-page
+/// (`/reviews`, `/support`, `/privacy`). Only the first two parts are looked at, the second first.
+fn detail_rest_id(rest: &str) -> Option<String> {
+    let parts: Vec<&str> = rest.split('/').take(2).collect();
+    parts
+        .iter()
+        .rev()
+        .find(|p| is_id(p))
+        .map(|id| (*id).to_string())
 }
 
 /// The store's home page, opened by the extensions page's "Get extensions".
@@ -57,19 +82,35 @@ pub const STORE_HOME: &str = "https://chromewebstore.google.com/";
 /// (the e2e's fake store, no trailing `/`), `<site>/detail/<name>/<id>`. None for any other page.
 pub fn detail_page_id(url: &str, site: Option<&str>) -> Option<String> {
     let url = url.trim();
-    if let Some(rest) = site
-        .filter(|s| !s.is_empty())
-        .and_then(|s| url.strip_prefix(s))
-        .and_then(|r| r.strip_prefix("/detail/"))
+    if let Some(site) = site
+        && is_site_detail(url, site)
     {
-        let end = rest.find(['?', '#']).unwrap_or(rest.len());
-        let id = rest[..end].trim_end_matches('/').rsplit('/').next()?;
-        return is_id(id).then(|| id.to_string());
+        return site_detail_id(url, site);
     }
     if is_id(url) {
         return None;
     }
     store_id(url)
+}
+
+/// `url` is under `<site>/detail/` (the e2e's fake store, no trailing `/`).
+fn is_site_detail(url: &str, site: &str) -> bool {
+    !site.is_empty()
+        && url
+            .strip_prefix(site)
+            .is_some_and(|r| r.starts_with("/detail/"))
+}
+
+/// The extension id of the fake store's detail page `<site>/detail/<name>/<id>` at `url`, and nothing for any other
+/// page (the real store's included).
+pub fn site_detail_id(url: &str, site: &str) -> Option<String> {
+    let url = url.trim();
+    if !is_site_detail(url, site) {
+        return None;
+    }
+    let rest = &url[site.len() + "/detail/".len()..];
+    let end = rest.find(['?', '#']).unwrap_or(rest.len());
+    detail_rest_id(&rest[..end])
 }
 
 /// The host (lower case) and path of an `https://` address with no user, port or odd characters.
@@ -89,10 +130,11 @@ fn url_parts(text: &str) -> Option<(String, String)> {
     Some((host.to_ascii_lowercase(), path.to_string()))
 }
 
-/// The address the CRX of `id` is fetched from, at `endpoint` (the store's, or the e2e's local one).
-pub fn crx_url(endpoint: &str, id: &str) -> String {
+/// The address the CRX of `id` is fetched from, at `endpoint` (the store's, or the e2e's local one), for the Chrome
+/// version `prodversion` ([`prod_version`]).
+pub fn crx_url(endpoint: &str, id: &str, prodversion: &str) -> String {
     format!(
-        "{endpoint}?response=redirect&acceptformat=crx3&prodversion={PROD_VERSION}&x=id%3D{id}%26uc"
+        "{endpoint}?response=redirect&acceptformat=crx3&prodversion={prodversion}&x=id%3D{id}%26uc"
     )
 }
 
@@ -120,7 +162,14 @@ pub fn download(url: &str, max: u64, https_only: bool) -> Result<Vec<u8>, String
         _ => "the store could not be reached".to_string(),
     })?;
     let status = resp.status().as_u16();
-    if status == 204 || status == 404 {
+    // 204: the store has nothing for this id that the Chrome version it was told can run (or no such id).
+    if status == 204 {
+        return Err(
+            "the store has no version of this extension that runs here (or no such extension)"
+                .into(),
+        );
+    }
+    if status == 404 {
         return Err("the store has no such extension".into());
     }
     if status != 200 {
@@ -219,10 +268,56 @@ mod tests {
     #[test]
     fn the_crx_address_names_the_id_and_asks_for_crx3() {
         assert_eq!(
-            crx_url(UPDATE_ENDPOINT, ID),
+            crx_url(UPDATE_ENDPOINT, ID, "143.0.0.0"),
             format!(
-                "https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3&prodversion={PROD_VERSION}&x=id%3D{ID}%26uc"
+                "https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3&prodversion=143.0.0.0&x=id%3D{ID}%26uc"
             )
+        );
+    }
+
+    #[test]
+    fn the_endpoint_is_told_the_engines_chrome_version() {
+        assert_eq!(prod_version(Some("143.0.3650.75")), "143.0.0.0");
+        assert_eq!(prod_version(Some(" 150.1.2.3 beta")), "150.0.0.0");
+        // Not known, not a version, or older than the floor: the floor.
+        for v in [None, Some(""), Some("x.1"), Some("120.0.1.1")] {
+            assert_eq!(prod_version(v), PROD_VERSION, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_detail_pages_sub_page_still_names_its_extension() {
+        for sub in ["reviews", "support", "privacy"] {
+            let page =
+                format!("https://chromewebstore.google.com/detail/dark-reader/{ID}/{sub}?hl=en");
+            assert_eq!(detail_page_id(&page, None).as_deref(), Some(ID), "{page}");
+            assert_eq!(
+                store_id(&format!(
+                    "https://chromewebstore.google.com/detail/{ID}/{sub}"
+                ))
+                .as_deref(),
+                Some(ID)
+            );
+        }
+        // Deeper than the second part is not looked at.
+        assert_eq!(
+            store_id(&format!(
+                "https://chromewebstore.google.com/detail/a/b/{ID}"
+            )),
+            None
+        );
+        let site = "http://127.0.0.1:9";
+        assert_eq!(
+            site_detail_id(&format!("{site}/detail/fb-probe/{ID}/reviews"), site).as_deref(),
+            Some(ID)
+        );
+        // The fake site's reader never takes the real store's pages.
+        assert_eq!(
+            site_detail_id(
+                &format!("https://chromewebstore.google.com/detail/x/{ID}"),
+                site
+            ),
+            None
         );
     }
 

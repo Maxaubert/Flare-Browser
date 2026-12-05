@@ -208,9 +208,10 @@ pub enum Cmd {
     /// The sidebar's collapse button, its slide held at once `ms` into its time (a slide is shorter than a
     /// command's round trip) (PR 11).
     SidebarAt(u32),
-    /// The address row's "Add to Flare Browser" button, through its Slint callback (PR 11).
+    /// A left click through the window on the address row's "Add to Flare Browser" button, at the middle of the
+    /// box the bar draws it in, so its TouchArea and callback run (PR 11). No click while it is hidden or 0 wide.
     StoreAdd,
-    /// The extensions page's "Get extensions" button, through its Slint callback (PR 11).
+    /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
     ExtGet,
 }
 
@@ -544,11 +545,19 @@ pub struct UiFacts {
     /// The sidebar slides now, and its width now (logical pixels) (PR 11).
     pub sidebar_sliding: bool,
     pub sidebar_now: f32,
+    /// The last slide's steps: by a frame, by the fallback tick, and how many showed a width strictly between the
+    /// rests (PR 11).
+    pub sidebar_steps: (u32, u32, u32),
     /// The tools' left end (the extensions button), their right end (the terminal button) and where the window
     /// buttons start (logical pixels, window coordinates) (PR 11).
     pub tools: (f32, f32, f32),
     /// The address row shows "Add to Flare Browser" (PR 11).
     pub store_add: bool,
+    /// The Add button's box and the address row's right end, and the "Get extensions" button's box (logical
+    /// pixels, window coordinates; x, y, width, height) (PR 11).
+    pub store_btn: [f32; 4],
+    pub bar_right: f32,
+    pub ext_get_btn: [f32; 4],
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -787,6 +796,9 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         "store_on": shell.store().is_some(),
         "store_page": shell.store_page(),
         "store_add_shown": ui.store_add,
+        "store_btn": ui.store_btn,
+        "bar_right": ui.bar_right,
+        "get_btn": ui.ext_get_btn,
         "popup": popup.map(|(tab, id, a)| json!({
             "tab": tab,
             "id": id,
@@ -839,6 +851,11 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "width": ui.sidebar_w,
         "sliding": ui.sidebar_sliding,
         "now": ui.sidebar_now,
+        "steps": {
+            "frames": ui.sidebar_steps.0,
+            "ticks": ui.sidebar_steps.1,
+            "between": ui.sidebar_steps.2,
+        },
     });
     v["toolbar"] = json!({
         "ext_x": ui.tools.0,

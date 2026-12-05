@@ -326,14 +326,21 @@ Scope:
   (`--ext-store-endpoint`, `--ext-store-site`, `--e2e` on a profile of its own).
 
 Tests:
-- Unit: the slide (curve, start at the first frame, both ways, a turn mid-slide, an offset, reduced motion); the store
-  detail page id; `ext_get` and `store_add` in the shell; the store's on and off rules in `args`.
+- Unit: the slide (curve, start at the first frame, both ways, a turn mid-slide, an offset, reduced motion, a toggle
+  back before the first frame); the store detail page id (sub-pages too) and the Chrome version the store is told;
+  `ext_get` and `store_add` in the shell (a prompt left open for another extension is replaced, a press while an
+  install runs says so); an e2e store with no fake site has no home and no real store page; the store's on and off
+  rules in `args`.
 - E2E `tabs-sidebar-slide`: each way, the slide held 60 ms in has a width between the two on Flare's curve, the page
-  live and its view on the page area; it ends at the rest width with the page next to it; a free slide ends too.
+  live and its view on the page area; it ends at the rest width with the page next to it; a free slide ends too, in
+  steps (frames or ticks that showed widths between the rests).
+- E2E `term-sidebar-slide`: a terminal docked at the bottom keeps its columns while the slide is held and fits to the
+  wider area at its end.
 - E2E `toolbar-right`: at two window widths, the terminal button ends at the window buttons and the tools sit at the
   row's right end.
-- E2E `ext-store-add`: the fake store's home from "Get extensions", the button on its detail page, the prompt for the
-  probe's id from the local endpoint, the install runs, and a plain page has no button.
+- E2E `ext-store-add`: a click on "Get extensions" opens the fake store's home, the Add button sits inside the address
+  row left of the tools (also at 640 x 480 with the sidebar open, where it says "Add"), a click on it brings the
+  prompt for the probe's id from the local endpoint, the install runs, and a plain page has no button.
 - `tabs-layout` waits for the slide's end before it reads the page area.
 
 Acceptance checks:

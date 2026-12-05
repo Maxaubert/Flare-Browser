@@ -489,6 +489,18 @@ pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
             && s["sidebar"]["now"].as_f64() == Some(RAIL_W)
             && placed_right(s)
     })?;
+    // It went there in steps, not in one jump: frames or the fallback tick showed widths between the rests.
+    let steps = &s["sidebar"]["steps"];
+    let between = steps["between"].as_u64().unwrap_or(0);
+    check(
+        between >= 2,
+        &format!("the free slide jumped instead of sliding (steps {steps})"),
+        &s,
+    )?;
+    println!(
+        "  a free slide: {} frames, {} ticks, {between} widths between the rests",
+        steps["frames"], steps["ticks"]
+    );
     check_park(&s)?;
     run.quit()
 }

@@ -297,6 +297,14 @@ pub fn install_store(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// A box `[x, y, width, height]` from the state (zeros where it is missing).
+fn num4(v: &Value) -> [f64; 4] {
+    std::array::from_fn(|i| v[i].as_f64().unwrap_or(0.0))
+}
+
+/// How long a resize may take to land in the state.
+const WAIT_RESIZE: Duration = Duration::from_secs(15);
+
 /// `ext-store-add` (PR 11).
 pub fn store_add(ctx: &Ctx) -> Result<(), String> {
     let (crx, id) = probe_crx()?;
@@ -316,7 +324,12 @@ pub fn store_add(ctx: &Ctx) -> Result<(), String> {
             "the store is not on, or a plain page offers Add: {x}"
         ));
     }
-    // "Get extensions": the (fake) store's home in a new tab in front, the extensions page closed.
+    // "Get extensions" (a click on the button where the page draws it): the (fake) store's home in a new tab in
+    // front, the extensions page closed.
+    let get = num4(&s["extensions"]["get_btn"]);
+    if get[2] < 20.0 || get[3] < 10.0 {
+        return Err(format!("the Get extensions button has no room: {get:?}"));
+    }
     run.cmd(json!({"do": "ext-get"}))?;
     let s = run.wait_for(
         "the store's home in a new tab",
@@ -364,6 +377,50 @@ pub fn store_add(ctx: &Ctx) -> Result<(), String> {
         )?;
     }
     println!("  the button follows the store's in-page moves");
+    // The button lies inside the address row, left of the tools, at the usual width and in a narrow window (the
+    // sidebar open), where the press below then clicks it.
+    let scale = run
+        .state()
+        .and_then(|s| s["ui"]["scale"].as_f64())
+        .unwrap_or(1.0);
+    for (lw, lh) in [(None, None), (Some(640.0), Some(480.0))] {
+        if let (Some(lw), Some(lh)) = (lw, lh) {
+            let (w, h) = ((lw * scale).round() as i64, (lh * scale).round() as i64);
+            run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
+            run.wait_for(&format!("the window at {w} x {h}"), WAIT_RESIZE, |s| {
+                let got = |i: usize| s["ui"]["window"][i].as_i64().unwrap_or(-100);
+                (got(0) - w).abs() <= 2 && (got(1) - h).abs() <= 2
+            })?;
+        }
+        let s = run.wait_for("the Add button placed", WAIT_RESIZE, |s| {
+            let b = num4(&s["extensions"]["store_btn"]);
+            let bar_right = s["extensions"]["bar_right"].as_f64().unwrap_or(-1.0);
+            let tools = s["toolbar"]["ext_x"].as_f64().unwrap_or(-1.0);
+            s["extensions"]["store_add_shown"] == true
+                && b[2] >= 30.0
+                && b[3] >= 20.0
+                && b[0] >= 0.0
+                && b[0] + b[2] <= bar_right + 0.5
+                && b[0] + b[2] <= tools + 0.5
+        });
+        let s = s.map_err(|e| {
+            let s = run.state().unwrap_or_default();
+            format!(
+                "{e}: button {}, bar end {}, tools at {}, window {}",
+                s["extensions"]["store_btn"],
+                s["extensions"]["bar_right"],
+                s["toolbar"]["ext_x"],
+                s["ui"]["window"]
+            )
+        })?;
+        println!(
+            "  window {}: Add at {} inside the row (its end {}), the tools at {}",
+            s["ui"]["window"],
+            s["extensions"]["store_btn"],
+            s["extensions"]["bar_right"],
+            s["toolbar"]["ext_x"]
+        );
+    }
     run.cmd(json!({"do": "store-add"}))?;
     let s = run.wait_for("the install prompt", Duration::from_secs(30), |s| {
         !s["extensions"]["prompt"].is_null() || s["extensions"]["message"]["error"] == true

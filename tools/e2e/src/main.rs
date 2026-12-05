@@ -157,6 +157,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-quit", term::quit, Needs::Nothing),
     ("term-settings", term::settings, Needs::Nothing),
     ("term-features", term::features, Needs::Nothing),
+    ("term-sidebar-slide", term::sidebar_slide, Needs::Nothing),
     ("sleep-levels", sleep::levels, Needs::Nothing),
     ("sleep-download", sleep::download, Needs::Nothing),
     ("sleep-ram", sleep::ram, Needs::Nothing),

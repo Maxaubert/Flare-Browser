@@ -18,6 +18,8 @@
 //!   Ctrl+click on a web address opens it as a browser tab; a second terminal tab starts its own shell and closes.
 //! - `term-settings`: the dock's side is written to `settings.json` and a restart on the same profile opens the
 //!   panel there.
+//! - `term-sidebar-slide` (PR 11): docked at the bottom, the grid keeps its columns while the sidebar's slide is
+//!   held mid-way, and fits once to the wider area at the slide's end.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -277,6 +279,61 @@ pub fn dock(ctx: &Ctx) -> Result<(), String> {
         term(s)["open"] == true && term(s)["tick_ms"] == 16
     })?;
     run_line(&mut run, "echo fb-again", "fb-again")?;
+    run.quit()
+}
+
+/// The grid's columns of the tab in front (0 when there is none).
+fn cols(s: &Value) -> u64 {
+    panel(s)["cols"].as_u64().unwrap_or(0)
+}
+
+/// `term-sidebar-slide` (PR 11): a terminal docked at the bottom keeps its grid while the sidebar slides (Flare's
+/// fit hold), and fits once to the last width when the slide ends.
+pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    open(&mut run)?;
+    run.cmd(json!({"do": "term-dock", "place": "bottom"}))?;
+    run.wait_for("the panel docked at the bottom", WAIT, |s| {
+        term(s)["place"] == "bottom"
+            && term(s)["docked"] == true
+            && cols(s) > 0
+            && s["sidebar"]["sliding"] == false
+    })?;
+    // The grid settles to the dock's width (a few ticks).
+    std::thread::sleep(Duration::from_millis(600));
+    let s = run.wait_for("a state", WAIT, |_| true)?;
+    let before = cols(&s);
+    // A collapse held 60 ms into its time: the sidebar is mid-way, the page area wider, the grid as it was.
+    run.cmd(json!({"do": "sidebar-at", "ms": 60}))?;
+    run.wait_for("the sidebar mid-slide", WAIT, |s| {
+        s["sidebar"]["mode"] == "collapsed" && s["sidebar"]["sliding"] == true
+    })?;
+    // Many of the terminal's 16 ms ticks go by while it is held.
+    std::thread::sleep(Duration::from_millis(500));
+    let s = run.wait_for("a state", WAIT, |_| true)?;
+    if s["sidebar"]["sliding"] != true || cols(&s) != before {
+        return Err(format!(
+            "the grid did not hold while the sidebar slid: {before} columns before, {} during (sliding {})",
+            cols(&s),
+            s["sidebar"]["sliding"]
+        ));
+    }
+    // Let go: at the end the grid fits once to the wider area.
+    run.cmd(json!({"do": "sidebar-hold", "ms": null}))?;
+    let s = run
+        .wait_for("the grid fitted after the slide", WAIT, |s| {
+            s["sidebar"]["sliding"] == false && cols(s) > before
+        })
+        .map_err(|e| {
+            let s = run.state().unwrap_or_default();
+            format!("{e}: {before} columns before, {} after", cols(&s))
+        })?;
+    check_park(&s)?;
+    println!(
+        "  {before} columns before and during the slide, {} after it",
+        cols(&s)
+    );
+    run_line(&mut run, "echo fb-fit", "fb-fit")?;
     run.quit()
 }
 

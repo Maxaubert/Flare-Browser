@@ -367,27 +367,45 @@ pub struct ShellView {
     pub store_add: bool,
 }
 
-/// The Chrome Web Store as the shell uses it (PR 11): its home page, and the e2e's fake store site (whose
-/// `/detail/<name>/<id>` pages count as store pages). Install by store id is on whenever there is one.
+/// The Chrome Web Store as the shell uses it (PR 11): its home page, and which pages count as its detail pages.
+/// Install by store id is on whenever there is one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreSite {
-    pub home: String,
+    /// What "Get extensions" opens; None: no such button (an e2e run with no fake site).
+    pub home: Option<String>,
+    /// The e2e's fake store site (no trailing `/`), whose `/detail/<name>/<id>` pages count as store pages.
     pub test_site: Option<String>,
+    /// The real store's pages count (a normal run only: the e2e stays off the network).
+    real: bool,
 }
 
 impl StoreSite {
-    /// The real store (a normal run), or the e2e's fake site.
-    pub fn new(test_site: Option<String>) -> Self {
-        let home = match &test_site {
-            Some(s) => format!("{s}/"),
-            None => fb_ext::store::STORE_HOME.to_string(),
-        };
-        Self { home, test_site }
+    /// The real store (a normal run).
+    pub fn real() -> Self {
+        Self {
+            home: Some(fb_ext::store::STORE_HOME.to_string()),
+            test_site: None,
+            real: true,
+        }
+    }
+
+    /// An e2e run: only the fake site `test_site`, if any. With none there is no home and no detail page.
+    pub fn test(test_site: Option<String>) -> Self {
+        Self {
+            home: test_site.as_ref().map(|s| format!("{s}/")),
+            test_site,
+            real: false,
+        }
     }
 
     /// The extension id of the store detail page at `url`.
     pub fn detail_id(&self, url: &str) -> Option<String> {
-        fb_ext::store::detail_page_id(url, self.test_site.as_deref())
+        if self.real {
+            return fb_ext::store::detail_page_id(url, None);
+        }
+        self.test_site
+            .as_deref()
+            .and_then(|site| fb_ext::store::site_detail_id(url, site))
     }
 }
 
@@ -1667,7 +1685,7 @@ impl Shell {
 
     /// The extensions page's "Get extensions": the store's home opens in a new tab in front.
     pub fn ext_get(&mut self) -> Vec<UiAct> {
-        let Some(home) = self.store.as_ref().map(|s| s.home.clone()) else {
+        let Some(home) = self.store.as_ref().and_then(|s| s.home.clone()) else {
             return Vec::new();
         };
         self.close_extensions();
@@ -1678,7 +1696,8 @@ impl Shell {
 
     /// The address row's "Add to Flare Browser" on a store detail page: the extensions page opens and that id is
     /// installed the usual way (fetched, its signature checked against the id, then the prompt with what it asks
-    /// for). Nothing on any other page.
+    /// for). A prompt left open for another extension is replaced; while an install is under way the page says
+    /// so. Nothing on any other page.
     pub fn store_add(&mut self) -> Vec<UiAct> {
         let Some(id) = self.store_page() else {
             return Vec::new();
@@ -1687,7 +1706,7 @@ impl Shell {
         if !self.exts.is_open() {
             acts = self.toggle_extensions();
         }
-        self.exts.install(&id);
+        self.exts.install_store(&id);
         acts
     }
 
@@ -5112,7 +5131,7 @@ mod tests {
         drain(&mut s, &seen);
         assert!(s.ext_get().is_empty(), "the store is off: nothing opens");
         assert_eq!(s.tabs().len(), 1);
-        let mut s = s.with_store(Some(StoreSite::new(None)));
+        let mut s = s.with_store(Some(StoreSite::real()));
         s.toggle_extensions();
         assert_eq!(s.ext_get(), vec![UiAct::FocusPage]);
         assert!(!s.exts().is_open(), "the extensions page closes");
@@ -5121,15 +5140,46 @@ mod tests {
         assert_eq!(s.page().url, fb_ext::store::STORE_HOME);
         // The e2e's fake store: its own home.
         assert_eq!(
-            StoreSite::new(Some("http://127.0.0.1:9".into())).home,
-            "http://127.0.0.1:9/"
+            StoreSite::test(Some("http://127.0.0.1:9".into()))
+                .home
+                .as_deref(),
+            Some("http://127.0.0.1:9/")
         );
+    }
+
+    #[test]
+    fn an_e2e_store_with_no_fake_site_has_no_home_and_no_real_store_pages() {
+        let real = format!("https://chromewebstore.google.com/detail/x/{STORE_ID}");
+        let off_net = StoreSite::test(None);
+        assert_eq!(off_net.home, None);
+        assert_eq!(off_net.detail_id(&real), None);
+        // With a fake site: its pages only, never the real store's.
+        let site = StoreSite::test(Some("http://127.0.0.1:9".into()));
+        assert_eq!(site.detail_id(&real), None);
+        assert_eq!(
+            site.detail_id(&format!("http://127.0.0.1:9/detail/x/{STORE_ID}"))
+                .as_deref(),
+            Some(STORE_ID)
+        );
+        assert_eq!(
+            StoreSite::real().detail_id(&real).as_deref(),
+            Some(STORE_ID)
+        );
+        // In the shell: Get extensions opens nothing, a real store page offers nothing.
+        let (s, _fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::test(None)));
+        s.open(&real, rect(800));
+        drain(&mut s, &seen);
+        assert!(s.ext_get().is_empty());
+        assert_eq!(s.tabs().len(), 1);
+        assert!(!s.view().store_add);
+        assert!(s.store_add().is_empty());
     }
 
     #[test]
     fn a_store_detail_page_offers_add_and_installs_its_id_through_the_prompt() {
         let (s, _fake, seen) = shell();
-        let mut s = s.with_store(Some(StoreSite::new(None)));
+        let mut s = s.with_store(Some(StoreSite::real()));
         s.open("https://example.com/", rect(800));
         drain(&mut s, &seen);
         assert!(!s.view().store_add);
@@ -5144,9 +5194,70 @@ mod tests {
         assert!(s.exts().is_open(), "the extensions page shows the prompt");
         assert!(s.exts().busy());
         assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(STORE_ID.into())]);
-        // Pressed again while it is under way: nothing more.
+        // Pressed again while it is under way: no second fetch, and the page says why.
         assert!(s.store_add().is_empty());
         assert!(s.take_ext_jobs().is_empty());
+        assert!(
+            s.exts()
+                .message()
+                .is_some_and(|(error, text)| *error && text.contains("under way")),
+            "{:?}",
+            s.exts().message()
+        );
+    }
+
+    fn store_staged(id: &str) -> fb_ext::install::Staged {
+        fb_ext::install::Staged {
+            folder: PathBuf::from(format!(r"C:\p\extensions\.staging\{id}")),
+            manifest: fb_ext::Manifest::parse(
+                r#"{"manifest_version":3,"name":"Probe","version":"1.0"}"#,
+            )
+            .unwrap(),
+            id: id.into(),
+            signed: true,
+            source: fb_ext::registry::Source::Store { id: id.into() },
+        }
+    }
+
+    #[test]
+    fn add_on_another_store_page_replaces_a_prompt_left_open_and_keeps_the_same_one() {
+        const OTHER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let (s, _fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open(
+            &format!("https://chromewebstore.google.com/detail/x/{OTHER}"),
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        s.store_add();
+        assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(OTHER.into())]);
+        s.ext_done(ExtDone::Staged(Ok(store_staged(OTHER))));
+        assert_eq!(s.exts().prompt().map(|p| p.name), Some("Probe".into()));
+        // The person leaves without an answer.
+        s.close_extensions();
+        // Add on the same page again: the prompt that waits is the right one, nothing is fetched.
+        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
+        assert!(s.take_ext_jobs().is_empty());
+        assert!(s.exts().prompt().is_some());
+        s.close_extensions();
+        // Add on another store page: the old prompt goes (its folder too), and this page's id is fetched.
+        assert!(s.submit_address(&format!(
+            "https://chromewebstore.google.com/detail/y/{STORE_ID}"
+        )));
+        drain(&mut s, &seen);
+        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
+        assert_eq!(
+            s.take_ext_jobs(),
+            vec![
+                ExtJob::Discard(PathBuf::from(format!(r"C:\p\extensions\.staging\{OTHER}"))),
+                ExtJob::Stage(STORE_ID.into()),
+            ]
+        );
+        assert!(
+            s.exts().prompt().is_none(),
+            "no prompt of another extension"
+        );
+        assert!(s.exts().busy());
     }
 
     #[test]

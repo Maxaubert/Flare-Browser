@@ -56,6 +56,11 @@ export component ExtensionsPage inherits Rectangle {
     }
     public function focus-page() { keys.focus(); }
     out property <bool> page-has-focus: keys.has-focus || input.has-focus;
+    // The "Get extensions" button's box in the window, for the e2e's click.
+    out property <length> get-x: get-box.absolute-position.x;
+    out property <length> get-y: get-box.absolute-position.y;
+    out property <length> get-w: get-box.width;
+    out property <length> get-h: get-box.height;
 
     Flickable {
         width: parent.width;
@@ -77,9 +82,15 @@ export component ExtensionsPage inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                if root.store-on: TextButton {
-                    label: "Get extensions";
-                    clicked => { root.get-extensions(); }
+                // Always here (0 wide while the store is off), so the e2e can find its box.
+                get-box := Rectangle {
+                    width: root.store-on ? get-btn.width : 0px;
+                    height: get-btn.height;
+                    visible: root.store-on;
+                    get-btn := TextButton {
+                        label: "Get extensions";
+                        clicked => { root.get-extensions(); }
+                    }
                 }
                 TextButton {
                     label: "Close";
