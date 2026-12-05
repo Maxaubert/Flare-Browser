@@ -430,16 +430,18 @@ Tests:
   row, the keys going to the history page or the toolbar field (blank tab) after it; a record of an open tab's page
   (fragment aside) listed once, and back when the tab no longer matches.
 - E2E `omni-bar`: Ctrl+L shows the bar over the still (the view hidden), centered, in the upper third, at most 640 px,
-  the page's address in it and the keys in its field; typing offers the other tab, Down and Enter switch to it; an
+  the page's address in it and the keys in its field; typing offers the other tab, Ctrl+L again keeps the text and
+  the list, Down and Enter switch to it; an
   address typed and Enter goes there, the page live; Escape closes it (and its fade ends); a click outside closes it; a
-  real click on the tab's row switches to it; a click on the toolbar field gives that field the keys and opens no bar.
-  Shots: `omni-bar-open.png`, `omni-bar.png`, `omni-bar-click.png`, `omni-bar-closed.png`. `tabs-nav` checks Ctrl+L
+  real click on the tab's row switches to it; a click on the toolbar field gives that field the keys and opens no bar;
+  with the bar open, a click on the toolbar field closes the bar and the field keeps the keys after the fade. Shots:
+  `omni-bar-open.png`, `omni-bar.png`, `omni-bar-click.png`, `omni-bar-before-field-click.png`, `omni-bar-closed.png`. `tabs-nav` checks Ctrl+L
   gives the bar the keys.
 - Known gaps (not checked end to end): the no-fade close (`Motion.reduce` is never on under `--e2e`, which waits on the
   motions it checks; only the shell's half has a unit test); the real hand-off of the keys from the page (`SetFocus`
   is skipped under `--e2e`, as for the other fields); the width of 48 px less than a narrow window (the test window is
-  wide); another chord from the bar and the keys' place over the other pages (unit tests only); the close when the
-  field loses the keys (window glue, not tested).
+  wide); another chord from the bar and the keys' place over the other pages (unit tests only); the window losing the
+  keys to another app (the bar stays: that check reads the foreground window, which the parked e2e window never is).
 
 Acceptance checks:
 - The shots looked at by eye; the gates of build rule 11 pass.

@@ -185,6 +185,17 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     println!("    shot: {}", path.display());
+    // Ctrl+L again: the keys stay in the field, and the text typed and its list stay (no reset to the address).
+    run.key("ctrl+l")?;
+    let s = run.wait_for("the bar after Ctrl+L again", WAIT, shown)?;
+    check(
+        omni(&s)["text"] == "page b"
+            && s["records"]["tab_hits"]
+                .as_array()
+                .is_some_and(|h| h.len() == 1),
+        "Ctrl+L again keeps the text typed and its list",
+        &s,
+    )?;
     // Down and Enter: the tab comes to the front, no tab is opened, the page is live.
     run.cmd(json!({"do": "press", "key": "down"}))?;
     run.wait_for("the tab's row picked", WAIT, |s| {
@@ -270,6 +281,32 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
             && s["ui"]["address_focused"] == true
             && s["overlay"]["phase"] == "live",
         "a click on the toolbar field opens no centered bar",
+        &s,
+    )?;
+
+    // With the bar open, a click on the toolbar field (outside the dimmed page area): the field takes the click
+    // and the keys, the bar closes as its field lets them go, and the fade's end leaves them in the toolbar field.
+    run.key("ctrl+l")?;
+    run.wait_for("the bar for a click on the toolbar field", WAIT, shown)?;
+    let path = shot_path(ctx, &run, "omni-bar-before-field-click")?;
+    settle(&mut run, &path)?;
+    run.cmd(json!({"do": "click-address"}))?;
+    run.wait_for(
+        "the bar closed by a click on the toolbar field",
+        WAIT,
+        |s| {
+            omni(s)["state"] == "closed"
+                && s["ui"]["address_focused"] == true
+                && s["overlay"]["phase"] == "live"
+        },
+    )?;
+    std::thread::sleep(Duration::from_millis(400));
+    let s = run.state().ok_or("no state")?;
+    check(
+        omni(&s)["state"] == "closed"
+            && omni(&s)["focused"] == false
+            && s["ui"]["address_focused"] == true,
+        "the toolbar field keeps the keys after the bar's fade",
         &s,
     )?;
     check_park(&s)?;
