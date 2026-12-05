@@ -6,14 +6,21 @@
 //!   and the shield button's say 1. The shield page opens over the page with the keys; blocking switched off for
 //!   the site loads the page again and the script then loads; the switch is saved in the profile. Switched on, it
 //!   is blocked again; blocking off everywhere lets it load.
-//! - `adblock-hide`: the fixture's hide rule hides the box on the page's host, the fixture scriptlet marks the page,
-//!   the generic rule (by class name, applied once the document is parsed) hides its box, a reload keeps all three,
-//!   and the same page on the ad host keeps its box and stays unmarked (those rules name the page's host), while the
-//!   generic rule still hides there.
-//! - `adblock-offline`: the lists' server never answers (or is not there): the first start does not wait on it,
-//!   pages load, nothing is blocked, and the quit is prompt.
-//! - `adblock-perf`: the ad page's load time with blocking on and off (the median of several loads); printed,
-//!   and failed only past 10 percent and 50 ms more (the acceptance check of plan PR 7).
+//! - `adblock-hide`: the fixture's hide rule hides the box on the page's host (a hide rule with an unclosed `[`
+//!   comes before it and must not take it along), the fixture scriptlet marks the page, the generic rule (by class
+//!   name, applied once the document is parsed) hides its box, a reload keeps all three, and so does the same page
+//!   with a Content Security Policy that refuses inline styles. The same page on the ad host keeps its box and stays
+//!   unmarked (those rules name the page's host), while the generic rule still hides there.
+//! - `adblock-frames`: a frame from the ad host is blocked (the `$subdocument` rule), and a page that goes to the
+//!   ad host itself through a redirect loads (the main frame's document is never filtered).
+//! - `adblock-offline`: the lists' server is not there, or never answers: the first start does not wait on it,
+//!   pages load, nothing is blocked, the failure reaches the shield page's lists line, a site switch made while a
+//!   fetch hangs is in the profile after the quit, and the quit is prompt.
+//! - `adblock-perf`: the load time of a page of many images that no rule names, with blocking on (the request
+//!   filter and the page scripts set) against a run with no request filter at all (`--no-request-filter`), the
+//!   median of several loads each. Failed past 10 percent more (the acceptance check of plan PR 7). The fixture
+//!   list is small: the cost it measures is the request filter's own (each request goes past the app), not that
+//!   of matching against the real lists.
 
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
@@ -271,6 +278,27 @@ pub fn hide(ctx: &Ctx) -> Result<(), String> {
     let m = marks(&mut run, Duration::from_secs(5))?;
     let s = run.state().unwrap_or_default();
     check(m == all, &format!("after a reload: {m:?}"), &s)?;
+    // A page whose policy refuses inline styles: the page's own added <style> is refused, ours still hide.
+    let csp = format!(
+        "{}/ad-page-csp?ad={}",
+        ctx.base,
+        ctx.ad_base.trim_start_matches("http://")
+    );
+    load_ad_page(&mut run, &csp)?;
+    let m = marks(&mut run, Duration::from_secs(5))?;
+    let inline = run.script(
+        false,
+        "(function(){ var k = document.getElementById('keep'), s = document.createElement('style'); \
+         s.textContent = '#keep{color:rgb(1, 2, 3)}'; document.head.appendChild(s); \
+         return getComputedStyle(k).color; })()",
+    )?;
+    let s = run.state().unwrap_or_default();
+    check(
+        inline.as_str().is_some_and(|c| c != "rgb(1, 2, 3)"),
+        &format!("the policy let an inline style in ({inline}): the page does not test it"),
+        &s,
+    )?;
+    check(m == all, &format!("under the page's CSP: {m:?}"), &s)?;
     // The same page on the ad host: the rules name 127.0.0.1 only.
     let other = format!("{}/ad-page", ctx.ad_base);
     run.cmd(json!({"do": "address", "text": other}))?;
@@ -289,6 +317,38 @@ pub fn hide(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// `adblock-frames`.
+pub fn frames(ctx: &Ctx) -> Result<(), String> {
+    ad_page(ctx)?;
+    let mut run = start_blocking(ctx)?;
+    // A frame from the ad host is a sub-document the fixture blocks.
+    let framed = format!(
+        "{}/frame-page?ad={}",
+        ctx.base,
+        ctx.ad_base.trim_start_matches("http://")
+    );
+    run.cmd(json!({"do": "address", "text": framed}))?;
+    let s = run.wait_for("the frame blocked", WAIT, |s| {
+        front_title(s, "fb-e2e frame page") && adblock(s)["count"] == 1
+    })?;
+    check_park(&s)?;
+    // The page goes to the ad host itself, through a redirect: its main document is not a frame.
+    let target = format!("{}/ad-page", ctx.ad_base);
+    let hop = format!("{}/redirect?to={target}", ctx.base);
+    run.cmd(json!({"do": "address", "text": hop}))?;
+    let s = run.wait_for("the ad host's page through the redirect", WAIT, |s| {
+        front_title(s, "fb-e2e ad page")
+            && s["url"].as_str() == Some(target.as_str())
+            && s["bar"]["loading"] == false
+    })?;
+    check(
+        adblock(&s)["count"] == 0,
+        &format!("blocked on the way: {}", adblock(&s)["count"]),
+        &s,
+    )?;
+    run.quit()
+}
+
 /// `adblock-offline`.
 pub fn offline(ctx: &Ctx) -> Result<(), String> {
     // A port nothing listens on, and a server that takes the request and never answers.
@@ -296,6 +356,7 @@ pub fn offline(ctx: &Ctx) -> Result<(), String> {
         .and_then(|l| l.local_addr())
         .map_err(|e| format!("a free port: {e}"))?
         .port();
+    // The closed port fails at once, then the hanging list holds the fetch thread.
     let flags: Vec<OsString> = vec![
         "--filter-list".into(),
         format!("http://127.0.0.1:{closed}/list.txt").into(),
@@ -318,10 +379,38 @@ pub fn offline(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "address", "text": format!("{}/page-a", ctx.base)}))?;
     let s = run.wait_for("page a", WAIT, |s| front_title(s, "fb-e2e page a"))?;
     check(adblock(&s)["count"] == 0, "nothing is blocked", &s)?;
+    // The failed list is told at once (the hanging one is still under way), and the shield page's line says so.
+    let s = run.wait_for("the fetch's trouble on the shield page", WAIT, |s| {
+        adblock(s)["trouble"].is_string()
+            && adblock(s)["lists_line"]
+                .as_str()
+                .is_some_and(|l| l.contains("The last check failed"))
+    })?;
+    check(
+        adblock(&s)["ready"] == false,
+        "an engine with no list, after the trouble",
+        &s,
+    )?;
+    // A site switch while the fetch hangs: it is in the profile once the app has quit.
+    run.cmd(json!({"do": "shield-site"}))?;
+    run.wait_for("the site switched off", WAIT, |s| {
+        adblock(s)["site_on"] == false
+    })?;
     // The quit does not wait on the fetch that hangs.
     let q0 = Instant::now();
     run.quit()?;
     let quit = q0.elapsed();
+    let saved = std::fs::read_to_string(
+        run.profile()
+            .join(fb_win::names::ADBLOCK_FOLDER)
+            .join("switches.json"),
+    )
+    .unwrap_or_default();
+    if !saved.contains("\"127.0.0.1\"") {
+        return Err(format!(
+            "the switch made while a fetch hung was not saved by the quit: {saved:?}"
+        ));
+    }
     println!(
         "  first start with no network: page in {} ms, quit in {} ms",
         booted.as_millis(),
@@ -342,7 +431,10 @@ fn median_load(run: &mut Run, ctx: &Ctx, url: &str, n: usize) -> Result<f64, Str
         run.wait_for("page a between loads", WAIT, |s| {
             front_title(s, "fb-e2e page a")
         })?;
-        load_ad_page(run, url)?;
+        run.cmd(json!({"do": "address", "text": url}))?;
+        run.wait_for("the many page", WAIT, |s| {
+            front_title(s, "fb-e2e many") && s["url"].as_str() == Some(url)
+        })?;
         let v = run.script_until(
             false,
             "the load time",
@@ -357,29 +449,52 @@ fn median_load(run: &mut Run, ctx: &Ctx, url: &str, n: usize) -> Result<f64, Str
     Ok(times[times.len() / 2])
 }
 
+/// The images of the perf page (each a request past the filter), and the loads per run.
+const PERF_IMAGES: usize = 300;
+const PERF_LOADS: usize = 9;
+
+/// One run's median load time of the perf page; `filter`: the request filter and page scripts are set.
+fn perf_run(ctx: &Ctx, filter: bool) -> Result<f64, String> {
+    let url = format!("{}/many?n={PERF_IMAGES}", ctx.base);
+    let mut flags = fixture_flags(ctx);
+    if !filter {
+        flags.push("--no-request-filter".into());
+    }
+    let mut run = Run::start_with(ctx, &format!("{}/boot", ctx.base), &flags, |_| Ok(()))?;
+    let s = run.wait_for(
+        "the boot page and the ad-block engine",
+        Duration::from_secs(45),
+        |s| front_title(s, "fb-e2e boot") && adblock(s)["ready"] == true,
+    )?;
+    check_park(&s)?;
+    // A first load warms the engine's and the page's caches; it is not counted.
+    median_load(&mut run, ctx, &url, 1)?;
+    let t = median_load(&mut run, ctx, &url, PERF_LOADS)?;
+    let s = run.state().unwrap_or_default();
+    check(
+        adblock(&s)["count"] == 0,
+        "the perf page has nothing to block",
+        &s,
+    )?;
+    run.quit()?;
+    Ok(t)
+}
+
 /// `adblock-perf`.
 pub fn perf(ctx: &Ctx) -> Result<(), String> {
-    let url = ad_page(ctx)?;
-    let mut run = start_blocking(ctx)?;
-    // A first load warms the engine's and the page's caches; it is not counted.
-    load_ad_page(&mut run, &url)?;
-    let on = median_load(&mut run, ctx, &url, 7)?;
-    run.cmd(json!({"do": "shield-all"}))?;
-    run.wait_for("blocking off everywhere", WAIT, |s| {
-        adblock(s)["on"] == false
-    })?;
-    load_ad_page(&mut run, &url)?;
-    let off = median_load(&mut run, ctx, &url, 7)?;
-    run.quit()?;
+    let off = perf_run(ctx, false)?;
+    let on = perf_run(ctx, true)?;
     let rise = if off > 0.0 {
         (on - off) / off * 100.0
     } else {
         0.0
     };
-    println!("  ad page load, median of 7: blocking on {on:.1} ms, off {off:.1} ms ({rise:+.1} %)");
-    if on > off * 1.10 && on - off > 50.0 {
+    println!(
+        "  a page of {PERF_IMAGES} images, median of {PERF_LOADS}: request filter on {on:.1} ms, none {off:.1} ms ({rise:+.1} %)"
+    );
+    if on > off * 1.10 {
         return Err(format!(
-            "blocking on adds {rise:.1} % ({on:.1} ms against {off:.1} ms)"
+            "the request filter adds {rise:.1} % ({on:.1} ms against {off:.1} ms)"
         ));
     }
     Ok(())

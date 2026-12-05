@@ -3,9 +3,9 @@
 //!
 //! - A request is checked with its address, the tab's page and its kind. Nothing is blocked while there is no
 //!   engine yet, while blocking is off, on a site switched off, or for an address that is not http(s) or ws(s).
-//! - A page's script holds its hide rules (one CSS rule per selector, so one bad selector drops only itself) and
-//!   its scriptlets. It runs in every frame of the page as each document is made, so it checks the host itself and
-//!   runs once per document.
+//! - A page's script holds its hide rules (one CSS rule per selector, each put in a constructed style sheet on its
+//!   own, so one bad selector drops only itself and a page's CSP cannot stop them) and its scriptlets. It runs in
+//!   every frame of the page as each document is made, so it checks the host itself and runs once per document.
 //! - The lists' generic rules (`##.ad-banner`) are keyed by class name and id: once a page's document is parsed,
 //!   its class names and ids give the selectors to hide ([`Blocker::generic_hides`]), run once in that document.
 
@@ -41,11 +41,18 @@ pub struct Status {
 }
 
 /// The engine, the switches and the status.
-#[derive(Default)]
 pub struct Blocker {
     engine: Option<Engine>,
     switches: Switches,
     status: Status,
+    /// The page script's once-per-document mark (see [`page_script`]).
+    mark: String,
+}
+
+impl Default for Blocker {
+    fn default() -> Self {
+        Self::new(Switches::default())
+    }
 }
 
 /// The host of an address in lower case, or None when it has none.
@@ -71,6 +78,7 @@ impl Blocker {
             engine: None,
             switches,
             status: Status::default(),
+            mark: new_mark(),
         }
     }
 
@@ -136,7 +144,7 @@ impl Blocker {
         let host = host_of(url)?;
         let res = engine.url_cosmetic_resources(url);
         let selectors: BTreeSet<&str> = res.hide_selectors.iter().map(String::as_str).collect();
-        page_script(&host, &selectors, &res.injected_script)
+        page_script(&host, &selectors, &res.injected_script, &self.mark)
     }
 }
 
@@ -162,26 +170,35 @@ impl Blocker {
 
 /// The script that hides `selectors` in a document of `host` (run once, after the document is parsed).
 pub fn hide_script(host: &str, selectors: &BTreeSet<&str>) -> Option<String> {
-    let css = css_of(selectors);
-    if css.is_empty() {
+    let rules = rules_of(selectors);
+    if rules.is_empty() {
         return None;
     }
     Some(format!(
-        "(function(){{ if (location.hostname.toLowerCase() !== {}) return; var s = document.createElement('style'); \
-         s.textContent = {}; (document.head || document.documentElement).appendChild(s); }})();",
+        "(function(){{ if (location.hostname.toLowerCase() !== {}) return;\n{HIDE_JS}hide({});\n}})();",
         js_string(host),
-        js_string(&css)
+        js_array(&rules)
     ))
 }
 
-/// One CSS rule per selector (one bad selector drops only its own rule); a selector with a brace is skipped.
-fn css_of(selectors: &BTreeSet<&str>) -> String {
+/// One CSS rule per selector; a selector with a brace is skipped (it could hold a rule of its own).
+fn rules_of(selectors: &BTreeSet<&str>) -> Vec<String> {
     selectors
         .iter()
         .filter(|s| !s.contains(['{', '}']))
-        .map(|s| format!("{s}{{display:none!important}}\n"))
+        .map(|s| format!("{s}{{display:none!important}}"))
         .collect()
 }
+
+/// `hide(rules)`: the rules go into a constructed style sheet one by one, each in its own try, so a bad selector
+/// (an unclosed `[`, a quote, a comment) drops only its own rule. The sheet is adopted by the document, which a
+/// page's Content Security Policy does not stop (an added `<style>` it would), and adopted again once the document
+/// is parsed in case the page's own code replaced the document's list.
+const HIDE_JS: &str = "var hide = function(rules){ try { var sh = new CSSStyleSheet(); \
+for (var i = 0; i < rules.length; i++) { try { sh.insertRule(rules[i], sh.cssRules.length); } catch (e) {} } \
+var add = function(){ var d = document, l = Array.from(d.adoptedStyleSheets || []); \
+if (l.indexOf(sh) < 0) { l.push(sh); d.adoptedStyleSheets = l; } }; add(); \
+if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', add); } } catch (e) {} };\n";
 
 /// A JavaScript string literal of `s` (JSON's, with `<` escaped so `</script>` cannot end a script).
 fn js_string(s: &str) -> String {
@@ -190,14 +207,39 @@ fn js_string(s: &str) -> String {
         .replace('<', "\\u003c")
 }
 
+/// A JavaScript array literal of `items` (escaped as [`js_string`]).
+fn js_array(items: &[String]) -> String {
+    serde_json::to_string(items)
+        .unwrap_or_else(|_| "[]".into())
+        .replace('<', "\\u003c")
+}
+
+/// A name for the once-per-document mark that a page cannot know ahead: random for each run of the app.
+fn new_mark() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::from(d.subsec_nanos())),
+    );
+    format!("__fb{:016x}", h.finish())
+}
+
 /// The script for a page of `host`: hides `selectors` and runs `scriptlets` (adblock-rust's injected script, made
-/// from the lists' resources). It runs once per document of that host and does nothing elsewhere. None when there
-/// is nothing to do.
-pub fn page_script(host: &str, selectors: &BTreeSet<&str>, scriptlets: &str) -> Option<String> {
+/// from the lists' resources). It runs once per document of that host and does nothing elsewhere: the first run
+/// marks the window with `mark` (a name the page cannot know ahead, so it cannot set it first to stop the script).
+/// None when there is nothing to do.
+pub fn page_script(
+    host: &str,
+    selectors: &BTreeSet<&str>,
+    scriptlets: &str,
+    mark: &str,
+) -> Option<String> {
     if selectors.is_empty() && scriptlets.trim().is_empty() {
         return None;
     }
-    let css = css_of(selectors);
+    let rules = rules_of(selectors);
     let mut js = String::new();
     js.push_str("(function(){\n");
     js.push_str(&format!(
@@ -205,20 +247,16 @@ pub fn page_script(host: &str, selectors: &BTreeSet<&str>, scriptlets: &str) -> 
         js_string(host)
     ));
     // Once per document: the ContentLoading pass and the document-created one share this mark.
-    js.push_str("var k = '__fbCosmetic'; if (window[k]) return;\n");
+    js.push_str(&format!(
+        "var k = {}; if (Object.prototype.hasOwnProperty.call(window, k)) return;\n",
+        js_string(mark)
+    ));
     js.push_str(
         "try { Object.defineProperty(window, k, { value: true }); } catch (e) { return; }\n",
     );
-    if !css.is_empty() {
-        js.push_str(&format!("var css = {};\n", js_string(&css)));
-        // One <style> per rule set: a bad selector drops only its own rule. The style goes in as soon as there
-        // is a root element to hold it.
-        js.push_str(
-            "var put = function(){ var s = document.createElement('style'); s.textContent = css; \
-             (document.head || document.documentElement).appendChild(s); };\n\
-             if (document.documentElement) { put(); } else { new MutationObserver(function(m, o){ \
-             if (document.documentElement) { o.disconnect(); put(); } }).observe(document, { childList: true }); }\n",
-        );
+    if !rules.is_empty() {
+        js.push_str(HIDE_JS);
+        js.push_str(&format!("hide({});\n", js_array(&rules)));
     }
     if !scriptlets.trim().is_empty() {
         js.push_str("try {\n");
@@ -362,12 +400,63 @@ example.com#@#.not-an-ad
 
     #[test]
     fn the_script_cannot_be_ended_early_and_skips_odd_selectors() {
-        let sel: BTreeSet<&str> = ["div</script><script>alert(1)", "a{}b", ".ok"].into();
-        let js = page_script("x.example", &sel, "").unwrap();
+        let sel: BTreeSet<&str> =
+            ["div</script><script>alert(1)", "a{}b", ".a[href=\"x", ".ok"].into();
+        let js = page_script("x.example", &sel, "", "__fbmark").unwrap();
         assert!(!js.contains("</script>"));
         assert!(!js.contains("a{}b"));
-        assert!(js.contains(".ok{display:none!important}"));
-        assert!(page_script("x.example", &BTreeSet::new(), "  ").is_none());
+        // Each rule is its own item, given to `insertRule` on its own: the unclosed one cannot take `.ok` with it.
+        assert_eq!(
+            rules_of(&sel),
+            vec![
+                ".a[href=\"x{display:none!important}".to_string(),
+                ".ok{display:none!important}".into(),
+                "div</script><script>alert(1){display:none!important}".into(),
+            ]
+        );
+        assert!(js.contains("\".ok{display:none!important}\""));
+        assert!(js.contains("insertRule(rules[i]"));
+        assert!(!js.contains("createElement('style')"));
+        assert!(page_script("x.example", &BTreeSet::new(), "  ", "__fbmark").is_none());
+    }
+
+    /// The e2e's fixture holds a hide rule with an unclosed `[` before the box's own: the lists keep it, so the
+    /// e2e shows in a real page that it does not take the box's rule with it.
+    #[test]
+    fn a_hide_rule_with_an_unclosed_bracket_reaches_the_page_script() {
+        let mut b = Blocker::default();
+        b.set_engine(
+            compile(["127.0.0.1##.fb-aa[href=\"x
+127.0.0.1##.fb-ad-box
+"]),
+            Vec::new(),
+            Status::default(),
+        );
+        let js = b.page_script("http://127.0.0.1:5/ad-page").unwrap();
+        assert!(
+            js.contains("\".fb-aa[href=\\\"x{display:none!important}\""),
+            "{js}"
+        );
+        assert!(
+            js.contains("\".fb-ad-box{display:none!important}\""),
+            "{js}"
+        );
+    }
+
+    #[test]
+    fn the_once_per_document_mark_is_a_name_of_this_run() {
+        let (a, b) = (Blocker::default(), Blocker::default());
+        assert!(
+            a.mark.starts_with("__fb") && a.mark.len() == 20,
+            "{}",
+            a.mark
+        );
+        assert_ne!(a.mark, b.mark);
+        let mut a = a;
+        a.set_engine(compile([FIXTURE]), Vec::new(), Status::default());
+        let js = a.page_script("https://example.com/").unwrap();
+        assert!(js.contains(&format!("var k = \"{}\"", a.mark)));
+        assert!(!js.contains("__fbCosmetic"));
     }
 
     #[test]

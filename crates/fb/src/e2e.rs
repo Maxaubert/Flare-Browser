@@ -409,6 +409,8 @@ pub struct UiFacts {
     pub shield_shown: bool,
     pub shield_focused: bool,
     pub shield_count: i32,
+    /// The shield page's line about the lists (its status, with the last check's trouble).
+    pub shield_lists: String,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -587,6 +589,7 @@ pub fn adblock_json(shell: &Shell, ui: &UiFacts) -> Value {
         "shown": ui.shield_shown,
         "focused": ui.shield_focused,
         "button_count": ui.shield_count,
+        "lists_line": ui.shield_lists,
         "blocked": shell.tabs().tabs().iter()
             .map(|t| shell.page_of(&t.id).map_or(0, |p| p.blocked))
             .collect::<Vec<_>>(),

@@ -24,8 +24,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   Show in folder launch nothing there (they are noted in the state). The find bar (Ctrl+F, `ui/find.slint`) is a
   layout row above the page, never an overlay: the page stays live. The downloads list covers the page (still).
 - `crates/fb-adblock`: ad blocking (adblock-rust 0.13.6, MPL-2.0, unmodified). Lists are fetched at run time with
-  ETags into `<profile>dblock\`, refreshed daily, the compiled engine cached; its own thread (`Worker`). Under
-  `--e2e` only `--filter-list` URLs are fetched (none by default). `crates/fb/src/shield.rs` is the shell's side
+  ETags into `<profile>\adblock\`, refreshed daily, the compiled engine cached; its own thread (`Worker`), and the
+  switches on a second small thread that the quit waits for (`close_within`). Scriptlet resources are pinned to one
+  commit of brave/adblock-resources with its SHA-256 (`lists::RESOURCES_COMMIT`); a new version is a change there.
+  Under `--e2e` only `--filter-list` URLs are fetched (none by default); `--no-request-filter` is the perf
+  baseline. `crates/fb/src/shield.rs` is the shell's side
   (the shield page, switches, credits); the engine asks it through `RequestFilter`/`PageScripts` on `WebBackend`,
   with `try_borrow` only. Notices: `THIRD-PARTY-NOTICES.md`. `tools/check-no-lists.sh` keeps lists out of the repo.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).

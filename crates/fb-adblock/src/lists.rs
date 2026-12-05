@@ -16,6 +16,8 @@ pub struct ListSource {
     pub url: String,
     /// Who makes it and under which licence, for the About section's credits.
     pub credit: String,
+    /// The SHA-256 (lower-case hex) a copy must have, for a source pinned to one version (None: any good copy).
+    pub sha256: Option<String>,
 }
 
 impl ListSource {
@@ -25,6 +27,7 @@ impl ListSource {
             title: title.into(),
             url: url.into(),
             credit: credit.into(),
+            sha256: None,
         }
     }
 }
@@ -72,15 +75,27 @@ pub fn default_lists() -> Vec<ListSource> {
     ]
 }
 
+/// The commit of brave/adblock-resources the scriptlets come from (master on 2026-12-03), and the SHA-256 of its
+/// `dist/resources.json`. Pinned: the scriptlets run in every page, so a change on that branch must not reach the
+/// app before a build of ours names it. A new version is a change to these two lines.
+pub const RESOURCES_COMMIT: &str = "8e4c556900a2d847f178bd7d0c4d5f31745a603b";
+pub const RESOURCES_SHA256: &str =
+    "70d4ff758fd17e31e23b84f8869c5eb6f4db2775cfe429cc671f81a8b37767b9";
+
 /// The scriptlets and redirect resources the lists' `+js(...)` rules name, as adblock-rust reads them (Brave's
-/// build of uBlock Origin's resources). Fetched as the lists are; never bundled.
+/// build of uBlock Origin's resources), at the pinned commit and checked against its hash. Fetched as the lists
+/// are; never bundled.
 pub fn default_resources() -> ListSource {
-    ListSource::new(
+    let mut r = ListSource::new(
         "resources",
         "Scriptlet resources",
-        "https://raw.githubusercontent.com/brave/adblock-resources/master/dist/resources.json",
+        &format!(
+            "https://raw.githubusercontent.com/brave/adblock-resources/{RESOURCES_COMMIT}/dist/resources.json"
+        ),
         "Brave Software (adblock-resources, MPL-2.0) and uBlock Origin's authors (GPLv3)",
-    )
+    );
+    r.sha256 = Some(RESOURCES_SHA256.into());
+    r
 }
 
 /// Lists given by address (the e2e's fixture lists): named `list-0`, `list-1`, ... in the order given.
@@ -119,8 +134,9 @@ pub enum Fetched {
 }
 
 /// The agent every fetch uses: the system's TLS and certificate store, the time limits above, no cookies, and
-/// any HTTP status kept as an answer (not an error), so a 304 reads as one.
-pub fn agent() -> ureq::Agent {
+/// any HTTP status kept as an answer (not an error), so a 304 reads as one. `https_only`: a plain HTTP address,
+/// or a redirect to one, is refused (the default sources; the e2e's fixtures are local plain HTTP).
+pub fn agent(https_only: bool) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
         .build();
@@ -129,6 +145,7 @@ pub fn agent() -> ureq::Agent {
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_global(Some(FETCH_TIMEOUT))
         .http_status_as_error(false)
+        .https_only(https_only)
         .user_agent(concat!("FlareBrowser/", env!("CARGO_PKG_VERSION")))
         .build()
         .new_agent()
@@ -266,7 +283,7 @@ mod tests {
                 reply("200 OK", "ETag: \"v1\"\r\n", LIST)
             }
         });
-        let a = agent();
+        let a = agent(false);
         let url = format!("{base}/list.txt");
         assert_eq!(
             fetch(&a, &url, None, LIST_MAX, Body::List),
@@ -302,7 +319,7 @@ mod tests {
                 out
             }
         });
-        let a = agent();
+        let a = agent(false);
         for path in ["/missing", "/html", "/empty", "/junk"] {
             let got = fetch(&a, &format!("{base}{path}"), None, LIST_MAX, Body::List);
             assert!(matches!(got, Fetched::Failed(_)), "{path}: {got:?}");
@@ -333,16 +350,19 @@ mod tests {
             r.extend_from_slice(big.as_bytes());
             r
         });
-        let got = fetch(&agent(), &format!("{base}/big"), None, 100, Body::List);
-        // Either the cap or the length the server claimed ends it; a 2600-byte body is never kept.
-        match got {
-            Fetched::New { text, .. } => assert!(text.len() <= 100),
-            Fetched::Failed(_) => {}
-            Fetched::NotModified => panic!("a 200 is not a 304"),
-        }
+        let got = fetch(&agent(false), &format!("{base}/big"), None, 100, Body::List);
+        // The length the server claimed ends the body: the bytes past it are never read, so the 2600-byte body is
+        // never kept, only its first 10 bytes.
+        assert_eq!(
+            got,
+            Fetched::New {
+                text: "||a.exampl".into(),
+                etag: None
+            }
+        );
         let base = serve(|_| reply("200 OK", "", &"||a.example^\n".repeat(200)));
         assert!(matches!(
-            fetch(&agent(), &format!("{base}/big"), None, 100, Body::List),
+            fetch(&agent(false), &format!("{base}/big"), None, 100, Body::List),
             Fetched::Failed(_)
         ));
     }
@@ -362,10 +382,27 @@ mod tests {
     }
 
     #[test]
+    fn an_https_only_agent_refuses_a_plain_http_address() {
+        let base = serve(|_| reply("200 OK", "", LIST));
+        let url = format!("{base}/list.txt");
+        assert!(matches!(
+            fetch(&agent(true), &url, None, LIST_MAX, Body::List),
+            Fetched::Failed(_)
+        ));
+        assert!(matches!(
+            fetch(&agent(false), &url, None, LIST_MAX, Body::List),
+            Fetched::New { .. }
+        ));
+    }
+
+    #[test]
     fn given_lists_are_named_in_order_and_the_defaults_are_https() {
         let g = given_lists(&["http://127.0.0.1:1/a.txt".into(), "http://x/b".into()]);
         assert_eq!(g[0].id, "list-0");
         assert_eq!(g[1].id, "list-1");
+        let r = default_resources();
+        assert!(r.url.contains(RESOURCES_COMMIT) && !r.url.contains("/master/"));
+        assert_eq!(r.sha256.as_deref(), Some(RESOURCES_SHA256));
         for l in default_lists().iter().chain([default_resources()].iter()) {
             assert!(l.url.starts_with("https://"), "{}", l.url);
             assert!(l.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));

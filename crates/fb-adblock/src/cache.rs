@@ -179,6 +179,11 @@ impl Cache {
         write_whole(&self.resources_path(), text.as_bytes())
     }
 
+    /// Drops the resources' copy (its address changed: the old one must not be used).
+    pub fn remove_resources(&self) {
+        let _ = std::fs::remove_file(self.resources_path());
+    }
+
     /// The person's switches (the defaults, blocking on, when missing or bad).
     pub fn read_switches(&self) -> Switches {
         read_capped(&self.switches_path(), SWITCHES_MAX)

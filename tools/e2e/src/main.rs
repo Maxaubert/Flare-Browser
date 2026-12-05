@@ -114,6 +114,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("find-count", downloads::find, Needs::Nothing),
     ("adblock-block", adblock::block, Needs::Nothing),
     ("adblock-hide", adblock::hide, Needs::Nothing),
+    ("adblock-frames", adblock::frames, Needs::Nothing),
     ("adblock-offline", adblock::offline, Needs::Nothing),
     ("adblock-perf", adblock::perf, Needs::Nothing),
 ];

@@ -142,6 +142,9 @@ pub struct PageState {
     pub visited: String,
     /// Requests the ad blocker blocked since the page began to load.
     pub blocked: u32,
+    /// The count of the document in front while a navigation is under way (None: none is). A navigation that
+    /// leaves that document in place (a download, a failure) gives it back its count.
+    pub blocked_kept: Option<u32>,
 }
 
 /// How safe the page's connection is, as the address bar shows it.
@@ -607,6 +610,7 @@ impl Shell {
             nav: 0,
             visited: String::new(),
             blocked: 0,
+            blocked_kept: None,
         };
         self.active()
             .and_then(|a| self.pages.get(a))
@@ -2034,8 +2038,9 @@ impl Shell {
                 tab, id, file, url, ..
             } => {
                 self.begin_download(id, &file, &url);
-                // The page stays where it was, so the bar shows its address again.
+                // The page stays where it was, so the bar shows its address again, and its count.
                 self.back_to_committed(&tab);
+                self.keep_blocked_count(&tab);
             }
             WebEvent::DownloadProgress {
                 id,
@@ -2097,6 +2102,16 @@ impl Shell {
             e => return self.on_page_event(e),
         }
         Vec::new()
+    }
+
+    /// A navigation left the document in front in place (a download, a failure): it gets its count back, with
+    /// what was blocked for it since.
+    fn keep_blocked_count(&mut self, tab: &str) {
+        if let Some(p) = self.pages.get_mut(tab)
+            && let Some(kept) = p.blocked_kept.take()
+        {
+            p.blocked = p.blocked.saturating_add(kept);
+        }
     }
 
     /// A navigation that did not happen (refused, failed, a download): the bar shows the address the page
@@ -2161,10 +2176,23 @@ impl Shell {
             WebEvent::Loading { nav, .. } => {
                 p.loading = true;
                 p.nav = nav;
-                // A new page (or a redirect on the way to it): its own count starts.
+                // A new page (or a redirect on the way to it): its own count starts. The count of the document
+                // in front is kept until the navigation commits, for a navigation that leaves it in place.
+                p.blocked_kept = Some(p.blocked_kept.unwrap_or(0).saturating_add(p.blocked));
                 p.blocked = 0;
             }
-            WebEvent::Url { url, .. } | WebEvent::SameDocument { url, .. } => {
+            WebEvent::Url { url, .. } => {
+                // A new document: the count since the navigation began is its own.
+                p.blocked_kept = None;
+                p.committed.clone_from(&url);
+                p.url = url;
+            }
+            WebEvent::SameDocument { url, .. } => {
+                // The same document stays (a `#fragment`, `history.pushState`): should a navigation have begun for
+                // it, the document keeps its count.
+                if let Some(kept) = p.blocked_kept.take() {
+                    p.blocked = p.blocked.saturating_add(kept);
+                }
                 p.committed.clone_from(&url);
                 p.url = url;
             }
@@ -2193,6 +2221,15 @@ impl Shell {
             }
             WebEvent::Loaded { ok, url, nav, .. } => {
                 p.loading = false;
+                if ok {
+                    // A document committed (a reload changes no address, so it raises no `Url`).
+                    p.blocked_kept = None;
+                } else if nav == p.nav
+                    && let Some(kept) = p.blocked_kept.take()
+                {
+                    // The navigation failed (or became a download): the document in front stays, with its count.
+                    p.blocked = p.blocked.saturating_add(kept);
+                }
                 // A failed load (the newest one) leaves the page where it was: the bar shows it again.
                 if !ok && nav == p.nav && !p.committed.is_empty() {
                     p.url = p.committed.clone();
@@ -2438,6 +2475,75 @@ mod tests {
             nav: 2,
         });
         assert_eq!(s.view().shield.count, 0);
+        // It became a download: the document in front stays, and so does its count (with one blocked since).
+        s.on_event(WebEvent::Blocked { tab: "t1".into() });
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 1,
+            file: "a.zip".into(),
+            host: "shop.example".into(),
+            url: "https://shop.example/a.zip".into(),
+        });
+        s.on_event(WebEvent::Loaded {
+            tab: "t1".into(),
+            url: "https://shop.example/".into(),
+            ok: false,
+            status: "0".into(),
+            nav: 2,
+        });
+        assert_eq!(s.view().shield.count, 3);
+        // A navigation that commits a new document: its own count only.
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            nav: 3,
+        });
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+        });
+        s.on_event(WebEvent::Blocked { tab: "t1".into() });
+        s.on_event(WebEvent::Loaded {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            ok: true,
+            status: "0".into(),
+            nav: 3,
+        });
+        assert_eq!(s.view().shield.count, 1);
+        // A reload (no new address, so no `Url`): its count starts again.
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            nav: 4,
+        });
+        s.on_event(WebEvent::Loaded {
+            tab: "t1".into(),
+            url: "https://shop.example/next".into(),
+            ok: true,
+            status: "0".into(),
+            nav: 4,
+        });
+        assert_eq!(s.view().shield.count, 0);
+        // A navigation inside the same document (a `#fragment`): the document keeps its count.
+        s.on_event(WebEvent::Blocked { tab: "t1".into() });
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "https://shop.example/next#part".into(),
+            nav: 5,
+        });
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "https://shop.example/next#part".into(),
+        });
+        s.on_event(WebEvent::Loaded {
+            tab: "t1".into(),
+            url: "https://shop.example/next#part".into(),
+            ok: true,
+            status: "0".into(),
+            nav: 5,
+        });
+        assert_eq!(s.view().shield.count, 1);
     }
 
     #[test]

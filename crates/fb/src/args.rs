@@ -10,7 +10,8 @@
 //! Hidden flags of the ad blocker's tests (PR 7): `--filter-list <url>` (again for more) replaces the default filter
 //! lists with these, and `--filter-resources <url>` the scriptlet resources. Like the probe flags they work only with
 //! `--e2e` and an explicit `--user-data-dir` ([`Args::adblock_sources`]). Under `--e2e` without them, nothing is
-//! fetched at all: a test never reaches the network.
+//! fetched at all: a test never reaches the network. `--no-request-filter` (same rule) sets no request filter and no
+//! page script in the engine at all: the baseline of the ad blocker's perf test.
 //!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
@@ -32,6 +33,8 @@ pub struct Args {
     pub filter_lists: Vec<String>,
     /// `--filter-resources <url>`: the scriptlet resources to use in place of the default.
     pub filter_resources: Option<String>,
+    /// `--no-request-filter`: no request filter nor page script is set (the perf test's baseline).
+    pub no_request_filter: bool,
     /// The address or search text the person gave, as typed.
     pub url: Option<String>,
     /// Flags that were not understood (logged, never fatal).
@@ -48,6 +51,8 @@ impl Args {
                 out.e2e = true;
             } else if a == "--ext-popup" {
                 out.ext_popup = true;
+            } else if a == "--no-request-filter" {
+                out.no_request_filter = true;
             } else if a == "--filter-list" || a == "--filter-resources" {
                 if let Some(url) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
                     if a == "--filter-list" {
@@ -116,7 +121,16 @@ impl Args {
 
     /// The ad-block test flags were given outside the e2e mode on a profile of its own, so they are ignored.
     pub fn filter_flags_ignored(&self) -> bool {
-        !self.probe_allowed() && (!self.filter_lists.is_empty() || self.filter_resources.is_some())
+        !self.probe_allowed()
+            && (!self.filter_lists.is_empty()
+                || self.filter_resources.is_some()
+                || self.no_request_filter)
+    }
+
+    /// The engine gets no request filter nor page script: `--no-request-filter`, in the e2e mode on a profile of
+    /// its own only.
+    pub fn request_filter_off(&self) -> bool {
+        self.probe_allowed() && self.no_request_filter
     }
 
     fn probe_allowed(&self) -> bool {
@@ -174,6 +188,16 @@ mod tests {
         assert!(normal.filter_flags_ignored());
         let no_profile = parse(&["--e2e", "--filter-list", "http://x/a.txt"]);
         assert_eq!(no_profile.adblock_sources(), Some((Vec::new(), None)));
+    }
+
+    #[test]
+    fn the_perf_baseline_flag_works_only_in_an_e2e_run_on_its_own_profile() {
+        let flag = ["--e2e", "--user-data-dir", r"C:\t\p", "--no-request-filter"];
+        assert!(parse(&flag).request_filter_off());
+        assert!(!parse(&flag[..3]).request_filter_off());
+        let normal = parse(&["--no-request-filter"]);
+        assert!(!normal.request_filter_off() && normal.filter_flags_ignored());
+        assert!(!parse(&["--e2e", "--no-request-filter"]).request_filter_off());
     }
 
     #[test]

@@ -11,9 +11,11 @@
 //!
 //! The ad blocker's fixtures (PR 7), written here, never a real list: `/lists/fixture.txt` ([`FIXTURE_LIST`],
 //! with an ETag, 304 to it), `/lists/resources.json` (one scriptlet, [`FIXTURE_RESOURCES`]), `/ad-page` (a page
-//! that loads `/fb-ad.js` from the "ad" host its query names, and holds an element the hide rule hides) and
-//! `/hang` (takes the request and never answers, up to [`HANG_LIMIT`]). [`start_on`] runs a second server on
-//! another loopback address, the "ad" host.
+//! that loads `/fb-ad.js` from the "ad" host its query names, and holds an element the hide rule hides),
+//! `/ad-page-csp` (the same page with a Content Security Policy that refuses inline styles), `/frame-page` (a frame
+//! from the ad host), `/redirect?to=<url>` (a 302 there), `/many?n=<count>` (a page of `n` images, `/px.gif`, that no
+//! rule names) and `/hang` (takes the request and never answers, up to [`HANG_LIMIT`]). [`start_on`] runs a second
+//! server on another loopback address, the "ad" host.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -39,8 +41,16 @@ pub fn file_bytes() -> Vec<u8> {
 
 /// The fixture filter list: the ad script from a third-party host is blocked, `.fb-ad-box` is hidden on the
 /// page's host only, the fixture scriptlet marks that host's pages, and the generic rule hides `.fb-generic-ad` on
-/// every host.
-pub const FIXTURE_LIST: &str = "! Title: fb-e2e fixture list\n/fb-ad.js$third-party\n127.0.0.1##.fb-ad-box\n127.0.0.1##+js(fb-mark)\n##.fb-generic-ad\n";
+/// every host. A hide rule with an unclosed `[` comes before the box's own (in the selectors' order): it must not
+/// take that one with it. Frames from the ad host are blocked (a page that goes there itself, through a redirect
+/// too, is not a frame).
+pub const FIXTURE_LIST: &str = "! Title: fb-e2e fixture list\n/fb-ad.js$third-party\n127.0.0.1##.fb-aa[href=\"x\n127.0.0.1##.fb-ad-box\n127.0.0.1##+js(fb-mark)\n##.fb-generic-ad\n||127.0.0.2^$subdocument\n";
+/// The Content Security Policy of `/ad-page-csp`: no inline style.
+pub const CSP: &str = "style-src 'self'";
+/// The most images `/many` holds.
+pub const MANY_MAX: usize = 2000;
+/// `/px.gif`: a 1x1 GIF.
+const PX_GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
 /// The fixture list's ETag.
 pub const FIXTURE_ETAG: &str = "\"fb-e2e-1\"";
 /// The fixture resources: one scriptlet, `fb-mark.js`, that marks the page's root element
@@ -101,6 +111,13 @@ const PAGES: &[(&str, &str, &str)] = &[
         "<p>A kiwi is a bird.</p><p style=\"margin-top:900px\">The second kiwi is far down.</p><p style=\"margin-top:900px\">The third kiwi ends the page.</p>",
     ),
     ("/ad-page", "fb-e2e ad page", AD_PAGE),
+    ("/ad-page-csp", "fb-e2e ad page", AD_PAGE),
+    (
+        "/frame-page",
+        "fb-e2e frame page",
+        "<p>A frame from the ad host.</p><script>var host = new URLSearchParams(location.search).get('ad'); \
+var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; document.body.appendChild(f);</script>",
+    ),
     (
         "/auto-popup",
         "fb-e2e auto popup",
@@ -167,7 +184,24 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             let title = if logged_in { LOGGED_IN } else { LOGGED_OUT };
             ("200 OK", String::new(), html(title, "<p>Who am I?</p>"))
         }
+        "/redirect" => {
+            let to = query(path, "to").unwrap_or_default();
+            ("302 Found", format!("Location: {to}\r\n"), String::new())
+        }
+        "/many" => {
+            let n = query(path, "n")
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(100)
+                .min(MANY_MAX);
+            let imgs: String = (0..n)
+                .map(|i| format!("<img src=\"/px.gif?{i}\" width=\"1\" height=\"1\">"))
+                .collect();
+            ("200 OK", String::new(), html("fb-e2e many", &imgs))
+        }
         _ => match page(path) {
+            Some(b) if bare == "/ad-page-csp" => {
+                ("200 OK", format!("Content-Security-Policy: {CSP}\r\n"), b)
+            }
             Some(b) => ("200 OK", String::new(), b),
             None => (
                 "404 Not Found",
@@ -176,6 +210,15 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             ),
         },
     }
+}
+
+/// The value of `key` in the query of `path` (no percent-decoding: the tests' values need none).
+fn query(path: &str, key: &str) -> Option<String> {
+    let q = path.split_once('?')?.1.split('#').next().unwrap_or("");
+    q.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then(|| v.to_string())
+    })
 }
 
 /// The longest request head read (the request line and the headers); the rest is ignored.
@@ -233,6 +276,16 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
                 &format!("ETag: {FIXTURE_ETAG}\r\n"),
                 FIXTURE_LIST,
             );
+        }
+        "/px.gif" => {
+            let mut out = stream;
+            write!(
+                out,
+                "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                PX_GIF.len()
+            )?;
+            out.write_all(PX_GIF)?;
+            return out.flush();
         }
         "/lists/resources.json" => {
             return send_text(stream, "200 OK", "application/json", "", FIXTURE_RESOURCES);
@@ -375,6 +428,29 @@ mod tests {
         assert!(get(&base, "/fb-ad.js", "").contains("application/javascript"));
         assert!(get(&base, "/lists/resources.json", "").contains("fb-mark.js"));
         assert!(page("/ad-page").unwrap().contains("fb-ad-box"));
+    }
+
+    #[test]
+    fn the_redirect_the_csp_page_and_the_many_page_answer() {
+        let (status, extra, _) = respond("/redirect?to=http://127.0.0.2:5/ad-page", "");
+        assert_eq!(status, "302 Found");
+        assert_eq!(extra, "Location: http://127.0.0.2:5/ad-page\r\n");
+        let (_, extra, body) = respond("/ad-page-csp?ad=x", "");
+        assert_eq!(extra, format!("Content-Security-Policy: {CSP}\r\n"));
+        assert!(body.contains("fb-ad-box"));
+        assert!(respond("/ad-page", "").1.is_empty());
+        let many = respond("/many?n=7", "").2;
+        assert_eq!(many.matches("<img src=\"/px.gif?").count(), 7);
+        assert!(many.contains("/px.gif?6\""));
+        assert!(page("/frame-page").unwrap().contains("iframe"));
+        let base = start().unwrap();
+        let mut s = TcpStream::connect(base.trim_start_matches("http://")).unwrap();
+        s.write_all(b"GET /px.gif?1 HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let mut got = Vec::new();
+        s.read_to_end(&mut got).unwrap();
+        assert!(String::from_utf8_lossy(&got).contains("Content-Type: image/gif"));
+        assert!(got.ends_with(PX_GIF));
     }
 
     #[test]

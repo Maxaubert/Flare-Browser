@@ -202,6 +202,8 @@ fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
 const TIP_WAIT: Duration = Duration::from_millis(450);
 /// The longest a quit waits for `browser.db`'s thread to finish its queue and close the file.
 const DB_CLOSE_WITHIN: Duration = Duration::from_secs(3);
+/// The longest a quit waits for the ad blocker's switches to be written.
+const ADBLOCK_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 /// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
 const TIP_MARGIN: f32 = 12.0;
 
@@ -783,6 +785,7 @@ impl Ctl {
             shield_shown: app.get_shield_open(),
             shield_focused: app.get_shield_focused(),
             shield_count: app.get_shield_count(),
+            shield_lists: app.get_shield_lists().to_string(),
             cmd_done: self.cmd_done,
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
@@ -1116,6 +1119,22 @@ impl Ctl {
             self.observe_window();
             self.shell.flush_records();
             self.dispatch_store();
+            // The last switches go to the ad blocker's writer, which is waited for a little (it never waits on a
+            // fetch, so this is a small file's write).
+            self.dispatch_adblock();
+            if let Some(w) = self.adblock.take() {
+                let t = Instant::now();
+                let written = w.close_within(ADBLOCK_CLOSE_WITHIN);
+                log::info!(
+                    "quit: the ad-block switches {} in {:?}",
+                    if written {
+                        "written"
+                    } else {
+                        "not written (left)"
+                    },
+                    t.elapsed()
+                );
+            }
             self.ending = true;
             self.store.flush();
             self.window_store.flush();
@@ -1802,12 +1821,16 @@ fn wire_shield(app: &AppWindow) {
 /// names (none: nothing is fetched).
 fn adblock_config(args: &Args, profile: &Path) -> (fb_adblock::Config, Vec<String>) {
     use fb_adblock::lists;
-    let (lists, resources) = match args.adblock_sources() {
+    let sources = args.adblock_sources();
+    // The default sources are HTTPS only; the e2e's fixtures are local plain HTTP.
+    let https_only = sources.is_none();
+    let (lists, resources) = match sources {
         None => (lists::default_lists(), Some(lists::default_resources())),
         Some((given, res)) => {
             let resources = res.map(|u| {
                 let mut r = lists::default_resources();
                 r.url = u;
+                r.sha256 = None;
                 r
             });
             (lists::given_lists(&given), resources)
@@ -1819,6 +1842,7 @@ fn adblock_config(args: &Args, profile: &Path) -> (fb_adblock::Config, Vec<Strin
         lists,
         resources,
         refresh: fb_adblock::worker::REFRESH,
+        https_only,
     };
     (config, credits)
 }
@@ -1951,7 +1975,7 @@ fn start(
     // filter and scripts the engine asks (before the first view). Its thread starts once the controller exists.
     if args.filter_flags_ignored() {
         log::warn!(
-            "--filter-list and --filter-resources work only with --e2e and --user-data-dir: ignored"
+            "--filter-list, --filter-resources and --no-request-filter work only with --e2e and --user-data-dir: ignored"
         );
     }
     let (adblock_config, credits) = adblock_config(args, profile);
@@ -1964,7 +1988,12 @@ fn start(
     )));
     app.set_shield_notice(shield::ENGINE_NOTICE.into());
     shell = shell.with_shield(shield::Shield::new(switches, credits));
-    shell.take_requests();
+    // The e2e's perf baseline (`--no-request-filter`): no request filter and no page script at all.
+    if args.request_filter_off() {
+        log::info!("e2e: the ad blocker's request filter is not set");
+    } else {
+        shell.take_requests();
+    }
     let store = Arc::new(SessionStore::new(
         profile.join(names::SESSION_FILE),
         SAVE_DELAY,

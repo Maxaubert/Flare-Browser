@@ -39,6 +39,15 @@ for dir in "$@"; do
         echo "$found"
         bad=1
     fi
+    # A list built into a program (`include_str!`) has no file of its own: the programs are searched for a list's
+    # header at the start of a line.
+    while IFS= read -r -d '' exe; do
+        n=$(grep -a -c -E -- "$heads" "$exe" || true)
+        if [ "$n" != "0" ]; then
+            echo "a filter list's header is built into $exe ($n lines)"
+            bad=1
+        fi
+    done < <(find "$dir" -maxdepth 1 -type f \( -iname '*.exe' -o -iname '*.dll' \) -print0)
 done
 if [ "$bad" -ne 0 ]; then
     exit 1
