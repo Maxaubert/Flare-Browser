@@ -1,0 +1,325 @@
+// The terminal panel (plan PR 8, spec section 11): a header with the terminal tabs and the dock buttons, a find row
+// while it is open, and the body, the grid as Rust paints it (the CPU painter, one image per frame). The same panel
+// sits in the browser window (docked right, bottom or left) or in its own window (detached). A skeleton in the
+// copied style; the visual design comes later through mockups.
+import { Theme, Px } from "theme.slint";
+
+export struct TermTabItem {
+    title: string,
+    active: bool,
+}
+
+// A small labelled button (labelled, so it has no tooltip).
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    width: t.preferred-width + 14px;
+    height: 22px;
+    border-radius: Theme.radius-button;
+    background: root.on ? Theme.hover-hi : (ta.has-hover ? Theme.hover : transparent);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    t := Text {
+        text: root.label;
+        color: root.on ? Theme.text : Theme.text-soft;
+        font-size: 12px;
+        font-family: Theme.font-ui;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component TermPanel inherits Rectangle {
+    in property <image> frame;
+    in property <[TermTabItem]> tabs;
+    // 0 right, 1 bottom, 2 left, 3 detached.
+    in property <int> place;
+    in property <bool> find-open;
+    in-out property <string> find-query;
+    in property <string> find-readout;
+    in property <string> status;
+    // The body's size, read by Rust to size the grid (logical lengths).
+    out property <length> body-w: body.width;
+    out property <length> body-h: body.height;
+    out property <bool> has-focus: keys.has-focus;
+    out property <bool> find-focused: find-input.has-focus;
+
+    // A key on the body: true when the panel took it.
+    callback key(string, bool, bool, bool) -> bool;
+    callback pick-tab(int);
+    callback close-tab(int);
+    callback new-tab();
+    // 0 right, 1 bottom, 2 left, 3 detach (or dock again when detached).
+    callback dock(int);
+    callback hide-panel();
+    // A pointer on the body: 0 down, 1 move, 2 up; device pixels from the body's corner; Ctrl held.
+    callback pointer(int, float, float, bool);
+    callback wheel(float);
+    callback body-resized();
+    callback find-edited(string);
+    callback find-step(bool);
+    callback find-close();
+
+    public function focus-term() { keys.focus(); }
+    public function focus-find() { find-input.focus(); find-input.select-all(); }
+
+    background: Theme.ground;
+
+    VerticalLayout {
+        header := Rectangle {
+            height: 30px;
+            background: Theme.side;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 4px;
+                alignment: start;
+                for t[i] in root.tabs: Rectangle {
+                    width: min(tt.preferred-width + 34px, 180px);
+                    height: 22px;
+                    y: (30px - 22px) / 2;
+                    border-radius: Theme.radius-button;
+                    background: t.active ? Theme.hover-hi : (tab-ta.has-hover ? Theme.hover : transparent);
+                    accessible-role: tab;
+                    accessible-label: t.title;
+                    tab-ta := TouchArea {
+                        clicked => { root.pick-tab(i); }
+                    }
+                    tt := Text {
+                        x: 8px;
+                        width: parent.width - 30px;
+                        text: t.title;
+                        color: t.active ? Theme.text : Theme.dim;
+                        font-size: 12px;
+                        font-family: Theme.font-ui;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Chip {
+                        x: parent.width - self.width - 2px;
+                        y: 0px;
+                        label: "x";
+                        clicked => { root.close-tab(i); }
+                    }
+                }
+                Chip {
+                    y: 4px;
+                    label: "+ New";
+                    clicked => { root.new-tab(); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                Chip {
+                    y: 4px;
+                    label: "Right";
+                    on: root.place == 0;
+                    clicked => { root.dock(0); }
+                }
+                Chip {
+                    y: 4px;
+                    label: "Bottom";
+                    on: root.place == 1;
+                    clicked => { root.dock(1); }
+                }
+                Chip {
+                    y: 4px;
+                    label: "Left";
+                    on: root.place == 2;
+                    clicked => { root.dock(2); }
+                }
+                Chip {
+                    y: 4px;
+                    label: root.place == 3 ? "Dock" : "Detach";
+                    on: root.place == 3;
+                    clicked => { root.dock(3); }
+                }
+                Chip {
+                    y: 4px;
+                    label: "Hide";
+                    clicked => { root.hide-panel(); }
+                }
+            }
+        }
+        // Always made (its field keeps the text), shown as a row only while open.
+        Rectangle {
+            height: root.find-open ? 30px : 0px;
+            visible: root.find-open;
+            background: Theme.side-flat;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 6px;
+                spacing: 6px;
+                Rectangle {
+                    border-radius: Theme.radius-button;
+                    background: Theme.field;
+                    height: 22px;
+                    y: 4px;
+                    horizontal-stretch: 1;
+                    find-input := TextInput {
+                        x: 6px;
+                        width: parent.width - 12px;
+                        text <=> root.find-query;
+                        color: Theme.text;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => { root.find-edited(self.text); }
+                        key-pressed(event) => {
+                            if (event.text == "\n") {
+                                root.find-step(!event.modifiers.shift);
+                                return accept;
+                            }
+                            if (event.text == "\u{1b}") {
+                                root.find-close();
+                                keys.focus();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                }
+                Text {
+                    text: root.find-readout;
+                    color: Theme.dim;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Chip {
+                    y: 4px;
+                    label: "Prev";
+                    clicked => { root.find-step(false); }
+                }
+                Chip {
+                    y: 4px;
+                    label: "Next";
+                    clicked => { root.find-step(true); }
+                }
+                Chip {
+                    y: 4px;
+                    label: "Close";
+                    clicked => {
+                        root.find-close();
+                        keys.focus();
+                    }
+                }
+            }
+        }
+        body := Rectangle {
+            background: #171717;
+            clip: true;
+            changed width => { root.body-resized(); }
+            changed height => { root.body-resized(); }
+            Image {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                source: root.frame;
+                image-fit: fill;
+            }
+            if root.status != "": Text {
+                x: 12px;
+                y: 10px;
+                text: root.status;
+                color: Theme.dim;
+                font-size: 12px;
+            }
+            keys := FocusScope {
+                key-pressed(event) => {
+                    if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt)) {
+                        return accept;
+                    }
+                    reject
+                }
+                TouchArea {
+                    mouse-cursor: text;
+                    pointer-event(e) => {
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                            keys.focus();
+                            root.pointer(0, self.mouse-x / 1phx, self.mouse-y / 1phx, e.modifiers.control);
+                        } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                            root.pointer(2, self.mouse-x / 1phx, self.mouse-y / 1phx, e.modifiers.control);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.pointer(1, self.mouse-x / 1phx, self.mouse-y / 1phx, false);
+                        }
+                    }
+                    scroll-event(e) => {
+                        root.wheel(e.delta-y / 1px);
+                        accept
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The detached terminal: its own top-level window that the browser window owns (spec section 3). Closing it docks
+// the panel again, hidden.
+export component TermWindow inherits Window {
+    title: "Terminal - Flare Browser";
+    background: Theme.ground-solid;
+    preferred-width: 820px;
+    preferred-height: 520px;
+    min-width: 320px;
+    min-height: 200px;
+
+    in property <image> frame;
+    in property <[TermTabItem]> tabs;
+    in property <bool> find-open;
+    in-out property <string> find-query;
+    in property <string> find-readout;
+    in property <string> status;
+    out property <float> scale: 1px / 1phx;
+    out property <int> body-w: round(panel.body-w / 1phx);
+    out property <int> body-h: round(panel.body-h / 1phx);
+    out property <bool> term-focused: panel.has-focus;
+
+    callback key(string, bool, bool, bool) -> bool;
+    callback pick-tab(int);
+    callback close-tab(int);
+    callback new-tab();
+    callback dock(int);
+    callback hide-panel();
+    callback pointer(int, float, float, bool);
+    callback wheel(float);
+    callback body-resized();
+    callback find-edited(string);
+    callback find-step(bool);
+    callback find-close();
+
+    public function focus-term() { panel.focus-term(); }
+    public function focus-find() { panel.focus-find(); }
+
+    panel := TermPanel {
+        width: root.width;
+        height: root.height;
+        frame: root.frame;
+        tabs: root.tabs;
+        place: 3;
+        find-open: root.find-open;
+        find-query <=> root.find-query;
+        find-readout: root.find-readout;
+        status: root.status;
+        key(t, c, s, a) => { return root.key(t, c, s, a); }
+        pick-tab(i) => { root.pick-tab(i); }
+        close-tab(i) => { root.close-tab(i); }
+        new-tab => { root.new-tab(); }
+        dock(i) => { root.dock(i); }
+        hide-panel => { root.hide-panel(); }
+        pointer(k, x, y, c) => { root.pointer(k, x, y, c); }
+        wheel(d) => { root.wheel(d); }
+        body-resized => { root.body-resized(); }
+        find-edited(t) => { root.find-edited(t); }
+        find-step(f) => { root.find-step(f); }
+        find-close => { root.find-close(); }
+    }
+}

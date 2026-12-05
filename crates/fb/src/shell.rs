@@ -77,6 +77,8 @@ pub enum UiAct {
     OpenFile(PathBuf),
     /// Shows a downloaded file in its folder (never under the e2e).
     ShowInFolder(PathBuf),
+    /// Ctrl+`: the terminal panel opens, or hides (PR 8; the panel lives in the window's glue).
+    ToggleTerminal,
 }
 
 /// The find bar.
@@ -1359,6 +1361,7 @@ impl Shell {
             }
             Chord::History => return self.toggle_history(),
             Chord::Downloads => return self.toggle_downloads(),
+            Chord::Terminal => return vec![UiAct::ToggleTerminal],
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.find.open || self.find.query.is_empty() {

@@ -15,6 +15,9 @@ fb-adblock = { path = "../fb-adblock" }
 fb-ext = { path = "../fb-ext" }
 fb-store = { path = "../fb-store" }
 fb-tabs = { path = "../fb-tabs" }
+fb-render = { path = "../fb-render" }
+fb-shells = { path = "../fb-shells" }
+fb-term = { path = "../fb-term" }
 fb-web = { path = "../fb-web" }
 fb-win = { path = "../fb-win" }
 slint.workspace = true

@@ -1,0 +1,715 @@
+//! The terminal panel in the window (plan PR 8): Ctrl+` and the panel's buttons, the dock (right, bottom, left, or
+//! its own window), the splitter, and the frames. The controller's side; the tabs and the painter are `term.rs`,
+//! the maths `dock.rs`.
+//!
+//! Nothing is made before the first open: no panel, no painter, no shell, no timer. The dock's place and sizes
+//! are read from `settings.json` at start (a small capped file) and written back when they change.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use slint::{ComponentHandle, Model};
+
+use crate::dock::{self, Dock, Place, Side};
+use crate::term::{Panel, PointerKind};
+use crate::{AppWindow, Ctl, TermTabItem, TermWindow, with_ctl};
+
+/// How often the panel looks for output while it is open.
+const TICK: Duration = Duration::from_millis(16);
+/// A dock change is written this long after the last one (a splitter drag writes once, at its end).
+const SETTINGS_DELAY: Duration = Duration::from_millis(400);
+/// The largest settings file read.
+const SETTINGS_MAX: u64 = 64 * 1024;
+/// The longest a quit waits for the shells to end.
+pub const TERM_CLOSE_WITHIN: Duration = Duration::from_secs(2);
+/// The e2e state is written at most this often for terminal output alone.
+const STATE_GAP: Duration = Duration::from_millis(100);
+
+/// The terminal's part of the controller.
+pub struct TermUi {
+    pub panel: Option<Panel>,
+    pub dock: Dock,
+    pub window: Option<TermWindow>,
+    timer: Option<slint::Timer>,
+    /// A splitter drag: where it was pressed (logical, window) and the size then.
+    split: Option<(f32, f32, f32)>,
+    tabs_model: Rc<slint::VecModel<TermTabItem>>,
+    settings_file: PathBuf,
+    settings_due: Option<Instant>,
+    last_state: Option<Instant>,
+    /// A change the e2e state has not been written for yet.
+    state_owed: bool,
+    /// The detached window got its styles (see `style_term_window`).
+    window_styled: bool,
+    /// The frame painted last goes to the detached window (true) or the docked panel.
+    painted_detached: Option<bool>,
+}
+
+impl TermUi {
+    pub fn new(profile: &Path) -> Self {
+        let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
+        let dock = read_settings(&settings_file);
+        Self {
+            panel: None,
+            dock,
+            window: None,
+            timer: None,
+            split: None,
+            tabs_model: Rc::new(slint::VecModel::default()),
+            settings_file,
+            settings_due: None,
+            last_state: None,
+            state_owed: false,
+            window_styled: false,
+            painted_detached: None,
+        }
+    }
+}
+
+/// The dock as `settings.json` holds it (its `terminal` object); the default when the file is missing, too big or
+/// broken.
+fn read_settings(file: &Path) -> Dock {
+    let Some(text) = crate::e2e::read_small(file, SETTINGS_MAX) else {
+        return Dock::default();
+    };
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(v) => Dock::from_json(&v["terminal"]),
+        Err(e) => {
+            log::warn!("{}: {e}", file.display());
+            Dock::default()
+        }
+    }
+}
+
+/// The window's HWND, for a window that has one.
+fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use slint::winit_030::WinitWindowAccessor;
+    w.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    })
+    .flatten()
+}
+
+impl Ctl {
+    /// Ctrl+`: the panel opens (made at the first open, with one tab), or hides.
+    pub(crate) fn toggle_terminal(&mut self) {
+        if self.term.panel.is_some() && self.term.dock.open {
+            self.hide_terminal();
+        } else {
+            self.show_terminal();
+        }
+    }
+
+    fn show_terminal(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        if self.term.panel.is_none() {
+            let t0 = Instant::now();
+            let mut panel = Panel::new(app.window().scale_factor(), self.e2e);
+            if let Err(e) = panel.new_tab() {
+                log::warn!("the terminal: {e}");
+            }
+            self.term.panel = Some(panel);
+            log::info!("the terminal panel was made in {:?}", t0.elapsed());
+            let timer = slint::Timer::default();
+            timer.start(slint::TimerMode::Repeated, TICK, || {
+                with_ctl(Ctl::term_tick);
+            });
+            self.term.timer = Some(timer);
+            app.set_term_tabs(slint::ModelRc::from(Rc::clone(&self.term.tabs_model)));
+        } else if self.term.panel.as_ref().is_some_and(|p| p.tabs.is_empty())
+            && let Some(p) = self.term.panel.as_mut()
+            && let Err(e) = p.new_tab()
+        {
+            log::warn!("the terminal: {e}");
+        }
+        let place = self.term.dock.place;
+        self.term.dock.move_to(place);
+        self.place_terminal();
+        self.focus_terminal();
+    }
+
+    fn hide_terminal(&mut self) {
+        self.term.dock.open = false;
+        self.place_terminal();
+        // The page takes the keys back.
+        self.apply(vec![crate::shell::UiAct::FocusPage]);
+    }
+
+    /// The panel's dock buttons: 0 right, 1 bottom, 2 left, 3 detach (or, when detached, dock again).
+    pub(crate) fn term_dock(&mut self, which: i32) {
+        let place = match which {
+            0 => Place::Docked(Side::Right),
+            1 => Place::Docked(Side::Bottom),
+            2 => Place::Docked(Side::Left),
+            _ if self.term.dock.place == Place::Detached => Place::Docked(self.term.dock.last_side),
+            _ => Place::Detached,
+        };
+        self.term.dock.move_to(place);
+        self.settings_changed();
+        self.place_terminal();
+        self.focus_terminal();
+    }
+
+    /// The detached window was closed by its own X: the panel docks again, hidden (spec section 11).
+    pub(crate) fn term_window_closed(&mut self) {
+        self.term.dock.detached_closed();
+        self.settings_changed();
+        self.place_terminal();
+    }
+
+    /// Puts the panel where the dock says: the window's boxes, the detached window made or let go.
+    pub(crate) fn place_terminal(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let detached = self.term.dock.open && self.term.dock.place == Place::Detached;
+        if detached && self.term.window.is_none() {
+            self.open_term_window();
+        } else if !detached && let Some(w) = self.term.window.take() {
+            self.save_detached_size(&w);
+            let _ = w.hide();
+        }
+        let side = self.term.dock.docked_side();
+        app.set_term_docked(side.is_some());
+        app.set_term_side(match (side, detached) {
+            (Some(s), _) => s.index(),
+            (None, true) => 3,
+            (None, false) => self.term.dock.last_side.index(),
+        });
+        self.layout_terminal();
+        if let Some(p) = self.term.panel.as_ref()
+            && let Some(t) = p.active_tab()
+        {
+            t.mark_dirty();
+        }
+        self.term.painted_detached = None;
+        self.write_state();
+    }
+
+    /// Shares the content area between the page and a docked panel (`dock::layout`).
+    pub(crate) fn layout_terminal(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+        let l = self.term.dock.layout(area);
+        app.set_page_box_x(l.page.x);
+        app.set_page_box_y(l.page.y);
+        app.set_page_box_w(l.page.w);
+        app.set_page_box_h(l.page.h);
+        let p = l.panel.unwrap_or_default();
+        app.set_panel_box_x(p.x);
+        app.set_panel_box_y(p.y);
+        app.set_panel_box_w(p.w);
+        app.set_panel_box_h(p.h);
+        let s = l.splitter.unwrap_or_default();
+        app.set_split_box_x(s.x);
+        app.set_split_box_y(s.y);
+        app.set_split_box_w(s.w);
+        app.set_split_box_h(s.h);
+    }
+
+    /// The splitter was pressed at (x, y) in the window.
+    pub(crate) fn split_press(&mut self, x: f32, y: f32) {
+        if let Some(side) = self.term.dock.docked_side() {
+            self.term.split = Some((x, y, self.term.dock.size(side)));
+        }
+    }
+
+    /// The splitter is dragged to (x, y): the panel's size follows, inside its limits.
+    pub(crate) fn split_drag(&mut self, x: f32, y: f32) {
+        let (Some((x0, y0, start)), Some(side), Some(app)) = (
+            self.term.split,
+            self.term.dock.docked_side(),
+            self.app.upgrade(),
+        ) else {
+            return;
+        };
+        let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+        let delta = if side.horizontal() { x - x0 } else { y - y0 };
+        let size = dock::dragged_size(side, area, start, delta);
+        self.term.dock.set_size(side, size);
+        self.settings_changed();
+        self.layout_terminal();
+    }
+
+    fn settings_changed(&mut self) {
+        self.term.settings_due = Some(Instant::now() + SETTINGS_DELAY);
+    }
+
+    /// Writes `settings.json` now (the dock as it stands), keeping any other key the file holds.
+    pub(crate) fn save_settings(&mut self) {
+        self.term.settings_due = None;
+        if let Some(w) = self.term.window.as_ref() {
+            let w = w.clone_strong();
+            self.save_detached_size(&w);
+        }
+        let file = &self.term.settings_file;
+        let mut v = crate::e2e::read_small(file, SETTINGS_MAX)
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .filter(serde_json::Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        v["terminal"] = self.term.dock.to_json();
+        let text = serde_json::to_string_pretty(&v).unwrap_or_default();
+        if let Err(e) = fb_win::atomic::write_atomic(file, &text) {
+            log::warn!("{}: {e}", file.display());
+        }
+    }
+
+    fn save_detached_size(&mut self, w: &TermWindow) {
+        let s = w.window().size();
+        let scale = w.window().scale_factor().max(0.1);
+        let (lw, lh) = (s.width as f32 / scale, s.height as f32 / scale);
+        if lw >= 200.0 && lh >= 120.0 {
+            self.term.dock.detached = (lw, lh);
+        }
+    }
+
+    /// The detached window: made, wired like the docked panel, shown (under the e2e parked off-screen and
+    /// unfocusable, like the main window).
+    fn open_term_window(&mut self) {
+        let w = match TermWindow::new() {
+            Ok(w) => w,
+            Err(e) => {
+                log::warn!("the terminal window: {e}");
+                self.term.dock.detached_closed();
+                return;
+            }
+        };
+        let (lw, lh) = self.term.dock.detached;
+        w.window()
+            .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(lw, lh)));
+        w.set_tabs(slint::ModelRc::from(Rc::clone(&self.term.tabs_model)));
+        wire_term_window(&w);
+        if let Err(e) = w.show() {
+            log::warn!("the terminal window could not show: {e}");
+            self.term.dock.detached_closed();
+            return;
+        }
+        self.term.window = Some(w);
+        self.term.window_styled = false;
+        self.style_term_window();
+    }
+
+    /// The detached window's styles, once its native window exists (winit makes it a moment after `show`, so the
+    /// tick tries again until it is there): under the e2e parked off-screen and unfocusable, else dark.
+    fn style_term_window(&mut self) {
+        if self.term.window_styled {
+            return;
+        }
+        let Some(hwnd) = self
+            .term
+            .window
+            .as_ref()
+            .and_then(|w| hwnd_of_window(w.window()))
+        else {
+            return;
+        };
+        if self.e2e {
+            fb_win::window_park::make_unfocusable(hwnd);
+            fb_win::window_park::park(hwnd);
+        } else {
+            fb_win::dwm::set_immersive_dark(hwnd, true);
+        }
+        self.term.window_styled = true;
+        self.term.state_owed = self.hook.is_some();
+    }
+
+    /// The terminal takes the keys (the docked panel's body, or the detached window's).
+    pub(crate) fn focus_terminal(&mut self) {
+        if !self.term.dock.open {
+            return;
+        }
+        if let Some(w) = self.term.window.as_ref() {
+            w.invoke_focus_term();
+            return;
+        }
+        if let Some(app) = self.app.upgrade() {
+            if !self.e2e {
+                // SAFETY: SetFocus on our own live window, from its own thread.
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.hwnd as *mut _);
+                }
+            }
+            app.invoke_focus_term();
+        }
+    }
+
+    /// The panel's timer: ended shells close their tabs, a changed screen is painted, a due settings write runs.
+    pub(crate) fn term_tick(&mut self) {
+        let now = Instant::now();
+        self.style_term_window();
+        if self.term.settings_due.is_some_and(|t| now >= t) {
+            self.save_settings();
+        }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let Some(panel) = self.term.panel.as_mut() else {
+            return;
+        };
+        let mut changed = panel.drop_ended();
+        if panel.tabs.is_empty() && self.term.dock.open {
+            // The last shell was ended (`exit`): the panel hides; the next open starts a new one.
+            self.term.dock.open = false;
+            self.place_terminal();
+            self.apply(vec![crate::shell::UiAct::FocusPage]);
+            return;
+        }
+        let detached = self.term.window.is_some();
+        let (w, h, scale, focused) = match self.term.window.as_ref() {
+            Some(win) => (
+                win.get_body_w(),
+                win.get_body_h(),
+                win.window().scale_factor(),
+                win.get_term_focused(),
+            ),
+            None => (
+                app.get_term_body_w(),
+                app.get_term_body_h(),
+                app.window().scale_factor(),
+                app.get_term_focused(),
+            ),
+        };
+        let showing = self.term.dock.open;
+        if showing && w > 0 && h > 0 {
+            panel.view.set_scale(scale);
+            panel.set_body(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
+            let force = self.term.painted_detached != Some(detached);
+            if let Some(img) = panel.frame(focused || self.e2e, force) {
+                match self.term.window.as_ref() {
+                    Some(win) => win.set_frame(img),
+                    None => app.set_term_frame(img),
+                }
+                self.term.painted_detached = Some(detached);
+                changed = true;
+            }
+        }
+        // The tab row.
+        let items: Vec<TermTabItem> = panel
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| TermTabItem {
+                title: tab_title(&t.title(), t.id).into(),
+                active: i == panel.active,
+            })
+            .collect();
+        let model = &self.term.tabs_model;
+        if model.row_count() != items.len()
+            || items
+                .iter()
+                .enumerate()
+                .any(|(i, it)| model.row_data(i).as_ref() != Some(it))
+        {
+            model.set_vec(items);
+        }
+        let status = match panel.active_tab() {
+            Some(t) => match t.error() {
+                Some(e) => e,
+                None if t.pid() == 0 => "Starting the shell...".to_string(),
+                None => String::new(),
+            },
+            None => String::new(),
+        };
+        let readout = panel.find_readout();
+        let find_open = panel.find_open;
+        match self.term.window.as_ref() {
+            Some(win) => {
+                win.set_status(status.into());
+                win.set_find_open(find_open);
+                win.set_find_readout(readout.into());
+            }
+            None => {
+                app.set_term_status(status.into());
+                app.set_term_find_open(find_open);
+                app.set_term_find_readout(readout.into());
+            }
+        }
+        // A change inside the gap is not lost: it is written on a later tick.
+        if changed && self.hook.is_some() {
+            self.term.state_owed = true;
+        }
+        if self.term.state_owed
+            && self
+                .term
+                .last_state
+                .is_none_or(|t| t.elapsed() >= STATE_GAP)
+        {
+            self.term.state_owed = false;
+            self.term.last_state = Some(now);
+            self.write_state();
+        }
+    }
+
+    /// A key on the panel's body. True when the panel took it.
+    pub(crate) fn term_key(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+        // Ctrl+` hides the panel from inside it too.
+        if ctrl
+            && !shift
+            && !alt
+            && fb_tabs::keymap::vk_of_slint(text) == Some(fb_tabs::keymap::vk::OEM_3)
+        {
+            self.toggle_terminal();
+            return true;
+        }
+        let Some(panel) = self.term.panel.as_mut() else {
+            return false;
+        };
+        let was_find = panel.find_open;
+        let taken = panel.key(text, ctrl, shift, alt);
+        if panel.find_open && !was_find {
+            match self.term.window.as_ref() {
+                Some(w) => {
+                    w.set_find_open(true);
+                    w.invoke_focus_find();
+                }
+                None => {
+                    if let Some(app) = self.app.upgrade() {
+                        app.set_term_find_open(true);
+                        app.invoke_focus_term_find();
+                    }
+                }
+            }
+        }
+        taken
+    }
+
+    pub(crate) fn term_pointer(&mut self, kind: i32, x: f32, y: f32, ctrl: bool) {
+        let kind = match kind {
+            0 => PointerKind::Down,
+            1 => PointerKind::Move,
+            _ => PointerKind::Up,
+        };
+        let Some(panel) = self.term.panel.as_mut() else {
+            return;
+        };
+        // A Ctrl+click on a web address opens it as a browser tab.
+        if let Some(url) = panel.pointer(kind, f64::from(x), f64::from(y), ctrl) {
+            let acts = self.shell.open_handed(&url);
+            self.apply(acts);
+        }
+    }
+
+    pub(crate) fn term_wheel(&mut self, dy: f32) {
+        if let Some(panel) = self.term.panel.as_mut() {
+            // About three lines per wheel notch (120 units of 40 logical pixels).
+            let lines = (dy / 40.0 * 3.0).round() as i32;
+            if lines != 0 {
+                panel.wheel(lines);
+            }
+        }
+    }
+
+    pub(crate) fn term_new_tab(&mut self) {
+        if let Some(panel) = self.term.panel.as_mut()
+            && let Err(e) = panel.new_tab()
+        {
+            log::warn!("the terminal: {e}");
+        }
+    }
+
+    pub(crate) fn term_close_tab(&mut self, index: usize) {
+        if let Some(panel) = self.term.panel.as_mut() {
+            panel.close_tab(index);
+        }
+    }
+
+    pub(crate) fn term_pick_tab(&mut self, index: usize) {
+        if let Some(panel) = self.term.panel.as_mut() {
+            panel.pick(index);
+        }
+        self.focus_terminal();
+    }
+
+    pub(crate) fn term_find(&mut self, text: &str, step: Option<bool>) {
+        if let Some(panel) = self.term.panel.as_mut() {
+            panel.find_open = true;
+            panel.find(text, step);
+        }
+    }
+
+    pub(crate) fn term_find_close(&mut self) {
+        if let Some(panel) = self.term.panel.as_mut() {
+            panel.find_close();
+        }
+    }
+
+    /// The quit: every shell ends (within a limit), the detached window goes, the dock is written.
+    pub(crate) fn close_terminal(&mut self) {
+        if self.term.settings_due.is_some() || self.term.window.is_some() {
+            self.save_settings();
+        }
+        self.term.timer = None;
+        if let Some(mut p) = self.term.panel.take() {
+            let t = Instant::now();
+            let ended = p.close_within(TERM_CLOSE_WITHIN);
+            log::info!(
+                "quit: the terminal's shells {} in {:?}",
+                if ended { "ended" } else { "not ended (left)" },
+                t.elapsed()
+            );
+        }
+        if let Some(w) = self.term.window.take() {
+            let _ = w.hide();
+        }
+    }
+
+    /// The e2e's view of the terminal: the dock, the panel's box, the detached window's park check, the tabs.
+    pub(crate) fn term_json(&self, app: &AppWindow) -> serde_json::Value {
+        let window = self.term.window.as_ref().map(|w| {
+            let hwnd = hwnd_of_window(w.window()).unwrap_or(0);
+            let r = fb_win::window_park::report(hwnd);
+            serde_json::json!({
+                "hwnd": hwnd,
+                "rect": [r.rect.0, r.rect.1, r.rect.2, r.rect.3],
+                "problems": r.problems(),
+                "body": [w.get_body_w(), w.get_body_h()],
+                "focused": w.get_term_focused(),
+                "styled": self.term.window_styled,
+            })
+        });
+        serde_json::json!({
+            "made": self.term.panel.is_some(),
+            "open": self.term.dock.open,
+            "place": self.term.dock.place.word(),
+            "docked": app.get_term_docked(),
+            "panel_rect": [app.get_panel_x(), app.get_panel_y(), app.get_panel_w(), app.get_panel_h()],
+            "focused": app.get_term_focused(),
+            "sizes": {
+                "right": self.term.dock.right,
+                "bottom": self.term.dock.bottom,
+                "left": self.term.dock.left,
+            },
+            "window": window,
+            // Which ConPTY this process has loaded (none before the first open).
+            "conpty": fb_term::conpty::loaded_module_path().map(|p| p.to_string_lossy().into_owned()),
+            "panel": self.term.panel.as_ref().map(Panel::state_json),
+        })
+    }
+}
+
+/// A tab's name: the shell's title, else "Terminal <n>".
+fn tab_title(title: &str, id: u64) -> String {
+    let t = title.trim();
+    if t.is_empty() {
+        format!("Terminal {id}")
+    } else {
+        t.chars().take(60).collect()
+    }
+}
+
+/// The docked panel's callbacks.
+pub fn wire_term(app: &AppWindow) {
+    app.on_content_moved(|| with_ctl(Ctl::layout_terminal));
+    app.on_split_press(|x, y| with_ctl(move |c| c.split_press(x, y)));
+    app.on_split_drag(|x, y| with_ctl(move |c| c.split_drag(x, y)));
+    app.on_term_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
+    app.on_term_pick_tab(|i| with_ctl(move |c| c.term_pick_tab(usize::try_from(i).unwrap_or(0))));
+    app.on_term_close_tab(|i| {
+        with_ctl(move |c| c.term_close_tab(usize::try_from(i).unwrap_or(usize::MAX)))
+    });
+    app.on_term_new_tab(|| with_ctl(Ctl::term_new_tab));
+    app.on_term_dock(|i| with_ctl(move |c| c.term_dock(i)));
+    app.on_term_hide(|| with_ctl(Ctl::toggle_terminal));
+    app.on_term_pointer(|k, x, y, ctrl| with_ctl(move |c| c.term_pointer(k, x, y, ctrl)));
+    app.on_term_wheel(|d| with_ctl(move |c| c.term_wheel(d)));
+    app.on_term_body_resized(|| {});
+    app.on_term_find_edited(|t| {
+        let t = t.to_string();
+        with_ctl(move |c| c.term_find(&t, None))
+    });
+    app.on_term_find_step({
+        let weak = app.as_weak();
+        move |fwd| {
+            let q = weak
+                .upgrade()
+                .map(|a| a.get_term_find_query().to_string())
+                .unwrap_or_default();
+            with_ctl(move |c| c.term_find(&q, Some(fwd)))
+        }
+    });
+    app.on_term_find_close(|| with_ctl(Ctl::term_find_close));
+}
+
+/// A key on a panel: answered at once (Slint asks whether it was taken), so the controller is borrowed here.
+/// While it is busy (an e2e command dispatching keys through the window) the key waits in [`PENDING`] behind it,
+/// in order, and counts as taken: every key on the terminal's body is the terminal's.
+fn term_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+    let ctl = crate::CTL.with(|c| c.borrow().clone());
+    let Some(ctl) = ctl else { return false };
+    match ctl.try_borrow_mut() {
+        Ok(mut c) => {
+            c.drain_keys();
+            c.term_key(text, ctrl, shift, alt)
+        }
+        Err(_) => {
+            let first = PENDING.with(|q| {
+                let mut q = q.borrow_mut();
+                q.push_back((text.to_string(), ctrl, shift, alt));
+                q.len() == 1
+            });
+            if first {
+                with_ctl(Ctl::drain_keys);
+            }
+            true
+        }
+    }
+}
+
+/// A pending key: its text and Ctrl, Shift, Alt.
+type PendingKey = (String, bool, bool, bool);
+
+thread_local! {
+    /// Keys that came while the controller was busy, in the order they came.
+    static PENDING: std::cell::RefCell<std::collections::VecDeque<PendingKey>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+impl Ctl {
+    /// The keys that waited, in order.
+    fn drain_keys(&mut self) {
+        while let Some((text, ctrl, shift, alt)) = PENDING.with(|q| q.borrow_mut().pop_front()) {
+            self.term_key(&text, ctrl, shift, alt);
+        }
+    }
+}
+
+/// The detached window's callbacks: the same as the docked panel's, and its own close.
+fn wire_term_window(w: &TermWindow) {
+    w.on_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
+    w.on_pick_tab(|i| with_ctl(move |c| c.term_pick_tab(usize::try_from(i).unwrap_or(0))));
+    w.on_close_tab(|i| {
+        with_ctl(move |c| c.term_close_tab(usize::try_from(i).unwrap_or(usize::MAX)))
+    });
+    w.on_new_tab(|| with_ctl(Ctl::term_new_tab));
+    w.on_dock(|i| with_ctl(move |c| c.term_dock(i)));
+    w.on_hide_panel(|| with_ctl(Ctl::toggle_terminal));
+    w.on_pointer(|k, x, y, ctrl| with_ctl(move |c| c.term_pointer(k, x, y, ctrl)));
+    w.on_wheel(|d| with_ctl(move |c| c.term_wheel(d)));
+    w.on_body_resized(|| {});
+    w.on_find_edited(|t| {
+        let t = t.to_string();
+        with_ctl(move |c| c.term_find(&t, None))
+    });
+    w.on_find_step({
+        let weak = w.as_weak();
+        move |fwd| {
+            let q = weak
+                .upgrade()
+                .map(|w| w.get_find_query().to_string())
+                .unwrap_or_default();
+            with_ctl(move |c| c.term_find(&q, Some(fwd)))
+        }
+    });
+    w.on_find_close(|| with_ctl(Ctl::term_find_close));
+    w.window().on_close_requested(|| {
+        with_ctl(Ctl::term_window_closed);
+        slint::CloseRequestResponse::HideWindow
+    });
+}

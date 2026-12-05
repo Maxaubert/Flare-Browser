@@ -12,8 +12,10 @@ import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
+import { TermPanel, TermTabItem } from "term.slint";
 
-export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem }
+export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, TermTabItem }
+export { TermWindow } from "term.slint";
 
 // One window button: an icon drawn as a path, a hover fill, red for Close.
 component TitleButton inherits Rectangle {
@@ -103,6 +105,28 @@ export component AppWindow inherits Window {
     in property <string> shield-lists;
     in property <[string]> shield-credits;
     in property <string> shield-notice;
+    // The terminal panel (PR 8): docked (it then takes layout space beside the page), its frame and tabs. The boxes
+    // are Rust's (`dock::layout`), in logical pixels inside the content area.
+    in property <bool> term-docked;
+    in property <int> term-side;
+    in property <image> term-frame;
+    in property <[TermTabItem]> term-tabs;
+    in property <bool> term-find-open;
+    in-out property <string> term-find-query;
+    in property <string> term-find-readout;
+    in property <string> term-status;
+    in property <length> page-box-x;
+    in property <length> page-box-y;
+    in property <length> page-box-w: 100px;
+    in property <length> page-box-h: 100px;
+    in property <length> panel-box-x;
+    in property <length> panel-box-y;
+    in property <length> panel-box-w;
+    in property <length> panel-box-h;
+    in property <length> split-box-x;
+    in property <length> split-box-y;
+    in property <length> split-box-w;
+    in property <length> split-box-h;
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
     in property <image> still;
@@ -129,6 +153,17 @@ export component AppWindow inherits Window {
     out property <int> page-w: round((page.absolute-position.x + page.width) / 1phx) - self.page-x;
     out property <int> page-h: round((page.absolute-position.y + page.height) / 1phx) - self.page-y;
     out property <int> sidebar-w: round(side.width / 1phx);
+    // The area under the address row (and the find bar) that the page and a docked terminal share (logical).
+    out property <length> content-w: content.width;
+    out property <length> content-h: content.height;
+    // The docked terminal panel in device pixels (zero when it is not docked), for the e2e's overlap check.
+    out property <int> panel-x: root.term-docked ? round(term.absolute-position.x / 1phx) : 0;
+    out property <int> panel-y: root.term-docked ? round(term.absolute-position.y / 1phx) : 0;
+    out property <int> panel-w: root.term-docked ? round((term.absolute-position.x + term.width) / 1phx) - self.panel-x : 0;
+    out property <int> panel-h: root.term-docked ? round((term.absolute-position.y + term.height) / 1phx) - self.panel-y : 0;
+    out property <int> term-body-w: round(term.body-w / 1phx);
+    out property <int> term-body-h: round(term.body-h / 1phx);
+    out property <bool> term-focused: term.has-focus || term.find-focused;
     // Where the first tab row starts (logical pixels, window coordinates), for the drag's lanes.
     out property <length> list-top: side.list-top;
     out property <bool> address-focused: bar.input-has-focus;
@@ -206,6 +241,24 @@ export component AppWindow inherits Window {
     callback shield-all-toggled();
     callback shield-refresh();
     callback shield-close();
+    // The content area changed size: Rust shares it out again.
+    callback content-moved();
+    // The splitter: pressed and dragged, at the pointer's place in the window (logical).
+    callback split-press(length, length);
+    callback split-drag(length, length);
+    // The terminal panel's own (see term.slint).
+    callback term-key(string, bool, bool, bool) -> bool;
+    callback term-pick-tab(int);
+    callback term-close-tab(int);
+    callback term-new-tab();
+    callback term-dock(int);
+    callback term-hide();
+    callback term-pointer(int, float, float, bool);
+    callback term-wheel(float);
+    callback term-body-resized();
+    callback term-find-edited(string);
+    callback term-find-step(bool);
+    callback term-find-close();
     // A key the window's own widgets did not take: true when it was one of the app's chords.
     callback key(string, bool, bool, bool, bool) -> bool;
 
@@ -224,6 +277,9 @@ export component AppWindow inherits Window {
     public function focus-downloads() { downloads.focus-list(); }
     // The shield page takes the keys (Escape closes it).
     public function focus-shield() { shield.focus-page(); }
+    // The terminal takes the keys; its find row takes them.
+    public function focus-term() { term.focus-term(); }
+    public function focus-term-find() { term.focus-find(); }
 
     changed page-w => { root.page-moved(); }
     changed page-h => { root.page-moved(); }
@@ -347,7 +403,15 @@ export component AppWindow inherits Window {
                     close => { root.find-close(); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 }
+                content := Rectangle {
+                changed width => { root.content-moved(); }
+                changed height => { root.content-moved(); }
                 page := Rectangle {
+                    // The whole content area unless a docked terminal shares it (the boxes are Rust's then).
+                    x: root.term-docked ? root.page-box-x : 0px;
+                    y: root.term-docked ? root.page-box-y : 0px;
+                    width: root.term-docked ? root.page-box-w : parent.width;
+                    height: root.term-docked ? root.page-box-h : parent.height;
                     background: Theme.ground;
                     if root.show-still && root.has-still: Image {
                         width: parent.width;
@@ -408,6 +472,55 @@ export component AppWindow inherits Window {
                         height: parent.height;
                         clicked => { root.suggest-dismissed(); }
                     }
+                }
+                // The splitter between the page and a docked terminal.
+                if root.term-docked: Rectangle {
+                    x: root.split-box-x;
+                    y: root.split-box-y;
+                    width: root.split-box-w;
+                    height: root.split-box-h;
+                    background: split-ta.has-hover || split-ta.pressed ? Theme.accent : Theme.divider;
+                    split-ta := TouchArea {
+                        mouse-cursor: root.term-side == 1 ? row-resize : col-resize;
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                root.split-press(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.split-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                    }
+                }
+                // Always made (so the window can read its place and size), shown only while docked.
+                term := TermPanel {
+                    x: root.panel-box-x;
+                    y: root.panel-box-y;
+                    width: root.term-docked ? root.panel-box-w : 0px;
+                    height: root.term-docked ? root.panel-box-h : 0px;
+                    visible: root.term-docked;
+                    frame: root.term-frame;
+                    tabs: root.term-tabs;
+                    place: root.term-side;
+                    find-open: root.term-find-open;
+                    find-query <=> root.term-find-query;
+                    find-readout: root.term-find-readout;
+                    status: root.term-status;
+                    key(t, c, s, a) => { return root.term-key(t, c, s, a); }
+                    pick-tab(i) => { root.term-pick-tab(i); }
+                    close-tab(i) => { root.term-close-tab(i); }
+                    new-tab => { root.term-new-tab(); }
+                    dock(i) => { root.term-dock(i); }
+                    hide-panel => { root.term-hide(); }
+                    pointer(k, x, y, c) => { root.term-pointer(k, x, y, c); }
+                    wheel(d) => { root.term-wheel(d); }
+                    body-resized => { root.term-body-resized(); }
+                    find-edited(t) => { root.term-find-edited(t); }
+                    find-step(f) => { root.term-find-step(f); }
+                    find-close => { root.term-find-close(); }
+                }
                 }
             }
         }

@@ -156,6 +156,25 @@ pub enum Cmd {
     ShieldAll,
     /// The shield page's Close.
     ShieldClose,
+    /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
+    TermDock(i32),
+    /// The panel's New, a tab's close button, and Hide.
+    TermNewTab,
+    TermCloseTab(usize),
+    TermHide,
+    /// The terminal's body takes the keys (the person's click on it).
+    TermFocus,
+    /// A pointer on the body (`"kind": 0` down, 1 move, 2 up; device pixels from the body's corner).
+    TermPointer {
+        kind: i32,
+        x: i32,
+        y: i32,
+        ctrl: bool,
+    },
+    /// The panel's find row: open with this text.
+    TermFind(String),
+    /// The detached window's own close (its title bar's X).
+    TermCloseWindow,
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -173,6 +192,7 @@ pub fn parse_key(text: &str) -> Option<Key> {
             "pgdn" => k.vk = vk::NEXT,
             "esc" => k.vk = vk::ESCAPE,
             "enter" => k.vk = vk::RETURN,
+            "`" | "backtick" => k.vk = vk::OEM_3,
             f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok() => {
                 let n: u32 = f[1..].parse().ok()?;
                 if !(1..=12).contains(&n) {
@@ -264,6 +284,27 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "shield-site" => Cmd::ShieldSite,
         "shield-all" => Cmd::ShieldAll,
         "shield-close" => Cmd::ShieldClose,
+        "term-dock" => Cmd::TermDock(match v["place"].as_str()? {
+            "right" => 0,
+            "bottom" => 1,
+            "left" => 2,
+            "detach" => 3,
+            _ => return None,
+        }),
+        "term-new-tab" => Cmd::TermNewTab,
+        "term-close-tab" => Cmd::TermCloseTab(index("index")?),
+        "term-hide" => Cmd::TermHide,
+        "term-focus" => Cmd::TermFocus,
+        "term-pointer" => Cmd::TermPointer {
+            kind: i32::try_from(v["kind"].as_i64()?)
+                .ok()
+                .filter(|k| (0..=2).contains(k))?,
+            x: v["x"].as_f64()? as i32,
+            y: v["y"].as_f64()? as i32,
+            ctrl: v["ctrl"].as_bool().unwrap_or(false),
+        },
+        "term-find" => Cmd::TermFind(v["text"].as_str()?.to_string()),
+        "term-close-window" => Cmd::TermCloseWindow,
         _ => return None,
     };
     Some((id, cmd))
@@ -782,6 +823,58 @@ mod tests {
         assert_eq!(parse_key("ctrl+pgdn").map(|k| k.vk), Some(vk::NEXT));
         for bad in ["", "ctrl", "ctrl+", "f13", "ctrl+%", "banana"] {
             assert_eq!(parse_key(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_terminal_commands_are_read() {
+        assert_eq!(
+            parse_cmd(r#"{"id":1,"do":"key","key":"ctrl+`"}"#),
+            Some((
+                1,
+                Cmd::Key {
+                    key: Key::new(vk::OEM_3, true, false, false),
+                    repeat: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":2,"do":"term-dock","place":"left"}"#),
+            Some((2, Cmd::TermDock(2)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"term-dock","place":"detach"}"#),
+            Some((3, Cmd::TermDock(3)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"term-dock","place":"up"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-pointer","kind":1,"x":10,"y":4}"#),
+            Some((
+                5,
+                Cmd::TermPointer {
+                    kind: 1,
+                    x: 10,
+                    y: 4,
+                    ctrl: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":6,"do":"term-pointer","kind":7,"x":1,"y":1}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"term-close-tab","index":0}"#),
+            Some((7, Cmd::TermCloseTab(0)))
+        );
+        for (word, cmd) in [
+            ("term-new-tab", Cmd::TermNewTab),
+            ("term-hide", Cmd::TermHide),
+            ("term-focus", Cmd::TermFocus),
+            ("term-close-window", Cmd::TermCloseWindow),
+        ] {
+            let text = format!(r#"{{"id":8,"do":"{word}"}}"#);
+            assert_eq!(parse_cmd(&text), Some((8, cmd)));
         }
     }
 

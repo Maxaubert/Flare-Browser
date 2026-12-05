@@ -15,6 +15,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod args;
+mod dock;
 mod downloads;
 mod e2e;
 mod library;
@@ -24,6 +25,8 @@ mod png_image;
 mod rc_text;
 mod shell;
 mod shield;
+mod term;
+mod term_glue;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -254,6 +257,8 @@ struct Ctl {
     adblock: Option<fb_adblock::Worker>,
     /// The shield page's lists line as last handed to the window.
     shield_lists: String,
+    /// The terminal panel (PR 8): nothing of it exists before the first Ctrl+`.
+    term: term_glue::TermUi,
 }
 
 /// The records' rows the window shows now.
@@ -371,6 +376,7 @@ impl Ctl {
                 }
                 UiAct::OpenFile(path) => self.launch("open", path),
                 UiAct::ShowInFolder(path) => self.launch("show", path),
+                UiAct::ToggleTerminal => self.toggle_terminal(),
             }
         }
         self.sync();
@@ -790,6 +796,7 @@ impl Ctl {
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
+        state["term"] = self.term_json(&app);
         hook.write(&state);
     }
 
@@ -1010,8 +1017,13 @@ impl Ctl {
                 }
             }
             Cmd::TypeHere(text) => {
+                // Into the window that holds the keys: the detached terminal's while it is out.
+                let target = match self.term.window.as_ref() {
+                    Some(w) => w.window(),
+                    None => app.window(),
+                };
                 for c in text.chars() {
-                    key_event(&app, slint::SharedString::from(c.to_string()));
+                    key_event_in(target, slint::SharedString::from(c.to_string()));
                 }
             }
             Cmd::Press(name) => {
@@ -1022,7 +1034,11 @@ impl Ctl {
                     "enter" => Key::Return,
                     _ => Key::Escape,
                 };
-                key_event(&app, slint::SharedString::from(k));
+                let target = match self.term.window.as_ref() {
+                    Some(w) => w.window(),
+                    None => app.window(),
+                };
+                key_event_in(target, slint::SharedString::from(k));
             }
             Cmd::ClickSuggestion(i) => {
                 let x = app.get_suggest_x() + 40.0;
@@ -1087,6 +1103,24 @@ impl Ctl {
             Cmd::ShieldClose => {
                 self.shell.close_shield();
                 self.apply(vec![UiAct::FocusPage]);
+            }
+            Cmd::TermDock(i) => self.term_dock(i),
+            Cmd::TermNewTab => self.term_new_tab(),
+            Cmd::TermCloseTab(i) => self.term_close_tab(i),
+            Cmd::TermHide => self.toggle_terminal(),
+            Cmd::TermFocus => self.focus_terminal(),
+            Cmd::TermPointer { kind, x, y, ctrl } => {
+                self.term_pointer(kind, x as f32, y as f32, ctrl);
+            }
+            Cmd::TermFind(text) => {
+                self.term_find(&text, None);
+            }
+            Cmd::TermCloseWindow => {
+                // The same path as the detached window's own X.
+                if let Some(w) = self.term.window.as_ref() {
+                    w.window()
+                        .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+                }
             }
             Cmd::ClickPage => {
                 let r = page_rect(&app);
@@ -1164,6 +1198,7 @@ impl Ctl {
         if let Some(s) = server {
             s.stop();
         }
+        self.close_terminal();
         self.shell.close_all();
         log::info!(
             "quit: the hand-off pipe stopped and the views closed in {:?}",
@@ -1175,8 +1210,12 @@ impl Ctl {
 
 /// One key pressed and let go, through the window (e2e).
 fn key_event(app: &AppWindow, text: slint::SharedString) {
+    key_event_in(app.window(), text);
+}
+
+/// A key press and release through `w` (e2e).
+fn key_event_in(w: &slint::Window, text: slint::SharedString) {
     use slint::platform::WindowEvent;
-    let w = app.window();
     w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
     w.dispatch_event(WindowEvent::KeyReleased { text });
 }
@@ -1456,6 +1495,7 @@ fn wire_window(app: &AppWindow) {
     wire_records(app);
     wire_find_downloads(app);
     wire_shield(app);
+    term_glue::wire_term(app);
     app.on_close_clicked(|| {
         with_ctl(Ctl::shut_down);
         if CTL.with(|c| c.borrow().is_none()) {
@@ -1560,16 +1600,27 @@ fn wire_tabs(app: &AppWindow) {
         with_ctl(move |c| c.tip(text, (x, y, w, h)))
     });
     // The window's own keys: a chord is taken at once (the answer cannot wait) and acted on in turn.
-    app.on_key(|text, ctrl, shift, alt, repeat| {
-        let Some(vk) = keymap::vk_of_slint(&text) else {
-            return false;
-        };
-        if !Shell::takes_key(&Key::new(vk, ctrl, shift, alt)) {
-            return false;
+    app.on_key({
+        let weak = app.as_weak();
+        move |text, ctrl, shift, alt, repeat| {
+            let Some(vk) = keymap::vk_of_slint(&text) else {
+                return false;
+            };
+            let key = Key::new(vk, ctrl, shift, alt);
+            if !Shell::takes_key(&key) {
+                return false;
+            }
+            // While the terminal holds the keys only Ctrl+` is the app's: Ctrl+L, Ctrl+R, Ctrl+W and the rest are the
+            // shell's (the panel's own key handler gets them).
+            if weak.upgrade().is_some_and(|a| a.get_term_focused())
+                && keymap::chord_of(&key) != Some(keymap::Chord::Terminal)
+            {
+                return false;
+            }
+            let text = text.to_string();
+            with_ctl(move |c| c.slint_key(&text, (ctrl, shift, alt), repeat));
+            true
         }
-        let text = text.to_string();
-        with_ctl(move |c| c.slint_key(&text, (ctrl, shift, alt), repeat));
-        true
     });
 }
 
@@ -2066,6 +2117,7 @@ fn start(
         launched: Vec::new(),
         adblock: None,
         shield_lists: String::new(),
+        term: term_glue::TermUi::new(profile),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
     // Its updates go through the controller, so the thread starts once the controller is there.
