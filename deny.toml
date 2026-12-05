@@ -24,7 +24,6 @@ allow = [
     "ISC",
     "Zlib",
     "Unicode-3.0",
-    "MPL-2.0",
     "BSL-1.0",
 ]
 confidence-threshold = 0.8
@@ -75,6 +74,12 @@ crate = "i-slint-core-macros"
 [[licenses.exceptions]]
 allow = ["LicenseRef-Slint-Royalty-free-2.0"]
 crate = "i-slint-renderer-software"
+
+# adblock-rust (Brave) is MPL-2.0, used unmodified (spec section 9); its notice ships in THIRD-PARTY-NOTICES.md. MPL-2.0
+# is allowed for this crate only (plan PR 7), never globally.
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "adblock"
 
 [bans]
 multiple-versions = "warn"
