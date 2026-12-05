@@ -4,7 +4,8 @@
 //! virtual-key code and its modifiers.
 //!
 //! Ctrl+D (bookmark) and Ctrl+H (history) came with PR 5; Ctrl+F (find), F3 and Shift+F3 (the next and the
-//! previous match) and Ctrl+J (downloads) with PR 6, so the page never opens its own find for them.
+//! previous match) and Ctrl+J (downloads) with PR 6, so the page never opens its own find for them. Ctrl+` (the
+//! terminal panel) came with PR 8.
 
 /// A key press: the Win32 virtual-key code and the modifiers held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +66,8 @@ pub enum Chord {
     FindPrevious,
     /// Ctrl+J: the downloads list opens, or closes.
     Downloads,
+    /// Ctrl+` (the key left of 1): the terminal panel opens, or hides.
+    Terminal,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -99,6 +102,8 @@ pub mod vk {
     pub const BROWSER_FORWARD: u32 = 0xA7;
     pub const BROWSER_REFRESH: u32 = 0xA8;
     pub const CONTROL: u32 = 0x11;
+    /// The key left of 1 (` and ~ on a US layout): VK_OEM_3.
+    pub const OEM_3: u32 = 0xC0;
 }
 
 /// The chord a key press is, if it is one.
@@ -124,6 +129,7 @@ pub fn chord_of(k: &Key) -> Option<Chord> {
         vk::H if c && !s && !a => Chord::History,
         vk::F if c && !s && !a => Chord::Find,
         vk::J if c && !s && !a => Chord::Downloads,
+        vk::OEM_3 if c && !s && !a => Chord::Terminal,
         vk::F3 if !c && !a => {
             if s {
                 Chord::FindPrevious
@@ -157,6 +163,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::History
             | Chord::Find
             | Chord::Downloads
+            | Chord::Terminal
     )
 }
 
@@ -186,6 +193,7 @@ pub fn vk_of_slint(text: &str) -> Option<u32> {
         '\u{F704}'..='\u{F70F}' => Some(0x70 + (code - 0xF704)),
         '\u{F72C}' => Some(vk::PRIOR),
         '\u{F72D}' => Some(vk::NEXT),
+        '`' | '~' => Some(vk::OEM_3),
         // Ctrl+letter as a control character (U+0001 is A); Tab, Return and the like are matched above.
         '\u{1}'..='\u{1a}' => Some(code - 1 + 0x41),
         _ => None,
@@ -320,6 +328,10 @@ mod tests {
         assert!(repeats(Chord::FindNext));
         assert!(!repeats(Chord::Find));
         assert!(!repeats(Chord::Downloads));
+        assert!(!repeats(Chord::Terminal));
+        assert_eq!(chord_of(&ctrl(vk::OEM_3)), Some(Chord::Terminal));
+        assert_eq!(vk_of_slint("`"), Some(vk::OEM_3));
+        assert_eq!(chord_of(&Key::new(vk::OEM_3, false, false, false)), None);
         assert_eq!(vk_of_slint("\u{F706}"), Some(vk::F3));
     }
 

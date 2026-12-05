@@ -1,4 +1,4 @@
-//! set_text: the clipboard write for Copy folder path (Task 17).
+//! set_text: the clipboard write for Copy folder path (Task 17). get_text: the terminal's paste (PR 8).
 
 #[cfg(windows)]
 use std::ptr;
@@ -11,10 +11,12 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::GlobalFree;
 #[cfg(windows)]
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
 #[cfg(windows)]
-use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 
 /// CF_UNICODETEXT.
 #[cfg(windows)]
@@ -94,6 +96,55 @@ pub fn set_text(text: &str) -> Result<(), String> {
         CloseClipboard();
     }
     result
+}
+
+/// The text on the clipboard, at most `max_units` UTF-16 units (the block's size is looked at first: a bigger text is
+/// refused, never copied whole). None when there is no text, the clipboard is busy, or the text is too long.
+#[cfg(windows)]
+pub fn get_text(max_units: usize) -> Option<String> {
+    let mut opened = false;
+    for attempt in 0..5 {
+        // SAFETY: a null owner opens the clipboard for this thread; the result is checked.
+        if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
+            opened = true;
+            break;
+        }
+        if attempt < 4 {
+            sleep(Duration::from_millis(20)); // sync-ok: clipboard retry, at most 80 ms on a busy clipboard
+        }
+    }
+    if !opened {
+        return None;
+    }
+    // SAFETY: the clipboard is open on this thread; the handle is checked for null, the block is locked while it is
+    // read and its size bounds every read; the clipboard is closed exactly once below.
+    let text = unsafe {
+        let h = GetClipboardData(CF_UNICODETEXT);
+        if h.is_null() {
+            None
+        } else {
+            let units = GlobalSize(h) / std::mem::size_of::<u16>();
+            if units > max_units.saturating_add(1) {
+                None
+            } else {
+                let p = GlobalLock(h).cast::<u16>();
+                if p.is_null() {
+                    None
+                } else {
+                    let all = std::slice::from_raw_parts(p, units);
+                    let len = all.iter().position(|&c| c == 0).unwrap_or(units);
+                    let s = String::from_utf16_lossy(&all[..len]);
+                    GlobalUnlock(h);
+                    Some(s)
+                }
+            }
+        }
+    };
+    // SAFETY: opened above on this thread.
+    unsafe {
+        CloseClipboard();
+    }
+    text
 }
 
 #[cfg(test)]
