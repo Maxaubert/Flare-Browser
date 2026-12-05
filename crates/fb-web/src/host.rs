@@ -2337,6 +2337,18 @@ fn autofill_on(webview: &ICoreWebView2) -> bool {
     }
 }
 
+/// An extension as the engine describes it.
+fn loaded_of(ext: &ICoreWebView2BrowserExtension) -> LoadedExtension {
+    // SAFETY: `ext` is a live COM object; the getters take valid out values.
+    unsafe {
+        LoadedExtension {
+            id: get_string(|p| ext.Id(p)),
+            name: get_string(|p| ext.Name(p)),
+            enabled: get_bool(|b| ext.IsEnabled(b)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2514,17 +2526,5 @@ mod tests {
     #[test]
     fn wide_text_ends_with_one_nul() {
         assert_eq!(wide("ab"), vec![0x61, 0x62, 0]);
-    }
-}
-
-/// An extension as the engine describes it.
-fn loaded_of(ext: &ICoreWebView2BrowserExtension) -> LoadedExtension {
-    // SAFETY: `ext` is a live COM object; the getters take valid out values.
-    unsafe {
-        LoadedExtension {
-            id: get_string(|p| ext.Id(p)),
-            name: get_string(|p| ext.Name(p)),
-            enabled: get_bool(|b| ext.IsEnabled(b)),
-        }
     }
 }

@@ -156,6 +156,22 @@ pub enum Cmd {
     ShieldAll,
     /// The shield page's Close.
     ShieldClose,
+    /// The extensions button (its page opens or closes), and the page's Close.
+    Extensions,
+    ExtClose,
+    /// Text in the extensions page's field, then its Install.
+    ExtInstall(String),
+    /// The install prompt's Add (true) or Cancel.
+    ExtConfirm(bool),
+    /// The page's row buttons: on or off, pin, remove, options.
+    ExtToggle(usize),
+    ExtPin(usize),
+    ExtRemove(usize),
+    ExtOptions(usize),
+    /// A left click through the window on the extension button at `index` (where the bar draws it).
+    ExtAction(usize),
+    /// A key in the extension popup's view (`"key": "esc"`), through the engine's key path.
+    PopupKey(Key),
     /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
     TermDock(i32),
     /// The panel's New, a tab's close button, and Hide.
@@ -296,6 +312,16 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "shield-site" => Cmd::ShieldSite,
         "shield-all" => Cmd::ShieldAll,
         "shield-close" => Cmd::ShieldClose,
+        "extensions" => Cmd::Extensions,
+        "ext-close" => Cmd::ExtClose,
+        "ext-install" => Cmd::ExtInstall(v["text"].as_str()?.to_string()),
+        "ext-confirm" => Cmd::ExtConfirm(v["yes"].as_bool()?),
+        "ext-toggle" => Cmd::ExtToggle(index("index")?),
+        "ext-pin" => Cmd::ExtPin(index("index")?),
+        "ext-remove" => Cmd::ExtRemove(index("index")?),
+        "ext-options" => Cmd::ExtOptions(index("index")?),
+        "ext-action" => Cmd::ExtAction(index("index")?),
+        "popup-key" => Cmd::PopupKey(parse_key(v["key"].as_str()?)?),
         "term-dock" => Cmd::TermDock(match v["place"].as_str()? {
             "right" => 0,
             "bottom" => 1,
@@ -335,6 +361,23 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
 
 /// The largest request file read (a script or a command): a bigger one is dropped unread.
 pub const REQUEST_MAX: u64 = 1024 * 1024;
+
+/// The bytes of the file at `path`, read only when it is at most `max` bytes (its size is looked at first).
+pub fn read_small_bytes(path: &Path, max: u64) -> Option<Vec<u8>> {
+    let len = std::fs::metadata(path).ok()?.len();
+    if len > max {
+        log::warn!("a file of {len} bytes was not read (over {max})");
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    use std::io::Read as _;
+    std::fs::File::open(path)
+        .ok()?
+        .take(max)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
 
 /// The text of the file at `path`, read only when it is at most `max` bytes (its size is looked at first, so a
 /// huge file is never read into memory).
@@ -475,6 +518,11 @@ pub struct UiFacts {
     pub shield_count: i32,
     /// The shield page's line about the lists (its status, with the last check's trouble).
     pub shield_lists: String,
+    /// The extensions page is drawn, and it holds the keys.
+    pub extensions_shown: bool,
+    pub extensions_focused: bool,
+    /// Where the first extension button sits (logical pixels, window coordinates).
+    pub ext_row: (f32, f32),
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -661,6 +709,61 @@ pub fn adblock_json(shell: &Shell, ui: &UiFacts) -> Value {
     })
 }
 
+/// The extensions: the list, the start's settling, the page and its prompt, the buttons and the popup.
+pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
+    let x = shell.exts();
+    let popup = shell.ext_popup();
+    let popup_probe = popup.and_then(|(tab, _, _)| shell.web().probe_view(&Slot::overlay(tab)));
+    json!({
+        "settle": match x.settle() {
+            crate::extensions::Settle::Waiting => "waiting",
+            crate::extensions::Settle::Running(_) => "running",
+            crate::extensions::Settle::Done => "done",
+        },
+        "held": shell.held().map(|(t, u)| json!({"tab": t, "url": u})),
+        "entries": x.registry().entries.iter().map(|e| json!({
+            "id": e.id,
+            "engine_id": e.engine_id,
+            "name": e.name,
+            "version": e.version,
+            "enabled": e.enabled,
+            "pinned": e.pinned,
+            "signed": e.signed,
+            "source": serde_json::to_value(&e.source).unwrap_or(Value::Null),
+            "folder": e.folder(x.root()).to_string_lossy(),
+            "permissions": e.permissions,
+            "host_permissions": e.host_permissions,
+        })).collect::<Vec<_>>(),
+        "open": x.is_open(),
+        "shown": ui.extensions_shown,
+        "focused": ui.extensions_focused,
+        "busy": x.busy(),
+        "message": x.message().map(|(err, text)| json!({"error": err, "text": text})),
+        "prompt": x.prompt().map(|p| json!({
+            "name": p.name,
+            "version": p.version,
+            "permissions": p.permissions,
+            "signed": p.signed,
+            "replaces": p.replaces,
+        })),
+        "buttons": x.buttons().iter().map(|b| json!({
+            "id": b.id,
+            "title": b.title,
+            "has_popup": b.has_popup,
+            "icon": b.icon.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        })).collect::<Vec<_>>(),
+        "button_row": [ui.ext_row.0, ui.ext_row.1],
+        "scale": ui.scale,
+        "popup": popup.map(|(tab, id, a)| json!({
+            "tab": tab,
+            "id": id,
+            "anchor": [a.x, a.y, a.w, a.h],
+            "page": page_json(shell.popup()),
+        })),
+        "popup_probe": probe_json(popup_probe.as_ref()),
+    })
+}
+
 /// The whole state of a run of the shell. The top level (`url`, `title`, `loaded`, `probe`) is the tab in
 /// front's, so a scenario with one tab reads it as before; `tabs` holds every tab.
 pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Value {
@@ -724,6 +827,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["find"] = find_json(shell, ui);
     v["downloads"] = downloads_json(shell, ui);
     v["adblock"] = adblock_json(shell, ui);
+    v["extensions"] = extensions_json(shell, ui);
     v["cmd_done"] = json!(ui.cmd_done);
     v
 }

@@ -5,16 +5,17 @@
 // from Flare's `app.slint`.
 import { Theme, Px } from "theme.slint";
 import { Sidebar, TabRow, BookmarkItem } from "sidebar.slint";
-import { WebBar } from "bar.slint";
+import { WebBar, ExtButtonItem } from "bar.slint";
 import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
+import { ExtensionsPage, ExtRowItem } from "extensions.slint";
 import { TermPanel, TermTabItem } from "term.slint";
 
-export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, TermTabItem }
+export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, TermTabItem, ExtButtonItem, ExtRowItem }
 export { TermWindow } from "term.slint";
 
 // One window button: an icon drawn as a path, a hover fill, red for Close.
@@ -105,6 +106,20 @@ export component AppWindow inherits Window {
     in property <string> shield-lists;
     in property <[string]> shield-credits;
     in property <string> shield-notice;
+    // The extensions (PR 9): the toolbar buttons, the extensions page, its prompt and its rows.
+    in property <[ExtButtonItem]> ext-buttons;
+    in property <bool> extensions-open;
+    in property <[ExtRowItem]> ext-rows;
+    in property <string> ext-message;
+    in property <bool> ext-message-error;
+    in property <bool> ext-busy;
+    in property <bool> ext-prompt-shown;
+    in property <string> ext-prompt-title;
+    in property <string> ext-prompt-source;
+    in property <[string]> ext-prompt-permissions;
+    in-out property <string> ext-field;
+    out property <length> ext-row-x: bar.ext-row-x;
+    out property <length> ext-row-y: bar.ext-row-y;
     // The terminal panel (PR 8): docked (it then takes layout space beside the page), its frame and tabs. The boxes
     // are Rust's (`dock::layout`), in logical pixels inside the content area.
     in property <bool> term-docked;
@@ -175,6 +190,7 @@ export component AppWindow inherits Window {
     out property <bool> find-focused: find-row.input-has-focus;
     out property <bool> downloads-focused: downloads.list-has-focus;
     out property <bool> shield-focused: shield.page-has-focus;
+    out property <bool> extensions-focused: extensions.page-has-focus;
 
     callback minimize-clicked();
     callback maximize-clicked();
@@ -245,6 +261,16 @@ export component AppWindow inherits Window {
     callback shield-all-toggled();
     callback shield-refresh();
     callback shield-close();
+    // The extensions button and page, and an extension's button at its box in the window.
+    callback extensions-clicked();
+    callback extensions-close();
+    callback ext-install(string);
+    callback ext-confirm(bool);
+    callback ext-toggle(int);
+    callback ext-pin(int);
+    callback ext-options(int);
+    callback ext-remove(int);
+    callback ext-action(int, length, length, length, length);
     // The content area changed size: Rust shares it out again.
     callback content-moved();
     // The splitter: pressed and dragged, at the pointer's place in the window (logical).
@@ -281,6 +307,8 @@ export component AppWindow inherits Window {
     public function focus-downloads() { downloads.focus-list(); }
     // The shield page takes the keys (Escape closes it).
     public function focus-shield() { shield.focus-page(); }
+    // The extensions page takes the keys (Escape closes it).
+    public function focus-extensions() { extensions.focus-page(); }
     // The terminal takes the keys; its find row takes them.
     public function focus-term() { term.focus-term(); }
     public function focus-term-find() { term.focus-find(); }
@@ -354,6 +382,10 @@ export component AppWindow inherits Window {
                         shield-open: root.shield-open;
                         shield => { root.shield-clicked(); }
                         terminal-open: root.term-open;
+                        ext-buttons: root.ext-buttons;
+                        extensions-open: root.extensions-open;
+                        extensions => { root.extensions-clicked(); }
+                        ext-action(i, x, y, w, h) => { root.ext-action(i, x, y, w, h); }
                         terminal => { root.terminal-clicked(); }
                         back => { root.back(); }
                         forward => { root.forward(); }
@@ -470,6 +502,27 @@ export component AppWindow inherits Window {
                         all-toggled => { root.shield-all-toggled(); }
                         refresh => { root.shield-refresh(); }
                         close => { root.shield-close(); }
+                    }
+                    extensions := ExtensionsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.extensions-open;
+                        rows: root.ext-rows;
+                        message: root.ext-message;
+                        message-error: root.ext-message-error;
+                        busy: root.ext-busy;
+                        prompt-shown: root.ext-prompt-shown;
+                        prompt-title: root.ext-prompt-title;
+                        prompt-source: root.ext-prompt-source;
+                        prompt-permissions: root.ext-prompt-permissions;
+                        field <=> root.ext-field;
+                        install(t) => { root.ext-install(t); }
+                        confirm(yes) => { root.ext-confirm(yes); }
+                        toggle(i) => { root.ext-toggle(i); }
+                        pin(i) => { root.ext-pin(i); }
+                        options(i) => { root.ext-options(i); }
+                        remove(i) => { root.ext-remove(i); }
+                        close => { root.extensions-close(); }
                     }
                     // The page hides behind its still while the suggestions show: a click on it is a way out
                     // with the mouse (the list itself is drawn above, so its rows still take their clicks).

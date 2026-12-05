@@ -32,6 +32,11 @@
 //! - Ad blocking (PR 7): [`crate::shield::Shield`] holds the blocker the engine asks for each request of a tab's
 //!   page and for each page's hide rules. Each tab counts the requests blocked since its page began to load. The
 //!   shield page reaches over the page, as the downloads list does; a switch loads the page in front again.
+//! - Extensions (PR 9): [`crate::extensions::Extensions`] holds the installed list, the extensions page and the
+//!   install prompt; the shell hands the engine its calls. While the start brings the engine in step with the list,
+//!   the first tab waits on `about:blank` (the same hold as the probe's). A toolbar button's popup opens in the
+//!   front tab's overlay view, under the button; Escape in it, the button again, another tab, the page taking the
+//!   keys, a Slint overlay or the popup's `window.close()` close it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -51,6 +56,7 @@ use fb_web::{
 };
 
 use crate::downloads::{DOWNLOADS_TOKEN, Downloads, Mark};
+use crate::extensions::{EngineOp, ExtDone, ExtJob, Extensions, Settle};
 use crate::library::{BookmarkAct, BookmarkRow, HistoryPage, Library, StoreOp, now_ms};
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
@@ -73,6 +79,8 @@ pub enum UiAct {
     FocusDownloads,
     /// The shield page takes the keys (Escape closes it).
     FocusShield,
+    /// The extensions page takes the keys (Escape closes it).
+    FocusExtensions,
     /// Opens a downloaded file with its app (never under the e2e).
     OpenFile(PathBuf),
     /// Shows a downloaded file in its folder (never under the e2e).
@@ -244,6 +252,16 @@ pub fn popup_rect(page: PhysRect) -> PhysRect {
     }
 }
 
+/// Where a toolbar button's popup sits: under the button `anchor`, its right edge at the button's, kept inside
+/// the page area `page`.
+pub fn popup_under(anchor: PhysRect, page: PhysRect) -> PhysRect {
+    let w = POPUP_W.min(page.w.max(0));
+    let top = anchor.y.saturating_add(anchor.h).max(page.y);
+    let h = POPUP_H.min((page.bottom() - top).max(0));
+    let x = (anchor.right() - w).min(page.right() - w).max(page.x);
+    PhysRect { x, y: top, w, h }
+}
+
 /// The address of a page inside an extension.
 pub fn extension_url(id: &str, page: &str) -> String {
     format!("chrome-extension://{id}/{}", page.trim_start_matches('/'))
@@ -305,6 +323,10 @@ pub struct ShellView {
     pub downloads_mark: Mark,
     /// The shield button and page.
     pub shield: ShieldView,
+    /// The extensions page is open.
+    pub extensions_open: bool,
+    /// The toolbar button whose popup is open (its entry id).
+    pub ext_popup: Option<String>,
 }
 
 /// The records the window shows: read only when [`Shell::records_key`] changed, so a sync does not copy the
@@ -406,6 +428,16 @@ pub struct Shell {
     bookmark_menu: Option<i64>,
     /// The ad blocker and the shield page.
     shield: Shield,
+    /// The installed extensions, their page and their buttons.
+    exts: Extensions,
+    /// The tab that waits on `about:blank` (the probe's, or the first tab while the extensions settle).
+    hold_tab: Option<String>,
+    /// The next view made is held (the start's extensions are to settle first).
+    hold_next: bool,
+    /// When the start began to bring the engine in step (for the time-out).
+    settle_at: Option<Instant>,
+    /// The toolbar popup: its tab, its entry and the button it hangs under.
+    ext_popup: Option<(String, String, PhysRect)>,
 }
 
 impl Shell {
@@ -451,7 +483,18 @@ impl Shell {
             clock: now_ms,
             bookmark_menu: None,
             shield: Shield::default(),
+            exts: Extensions::none(),
+            hold_tab: None,
+            hold_next: false,
+            settle_at: None,
+            ext_popup: None,
         }
+    }
+
+    /// The installed extensions the shell starts with.
+    pub fn with_extensions(mut self, exts: Extensions) -> Self {
+        self.exts = exts;
+        self
     }
 
     /// The ad blocker the shell starts with (its saved switches and the About section's credits).
@@ -480,8 +523,10 @@ impl Shell {
         let first = if self.ext.is_some() {
             self.held_url = Some(url.to_string());
             self.ext_tab = Some(id.clone());
+            self.hold_tab = Some(id.clone());
             START_PAGE
         } else {
+            self.hold_next = self.exts.must_hold();
             url
         };
         self.make_view(&id, first, true);
@@ -512,6 +557,7 @@ impl Shell {
             return;
         }
         self.bounds = bounds;
+        self.hold_next = self.exts.must_hold();
         let mut front = None;
         for (i, t) in &tabs {
             let id = self.tabs.open(&Place::End, false);
@@ -565,8 +611,21 @@ impl Shell {
         p.failed = None;
         let url = p.url.clone();
         self.placed.insert(id.to_string(), self.bounds);
-        self.web.open(id, &url, self.bounds, visible);
+        let first = self.first_address(id, &url);
+        self.web.open(id, first, self.bounds, visible);
         true
+    }
+
+    /// The address the tab `id`'s first view opens: `url`, or `about:blank` when it is to wait for the start's
+    /// extensions (the address is held until they settle).
+    fn first_address<'a>(&mut self, id: &str, url: &'a str) -> &'a str {
+        if !std::mem::take(&mut self.hold_next) || !self.exts.must_hold() {
+            return url;
+        }
+        self.hold_tab = Some(id.to_string());
+        self.held_url = Some(url.to_string());
+        self.settle_at = Some(Instant::now());
+        START_PAGE
     }
 
     /// Makes the tab's view at `url`; `front` shows it.
@@ -581,7 +640,8 @@ impl Shell {
         );
         let visible = front && self.air.phase == Phase::Live;
         self.placed.insert(id.to_string(), self.bounds);
-        self.web.open(id, url, self.bounds, visible);
+        let first = self.first_address(id, url);
+        self.web.open(id, first, self.bounds, visible);
     }
 
     // ---- reading ----
@@ -728,6 +788,8 @@ impl Shell {
             downloads_open: self.downloads.is_open(),
             downloads_mark: self.downloads.mark(),
             shield: self.shield.view(&page.url, page.blocked),
+            extensions_open: self.exts.is_open(),
+            ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
         }
     }
 
@@ -840,7 +902,14 @@ impl Shell {
                 self.web.close_view(&Slot::overlay(id));
             }
             self.ext_tab = None;
+        }
+        if self.hold_tab.as_deref() == Some(id) {
+            self.hold_tab = None;
             self.held_url = None;
+        }
+        if self.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id) {
+            self.ext_popup = None;
+            self.web.close_view(&Slot::overlay(id));
         }
         if closed.front_changed {
             self.front_changed(before.as_deref().filter(|b| *b != id));
@@ -880,7 +949,9 @@ impl Shell {
         self.lib.close_history();
         self.lib.end_suggest();
         self.downloads.set_open(false);
+        self.exts.set_open(false);
         self.bookmark_menu = None;
+        self.close_ext_popup();
         if let Some(b) = before
             && self.has_view(b)
         {
@@ -1023,7 +1094,7 @@ impl Shell {
         let held = self
             .held_url
             .as_deref()
-            .filter(|_| self.ext_tab.as_deref() == self.active());
+            .filter(|_| self.hold_tab.as_deref() == self.active());
         let url = held.unwrap_or(&self.page().url);
         if url.eq_ignore_ascii_case(START_PAGE) {
             UiAct::FocusAddress
@@ -1041,6 +1112,7 @@ impl Shell {
             || self.lib.history_open()
             || self.downloads.is_open()
             || self.shield.is_open()
+            || self.exts.is_open()
             || self.bookmark_menu.is_some()
     }
 
@@ -1050,6 +1122,8 @@ impl Shell {
             return;
         };
         let want = if self.overlay_open() {
+            // A popup is a view of its own above the page: it would stay over the Slint overlay.
+            self.close_ext_popup();
             WebShow::Still
         } else {
             WebShow::Live
@@ -1122,7 +1196,7 @@ impl Shell {
         if self.active() == Some(id) {
             self.close_history();
         }
-        if self.ext_tab.as_deref() == Some(id)
+        if self.hold_tab.as_deref() == Some(id)
             && let Some(held) = &mut self.held_url
         {
             *held = url.to_string();
@@ -1147,7 +1221,7 @@ impl Shell {
     /// The address a tab is saved with: the one its page is at (not one still loading), else the one asked
     /// for; the probe tab's held address while it waits.
     fn saved_url(&self, id: &str, p: &PageState) -> String {
-        if self.ext_tab.as_deref() == Some(id)
+        if self.hold_tab.as_deref() == Some(id)
             && let Some(held) = &self.held_url
         {
             return held.clone();
@@ -1320,6 +1394,188 @@ impl Shell {
         self.shield.refresh();
     }
 
+    // ---- extensions ----
+
+    pub fn exts(&self) -> &Extensions {
+        &self.exts
+    }
+
+    /// Hands the engine what the extensions asked of it.
+    fn flush_ext(&mut self) {
+        for op in self.exts.take_engine_ops() {
+            match op {
+                EngineOp::List => self.web.list_extensions(),
+                EngineOp::Add(folder) => self.web.add_extension(&folder),
+                EngineOp::Enable(id, on) => self.web.enable_extension(&id, on),
+                EngineOp::Remove(id) => self.web.remove_extension(&id),
+            }
+        }
+    }
+
+    /// The start's extensions are in step with the engine (or it gave up): a held first tab loads now.
+    fn settled(&mut self) {
+        self.settle_at = None;
+        if self.ext.is_none() {
+            self.release_held();
+        }
+    }
+
+    /// What the extensions' thread is to do now (taken, so each is done once).
+    pub fn take_ext_jobs(&mut self) -> Vec<ExtJob> {
+        self.exts.take_jobs()
+    }
+
+    /// The extensions' thread answered.
+    pub fn ext_done(&mut self, done: ExtDone) {
+        self.exts.on_done(done);
+        self.flush_ext();
+    }
+
+    /// The extensions page opens over the page area, or closes.
+    pub fn toggle_extensions(&mut self) -> Vec<UiAct> {
+        if self.exts.is_open() {
+            self.close_extensions();
+            return vec![UiAct::FocusPage];
+        }
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        self.close_history();
+        self.close_downloads();
+        self.close_shield();
+        self.exts.set_open(true);
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusExtensions]
+    }
+
+    pub fn close_extensions(&mut self) {
+        if self.exts.is_open() {
+            self.exts.set_open(false);
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// The page's install field.
+    pub fn ext_install(&mut self, text: &str) {
+        self.exts.install(text);
+    }
+
+    /// The prompt's Add, or its Cancel.
+    pub fn ext_confirm(&mut self, yes: bool) {
+        if yes {
+            self.exts.confirm();
+        } else {
+            self.exts.cancel();
+        }
+    }
+
+    /// The id of the page's row at `index`.
+    fn ext_row(&self, index: usize) -> Option<String> {
+        self.exts
+            .registry()
+            .entries
+            .get(index)
+            .map(|e| e.id.clone())
+    }
+
+    pub fn ext_toggle(&mut self, index: usize) {
+        if let Some(id) = self.ext_row(index) {
+            self.exts.toggle(&id);
+            self.flush_ext();
+        }
+    }
+
+    pub fn ext_pin(&mut self, index: usize) {
+        if let Some(id) = self.ext_row(index) {
+            self.exts.toggle_pin(&id);
+        }
+    }
+
+    pub fn ext_remove(&mut self, index: usize) {
+        if let Some(id) = self.ext_row(index) {
+            if self.ext_popup.as_ref().is_some_and(|(_, e, _)| *e == id) {
+                self.close_ext_popup();
+            }
+            self.exts.remove(&id);
+            self.flush_ext();
+        }
+    }
+
+    /// A row's Options: its options page opens in a new tab in front.
+    pub fn ext_options(&mut self, index: usize) -> Vec<UiAct> {
+        let Some(url) = self
+            .ext_row(index)
+            .and_then(|id| self.exts.options_url(&id))
+        else {
+            return Vec::new();
+        };
+        self.close_extensions();
+        let id = self.new_tab(&url, Place::End, true);
+        self.focus_when_ready = Some(id);
+        vec![UiAct::FocusPage]
+    }
+
+    /// A toolbar button (its place among the buttons), at `anchor` (device pixels): its popup opens under it in
+    /// the front tab's overlay view, or closes when it is the open one.
+    pub fn ext_action(&mut self, index: usize, anchor: PhysRect) -> Vec<UiAct> {
+        let Some(button) = self.exts.buttons().into_iter().nth(index) else {
+            return Vec::new();
+        };
+        let reopen = self
+            .ext_popup
+            .as_ref()
+            .is_some_and(|(_, id, _)| *id == button.id);
+        self.close_ext_popup();
+        if reopen {
+            return vec![UiAct::FocusPage];
+        }
+        // The Slint overlays close first: the popup is a view above the page.
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        self.close_history();
+        self.close_downloads();
+        self.close_shield();
+        self.close_extensions();
+        let Some(url) = self.exts.popup_url(&button.id) else {
+            log::info!("extensions: the button has no popup (its click event is not reachable)");
+            return Vec::new();
+        };
+        let Some(tab) = self.active().map(str::to_string) else {
+            return Vec::new();
+        };
+        self.popup = PageState {
+            url: url.clone(),
+            ..PageState::default()
+        };
+        self.ext_popup = Some((tab.clone(), button.id, anchor));
+        self.web.open_view(
+            &Slot::overlay(&tab),
+            &url,
+            popup_under(anchor, self.bounds),
+            true,
+        );
+        Vec::new()
+    }
+
+    /// The toolbar popup closes (its view goes).
+    pub fn close_ext_popup(&mut self) {
+        if let Some((tab, _, _)) = self.ext_popup.take() {
+            self.web.close_view(&Slot::overlay(&tab));
+            self.popup = PageState::default();
+        }
+    }
+
+    /// The toolbar popup: its tab, entry and anchor.
+    pub fn ext_popup(&self) -> Option<&(String, String, PhysRect)> {
+        self.ext_popup.as_ref()
+    }
+
+    /// The tab held on `about:blank`, and the address it waits to open.
+    pub fn held(&self) -> Option<(&str, &str)> {
+        Some((self.hold_tab.as_deref()?, self.held_url.as_deref()?))
+    }
+
     // ---- keys ----
 
     /// Hands the page's key hook the chord table: a chord never reaches the page.
@@ -1327,7 +1583,13 @@ impl Shell {
         self.web
             .set_key_filter(std::rc::Rc::new(|k: &fb_web::KeyPress| {
                 Shell::takes_key(&Key::new(page_vk(k), k.ctrl, k.shift, k.alt))
+                    || Shell::popup_takes(k)
             }));
+    }
+
+    /// Whether the app takes this key from an extension popup beyond the chords: Escape, which closes it.
+    pub fn popup_takes(k: &fb_web::KeyPress) -> bool {
+        k.overlay && k.vk == fb_tabs::keymap::vk::ESCAPE
     }
 
     /// Whether the app takes this key from the page (the page's key hook asks, and must be answered at
@@ -1430,6 +1692,10 @@ impl Shell {
             self.web
                 .set_view_bounds(&Slot::overlay(&tab), popup_rect(bounds));
         }
+        if let Some((tab, _, anchor)) = self.ext_popup.clone() {
+            self.web
+                .set_view_bounds(&Slot::overlay(&tab), popup_under(anchor, bounds));
+        }
     }
 
     /// The window moved: the engine places its own popups (a select's list) again.
@@ -1471,6 +1737,14 @@ impl Shell {
             self.release_held();
             changed = true;
         }
+        if let Some(at) = self.settle_at
+            && now.saturating_duration_since(at) >= EXT_TIMEOUT
+        {
+            self.settle_at = None;
+            self.exts.give_up();
+            self.settled();
+            changed = true;
+        }
         changed
     }
 
@@ -1480,7 +1754,10 @@ impl Shell {
     /// is kept by id.
     pub fn run_script(&mut self, overlay: bool, id: u64, js: &str) {
         if overlay {
-            let tab = self.ext_tab.clone().unwrap_or_default();
+            let tab = match &self.ext_popup {
+                Some((t, _, _)) => t.clone(),
+                None => self.ext_tab.clone().unwrap_or_default(),
+            };
             self.web.run_view_script(&Slot::overlay(&tab), id, js);
         } else {
             let tab = self.active().unwrap_or_default().to_string();
@@ -1517,7 +1794,7 @@ impl Shell {
 
     /// The held page goes to its address now.
     fn release_held(&mut self) {
-        if let (Some(url), Some(tab)) = (self.held_url.take(), self.ext_tab.clone()) {
+        if let (Some(url), Some(tab)) = (self.held_url.take(), self.hold_tab.clone()) {
             if let Some(p) = self.pages.get_mut(&tab) {
                 p.url = url.clone();
             }
@@ -1568,8 +1845,8 @@ impl Shell {
             .open_view(&slot, &url, popup_rect(self.bounds), true);
     }
 
-    /// An event of the popup view.
-    fn on_popup_event(&mut self, e: WebEvent) {
+    /// An event of the popup view. A key or a close may ask the window for something.
+    fn on_popup_event(&mut self, e: WebEvent) -> Vec<UiAct> {
         match e {
             WebEvent::Ready { .. } => {
                 self.popup.ready = true;
@@ -1591,6 +1868,24 @@ impl Shell {
                 log::warn!("the popup's navigation was refused");
                 self.popup.failed = Some(format!("refused: {url}"));
             }
+            // Escape in a toolbar popup closes it; a chord acts as from the page.
+            WebEvent::Key { key, .. } => {
+                if key.vk == fb_tabs::keymap::vk::ESCAPE && self.ext_popup.is_some() {
+                    self.close_ext_popup();
+                    return vec![UiAct::FocusPage];
+                }
+                return self.on_key(
+                    &Key::new(page_vk(&key), key.ctrl, key.shift, key.alt),
+                    key.repeat,
+                );
+            }
+            // The popup's own `window.close()`.
+            WebEvent::Note { note, .. } if note.kind() == fb_web::NoteKind::CloseIgnored => {
+                if self.ext_popup.is_some() {
+                    self.close_ext_popup();
+                    return vec![UiAct::FocusPage];
+                }
+            }
             // A link the popup opens in a new window becomes a tab beside its page.
             WebEvent::NewTab { tab, url } => {
                 self.new_tab(&url, Place::After(tab), true);
@@ -1599,6 +1894,7 @@ impl Shell {
             WebEvent::Download { id, file, url, .. } => self.begin_download(id, &file, &url),
             _ => {}
         }
+        Vec::new()
     }
 
     // ---- history, bookmarks and the suggestions ----
@@ -2023,8 +2319,41 @@ impl Shell {
                 }
                 self.web.runtime_checked(r);
             }
-            WebEvent::Extension { result, .. } => self.extension_answered(result),
-            WebEvent::View { event, .. } => self.on_popup_event(*event),
+            WebEvent::Extension { folder, result } => match self.exts.on_added(&folder, &result) {
+                Some(done) => {
+                    if done {
+                        self.settled();
+                    }
+                    self.flush_ext();
+                }
+                None => self.extension_answered(result),
+            },
+            WebEvent::Extensions(list) => {
+                if self.exts.on_list(list) {
+                    self.settled();
+                }
+                self.flush_ext();
+            }
+            WebEvent::ExtensionChanged { id, change, result } => {
+                // A popup of an extension that is off or gone closes.
+                if result.is_ok()
+                    && change != fb_web::ExtChange::Enabled(true)
+                    && let Some((_, entry, _)) = &self.ext_popup
+                    && self
+                        .exts
+                        .registry()
+                        .get(entry)
+                        .and_then(|e| e.engine_id.as_deref())
+                        == Some(id.as_str())
+                {
+                    self.close_ext_popup();
+                }
+                if self.exts.on_changed(&id, change, result) {
+                    self.settled();
+                }
+                self.flush_ext();
+            }
+            WebEvent::View { event, .. } => return self.on_popup_event(*event),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
             }
@@ -2109,6 +2438,10 @@ impl Shell {
                     p.blocked = p.blocked.saturating_add(1);
                 }
             }
+            // The page in front took the keys (a click on it): a popup over it closes, as in Chrome.
+            WebEvent::Focus { tab, has: true } if self.active() == Some(tab.as_str()) => {
+                self.close_ext_popup();
+            }
             WebEvent::Focus { .. } | WebEvent::FullScreen { .. } => {}
             e => return self.on_page_event(e),
         }
@@ -2161,6 +2494,12 @@ impl Shell {
                 p.failed = None;
                 if probe_tab {
                     self.ask_extension();
+                }
+                // The profile can be reached now: the start's extensions are brought in step.
+                if self.exts.settle() == Settle::Waiting {
+                    self.exts.engine_ready();
+                    self.settle_at.get_or_insert_with(Instant::now);
+                    self.flush_ext();
                 }
                 if self.focus_when_ready.as_deref() == Some(tab.as_str()) {
                     self.focus_when_ready = None;
@@ -4174,6 +4513,181 @@ mod tests {
         );
         assert_eq!(s.tabs().len(), 2);
         assert_eq!(s.page().url, "https://b.example/");
+    }
+
+    const INSTALLED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn now() -> i64 {
+        1
+    }
+
+    /// A shell whose extensions list holds one extension (on or off), with a pinned popup button; the engine
+    /// answers its add with the probe's id.
+    fn installed_shell(enabled: bool) -> (Shell, FakeWeb, Seen) {
+        let (s, fake, seen) = shell();
+        fake.state.borrow_mut().extension = Some(Ok(probe_ext()));
+        let mut reg = fb_ext::Registry::default();
+        reg.put(fb_ext::Entry {
+            id: INSTALLED.into(),
+            engine_id: None,
+            name: "Probe".into(),
+            version: "1.0".into(),
+            enabled,
+            pinned: true,
+            source: fb_ext::Source::Folder {
+                path: r"C:\src".into(),
+            },
+            signed: false,
+            installed_ms: 1,
+            permissions: Vec::new(),
+            host_permissions: Vec::new(),
+            popup: Some("popup.html".into()),
+            title: "Probe button".into(),
+            icon: None,
+            options_page: Some("options.html".into()),
+        });
+        let x = Extensions::new(PathBuf::from(r"C:\p\extensions"), reg, now);
+        (s.with_extensions(x), fake, seen)
+    }
+
+    #[test]
+    fn the_first_page_waits_until_the_saved_extensions_are_in_the_engine() {
+        let (mut s, fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        assert!(matches!(&fake.calls()[0], Call::Open { url, .. } if url == START_PAGE));
+        drain(&mut s, &seen);
+        let calls = fake.calls();
+        let add = calls
+            .iter()
+            .position(|c| {
+                matches!(c, Call::AddExtension(f) if f == &format!(r"C:\p\extensions\{INSTALLED}\1.0"))
+            })
+            .expect("the saved extension is added");
+        let nav = calls
+            .iter()
+            .position(|c| matches!(c, Call::Navigate(_, u) if u == "http://127.0.0.1:1/page"))
+            .expect("then the page goes to its address");
+        assert!(add < nav);
+        assert_eq!(s.exts().settle(), Settle::Done);
+        assert!(s.held().is_none());
+    }
+
+    #[test]
+    fn a_turned_off_extension_is_off_in_the_engine_before_the_first_page() {
+        let (mut s, fake, seen) = installed_shell(false);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        let calls = fake.calls();
+        let off = calls
+            .iter()
+            .position(|c| matches!(c, Call::EnableExtension(id, false) if id == &probe_ext().id))
+            .expect("the extension is turned off");
+        let nav = calls
+            .iter()
+            .position(|c| matches!(c, Call::Navigate(_, u) if u == "http://127.0.0.1:1/page"))
+            .expect("then the page goes to its address");
+        assert!(off < nav);
+        assert!(!fake.state.borrow().installed[0].enabled);
+    }
+
+    #[test]
+    fn the_button_opens_its_popup_under_it_and_escape_closes_it() {
+        let (mut s, fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        assert_eq!(s.exts().buttons().len(), 1);
+        let anchor = PhysRect {
+            x: 700,
+            y: 5,
+            w: 26,
+            h: 26,
+        };
+        assert!(s.ext_action(0, anchor).is_empty());
+        let v = fake.view(&Slot::overlay("t1")).expect("the popup view");
+        assert_eq!(
+            v.url,
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html"
+        );
+        assert_eq!(v.bounds, popup_under(anchor, rect(800)));
+        assert_eq!(v.bounds.right(), anchor.right());
+        assert_eq!(v.bounds.y, rect(800).y);
+        // The engine's key hook gives the app Escape from the popup view.
+        let esc = fb_web::KeyPress {
+            vk: vk::ESCAPE,
+            scan: 0,
+            extended: false,
+            ctrl: false,
+            shift: false,
+            alt: false,
+            down: true,
+            repeat: false,
+            overlay: true,
+        };
+        assert!(Shell::popup_takes(&esc));
+        let acts = s.on_event(WebEvent::View {
+            slot: Slot::overlay("t1"),
+            event: Box::new(WebEvent::Key {
+                tab: "t1".into(),
+                key: esc,
+            }),
+        });
+        assert_eq!(acts, vec![UiAct::FocusPage]);
+        assert!(s.ext_popup().is_none());
+        assert!(fake.calls().contains(&Call::CloseView(Slot::overlay("t1"))));
+    }
+
+    #[test]
+    fn a_popup_stays_inside_the_page_and_a_second_click_closes_it() {
+        let page = rect(800);
+        let left = popup_under(
+            PhysRect {
+                x: 0,
+                y: 5,
+                w: 26,
+                h: 26,
+            },
+            page,
+        );
+        assert_eq!(left.x, page.x);
+        let small = popup_under(
+            PhysRect {
+                x: 50,
+                y: 5,
+                w: 26,
+                h: 26,
+            },
+            PhysRect {
+                x: 0,
+                y: 36,
+                w: 100,
+                h: 80,
+            },
+        );
+        assert_eq!((small.x, small.w, small.h), (0, 100, 80));
+        let (mut s, fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.ext_action(
+            0,
+            PhysRect {
+                x: 700,
+                y: 5,
+                w: 26,
+                h: 26,
+            },
+        );
+        assert!(s.ext_popup().is_some());
+        s.ext_action(
+            0,
+            PhysRect {
+                x: 700,
+                y: 5,
+                w: 26,
+                h: 26,
+            },
+        );
+        assert!(s.ext_popup().is_none());
+        assert!(fake.view(&Slot::overlay("t1")).is_none());
     }
 
     #[test]

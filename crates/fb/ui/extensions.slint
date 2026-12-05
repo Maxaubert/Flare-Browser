@@ -1,0 +1,249 @@
+// The extensions page (PR 9, a plain skeleton in the copied style; the design comes later through mockups): over
+// the page area, as the shield page is, so the page is covered by its still while it shows (spec section 3).
+// A field takes a Chrome Web Store link or id, or the path of a folder, .crx or .zip file. The install prompt
+// lists what the extension asks for before anything is installed. Each row: name, version, where it came from,
+// its permissions, and labelled buttons (no tooltips) to turn it off or on, pin its button, open its options and
+// remove it.
+import { Theme, Px } from "theme.slint";
+import { TextButton } from "library.slint";
+
+export struct ExtRowItem {
+    name: string,
+    version: string,
+    enabled: bool,
+    pinned: bool,
+    has-action: bool,
+    has-options: bool,
+    permissions: string,
+    source: string,
+}
+
+export component ExtensionsPage inherits Rectangle {
+    in property <[ExtRowItem]> rows;
+    // The line under the field (a step under way, an install done, or an error).
+    in property <string> message;
+    in property <bool> message-error;
+    in property <bool> busy;
+    // The install prompt: shown with its extension's name, version, source and permissions.
+    in property <bool> prompt-shown;
+    in property <string> prompt-title;
+    in property <string> prompt-source;
+    in property <[string]> prompt-permissions;
+    in-out property <string> field;
+    callback install(string);
+    callback confirm(bool);
+    callback toggle(int);
+    callback pin(int);
+    callback options(int);
+    callback remove(int);
+    callback close();
+    background: Theme.ground;
+
+    // Escape closes the page.
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    public function focus-page() { keys.focus(); }
+    out property <bool> page-has-focus: keys.has-focus || input.has-focus;
+
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.preferred-height + 40px;
+        body := VerticalLayout {
+            x: 20px;
+            width: min(parent.width - 40px, 760px);
+            padding-top: 13px;
+            spacing: 10px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Extensions";
+                    font-family: Theme.font-ui;
+                    font-size: 15px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                TextButton {
+                    label: "Close";
+                    clicked => { root.close(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    height: Px.snap(26px);
+                    horizontal-stretch: 1;
+                    background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
+                    border-radius: Theme.radius-row;
+                    FocusScope {
+                        x: Px.snap(10px);
+                        width: parent.width - Px.snap(20px);
+                        capture-key-pressed(event) => {
+                            if (event.text == Key.Return) {
+                                root.install(input.text);
+                                return accept;
+                            }
+                            if (event.text == Key.Escape) {
+                                root.close();
+                                return accept;
+                            }
+                            reject
+                        }
+                        input := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            text <=> root.field;
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accessible-role: text-input;
+                            accessible-label: "Chrome Web Store link or id, or the path of a folder, .crx or .zip file";
+                        }
+                        if input.text == "": Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: "Chrome Web Store link or id, or the path of a folder, .crx or .zip file";
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            color: Theme.dim2;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+                TextButton {
+                    label: root.busy ? "Working..." : "Install";
+                    clicked => { if (!root.busy) { root.install(input.text); } }
+                }
+            }
+            if root.message != "": Text {
+                text: root.message;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: root.message-error ? Theme.accent : Theme.dim;
+                wrap: word-wrap;
+            }
+            if root.prompt-shown: Rectangle {
+                background: Theme.field;
+                border-radius: Theme.radius-row;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    Text {
+                        text: "Add " + root.prompt-title + "?";
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.prompt-source;
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.prompt-permissions.length == 0 ? "It asks for no permissions." : "It can:";
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.text-soft;
+                    }
+                    for p in root.prompt-permissions: Text {
+                        text: "- " + p;
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.text-soft;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        TextButton {
+                            label: "Add extension";
+                            clicked => { root.confirm(true); }
+                        }
+                        TextButton {
+                            label: "Cancel";
+                            clicked => { root.confirm(false); }
+                        }
+                    }
+                }
+            }
+            if root.rows.length == 0 && !root.prompt-shown: Text {
+                text: "No extensions yet.";
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                color: Theme.dim;
+            }
+            for row[i] in root.rows: Rectangle {
+                background: Theme.field;
+                border-radius: Theme.radius-row;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: row.name + "  " + row.version + (row.enabled ? "" : "  (off)");
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            color: row.enabled ? Theme.text : Theme.dim;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        TextButton {
+                            label: row.enabled ? "Turn off" : "Turn on";
+                            clicked => { root.toggle(i); }
+                        }
+                        if row.has-action: TextButton {
+                            label: row.pinned ? "Unpin" : "Pin";
+                            clicked => { root.pin(i); }
+                        }
+                        if row.has-options: TextButton {
+                            label: "Options";
+                            clicked => { root.options(i); }
+                        }
+                        TextButton {
+                            label: "Remove";
+                            clicked => { root.remove(i); }
+                        }
+                    }
+                    Text {
+                        text: row.source;
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: row.permissions;
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            Text {
+                text: "Extensions run in the browser engine (Microsoft Edge WebView2). A button's badge and changing icon are not shown: the engine does not tell the browser about them.";
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim2;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

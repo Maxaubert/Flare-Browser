@@ -18,6 +18,8 @@ mod args;
 mod dock;
 mod downloads;
 mod e2e;
+mod ext_worker;
+mod extensions;
 mod library;
 mod png_image;
 // The version resource text is built by `build.rs`; its tests run here.
@@ -243,6 +245,10 @@ fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
 const TIP_WAIT: Duration = Duration::from_millis(450);
 /// The longest a quit waits for `browser.db`'s thread to finish its queue and close the file.
 const DB_CLOSE_WITHIN: Duration = Duration::from_secs(3);
+/// The longest a quit waits for the extensions' list to be written.
+const EXT_CLOSE_WITHIN: Duration = Duration::from_secs(2);
+/// The largest extension icon file read.
+const EXT_ICON_MAX: u64 = 1024 * 1024;
 /// The longest a quit waits for the ad blocker's switches to be written.
 const ADBLOCK_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 /// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
@@ -297,6 +303,12 @@ struct Ctl {
     shield_lists: String,
     /// The terminal panel (PR 8): nothing of it exists before the first Ctrl+`.
     term: term_glue::TermUi,
+    /// The extensions' thread (None when it could not start).
+    ext_worker: Option<ext_worker::ExtWorker>,
+    /// The extensions' page and buttons as last handed to the window (their generation and popup).
+    ext_shown: Option<(u64, Option<String>)>,
+    /// Each extension icon file, decoded once.
+    ext_icons: HashMap<std::path::PathBuf, Option<slint::Image>>,
 }
 
 /// The records' rows the window shows now.
@@ -412,6 +424,21 @@ impl Ctl {
                         app.invoke_focus_shield();
                     }
                 }
+                UiAct::FocusExtensions => {
+                    if let Some(app) = self.app.upgrade() {
+                        if !self.e2e {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The page shows first, so it can take the keys.
+                        app.set_extensions_open(true);
+                        app.invoke_focus_extensions();
+                    }
+                }
                 UiAct::OpenFile(path) => self.launch("open", path),
                 UiAct::ShowInFolder(path) => self.launch("show", path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
@@ -492,6 +519,112 @@ impl Ctl {
             app.set_shield_lists(line.as_str().into());
             self.shield_lists = line;
         }
+    }
+
+    /// Shows the extensions page and the toolbar buttons (rebuilt only when they changed).
+    fn show_extensions(&mut self, app: &AppWindow, v: &ShellView) {
+        app.set_extensions_open(v.extensions_open);
+        let x = self.shell.exts();
+        let key = (x.generation(), v.ext_popup.clone());
+        if self.ext_shown.as_ref() == Some(&key) {
+            return;
+        }
+        self.ext_shown = Some(key);
+        let rows: Vec<ExtRowItem> = x
+            .rows()
+            .into_iter()
+            .map(|r| ExtRowItem {
+                name: r.name.as_str().into(),
+                version: r.version.as_str().into(),
+                enabled: r.enabled,
+                pinned: r.pinned,
+                has_action: r.has_action,
+                has_options: r.has_options,
+                permissions: r.permissions.as_str().into(),
+                source: r.source.as_str().into(),
+            })
+            .collect();
+        app.set_ext_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+        let (error, text) = x.message().cloned().unwrap_or_default();
+        app.set_ext_message(text.as_str().into());
+        app.set_ext_message_error(error);
+        app.set_ext_busy(x.busy());
+        let prompt = x.prompt();
+        app.set_ext_prompt_shown(prompt.is_some());
+        if let Some(p) = prompt {
+            let title = match &p.replaces {
+                Some(old) => format!("{} {} (replaces {old})", p.name, p.version),
+                None => format!("{} {}", p.name, p.version),
+            };
+            app.set_ext_prompt_title(title.as_str().into());
+            let source = format!(
+                "From {}{}",
+                p.source,
+                if p.signed {
+                    ", signature checked"
+                } else {
+                    ", not signed"
+                }
+            );
+            app.set_ext_prompt_source(source.as_str().into());
+            let perms: Vec<slint::SharedString> =
+                p.permissions.iter().map(|p| p.as_str().into()).collect();
+            app.set_ext_prompt_permissions(slint::ModelRc::new(slint::VecModel::from(perms)));
+        }
+        let buttons = x.buttons();
+        let open = v.ext_popup.clone();
+        let items: Vec<ExtButtonItem> = buttons
+            .iter()
+            .map(|b| {
+                let icon = b.icon.as_ref().and_then(|p| self.ext_icon(p));
+                ExtButtonItem {
+                    title: b.title.as_str().into(),
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                    open: open.as_deref() == Some(b.id.as_str()),
+                }
+            })
+            .collect();
+        app.set_ext_buttons(slint::ModelRc::new(slint::VecModel::from(items)));
+    }
+
+    /// An extension's icon file, decoded once (a file over [`EXT_ICON_MAX`] bytes, or not a PNG, gives none).
+    fn ext_icon(&mut self, path: &Path) -> Option<slint::Image> {
+        if let Some(img) = self.ext_icons.get(path) {
+            return img.clone();
+        }
+        let img = e2e::read_small_bytes(path, EXT_ICON_MAX)
+            .and_then(|b| slint_image(&b, png_image::ICON_MAX_PIXELS));
+        self.ext_icons.insert(path.to_path_buf(), img.clone());
+        img
+    }
+
+    /// Hands what the shell wants of the extensions' thread to it.
+    fn dispatch_ext(&mut self) {
+        for job in self.shell.take_ext_jobs() {
+            match &self.ext_worker {
+                Some(w) => w.send(job),
+                None => log::warn!("extensions: the thread is not running"),
+            }
+        }
+    }
+
+    /// An extension's button, at its box in the window (logical pixels): its popup opens under it.
+    fn ext_action(&mut self, index: usize, x: f32, y: f32, w: f32, h: f32) {
+        self.hide_tip();
+        let scale = self
+            .app
+            .upgrade()
+            .map_or(1.0, |a| a.window().scale_factor());
+        let px = |v: f32| (v * scale).round() as i32;
+        let anchor = fb_web::url::PhysRect {
+            x: px(x),
+            y: px(y),
+            w: px(w),
+            h: px(h),
+        };
+        let acts = self.shell.ext_action(index, anchor);
+        self.apply(acts);
     }
 
     /// Hands what the shell wants of the ad blocker to its thread.
@@ -674,7 +807,9 @@ impl Ctl {
         app.set_show_still(v.show_still);
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
+        self.show_extensions(&app, &v);
         self.show_records(&app, &v);
+        self.dispatch_ext();
         self.dispatch_store();
         self.dispatch_adblock();
         self.persist();
@@ -830,6 +965,9 @@ impl Ctl {
             shield_focused: app.get_shield_focused(),
             shield_count: app.get_shield_count(),
             shield_lists: app.get_shield_lists().to_string(),
+            extensions_shown: app.get_extensions_open(),
+            extensions_focused: app.get_extensions_focused(),
+            ext_row: (app.get_ext_row_x(), app.get_ext_row_y()),
             cmd_done: self.cmd_done,
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
@@ -1168,6 +1306,58 @@ impl Ctl {
                         .dispatch_event(slint::platform::WindowEvent::CloseRequested);
                 }
             }
+            Cmd::Extensions => {
+                let acts = self.shell.toggle_extensions();
+                self.apply(acts);
+            }
+            Cmd::ExtClose => {
+                self.shell.close_extensions();
+                self.apply(vec![UiAct::FocusPage]);
+            }
+            // The page's field: its text, then its Install (the same callback as Enter in it).
+            Cmd::ExtInstall(text) => {
+                app.set_ext_field(text.as_str().into());
+                app.invoke_ext_install(text.as_str().into());
+            }
+            Cmd::ExtConfirm(yes) => app.invoke_ext_confirm(yes),
+            Cmd::ExtToggle(i) => app.invoke_ext_toggle(i32::try_from(i).unwrap_or(-1)),
+            Cmd::ExtPin(i) => app.invoke_ext_pin(i32::try_from(i).unwrap_or(-1)),
+            Cmd::ExtRemove(i) => app.invoke_ext_remove(i32::try_from(i).unwrap_or(-1)),
+            Cmd::ExtOptions(i) => app.invoke_ext_options(i32::try_from(i).unwrap_or(-1)),
+            // A left click through the window on the extension button at place `i` (where the bar draws it), so its
+            // TouchArea and callback run as for the person's click.
+            Cmd::ExtAction(i) => {
+                let x = app.get_ext_row_x() + 28.0 * i as f32 + 13.0;
+                let y = app.get_ext_row_y() + 13.0;
+                click_at(&app, x, y);
+            }
+            // A key in the popup view, through the same handler as the engine's key hook (the view is a child
+            // window the e2e never types into).
+            Cmd::PopupKey(key) => {
+                let k = fb_web::KeyPress {
+                    vk: key.vk,
+                    scan: 0,
+                    extended: false,
+                    ctrl: key.ctrl,
+                    shift: key.shift,
+                    alt: key.alt,
+                    down: true,
+                    repeat: false,
+                    overlay: true,
+                };
+                if Shell::takes_key(&key) || Shell::popup_takes(&k) {
+                    let tab = self
+                        .shell
+                        .ext_popup()
+                        .map(|(t, _, _)| t.clone())
+                        .unwrap_or_default();
+                    let acts = self.shell.on_event(fb_web::addressed(
+                        &fb_web::Slot::overlay(&tab),
+                        WebEvent::Key { tab, key: k },
+                    ));
+                    self.apply(acts);
+                }
+            }
             Cmd::ClickPage => {
                 let r = page_rect(&app);
                 let scale = app.window().scale_factor();
@@ -1201,6 +1391,10 @@ impl Ctl {
             self.dispatch_store();
             // The last switches go to the ad blocker's writer, which is waited for a little (it never waits on a
             // fetch, so this is a small file's write).
+            self.dispatch_ext();
+            if let Some(mut w) = self.ext_worker.take() {
+                w.close_within(EXT_CLOSE_WITHIN);
+            }
             self.dispatch_adblock();
             if let Some(w) = self.adblock.take() {
                 let t = Instant::now();
@@ -1541,6 +1735,7 @@ fn wire_window(app: &AppWindow) {
     wire_records(app);
     wire_find_downloads(app);
     wire_shield(app);
+    wire_extensions(app);
     term_glue::wire_term(app);
     app.on_close_clicked(|| {
         with_ctl(Ctl::shut_down);
@@ -1913,6 +2108,108 @@ fn wire_shield(app: &AppWindow) {
     });
 }
 
+/// The extensions button's, page's and buttons' callbacks.
+fn wire_extensions(app: &AppWindow) {
+    app.on_extensions_clicked(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_extensions();
+            c.apply(acts);
+        })
+    });
+    app.on_extensions_close(|| {
+        with_ctl(|c| {
+            c.shell.close_extensions();
+            c.apply(vec![UiAct::FocusPage]);
+        })
+    });
+    app.on_ext_install(|text| {
+        with_ctl(move |c| {
+            c.shell.ext_install(&text);
+            c.sync();
+        })
+    });
+    app.on_ext_confirm(|yes| {
+        with_ctl(move |c| {
+            c.shell.ext_confirm(yes);
+            c.sync();
+        })
+    });
+    app.on_ext_toggle(|i| {
+        with_ctl(move |c| {
+            c.shell.ext_toggle(usize::try_from(i).unwrap_or(usize::MAX));
+            c.sync();
+        })
+    });
+    app.on_ext_pin(|i| {
+        with_ctl(move |c| {
+            c.shell.ext_pin(usize::try_from(i).unwrap_or(usize::MAX));
+            c.sync();
+        })
+    });
+    app.on_ext_remove(|i| {
+        with_ctl(move |c| {
+            c.shell.ext_remove(usize::try_from(i).unwrap_or(usize::MAX));
+            c.sync();
+        })
+    });
+    app.on_ext_options(|i| {
+        with_ctl(move |c| {
+            let acts = c
+                .shell
+                .ext_options(usize::try_from(i).unwrap_or(usize::MAX));
+            c.apply(acts);
+        })
+    });
+    app.on_ext_action(|i, x, y, w, h| {
+        with_ctl(move |c| c.ext_action(usize::try_from(i).unwrap_or(usize::MAX), x, y, w, h))
+    });
+}
+
+/// The installed extensions and their thread: the list as saved, the probe's runs keeping what they add, and the
+/// store's endpoint (the e2e may name its own).
+fn start_extensions(
+    args: &Args,
+    profile: &Path,
+) -> (extensions::Extensions, Option<ext_worker::ExtWorker>) {
+    let root = profile.join(names::EXTENSIONS_FOLDER);
+    let (reg, note) = fb_ext::Registry::load(&root);
+    if let Some(n) = note {
+        log::warn!("extensions: {n}");
+    }
+    log::info!("extensions: {} installed", reg.entries.len());
+    let mut x = extensions::Extensions::new(root.clone(), reg, library::now_ms);
+    if args.probe_extension().is_some() {
+        x.keep_unknown();
+    }
+    if args.store_flag_ignored() {
+        log::warn!("--ext-store-endpoint works only with --e2e and --user-data-dir: ignored");
+    }
+    let (endpoint, https_only) = args.store_endpoint();
+    let worker = ext_worker::ExtWorker::start(
+        root,
+        ext_worker::StoreSource {
+            endpoint,
+            https_only,
+        },
+        |done| {
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctl(move |c| {
+                    c.shell.ext_done(done);
+                    c.sync();
+                })
+            });
+        },
+    );
+    match worker {
+        Ok(w) => (x, Some(w)),
+        Err(e) => {
+            log::warn!("extensions: no thread: {e}");
+            (x, None)
+        }
+    }
+}
+
 /// The ad blocker's lists, its folder and its credits: the defaults, or under `--e2e` only the lists the test
 /// names (none: nothing is fetched).
 fn adblock_config(args: &Args, profile: &Path) -> (fb_adblock::Config, Vec<String>) {
@@ -2066,6 +2363,8 @@ fn start(
     if let Some((folder, popup)) = args.probe_extension() {
         shell = shell.with_extension(ext_plan(folder, popup));
     }
+    let (exts, ext_worker) = start_extensions(args, profile);
+    shell = shell.with_extensions(exts);
     shell.take_keys();
     // The ad blocker: its switches as saved (a small capped file), its credits for the About section, and the
     // filter and scripts the engine asks (before the first view). Its thread starts once the controller exists.
@@ -2163,6 +2462,9 @@ fn start(
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
+        ext_worker,
+        ext_shown: None,
+        ext_icons: HashMap::new(),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
     // Its updates go through the controller, so the thread starts once the controller is there.

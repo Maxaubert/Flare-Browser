@@ -1,10 +1,63 @@
 // The address row (copied from the `WebBar` of Flare's `panel.slint`, adapted): back, forward, reload (stop
 // while a page loads), the address field with the page's security mark, merged with the window's title bar
 // (spec section 13). Enter opens what is typed; Escape puts the page's address back and hands the keys to
-// the page. At the end of the row, the shield button (PR 7) with the page's blocked count, and the downloads button
-// (PR 6) with a small mark while downloads run.
+// the page. At the end of the row, the pinned extensions' buttons and the extensions button (PR 9), the shield
+// button (PR 7) with the page's blocked count, the downloads button (PR 6) with a small mark while downloads run,
+// and the terminal button (PR 8).
 import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
+
+// One extension's toolbar button (PR 9): its manifest icon (or a puzzle piece) and title.
+export struct ExtButtonItem {
+    title: string,
+    icon: image,
+    has-icon: bool,
+    // Its popup is open.
+    open: bool,
+}
+
+// An extension's button: an icon only, so it has a tooltip (its title).
+component ExtButton inherits Rectangle {
+    in property <ExtButtonItem> item;
+    callback activated();
+    callback hovered(bool);
+    property <bool> over: ta.has-hover;
+    changed over => { root.hovered(root.over); }
+    width: Px.snap(26px);
+    height: Px.snap(26px);
+    border-radius: Theme.radius-button;
+    background: root.item.open ? Theme.hover-hi : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.item.title;
+    accessible-action-default => { root.activated(); }
+    if root.item.has-icon: Image {
+        x: (parent.width - Px.snap(16px)) / 2;
+        y: (parent.height - Px.snap(16px)) / 2;
+        width: Px.snap(16px);
+        height: Px.snap(16px);
+        source: root.item.icon;
+        image-fit: contain;
+    }
+    if !root.item.has-icon: Path {
+        x: (parent.width - 13px) / 2 - self.stroke-width / 2;
+        y: (parent.height - 13px) / 2 - self.stroke-width / 2;
+        width: 13px + self.stroke-width;
+        height: 13px + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Glyphs.puzzle;
+        fill: transparent;
+        stroke: Theme.icon;
+        stroke-width: 2.0 * 13px / 24;
+        stroke-line-join: round;
+    }
+    ta := TouchArea {
+        clicked => { root.activated(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.hovered(false); }
+        }
+    }
+}
 
 // One of the bar's buttons: a 26 px square with a 13 px glyph, dimmed when it cannot act.
 export component WebButton inherits Rectangle {
@@ -68,6 +121,12 @@ export component WebBar inherits Rectangle {
     in property <bool> shield-open;
     // The terminal panel is open (PR 8).
     in property <bool> terminal-open;
+    // The extensions' buttons and the extensions page (PR 9).
+    in property <[ExtButtonItem]> ext-buttons;
+    in property <bool> extensions-open;
+    // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
+    out property <length> ext-row-x: ext-row.absolute-position.x;
+    out property <length> ext-row-y: ext-row.absolute-position.y;
     in-out property <string> draft;
     out property <bool> input-has-focus: input.has-focus;
     // The field's place in the window and its width, for the suggestion list under it.
@@ -89,6 +148,9 @@ export component WebBar inherits Rectangle {
     callback downloads();
     callback shield();
     callback terminal();
+    callback extensions();
+    // An extension's button (its place) at its box in the window.
+    callback ext-action(int, length, length, length, length);
     public function focus-address() { input.focus(); input.select-all(); }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
@@ -134,7 +196,7 @@ export component WebBar inherits Rectangle {
     field := Rectangle {
         x: reload-btn.x + reload-btn.width + Px.snap(8px);
         y: (parent.height - self.height) / 2;
-        width: max(0px, parent.width - self.x - Px.snap(8px) - dl-btn.width - shield-btn.width - term-btn.width - Px.snap(8px));
+        width: max(0px, parent.width - self.x - Px.snap(8px) - ext-row.width - ext-btn.width - dl-btn.width - shield-btn.width - term-btn.width - Px.snap(10px));
         height: Px.snap(26px);
         background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
         border-radius: Theme.radius-row;
@@ -256,8 +318,35 @@ export component WebBar inherits Rectangle {
     }
     // The shield button: an icon only, so it has a tooltip. The page's blocked count sits on its corner; the icon
     // dims while blocking is off for the page.
-    shield-btn := WebButton {
+    // The extensions' buttons, then the extensions button.
+    ext-row := Rectangle {
         x: field.x + field.width + Px.snap(4px);
+        y: (parent.height - Px.snap(26px)) / 2;
+        width: root.ext-buttons.length * Px.snap(28px);
+        height: Px.snap(26px);
+        for b[i] in root.ext-buttons: ExtButton {
+            x: i * Px.snap(28px);
+            y: 0px;
+            item: b;
+            activated => { root.ext-action(i, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+            hovered(on) => { root.tip(on ? b.title : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        }
+    }
+    ext-btn := WebButton {
+        x: ext-row.x + ext-row.width;
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.puzzle;
+        label: "Extensions";
+        activated => { root.extensions(); }
+        hovered(on) => { root.tip(on ? "Extensions" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.extensions-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+    }
+    shield-btn := WebButton {
+        x: ext-btn.x + ext-btn.width + Px.snap(2px);
         y: (parent.height - self.height) / 2;
         path: Glyphs.shield;
         label: "Ad blocking";
