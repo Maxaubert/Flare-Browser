@@ -14,8 +14,9 @@ use fb_ext::store;
 
 use crate::extensions::{ExtDone, ExtJob};
 
-/// Where store installs come from: the endpoint, and whether plain HTTP is refused. Install by store id is off
-/// (no source) until Max says yes to it (spec section 14); only the e2e names a local endpoint.
+/// Where store installs come from: the endpoint, and whether plain HTTP is refused. A normal run has the Chrome Web
+/// Store's (HTTPS only; Max's yes, 2026-12-05); an e2e run only its own local endpoint, or none (no source: install
+/// by store id is off).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreSource {
     pub endpoint: String,

@@ -363,6 +363,32 @@ pub struct ShellView {
     pub extensions_open: bool,
     /// The toolbar button whose popup is open (its entry id).
     pub ext_popup: Option<String>,
+    /// The page in front is a store detail page: the address row offers "Add to Flare Browser" (PR 11).
+    pub store_add: bool,
+}
+
+/// The Chrome Web Store as the shell uses it (PR 11): its home page, and the e2e's fake store site (whose
+/// `/detail/<name>/<id>` pages count as store pages). Install by store id is on whenever there is one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreSite {
+    pub home: String,
+    pub test_site: Option<String>,
+}
+
+impl StoreSite {
+    /// The real store (a normal run), or the e2e's fake site.
+    pub fn new(test_site: Option<String>) -> Self {
+        let home = match &test_site {
+            Some(s) => format!("{s}/"),
+            None => fb_ext::store::STORE_HOME.to_string(),
+        };
+        Self { home, test_site }
+    }
+
+    /// The extension id of the store detail page at `url`.
+    pub fn detail_id(&self, url: &str) -> Option<String> {
+        fb_ext::store::detail_page_id(url, self.test_site.as_deref())
+    }
 }
 
 /// The records the window shows: read only when [`Shell::records_key`] changed, so a sync does not copy the
@@ -472,6 +498,8 @@ pub struct Shell {
     shield: Shield,
     /// The installed extensions, their page and their buttons.
     exts: Extensions,
+    /// The Chrome Web Store, when install by store id is on (PR 11).
+    store: Option<StoreSite>,
     /// The tab that waits on `about:blank` (the probe's, or the first tab while the extensions settle).
     hold_tab: Option<String>,
     /// The next view made is held (the start's extensions are to settle first).
@@ -546,6 +574,7 @@ impl Shell {
             bookmark_menu: None,
             shield: Shield::default(),
             exts: Extensions::none(),
+            store: None,
             hold_tab: None,
             hold_next: false,
             settle_at: None,
@@ -571,6 +600,13 @@ impl Shell {
     /// The installed extensions the shell starts with.
     pub fn with_extensions(mut self, exts: Extensions) -> Self {
         self.exts = exts;
+        self
+    }
+
+    /// Install by store id is on (PR 11): "Get extensions" opens the store, and its detail pages offer "Add to
+    /// Flare Browser".
+    pub fn with_store(mut self, store: Option<StoreSite>) -> Self {
+        self.store = store;
         self
     }
 
@@ -878,6 +914,7 @@ impl Shell {
             shield: self.shield.view(&page.url, page.blocked),
             extensions_open: self.exts.is_open(),
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
+            store_add: self.store_page().is_some(),
         }
     }
 
@@ -1608,6 +1645,50 @@ impl Shell {
     /// The page's install field.
     pub fn ext_install(&mut self, text: &str) {
         self.exts.install(text);
+    }
+
+    /// The store, when install by store id is on.
+    pub fn store(&self) -> Option<&StoreSite> {
+        self.store.as_ref()
+    }
+
+    /// The extension id of the page in front, when it is a store detail page (and the store is on).
+    pub fn store_page(&self) -> Option<String> {
+        let store = self.store.as_ref()?;
+        let page = self.page();
+        // The address it is at; while a new one loads, the one asked for.
+        let url = if page.committed.is_empty() {
+            &page.url
+        } else {
+            &page.committed
+        };
+        store.detail_id(url).or_else(|| store.detail_id(&page.url))
+    }
+
+    /// The extensions page's "Get extensions": the store's home opens in a new tab in front.
+    pub fn ext_get(&mut self) -> Vec<UiAct> {
+        let Some(home) = self.store.as_ref().map(|s| s.home.clone()) else {
+            return Vec::new();
+        };
+        self.close_extensions();
+        let id = self.new_tab(&home, Place::End, true);
+        self.focus_when_ready = Some(id);
+        vec![UiAct::FocusPage]
+    }
+
+    /// The address row's "Add to Flare Browser" on a store detail page: the extensions page opens and that id is
+    /// installed the usual way (fetched, its signature checked against the id, then the prompt with what it asks
+    /// for). Nothing on any other page.
+    pub fn store_add(&mut self) -> Vec<UiAct> {
+        let Some(id) = self.store_page() else {
+            return Vec::new();
+        };
+        let mut acts = Vec::new();
+        if !self.exts.is_open() {
+            acts = self.toggle_extensions();
+        }
+        self.exts.install(&id);
+        acts
     }
 
     /// The prompt's Add, or its Cancel.
@@ -5020,6 +5101,65 @@ mod tests {
         });
         let x = Extensions::new(PathBuf::from(r"C:\p\extensions"), reg, now);
         (s.with_extensions(x), fake, seen)
+    }
+
+    const STORE_ID: &str = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
+
+    #[test]
+    fn get_extensions_opens_the_store_in_a_new_tab_in_front_only_when_the_store_is_on() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        assert!(s.ext_get().is_empty(), "the store is off: nothing opens");
+        assert_eq!(s.tabs().len(), 1);
+        let mut s = s.with_store(Some(StoreSite::new(None)));
+        s.toggle_extensions();
+        assert_eq!(s.ext_get(), vec![UiAct::FocusPage]);
+        assert!(!s.exts().is_open(), "the extensions page closes");
+        assert_eq!(s.tabs().len(), 2);
+        assert_eq!(s.active(), Some(order(&s)[1].as_str()));
+        assert_eq!(s.page().url, fb_ext::store::STORE_HOME);
+        // The e2e's fake store: its own home.
+        assert_eq!(
+            StoreSite::new(Some("http://127.0.0.1:9".into())).home,
+            "http://127.0.0.1:9/"
+        );
+    }
+
+    #[test]
+    fn a_store_detail_page_offers_add_and_installs_its_id_through_the_prompt() {
+        let (s, _fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::new(None)));
+        s.open("https://example.com/", rect(800));
+        drain(&mut s, &seen);
+        assert!(!s.view().store_add);
+        assert!(s.store_add().is_empty(), "no store page: nothing");
+        assert!(s.take_ext_jobs().is_empty());
+        let page = format!("https://chromewebstore.google.com/detail/dark-reader/{STORE_ID}?hl=en");
+        assert!(s.submit_address(&page));
+        drain(&mut s, &seen);
+        assert!(s.view().store_add, "the address row offers Add");
+        assert_eq!(s.store_page().as_deref(), Some(STORE_ID));
+        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
+        assert!(s.exts().is_open(), "the extensions page shows the prompt");
+        assert!(s.exts().busy());
+        assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(STORE_ID.into())]);
+        // Pressed again while it is under way: nothing more.
+        assert!(s.store_add().is_empty());
+        assert!(s.take_ext_jobs().is_empty());
+    }
+
+    #[test]
+    fn with_the_store_off_a_store_page_offers_nothing() {
+        let (mut s, _fake, seen) = shell();
+        s.open(
+            &format!("https://chromewebstore.google.com/detail/x/{STORE_ID}"),
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        assert!(!s.view().store_add);
+        assert!(s.store_add().is_empty());
+        assert!(s.take_ext_jobs().is_empty());
     }
 
     #[test]

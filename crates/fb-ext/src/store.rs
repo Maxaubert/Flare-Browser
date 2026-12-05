@@ -7,7 +7,8 @@
 //! the CRX's signatures must prove the id that was asked for ([`crate::verify`]): another extension, or a changed
 //! file, is refused before anything is written.
 //!
-//! The store's terms for a browser that is not Chrome are not checked (spec section 14, an open decision).
+//! Install by store id is on in a normal run (Max's yes, 2026-12-05). The store's terms for a browser that is not
+//! Chrome were not checked (spec section 14).
 
 use std::io::Read;
 use std::time::Duration;
@@ -46,6 +47,29 @@ pub fn store_id(text: &str) -> Option<String> {
     };
     let id = rest.rsplit('/').next()?;
     is_id(id).then(|| id.to_string())
+}
+
+/// The store's home page, opened by the extensions page's "Get extensions".
+pub const STORE_HOME: &str = "https://chromewebstore.google.com/";
+
+/// The extension id of a store detail page at `url` (the page in front), for the address row's "Add to Flare
+/// Browser": a store link as [`store_id`] reads it (never a bare id: that is no page), or, when `site` is given
+/// (the e2e's fake store, no trailing `/`), `<site>/detail/<name>/<id>`. None for any other page.
+pub fn detail_page_id(url: &str, site: Option<&str>) -> Option<String> {
+    let url = url.trim();
+    if let Some(rest) = site
+        .filter(|s| !s.is_empty())
+        .and_then(|s| url.strip_prefix(s))
+        .and_then(|r| r.strip_prefix("/detail/"))
+    {
+        let end = rest.find(['?', '#']).unwrap_or(rest.len());
+        let id = rest[..end].trim_end_matches('/').rsplit('/').next()?;
+        return is_id(id).then(|| id.to_string());
+    }
+    if is_id(url) {
+        return None;
+    }
+    store_id(url)
 }
 
 /// The host (lower case) and path of an `https://` address with no user, port or odd characters.
@@ -152,6 +176,44 @@ mod tests {
         ] {
             assert_eq!(store_id(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_detail_page_is_the_stores_own_or_the_tests_site() {
+        let page = format!("https://chromewebstore.google.com/detail/dark-reader/{ID}?hl=en");
+        assert_eq!(detail_page_id(&page, None).as_deref(), Some(ID));
+        assert_eq!(
+            detail_page_id(&page, Some("http://127.0.0.1:9")).as_deref(),
+            Some(ID)
+        );
+        // A bare id, the store's home, a search and other sites are no detail page.
+        for not in [
+            ID.to_string(),
+            STORE_HOME.to_string(),
+            "https://chromewebstore.google.com/search/dark".to_string(),
+            format!("https://example.com/detail/x/{ID}"),
+            format!("http://127.0.0.1:9/detail/x/{ID}"),
+        ] {
+            assert_eq!(detail_page_id(&not, None), None, "{not}");
+        }
+        // The e2e's fake store: its own detail pages only.
+        let site = Some("http://127.0.0.1:9");
+        assert_eq!(
+            detail_page_id(&format!("http://127.0.0.1:9/detail/fb-probe/{ID}#x"), site).as_deref(),
+            Some(ID)
+        );
+        assert_eq!(
+            detail_page_id(&format!("http://127.0.0.1:9/detail/{ID}/"), site).as_deref(),
+            Some(ID)
+        );
+        assert_eq!(
+            detail_page_id("http://127.0.0.1:9/detail/x/nope", site),
+            None
+        );
+        assert_eq!(
+            detail_page_id(&format!("http://127.0.0.1:90/detail/x/{ID}"), site),
+            None
+        );
     }
 
     #[test]
