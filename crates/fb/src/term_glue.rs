@@ -17,6 +17,9 @@ use crate::{AppWindow, Ctl, TermTabItem, TermWindow, with_ctl};
 
 /// How often the panel looks for output while it is open.
 const TICK: Duration = Duration::from_millis(16);
+/// How often it looks while hidden, with nothing due: only for shells that ended (`exit`), so a hidden panel costs
+/// next to nothing.
+const IDLE_TICK: Duration = Duration::from_millis(500);
 /// A dock change is written this long after the last one (a splitter drag writes once, at its end).
 const SETTINGS_DELAY: Duration = Duration::from_millis(400);
 /// The largest settings file read.
@@ -131,6 +134,23 @@ impl Ctl {
         self.term.dock.move_to(place);
         self.place_terminal();
         self.focus_terminal();
+        self.set_tick_rate();
+    }
+
+    /// The timer runs fast while the panel shows or something is due (a settings write, the e2e state, the
+    /// detached window's styles), else slowly.
+    fn set_tick_rate(&self) {
+        let Some(timer) = self.term.timer.as_ref() else {
+            return;
+        };
+        let fast = self.term.dock.open
+            || self.term.settings_due.is_some()
+            || self.term.state_owed
+            || (self.term.window.is_some() && !self.term.window_styled);
+        let want = if fast { TICK } else { IDLE_TICK };
+        if timer.interval() != want {
+            timer.set_interval(want);
+        }
     }
 
     fn hide_terminal(&mut self) {
@@ -169,6 +189,8 @@ impl Ctl {
         };
         let detached = self.term.dock.open && self.term.dock.place == Place::Detached;
         if detached && self.term.window.is_none() {
+            // The hidden docked body lets go of the main window's focus: its keys are the browser's again.
+            app.invoke_blur_address();
             self.open_term_window();
         } else if !detached && let Some(w) = self.term.window.take() {
             self.save_detached_size(&w);
@@ -241,6 +263,7 @@ impl Ctl {
 
     fn settings_changed(&mut self) {
         self.term.settings_due = Some(Instant::now() + SETTINGS_DELAY);
+        self.set_tick_rate();
     }
 
     /// Writes `settings.json` now (the dock as it stands), keeping any other key the file holds.
@@ -274,6 +297,8 @@ impl Ctl {
     /// The detached window: made, wired like the docked panel, shown (under the e2e parked off-screen and
     /// unfocusable, like the main window).
     fn open_term_window(&mut self) {
+        // Owned by the main window from birth (the attributes hook): no taskbar button, minimised with it.
+        crate::set_window_owner(self.hwnd);
         let w = match TermWindow::new() {
             Ok(w) => w,
             Err(e) => {
@@ -378,6 +403,9 @@ impl Ctl {
             ),
         };
         let showing = self.term.dock.open;
+        if showing && panel.find_tick(now) {
+            changed = true;
+        }
         if showing && w > 0 && h > 0 {
             panel.view.set_scale(scale);
             panel.set_body(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
@@ -391,7 +419,21 @@ impl Ctl {
                 changed = true;
             }
         }
-        // The tab row.
+        if showing {
+            self.term_rows();
+        }
+        self.term_state_due(changed, now);
+        self.set_tick_rate();
+    }
+
+    /// The tab row, the status line and the find readout, from the panel.
+    fn term_rows(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let Some(panel) = self.term.panel.as_ref() else {
+            return;
+        };
         let items: Vec<TermTabItem> = panel
             .tabs
             .iter()
@@ -432,7 +474,11 @@ impl Ctl {
                 app.set_term_find_readout(readout.into());
             }
         }
-        // A change inside the gap is not lost: it is written on a later tick.
+    }
+
+    /// The e2e state, when output changed the screen: at most every [`STATE_GAP`]. A change inside the gap is not
+    /// lost: it is written on a later tick.
+    fn term_state_due(&mut self, changed: bool, now: Instant) {
         if changed && self.hook.is_some() {
             self.term.state_owed = true;
         }
@@ -487,6 +533,11 @@ impl Ctl {
             1 => PointerKind::Move,
             _ => PointerKind::Up,
         };
+        if kind == PointerKind::Down {
+            // A click on the body takes the keys from the page too: Slint's focus alone leaves Win32's focus in the
+            // page's WebView2 child.
+            self.focus_terminal();
+        }
         let Some(panel) = self.term.panel.as_mut() else {
             return;
         };
@@ -648,6 +699,12 @@ pub fn wire_term(app: &AppWindow) {
 /// While it is busy (an e2e command dispatching keys through the window) the key waits in [`PENDING`] behind it,
 /// in order, and counts as taken: every key on the terminal's body is the terminal's.
 fn term_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+    // Ctrl+` by its physical key (read now, while it is down): on a layout whose key left of 1 types another
+    // character it still hides the panel, as it opens it from the page.
+    if ctrl && !shift && !alt && crate::slint_vk(text, ctrl) == Some(fb_tabs::keymap::vk::OEM_3) {
+        with_ctl(Ctl::toggle_terminal);
+        return true;
+    }
     let ctl = crate::CTL.with(|c| c.borrow().clone());
     let Some(ctl) = ctl else { return false };
     match ctl.try_borrow_mut() {

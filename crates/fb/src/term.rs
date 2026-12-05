@@ -4,10 +4,12 @@
 //! Nothing here exists before the person first opens the panel: no PTY, no shell, no font database (spec 10.1,
 //! lever 5). Each tab has one worker thread that starts the shell (the start blocks) and then reads its output,
 //! and one writer thread that owns the pipe into the shell, so the UI thread never waits on the console host.
-//! A quit ends every shell with a time limit ([`Panel::close_within`]).
+//! A quit ends every shell with a time limit ([`Panel::close_within`]): the UI thread waits for them at most 2 s,
+//! once, at the end. The first open loads the font database on the UI thread (one time, logged with its
+//! duration).
 
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -29,6 +31,10 @@ use fb_term::pty::{PortableSpawner, PtyProcess, PtySpawner, SpawnSpec};
 
 /// The longest paste written to a shell, in UTF-16 units (a bigger clipboard text is refused).
 pub const PASTE_MAX: usize = 1 << 20;
+/// How long a find keystroke may count matches on the UI thread before the tick takes over.
+const FIND_BURST: Duration = Duration::from_millis(8);
+/// The shortest gap between two recounts of the find matches while output arrives.
+const FIND_REFRESH_GAP: Duration = Duration::from_millis(200);
 /// The rows of the screen the e2e state carries (the last ones of the live screen).
 const STATE_ROWS: usize = 60;
 
@@ -45,6 +51,8 @@ struct Shared {
     pid: AtomicU32,
     /// Output (or an end) arrived since the last paint.
     dirty: AtomicBool,
+    /// Chunks of output read so far (find counts again when it moves).
+    output: AtomicU64,
     /// The shell has ended, or never started.
     ended: AtomicBool,
     /// The tab is being closed: a shell that starts now is ended at once.
@@ -128,6 +136,7 @@ impl TermTab {
             pty: Mutex::new(None),
             pid: AtomicU32::new(0),
             dirty: AtomicBool::new(true),
+            output: AtomicU64::new(0),
             ended: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             error: Mutex::new(None),
@@ -170,6 +179,11 @@ impl TermTab {
     /// Takes the "output arrived" mark.
     pub fn take_dirty(&self) -> bool {
         self.shared.dirty.swap(false, Ordering::SeqCst)
+    }
+
+    /// Chunks of output read so far.
+    pub fn output_count(&self) -> u64 {
+        self.shared.output.load(Ordering::SeqCst)
     }
 
     pub fn mark_dirty(&self) {
@@ -335,6 +349,10 @@ fn run_shell(
     // An empty write wakes the writer, so it takes the pipe and writes what was typed early.
     sh.send(Vec::new());
     let Some(mut reader) = reader else {
+        // The shell and its console host end now; the tab stays to show why.
+        if let Some(mut p) = lk(&sh.pty).take() {
+            p.kill();
+        }
         fail("The terminal has no output.".into());
         return;
     };
@@ -358,6 +376,7 @@ fn run_shell(
                 _ => {}
             }
         }
+        sh.output.fetch_add(1, Ordering::SeqCst);
         sh.dirty.store(true, Ordering::SeqCst);
     }
     sh.ended.store(true, Ordering::SeqCst);
@@ -381,8 +400,8 @@ pub fn key_event(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<KeyEv
     let (key, code) = match ch {
         '\r' | '\n' => named("Enter")?,
         '\t' => named("Tab")?,
-        // Shift+Tab, as Slint names it.
-        '\u{19}' => named("Tab")?,
+        // Shift+Tab, as Slint names it (Shift is held). With Ctrl and no Shift it is Ctrl+Y as a control character.
+        '\u{19}' if shift || !ctrl => named("Tab")?,
         '\u{8}' => named("Backspace")?,
         '\u{7f}' => named("Delete")?,
         '\u{1b}' => named("Escape")?,
@@ -428,7 +447,7 @@ pub fn key_event(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<KeyEv
     };
     let mut e = KeyEvent::new(&key, &code);
     e.ctrl = ctrl;
-    e.shift = shift || ch == '\u{19}';
+    e.shift = shift || (ch == '\u{19}' && key == "Tab");
     e.alt = alt;
     // Printable keys carry their text (the encoder sends it); named keys and Ctrl chords do not.
     if key.chars().count() == 1 && !ctrl {
@@ -588,6 +607,9 @@ pub struct Panel {
     /// The panel's find row: open, and its text.
     pub find_open: bool,
     pub find_query: String,
+    /// The active tab's output count the find matches were last counted at, and when they are counted again.
+    find_seen: u64,
+    find_refresh_at: Option<Instant>,
     /// The e2e's clipboard (a test never touches the person's own).
     pub e2e_clip: Option<String>,
     /// Frames painted, for the e2e.
@@ -607,6 +629,8 @@ impl Panel {
             anchor: None,
             find_open: false,
             find_query: String::new(),
+            find_seen: 0,
+            find_refresh_at: None,
             e2e_clip: None,
             frames: 0,
         }
@@ -675,6 +699,8 @@ impl Panel {
                     while !tab.finished() && t0.elapsed() < Duration::from_secs(30) {
                         std::thread::sleep(Duration::from_millis(50)); // sync-ok: a reaper thread
                     }
+                    // After 30 s the reaper gives up: what is left of the tab is dropped here, its threads
+                    // detached (the job ends them with the process).
                     tab.reap();
                 });
         }
@@ -849,18 +875,55 @@ impl Panel {
         if let Some((_, Some(scroll))) = found {
             emu.scroll_view(-scroll);
         }
-        // The count walks in slices; a panel this size finishes it at once.
+        // The count walks in time-boxed slices: a few now (a panel this size usually finishes in them), the rest
+        // one per tick ([`Panel::find_tick`]), so a long scrollback never holds the UI thread or the reader.
         let clock = Instant::now();
         let now = move || clock.elapsed().as_secs_f64() * 1000.0;
-        let mut slices = 0;
-        while emu.find_busy() && slices < 10_000 {
+        while emu.find_busy() && clock.elapsed() < FIND_BURST {
             if let Some(scroll) = emu.find_step(&now) {
                 emu.scroll_view(-scroll);
             }
-            slices += 1;
         }
         drop(emu);
+        self.find_seen = tab.output_count();
+        self.find_refresh_at = None;
         tab.mark_dirty();
+    }
+
+    /// The panel's tick for find: new output counts the matches again (at most every [`FIND_REFRESH_GAP`]), and a
+    /// count still running takes one slice. True when the screen changed.
+    pub fn find_tick(&mut self, now: Instant) -> bool {
+        if !self.find_open || self.find_query.is_empty() {
+            return false;
+        }
+        let Some(tab) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let out = tab.output_count();
+        if out != self.find_seen {
+            self.find_seen = out;
+            self.find_refresh_at.get_or_insert(now + FIND_REFRESH_GAP);
+        }
+        let mut emu = tab.emu();
+        let mut changed = false;
+        if self.find_refresh_at.is_some_and(|t| now >= t) {
+            self.find_refresh_at = None;
+            emu.find_refresh();
+            changed = true;
+        }
+        if emu.find_busy() {
+            let clock = Instant::now();
+            let ms = move || clock.elapsed().as_secs_f64() * 1000.0;
+            if let Some(scroll) = emu.find_step(&ms) {
+                emu.scroll_view(-scroll);
+            }
+            changed = true;
+        }
+        drop(emu);
+        if changed {
+            tab.mark_dirty();
+        }
+        changed
     }
 
     pub fn find_close(&mut self) {
@@ -938,7 +1001,7 @@ impl Panel {
                 })
             })
             .collect();
-        let (screen, cols, rows) = match self.tabs.get(self.active) {
+        let (screen, cols, rows, scrolled, history) = match self.tabs.get(self.active) {
             Some(t) => {
                 let emu = t.emu();
                 let rows = emu.view_rows();
@@ -946,9 +1009,15 @@ impl Panel {
                 let lines: Vec<String> = (from..rows)
                     .map(|r| emu.row_text(i32::try_from(r).unwrap_or(0)))
                     .collect();
-                (lines, emu.cols(), rows)
+                (
+                    lines,
+                    emu.cols(),
+                    rows,
+                    emu.display_offset(),
+                    emu.history_size(),
+                )
             }
-            None => (Vec::new(), 0, 0),
+            None => (Vec::new(), 0, 0, 0, 0),
         };
         let m = self.view.metrics();
         let cell = [m.cell_w, m.cell_h, m.padding];
@@ -958,6 +1027,9 @@ impl Panel {
             "screen": screen,
             "cols": cols,
             "rows": rows,
+            // The scrollback: lines the view is scrolled up from the bottom, and lines held above the screen.
+            "scrolled": scrolled,
+            "history": history,
             "body": [self.body.0, self.body.1],
             "frames": self.frames,
             "find_open": self.find_open,
@@ -1058,6 +1130,22 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn ctrl_y_as_a_control_character_is_not_shift_tab() {
+        let e = key_event("\u{19}", true, false, false).unwrap();
+        assert_eq!(
+            (e.key.as_str(), e.code.as_str(), e.ctrl),
+            ("y", "KeyY", true)
+        );
+        let e = key_event("\u{19}", false, true, false).unwrap();
+        assert_eq!((e.key.as_str(), e.shift), ("Tab", true));
+        let e = key_event("\u{19}", true, true, false).unwrap();
+        assert_eq!(e.key, "Tab");
+        // Ctrl+H as U+0008 is Ctrl+Backspace, which the encoder sends as ^H (0x08), as Ctrl+H.
+        let e = key_event("\u{8}", true, false, false).unwrap();
+        assert_eq!((e.key.as_str(), e.ctrl), ("Backspace", true));
     }
 
     #[test]

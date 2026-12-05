@@ -175,6 +175,8 @@ pub enum Cmd {
     },
     /// The panel's find row: open with this text.
     TermFind(String),
+    /// A wheel turn on the panel's body, in Slint's units (positive: up, into the scrollback).
+    TermWheel(i32),
     /// The detached window's own close (its title bar's X).
     TermCloseWindow,
     /// A key with its modifiers into the panel's key handler (the one its body's key callback calls): `"key"` is
@@ -315,6 +317,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             ctrl: v["ctrl"].as_bool().unwrap_or(false),
         },
         "term-find" => Cmd::TermFind(v["text"].as_str()?.to_string()),
+        "term-wheel" => Cmd::TermWheel(i32::try_from(v["dy"].as_i64()?).ok()?),
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {
             text: v["key"]

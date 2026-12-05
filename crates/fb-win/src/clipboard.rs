@@ -98,6 +98,35 @@ pub fn set_text(text: &str) -> Result<(), String> {
     result
 }
 
+/// The text in a global block of UTF-16 units, up to its first zero or its end, when the block holds at most
+/// `max_units` units and a zero (its size is looked at first: a bigger block is never read). None for a null handle.
+///
+/// # Safety
+/// `h` is null or a live global memory handle that no other thread frees while this runs.
+#[cfg(windows)]
+unsafe fn read_text_block(h: *mut core::ffi::c_void, max_units: usize) -> Option<String> {
+    if h.is_null() {
+        return None;
+    }
+    // SAFETY: `h` is a live global handle (the caller's promise); the block is locked while it is read and its size
+    // bounds every read.
+    unsafe {
+        let units = GlobalSize(h) / std::mem::size_of::<u16>();
+        if units > max_units.saturating_add(1) {
+            return None;
+        }
+        let p = GlobalLock(h).cast::<u16>();
+        if p.is_null() {
+            return None;
+        }
+        let all = std::slice::from_raw_parts(p, units);
+        let len = all.iter().position(|&c| c == 0).unwrap_or(units);
+        let s = String::from_utf16_lossy(&all[..len]);
+        GlobalUnlock(h);
+        Some(s)
+    }
+}
+
 /// The text on the clipboard, at most `max_units` UTF-16 units (the block's size is looked at first: a bigger text is
 /// refused, never copied whole). None when there is no text, the clipboard is busy, or the text is too long.
 #[cfg(windows)]
@@ -116,30 +145,9 @@ pub fn get_text(max_units: usize) -> Option<String> {
     if !opened {
         return None;
     }
-    // SAFETY: the clipboard is open on this thread; the handle is checked for null, the block is locked while it is
-    // read and its size bounds every read; the clipboard is closed exactly once below.
-    let text = unsafe {
-        let h = GetClipboardData(CF_UNICODETEXT);
-        if h.is_null() {
-            None
-        } else {
-            let units = GlobalSize(h) / std::mem::size_of::<u16>();
-            if units > max_units.saturating_add(1) {
-                None
-            } else {
-                let p = GlobalLock(h).cast::<u16>();
-                if p.is_null() {
-                    None
-                } else {
-                    let all = std::slice::from_raw_parts(p, units);
-                    let len = all.iter().position(|&c| c == 0).unwrap_or(units);
-                    let s = String::from_utf16_lossy(&all[..len]);
-                    GlobalUnlock(h);
-                    Some(s)
-                }
-            }
-        }
-    };
+    // SAFETY: the clipboard is open on this thread, so the handle it gives stays valid until it is closed, exactly
+    // once, below.
+    let text = unsafe { read_text_block(GetClipboardData(CF_UNICODETEXT), max_units) };
     // SAFETY: opened above on this thread.
     unsafe {
         CloseClipboard();
@@ -150,6 +158,38 @@ pub fn get_text(max_units: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The paste's read, on blocks of our own (the person's clipboard is never touched).
+    #[cfg(windows)]
+    #[test]
+    fn a_text_block_is_read_only_when_it_is_small_enough() {
+        let read = |text: &str, size: usize, max: usize| {
+            let wide = utf16_with_nul(text);
+            let block = alloc_text_block(&wide, size).expect("a small block");
+            // SAFETY: the block is ours and live until it is freed just below.
+            let got = unsafe { read_text_block(block, max) };
+            // SAFETY: made above, never handed to the clipboard.
+            unsafe { GlobalFree(block) };
+            got
+        };
+        let size = |t: &str| (t.encode_utf16().count() + 1) * 2;
+        assert_eq!(
+            read("fb-paste", size("fb-paste"), 100).as_deref(),
+            Some("fb-paste")
+        );
+        assert_eq!(read("abc", size("abc"), 3).as_deref(), Some("abc"));
+        // One unit over the limit: refused, never copied.
+        assert_eq!(read("abcd", size("abcd"), 3), None);
+        // A block bigger than its text: the text ends at the first zero.
+        assert_eq!(read("hi", 64, 100).as_deref(), Some("hi"));
+        // Non-ASCII text survives the round trip.
+        assert_eq!(
+            read("bl\u{e5}b\u{e6}r", 64, 100).as_deref(),
+            Some("bl\u{e5}b\u{e6}r")
+        );
+        // SAFETY: a null handle is allowed.
+        assert_eq!(unsafe { read_text_block(std::ptr::null_mut(), 10) }, None);
+    }
 
     #[cfg(windows)]
     #[test]

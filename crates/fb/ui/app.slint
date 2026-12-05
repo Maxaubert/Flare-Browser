@@ -163,7 +163,8 @@ export component AppWindow inherits Window {
     out property <int> panel-h: root.term-docked ? round((term.absolute-position.y + term.height) / 1phx) - self.panel-y : 0;
     out property <int> term-body-w: round(term.body-w / 1phx);
     out property <int> term-body-h: round(term.body-h / 1phx);
-    out property <bool> term-focused: term.has-focus || term.find-focused;
+    // Only a docked panel holds the main window's keys: once detached, its hidden body never does.
+    out property <bool> term-focused: root.term-docked && (term.has-focus || term.find-focused);
     // Where the first tab row starts (logical pixels, window coordinates), for the drag's lanes.
     out property <length> list-top: side.list-top;
     out property <bool> address-focused: bar.input-has-focus;

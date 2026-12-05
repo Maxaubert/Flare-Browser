@@ -102,8 +102,28 @@ pub mod vk {
     pub const BROWSER_FORWARD: u32 = 0xA7;
     pub const BROWSER_REFRESH: u32 = 0xA8;
     pub const CONTROL: u32 = 0x11;
-    /// The key left of 1 (` and ~ on a US layout): VK_OEM_3.
+    /// The key left of 1 (` and ~ on a US layout): VK_OEM_3. In the chord table it means that physical key on
+    /// every layout ([`layout_free_vk`]).
     pub const OEM_3: u32 = 0xC0;
+}
+
+/// The scan code of the key left of 1 (`KeyCode::Backquote`), the same on every layout.
+pub const BACKQUOTE_SCAN: u32 = 0x29;
+
+/// The virtual-key code the chord table reads for a key the page saw: the key left of 1 is [`vk::OEM_3`] by its scan
+/// code whatever the layout calls it (VK_OEM_5 on a Nordic layout), and a key the layout calls VK_OEM_3 elsewhere
+/// (the Ø key on a Norwegian layout) is no chord key (0). A key with no scan code (made up by a program) keeps its
+/// code.
+pub fn layout_free_vk(vk: u32, scan: u32, extended: bool) -> u32 {
+    if scan == 0 {
+        vk
+    } else if scan == BACKQUOTE_SCAN && !extended {
+        vk::OEM_3
+    } else if vk == vk::OEM_3 {
+        0
+    } else {
+        vk
+    }
 }
 
 /// The chord a key press is, if it is one.
@@ -332,6 +352,23 @@ mod tests {
         assert_eq!(chord_of(&ctrl(vk::OEM_3)), Some(Chord::Terminal));
         assert_eq!(vk_of_slint("`"), Some(vk::OEM_3));
         assert_eq!(chord_of(&Key::new(vk::OEM_3, false, false, false)), None);
+    }
+
+    #[test]
+    fn the_terminal_key_is_the_key_left_of_1_on_every_layout() {
+        // US: VK_OEM_3 on scan 0x29.
+        assert_eq!(layout_free_vk(vk::OEM_3, BACKQUOTE_SCAN, false), vk::OEM_3);
+        // Norwegian: the key left of 1 is VK_OEM_5, and VK_OEM_3 is the Ø key (scan 0x27).
+        assert_eq!(layout_free_vk(0xDC, BACKQUOTE_SCAN, false), vk::OEM_3);
+        assert_eq!(layout_free_vk(vk::OEM_3, 0x27, false), 0);
+        assert_eq!(
+            chord_of(&ctrl(layout_free_vk(vk::OEM_3, 0x27, false))),
+            None
+        );
+        // Other keys and keys with no scan code keep their code.
+        assert_eq!(layout_free_vk(vk::T, 0x14, false), vk::T);
+        assert_eq!(layout_free_vk(vk::OEM_3, 0, false), vk::OEM_3);
+        assert_eq!(layout_free_vk(0xDC, BACKQUOTE_SCAN, true), 0xDC);
         assert_eq!(vk_of_slint("\u{F706}"), Some(vk::F3));
     }
 

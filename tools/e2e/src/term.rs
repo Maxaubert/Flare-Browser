@@ -308,9 +308,20 @@ pub fn detach(ctx: &Ctx) -> Result<(), String> {
     run_line(&mut run, "echo fb-back", "fb-back")?;
     // Out again, then the window's own close: docked again, hidden.
     run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
-    run.wait_for("the detached window again", WAIT, |s| {
-        !term(s)["window"].is_null()
+    let s = run.wait_for("the detached window again", WAIT, |s| {
+        let w = &term(s)["window"];
+        w["styled"] == true && w["hwnd"].as_i64().unwrap_or(0) != 0
     })?;
+    check_park(&s)?;
+    let problems = term(&s)["window"]["problems"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if !problems.is_empty() {
+        return Err(format!(
+            "the second detached window is not headless: {problems:?}"
+        ));
+    }
     run.cmd(json!({"do": "term-close-window"}))?;
     let s = run.wait_for("the window closed and the panel hidden", WAIT, |s| {
         term(s)["window"].is_null() && term(s)["open"] == false && term(s)["place"] != "detached"
@@ -484,6 +495,47 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
             )
         })?;
     println!("  find fb-sel: {}", panel(&s)["find_readout"]);
+    // New output counts again while the row stays open: one more line and its output make six.
+    run_line(&mut run, "echo fb-sel", "fb-sel")?;
+    run.wait_for("the find count after new output", WAIT, |s| {
+        panel(s)["find_readout"]
+            .as_str()
+            .is_some_and(|r| r.ends_with(" of 6"))
+    })
+    .map_err(|e| {
+        format!(
+            "{e}\n  readout: {}",
+            run.state()
+                .map(|s| panel(&s)["find_readout"].clone())
+                .unwrap_or_default()
+        )
+    })?;
+
+    // Scrollback: 200 lines, then Shift+PageUp and Shift+PageDown, and the wheel up and down.
+    run_line(
+        &mut run,
+        "cmd /c \"for /L %i in (1,1,200) do @echo fb-line-%i\"",
+        "fb-line-200",
+    )?;
+    run.wait_for("the scrollback filled", WAIT, |s| {
+        panel(s)["history"].as_u64().unwrap_or(0) >= 100
+    })?;
+    run.cmd(json!({"do": "term-key", "key": "\u{F72C}", "shift": true}))?;
+    run.wait_for("Shift+PageUp scrolled up", WAIT, |s| {
+        panel(s)["scrolled"].as_u64().unwrap_or(0) > 0
+    })?;
+    run.cmd(json!({"do": "term-key", "key": "\u{F72D}", "shift": true}))?;
+    run.wait_for("Shift+PageDown back at the bottom", WAIT, |s| {
+        panel(s)["scrolled"] == 0
+    })?;
+    run.cmd(json!({"do": "term-wheel", "dy": 120}))?;
+    run.wait_for("the wheel scrolled up", WAIT, |s| {
+        panel(s)["scrolled"].as_u64().unwrap_or(0) > 0
+    })?;
+    run.cmd(json!({"do": "term-wheel", "dy": -1200}))?;
+    run.wait_for("the wheel back at the bottom", WAIT, |s| {
+        panel(s)["scrolled"] == 0
+    })?;
 
     // A link: Ctrl+click on a printed web address opens it as a browser tab.
     let url = format!("{}/boot?from=term", ctx.base);

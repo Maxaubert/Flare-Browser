@@ -180,6 +180,44 @@ fn e2e_attributes(
         .with_position(slint::winit_030::winit::dpi::PhysicalPosition::new(x, y))
 }
 
+/// The virtual-key code of a key Slint reports (`keymap::vk_of_slint`). With Ctrl, the key left of 1 is
+/// [`keymap::vk::OEM_3`] by its scan code whatever the layout types with it, as on the page's path
+/// (`keymap::layout_free_vk`): Slint gives no scan code, so the key's state is read. Call it in Slint's own key
+/// callback, while the key is down.
+pub(crate) fn slint_vk(text: &str, ctrl: bool) -> Option<u32> {
+    if ctrl && fb_win::keyboard::scan_down(keymap::BACKQUOTE_SCAN) {
+        return Some(keymap::vk::OEM_3);
+    }
+    keymap::vk_of_slint(text)
+}
+
+/// The main window's HWND once it exists: every later window (the detached terminal) is made owned by it, so it
+/// has no taskbar button of its own, stays above the main window and is hidden with it (spec section 11).
+static OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Names the owner of every window made from now on (0: none).
+pub(crate) fn set_window_owner(hwnd: isize) {
+    OWNER.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Every window's attributes: under `--e2e` born parked ([`e2e_attributes`]), and owned by the main window once
+/// there is one ([`set_window_owner`]).
+fn window_attributes(
+    attributes: slint::winit_030::winit::window::WindowAttributes,
+    e2e: bool,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+    let attributes = if e2e {
+        e2e_attributes(attributes)
+    } else {
+        attributes
+    };
+    match OWNER.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => attributes,
+        owner => attributes.with_owner_window(owner),
+    }
+}
+
 /// The page area in device pixels, as the window lays it out now.
 fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
     fb_web::url::PhysRect {
@@ -800,14 +838,12 @@ impl Ctl {
         hook.write(&state);
     }
 
-    /// A key the window's widgets did not take, as Slint names it.
-    fn slint_key(&mut self, text: &str, mods: (bool, bool, bool), repeat: bool) {
+    /// A key the window's widgets did not take, as its virtual-key code ([`slint_vk`]).
+    fn slint_key(&mut self, vk: u32, mods: (bool, bool, bool), repeat: bool) {
         self.hide_tip();
-        if let Some(vk) = keymap::vk_of_slint(text) {
-            let key = Key::new(vk, mods.0, mods.1, mods.2);
-            let acts = self.shell.on_key(&key, repeat);
-            self.apply(acts);
-        }
+        let key = Key::new(vk, mods.0, mods.1, mods.2);
+        let acts = self.shell.on_key(&key, repeat);
+        self.apply(acts);
     }
 
     /// The address field's Enter: the page goes there and takes the keys back.
@@ -1116,6 +1152,7 @@ impl Ctl {
             Cmd::TermFind(text) => {
                 self.term_find(&text, None);
             }
+            Cmd::TermWheel(dy) => self.term_wheel(dy as f32),
             Cmd::TermKey {
                 text,
                 ctrl,
@@ -1285,7 +1322,7 @@ fn run(
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name("software".into())
-        .with_winit_window_attributes_hook(move |a| if e2e { e2e_attributes(a) } else { a })
+        .with_winit_window_attributes_hook(move |a| window_attributes(a, e2e))
         .select()
         .map_err(|e| format!("the window backend: {e}"))?;
     let app = AppWindow::new().map_err(|e| format!("the window: {e}"))?;
@@ -1612,7 +1649,7 @@ fn wire_tabs(app: &AppWindow) {
     app.on_key({
         let weak = app.as_weak();
         move |text, ctrl, shift, alt, repeat| {
-            let Some(vk) = keymap::vk_of_slint(&text) else {
+            let Some(vk) = slint_vk(&text, ctrl) else {
                 return false;
             };
             let key = Key::new(vk, ctrl, shift, alt);
@@ -1626,8 +1663,7 @@ fn wire_tabs(app: &AppWindow) {
             {
                 return false;
             }
-            let text = text.to_string();
-            with_ctl(move |c| c.slint_key(&text, (ctrl, shift, alt), repeat));
+            with_ctl(move |c| c.slint_key(vk, (ctrl, shift, alt), repeat));
             true
         }
     });

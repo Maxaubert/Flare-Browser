@@ -272,6 +272,11 @@ pub struct RowView {
     pub has_favicon: bool,
 }
 
+/// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
+fn page_vk(k: &fb_web::KeyPress) -> u32 {
+    fb_tabs::keymap::layout_free_vk(k.vk, k.scan, k.extended)
+}
+
 /// What the window shows, read after each call.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShellView {
@@ -1321,7 +1326,7 @@ impl Shell {
     pub fn take_keys(&mut self) {
         self.web
             .set_key_filter(std::rc::Rc::new(|k: &fb_web::KeyPress| {
-                Shell::takes_key(&Key::new(k.vk, k.ctrl, k.shift, k.alt))
+                Shell::takes_key(&Key::new(page_vk(k), k.ctrl, k.shift, k.alt))
             }));
     }
 
@@ -2025,7 +2030,10 @@ impl Shell {
             }
             WebEvent::Still { tab, token, png } => self.still_arrived(&tab, token, png),
             WebEvent::Key { key, .. } => {
-                return self.on_key(&Key::new(key.vk, key.ctrl, key.shift, key.alt), key.repeat);
+                return self.on_key(
+                    &Key::new(page_vk(&key), key.ctrl, key.shift, key.alt),
+                    key.repeat,
+                );
             }
             WebEvent::NewTab { tab, url } => {
                 if let Some(p) = self.pages.get_mut(&tab) {

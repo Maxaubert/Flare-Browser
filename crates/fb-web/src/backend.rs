@@ -26,6 +26,10 @@ pub type Sink = Arc<dyn Fn(WebEvent) + Send + Sync>;
 pub struct KeyPress {
     /// The Win32 virtual-key code.
     pub vk: u32,
+    /// The key's scan code (0 when a program made the key up) and whether it is an extended key: the physical
+    /// key, whatever the layout calls it.
+    pub scan: u32,
+    pub extended: bool,
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
