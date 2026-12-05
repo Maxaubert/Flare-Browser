@@ -256,6 +256,8 @@ pub struct UiFacts {
     pub sidebar_w: i32,
     /// The window's client size (device pixels).
     pub window: (i32, i32),
+    /// The window's scale (device pixels per logical pixel).
+    pub scale: f32,
     /// The tab menu is drawn.
     pub menu_shown: bool,
     /// A still is drawn in the page area, and whether it holds a picture.
@@ -294,6 +296,7 @@ pub fn tabs_json(shell: &Shell) -> Value {
                 v["can_forward"] = json!(page.can_forward);
                 v["favicon"] = json!(page.favicon.as_ref().map(Vec::len));
                 v["opened"] = json!(page.opened);
+                v["asleep"] = json!(shell.is_asleep(&t.id));
                 v["probe"] = probe_json(web.probe(&t.id).as_ref());
                 v
             })
@@ -363,6 +366,13 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["mru"] = json!(shell.tabs().mru());
     v["walking"] = json!(shell.walking());
     v["controllers"] = json!(web.controllers());
+    v["closed"] = json!(
+        shell
+            .closed()
+            .iter()
+            .map(|c| c.tab.url.clone())
+            .collect::<Vec<_>>()
+    );
     let b = shell.bounds();
     v["bounds"] = json!([b.x, b.y, b.w, b.h]);
     v["sidebar"] = json!({
@@ -383,6 +393,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "address_focused": ui.address_focused,
         "page_rect": [ui.page_rect.0, ui.page_rect.1, ui.page_rect.2, ui.page_rect.3],
         "window": [ui.window.0, ui.window.1],
+        "scale": ui.scale,
     });
     let view = shell.view();
     v["bar"] = json!({

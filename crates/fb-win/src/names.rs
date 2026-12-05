@@ -28,6 +28,10 @@ pub const ENV_TERM_ID: &str = "FB_TERM_ID";
 pub const WINDOW_CLASS_PREFIX: &str = "FlareBrowser.";
 /// The registry prefix that a test sandbox writes under `HKCU` (never the real `Software\Classes`).
 pub const E2E_REG_PREFIX: &str = r"Software\FlareBrowserE2E\";
+/// The open tabs, the closed-tab list and the sidebar, inside the profile folder (spec section 6).
+pub const SESSION_FILE: &str = "session.json";
+/// The window's size, position and maximised flag, inside the profile folder.
+pub const WINDOW_FILE: &str = "window.json";
 /// The e2e hook's folder, inside the profile folder (only under `--e2e`).
 pub const E2E_FOLDER: &str = "e2e";
 /// The state file the app writes in the e2e hook's folder.

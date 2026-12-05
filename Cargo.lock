@@ -1291,6 +1291,12 @@ dependencies = [
 [[package]]
 name = "fb-tabs"
 version = "0.1.0"
+dependencies = [
+ "fb-win",
+ "log",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "fb-theme"

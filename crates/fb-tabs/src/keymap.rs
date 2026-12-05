@@ -3,8 +3,8 @@
 //! own key handler, so a chord does the same thing wherever the keyboard is. Pure: a key is its Win32
 //! virtual-key code and its modifiers.
 //!
-//! The keys of spec section 7 that need later PRs (Ctrl+Shift+T, Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J) are not in
-//! the table yet, so the page still gets them.
+//! The keys of spec section 7 that need later PRs (Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J) are not in the table yet,
+//! so the page still gets them.
 
 /// A key press: the Win32 virtual-key code and the modifiers held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +33,8 @@ pub enum Chord {
     NewTab,
     /// Ctrl+W, Ctrl+F4.
     CloseTab,
+    /// Ctrl+Shift+T: the tab closed last comes back.
+    ReopenTab,
     /// Ctrl+Tab: the walk of the used list (most recent first).
     NextTab,
     /// Ctrl+Shift+Tab.
@@ -88,6 +90,7 @@ pub fn chord_of(k: &Key) -> Option<Chord> {
     let (c, s, a) = (k.ctrl, k.shift, k.alt);
     let chord = match k.vk {
         vk::T if c && !s && !a => Chord::NewTab,
+        vk::T if c && s && !a => Chord::ReopenTab,
         vk::W | vk::F4 if c && !s && !a => Chord::CloseTab,
         vk::TAB if c && !a => {
             if s {
@@ -117,7 +120,10 @@ pub fn chord_of(k: &Key) -> Option<Chord> {
 /// Whether a held key's autorepeat acts again. A held Ctrl+Tab keeps walking; a held Ctrl+T or Ctrl+W would
 /// open or close a tab per repeat, so only the first press counts.
 pub fn repeats(chord: Chord) -> bool {
-    !matches!(chord, Chord::NewTab | Chord::CloseTab | Chord::Address)
+    !matches!(
+        chord,
+        Chord::NewTab | Chord::CloseTab | Chord::ReopenTab | Chord::Address
+    )
 }
 
 /// The virtual-key code of a key as Slint names it (`KeyEvent.text`): a letter or a digit, Tab, the arrows,
@@ -165,6 +171,11 @@ mod tests {
         assert_eq!(chord_of(&ctrl(vk::T)), Some(Chord::NewTab));
         assert_eq!(chord_of(&ctrl(vk::W)), Some(Chord::CloseTab));
         assert_eq!(chord_of(&ctrl(vk::F4)), Some(Chord::CloseTab));
+        assert_eq!(
+            chord_of(&Key::new(vk::T, true, true, false)),
+            Some(Chord::ReopenTab)
+        );
+        assert_eq!(chord_of(&Key::new(vk::T, true, true, true)), None);
         assert_eq!(chord_of(&ctrl(vk::TAB)), Some(Chord::NextTab));
         assert_eq!(
             chord_of(&Key::new(vk::TAB, true, true, false)),
@@ -223,8 +234,7 @@ mod tests {
             Key::new(vk::LEFT, true, false, false),
             Key::new(vk::TAB, false, false, false),
             Key::new(vk::ESCAPE, false, false, false),
-            // Ctrl+Shift+T, Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J come with later PRs.
-            Key::new(vk::T, true, true, false),
+            // Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J come with later PRs.
             ctrl(0x46),
             ctrl(vk::D),
             ctrl(0x48),
@@ -243,6 +253,7 @@ mod tests {
         assert!(repeats(Chord::Reload));
         assert!(!repeats(Chord::NewTab));
         assert!(!repeats(Chord::CloseTab));
+        assert!(!repeats(Chord::ReopenTab));
     }
 
     #[test]

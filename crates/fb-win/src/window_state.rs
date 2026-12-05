@@ -227,17 +227,27 @@ impl WindowStateStore {
         self.debounced.flush();
     }
 
-    /// The startup read: a missing or broken file gives the fallback.
+    /// The startup read: a missing, broken or oversized file gives the fallback.
     pub fn read(file: &Path, areas: &[Area]) -> WindowState {
-        let raw = std::fs::read_to_string(file).unwrap_or_default(); // sync-ok: the startup read
-        parse_window_state(&raw, areas)
+        parse_window_state(&read_small(file), areas)
     }
     /// The startup read where the work areas depend on the saved scale (`monitors::work_areas_at`:
     /// macOS gives positions as points times the window's scale). Gives the state and the areas it
     /// was checked against.
     pub fn read_at(file: &Path, areas_at: impl Fn(f64) -> Vec<Area>) -> (WindowState, Vec<Area>) {
-        let raw = std::fs::read_to_string(file).unwrap_or_default(); // sync-ok: the startup read
-        parse_window_state_at(&raw, areas_at)
+        parse_window_state_at(&read_small(file), areas_at)
+    }
+}
+
+/// The most `window.json` may hold: a handful of numbers. A larger file is junk and is never read.
+pub const WINDOW_FILE_MAX: u64 = 64 * 1024;
+
+/// The file's text, or nothing when it is missing, unreadable or over [`WINDOW_FILE_MAX`] (its size is
+/// looked at before anything is read).
+fn read_small(file: &Path) -> String {
+    match std::fs::metadata(file) {
+        Ok(m) if m.len() <= WINDOW_FILE_MAX => std::fs::read_to_string(file).unwrap_or_default(), // sync-ok: the startup read
+        _ => String::new(),
     }
 }
 
@@ -533,5 +543,16 @@ mod tests {
     fn window_state_with_no_monitor_info_still_caps_the_size() {
         let s = parse_window_state(r#"{"width":1e9,"height":1e9}"#, &[]);
         assert!(s.width <= 16384 && s.height <= 16384, "{s:?}");
+    }
+
+    #[test]
+    fn an_oversized_window_file_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("window.json");
+        let pad = " ".repeat(WINDOW_FILE_MAX as usize);
+        std::fs::write(&file, format!("{{\"width\":900,\"height\":700}}{pad}")).unwrap();
+        assert_eq!(WindowStateStore::read(&file, &ONE), fallback_state());
+        std::fs::write(&file, "{\"width\":900,\"height\":700}").unwrap();
+        assert_eq!(WindowStateStore::read(&file, &ONE).width, 900);
     }
 }

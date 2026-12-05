@@ -8,6 +8,7 @@
 //! never by name.
 
 use std::io;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
@@ -113,17 +114,30 @@ impl Job {
         Ok(ids)
     }
 
+    /// Waits up to `limit` for every process in the job but the caller to end, looking every 20 ms and
+    /// calling `between` before each look (the app pumps its window messages there). Gives how many were
+    /// still alive at the end: 0 when all ended in time.
+    ///
+    /// The app calls it at the quit, after it let the engine go: the WebView2 browser then shuts down on its
+    /// own and writes what it holds in memory (the cookie store, `Local State`). Were the app to return at
+    /// once, kill-on-close would end those processes mid-write and a login made just before the quit would
+    /// be lost.
+    pub fn wait_for_others(&self, limit: Duration, mut between: impl FnMut()) -> io::Result<usize> {
+        let me = std::process::id();
+        let t0 = Instant::now();
+        loop {
+            between();
+            let left = self.pids()?.into_iter().filter(|&p| p != me).count();
+            if left == 0 || t0.elapsed() >= limit {
+                return Ok(left);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// The raw handle (for a caller that waits on it).
     pub fn raw(&self) -> isize {
         self.handle as isize
-    }
-
-    /// Keeps the handle open until the process ends, and never closes it here. For the app's own job:
-    /// were the app to close its last handle before it returns, kill-on-close would end the app itself
-    /// with exit code 0 and hide its real one. Windows closes the handle as the process exits, after
-    /// the exit code is set, and every child still in the job ends then.
-    pub fn leak(self) {
-        std::mem::forget(self);
     }
 }
 
@@ -166,6 +180,37 @@ mod tests {
         // before the minute it would run.
         child.wait().expect("waited");
         assert!(t0.elapsed().as_secs() < 20, "it ran on: {:?}", t0.elapsed());
+    }
+
+    #[test]
+    fn the_wait_ends_when_the_others_have_ended_and_gives_up_at_its_limit() {
+        let job = Job::kill_on_close().expect("a job");
+        // No process in it: nothing to wait for.
+        assert_eq!(
+            job.wait_for_others(Duration::from_secs(5), || {})
+                .expect("waited"),
+            0
+        );
+        let mut child = sleeper();
+        job.assign(child.id()).expect("assigned");
+        // A child that runs on: the wait gives up at its limit and says it is left.
+        let t0 = Instant::now();
+        let mut looks = 0;
+        let left = job
+            .wait_for_others(Duration::from_millis(200), || looks += 1)
+            .expect("waited");
+        // `ping` and its console host (Windows starts one for a console program even with no window).
+        assert!(left >= 1, "left: {left}");
+        assert!(t0.elapsed() >= Duration::from_millis(200));
+        assert!(looks >= 2, "`between` runs before each look: {looks}");
+        // Once it has ended, the wait returns at once.
+        child.kill().expect("killed by its own handle");
+        child.wait().expect("ended");
+        assert_eq!(
+            job.wait_for_others(Duration::from_secs(5), || {})
+                .expect("waited"),
+            0
+        );
     }
 
     #[test]

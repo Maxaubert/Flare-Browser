@@ -18,26 +18,26 @@ use serde_json::{Value, json};
 
 use crate::{Ctx, Run, check_park};
 
-const WAIT: Duration = Duration::from_secs(30);
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
 
-fn tabs(s: &Value) -> Vec<Value> {
+pub(crate) fn tabs(s: &Value) -> Vec<Value> {
     s["tabs"].as_array().cloned().unwrap_or_default()
 }
 
-fn ids(s: &Value) -> Vec<String> {
+pub(crate) fn ids(s: &Value) -> Vec<String> {
     tabs(s)
         .iter()
         .map(|t| t["id"].as_str().unwrap_or("?").to_string())
         .collect()
 }
 
-fn active(s: &Value) -> String {
+pub(crate) fn active(s: &Value) -> String {
     s["active"].as_str().unwrap_or("").to_string()
 }
 
 /// Every tab's view is visible exactly when its tab is in front (and nothing covers the page). The front
 /// tab's view must exist; a hidden tab whose view is not made yet counts as not checked.
-fn views_follow_front(s: &Value) -> bool {
+pub(crate) fn views_follow_front(s: &Value) -> bool {
     let front = active(s);
     let live = s["overlay"]["phase"] == "live";
     let all = tabs(s);
@@ -52,18 +52,18 @@ fn views_follow_front(s: &Value) -> bool {
 }
 
 /// Every tab has its view.
-fn all_ready(s: &Value) -> bool {
+pub(crate) fn all_ready(s: &Value) -> bool {
     tabs(s)
         .iter()
         .all(|t| t["ready"] == true && !t["probe"].is_null())
 }
 
 /// The front tab's title is `title`.
-fn front_title(s: &Value, title: &str) -> bool {
+pub(crate) fn front_title(s: &Value, title: &str) -> bool {
     s["title"] == title && s["loaded"].as_u64().unwrap_or(0) >= 1
 }
 
-fn check(ok: bool, what: &str, s: &Value) -> Result<(), String> {
+pub(crate) fn check(ok: bool, what: &str, s: &Value) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
@@ -78,12 +78,12 @@ fn check(ok: bool, what: &str, s: &Value) -> Result<(), String> {
 }
 
 /// The address field's text for a test page: the server's address with no scheme, as a person types it.
-fn typed(ctx: &Ctx, path: &str) -> String {
+pub(crate) fn typed(ctx: &Ctx, path: &str) -> String {
     format!("{}{path}", ctx.base.trim_start_matches("http://"))
 }
 
 /// Opens a tab by keyboard (Ctrl+T, the address, Enter) and waits for its page.
-fn open_tab(run: &mut Run, ctx: &Ctx, path: &str, title: &str) -> Result<Value, String> {
+pub(crate) fn open_tab(run: &mut Run, ctx: &Ctx, path: &str, title: &str) -> Result<Value, String> {
     let before = run.state().map(|s| tabs(&s).len()).unwrap_or(0);
     let s = run.key("ctrl+t")?;
     check(tabs(&s).len() == before + 1, "Ctrl+T opened no tab", &s)?;
@@ -106,7 +106,7 @@ fn open_tab(run: &mut Run, ctx: &Ctx, path: &str, title: &str) -> Result<Value, 
     })
 }
 
-fn start(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
+pub(crate) fn start(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
     let mut run = Run::start(ctx, &format!("{}{path}", ctx.base))?;
     let s = run.wait_for(&format!("the page {title}"), Duration::from_secs(45), |s| {
         front_title(s, title)
