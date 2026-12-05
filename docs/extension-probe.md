@@ -100,14 +100,73 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
    run (today it knows only this run's). This is why the probe flags work only with `--e2e` on a profile of its own.
 7. **Manifest comments.** Chrome accepts `//` and `/* */` comments in `manifest.json`. `fb_ext` drops them before it
    parses (outside strings), and a CRX unpack rewrites the manifest without them when it adds the key.
-8. Not checked: extension options pages, `declarativeNetRequest` blocking (uBlock Origin Lite on a page with ads),
-   and permission prompts.
+8. Not checked: `declarativeNetRequest` blocking (uBlock Origin Lite on a page with ads). Options pages and the
+   permission prompt came in PR 9.
+
+## PR 9: what was built on these results (2026-12-05)
+
+- **Install.** The extensions page (puzzle button in the address row) takes the full path of a folder, `.crx` or
+  `.zip` file. Install by Chrome Web Store link or id is built but off (review of PR 9, 2026-12-05): with no yes
+  from Max it runs only when the e2e names its local endpoint (`--ext-store-endpoint`, with `--e2e` and a profile of
+  its own), and a store id typed in a normal run is refused before any connection; the app never calls
+  `clients2.google.com`. Staging (copy, unpack, download) runs on a thread of its own; the list's writes, file
+  removals and the commit run in order on a second one, so a slow download never holds up a write before quit
+  (`crates/fb/src/ext_worker.rs`). An unpacked folder or zip without a manifest `key` gets an id made from its full
+  path, so installing the same folder again replaces it (as Chrome does for an unpacked extension).
+  A package is unpacked into `<profile>\extensions\.staging\` first; the prompt lists its permissions and host
+  permissions; only "Add extension" moves it to `<profile>\extensions\<id>\<version>\` and adds it to the engine.
+  A folder is copied (symlinks and reparse points refused, size and file limits). The zip unpack refuses `..`,
+  absolute paths and drive letters (unit tests in `fb_ext::crx` and `fb_ext::install`).
+- **Signature check (gap 5 closed).** `fb_ext::verify` checks every RSA (PKCS#1 v1.5, SHA-256) and ECDSA P-256 proof of
+  a CRX3 with Windows CNG, as Chromium's `crx_verifier` does, and needs one proof by the key whose hash is the signed
+  id. Checked by hand on the store CRX files of Dark Reader 4.9.135 and uBlock Origin Lite 2026.1127.1828 (2 RSA and
+  1 ECDSA proof each): both pass, and one changed byte fails. A store install must be signed for the id asked for.
+  A `.crx` from a file must verify; a `.zip` or folder is installed as "unsigned". Only a store package is called
+  "signature checked": a signed file only proves it matches its own key, so the page says "self-signed package, id
+  <id>". Unit tests sign with fresh RSA 2048 and ECDSA P-256 keys (CNG) and check both kinds of proof.
+- **The app's list (gap 6).** `<profile>\extensions\extensions.json` holds each extension's source, switch and pin.
+  At start the app reads the engine's list (`GetBrowserExtensions`) and brings it in step: it turns extensions on
+  or off, adds the missing ones and removes the ones its list does not have (so `ext-persist` now reports "not
+  kept"). Unknown extensions are removed only after the start's own adds have answered (an add of a folder the
+  engine already has answers with the id it has), and a keyed entry whose engine id was never saved is matched by
+  its own id. The first tab waits on `about:blank` until this is done (at most 10 s), so a turned-off extension
+  never runs on the first page. Only that first view is held: a tab opened or switched to during those seconds loads
+  at once. A missing or unreadable `extensions.json` is set aside (`extensions.json.bad`) and the list is rebuilt
+  from `<id>\<version>\manifest.json` (newest version of each id, on); that run removes nothing and writes the
+  rebuilt list, so the next start reads a whole list and never sweeps the installed folders.
+- **Buttons and popups.** Each enabled, pinned extension with an `action` gets a button left of the shield, with its
+  manifest icon (PNG only, size-capped) or a puzzle piece. Its popup opens in the tab's overlay view under the
+  button, inside the page. It closes on Escape (the key hook passes Escape from the overlay view), on the popup's
+  own `window.close()`, on a click in the page, on a second click of its button, on a window resize (the buttons
+  move) and when a Slint overlay opens. Once its view is ready the popup takes the keys, so Escape reaches its key
+  hook even when the page had them before the click.
+- **Options.** A row's Options opens the extension's `options_ui.page` or `options_page` in a new tab. Its page is
+  allowed in a tab only when the app sent the tab to that very address (the host keeps a one-shot mark per view,
+  set by an open or a navigate and taken by the next navigation) or a page of the same extension did. A web page, a
+  redirect or a new window never passes.
+- **Still open.** The badge and changing icons (gap 3: no host API). An action without a popup: its
+  `action.onClicked` cannot be fired from the host, so its button does nothing. The popup's current tab (gap 1).
+- **Tests.** E2E `ext-install-folder`, `ext-install-crx`, `ext-install-store` (a local endpoint, `--ext-store-endpoint`,
+  only with `--e2e` and a profile of its own), `ext-disable-restart`, `ext-remove`, `ext-action-popup`,
+  `ext-options-reinstall` (a web page cannot open the options page, Options can; the same folder again and a raised
+  version replace the entry).
+- **What the tests do not prove.** Escape in the popup: `ext-action-popup` hands the shell the key event the
+  engine's hook would pass from the overlay view (`popup-key`); the hook itself on the overlay view is not driven,
+  because a parked, unfocusable window gets no real keys and the e2e never sends system input. The popup taking
+  the keys when ready is skipped under `--e2e` (as every focus move is). An HTTPS-to-HTTP redirect from the store
+  is refused by ureq's `https_only`; the unit test covers a plain HTTP address (no connection made), not a redirect.
 
 ## Open questions for Max
 
 - **Chrome Web Store download.** The store's update endpoint
   (`clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3&prodversion=<ver>&x=id%3D<id>%26uc`)
   served both CRX files without trouble. Its terms of use for a browser that is not Chrome are still not checked
-  (spec sections 12 and 14). Install by store id stays out of the app until you decide.
+  (spec sections 12 and 14). PR 9 has the store install built (signature checked, HTTPS only) but turned off: only
+  the e2e's local endpoint turns it on. If you say yes, it is switched on for normal runs; if no, `fb_ext::store` and
+  the store branch of `ext_worker::stage` come out. Folder, `.crx` and `.zip` installs work either way.
+- **Two real extensions (acceptance check, still open).** The plan asks for one content blocker and one password
+  manager or dark-mode extension that you name, run headless (`ext-real`, or an install of the `.crx` from a file),
+  with the results here. Not done yet: only the CRX signatures of Dark Reader and uBlock Origin Lite were checked by
+  hand. Which two?
 - **Popup "current tab" gap (gap 1).** Is a shim acceptable (our script in the popup page), or should PR 9
   ship with the gap documented?

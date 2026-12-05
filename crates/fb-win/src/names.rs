@@ -53,6 +53,9 @@ pub const E2E_DOWNLOADS_FOLDER: &str = "downloads";
 /// The ad blocker's folder, inside the profile folder (spec section 6): the filter lists as fetched, the compiled
 /// engine and the switches.
 pub const ADBLOCK_FOLDER: &str = "adblock";
+/// The installed extensions' folder, inside the profile folder (spec section 6): `extensions.json` and one
+/// `<id>\<version>\` folder per extension, which the engine loads (PR 9).
+pub const EXTENSIONS_FOLDER: &str = "extensions";
 /// The few settings, inside the profile folder (spec section 6): the terminal dock's place and sizes (PR 8).
 pub const SETTINGS_FILE: &str = "settings.json";
 /// The public repository.
@@ -89,7 +92,7 @@ pub fn aumid_for_profile(user_data_dir: Option<&std::path::Path>) -> String {
 }
 
 /// Every name above, for the tests and the identity check.
-pub const ALL: [&str; 24] = [
+pub const ALL: [&str; 25] = [
     PRODUCT_TITLE,
     EXE_NAME,
     PROFILE_FOLDER,
@@ -110,6 +113,7 @@ pub const ALL: [&str; 24] = [
     E2E_CMD_FILE,
     E2E_DOWNLOADS_FOLDER,
     ADBLOCK_FOLDER,
+    EXTENSIONS_FOLDER,
     REPO_URL,
     // The ones the outside world only sees through a path or a prefix.
     "FlareBrowser.Single",

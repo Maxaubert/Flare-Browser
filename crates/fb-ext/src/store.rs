@@ -1,0 +1,231 @@
+//! Install by Chrome Web Store id or link (spec section 12, path 3): the id is read from what the person typed,
+//! and the CRX is fetched from the store's update endpoint, the address Chrome itself uses:
+//! `https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3&prodversion=<v>&x=id%3D<id>%26uc`.
+//! It answers with a redirect to the file on `clients2.googleusercontent.com`.
+//!
+//! The fetch is HTTPS only (redirects included), capped at [`MAX_DOWNLOAD`] bytes whatever the server says, and
+//! the CRX's signatures must prove the id that was asked for ([`crate::verify`]): another extension, or a changed
+//! file, is refused before anything is written.
+//!
+//! The store's terms for a browser that is not Chrome are not checked (spec section 14, an open decision).
+
+use std::io::Read;
+use std::time::Duration;
+
+/// The store's update endpoint.
+pub const UPDATE_ENDPOINT: &str = "https://clients2.google.com/service/update2/crx";
+/// The Chrome version the endpoint is told (it serves the newest package that version can run).
+pub const PROD_VERSION: &str = "131.0.0.0";
+/// The largest CRX fetched (real ones are up to a few tens of MB).
+pub const MAX_DOWNLOAD: u64 = 200 * 1024 * 1024;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// An extension id: 32 letters `a` to `p`.
+pub fn is_id(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
+/// The store id in what the person typed: a bare id, or a store page's link
+/// (`https://chromewebstore.google.com/detail/<name>/<id>`, the older
+/// `https://chrome.google.com/webstore/detail/<name>/<id>`, with or without the name, a query or a fragment).
+/// None for anything else.
+pub fn store_id(text: &str) -> Option<String> {
+    let text = text.trim();
+    if is_id(text) {
+        return Some(text.to_string());
+    }
+    let url = url_parts(text)?;
+    let (host, path) = url;
+    let path = path.trim_end_matches('/');
+    let rest = match host.as_str() {
+        "chromewebstore.google.com" => path.strip_prefix("/detail/")?,
+        "chrome.google.com" => path.strip_prefix("/webstore/detail/")?,
+        _ => return None,
+    };
+    let id = rest.rsplit('/').next()?;
+    is_id(id).then(|| id.to_string())
+}
+
+/// The host (lower case) and path of an `https://` address with no user, port or odd characters.
+fn url_parts(text: &str) -> Option<(String, String)> {
+    let rest = text
+        .strip_prefix("https://")
+        .or_else(|| text.strip_prefix("HTTPS://"))?;
+    let end = rest.find(['?', '#']).unwrap_or(rest.len());
+    let rest = &rest[..end];
+    let (host, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    if host.is_empty() || host.contains(['@', ':']) || path.contains(['\\', ' ']) {
+        return None;
+    }
+    Some((host.to_ascii_lowercase(), path.to_string()))
+}
+
+/// The address the CRX of `id` is fetched from, at `endpoint` (the store's, or the e2e's local one).
+pub fn crx_url(endpoint: &str, id: &str) -> String {
+    format!(
+        "{endpoint}?response=redirect&acceptformat=crx3&prodversion={PROD_VERSION}&x=id%3D{id}%26uc"
+    )
+}
+
+/// Fetches the CRX at `url`: at most `max` bytes are read. `https_only`: a plain HTTP address or a redirect to
+/// one is refused (always, outside the e2e).
+pub fn download(url: &str, max: u64, https_only: bool) -> Result<Vec<u8>, String> {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(Some(FETCH_TIMEOUT))
+        .http_status_as_error(false)
+        .https_only(https_only)
+        .user_agent(concat!("FlareBrowser/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .new_agent();
+    let resp = agent.get(url).call().map_err(|e| match e {
+        ureq::Error::Timeout(_) => "the store did not answer in time".to_string(),
+        ureq::Error::HostNotFound => "the store could not be reached".to_string(),
+        ureq::Error::Tls(_) => "the store's secure connection failed".to_string(),
+        ureq::Error::RequireHttpsOnly(_) => "only an HTTPS address is fetched".to_string(),
+        _ => "the store could not be reached".to_string(),
+    })?;
+    let status = resp.status().as_u16();
+    if status == 204 || status == 404 {
+        return Err("the store has no such extension".into());
+    }
+    if status != 200 {
+        return Err(format!("the store answered {status}"));
+    }
+    let mut bytes = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("the download broke off: {}", e.kind()))?;
+    if bytes.len() as u64 > max {
+        return Err(format!("the download is over {max} bytes"));
+    }
+    if bytes.is_empty() {
+        return Err("the store has no such extension".into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
+
+    #[test]
+    fn a_store_id_is_read_from_an_id_or_a_store_link() {
+        for good in [
+            ID,
+            "  eimadpbcbfnmbkopoojfekhnkhdbieeh ",
+            "https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+            "https://chromewebstore.google.com/detail/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+            "https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh?hl=en&pli=1",
+            "https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh/",
+            "https://chrome.google.com/webstore/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh#x",
+            "https://CHROMEWEBSTORE.google.com/detail/x/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+        ] {
+            assert_eq!(store_id(good).as_deref(), Some(ID), "{good}");
+        }
+        for bad in [
+            "",
+            "eimadpbcbfnmbkopoojfekhnkhdbieez",
+            "eimadpbcbfnmbkopoojfekhnkhdbiee",
+            "EIMADPBCBFNMBKOPOOJFEKHNKHDBIEEH",
+            "http://chromewebstore.google.com/detail/x/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+            "https://evil.example/detail/x/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+            "https://chromewebstore.google.com.evil.example/detail/x/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+            "https://user@chromewebstore.google.com/detail/x/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+            "https://chromewebstore.google.com:444/detail/x/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+            "https://chromewebstore.google.com/search/eimadpbcbfnmbkopoojfekhnkhdbieeh",
+            "C:\\ext\\eimadpbcbfnmbkopoojfekhnkhdbieeh",
+        ] {
+            assert_eq!(store_id(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_crx_address_names_the_id_and_asks_for_crx3() {
+        assert_eq!(
+            crx_url(UPDATE_ENDPOINT, ID),
+            format!(
+                "https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3&prodversion={PROD_VERSION}&x=id%3D{ID}%26uc"
+            )
+        );
+    }
+
+    /// A server on a local port that answers every request with `body` and counts the connections it took.
+    fn counting_server(
+        body: &'static [u8],
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::Write;
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = std::sync::Arc::clone(&count);
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                let Ok(mut s) = s else { return };
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = std::io::Read::read(&mut s, &mut buf);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(body);
+            }
+        });
+        (format!("http://127.0.0.1:{port}/x.crx"), count)
+    }
+
+    #[test]
+    fn a_plain_http_download_is_refused_when_https_is_required() {
+        use std::sync::atomic::Ordering;
+        // A real server that would answer: with HTTPS required it is never even connected to.
+        let (url, count) = counting_server(b"crx");
+        let e = download(&url, 10, true).unwrap_err();
+        assert_eq!(e, "only an HTTPS address is fetched");
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        // The same address is fetched when plain HTTP is allowed (the e2e's local store).
+        assert_eq!(download(&url, 10, false).unwrap(), b"crx");
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_download_is_capped_and_an_empty_one_refused() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let serve = std::thread::spawn(move || {
+            for body in [&b"0123456789ABCDEF"[..], &b""[..], &b"0123"[..]] {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = std::io::Read::read(&mut s, &mut buf);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(body);
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/x.crx");
+        assert!(download(&url, 8, false).unwrap_err().contains("over 8"));
+        assert!(download(&url, 8, false).unwrap_err().contains("no such"));
+        assert_eq!(download(&url, 8, false).unwrap(), b"0123");
+        serve.join().unwrap();
+    }
+}

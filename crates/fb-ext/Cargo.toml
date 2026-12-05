@@ -4,13 +4,21 @@ version.workspace = true
 edition = "2024"
 license.workspace = true
 publish = false
-description = "Chrome extension packages for Flare Browser: manifest parse, CRX3 and zip unpack"
+description = "Chrome extension packages for Flare Browser: manifest parse, CRX3 check and unpack, install"
+
+[features]
+# A CRX signer with a fresh test key (CNG), for the e2e's fixture CRX. Never used by the app.
+test-sign = []
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 zip.workspace = true
+ureq.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

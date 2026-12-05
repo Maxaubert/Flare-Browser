@@ -41,7 +41,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
-- `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
+- `crates/fb-ext`: extension packages (manifest parse, CRX3 signature check and unpack, staged install, the
+  `extensions.json` list, the store fetch). No engine. App side (PR 9): `crates/fb/src/extensions.rs` (the list
+  against the engine, the page, buttons), `ext_worker.rs` (its thread), `ui/extensions.slint`. The first tab waits on
+  `about:blank` until the saved extensions are in step with the engine. Results: `docs/extension-probe.md`.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
 - Terminal (PR 8): `crates/fb-term` (emulator on alacritty_terminal, pty over the bundled ConPTY, links, paths),

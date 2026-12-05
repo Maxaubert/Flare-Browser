@@ -11,6 +11,7 @@
 mod adblock;
 mod downloads;
 mod ext;
+mod ext_install;
 mod server;
 mod session;
 mod store;
@@ -91,6 +92,33 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("ext-tabs-api", ext::tabs_api, Needs::Nothing),
     ("ext-persist", ext::persist, Needs::Nothing),
     ("ext-real", ext::real, Needs::RealExt),
+    (
+        "ext-install-folder",
+        ext_install::install_folder,
+        Needs::Nothing,
+    ),
+    ("ext-install-crx", ext_install::install_crx, Needs::Nothing),
+    (
+        "ext-install-store",
+        ext_install::install_store,
+        Needs::Nothing,
+    ),
+    (
+        "ext-disable-restart",
+        ext_install::disable_restart,
+        Needs::Nothing,
+    ),
+    ("ext-remove", ext_install::remove, Needs::Nothing),
+    (
+        "ext-action-popup",
+        ext_install::action_popup,
+        Needs::Nothing,
+    ),
+    (
+        "ext-options-reinstall",
+        ext_install::options_reinstall,
+        Needs::Nothing,
+    ),
     (
         "tabs-open-switch-close",
         tabs::open_switch_close,
