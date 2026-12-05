@@ -1,12 +1,13 @@
-// The extensions page (PR 9, a plain skeleton in the copied style; the design comes later through mockups): over
-// the page area, as the shield page is, so the page is covered by its still while it shows (spec section 3).
-// "Get extensions" opens the Chrome Web Store in a tab (PR 11; its pages then offer "Add to Flare Browser" in the
-// address row). A field takes a store link or id, or the full path of a folder, .crx or .zip file. The install prompt
-// lists what the extension asks for before anything is installed. Each row: name, version, where it came from,
-// its permissions, and labelled buttons (no tooltips) to turn it off or on, pin its button, open its options and
-// remove it.
-import { Theme, Px } from "theme.slint";
-import { TextButton } from "library.slint";
+// The extensions page (PR 9; its design PR 12): over the page area, as the shield page is, so the page is covered
+// by its still while it shows (spec section 3). "Get extensions" opens the Chrome Web Store in a tab (PR 11; its
+// pages then offer "Add to Flare Browser" in the address row). A field takes a store link or id, or the full path
+// of a folder, .crx or .zip file. The install prompt lists what the extension asks for before anything is installed.
+// Each row: the extension's icon, name and version, where it came from, its permissions, labelled buttons (no
+// tooltips) to pin its button, open its options and remove it, and a switch to turn it on or off.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { ViewThumb } from "scrollbar.slint";
+import { TextButton, Switch, PageHead, Field, Section, EmptyState, Icon, Ink, PageColumn } from "page.slint";
 
 export struct ExtRowItem {
     name: string,
@@ -17,6 +18,37 @@ export struct ExtRowItem {
     has-options: bool,
     permissions: string,
     source: string,
+    // The manifest's icon, when it names one that reads.
+    has-icon: bool,
+    icon: image,
+}
+
+// An extension's icon, or a puzzle piece on a soft tile.
+component ExtIcon inherits Rectangle {
+    in property <bool> has-icon;
+    in property <image> icon;
+    in property <bool> dim;
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    background: Theme.text.with-alpha(0.05);
+    opacity: root.dim ? 0.5 : 1;
+    animate opacity { duration: Motion.d(120ms); }
+    if root.has-icon: Image {
+        x: 4px;
+        y: 4px;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        image-fit: contain;
+    }
+    if !root.has-icon: Icon {
+        x: 9px;
+        y: 9px;
+        size: 18px;
+        path: Glyphs.puzzle;
+        ink: Theme.dim;
+    }
 }
 
 export component ExtensionsPage inherits Rectangle {
@@ -42,7 +74,12 @@ export component ExtensionsPage inherits Rectangle {
     callback options(int);
     callback remove(int);
     callback close();
+    // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
+    callback tip(string, length, length, length, length);
     background: Theme.ground;
+    // The page comes in with a short fade over the page's still.
+    opacity: self.visible ? 1 : 0;
+    animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
     // Escape closes the page.
     keys := FocusScope {
@@ -55,222 +92,295 @@ export component ExtensionsPage inherits Rectangle {
         }
     }
     public function focus-page() { keys.focus(); }
-    out property <bool> page-has-focus: keys.has-focus || input.has-focus;
+    out property <bool> page-has-focus: keys.has-focus || input.focused;
     // The "Get extensions" button's box in the window, for the e2e's click.
     out property <length> get-x: get-box.absolute-position.x;
     out property <length> get-y: get-box.absolute-position.y;
     out property <length> get-w: get-box.width;
     out property <length> get-h: get-box.height;
 
-    Flickable {
+    list := Flickable {
         width: parent.width;
         height: parent.height;
-        content-height: body.preferred-height + 40px;
+        content-height: body.preferred-height + 48px;
         body := VerticalLayout {
-            x: 20px;
-            width: min(parent.width - 40px, 760px);
-            padding-top: 13px;
-            spacing: 10px;
+            width: min(parent.width - 48px, PageColumn.max);
+            x: (parent.width - self.width) / 2;
+            padding-top: 24px;
+            spacing: 0px;
             alignment: start;
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    text: "Extensions";
-                    font-family: Theme.font-ui;
-                    font-size: 15px;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
+            PageHead {
+                title: "Extensions";
+                subtitle: root.rows.length == 0 ? "Add features to the browser."
+                    : root.rows.length == 1 ? "1 extension installed"
+                    : root.rows.length + " extensions installed";
+                glyph: Glyphs.puzzle;
+                close => { root.close(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 // Always here (0 wide while the store is off), so the e2e can find its box.
                 get-box := Rectangle {
                     width: root.store-on ? get-btn.width : 0px;
                     height: get-btn.height;
                     visible: root.store-on;
                     get-btn := TextButton {
+                        kind: 1;
+                        icon: Glyphs.link-out;
                         label: "Get extensions";
                         clicked => { root.get-extensions(); }
                     }
                 }
-                TextButton {
-                    label: "Close";
-                    clicked => { root.close(); }
-                }
             }
-            if root.store-on: Text {
-                text: "Find an extension in the Chrome Web Store, then press \"Add to Flare Browser\" next to the address.";
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: Theme.dim;
-                wrap: word-wrap;
-            }
+            Rectangle { height: 22px; }
             HorizontalLayout {
                 spacing: 8px;
-                Rectangle {
-                    height: Px.snap(26px);
+                input := Field {
                     horizontal-stretch: 1;
-                    background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
-                    border-radius: Theme.radius-row;
-                    FocusScope {
-                        x: Px.snap(10px);
-                        width: parent.width - Px.snap(20px);
-                        capture-key-pressed(event) => {
-                            if (event.text == Key.Return) {
-                                root.install(input.text);
-                                return accept;
-                            }
-                            if (event.text == Key.Escape) {
-                                root.close();
-                                return accept;
-                            }
-                            reject
-                        }
-                        input := TextInput {
-                            width: parent.width;
-                            height: parent.height;
-                            text <=> root.field;
-                            font-family: Theme.font-ui;
-                            font-size: 12.5px;
-                            color: Theme.text;
-                            vertical-alignment: center;
-                            single-line: true;
-                            accessible-role: text-input;
-                            accessible-label: root.placeholder;
-                        }
-                        if input.text == "": Text {
-                            width: parent.width;
-                            height: parent.height;
-                            text: root.placeholder;
-                            font-family: Theme.font-ui;
-                            font-size: 12.5px;
-                            color: Theme.dim2;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
+                    glyph: Glyphs.file;
+                    placeholder: root.placeholder;
+                    text <=> root.field;
+                    accepted(t) => { root.install(t); }
+                    escape => { root.close(); }
                 }
-                TextButton {
-                    label: root.busy ? "Working..." : "Install";
-                    clicked => { if (!root.busy) { root.install(input.text); } }
-                }
-            }
-            if root.message != "": Text {
-                text: root.message;
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: root.message-error ? Theme.accent : Theme.dim;
-                wrap: word-wrap;
-            }
-            if root.prompt-shown: Rectangle {
-                background: Theme.field;
-                border-radius: Theme.radius-row;
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 6px;
-                    Text {
-                        text: "Add " + root.prompt-title + "?";
-                        font-family: Theme.font-ui;
-                        font-size: 13px;
-                        color: Theme.text;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: root.prompt-source;
-                        font-family: Theme.font-ui;
-                        font-size: 12px;
-                        color: Theme.dim;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: root.prompt-permissions.length == 0 ? "It asks for no permissions." : "It can:";
-                        font-family: Theme.font-ui;
-                        font-size: 12px;
-                        color: Theme.text-soft;
-                    }
-                    for p in root.prompt-permissions: Text {
-                        text: "- " + p;
-                        font-family: Theme.font-ui;
-                        font-size: 12px;
-                        color: Theme.text-soft;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        TextButton {
-                            label: "Add extension";
-                            clicked => { root.confirm(true); }
-                        }
-                        TextButton {
-                            label: "Cancel";
-                            clicked => { root.confirm(false); }
-                        }
+                    alignment: center;
+                    TextButton {
+                        height: 34px;
+                        label: root.busy ? "Working..." : "Install";
+                        clicked => { if (!root.busy) { root.install(root.field); } }
                     }
                 }
             }
-            if root.rows.length == 0 && !root.prompt-shown: Text {
-                text: "No extensions yet.";
-                font-family: Theme.font-ui;
-                font-size: 13px;
-                color: Theme.dim;
-            }
-            for row[i] in root.rows: Rectangle {
-                background: Theme.field;
-                border-radius: Theme.radius-row;
-                VerticalLayout {
-                    padding: 10px;
-                    spacing: 4px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: row.name + "  " + row.version + (row.enabled ? "" : "  (off)");
-                            font-family: Theme.font-ui;
-                            font-size: 13px;
-                            color: row.enabled ? Theme.text : Theme.dim;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
-                        TextButton {
-                            label: row.enabled ? "Turn off" : "Turn on";
-                            clicked => { root.toggle(i); }
-                        }
-                        if row.has-action: TextButton {
-                            label: row.pinned ? "Unpin" : "Pin";
-                            clicked => { root.pin(i); }
-                        }
-                        if row.has-options: TextButton {
-                            label: "Options";
-                            clicked => { root.options(i); }
-                        }
-                        TextButton {
-                            label: "Remove";
-                            clicked => { root.remove(i); }
-                        }
-                    }
-                    Text {
-                        text: row.source;
-                        font-family: Theme.font-ui;
-                        font-size: 12px;
-                        color: Theme.dim;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: row.permissions;
-                        font-family: Theme.font-ui;
-                        font-size: 12px;
-                        color: Theme.dim;
-                        wrap: word-wrap;
-                    }
-                }
-            }
+            Rectangle { height: 8px; }
             Text {
-                text: "Extensions run in the browser engine (Microsoft Edge WebView2). A button's badge and changing icon are not shown: the engine does not tell the browser about them.";
+                text: root.message != "" ? root.message
+                    : root.store-on ? "Find an extension in the Chrome Web Store, then press \"Add to Flare Browser\" next to the address."
+                    : "Extensions load from a folder with a manifest.json, or from a packed .crx or .zip file.";
                 font-family: Theme.font-ui;
                 font-size: 12px;
-                color: Theme.dim2;
+                color: root.message-error ? Ink.danger : Theme.dim;
                 wrap: word-wrap;
+            }
+            if root.prompt-shown: VerticalLayout {
+                padding-top: 16px;
+                Rectangle {
+                    background: Theme.side-flat;
+                    border-radius: 10px;
+                    border-width: Px.hair();
+                    border-color: Theme.accent.with-alpha(0.45);
+                    drop-shadow-offset-y: 8px;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000070;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 6px;
+                        Text {
+                            text: "Add " + root.prompt-title + "?";
+                            font-family: Theme.font-ui;
+                            font-size: 15px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.prompt-source;
+                            font-family: Theme.font-ui;
+                            font-size: 12px;
+                            color: Theme.dim;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { height: 6px; }
+                        Text {
+                            text: root.prompt-permissions.length == 0 ? "It asks for no permissions." : "It will be able to:";
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-soft;
+                        }
+                        for p in root.prompt-permissions: HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                padding-top: 2px;
+                                Icon {
+                                    size: 13px;
+                                    path: Glyphs.check;
+                                    ink: Theme.accent;
+                                    stroke-units: 2.2;
+                                }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: p;
+                                font-family: Theme.font-ui;
+                                font-size: 12.5px;
+                                color: Theme.text-soft;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Rectangle { height: 8px; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            TextButton {
+                                kind: 1;
+                                label: "Add extension";
+                                clicked => { root.confirm(true); }
+                            }
+                            TextButton {
+                                kind: 2;
+                                label: "Cancel";
+                                clicked => { root.confirm(false); }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.rows.length == 0 && !root.prompt-shown: EmptyState {
+                glyph: Glyphs.puzzle;
+                title: "No extensions yet";
+                line: root.store-on ? "Press Get extensions to browse the Chrome Web Store, or install one from a file above." : "Paste the full path of an extension's folder, .crx or .zip file above.";
+            }
+            if root.rows.length > 0: VerticalLayout {
+                padding-top: 28px;
+                padding-bottom: 10px;
+                Section { text: "Installed"; }
+            }
+            if root.rows.length > 0: Rectangle {
+                background: Ink.surface;
+                border-radius: 10px;
+                border-width: Px.hair();
+                border-color: Theme.divider;
+                VerticalLayout {
+                    for row[i] in root.rows: Rectangle {
+                        background: rta.has-hover ? Ink.row-hover : transparent;
+                        animate background { duration: Motion.d(90ms); }
+                        rta := TouchArea { }
+                        if i > 0: Rectangle {
+                            x: 64px;
+                            y: 0px;
+                            width: parent.width - 64px;
+                            height: Px.hair();
+                            background: Ink.line;
+                        }
+                        HorizontalLayout {
+                            padding: 14px;
+                            padding-left: 16px;
+                            spacing: 14px;
+                            VerticalLayout {
+                                alignment: start;
+                                ExtIcon {
+                                    has-icon: row.has-icon;
+                                    icon: row.icon;
+                                    dim: !row.enabled;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: row.name;
+                                        font-family: Theme.font-ui;
+                                        font-size: 13.5px;
+                                        font-weight: 600;
+                                        color: row.enabled ? Theme.text : Theme.dim;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 18px;
+                                            width: ver.preferred-width + 12px;
+                                            border-radius: 9px;
+                                            background: Theme.text.with-alpha(0.06);
+                                            ver := Text {
+                                                text: row.version;
+                                                font-family: Theme.font-ui;
+                                                font-size: 11px;
+                                                color: Theme.dim;
+                                                vertical-alignment: center;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+                                    }
+                                    if !row.enabled: VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: "Off";
+                                            font-family: Theme.font-ui;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            color: Theme.dim;
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Text {
+                                    text: row.source;
+                                    font-family: Theme.font-ui;
+                                    font-size: 12px;
+                                    color: Theme.dim;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: row.permissions;
+                                    font-family: Theme.font-ui;
+                                    font-size: 12px;
+                                    color: Theme.dim;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    padding-top: 6px;
+                                    spacing: 6px;
+                                    alignment: start;
+                                    if row.has-action: TextButton {
+                                        label: row.pinned ? "Unpin" : "Pin to the toolbar";
+                                        clicked => { root.pin(i); }
+                                    }
+                                    if row.has-options: TextButton {
+                                        label: "Options";
+                                        clicked => { root.options(i); }
+                                    }
+                                    TextButton {
+                                        danger: true;
+                                        label: "Remove";
+                                        clicked => { root.remove(i); }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: start;
+                                padding-top: 2px;
+                                Switch {
+                                    checked: row.enabled;
+                                    label: row.enabled ? "Turn " + row.name + " off" : "Turn " + row.name + " on";
+                                    toggled => { root.toggle(i); }
+                                    tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                padding-top: 18px;
+                Text {
+                    text: "Extensions run in the browser engine (Microsoft Edge WebView2). A button's badge and changing icon are not shown: the engine does not tell the browser about them.";
+                    font-family: Theme.font-ui;
+                    font-size: 11.5px;
+                    color: Theme.dim;
+                    wrap: word-wrap;
+                }
             }
         }
+    }
+    ViewThumb {
+        x: root.width - self.width - 3px;
+        y: 0px;
+        view-h: list.height;
+        content-h: list.content-height;
+        scrolled: list.content-y;
     }
 }

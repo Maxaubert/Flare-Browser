@@ -1728,20 +1728,29 @@ fn read_favicons(webview: &ICoreWebView2, events: ViewSink) {
         let Some(w15) = w.and_then(|w| w.cast::<ICoreWebView2_15>().ok()) else {
             return Ok(());
         };
+        // The address now, before the icon is read: the read ends later, maybe after the next navigation.
+        // SAFETY: `w15` is the live sender of this callback.
+        let url = get_string(|p| unsafe { w15.Source(p) });
         let done_events = events.clone();
+        let done_url = url.clone();
         let done = GetFaviconCompletedHandler::create(Box::new(move |err, stream| {
             let png = err
                 .ok()
                 .and(stream)
                 .and_then(|s| read_stream(&s))
                 .filter(|b| b.len() <= FAVICON_MAX);
-            done_events.send(|tab| WebEvent::Favicon { tab, png });
+            let url = done_url.clone();
+            done_events.send(|tab| WebEvent::Favicon { tab, url, png });
             Ok(())
         }));
         // SAFETY: `w15` and the handler are live COM objects.
         let r = unsafe { w15.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &done) };
         if r.is_err() {
-            events.send(|tab| WebEvent::Favicon { tab, png: None });
+            events.send(|tab| WebEvent::Favicon {
+                tab,
+                url,
+                png: None,
+            });
         }
         Ok(())
     }));

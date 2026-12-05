@@ -53,7 +53,7 @@ fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
 
 /// Types `text` into the extensions page's field, takes its prompt (which must list the permissions) and waits
 /// until the engine has the extension. The answer is its entry in the list.
-fn install(run: &mut Run, text: &str) -> Result<Value, String> {
+pub(crate) fn install(run: &mut Run, text: &str) -> Result<Value, String> {
     install_version(run, text, VERSION)
 }
 

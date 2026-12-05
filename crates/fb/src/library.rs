@@ -582,17 +582,6 @@ fn row_of(m: &Bookmark, open: bool, inner: bool) -> BookmarkRow {
     }
 }
 
-/// How long ago `then` was at `now` (both ms since the Unix epoch), for the history page.
-pub fn ago(then: i64, now: i64) -> String {
-    let s = (now - then).max(0) / 1000;
-    match s {
-        0..60 => "just now".to_string(),
-        60..3600 => format!("{} min ago", s / 60),
-        3600..86_400 => format!("{} h ago", s / 3600),
-        _ => format!("{} d ago", s / 86_400),
-    }
-}
-
 /// The time now (ms since the Unix epoch).
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -878,14 +867,5 @@ mod tests {
         );
         l.bookmark_act(f, &BookmarkAct::Remove).unwrap();
         assert!(l.bookmark_rows().is_empty());
-    }
-
-    #[test]
-    fn ago_reads_as_a_person_says_it() {
-        assert_eq!(ago(0, 5_000), "just now");
-        assert_eq!(ago(0, 125_000), "2 min ago");
-        assert_eq!(ago(0, 7_200_000), "2 h ago");
-        assert_eq!(ago(0, 3 * 86_400_000), "3 d ago");
-        assert_eq!(ago(10, 0), "just now");
     }
 }

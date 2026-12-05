@@ -213,6 +213,9 @@ pub enum Cmd {
     StoreAdd,
     /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
     ExtGet,
+    /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
+    /// these). The answer's state has `snapshot` with the size and how many colours the shot has.
+    Snapshot(String),
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -371,6 +374,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "sidebar-at" => Cmd::SidebarAt(u32::try_from(v["ms"].as_u64()?).ok()?),
         "store-add" => Cmd::StoreAdd,
         "ext-get" => Cmd::ExtGet,
+        "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
         _ => return None,
     };
     Some((id, cmd))
@@ -1084,6 +1088,15 @@ mod tests {
             let text = format!(r#"{{"id":8,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((8, cmd)));
         }
+    }
+
+    #[test]
+    fn the_snapshot_command_needs_its_path() {
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"snapshot","path":"C:\\shots\\a.png"}"#),
+            Some((3, Cmd::Snapshot(r"C:\shots\a.png".into())))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"snapshot"}"#), None);
     }
 
     #[test]

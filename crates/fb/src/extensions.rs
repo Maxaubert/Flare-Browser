@@ -105,12 +105,14 @@ pub struct Row {
     pub pinned: bool,
     pub has_action: bool,
     pub has_options: bool,
-    /// The permissions and sites in one line.
+    /// The permissions and sites in one line, as the row shows it ("Can use: ...", or that it asks for none).
     pub permissions: String,
     /// Where it came from, and whether it was signed.
     pub source: String,
     /// The engine has it (its id), or why not yet.
     pub engine_id: Option<String>,
+    /// Its icon file (absolute), when the manifest names one (PR 12: the page shows it).
+    pub icon: Option<PathBuf>,
 }
 
 /// The install prompt.
@@ -738,9 +740,9 @@ impl Extensions {
                     has_action: e.has_action,
                     has_options: e.options_page.is_some(),
                     permissions: if perms.is_empty() {
-                        "No permissions".to_string()
+                        "Asks for no permissions".to_string()
                     } else {
-                        perms.join(", ")
+                        format!("Can use: {}", perms.join(", "))
                     },
                     source: format!(
                         "From {}, {}",
@@ -748,9 +750,17 @@ impl Extensions {
                         signing(&e.source, e.signed, &e.id)
                     ),
                     engine_id: e.engine_id.clone(),
+                    icon: self.icon_path(e),
                 }
             })
             .collect()
+    }
+
+    /// An entry's icon file in its folder, when its manifest names one.
+    fn icon_path(&self, e: &fb_ext::registry::Entry) -> Option<PathBuf> {
+        e.icon
+            .as_deref()
+            .map(|p| e.folder(&self.root).join(p.trim_start_matches('/')))
     }
 
     /// The address bar's buttons: the enabled, pinned extensions the engine has, with an action.
@@ -763,10 +773,7 @@ impl Extensions {
             .map(|e| Button {
                 id: e.id.clone(),
                 title: e.title.clone(),
-                icon: e
-                    .icon
-                    .as_deref()
-                    .map(|p| e.folder(&self.root).join(p.trim_start_matches('/'))),
+                icon: self.icon_path(e),
                 has_popup: e.popup.is_some(),
             })
             .collect()
