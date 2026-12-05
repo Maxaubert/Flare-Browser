@@ -527,6 +527,7 @@ export component AppWindow inherits Window {
                         show(i) => { root.download-show(i); }
                         remove(i) => { root.download-remove(i); }
                         close => { root.downloads-close(); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                     shield := ShieldPage {
                         width: parent.width;
@@ -543,6 +544,7 @@ export component AppWindow inherits Window {
                         all-toggled => { root.shield-all-toggled(); }
                         refresh => { root.shield-refresh(); }
                         close => { root.shield-close(); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                     extensions := ExtensionsPage {
                         width: parent.width;
@@ -566,6 +568,7 @@ export component AppWindow inherits Window {
                         options(i) => { root.ext-options(i); }
                         remove(i) => { root.ext-remove(i); }
                         close => { root.extensions-close(); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                     // The page hides behind its still while the suggestions show: a click on it is a way out
                     // with the mouse (the list itself is drawn above, so its rows still take their clicks).

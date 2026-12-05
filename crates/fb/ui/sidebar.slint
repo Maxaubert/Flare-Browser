@@ -6,6 +6,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
+import { SiteMark } from "page.slint";
 
 export struct TabRow {
     id: string,
@@ -30,6 +31,11 @@ export struct BookmarkItem {
     open: bool,
     // Inside a folder: drawn in from the left.
     inner: bool,
+    // A page's site icon when one is known this session, else its letter on its colour (PR 12).
+    has-icon: bool,
+    icon: image,
+    letter: string,
+    tint: color,
 }
 
 // A 16 px page icon, or a globe when the page has none.
@@ -241,33 +247,58 @@ component BookmarkLine inherits Rectangle {
         height: 26px;
         y: 1px;
         border-radius: Theme.radius-row;
-        background: ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
+        background: ta.pressed ? Theme.text.with-alpha(0.08) : ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
+        animate background { duration: Motion.d(90ms); }
         accessible-role: button;
         accessible-label: root.item.title;
         accessible-action-default => { root.clicked(); }
-        Path {
-            x: 9px - self.stroke-width / 2;
-            y: (parent.height - 13px) / 2 - self.stroke-width / 2;
-            width: 13px + self.stroke-width;
-            height: 13px + self.stroke-width;
+        if root.item.folder: Path {
+            x: 8px - self.stroke-width / 2;
+            y: (parent.height - 14px) / 2 - self.stroke-width / 2;
+            width: 14px + self.stroke-width;
+            height: 14px + self.stroke-width;
             viewbox-width: 24;
             viewbox-height: 24;
-            commands: root.item.folder ? Glyphs.folder : Glyphs.badge-globe;
-            fill: root.item.folder && root.item.open ? Theme.icon.with-alpha(0.35) : transparent;
-            stroke: Theme.icon;
-            stroke-width: 1.6 * 13px / 24;
+            commands: Glyphs.folder;
+            fill: root.item.open ? Theme.icon.with-alpha(0.3) : transparent;
+            stroke: ta.has-hover ? Theme.text-soft : Theme.icon;
+            stroke-width: 1.6 * 14px / 24;
             stroke-line-join: round;
+        }
+        if !root.item.folder: SiteMark {
+            x: 8px;
+            y: (parent.height - self.height) / 2;
+            size: 14px;
+            has-icon: root.item.has-icon;
+            icon: root.item.icon;
+            letter: root.item.letter;
+            tint: root.item.tint;
         }
         Text {
             x: 30px;
-            width: parent.width - 36px;
+            width: parent.width - 30px - (root.item.folder ? 26px : 8px);
             height: parent.height;
             text: root.item.title;
             font-family: Theme.font-ui;
-            font-size: 12px;
-            color: Theme.text-soft;
+            font-size: 12.5px;
+            color: ta.has-hover ? Theme.text : Theme.text-soft;
             vertical-alignment: center;
             overflow: elide;
+        }
+        // A folder's chevron: right while it is shut, down while it is open.
+        if root.item.folder: Path {
+            x: parent.width - 18px - self.stroke-width / 2;
+            y: (parent.height - 10px) / 2 - self.stroke-width / 2;
+            width: 10px + self.stroke-width;
+            height: 10px + self.stroke-width;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.item.open ? Glyphs.chevron-down : Glyphs.chevron-right;
+            fill: transparent;
+            stroke: Theme.dim;
+            stroke-width: 2.2 * 10px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
         }
         ta := TouchArea {
             pointer-event(e) => {
@@ -410,8 +441,10 @@ export component Sidebar inherits Rectangle {
                 height: parent.height;
                 text: "Bookmarks";
                 font-family: Theme.font-ui;
-                font-size: 11px;
-                color: Theme.dim2;
+                font-size: 11.5px;
+                font-weight: 600;
+                letter-spacing: 0.2px;
+                color: Theme.dim;
                 vertical-alignment: center;
             }
             SideButton {
@@ -427,7 +460,22 @@ export component Sidebar inherits Rectangle {
                 }
             }
         }
-        if !root.collapsed: Flickable {
+        // No bookmarks yet: one line says how to make one.
+        if !root.collapsed && root.bookmarks.length == 0: Rectangle {
+            height: 34px;
+            Text {
+                x: 14px;
+                width: parent.width - 28px;
+                height: 26px;
+                text: "Press Ctrl+D to bookmark a page.";
+                font-family: Theme.font-ui;
+                font-size: 11.5px;
+                color: Theme.dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if !root.collapsed && root.bookmarks.length > 0: Flickable {
             height: min(root.bookmarks.length * 28px + 6px, 240px);
             content-height: root.bookmarks.length * 28px + 6px;
             for item[i] in root.bookmarks: BookmarkLine {

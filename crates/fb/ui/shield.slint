@@ -1,10 +1,62 @@
-// The shield page (PR 7, a plain skeleton in the copied style; the design comes later through mockups): over the
-// page area, as the downloads list is, so the page is covered by its still while it shows (spec section 3). It
-// says how many requests were blocked on the page in front, switches blocking for the page's site or everywhere,
-// and holds the About section: the lists' state, the credits of the list authors and adblock-rust's MPL-2.0
-// notice. Labelled buttons have no tooltip.
-import { Theme, Px } from "theme.slint";
-import { TextButton } from "library.slint";
+// The shield page (PR 7; its design PR 12): over the page area, as the downloads list is, so the page is covered by
+// its still while it shows (spec section 3). It says how many requests were blocked on the page in front, switches
+// blocking for the page's site or everywhere, and holds the About section: the lists' state, the credits of the
+// list authors and adblock-rust's MPL-2.0 notice. Labelled buttons have no tooltip.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { ViewThumb } from "scrollbar.slint";
+import { TextButton, Switch, PageHead, Section, Icon, Ink } from "page.slint";
+
+// One row of a group: a title, a line under it, and what it controls at its end.
+component SwitchRow inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <bool> divider;
+    callback toggled();
+    if root.divider: Rectangle {
+        x: 16px;
+        y: 0px;
+        width: parent.width - 16px;
+        height: Px.hair();
+        background: Ink.line;
+    }
+    HorizontalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            alignment: center;
+            Text {
+                text: root.title;
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                font-weight: 600;
+                color: root.enabled ? Theme.text : Theme.dim;
+                overflow: elide;
+            }
+            Text {
+                text: root.line;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.checked;
+                enabled: root.enabled;
+                label: root.title;
+                toggled => { root.toggled(); }
+            }
+        }
+    }
+}
 
 export component ShieldPage inherits Rectangle {
     in property <int> count;
@@ -20,7 +72,12 @@ export component ShieldPage inherits Rectangle {
     callback all-toggled();
     callback refresh();
     callback close();
+    // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
+    callback tip(string, length, length, length, length);
     background: Theme.ground;
+    // The page comes in with a short fade over the page's still.
+    opacity: self.visible ? 1 : 0;
+    animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
     // Escape closes the page.
     keys := FocusScope {
@@ -35,98 +92,154 @@ export component ShieldPage inherits Rectangle {
     public function focus-page() { keys.focus(); }
     out property <bool> page-has-focus: keys.has-focus;
 
-    Flickable {
+    list := Flickable {
         width: parent.width;
         height: parent.height;
-        content-height: body.preferred-height + 40px;
+        content-height: body.preferred-height + 48px;
         body := VerticalLayout {
-            x: 20px;
-            width: min(parent.width - 40px, 720px);
-            padding-top: 13px;
-            spacing: 10px;
+            width: min(parent.width - 48px, 720px);
+            x: (parent.width - self.width) / 2;
+            padding-top: 24px;
+            spacing: 0px;
             alignment: start;
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    text: "Ad and tracker blocking";
-                    font-family: Theme.font-ui;
-                    font-size: 15px;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-                TextButton {
-                    label: "Close";
-                    clicked => { root.close(); }
-                }
-            }
-            Text {
-                text: !root.all-on ? "Blocking is off everywhere."
+            PageHead {
+                title: "Ad and tracker blocking";
+                subtitle: !root.all-on ? "Blocking is off everywhere."
                     : root.site == "" ? "Nothing to block on this page."
                     : !root.site-on ? "Blocking is off for " + root.site + "."
                     : root.count == 1 ? "1 request blocked on this page."
                     : root.count + " requests blocked on this page.";
-                font-family: Theme.font-ui;
-                font-size: 13px;
-                color: Theme.text;
-                wrap: word-wrap;
+                glyph: Glyphs.shield;
+                close => { root.close(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                if root.site != "": TextButton {
-                    label: root.site-on ? "Turn off for " + root.site : "Turn on for " + root.site;
-                    clicked => { root.site-toggled(); }
+            Rectangle { height: 24px; }
+            Rectangle {
+                background: Ink.surface;
+                border-radius: 10px;
+                border-width: Px.hair();
+                border-color: Theme.divider;
+                VerticalLayout {
+                    if root.site != "": SwitchRow {
+                        title: "Block on " + root.site;
+                        line: !root.all-on ? "Turn blocking on everywhere first."
+                            : root.site-on ? "Ads and trackers on this site are stopped."
+                            : "This site loads everything it asks for.";
+                        checked: root.site-on && root.all-on;
+                        enabled: root.all-on;
+                        toggled => { root.site-toggled(); }
+                    }
+                    SwitchRow {
+                        divider: root.site != "";
+                        title: "Block everywhere";
+                        line: "Every site, except the ones you turn off.";
+                        checked: root.all-on;
+                        toggled => { root.all-toggled(); }
+                    }
                 }
-                TextButton {
-                    label: root.all-on ? "Turn off everywhere" : "Turn on everywhere";
-                    clicked => { root.all-toggled(); }
+            }
+            VerticalLayout {
+                padding-top: 28px;
+                padding-bottom: 10px;
+                Section { text: "Filter lists"; }
+            }
+            Rectangle {
+                background: Ink.surface;
+                border-radius: 10px;
+                border-width: Px.hair();
+                border-color: Theme.divider;
+                VerticalLayout {
+                    HorizontalLayout {
+                        padding: 14px;
+                        padding-left: 16px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            alignment: center;
+                            Text {
+                                text: "Lists";
+                                font-family: Theme.font-ui;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            Text {
+                                text: root.lists-line;
+                                font-family: Theme.font-ui;
+                                font-size: 12px;
+                                color: Theme.dim;
+                                wrap: word-wrap;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            TextButton {
+                                icon: Glyphs.reload;
+                                label: "Check now";
+                                clicked => { root.refresh(); }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        x: 16px;
+                        width: parent.width - 16px;
+                        height: Px.hair();
+                        background: Ink.line;
+                    }
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-left: 16px;
+                        spacing: 6px;
+                        Text {
+                            text: root.credits.length == 0 ? "The lists are fetched from their authors while the browser runs and kept in your profile."
+                                : "The lists are fetched from their authors while the browser runs and kept in your profile. Thanks to:";
+                            font-family: Theme.font-ui;
+                            font-size: 12px;
+                            color: Theme.dim;
+                            wrap: word-wrap;
+                        }
+                        for line in root.credits: HorizontalLayout {
+                            spacing: 9px;
+                            VerticalLayout {
+                                padding-top: 7px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 4px;
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: Theme.dim;
+                                }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: line;
+                                font-family: Theme.font-ui;
+                                font-size: 12.5px;
+                                color: Theme.text-soft;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
                 }
             }
-            Rectangle { height: 8px; }
-            Text {
-                text: "About ad blocking";
-                font-family: Theme.font-ui;
-                font-size: 13px;
-                color: Theme.text;
-            }
-            HorizontalLayout {
-                spacing: 8px;
+            VerticalLayout {
+                padding-top: 18px;
                 Text {
-                    text: root.lists-line;
+                    text: root.notice;
                     font-family: Theme.font-ui;
-                    font-size: 12px;
+                    font-size: 11.5px;
                     color: Theme.dim;
                     wrap: word-wrap;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
                 }
-                TextButton {
-                    label: "Check the lists now";
-                    clicked => { root.refresh(); }
-                }
-            }
-            Text {
-                text: "The filter lists are fetched from their authors at run time and kept in your profile. Thanks to:";
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: Theme.dim;
-                wrap: word-wrap;
-            }
-            for line in root.credits: Text {
-                text: "- " + line;
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: Theme.dim;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.notice;
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: Theme.dim;
-                wrap: word-wrap;
             }
         }
+    }
+    ViewThumb {
+        x: root.width - self.width - 3px;
+        y: 0px;
+        view-h: list.height;
+        content-h: list.content-height;
+        scrolled: list.content-y;
     }
 }

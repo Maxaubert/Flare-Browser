@@ -21,6 +21,7 @@ mod e2e;
 mod ext_worker;
 mod extensions;
 mod library;
+mod page_look;
 mod png_image;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
@@ -249,6 +250,8 @@ const TIP_WAIT: Duration = Duration::from_millis(450);
 const DB_CLOSE_WITHIN: Duration = Duration::from_secs(3);
 /// The longest a quit waits for the extensions' list to be written.
 const EXT_CLOSE_WITHIN: Duration = Duration::from_secs(2);
+/// The most site icons kept for the history page and the bookmarks.
+const SITE_ICONS_MAX: usize = 512;
 /// The largest extension icon file read.
 const EXT_ICON_MAX: u64 = 1024 * 1024;
 /// The longest a quit waits for the ad blocker's switches to be written.
@@ -271,6 +274,10 @@ struct Ctl {
     rows: Rc<slint::VecModel<TabRow>>,
     /// Each tab's decoded icon, by the icon's count.
     icons: HashMap<String, (u64, Option<slint::Image>)>,
+    /// The last icon seen for each site (by host) this session, for the history page and the bookmarks (PR 12;
+    /// nothing is kept on disk), and its count of changes.
+    site_icons: HashMap<String, slint::Image>,
+    site_icons_gen: u64,
     /// The decoded still, by its count.
     still: (u64, Option<slint::Image>),
     /// The tooltip asked for: its text and the box it belongs to.
@@ -299,6 +306,8 @@ struct Ctl {
     downloads_shown: Option<u64>,
     /// What Open and Show in folder would have done under the e2e (they launch nothing there).
     launched: Vec<String>,
+    /// The e2e's last snapshot: its file, size and colours, or its error (PR 12).
+    snapshot: serde_json::Value,
     /// The ad blocker's thread (None until it started, or when it could not).
     adblock: Option<fb_adblock::Worker>,
     /// The shield page's lists line as last handed to the window.
@@ -345,7 +354,15 @@ struct Shown {
 }
 
 /// `Shell::records_key` and the minute, when the history page is open.
-type ShownKey = ((u64, Option<i64>), Option<i64>);
+/// A site's mark as the window draws it (PR 12).
+struct SiteMark {
+    icon: Option<slint::Image>,
+    letter: String,
+    tint: slint::Color,
+}
+
+/// The site icons' count of changes comes last (a late icon shows in the rows).
+type ShownKey = ((u64, Option<i64>), Option<i64>, u64);
 
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
@@ -517,6 +534,7 @@ impl Ctl {
             .map(|i| DownloadItem {
                 id: i.id.to_string().as_str().into(),
                 file: i.file().as_str().into(),
+                kind: page_look::file_kind(&i.file()).into(),
                 status: downloads::status_text(i).as_str().into(),
                 fraction: i.fraction().unwrap_or(-1.0),
                 state: match i.status {
@@ -559,15 +577,23 @@ impl Ctl {
         let rows: Vec<ExtRowItem> = x
             .rows()
             .into_iter()
-            .map(|r| ExtRowItem {
-                name: r.name.as_str().into(),
-                version: r.version.as_str().into(),
-                enabled: r.enabled,
-                pinned: r.pinned,
-                has_action: r.has_action,
-                has_options: r.has_options,
-                permissions: r.permissions.as_str().into(),
-                source: r.source.as_str().into(),
+            .map(|r| {
+                let icon = r
+                    .icon
+                    .as_ref()
+                    .and_then(|p| Self::ext_icon(&mut self.ext_icons, p));
+                ExtRowItem {
+                    name: r.name.as_str().into(),
+                    version: r.version.as_str().into(),
+                    enabled: r.enabled,
+                    pinned: r.pinned,
+                    has_action: r.has_action,
+                    has_options: r.has_options,
+                    permissions: r.permissions.as_str().into(),
+                    source: r.source.as_str().into(),
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                }
             })
             .collect();
         app.set_ext_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
@@ -594,7 +620,10 @@ impl Ctl {
         let items: Vec<ExtButtonItem> = buttons
             .iter()
             .map(|b| {
-                let icon = b.icon.as_ref().and_then(|p| self.ext_icon(p));
+                let icon = b
+                    .icon
+                    .as_ref()
+                    .and_then(|p| Self::ext_icon(&mut self.ext_icons, p));
                 ExtButtonItem {
                     title: b.title.as_str().into(),
                     has_icon: icon.is_some(),
@@ -606,14 +635,18 @@ impl Ctl {
         app.set_ext_buttons(slint::ModelRc::new(slint::VecModel::from(items)));
     }
 
-    /// An extension's icon file, decoded once (a file over [`EXT_ICON_MAX`] bytes, or not a PNG, gives none).
-    fn ext_icon(&mut self, path: &Path) -> Option<slint::Image> {
-        if let Some(img) = self.ext_icons.get(path) {
+    /// An extension's icon file, decoded once into `cache` (a file over [`EXT_ICON_MAX`] bytes, or not a PNG, gives
+    /// none). The cache is passed alone, so the call can run while the shell is borrowed.
+    fn ext_icon(
+        cache: &mut HashMap<std::path::PathBuf, Option<slint::Image>>,
+        path: &Path,
+    ) -> Option<slint::Image> {
+        if let Some(img) = cache.get(path) {
             return img.clone();
         }
         let img = e2e::read_small_bytes(path, EXT_ICON_MAX)
             .and_then(|b| slint_image(&b, png_image::ICON_MAX_PIXELS));
-        self.ext_icons.insert(path.to_path_buf(), img.clone());
+        cache.insert(path.to_path_buf(), img.clone());
         img
     }
 
@@ -682,6 +715,23 @@ impl Ctl {
         }
     }
 
+    /// A site's mark for a record of `url`: its icon when one was seen this session, else its letter (from its host,
+    /// else from `title`) and that letter's colour.
+    fn site_mark(&self, url: &str, title: &str) -> SiteMark {
+        let host = page_look::host_of(url);
+        let key = if host.is_empty() {
+            title
+        } else {
+            host.as_str()
+        };
+        let (r, g, b) = page_look::mark_colour(key);
+        SiteMark {
+            icon: self.site_icons.get(&host).cloned(),
+            letter: page_look::monogram(key),
+            tint: slint::Color::from_rgb_u8(r, g, b),
+        }
+    }
+
     /// Shows the records: the star, the suggestions, the history page, the bookmarks and their menu.
     fn show_records(&mut self, app: &AppWindow, v: &ShellView) {
         app.set_can_star(v.can_star);
@@ -689,7 +739,7 @@ impl Ctl {
         let now = library::now_ms();
         let records = self.shell.records_key();
         let minute = self.shell.library().history_open().then_some(now / 60_000);
-        let key = Some((records, minute));
+        let key = Some((records, minute, self.site_icons_gen));
         if key == self.shown.key {
             return;
         }
@@ -717,16 +767,31 @@ impl Ctl {
             app.set_history_open(open);
             self.shown.history_open = open;
         }
+        let offset = page_look::local_offset_ms();
         let history: Vec<HistRow> = v
             .history
             .as_ref()
             .map(|h| {
+                let mut last_day = String::new();
                 h.entries
                     .iter()
-                    .map(|e| HistRow {
-                        title: e.title.as_str().into(),
-                        url: e.url.as_str().into(),
-                        when: library::ago(e.last_visit, now).into(),
+                    .map(|e| {
+                        let day = page_look::day_label(e.last_visit, now, offset);
+                        let first = day != last_day;
+                        last_day.clone_from(&day);
+                        let mark = self.site_mark(&e.url, &e.title);
+                        HistRow {
+                            title: e.title.as_str().into(),
+                            url: e.url.as_str().into(),
+                            host: page_look::host_of(&e.url).as_str().into(),
+                            when: page_look::clock(e.last_visit, offset).into(),
+                            day: day.as_str().into(),
+                            first,
+                            has_icon: mark.icon.is_some(),
+                            icon: mark.icon.unwrap_or_default(),
+                            letter: mark.letter.into(),
+                            tint: mark.tint,
+                        }
                     })
                     .collect()
             })
@@ -739,11 +804,18 @@ impl Ctl {
         let bookmarks: Vec<BookmarkItem> = v
             .bookmarks
             .iter()
-            .map(|b| BookmarkItem {
-                title: b.title.as_str().into(),
-                folder: b.folder,
-                open: b.open,
-                inner: b.inner,
+            .map(|b| {
+                let mark = self.site_mark(&b.url, &b.title);
+                BookmarkItem {
+                    title: b.title.as_str().into(),
+                    folder: b.folder,
+                    open: b.open,
+                    inner: b.inner,
+                    has_icon: mark.icon.is_some(),
+                    icon: mark.icon.unwrap_or_default(),
+                    letter: mark.letter.into(),
+                    tint: mark.tint,
+                }
             })
             .collect();
         if bookmarks != self.shown.bookmarks {
@@ -1047,11 +1119,22 @@ impl Ctl {
             match cached {
                 Some((_, img)) => img.clone(),
                 None => {
-                    let img = self
-                        .shell
-                        .page_of(&r.id)
+                    let page = self.shell.page_of(&r.id);
+                    let img = page
                         .and_then(|p| p.favicon.as_deref())
                         .and_then(|b| slint_image(b, png_image::ICON_MAX_PIXELS));
+                    let host = page.map(|p| page_look::host_of(&p.url)).unwrap_or_default();
+                    if let Some(i) = &img
+                        && !host.is_empty()
+                    {
+                        // A long session's many sites: the oldest are let go all at once (they come back with
+                        // their tabs).
+                        if self.site_icons.len() >= SITE_ICONS_MAX {
+                            self.site_icons.clear();
+                        }
+                        self.site_icons.insert(host, i.clone());
+                        self.site_icons_gen += 1;
+                    }
                     self.icons
                         .insert(r.id.clone(), (r.favicon_gen, img.clone()));
                     img
@@ -1148,6 +1231,7 @@ impl Ctl {
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
+        state["snapshot"] = self.snapshot.clone();
         state["term"] = self.term_json(&app);
         hook.write(&state);
     }
@@ -1529,6 +1613,7 @@ impl Ctl {
                     );
                 }
             }
+            Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
             Cmd::SlideHold(ms) => self.hold_slide(ms.map(f64::from)),
             Cmd::SidebarAt(ms) => {
                 self.shell.toggle_sidebar();
@@ -1685,6 +1770,36 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
         position,
         button: PointerEventButton::Left,
     });
+}
+
+/// The window as Slint draws it, written as a PNG to `path` (an e2e command, PR 12). The answer: the file, the
+/// size and how many colours the shot has (up to 4096), or the error.
+fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
+    let shot = match app.window().take_snapshot() {
+        Ok(buf) => png_image::Rgba {
+            width: buf.width(),
+            height: buf.height(),
+            pixels: buf.as_bytes().to_vec(),
+        },
+        Err(e) => return serde_json::json!({ "error": format!("no snapshot: {e}") }),
+    };
+    let Some(bytes) = png_image::encode_png(&shot) else {
+        return serde_json::json!({ "error": "the snapshot did not encode" });
+    };
+    if let Err(e) = std::fs::write(path, bytes) {
+        return serde_json::json!({ "error": format!("{}: {e}", path.display()) });
+    }
+    // The page area alone (where the pages draw), in device pixels.
+    let r = page_rect(app);
+    let page = png_image::crop(&shot, r.x, r.y, r.w, r.h);
+    serde_json::json!({
+        "path": path.to_string_lossy(),
+        "w": shot.width,
+        "h": shot.height,
+        "colours": png_image::colours(&shot, 4096),
+        "page_colours": page.as_ref().map_or(0, |p| png_image::colours(p, 4096)),
+        "page_ink": page.as_ref().map_or(0, png_image::ink),
+    })
 }
 
 thread_local! {
@@ -2757,6 +2872,8 @@ fn start(
         e2e,
         rows,
         icons: HashMap::new(),
+        site_icons: HashMap::new(),
+        site_icons_gen: 0,
         still: (0, None),
         tip_want: None,
         tip_timer: slint::Timer::default(),
@@ -2773,6 +2890,7 @@ fn start(
         bookmark_menu_at: (0.0, 0.0),
         downloads_shown: None,
         launched: Vec::new(),
+        snapshot: serde_json::Value::Null,
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),

@@ -1,8 +1,10 @@
-// The browser's records in the window (PR 5, a plain skeleton in the copied style; the design comes later
-// through mockups): the address bar's suggestion list and the history page. Both reach over the page, so
-// the page is covered by its still while they show (spec section 3).
-import { Theme, Px } from "theme.slint";
+// The browser's records in the window (PR 5; the history page's design PR 12): the address bar's suggestion list
+// and the history page. Both reach over the page, so the page is covered by its still while they show (spec
+// section 3).
+import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
+import { ViewThumb } from "scrollbar.slint";
+import { TextButton, IconButton, PageHead, Field, Section, EmptyState, SiteMark, Ink } from "page.slint";
 
 export struct SuggestRow {
     title: string,
@@ -14,7 +16,17 @@ export struct SuggestRow {
 export struct HistRow {
     title: string,
     url: string,
+    // The site's host ("" for an address with none), shown beside the title.
+    host: string,
+    // The visit's local clock time, and the heading of its day (shown over the day's first row).
     when: string,
+    day: string,
+    first: bool,
+    // The site's icon when one is known this session, else its letter on its colour.
+    has-icon: bool,
+    icon: image,
+    letter: string,
+    tint: color,
 }
 
 // The suggestions under the address field. A click opens the row's address.
@@ -80,32 +92,8 @@ export component SuggestList inherits Rectangle {
     }
 }
 
-// A labelled button (no tooltip: it says what it does).
-export component TextButton inherits Rectangle {
-    in property <string> label;
-    callback clicked();
-    width: txt.preferred-width + 20px;
-    height: 26px;
-    border-radius: Theme.radius-button;
-    background: ta.has-hover ? Theme.hover-hi : Theme.field;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-    txt := Text {
-        text: root.label;
-        font-family: Theme.font-ui;
-        font-size: 12px;
-        color: ta.has-hover ? Theme.text : Theme.text-soft;
-        vertical-alignment: center;
-        horizontal-alignment: center;
-    }
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
-// The history page (Ctrl+H), over the page area: a search, the ranges to delete, and the addresses, newest
-// first. A click opens a row in the tab in front; its cross deletes it.
+// The history page (Ctrl+H), over the page area: a search, the ranges to delete, and the visits newest first under
+// the heading of their day. A click opens a row in the tab in front; its cross deletes it.
 export component HistoryPage inherits Rectangle {
     in property <[HistRow]> rows;
     in property <bool> loaded;
@@ -120,179 +108,165 @@ export component HistoryPage inherits Rectangle {
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
     public function focus-search() {
-        input.focus();
-        input.select-all();
+        input.focus-in();
     }
     background: Theme.ground;
+    // The page comes in with a short fade over the page's still.
+    opacity: self.visible ? 1 : 0;
+    animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
-    head := Rectangle {
-        x: 0px;
+    property <length> col-w: min(root.width - 48px, 860px);
+    property <length> col-x: (root.width - self.col-w) / 2;
+
+    head := VerticalLayout {
+        x: root.col-x;
         y: 0px;
-        width: parent.width;
-        height: 52px;
-        HorizontalLayout {
-            padding-left: 20px;
-            padding-right: 16px;
-            padding-top: 13px;
-            padding-bottom: 13px;
-            spacing: 8px;
-            Text {
-                text: "History";
-                font-family: Theme.font-ui;
-                font-size: 15px;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-                min-width: 120px;
-                background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
-                border-radius: Theme.radius-row;
-                FocusScope {
-                    x: 10px;
-                    width: parent.width - 20px;
-                    height: parent.height;
-                    capture-key-pressed(event) => {
-                        if (event.text == Key.Escape) {
-                            root.close();
-                            return accept;
-                        }
-                        reject
-                    }
-                    input := TextInput {
-                        width: parent.width;
-                        height: parent.height;
-                        text <=> root.query;
-                        font-family: Theme.font-ui;
-                        font-size: 12.5px;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                        single-line: true;
-                        accessible-role: text-input;
-                        accessible-label: "Search the history";
-                        edited => { root.search(self.text); }
-                    }
-                    if input.text == "": Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: "Search the history";
-                        font-family: Theme.font-ui;
-                        font-size: 12.5px;
-                        color: Theme.dim2;
-                        vertical-alignment: center;
-                    }
-                }
-            }
+        width: root.col-w;
+        height: self.preferred-height;
+        padding-top: 24px;
+        padding-bottom: 12px;
+        spacing: 0px;
+        PageHead {
+            title: "History";
+            subtitle: "Pages you visited, newest first.";
+            glyph: Glyphs.clock;
+            close => { root.close(); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             TextButton {
+                kind: 2;
                 label: "Delete the last hour";
                 clicked => { root.last-hour(); }
             }
             TextButton {
+                kind: 2;
                 label: "Delete the last day";
                 clicked => { root.last-day(); }
             }
             TextButton {
+                kind: 2;
+                danger: true;
                 label: "Clear all";
                 clicked => { root.clear(); }
             }
-            TextButton {
-                label: "Close";
-                clicked => { root.close(); }
-            }
+        }
+        Rectangle { height: 20px; }
+        input := Field {
+            placeholder: "Search the history";
+            text <=> root.query;
+            edited(t) => { root.search(t); }
+            escape => { root.close(); }
         }
     }
-    if root.loaded && root.rows.length == 0: Text {
-        y: head.height + 20px;
-        width: parent.width;
-        text: root.query == "" ? "No history yet" : "Nothing found";
-        font-family: Theme.font-ui;
-        font-size: 13px;
-        color: Theme.dim;
-        horizontal-alignment: center;
+    // A hairline under the head once the list has moved under it.
+    Rectangle {
+        x: 0px;
+        y: head.height - Px.hair();
+        width: root.width;
+        height: Px.hair();
+        background: Theme.divider;
+        opacity: list.content-y < 0 ? 1 : 0;
+        animate opacity { duration: Motion.d(120ms); }
     }
-    Flickable {
+    list := Flickable {
         y: head.height;
-        height: parent.height - head.height;
-        width: parent.width;
-        content-height: root.rows.length * 40px + 8px;
-        for row[i] in root.rows: Rectangle {
-            x: 12px;
-            y: i * 40px;
-            width: parent.width - 24px;
-            height: 38px;
-            border-radius: Theme.radius-row;
-            background: rta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
-            rta := TouchArea {
-                clicked => { root.open-row(i); }
+        height: root.height - head.height;
+        width: root.width;
+        content-height: rows-box.preferred-height + 32px;
+        rows-box := VerticalLayout {
+            x: root.col-x;
+            width: root.col-w;
+            alignment: start;
+            if root.loaded && root.rows.length == 0: EmptyState {
+                glyph: root.query == "" ? Glyphs.clock : Glyphs.search;
+                title: root.query == "" ? "No history yet" : "Nothing found";
+                line: root.query == "" ? "Pages you visit show here, grouped by day." : "No page title or address has \"" + root.query + "\".";
             }
-            Text {
-                x: 10px;
-                y: 4px;
-                width: parent.width - 150px;
-                height: 16px;
-                text: row.title == "" ? row.url : row.title;
-                font-family: Theme.font-ui;
-                font-size: 12.5px;
-                color: Theme.text;
-                overflow: elide;
-            }
-            Text {
-                x: 10px;
-                y: 20px;
-                width: parent.width - 150px;
-                height: 14px;
-                text: row.url;
-                font-family: Theme.font-ui;
-                font-size: 11px;
-                color: Theme.dim;
-                overflow: elide;
-            }
-            Text {
-                x: parent.width - 130px;
-                width: 90px;
-                height: parent.height;
-                text: row.when;
-                font-family: Theme.font-ui;
-                font-size: 11px;
-                color: Theme.dim2;
-                vertical-alignment: center;
-                horizontal-alignment: right;
-            }
-            // An icon only: it has a tooltip.
-            del := Rectangle {
-                x: parent.width - 32px;
-                y: (parent.height - 22px) / 2;
-                width: 22px;
-                height: 22px;
-                border-radius: Theme.radius-button;
-                background: dta.has-hover ? Theme.hover-hi : transparent;
-                visible: rta.has-hover || dta.has-hover;
-                accessible-role: button;
-                accessible-label: "Delete from the history";
-                accessible-action-default => { root.delete(i); }
-                Path {
-                    x: 6px - self.stroke-width / 2;
-                    y: 6px - self.stroke-width / 2;
-                    width: 10px + self.stroke-width;
-                    height: 10px + self.stroke-width;
-                    viewbox-width: 24;
-                    viewbox-height: 24;
-                    commands: Glyphs.close;
-                    fill: transparent;
-                    stroke: dta.has-hover ? Theme.text : Theme.icon;
-                    stroke-width: 2.4 * 10px / 24;
-                    stroke-line-cap: round;
+            for row[i] in root.rows: VerticalLayout {
+                if row.first: VerticalLayout {
+                    padding-top: i == 0 ? 8px : 22px;
+                    padding-bottom: 6px;
+                    padding-left: 10px;
+                    Section { text: row.day; }
                 }
-                dta := TouchArea {
-                    clicked => {
-                        root.tip("", 0px, 0px, 0px, 0px);
-                        root.delete(i);
+                Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-row;
+                    background: rta.pressed ? Theme.hover-hi : rta.has-hover ? Ink.row-hover : transparent;
+                    animate background { duration: Motion.d(90ms); }
+                    accessible-role: button;
+                    accessible-label: row.title == "" ? row.url : row.title;
+                    accessible-action-default => { root.open-row(i); }
+                    rta := TouchArea {
+                        clicked => { root.open-row(i); }
                     }
-                    changed has-hover => {
-                        root.tip(self.has-hover ? "Delete from the history" : "", del.absolute-position.x, del.absolute-position.y, del.width, del.height);
+                    SiteMark {
+                        x: 10px;
+                        y: (parent.height - self.height) / 2;
+                        has-icon: row.has-icon;
+                        icon: row.icon;
+                        letter: row.letter;
+                        tint: row.tint;
+                    }
+                    HorizontalLayout {
+                        x: 36px;
+                        width: parent.width - 36px - 104px;
+                        height: parent.height;
+                        spacing: 10px;
+                        Text {
+                            text: row.title == "" ? row.url : row.title;
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            min-width: 40px;
+                        }
+                        Text {
+                            text: row.host;
+                            font-family: Theme.font-ui;
+                            font-size: 12px;
+                            color: Theme.dim;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: 220px;
+                            horizontal-stretch: 0;
+                        }
+                    }
+                    Text {
+                        x: parent.width - 100px;
+                        width: 56px;
+                        height: parent.height;
+                        text: row.when;
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                    }
+                    // An icon only: it has a tooltip. It shows while the pointer is on the row.
+                    del := IconButton {
+                        x: parent.width - self.width - 6px;
+                        y: (parent.height - self.height) / 2;
+                        size: 26px;
+                        glyph: 10px;
+                        path: Glyphs.close;
+                        label: "Delete from the history";
+                        danger: true;
+                        opacity: rta.has-hover || self.over ? 1 : 0;
+                        animate opacity { duration: Motion.d(90ms); }
+                        clicked => { root.delete(i); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                 }
             }
         }
+    }
+    ViewThumb {
+        x: root.width - self.width - 3px;
+        y: list.y;
+        view-h: list.height;
+        content-h: list.content-height;
+        scrolled: list.content-y;
     }
 }
