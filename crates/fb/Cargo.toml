@@ -11,6 +11,7 @@ name = "FlareBrowser"
 path = "src/main.rs"
 
 [dependencies]
+fb-ext = { path = "../fb-ext" }
 fb-web = { path = "../fb-web" }
 fb-win = { path = "../fb-win" }
 slint.workspace = true

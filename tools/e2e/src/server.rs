@@ -5,11 +5,18 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 
 /// The pages, by path: (path, title, body).
-const PAGES: &[(&str, &str, &str)] = &[(
-    "/boot",
-    "fb-e2e boot",
-    "<p id=\"boot\">Flare Browser e2e boot page.</p>",
-)];
+const PAGES: &[(&str, &str, &str)] = &[
+    (
+        "/boot",
+        "fb-e2e boot",
+        "<p id=\"boot\">Flare Browser e2e boot page.</p>",
+    ),
+    (
+        "/ext-page",
+        "fb-e2e ext page",
+        "<p id=\"ext\">A page for the extension probe's content script.</p>",
+    ),
+];
 
 /// Starts the server on its own thread; the answer is its base address (`http://127.0.0.1:<port>`).
 pub fn start() -> std::io::Result<String> {

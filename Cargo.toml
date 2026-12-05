@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/fb",
+    "crates/fb-ext",
     "crates/fb-theme",
     "crates/fb-win",
     "crates/fb-web",
@@ -42,3 +43,7 @@ embed-resource = "=3.0.12"
 # The page engine: the WebView2 COM bindings. Its sys crate links Microsoft's STATIC loader, so no
 # WebView2Loader.dll ships beside FlareBrowser.exe.
 webview2-com = "=0.39.1"
+# Extension packages (fb-ext): the zip body of a CRX, read only (inflate through zlib-rs), and the SHA-256 that
+# makes an extension's id from its public key. The versions are Flare's.
+zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+sha2 = "=0.10.9"

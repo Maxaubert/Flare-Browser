@@ -34,6 +34,9 @@ pub const E2E_FOLDER: &str = "e2e";
 pub const E2E_STATE_FILE: &str = "state.json";
 /// The file the e2e runner creates in the hook's folder to ask the app to quit.
 pub const E2E_QUIT_FILE: &str = "quit";
+/// The file the e2e runner writes in the hook's folder to have the app run one script in a view; the app
+/// takes it (removes it) and writes the answer into the state.
+pub const E2E_SCRIPT_FILE: &str = "script.json";
 /// The public repository.
 pub const REPO_URL: &str = "https://github.com/Maxaubert/Flare-Browser";
 
@@ -68,7 +71,7 @@ pub fn aumid_for_profile(user_data_dir: Option<&std::path::Path>) -> String {
 }
 
 /// Every name above, for the tests and the identity check.
-pub const ALL: [&str; 20] = [
+pub const ALL: [&str; 21] = [
     PRODUCT_TITLE,
     EXE_NAME,
     PROFILE_FOLDER,
@@ -85,6 +88,7 @@ pub const ALL: [&str; 20] = [
     E2E_FOLDER,
     E2E_STATE_FILE,
     E2E_QUIT_FILE,
+    E2E_SCRIPT_FILE,
     REPO_URL,
     // The ones the outside world only sees through a path or a prefix.
     "FlareBrowser.Single",

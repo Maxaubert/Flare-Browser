@@ -1,0 +1,113 @@
+# Extension probe (PR 2)
+
+Date: 2026-12-04. Branch `feat/extension-probe`. Spec section 2.2, plan PR 2.
+
+Question: do real Chrome Manifest V3 extensions run in our WebView2 embedding (a WebView2 child window of the
+Slint window, one environment, one profile)?
+
+**Answer: yes. The three gate checks pass. WebView2 stays the engine.**
+One real gap was found: an extension popup in its own view does not know which tab is "current".
+PR 9 has to handle it (see "Gaps" below).
+
+## Setup
+
+| Item | Value |
+|---|---|
+| WebView2 Runtime | 158.0.4370.45 (Evergreen, this PC) |
+| SDK bindings | `webview2-com` 0.39.1 |
+| Environment option | `AreBrowserExtensionsEnabled = true` (`ICoreWebView2EnvironmentOptions6`) |
+| Load call | `ICoreWebView2_13::Profile` cast to `ICoreWebView2Profile7`, then `AddBrowserExtension(folder)` |
+| How the app loads one | hidden flag `--load-extension <folder>`, honoured only with `--e2e` and `--user-data-dir` (a normal launch logs and ignores it, because an added extension stays in the profile, see gap 6). The page waits on `about:blank` until the engine answers, or at most 10 s, then loads its address. |
+| Popup | hidden flag `--ext-popup`: after the page loads, `chrome-extension://<id>/<default_popup>` opens in a second WebView2 controller (the overlay slot), 360 x 480 px at the page's top right |
+| Popup wall | an overlay view may open `chrome-extension://<id>/` only for an id the engine added in this run (`walls::extension_page_allowed`). A page's main frame still may not. |
+| Test extension | `tools/e2e/fixtures/ext-probe/` (ours): service worker, content script, popup |
+| Run | `fb-e2e --exe target\release\FlareBrowser.exe ext`, headless (parked off-screen, unfocusable), throwaway profile per run. `ext-popup`, `ext-tabs-api` and `ext-real` check again, with the popup view shown, that the window is still parked, unfocusable and in the background, and that the popup lies inside the page view. |
+
+## Gate checks
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| 1 | MV3 service worker runs | **PASS** | `ext-service-worker`: the page sets a nonce and fires an event. The content script relays it with `chrome.runtime.sendMessage`. The worker answers with the same nonce, `isWorker: true` (`self instanceof ServiceWorkerGlobalScope`), and a token it wrote to `chrome.storage` at start. `chrome.runtime.onInstalled` fired with `reason: "install"`. |
+| 2 | Content script runs on a normal page | **PASS** | `ext-content-script`: `data-fb-probe-cs="ran"` is on `<html>` of `http://127.0.0.1:<port>/ext-page`. A control run without the extension has no mark. The content script's `chrome.runtime.id` is the id the engine returned. |
+| 3 | Popup loads as `chrome-extension://<id>/popup.html` in our own view | **PASS** | `ext-popup`: the overlay controller's `Source` is `chrome-extension://<id>/popup.html`, visible, bounds `[2287,89,360,480]` beside the page's `[0,81,2655,1674]`. The popup's `chrome.runtime.sendMessage` reaches the worker, and its `chrome.storage.local.get` returns the token the worker wrote (`workerTokenMatches: true`). |
+| 4 | `chrome.tabs` and `chrome.action` | **Works, with a gap** (report only) | See the table below. |
+| 5 | CRX from the Chrome Web Store, unpack, `AddBrowserExtension` | **PASS** (by hand, not in CI) | Dark Reader (MIT) and uBlock Origin Lite (GPLv3), fetched at test time from the store's update endpoint into a scratch folder, unpacked by `fb_ext::unpack`, loaded. The engine's id equals the store id, because the unpack writes the CRX's public key into `manifest.json` as `"key"`. Nothing was committed. |
+
+## Every `chrome.*` call tried
+
+From the worker (`sw.js`), the content script (`content.js`) and the popup (`popup.js`). "ok" means the call
+resolved, and the value is what it returned.
+
+| Where | Call | Result |
+|---|---|---|
+| worker | `chrome.storage.local.set` (at start) | ok |
+| worker | `chrome.runtime.onInstalled` | fired, `reason: "install"` |
+| worker | `chrome.runtime.onMessage` + async `sendResponse` | ok (answers from the page and from the popup) |
+| worker | `chrome.storage.local.get(null)` | ok, `{installedReason, swStarted, swToken}` |
+| worker | `chrome.tabs.query({})` | ok, **2 tabs**: the page (`active`, `status: complete`, URL and title right) and the popup view (`chrome-extension://<id>/popup.html`), each in its own window id |
+| worker | `chrome.tabs.query({active, currentWindow})` | ok, `[<page tab id>]` |
+| worker | `chrome.action.setBadgeText({text: "7"})` | ok |
+| worker | `chrome.action.getBadgeText({})` | ok, `"7"` |
+| worker | `chrome.action.setTitle` / `getTitle` | ok, `"fb probe set"` round trip |
+| worker | `chrome.runtime.getManifest().version`, `chrome.runtime.id` | ok, `"1.0.0"`, the engine's id |
+| worker | message `sender` | `tabId` of the page, `url`, `origin`, `frameId: 0` |
+| content script | `chrome.runtime.id` | ok, the engine's id |
+| content script | `chrome.storage.local.get(null)` | ok, `{}` (read at page load, before the worker's write was seen) |
+| content script | `chrome.runtime.sendMessage` | ok, the worker's answer |
+| popup | `chrome.runtime.sendMessage` | ok, the worker's answer. `sender.tabId` is the popup's own tab id. |
+| popup | `chrome.storage.local.get(null)` | ok, the worker's token |
+| popup | `chrome.tabs.query({active, currentWindow})` | ok, **but returns the popup itself**, not the page |
+| popup | `chrome.tabs.query({})` | ok, the same 2 tabs as from the worker |
+| popup | `chrome.action.getBadgeText({})` | ok, `"7"` |
+| popup | `chrome.windows.getCurrent()` | ok, `{type: "popup", focused: false}`, the popup's own window |
+
+## Real extensions (by hand, headless)
+
+Run with `fb-e2e --exe <exe> --real-ext <crx, zip or folder> ext-real`. The file is fetched by hand into a scratch
+folder. The scenario is skipped in CI and nothing is committed.
+
+| Extension | Source | Loaded | Content scripts | Popup |
+|---|---|---|---|---|
+| Dark Reader 4.9.135 (MIT) | Chrome Web Store CRX3 (`eimadpbcbfnmbkopoojfekhnkhdbieeh`), 89 files, with `_metadata/` | yes, id = store id | yes: `<html data-darkreader-mode="dynamic" data-darkreader-scheme="dark">`, 9 `style.darkreader` elements, body `rgb(24, 26, 27)` | loads (`ui/popup/index.html`). It shows "This page is protected by browser", because it sees itself as the current tab. |
+| Dark Reader 4.9.136 (MIT) | GitHub release `darkreader-chrome-mv3.zip`, 88 files | yes, id from the folder path (no key) | yes, same as above | same as above |
+| uBlock Origin Lite 2026.1127.1828 (GPLv3) | Chrome Web Store CRX3 (`ddkjiahejlhfcafbddmgiahcphecmpfh`), 933 files, `__MSG_extName__` name | yes, id = store id. The engine names it "uBlock Origin Lite" (locales work). | not checked (no ad page in the test) | loads (`popup.html`). It shows "not a website", for the same reason. |
+
+A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It is kept as it is.
+
+## Gaps for PR 9 and earlier
+
+1. **The popup's current tab is the popup.** WebView2 counts each controller as a tab in its own window. So in the popup,
+   `tabs.query({active: true, currentWindow: true})` and `windows.getCurrent()` return the popup, not the page.
+   Popups that act on "this page" (most of them: Dark Reader, uBlock Origin Lite) show the wrong state.
+   Options to test in PR 9: open the popup with a query that names the page's tab id, if the extension reads it (most do not).
+   Or a small script, put in the popup before its own scripts, that makes `chrome.tabs.query` with `currentWindow` return the page tab.
+   Or ask Microsoft for a parent-tab hint (WebView2Feedback). Not solved here.
+2. **An extension's new tab lands in our only tab.** Dark Reader opens its help page on install, and that page
+   replaced the test page in the single tab. Traced with `FB_LOG=debug`: the engine raised `NewWindowRequested`
+   (log `web Popup darkreader.org from 127.0.0.1 page`), and the skeleton's pop-up rule opens such a request in the
+   view that asked. So PR 3's "pop-ups open as tabs" catches it. PR 3 must also make sure a request that no click
+   started, but an extension made, opens as a new background tab and never replaces the active page.
+3. **Badge and action state stay inside the engine.** `setBadgeText` and `setTitle` round-trip for the extension.
+   WebView2 has no host API to read them, so our toolbar button cannot show the badge. (Spec section 12 already accepts this.)
+4. **The popup view is a tab to extensions.** Every open popup shows up in `chrome.tabs.query({})` as a second tab
+   with `active: true`. Extensions that count or list tabs see one extra.
+5. **No signature check.** `fb_ext::crx` reads the CRX3 header (id and key) but does not verify the RSA or ECDSA
+   signatures. A CRX from anywhere but the store's own HTTPS endpoint must be treated as unsigned until PR 9 adds the check.
+6. **An added extension stays in the profile.** `ext-persist` adds the probe in one run, then starts a second run
+   on the same profile without `--load-extension`: the content script still marks the page. So an extension is
+   installed once, not on every start. PR 9 must keep its own list in step with the engine's
+   (`GetBrowserExtensions`), give a remove button (`Remove`), and let the popup wall accept ids added in an earlier
+   run (today it knows only this run's). This is why the probe flags work only with `--e2e` on a profile of its own.
+7. **Manifest comments.** Chrome accepts `//` and `/* */` comments in `manifest.json`. `fb_ext` drops them before it
+   parses (outside strings), and a CRX unpack rewrites the manifest without them when it adds the key.
+8. Not checked: extension options pages, `declarativeNetRequest` blocking (uBlock Origin Lite on a page with ads),
+   and permission prompts.
+
+## Open questions for Max
+
+- **Chrome Web Store download.** The store's update endpoint
+  (`clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx3&prodversion=<ver>&x=id%3D<id>%26uc`)
+  served both CRX files without trouble. Its terms of use for a browser that is not Chrome are still not checked
+  (spec sections 12 and 14). Install by store id stays out of the app until you decide.
+- **Popup "current tab" gap (gap 1).** Is a shim acceptable (our script in the popup page), or should PR 9
+  ship with the gap documented?

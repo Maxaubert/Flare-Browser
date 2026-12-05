@@ -8,6 +8,7 @@
 //! that needs the browser starts it and the answer comes back as a [`WebEvent`], posted to the
 //! window's message queue (rule 34).
 
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -166,6 +167,12 @@ pub enum WebEvent {
     Note {
         tab: String,
         note: WebNote,
+    },
+    /// The engine answered an `add_extension` call for `folder`: the extension as the engine knows it, or
+    /// why it was not added.
+    Extension {
+        folder: String,
+        result: Result<LoadedExtension, String>,
     },
     /// An event of a view that is not a tab's page (an overlay view): the event as a page would say it (its `tab`
     /// is the slot's owner), with the slot it came from. A page's events are never wrapped. See [`addressed`].
@@ -340,6 +347,7 @@ impl WebEvent {
             WebEvent::Script { .. } => "Script",
             WebEvent::Cdp { .. } => "Cdp",
             WebEvent::Note { .. } => "Note",
+            WebEvent::Extension { .. } => "Extension",
             WebEvent::View { .. } => "View",
         }
     }
@@ -349,6 +357,17 @@ impl std::fmt::Debug for WebEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "WebEvent::{}", self.kind())
     }
+}
+
+/// An extension the engine has added to the profile (spec section 12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedExtension {
+    /// The engine's id: the hash of the manifest's `key`, or else of the folder's path. Its pages live at
+    /// `chrome-extension://<id>/`.
+    pub id: String,
+    /// The name as the engine shows it (a `__MSG_` placeholder filled in).
+    pub name: String,
+    pub enabled: bool,
 }
 
 /// What the e2e reads back of a live controller: the facts the browser itself holds.
@@ -422,7 +441,17 @@ pub trait WebBackend {
     fn set_zoom(&mut self, tab: &str, factor: f64);
     /// Runs a script in the page; answered by `WebEvent::Script`. The app's own scripts only, never
     /// text from a page or a caller (the e2e hook reads facts of the page with it).
-    fn run_script(&mut self, tab: &str, id: u64, js: &str);
+    fn run_script(&mut self, tab: &str, id: u64, js: &str) {
+        self.run_view_script(&Slot::page(tab), id, js);
+    }
+    /// Runs a script in the view of `slot`, as `run_script` does in a tab's page. A slot with no view
+    /// answers at once with an error.
+    fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str);
+    /// Adds the unpacked extension in `folder` to the engine's profile (`AddBrowserExtension`); answered by
+    /// `WebEvent::Extension`. The profile is reached through a live view, so a call before the first view
+    /// is ready answers at once with an error. Pages that loaded before the answer do not get its content
+    /// scripts until they load again.
+    fn add_extension(&mut self, folder: &Path);
     /// The e2e only: the controller's own numbers.
     fn probe(&self, tab: &str) -> Option<ControllerProbe> {
         self.probe_view(&Slot::page(tab))
