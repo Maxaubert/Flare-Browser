@@ -456,6 +456,40 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_manifest_in_a_folder_or_a_zip_is_refused_and_nothing_is_staged() {
+        let root = tempfile::tempdir().unwrap();
+        let bad = [
+            "{ not json",
+            r#"{"manifest_version":2,"name":"old","version":"1"}"#,
+            r#"{"manifest_version":3,"name":"v","version":"1.x"}"#,
+            r#"{"manifest_version":3,"version":"1"}"#,
+        ];
+        for m in bad {
+            let src = folder_with(&[("manifest.json", m)]);
+            assert!(stage_folder(root.path(), src.path()).is_err(), "{m}");
+            let zip = zip_of(&[("manifest.json", m.as_bytes())]);
+            let source = Source::File {
+                path: "x.zip".into(),
+            };
+            assert!(
+                stage_package(root.path(), &zip, source, None).is_err(),
+                "{m}"
+            );
+        }
+        let left = std::fs::read_dir(root.path().join(STAGING))
+            .map(|d| d.count())
+            .unwrap_or(0);
+        assert_eq!(left, 0);
+        assert!(
+            !root
+                .path()
+                .read_dir()
+                .unwrap()
+                .any(|e| { e.unwrap().file_name() != std::ffi::OsStr::new(STAGING) })
+        );
+    }
+
+    #[test]
     fn a_folder_over_the_limits_is_refused() {
         let src = folder_with(&[("manifest.json", MANIFEST), ("big.bin", "0123456789")]);
         let dest = tempfile::tempdir().unwrap();

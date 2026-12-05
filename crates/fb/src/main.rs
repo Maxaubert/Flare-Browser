@@ -524,6 +524,7 @@ impl Ctl {
     /// Shows the extensions page and the toolbar buttons (rebuilt only when they changed).
     fn show_extensions(&mut self, app: &AppWindow, v: &ShellView) {
         app.set_extensions_open(v.extensions_open);
+        app.set_ext_popup_open(v.ext_popup.is_some());
         let x = self.shell.exts();
         let key = (x.generation(), v.ext_popup.clone());
         if self.ext_shown.as_ref() == Some(&key) {
@@ -1847,6 +1848,17 @@ fn wire_tabs(app: &AppWindow) {
             let Some(vk) = slint_vk(&text, ctrl) else {
                 return false;
             };
+            // Escape while a toolbar popup is open (the keys stayed in the window after the button's click).
+            if vk == keymap::vk::ESCAPE
+                && !(ctrl || shift || alt)
+                && weak.upgrade().is_some_and(|a| a.get_ext_popup_open())
+            {
+                with_ctl(|c| {
+                    let acts = c.shell.escape_popup();
+                    c.apply(acts);
+                });
+                return true;
+            }
             let key = Key::new(vk, ctrl, shift, alt);
             if !Shell::takes_key(&key) {
                 return false;
@@ -2174,11 +2186,12 @@ fn start_extensions(
 ) -> (extensions::Extensions, Option<ext_worker::ExtWorker>) {
     let root = profile.join(names::EXTENSIONS_FOLDER);
     let (reg, note) = fb_ext::Registry::load(&root);
-    if let Some(n) = note {
-        log::warn!("extensions: {n}");
-    }
     log::info!("extensions: {} installed", reg.entries.len());
     let mut x = extensions::Extensions::new(root.clone(), reg, library::now_ms);
+    if let Some(n) = note {
+        log::warn!("extensions: {n}; nothing is removed this run");
+        x.list_damaged();
+    }
     if args.probe_extension().is_some() {
         x.keep_unknown();
     }

@@ -175,6 +175,13 @@ impl Extensions {
         self.keep_unknown = true;
     }
 
+    /// The list could not be read whole (set aside, or entries dropped): what the engine has and the folders hold
+    /// are kept this run (no removal of unknown extensions, no sweep), so a damaged list never deletes anything.
+    pub fn list_damaged(&mut self) {
+        self.keep_unknown = true;
+        self.jobs.retain(|j| !matches!(j, ExtJob::Sweep(_)));
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -960,5 +967,24 @@ mod tests {
         x.take_engine_ops();
         assert!(x.on_list(Ok(vec![loaded(EA, true)])));
         assert!(x.take_engine_ops().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_list_removes_nothing_and_sweeps_nothing() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        x.list_damaged();
+        assert!(x.take_jobs().is_empty());
+        x.engine_ready();
+        x.take_engine_ops();
+        x.on_list(Ok(vec![loaded(EA, true)]));
+        assert!(
+            !x.take_engine_ops()
+                .iter()
+                .any(|op| matches!(op, EngineOp::Remove(_)))
+        );
     }
 }

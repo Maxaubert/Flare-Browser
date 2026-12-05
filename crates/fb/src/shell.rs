@@ -1566,6 +1566,16 @@ impl Shell {
         }
     }
 
+    /// Escape while the window holds the keys (after a click on the button, the keys stay in the window): an open
+    /// toolbar popup closes and the page takes the keys. Nothing when no popup is open.
+    pub fn escape_popup(&mut self) -> Vec<UiAct> {
+        if self.ext_popup.is_none() {
+            return Vec::new();
+        }
+        self.close_ext_popup();
+        vec![UiAct::FocusPage]
+    }
+
     /// The toolbar popup: its tab, entry and anchor.
     pub fn ext_popup(&self) -> Option<&(String, String, PhysRect)> {
         self.ext_popup.as_ref()
@@ -4634,6 +4644,14 @@ mod tests {
         assert_eq!(acts, vec![UiAct::FocusPage]);
         assert!(s.ext_popup().is_none());
         assert!(fake.calls().contains(&Call::CloseView(Slot::overlay("t1"))));
+        // Escape in the window (the keys stayed there after the click) closes it too; with none open it is not
+        // taken.
+        s.ext_action(0, anchor);
+        assert!(s.ext_popup().is_some());
+        assert_eq!(s.escape_popup(), vec![UiAct::FocusPage]);
+        assert!(s.ext_popup().is_none());
+        assert!(fake.view(&Slot::overlay("t1")).is_none());
+        assert!(s.escape_popup().is_empty());
     }
 
     #[test]

@@ -13,7 +13,7 @@
 //!   mark; turned on again, the mark is back.
 //! - `ext-remove`: removed, a reload has no mark and its folder goes.
 //! - `ext-action-popup`: a click on its button in the address row opens the popup under the button, inside the
-//!   page; Escape in the popup closes it.
+//!   page; Escape in the popup, or in the window after the click, closes it, and so does a second click.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -422,6 +422,21 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
         run.wait_for("the popup closed", Duration::from_secs(10), closed)?;
     }
     println!("  Escape in the popup closes it");
+    // After a click on the button the keys stay in the window: Escape there closes the popup too (a Slint key
+    // event through the window, as the person's).
+    run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    run.wait_for("the popup again", Duration::from_secs(30), |s| {
+        !s["extensions"]["popup_probe"].is_null()
+    })?;
+    let s = run.cmd(json!({"do": "press", "key": "escape"}))?;
+    if !closed(&s) {
+        run.wait_for(
+            "the popup closed by the window's Escape",
+            Duration::from_secs(10),
+            closed,
+        )?;
+    }
+    println!("  Escape in the window closes it");
     // A second click opens it again; a click on the button while it is open closes it.
     run.cmd(json!({"do": "ext-action", "index": 0}))?;
     run.wait_for("the popup again", Duration::from_secs(30), |s| {

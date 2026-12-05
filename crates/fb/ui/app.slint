@@ -118,6 +118,8 @@ export component AppWindow inherits Window {
     in property <string> ext-prompt-source;
     in property <[string]> ext-prompt-permissions;
     in-out property <string> ext-field;
+    // A toolbar popup is open: Escape in the window closes it.
+    in property <bool> ext-popup-open;
     out property <length> ext-row-x: bar.ext-row-x;
     out property <length> ext-row-y: bar.ext-row-y;
     // The terminal panel (PR 8): docked (it then takes layout space beside the page), its frame and tabs. The boxes
