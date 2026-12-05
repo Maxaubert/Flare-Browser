@@ -38,7 +38,8 @@ use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
+    AcceleratorKeyPressedEventHandler, BrowserExtensionEnableCompletedHandler,
+    BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
     ContainsFullScreenElementChangedEventHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -48,9 +49,9 @@ use webview2_com::{
     GetFaviconCompletedHandler, HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
-    ProfileAddBrowserExtensionCompletedHandler, ServerCertificateErrorDetectedEventHandler,
-    SourceChangedEventHandler, StateChangedEventHandler, WindowCloseRequestedEventHandler,
-    take_pwstr,
+    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
+    ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
+    StateChangedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -64,9 +65,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
-    ControllerProbe, DownloadControl, DownloadState, FindAsk, FindMatches, KeyFilter, KeyPress,
-    LoadedExtension, Nav, NoteKind, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend,
-    WebEvent, WebNote,
+    ControllerProbe, DownloadControl, DownloadState, ExtChange, FindAsk, FindMatches, KeyFilter,
+    KeyPress, LoadedExtension, Nav, NoteKind, PageScripts, RequestFilter, Sink, Slot, ViewSink,
+    WebBackend, WebEvent, WebNote,
 };
 use crate::filter::{DocScripts, filter_requests};
 use crate::url::{
@@ -339,7 +340,8 @@ pub struct WebHost {
     running: Running,
     /// Each page's find, once it was first asked for (its two change handlers are set then).
     finds: HashMap<Slot, PageFind>,
-    /// The ids of the extensions the engine added in this run: an overlay view may open their pages.
+    /// The ids of the enabled extensions the engine has (added in this run, or listed from the profile): an
+    /// overlay view may open their pages.
     extensions: Rc<RefCell<Vec<String>>>,
     /// The ad blocker's request filter and page scripts (a tab's page only, [`crate::filter`]).
     requests: crate::filter::Cell<RequestFilter>,
@@ -412,6 +414,134 @@ fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
 }
 
 impl WebHost {
+    /// The environment's one profile, reached through any live view, as the extension calls need it.
+    fn profile7(&self) -> Result<ICoreWebView2Profile7, String> {
+        let Some(webview) = self
+            .state
+            .views
+            .values()
+            .find_map(|v| v.live.as_ref().map(|l| l.webview.clone()))
+        else {
+            return Err("no web view yet".to_string());
+        };
+        webview
+            .cast::<ICoreWebView2_13>()
+            // SAFETY: `webview` is a live COM object.
+            .and_then(|w| unsafe { w.Profile() })
+            .and_then(|p| p.cast::<ICoreWebView2Profile7>())
+            .map_err(|e| format!("the runtime has no extension support: {}", e.message()))
+    }
+
+    /// Reads the profile's extension list and hands it to `then` (on the UI thread, inside the engine's
+    /// callback). An error before the engine was asked is returned; one after goes to `then`.
+    fn with_extensions(
+        &self,
+        then: impl FnOnce(Result<Vec<ICoreWebView2BrowserExtension>, String>) + 'static,
+    ) -> Result<(), String> {
+        let profile = self.profile7()?;
+        let then = RefCell::new(Some(then));
+        let h = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |err, list| {
+            let Some(then) = then.borrow_mut().take() else {
+                return Ok(());
+            };
+            let r = match (err, list) {
+                (Ok(()), Some(list)) => {
+                    let mut n = 0u32;
+                    // SAFETY: `list` is the live result of this callback; `n` is a valid out value.
+                    let _ = unsafe { list.Count(&mut n) };
+                    // SAFETY: as above; each index is below the count.
+                    Ok((0..n)
+                        .filter_map(|i| unsafe { list.GetValueAtIndex(i) }.ok())
+                        .collect())
+                }
+                (Ok(()), None) => Ok(Vec::new()),
+                (Err(e), _) => Err(format!("{} ({:#010x})", e.message(), e.code().0)),
+            };
+            then(r);
+            Ok(())
+        }));
+        // SAFETY: `profile` and the handler are live COM objects.
+        unsafe { profile.GetBrowserExtensions(&h) }
+            .map_err(|e| format!("{} ({:#010x})", e.message(), e.code().0))
+    }
+
+    /// Enables, disables or removes the extension `id`; the engine's answer is a `WebEvent::ExtensionChanged`.
+    fn change_extension(&mut self, id: &str, change: ExtChange) {
+        let (sink, ids, want) = (
+            Arc::clone(&self.sink),
+            Rc::clone(&self.extensions),
+            id.to_string(),
+        );
+        let answer = {
+            let want = want.clone();
+            move |result: Result<(), String>| {
+                sink(WebEvent::ExtensionChanged {
+                    id: want,
+                    change,
+                    result,
+                })
+            }
+        };
+        let answer = Rc::new(RefCell::new(Some(answer)));
+        let fail = Rc::clone(&answer);
+        let r = self.with_extensions(move |list| {
+            let say = |r: Result<(), String>| {
+                if let Some(a) = answer.borrow_mut().take() {
+                    a(r);
+                }
+            };
+            let list = match list {
+                Ok(l) => l,
+                Err(why) => return say(Err(why)),
+            };
+            // SAFETY: each `e` is a live COM object of the list; the getter takes a valid out value.
+            let Some(ext) = list
+                .into_iter()
+                .find(|e| get_string(|p| unsafe { e.Id(p) }) == want)
+            else {
+                return say(Err("the engine has no such extension".to_string()));
+            };
+            let done = {
+                let (answer, ids, want) = (Rc::clone(&answer), Rc::clone(&ids), want.clone());
+                move |err: windows::core::Result<()>| {
+                    let r = err.map_err(|e| format!("{} ({:#010x})", e.message(), e.code().0));
+                    if r.is_ok() {
+                        let mut ids = ids.borrow_mut();
+                        ids.retain(|i| *i != want);
+                        if change == ExtChange::Enabled(true) {
+                            ids.push(want.clone());
+                        }
+                    }
+                    if let Some(a) = answer.borrow_mut().take() {
+                        a(r);
+                    }
+                    Ok(())
+                }
+            };
+            // SAFETY: `ext` and the handlers are live COM objects.
+            let r = unsafe {
+                match change {
+                    ExtChange::Enabled(on) => {
+                        let h = BrowserExtensionEnableCompletedHandler::create(Box::new(done));
+                        ext.Enable(on, &h)
+                    }
+                    ExtChange::Removed => {
+                        let h = BrowserExtensionRemoveCompletedHandler::create(Box::new(done));
+                        ext.Remove(&h)
+                    }
+                }
+            };
+            if let Err(e) = r {
+                say(Err(format!("{} ({:#010x})", e.message(), e.code().0)));
+            }
+        });
+        if let Err(why) = r
+            && let Some(a) = fail.borrow_mut().take()
+        {
+            a(Err(why));
+        }
+    }
+
     pub fn new(cfg: HostConfig) -> Self {
         // Winit has made this thread a single-threaded apartment already; this only makes sure
         // (S_FALSE, already done, is fine; a thread that is something else fails at the first view).
@@ -930,8 +1060,9 @@ impl WebHost {
             let started = Rc::clone(&started);
             let scripts = scripts.clone();
             let links = app_links.clone();
-            // An overlay may open the pages of the extensions added in this run (an extension popup).
-            let extensions = (!slot.is_page()).then(|| Rc::clone(&self.extensions));
+            // An overlay may open the pages of the enabled extensions (an extension popup); a tab only when the
+            // app sent it there (an options page).
+            let (extensions, overlay) = (Rc::clone(&self.extensions), !slot.is_page());
             let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
                 let Some(args) = args else { return Ok(()) };
                 // SAFETY: `args` is the live event argument of this callback.
@@ -942,10 +1073,14 @@ impl WebHost {
                     .as_ref()
                     .map(|w| get_string(|p| unsafe { w.Source(p) }))
                     .unwrap_or_default();
-                let allowed = walls::nav_allowed(&uri, &from, true)
-                    || extensions
-                        .as_ref()
-                        .is_some_and(|ids| walls::extension_page_allowed(&uri, &ids.borrow()));
+                let allowed = walls::nav_allowed(&uri, &from, true) || {
+                    let ids = extensions.borrow();
+                    if overlay {
+                        walls::extension_page_allowed(&uri, &ids)
+                    } else {
+                        walls::extension_tab_allowed(&uri, &from, &ids)
+                    }
+                };
                 // A link to an app is stopped here and the window may ask the person; the browser never
                 // launches it.
                 if !allowed && links.offer(&uri, &from) {
@@ -1185,6 +1320,7 @@ impl WebHost {
         let mut token = 0i64;
         {
             let (sink, filter) = (ViewSink::new(&self.sink, slot), Rc::clone(&self.filter));
+            let overlay = !slot.is_page();
             let h = AcceleratorKeyPressedEventHandler::create(Box::new(move |_c, args| {
                 let Some(args) = args else {
                     return Err(E_POINTER.into());
@@ -1213,6 +1349,7 @@ impl WebHost {
                     alt: modifier_down(0x12),
                     down,
                     repeat: status.WasKeyDown.as_bool(),
+                    overlay,
                 };
                 let taken = filter.borrow().as_ref().is_some_and(|f| f(&key));
                 if taken {
@@ -2088,28 +2225,10 @@ impl WebBackend for WebHost {
                 result: Err(why),
             })
         };
-        // The profile is the environment's one profile, reached through any live view.
-        let Some(webview) = self
-            .state
-            .views
-            .values()
-            .find_map(|v| v.live.as_ref().map(|l| l.webview.clone()))
-        else {
-            fail(&self.sink, "no web view yet".to_string());
-            return;
-        };
-        let profile = webview
-            .cast::<ICoreWebView2_13>()
-            // SAFETY: `webview` is a live COM object.
-            .and_then(|w| unsafe { w.Profile() })
-            .and_then(|p| p.cast::<ICoreWebView2Profile7>());
-        let profile = match profile {
+        let profile = match self.profile7() {
             Ok(p) => p,
-            Err(e) => {
-                fail(
-                    &self.sink,
-                    format!("the runtime has no extension support: {}", e.message()),
-                );
+            Err(why) => {
+                fail(&self.sink, why);
                 return;
             }
         };
@@ -2121,21 +2240,14 @@ impl WebBackend for WebHost {
         let h = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |err, ext| {
             let result = match (err, ext) {
                 (Ok(()), Some(ext)) => {
-                    // SAFETY: `ext` is the live result of this callback; the getters take valid out values.
-                    let (id, name, enabled) = unsafe {
-                        (
-                            get_string(|p| ext.Id(p)),
-                            get_string(|p| ext.Name(p)),
-                            get_bool(|b| ext.IsEnabled(b)),
-                        )
-                    };
-                    if !id.is_empty() {
+                    let ext = loaded_of(&ext);
+                    if ext.enabled && !ext.id.is_empty() {
                         let mut ids = ids.borrow_mut();
-                        if !ids.contains(&id) {
-                            ids.push(id.clone());
+                        if !ids.contains(&ext.id) {
+                            ids.push(ext.id.clone());
                         }
                     }
-                    Ok(LoadedExtension { id, name, enabled })
+                    Ok(ext)
                 }
                 (Ok(()), None) => Err("the engine gave no extension".to_string()),
                 (Err(e), _) => Err(format!("{} ({:#010x})", e.message(), e.code().0)),
@@ -2156,6 +2268,32 @@ impl WebBackend for WebHost {
                 format!("{} ({:#010x})", e.message(), e.code().0),
             );
         }
+    }
+
+    fn list_extensions(&mut self) {
+        let (sink, ids) = (Arc::clone(&self.sink), Rc::clone(&self.extensions));
+        let r = self.with_extensions(move |list| {
+            let list = list.map(|l| l.iter().map(loaded_of).collect::<Vec<_>>());
+            if let Ok(l) = &list {
+                *ids.borrow_mut() = l
+                    .iter()
+                    .filter(|e| e.enabled && !e.id.is_empty())
+                    .map(|e| e.id.clone())
+                    .collect();
+            }
+            sink(WebEvent::Extensions(list));
+        });
+        if let Err(why) = r {
+            self.sink.as_ref()(WebEvent::Extensions(Err(why)));
+        }
+    }
+
+    fn enable_extension(&mut self, id: &str, enabled: bool) {
+        self.change_extension(id, ExtChange::Enabled(enabled));
+    }
+
+    fn remove_extension(&mut self, id: &str) {
+        self.change_extension(id, ExtChange::Removed);
     }
 
     fn probe_view(&self, slot: &Slot) -> Option<ControllerProbe> {
@@ -2376,5 +2514,17 @@ mod tests {
     #[test]
     fn wide_text_ends_with_one_nul() {
         assert_eq!(wide("ab"), vec![0x61, 0x62, 0]);
+    }
+}
+
+/// An extension as the engine describes it.
+fn loaded_of(ext: &ICoreWebView2BrowserExtension) -> LoadedExtension {
+    // SAFETY: `ext` is a live COM object; the getters take valid out values.
+    unsafe {
+        LoadedExtension {
+            id: get_string(|p| ext.Id(p)),
+            name: get_string(|p| ext.Name(p)),
+            enabled: get_bool(|b| ext.IsEnabled(b)),
+        }
     }
 }

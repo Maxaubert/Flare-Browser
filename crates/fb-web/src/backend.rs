@@ -37,6 +37,8 @@ pub struct KeyPress {
     pub down: bool,
     /// An autorepeat of a key already held (it is not a new press).
     pub repeat: bool,
+    /// The key went to an overlay view (an extension popup), not a tab's page.
+    pub overlay: bool,
 }
 
 /// Decides, at once, whether the app takes this key from the page (the chord table, the second
@@ -283,6 +285,14 @@ pub enum WebEvent {
         folder: String,
         result: Result<LoadedExtension, String>,
     },
+    /// The engine's list of the extensions in the profile (`list_extensions`), or why it could not be read.
+    Extensions(Result<Vec<LoadedExtension>, String>),
+    /// The engine answered an `enable_extension` or `remove_extension` call for the extension `id`.
+    ExtensionChanged {
+        id: String,
+        change: ExtChange,
+        result: Result<(), String>,
+    },
     /// An event of a view that is not a tab's page (an overlay view): the event as a page would say it (its `tab`
     /// is the slot's owner), with the slot it came from. A page's events are never wrapped. See [`addressed`].
     View {
@@ -462,6 +472,8 @@ impl WebEvent {
             WebEvent::Cdp { .. } => "Cdp",
             WebEvent::Note { .. } => "Note",
             WebEvent::Extension { .. } => "Extension",
+            WebEvent::Extensions(_) => "Extensions",
+            WebEvent::ExtensionChanged { .. } => "ExtensionChanged",
             WebEvent::View { .. } => "View",
         }
     }
@@ -537,6 +549,13 @@ pub struct LoadedExtension {
     /// The name as the engine shows it (a `__MSG_` placeholder filled in).
     pub name: String,
     pub enabled: bool,
+}
+
+/// What an `enable_extension` or `remove_extension` call asked of the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtChange {
+    Enabled(bool),
+    Removed,
 }
 
 /// What the e2e reads back of a live controller: the facts the browser itself holds.
@@ -633,6 +652,16 @@ pub trait WebBackend {
     /// is ready answers at once with an error. Pages that loaded before the answer do not get its content
     /// scripts until they load again.
     fn add_extension(&mut self, folder: &Path);
+    /// Asks the engine for the extensions in its profile (`GetBrowserExtensions`); answered by
+    /// `WebEvent::Extensions`. The engine keeps what was added in earlier runs. The pages of the enabled ones
+    /// may then open in an overlay view. Before the first view is ready the answer is an error.
+    fn list_extensions(&mut self);
+    /// Enables or disables the extension `id` (`Enable`); answered by `WebEvent::ExtensionChanged`. A disabled
+    /// extension's pages may no longer open in an overlay view.
+    fn enable_extension(&mut self, id: &str, enabled: bool);
+    /// Removes the extension `id` from the profile (`Remove`); answered by `WebEvent::ExtensionChanged`. The
+    /// engine does not delete its folder: the app does.
+    fn remove_extension(&mut self, id: &str);
     /// The e2e only: the controller's own numbers.
     fn probe(&self, tab: &str) -> Option<ControllerProbe> {
         self.probe_view(&Slot::page(tab))
@@ -779,6 +808,53 @@ mod tests {
             ["Ready", "Ready"]
         );
         assert!(f.calls().contains(&Call::Close("a".into())));
+    }
+
+    #[test]
+    fn the_fake_engine_lists_enables_and_removes_what_was_added() {
+        let (sink, seen) = collecting();
+        let mut f = FakeWeb::new(sink);
+        // Before any view the profile cannot be reached.
+        f.list_extensions();
+        f.open("t1", "about:blank", PhysRect::default(), true);
+        let ext = LoadedExtension {
+            id: "abcdefghijklmnopabcdefghijklmnop".into(),
+            name: "x".into(),
+            enabled: true,
+        };
+        f.state.borrow_mut().extension = Some(Ok(ext.clone()));
+        f.add_extension(Path::new(r"C:\e"));
+        f.enable_extension(&ext.id, false);
+        f.list_extensions();
+        f.remove_extension(&ext.id);
+        f.remove_extension(&ext.id);
+        let seen = seen.lock().unwrap();
+        let ext_events: Vec<String> = seen
+            .iter()
+            .filter_map(|e| match e {
+                WebEvent::Extensions(r) => Some(format!(
+                    "list {:?}",
+                    r.as_ref()
+                        .map(|l| l.iter().map(|e| e.enabled).collect::<Vec<_>>())
+                )),
+                WebEvent::ExtensionChanged { change, result, .. } => {
+                    Some(format!("{change:?} {}", result.is_ok()))
+                }
+                WebEvent::Extension { result, .. } => Some(format!("add {}", result.is_ok())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ext_events,
+            [
+                "list Err(\"no web view\")",
+                "add true",
+                "Enabled(false) true",
+                "list Ok([false])",
+                "Removed true",
+                "Removed false",
+            ]
+        );
     }
 
     /// A page's events are what they always were; an overlay's name their slot, so nothing that

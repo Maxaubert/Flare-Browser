@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::backend::{
-    ControllerProbe, DownloadControl, FindAsk, KeyFilter, LoadedExtension, Nav, PageScripts,
-    RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
+    ControllerProbe, DownloadControl, ExtChange, FindAsk, KeyFilter, LoadedExtension, Nav,
+    PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
 };
 use crate::url::PhysRect;
 
@@ -44,6 +44,12 @@ pub enum Call {
     ViewScript(Slot, u64, String),
     /// `add_extension` with this folder.
     AddExtension(String),
+    /// `list_extensions`.
+    ListExtensions,
+    /// `enable_extension`: the id and the wish.
+    EnableExtension(String, bool),
+    /// `remove_extension`.
+    RemoveExtension(String),
     Zoom(String, f64),
     /// A DevTools Protocol call: tab, id, method and params.
     Cdp(String, u64, String, String),
@@ -90,6 +96,11 @@ pub struct FakeState {
     /// Answers `add_extension` at once with this when a view exists (else the call stays unanswered). With no
     /// view the answer is always an error, as the real engine's is.
     pub extension: Option<Result<LoadedExtension, String>>,
+    /// The engine's profile: what `list_extensions` answers (when a view exists), kept up to date by an added
+    /// extension, `enable_extension` and `remove_extension`.
+    pub installed: Vec<LoadedExtension>,
+    /// When set, `list_extensions`, `enable_extension` and `remove_extension` are never answered.
+    pub ext_silent: bool,
 }
 
 #[derive(Clone)]
@@ -350,7 +361,79 @@ impl WebBackend for FakeWeb {
             }
         };
         if let Some(result) = answer {
+            if let Ok(ext) = &result {
+                let mut s = self.state.borrow_mut();
+                s.installed.retain(|e| e.id != ext.id);
+                s.installed.push(ext.clone());
+            }
             (self.sink)(WebEvent::Extension { folder, result });
+        }
+    }
+
+    fn list_extensions(&mut self) {
+        let answer = {
+            let mut s = self.state.borrow_mut();
+            s.calls.push(Call::ListExtensions);
+            if s.ext_silent {
+                None
+            } else if s.views.is_empty() {
+                Some(Err("no web view".to_string()))
+            } else {
+                Some(Ok(s.installed.clone()))
+            }
+        };
+        if let Some(r) = answer {
+            (self.sink)(WebEvent::Extensions(r));
+        }
+    }
+
+    fn enable_extension(&mut self, id: &str, enabled: bool) {
+        let answer = {
+            let mut s = self.state.borrow_mut();
+            s.calls.push(Call::EnableExtension(id.into(), enabled));
+            if s.ext_silent {
+                None
+            } else {
+                match s.installed.iter_mut().find(|e| e.id == id) {
+                    Some(e) => {
+                        e.enabled = enabled;
+                        Some(Ok(()))
+                    }
+                    None => Some(Err("no such extension".to_string())),
+                }
+            }
+        };
+        if let Some(result) = answer {
+            (self.sink)(WebEvent::ExtensionChanged {
+                id: id.into(),
+                change: ExtChange::Enabled(enabled),
+                result,
+            });
+        }
+    }
+
+    fn remove_extension(&mut self, id: &str) {
+        let answer = {
+            let mut s = self.state.borrow_mut();
+            s.calls.push(Call::RemoveExtension(id.into()));
+            if s.ext_silent {
+                None
+            } else {
+                let before = s.installed.len();
+                s.installed.retain(|e| e.id != id);
+                Some(if s.installed.len() < before {
+                    Ok(())
+                } else {
+                    Err("no such extension".to_string())
+                })
+            }
+        };
+        if let Some(result) = answer {
+            (self.sink)(WebEvent::ExtensionChanged {
+                id: id.into(),
+                change: ExtChange::Removed,
+                result,
+            });
         }
     }
 
