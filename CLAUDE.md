@@ -23,6 +23,23 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `browser.db`). Downloads go to the Downloads folder; under `--e2e` only to `<profile>\downloads`, and Open and
   Show in folder launch nothing there (they are noted in the state). The find bar (Ctrl+F, `ui/find.slint`) is a
   layout row above the page, never an overlay: the page stays live. The downloads list covers the page (still).
+- `crates/fb-adblock`: ad blocking (adblock-rust 0.13.6, MPL-2.0, unmodified). Lists are fetched at run time with
+  ETags into `<profile>\adblock\`, refreshed daily, the compiled engine cached; its own thread (`Worker`), and the
+  switches on a second small thread that the quit waits for (`close_within`). Scriptlet resources are pinned to one
+  commit of brave/adblock-resources with its SHA-256 (`lists::RESOURCES_COMMIT`); a new version is a change there.
+  Under `--e2e` only `--filter-list` URLs are fetched (none by default); `--no-request-filter` is the perf
+  baseline. `crates/fb/src/shield.rs` is the shell's side (the shield page, switches, credits); the engine asks it
+  through `RequestFilter`/`PageScripts` on `WebBackend`, with `try_borrow` only. Notices: `THIRD-PARTY-NOTICES.md`.
+  `tools/check-no-lists.sh` keeps lists out of the repo and the build.
+- Ad-block cost (measured 2026-12-05, `adblock-perf`, 300 loopback images): the `WebResourceRequested` hop costs
+  about 0.24 to 0.27 ms per request; our handler about 6 us; the page scripts nothing measurable. The gate is a
+  budget of 1 ms per request (median of 3 runs), not 10 % of a loopback load. Narrowing the filter by resource
+  context would drop pixel/image ad blocking: open in `docs/plan.md` "Open decisions for Max".
+- The page script leaves nothing on `window` (no per-run mark: it would be a cross-site id). It runs once per
+  document because `AddScriptToExecuteOnDocumentCreated` is its only way in; do not add a second run.
+- Brave's `dist/resources.json` (checked 2026-12-05) holds 34 Brave-only resources (consent rejecters, YouTube
+  fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
+- ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
@@ -38,7 +55,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 5. Never touch Flare's data folders (its own folders under `%APPDATA%` and `%LOCALAPPDATA%`). Every run uses a
    throwaway `--user-data-dir`.
 6. The Flare repo is read-only: copy out of it, never edit, build or run there.
-7. Ad-block filter lists are fetched at run time; tests use small fixture lists.
+7. Ad-block filter lists are fetched at run time; tests use small fixture lists (consts in `tools/e2e/src/server.rs`).
 8. ConPTY binaries are fetched by script and hash-checked, never committed.
 9. Every dependency is pinned with `=` in `[workspace.dependencies]`. Rust 1.99 from `rust-toolchain.toml`.
 10. No em-dashes anywhere (`tools/check-no-emdash.sh`).

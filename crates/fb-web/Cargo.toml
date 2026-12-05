@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 log.workspace = true
 url.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 webview2-com.workspace = true

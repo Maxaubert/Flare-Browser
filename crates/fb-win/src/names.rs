@@ -50,6 +50,9 @@ pub const E2E_CMD_FILE: &str = "cmd.json";
 /// Where downloads go under `--e2e`, inside the profile folder: a test never writes to the person's own
 /// Downloads folder.
 pub const E2E_DOWNLOADS_FOLDER: &str = "downloads";
+/// The ad blocker's folder, inside the profile folder (spec section 6): the filter lists as fetched, the compiled
+/// engine and the switches.
+pub const ADBLOCK_FOLDER: &str = "adblock";
 /// The public repository.
 pub const REPO_URL: &str = "https://github.com/Maxaubert/Flare-Browser";
 
@@ -84,7 +87,7 @@ pub fn aumid_for_profile(user_data_dir: Option<&std::path::Path>) -> String {
 }
 
 /// Every name above, for the tests and the identity check.
-pub const ALL: [&str; 23] = [
+pub const ALL: [&str; 24] = [
     PRODUCT_TITLE,
     EXE_NAME,
     PROFILE_FOLDER,
@@ -104,6 +107,7 @@ pub const ALL: [&str; 23] = [
     E2E_SCRIPT_FILE,
     E2E_CMD_FILE,
     E2E_DOWNLOADS_FOLDER,
+    ADBLOCK_FOLDER,
     REPO_URL,
     // The ones the outside world only sees through a path or a prefix.
     "FlareBrowser.Single",

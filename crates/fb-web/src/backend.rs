@@ -39,6 +39,77 @@ pub struct KeyPress {
 /// Escape). The hook cannot wait: WebView2 needs the answer before it returns.
 pub type KeyFilter = Rc<dyn Fn(&KeyPress) -> bool>;
 
+/// What kind of thing a page asks the network for, as the request filter sees it. A tab's own page (its main
+/// frame's document) is never asked about: only what the page loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceKind {
+    /// The document of a frame inside the page.
+    SubFrame,
+    Script,
+    Image,
+    Stylesheet,
+    Font,
+    Media,
+    /// `XMLHttpRequest` and `fetch`.
+    Xhr,
+    WebSocket,
+    /// A `navigator.sendBeacon`, a hyperlink ping or a CSP report.
+    Ping,
+    Other,
+}
+
+impl ResourceKind {
+    /// The name filter lists use for it (`$script`, `$xmlhttprequest`, ...).
+    pub fn word(self) -> &'static str {
+        match self {
+            ResourceKind::SubFrame => "sub_frame",
+            ResourceKind::Script => "script",
+            ResourceKind::Image => "image",
+            ResourceKind::Stylesheet => "stylesheet",
+            ResourceKind::Font => "font",
+            ResourceKind::Media => "media",
+            ResourceKind::Xhr => "xmlhttprequest",
+            ResourceKind::WebSocket => "websocket",
+            ResourceKind::Ping => "ping",
+            ResourceKind::Other => "other",
+        }
+    }
+}
+
+/// A request a page is about to make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebRequest<'a> {
+    /// Where it goes.
+    pub url: &'a str,
+    /// The address of the tab's page that makes it (the top document).
+    pub page: &'a str,
+    pub kind: ResourceKind,
+    /// The HTTP method in lower case (`get`, `post`).
+    pub method: &'a str,
+}
+
+/// Decides, at once, whether a request of a tab's page is blocked (true) or goes ahead. Called on the UI thread
+/// inside the engine's callback for every request (spec section 9): it must answer in microseconds and must not
+/// reach into the window's state (the callback may come while the window is busy). A blocked request gets an empty
+/// error answer and the tab is told ([`WebEvent::Blocked`]).
+pub type RequestFilter = Rc<dyn Fn(&WebRequest<'_>) -> bool>;
+
+/// What the app adds to the pages of tabs (the ad blocker's hide rules and scriptlets). Asked at once, on the UI
+/// thread, under the same rules as [`RequestFilter`].
+pub trait PageScripter {
+    /// The script for the documents of a tab's page at `url`, or None. Asked once per navigation of the page; the
+    /// script runs in the page's main world as each document is made, in every frame, so it must check `location`
+    /// itself.
+    fn script(&self, url: &str) -> Option<String>;
+    /// The script that hides what the page at `url` holds, by the class names and ids its document has once it is
+    /// parsed (the lists' generic rules), or None. Asked when the main frame's document has loaded; the script is
+    /// run in it once.
+    fn hides(&self, url: &str, classes: &[String], ids: &[String]) -> Option<String>;
+}
+
+/// The window's [`PageScripter`].
+pub type PageScripts = Rc<dyn PageScripter>;
+
 /// A move through the page's history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nav {
@@ -159,6 +230,10 @@ pub enum WebEvent {
         tab: String,
         token: u64,
         png: Option<Vec<u8>>,
+    },
+    /// The request filter blocked one request of the tab's page.
+    Blocked {
+        tab: String,
     },
     /// The page had a key the app took (a chord, or the second Escape).
     Key {
@@ -374,6 +449,7 @@ impl WebEvent {
             WebEvent::Refused { .. } => "Refused",
             WebEvent::AppLink { .. } => "AppLink",
             WebEvent::Still { .. } => "Still",
+            WebEvent::Blocked { .. } => "Blocked",
             WebEvent::Key { .. } => "Key",
             WebEvent::Focus { .. } => "Focus",
             WebEvent::FullScreen { .. } => "FullScreen",
@@ -528,6 +604,11 @@ pub trait WebBackend {
     fn controllers(&self) -> usize;
     /// Where the hook asks whether the app takes a key.
     fn set_key_filter(&mut self, filter: KeyFilter);
+    /// Where every request of a tab's page is asked about (set before the first view: views made before it are
+    /// not filtered). None: nothing is filtered.
+    fn set_request_filter(&mut self, filter: Option<RequestFilter>);
+    /// Where a tab's page asks for the script of each address it goes to (set before the first view).
+    fn set_page_scripts(&mut self, scripts: Option<PageScripts>);
     /// Calls a DevTools Protocol method of the tab's page (no debugging port is opened: the call goes
     /// through the controller). `params` is a JSON object; the answer is a `WebEvent::Cdp` with the
     /// caller's `id`, posted from the browser's completion and never waited for. A tab with no view

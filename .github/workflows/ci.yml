@@ -32,6 +32,11 @@ jobs:
         shell: bash
         run: bash tools/check-identity.sh
 
+      # Ad-block filter lists are fetched at run time, never committed (build rule 7, plan PR 7).
+      - name: No filter lists in the repo
+        shell: bash
+        run: bash tools/check-no-lists.sh
+
       # rust-toolchain.toml pins the toolchain (1.99) with rustfmt and clippy; rustup installs it on first use.
       - name: Toolchain
         shell: bash
@@ -57,6 +62,10 @@ jobs:
 
       - name: Release build
         run: cargo build --release --locked -p fb -p fb-e2e
+
+      - name: No filter lists in the build output
+        shell: bash
+        run: bash tools/check-no-lists.sh target/release
 
       # The e2e suite against the release exe: headless (parked, unfocusable), a throwaway profile per run.
       # WebView2 Runtime is part of the windows-latest image.

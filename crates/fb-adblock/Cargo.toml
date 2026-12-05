@@ -1,0 +1,22 @@
+[package]
+name = "fb-adblock"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Ad and tracker blocking for Flare Browser: adblock-rust, the filter lists' fetch and cache, the switches"
+
+[dependencies]
+adblock.workspace = true
+ureq.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+url.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
