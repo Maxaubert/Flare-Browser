@@ -14,6 +14,7 @@ mod ext;
 mod ext_install;
 mod server;
 mod session;
+mod sleep;
 mod store;
 mod tabs;
 mod term;
@@ -153,6 +154,9 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-quit", term::quit, Needs::Nothing),
     ("term-settings", term::settings, Needs::Nothing),
     ("term-features", term::features, Needs::Nothing),
+    ("sleep-levels", sleep::levels, Needs::Nothing),
+    ("sleep-download", sleep::download, Needs::Nothing),
+    ("sleep-ram", sleep::ram, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.

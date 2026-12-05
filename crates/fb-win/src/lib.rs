@@ -1,7 +1,7 @@
 //! fb-win: the Windows glue of the window (copied from Flare's `flare-win`, selected files): the
 //! names the outside world sees, the profile folders, window state, monitors, the single-instance
 //! lock and hand-off, the frameless window's edges, the DWM frame, the e2e parking spot, the Job
-//! Object, the clipboard write, the shell open and the end of the Windows session.
+//! Object, the clipboard write, the shell open, the end of the Windows session and the memory of processes.
 
 pub mod atomic;
 pub mod clipboard;
@@ -9,6 +9,7 @@ pub mod debounce;
 pub mod dwm;
 pub mod job;
 pub mod keyboard;
+pub mod mem;
 pub mod monitors;
 pub mod names;
 pub mod paths;

@@ -153,6 +153,9 @@ export component AppWindow inherits Window {
     in property <length> menu-x;
     in property <length> menu-y;
     in property <bool> menu-pinned;
+    // The menu's tab may be put to sleep now (a tab behind with a view), and is kept awake.
+    in property <bool> menu-can-sleep;
+    in property <bool> menu-keep-awake;
     // The tooltip (Rust shows it after a short wait, once the page is covered).
     in property <string> tip-text;
     in property <length> tip-x;
@@ -611,6 +614,8 @@ export component AppWindow inherits Window {
         at-x: root.menu-x;
         at-y: root.menu-y;
         pinned: root.menu-pinned;
+        can-sleep: root.menu-can-sleep;
+        keep-awake: root.menu-keep-awake;
         picked(i) => { root.menu-picked(i); }
         dismissed => { root.menu-dismissed(); }
     }

@@ -110,7 +110,7 @@ Toolchain, copied from Flare: Rust 1.99 (`rust-toolchain.toml`), Slint 1.18.1, `
 
 - `FlareBrowser.exe` is the UI process. It runs the Slint event loop and owns every WebView2 controller. WebView2 COM calls happen on this thread.
 - One `CoreWebView2Environment` and one profile for the whole app. All tabs share one WebView2 browser process, one GPU process and the renderer processes that Chromium decides on. These are `msedgewebview2.exe` processes, children of our exe.
-- One controller per live tab. Sleeping tabs have no controller (section 10).
+- One controller per live tab. A level-1 (suspended) tab keeps its controller; a level-2 tab, and a restored tab not yet fronted, has none (section 10).
 - The terminal adds `OpenConsole.exe` and the shell, only after the terminal is first opened.
 - Every child goes into one Windows Job Object with kill-on-close. If the app dies, the children die with it. Tests rely on this.
 - Single instance: a second launch hands its URL to the first instance through a named pipe, then exits.
@@ -199,7 +199,8 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 1. Restored tabs start asleep (section 7).
 2. Tab sleeping in two levels. Level 1: a hidden tab is suspended after 5 minutes (`TrySuspend`, memory target level Low). Level 2: after 30 minutes the controller is closed. Only the URL, title, favicon and scroll position are kept. A click reloads the tab. Tabs that play audio, have a download, or are pinned as "keep awake" never sleep.
 3. One environment and one profile, so one browser process and one GPU process.
-4. `--process-per-site`, if measured to help.
+4. `--process-per-site`, if measured to help. Measured: -26 % with 10 tabs of one site, no change with 10 sites. Kept.
+   Pages behind the front one get memory target level Low: -33 % with 10 tabs. Kept.
 5. The terminal crates start nothing until the panel is first opened. No PTY, no shell, no glyph atlas before that.
 6. The compiled ad-block engine is one shared copy.
 7. Extensions cost RAM (one service worker each, started on demand). The extension page shows this.
@@ -216,12 +217,28 @@ These are targets, not measurements. The only public comparison found is from 20
 | Each level-2 sleeping tab | under 1 MB extra |
 | Whole tree with 10 awake test pages | not above Edge with the same 10 pages |
 
+Measured in PR 10 (2026-12-05, [docs/ram.md](ram.md)): the first three targets are met with room (22.9, 83.0 and 111.3
+MiB). Level-2 tabs: a restored tab never loaded costs about 0.03 MiB, but a tab discarded after use leaves about 1.8 MiB
+(missed; docs/ram.md has the note, and a proposal to accept it for now). 10 pages: 268.4 MiB against 401.5 MiB for a
+stock WebView2, with 1 page in front and 9 hidden at the Low memory target; that is a working-set trim, the commit is
+the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until Max says yes:
+
+| Scenario | Proposed target |
+|---|---|
+| `FlareBrowser.exe` alone, one blank tab | under 40 MB |
+| Whole process tree, one blank tab | under 120 MB |
+| Whole process tree, 20 tabs restored, 1 awake | under 160 MB |
+| Each level-2 sleeping tab | under 1 MB extra (unchanged) |
+| Whole tree with 10 test pages, 1 in front and 9 behind | working set at least 20 % under a stock WebView2 with the same pages (a trim: commit is not lower) |
+
 ### 10.3 How we measure
 
 - A tool, `tools/ram`, starts the release exe headless with a throwaway profile.
 - It opens a fixed set of pages from a local test server, so results do not depend on the network.
 - It waits for a fixed settle time, then sums private working set over the app's Job Object members. Processes are found by Job Object and PID, never by name.
-- It writes a table to `docs/ram.md` with date, commit and machine.
+- It writes a table (`--out`) with date, commit, machine and WebView2 Runtime version; it is copied into `docs/ram.md`.
+- The comparison is the same exe with `--ram-baseline` (a stock WebView2: no switches, no low memory target, no
+  sleeping). Real Edge is not started, because it shows a window.
 - It runs by hand before a merge that touches the engine, tabs or terminal. It is not a CI gate, because CI machines differ.
 
 ## 11. Terminal panel

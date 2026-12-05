@@ -471,6 +471,8 @@ fn probe_json(probe: Option<&ControllerProbe>) -> Value {
             "title": p.title,
             "browser_pid": p.browser_pid,
             "child_windows": p.child_windows.len(),
+            "suspended": p.suspended,
+            "memory_low": p.memory_low,
         })
     }))
 }
@@ -557,6 +559,10 @@ pub fn tabs_json(shell: &Shell) -> Value {
                 v["favicon"] = json!(page.favicon.as_ref().map(Vec::len));
                 v["opened"] = json!(page.opened);
                 v["asleep"] = json!(shell.is_asleep(&t.id));
+                v["sleep"] = json!(shell.sleep_level(&t.id).word());
+                v["keep_awake"] = json!(shell.kept_awake(&t.id));
+                v["audio"] = json!(shell.playing(&t.id));
+                v["guard"] = json!(shell.sleep_guard(&t.id).map(|g| g.word()));
                 v["probe"] = probe_json(web.probe(&t.id).as_ref());
                 v
             })
@@ -785,6 +791,13 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["mru"] = json!(shell.tabs().mru());
     v["walking"] = json!(shell.walking());
     v["controllers"] = json!(web.controllers());
+    let sc = shell.sleep_config();
+    v["sleep"] = json!({
+        "on": sc.on,
+        "suspend_after_ms": sc.suspend_after.as_millis() as u64,
+        "discard_after_ms": sc.discard_after.as_millis() as u64,
+        "pinned_awake": sc.pinned_awake,
+    });
     v["closed"] = json!(
         shell
             .closed()

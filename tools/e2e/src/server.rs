@@ -119,6 +119,11 @@ const PAGES: &[(&str, &str, &str)] = &[
 var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; document.body.appendChild(f);</script>",
     ),
     (
+        "/tall",
+        "fb-e2e tall",
+        "<p id=\"top\">A tall page for the sleep test's scroll position.</p><div style=\"height:6000px\"></div><p>The end.</p>",
+    ),
+    (
         "/auto-popup",
         "fb-e2e auto popup",
         "<p>This page tries to open a window by itself.</p><script>setTimeout(() => { window.open('/scripted'); document.title = 'fb-e2e auto popup tried'; }, 50);</script>",
@@ -188,6 +193,13 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             let to = query(path, "to").unwrap_or_default();
             ("302 Found", format!("Location: {to}\r\n"), String::new())
         }
+        "/heavy" => {
+            let mb = query(path, "mb")
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(16)
+                .min(HEAVY_MAX_MB);
+            ("200 OK", String::new(), heavy_page(mb))
+        }
         "/many" => {
             let n = query(path, "n")
                 .and_then(|n| n.parse::<usize>().ok())
@@ -222,6 +234,22 @@ fn query(path: &str, key: &str) -> Option<String> {
         let (k, v) = kv.split_once('=')?;
         (k == key).then(|| v.to_string())
     })
+}
+
+/// The most memory a `/heavy` page holds, in MiB.
+pub const HEAVY_MAX_MB: usize = 256;
+
+/// A page that holds `mb` MiB of memory it has written to (so it is in RAM, not only reserved) and 2000 elements,
+/// for the RAM tests: a page whose cost is known. Its title says `fb-e2e heavy ready` once it holds it all.
+pub fn heavy_page(mb: usize) -> String {
+    let script = format!(
+        "<script>window.fbHeld = []; for (let i = 0; i < {mb}; i++) {{ const a = new Uint8Array(1 << 20); \
+for (let j = 0; j < a.length; j += 4096) a[j] = 1 + (j & 127); window.fbHeld.push(a); }} \
+const box = document.getElementById('box'); for (let i = 0; i < 2000; i++) {{ const p = document.createElement('p'); \
+p.textContent = 'Row ' + i + ' of a page that holds memory.'; box.appendChild(p); }} \
+document.title = 'fb-e2e heavy ready';</script>"
+    );
+    html("fb-e2e heavy", &format!("<div id=\"box\"></div>{script}"))
 }
 
 /// The longest request head read (the request line and the headers); the rest is ignored.

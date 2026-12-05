@@ -18,6 +18,12 @@
 //! `--user-data-dir` ([`Args::store_endpoint`]). Without it install by store id is off and the Chrome Web Store is
 //! never asked.
 //!
+//! Hidden flags of tab sleeping and the RAM tool (PR 10): `--sleep-after-ms <n>` and `--discard-after-ms <n>` replace
+//! the times before level 1 and level 2 (short ones for the tests), `--engine-switch-off <name>` (again for more)
+//! leaves one of the engine's switches out ([`fb_web::switches`], names from that list only), and `--ram-baseline`
+//! is a stock WebView2: no switches, no low memory target for pages behind, no sleeping. Same rule: only with `--e2e`
+//! and an explicit `--user-data-dir` ([`Args::ram_flags`]).
+//!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
 //! hook writes the page's state into `<profile>\e2e\` (see `e2e.rs`). A `--user-data-dir` value may
@@ -42,6 +48,13 @@ pub struct Args {
     pub no_request_filter: bool,
     /// `--ext-store-endpoint <url>`: where store installs are fetched from (the e2e's server).
     pub ext_store_endpoint: Option<String>,
+    /// `--sleep-after-ms <n>` and `--discard-after-ms <n>`: the times before level 1 and level 2 of tab sleeping.
+    pub sleep_after_ms: Option<u64>,
+    pub discard_after_ms: Option<u64>,
+    /// `--engine-switch-off <name>`: engine switches left out (known names only).
+    pub switches_off: Vec<String>,
+    /// `--ram-baseline`: a stock WebView2 (no switches, no low memory target, no sleeping).
+    pub ram_baseline: bool,
     /// The address or search text the person gave, as typed.
     pub url: Option<String>,
     /// Flags that were not understood (logged, never fatal).
@@ -60,6 +73,23 @@ impl Args {
                 out.ext_popup = true;
             } else if a == "--no-request-filter" {
                 out.no_request_filter = true;
+            } else if a == "--ram-baseline" {
+                out.ram_baseline = true;
+            } else if a == "--sleep-after-ms" || a == "--discard-after-ms" {
+                if let Some(ms) = it
+                    .next_if(|d| !d.starts_with('-'))
+                    .and_then(|d| d.parse::<u64>().ok())
+                {
+                    if a == "--sleep-after-ms" {
+                        out.sleep_after_ms = Some(ms);
+                    } else {
+                        out.discard_after_ms = Some(ms);
+                    }
+                }
+            } else if a == "--engine-switch-off" {
+                if let Some(name) = it.next_if(|d| fb_web::switches::known(d)) {
+                    out.switches_off.push(name);
+                }
             } else if a == "--filter-list" || a == "--filter-resources" {
                 if let Some(url) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
                     if a == "--filter-list" {
@@ -159,9 +189,42 @@ impl Args {
         !self.probe_allowed() && self.ext_store_endpoint.is_some()
     }
 
+    /// The RAM and sleep test flags, when they count (`--e2e` on a profile of its own): the times before level 1
+    /// and level 2, the switches left out, and the stock baseline. None: a normal run.
+    pub fn ram_flags(&self) -> Option<RamFlags> {
+        self.probe_allowed().then(|| RamFlags {
+            sleep_after_ms: self.sleep_after_ms,
+            discard_after_ms: self.discard_after_ms,
+            switches_off: if self.ram_baseline {
+                fb_web::switches::all_names()
+            } else {
+                self.switches_off.clone()
+            },
+            baseline: self.ram_baseline,
+        })
+    }
+
+    /// The RAM and sleep flags were given outside the e2e mode on a profile of its own, so they are ignored.
+    pub fn ram_flags_ignored(&self) -> bool {
+        !self.probe_allowed()
+            && (self.sleep_after_ms.is_some()
+                || self.discard_after_ms.is_some()
+                || !self.switches_off.is_empty()
+                || self.ram_baseline)
+    }
+
     fn probe_allowed(&self) -> bool {
         self.e2e && self.user_data_dir.is_some()
     }
+}
+
+/// The RAM and sleep test flags of an e2e run ([`Args::ram_flags`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RamFlags {
+    pub sleep_after_ms: Option<u64>,
+    pub discard_after_ms: Option<u64>,
+    pub switches_off: Vec<String>,
+    pub baseline: bool,
 }
 
 /// The address to open for text given on the command line: an address, or a search for anything else.
@@ -224,6 +287,41 @@ mod tests {
         let normal = parse(&["--no-request-filter"]);
         assert!(!normal.request_filter_off() && normal.filter_flags_ignored());
         assert!(!parse(&["--e2e", "--no-request-filter"]).request_filter_off());
+    }
+
+    #[test]
+    fn the_ram_flags_work_only_in_an_e2e_run_on_its_own_profile() {
+        let a = parse(&[
+            "--e2e",
+            "--user-data-dir",
+            r"C:\t\p",
+            "--sleep-after-ms",
+            "1500",
+            "--discard-after-ms",
+            "4000",
+            "--engine-switch-off",
+            "process-per-site",
+            "--engine-switch-off",
+            "no-sandbox",
+            "http://127.0.0.1:5/a",
+        ]);
+        let f = a.ram_flags().unwrap();
+        assert_eq!(f.sleep_after_ms, Some(1500));
+        assert_eq!(f.discard_after_ms, Some(4000));
+        // Only names from the engine's own list: anything else is not taken (and is read as the address).
+        assert_eq!(f.switches_off, ["process-per-site"]);
+        assert!(!f.baseline);
+        let base = parse(&["--e2e", "--user-data-dir", r"C:\t\p", "--ram-baseline"]);
+        let f = base.ram_flags().unwrap();
+        assert!(f.baseline);
+        assert_eq!(f.switches_off, fb_web::switches::all_names());
+        let normal = parse(&["--sleep-after-ms", "5", "--ram-baseline"]);
+        assert_eq!(normal.ram_flags(), None);
+        assert!(normal.ram_flags_ignored());
+        assert_eq!(parse(&["--e2e", "--ram-baseline"]).ram_flags(), None);
+        assert!(!parse(&["http://a/"]).ram_flags_ignored());
+        // A number that is not one is dropped.
+        assert_eq!(parse(&["--sleep-after-ms", "soon"]).sleep_after_ms, None);
     }
 
     #[test]

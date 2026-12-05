@@ -297,9 +297,16 @@ Acceptance checks:
 - Each missed target has a note: fix now, or accept with a reason.
 - 20 restored tabs with one awake stay under the target, or the target is changed with Max's yes.
 
+Done 2026-12-05: every target met but one ([docs/ram.md](ram.md)): a tab discarded after use leaves about 1.8 MiB, against
+1 MB (a restored tab never loaded: 0.03 MiB); proposed to accept for now. 20 restored tabs, 1 awake: 111.3 MiB. Both switch kinds
+kept. E2E `sleep-levels`, `sleep-download`, `sleep-ram`; CI runs `fb-ram --quick`.
+
 ## Open decisions for Max
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
+
+- RAM (PR 10): the proposed tighter targets in spec 10.2; whether to accept the about 1.8 MiB a tab discarded after use
+  leaves (target 1 MB, docs/ram.md); whether a real-Edge comparison is wanted (it shows a window); `pinned_awake` defaults to on (pinned tabs never sleep); the sleep mark in the sidebar waits for mockups.
 
 ## After the stack
 
