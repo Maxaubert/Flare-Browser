@@ -321,7 +321,8 @@ pub struct RowView {
     pub sleep: i32,
     /// The person keeps it awake.
     pub keep_awake: bool,
-    /// The tab menu's "Sleep now" can act on it: a tab behind with a view and no download under way.
+    /// The tab menu's "Sleep now" can act on it: a tab behind with a view, not loading or held, and no download under
+    /// way.
     pub can_sleep: bool,
 }
 
@@ -1954,7 +1955,10 @@ impl Shell {
 
     /// The tab menu's "Sleep now" can act on the tab `id` now (see [`Shell::sleep_now`]).
     fn can_sleep_now(&self, id: &str) -> bool {
-        self.active() != Some(id) && self.has_view(id) && !self.downloading(id)
+        self.active() != Some(id)
+            && self.has_view(id)
+            && !self.downloading(id)
+            && self.pages.get(id).is_some_and(|p| !self.busy(id, p, false))
     }
 
     /// Looks at the idle clocks: tabs that are due go a level deeper. Reads that did not come back in time go
@@ -6194,6 +6198,11 @@ mod tests {
         s.new_tab("http://127.0.0.1:1/b", Place::End, true);
         s.new_tab("http://127.0.0.1:1/c", Place::End, true);
         drain(&mut s, &seen);
+        // Still loading: nothing to put to sleep yet.
+        assert!(!s.view().rows[0].can_sleep);
+        for t in ["t1", "t2", "t3"] {
+            s.on_event(loaded_in(t, "http://127.0.0.1:1/x"));
+        }
         s.on_event(WebEvent::Download {
             tab: "t2".into(),
             id: 7,

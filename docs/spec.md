@@ -200,7 +200,7 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 2. Tab sleeping in two levels. Level 1: a hidden tab is suspended after 5 minutes (`TrySuspend`, memory target level Low). Level 2: after 30 minutes the controller is closed. Only the URL, title, favicon and scroll position are kept. A click reloads the tab. Tabs that play audio, have a download, or are pinned as "keep awake" never sleep.
 3. One environment and one profile, so one browser process and one GPU process.
 4. `--process-per-site`, if measured to help. Measured: -26 % with 10 tabs of one site, no change with 10 sites. Kept.
-   Hidden pages get memory target level Low: -33 % with 10 tabs. Kept.
+   Pages behind the front one get memory target level Low: -33 % with 10 tabs. Kept.
 5. The terminal crates start nothing until the panel is first opened. No PTY, no shell, no glyph atlas before that.
 6. The compiled ad-block engine is one shared copy.
 7. Extensions cost RAM (one service worker each, started on demand). The extension page shows this.
@@ -228,7 +228,7 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
 | `FlareBrowser.exe` alone, one blank tab | under 40 MB |
 | Whole process tree, one blank tab | under 120 MB |
 | Whole process tree, 20 tabs restored, 1 awake | under 160 MB |
-| Each level-2 sleeping tab | under 1 MB extra for a restored tab; under 2 MB for one discarded after use |
+| Each level-2 sleeping tab | under 1 MB extra (unchanged) |
 | Whole tree with 10 test pages, 1 in front and 9 behind | working set at least 20 % under a stock WebView2 with the same pages (a trim: commit is not lower) |
 
 ### 10.3 How we measure

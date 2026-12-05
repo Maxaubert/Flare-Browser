@@ -31,6 +31,9 @@ WebView2 Runtime 158.0.4370.61, AMD64 Family 26 Model 68 Stepping 0, AuthenticAM
 
 The stock column's level rows repeat its 10-tab number: it does not sleep.
 
+The table was not measured again after the review fixes (8faab91 and later): they change when the Low target is set
+(behind the front tab, not on any hide) and the level-2 step of a suspended tab, not the scenarios measured here.
+
 ### The engine switches, 10 tabs (whole tree, MiB; processes)
 
 | Variant | 10 sites | 1 site |
