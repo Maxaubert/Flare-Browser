@@ -1,0 +1,132 @@
+// The shield page (PR 7, a plain skeleton in the copied style; the design comes later through mockups): over the
+// page area, as the downloads list is, so the page is covered by its still while it shows (spec section 3). It
+// says how many requests were blocked on the page in front, switches blocking for the page's site or everywhere,
+// and holds the About section: the lists' state, the credits of the list authors and adblock-rust's MPL-2.0
+// notice. Labelled buttons have no tooltip.
+import { Theme, Px } from "theme.slint";
+import { TextButton } from "library.slint";
+
+export component ShieldPage inherits Rectangle {
+    in property <int> count;
+    // The page's site ("" when it has none) and whether blocking is on for it, and everywhere.
+    in property <string> site;
+    in property <bool> site-on;
+    in property <bool> all-on;
+    // The lists' state in one line, and the About section's lines.
+    in property <string> lists-line;
+    in property <[string]> credits;
+    in property <string> notice;
+    callback site-toggled();
+    callback all-toggled();
+    callback refresh();
+    callback close();
+    background: Theme.ground;
+
+    // Escape closes the page.
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    public function focus-page() { keys.focus(); }
+    out property <bool> page-has-focus: keys.has-focus;
+
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.preferred-height + 40px;
+        body := VerticalLayout {
+            x: 20px;
+            width: min(parent.width - 40px, 720px);
+            padding-top: 13px;
+            spacing: 10px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Ad and tracker blocking";
+                    font-family: Theme.font-ui;
+                    font-size: 15px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                TextButton {
+                    label: "Close";
+                    clicked => { root.close(); }
+                }
+            }
+            Text {
+                text: !root.all-on ? "Blocking is off everywhere."
+                    : root.site == "" ? "Nothing to block on this page."
+                    : !root.site-on ? "Blocking is off for " + root.site + "."
+                    : root.count == 1 ? "1 request blocked on this page."
+                    : root.count + " requests blocked on this page.";
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if root.site != "": TextButton {
+                    label: root.site-on ? "Turn off for " + root.site : "Turn on for " + root.site;
+                    clicked => { root.site-toggled(); }
+                }
+                TextButton {
+                    label: root.all-on ? "Turn off everywhere" : "Turn on everywhere";
+                    clicked => { root.all-toggled(); }
+                }
+            }
+            Rectangle { height: 8px; }
+            Text {
+                text: "About ad blocking";
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                color: Theme.text;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.lists-line;
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    color: Theme.dim;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                TextButton {
+                    label: "Check the lists now";
+                    clicked => { root.refresh(); }
+                }
+            }
+            Text {
+                text: "The filter lists are fetched from their authors at run time and kept in your profile. Thanks to:";
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                wrap: word-wrap;
+            }
+            for line in root.credits: Text {
+                text: "- " + line;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.notice;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

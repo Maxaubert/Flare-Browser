@@ -11,6 +11,7 @@ name = "FlareBrowser"
 path = "src/main.rs"
 
 [dependencies]
+fb-adblock = { path = "../fb-adblock" }
 fb-ext = { path = "../fb-ext" }
 fb-store = { path = "../fb-store" }
 fb-tabs = { path = "../fb-tabs" }

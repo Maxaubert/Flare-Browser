@@ -11,6 +11,7 @@ import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
+import { ShieldPage } from "shield.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem }
 
@@ -93,6 +94,15 @@ export component AppWindow inherits Window {
     in property <bool> downloads-loaded;
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
+    // The ad blocker: the shield button's count and the shield page (PR 7).
+    in property <bool> shield-open;
+    in property <int> shield-count;
+    in property <string> shield-site;
+    in property <bool> shield-site-on;
+    in property <bool> shield-all-on: true;
+    in property <string> shield-lists;
+    in property <[string]> shield-credits;
+    in property <string> shield-notice;
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
     in property <image> still;
@@ -128,6 +138,7 @@ export component AppWindow inherits Window {
     out property <string> draft: bar.draft;
     out property <bool> find-focused: find-row.input-has-focus;
     out property <bool> downloads-focused: downloads.list-has-focus;
+    out property <bool> shield-focused: shield.page-has-focus;
 
     callback minimize-clicked();
     callback maximize-clicked();
@@ -189,6 +200,12 @@ export component AppWindow inherits Window {
     callback download-show(string);
     callback download-remove(string);
     callback downloads-close();
+    // The shield button and page.
+    callback shield-clicked();
+    callback shield-site-toggled();
+    callback shield-all-toggled();
+    callback shield-refresh();
+    callback shield-close();
     // A key the window's own widgets did not take: true when it was one of the app's chords.
     callback key(string, bool, bool, bool, bool) -> bool;
 
@@ -205,6 +222,8 @@ export component AppWindow inherits Window {
     public function focus-find() { find-row.focus-input(); }
     // The downloads list takes the keys (Escape closes it).
     public function focus-downloads() { downloads.focus-list(); }
+    // The shield page takes the keys (Escape closes it).
+    public function focus-shield() { shield.focus-page(); }
 
     changed page-w => { root.page-moved(); }
     changed page-h => { root.page-moved(); }
@@ -270,6 +289,10 @@ export component AppWindow inherits Window {
                         dl-fraction: root.dl-fraction;
                         downloads-open: root.downloads-open;
                         downloads => { root.downloads-clicked(); }
+                        shield-count: root.shield-count;
+                        shield-on: root.shield-all-on && (root.shield-site == "" || root.shield-site-on);
+                        shield-open: root.shield-open;
+                        shield => { root.shield-clicked(); }
                         back => { root.back(); }
                         forward => { root.forward(); }
                         reload => { root.reload(); }
@@ -361,6 +384,22 @@ export component AppWindow inherits Window {
                         show(i) => { root.download-show(i); }
                         remove(i) => { root.download-remove(i); }
                         close => { root.downloads-close(); }
+                    }
+                    shield := ShieldPage {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.shield-open;
+                        count: root.shield-count;
+                        site: root.shield-site;
+                        site-on: root.shield-site-on;
+                        all-on: root.shield-all-on;
+                        lists-line: root.shield-lists;
+                        credits: root.shield-credits;
+                        notice: root.shield-notice;
+                        site-toggled => { root.shield-site-toggled(); }
+                        all-toggled => { root.shield-all-toggled(); }
+                        refresh => { root.shield-refresh(); }
+                        close => { root.shield-close(); }
                     }
                     // The page hides behind its still while the suggestions show: a click on it is a way out
                     // with the mouse (the list itself is drawn above, so its rows still take their clicks).
