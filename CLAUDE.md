@@ -8,8 +8,17 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   the menu over the page), tested with the fake backend. `ui/*.slint` is the window (sidebar, address row, menu).
 - `crates/fb-tabs`: tab logic (tab list with pinned group, used list and Ctrl walk, drag, chord table) and the
   saved session (`restore.rs` reads and writes `session.json`, `tabs_store.rs` keeps the file).
-- Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs) and `window.json` (normal size,
-  place, maximised). Restored tabs sleep (no view) until first picked; only the front tab loads.
+- Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs), `window.json` (normal size,
+  place, maximised) and `browser.db` (history, bookmarks). Restored tabs sleep (no view) until first picked; only
+  the front tab loads.
+- `crates/fb-store`: `browser.db` (SQLite, WAL, `user_version` migrations): history, bookmarks (folders one level
+  deep), suggestion ranking. `Db` is its own thread: every read and write goes through it, the UI never waits.
+  New tables go as a new entry at the end of `schema::MIGRATIONS`, never an edit of a shipped one. A quit closes
+  `Db` with a time limit (`close_within`), never an unbounded join. Addresses read from the file reach the
+  engine only through `shell::from_records` (http and https only).
+- `crates/fb/src/library.rs`: the shell's side of the records (bookmark copy in memory, suggestions, history
+  page); it queues `StoreOp`s that `main.rs` hands to `Db`. A visit is a good load at a new http(s) address
+  (not a reload, not a restored or woken tab's first load).
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
@@ -44,7 +53,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   never committed, never in CI). Results: [docs/extension-probe.md](docs/extension-probe.md).
 - The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit`,
   `script.json` (one script to run in the page or the popup view) and `cmd.json` (one key or click, run through
-  the same handler as the person's; never system input).
+  the same handler as the person's; never system input). `keys`, `press`, `click-suggestion` and `click-page`
+  go further: Slint key and pointer events through `Window::dispatch_event`, so the `.slint` bindings run too.
 
 ## Git
 - Code goes on a branch and a PR, never on main. Never merge without Max's yes.

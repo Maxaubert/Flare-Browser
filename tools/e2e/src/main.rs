@@ -11,6 +11,7 @@
 mod ext;
 mod server;
 mod session;
+mod store;
 mod tabs;
 
 use std::ffi::OsString;
@@ -100,6 +101,10 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("session-kill", session::kill, Needs::Nothing),
     ("session-handoff", session::handoff, Needs::Nothing),
     ("session-lazy-20", session::lazy_twenty, Needs::Nothing),
+    ("store-history", store::history, Needs::Nothing),
+    ("store-bookmark", store::bookmark, Needs::Nothing),
+    ("store-suggest", store::suggest, Needs::Nothing),
+    ("store-suggest-input", store::suggest_input, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
@@ -492,7 +497,19 @@ impl Run {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        Err("the app did not end within 15 s of the quit request".into())
+        // The app's own log names the quit step it is stuck in (each step logs its time when done).
+        let log = std::fs::read_to_string(fb_win::paths::log_dir(self.profile()).join("fb.log"))
+            .unwrap_or_default();
+        let tail: Vec<&str> = log.lines().rev().take(8).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        Err(format!(
+            "the app did not end within 15 s of the quit request; the log ends:
+    {}",
+            tail.join(
+                "
+    "
+            )
+        ))
     }
 }
 
@@ -541,6 +558,10 @@ fn check_profile(profile: &Path) -> Result<(), String> {
         fb_win::names::E2E_FOLDER,
         fb_win::names::SESSION_FILE,
         fb_win::names::WINDOW_FILE,
+        fb_win::names::DB_FILE,
+        // SQLite's write-ahead log beside it (gone once the file is closed, unless the app was killed).
+        "browser.db-wal",
+        "browser.db-shm",
     ];
     let extra: Vec<_> = names
         .iter()

@@ -1,0 +1,17 @@
+[package]
+name = "fb-store"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+description = "The SQLite store of Flare Browser: history, bookmarks and the address bar's suggestions"
+
+[dependencies]
+rusqlite.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

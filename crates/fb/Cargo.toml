@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 fb-ext = { path = "../fb-ext" }
+fb-store = { path = "../fb-store" }
 fb-tabs = { path = "../fb-tabs" }
 fb-web = { path = "../fb-web" }
 fb-win = { path = "../fb-win" }

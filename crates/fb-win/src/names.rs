@@ -32,6 +32,9 @@ pub const E2E_REG_PREFIX: &str = r"Software\FlareBrowserE2E\";
 pub const SESSION_FILE: &str = "session.json";
 /// The window's size, position and maximised flag, inside the profile folder.
 pub const WINDOW_FILE: &str = "window.json";
+/// History, bookmarks and downloads (SQLite), inside the profile folder (spec section 6). SQLite keeps its
+/// write-ahead log beside it (`browser.db-wal`, `browser.db-shm`) while the file is open.
+pub const DB_FILE: &str = "browser.db";
 /// The e2e hook's folder, inside the profile folder (only under `--e2e`).
 pub const E2E_FOLDER: &str = "e2e";
 /// The state file the app writes in the e2e hook's folder.

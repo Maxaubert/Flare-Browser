@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/fb",
     "crates/fb-ext",
+    "crates/fb-store",
     "crates/fb-tabs",
     "crates/fb-theme",
     "crates/fb-win",
@@ -51,3 +52,11 @@ sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
 png = "=0.18.1"
+# History, bookmarks and downloads (fb-store): SQLite, built from the bundled C source so no system library is
+# needed. Default features off (no statement cache, no wasm build).
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
+
+# The bundled SQLite C code is built optimised in the dev profile too, so the unit tests (nextest uses the dev
+# profile, in CI as well) time the history search as it runs in the app.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3

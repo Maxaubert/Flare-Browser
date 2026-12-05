@@ -19,6 +19,15 @@ export struct TabRow {
     offset: length,
 }
 
+// One row of the bookmarks section: a page or a folder (its pages under it when it is open).
+export struct BookmarkItem {
+    title: string,
+    folder: bool,
+    open: bool,
+    // Inside a folder: drawn in from the left.
+    inner: bool,
+}
+
 // A 16 px page icon, or a globe when the page has none.
 component PageIcon inherits Rectangle {
     in property <image> icon;
@@ -203,10 +212,66 @@ component SideRow inherits Rectangle {
     }
 }
 
+// One bookmark row. A click opens the page (or the folder); a right click asks for its menu.
+component BookmarkLine inherits Rectangle {
+    in property <BookmarkItem> item;
+    callback clicked();
+    callback menu(length, length);
+    height: 28px;
+    Rectangle {
+        x: root.item.inner ? 20px : 6px;
+        width: parent.width - self.x - 6px;
+        height: 26px;
+        y: 1px;
+        border-radius: Theme.radius-row;
+        background: ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
+        accessible-role: button;
+        accessible-label: root.item.title;
+        accessible-action-default => { root.clicked(); }
+        Path {
+            x: 9px - self.stroke-width / 2;
+            y: (parent.height - 13px) / 2 - self.stroke-width / 2;
+            width: 13px + self.stroke-width;
+            height: 13px + self.stroke-width;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.item.folder ? Glyphs.folder : Glyphs.badge-globe;
+            fill: root.item.folder && root.item.open ? Theme.icon.with-alpha(0.35) : transparent;
+            stroke: Theme.icon;
+            stroke-width: 1.6 * 13px / 24;
+            stroke-line-join: round;
+        }
+        Text {
+            x: 30px;
+            width: parent.width - 36px;
+            height: parent.height;
+            text: root.item.title;
+            font-family: Theme.font-ui;
+            font-size: 12px;
+            color: Theme.text-soft;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        ta := TouchArea {
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                    root.menu(self.mouse-x + self.absolute-position.x, self.mouse-y + self.absolute-position.y);
+                }
+            }
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
 export component Sidebar inherits Rectangle {
     in property <[TabRow]> rows;
     in property <bool> collapsed;
     in property <bool> carrying;
+    // The bookmarks section (hidden while the sidebar is collapsed).
+    in property <[BookmarkItem]> bookmarks;
+    callback bookmark-clicked(int);
+    callback bookmark-menu(int, length, length);
+    callback bookmark-folder();
     // Where the first row starts in the window, for the drag's lanes (the list scrolled in).
     out property <length> list-top: list.absolute-position.y + list.content-y;
     callback tab-pressed(int, length);
@@ -309,6 +374,49 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+        // The bookmarks: a header with the new folder button, then the rows (scrolled when there are many).
+        if !root.collapsed: Rectangle {
+            height: 30px;
+            Rectangle {
+                x: 12px;
+                y: 0px;
+                width: parent.width - 24px;
+                height: Px.hair();
+                background: Theme.divider;
+            }
+            Text {
+                x: 14px;
+                height: parent.height;
+                text: "Bookmarks";
+                font-family: Theme.font-ui;
+                font-size: 11px;
+                color: Theme.dim2;
+                vertical-alignment: center;
+            }
+            SideButton {
+                x: parent.width - 8px - self.width;
+                y: (parent.height - self.height) / 2;
+                size: 20px;
+                glyph: 10px;
+                path: Glyphs.plus-sidebar;
+                label: "New folder";
+                clicked => { root.bookmark-folder(); }
+                hovered(on) => {
+                    root.tip(on ? "New folder" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                }
+            }
+        }
+        if !root.collapsed: Flickable {
+            height: min(root.bookmarks.length * 28px + 6px, 240px);
+            content-height: root.bookmarks.length * 28px + 6px;
+            for item[i] in root.bookmarks: BookmarkLine {
+                y: i * 28px;
+                width: parent.width;
+                item: item;
+                clicked => { root.bookmark-clicked(i); }
+                menu(x, y) => { root.bookmark-menu(i, x, y); }
             }
         }
     }
