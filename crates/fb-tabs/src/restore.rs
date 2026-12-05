@@ -39,6 +39,9 @@ pub struct SavedTab {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    /// The person said "keep awake" for it: it never sleeps (spec section 10.1). Written only when set, so a file
+    /// without it is still version 1.
+    pub awake: bool,
 }
 
 /// A closed tab: what it was and where it stood when it closed.
@@ -100,6 +103,7 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
                 .map(clean_title)
                 .unwrap_or_default(),
             pinned: o.get("pinned").and_then(Value::as_bool) == Some(true),
+            awake: o.get("awake").and_then(Value::as_bool) == Some(true),
         }),
         _ => None,
     }
@@ -210,7 +214,11 @@ fn read_v1(o: &Map<String, Value>) -> Result<Session, String> {
 }
 
 fn tab_json(t: &SavedTab) -> Value {
-    json!({"url": t.url, "title": t.title, "pinned": t.pinned})
+    let mut v = json!({"url": t.url, "title": t.title, "pinned": t.pinned});
+    if t.awake {
+        v["awake"] = json!(true);
+    }
+    v
 }
 
 /// The text of `session.json` for `s` (always the newest layout).
@@ -251,6 +259,7 @@ mod tests {
             url: url.into(),
             title: title.into(),
             pinned,
+            awake: false,
         }
     }
 
@@ -428,5 +437,18 @@ mod tests {
         assert_eq!(list.len(), MAX_CLOSED);
         assert_eq!(list[0].index, 3);
         assert_eq!(list.last().unwrap().index, MAX_CLOSED + 2);
+    }
+
+    #[test]
+    fn keep_awake_is_saved_only_when_set_and_read_back() {
+        let mut s = sample();
+        s.tabs[1].awake = true;
+        let text = session_json(&s);
+        assert_eq!(text.matches("\"awake\"").count(), 1);
+        assert_eq!(parse_session(&text).unwrap().session, s);
+        // A file from before (no `awake`) reads as awake off.
+        let old =
+            r#"{"version":1,"tabs":[{"url":"https://a/","title":"A","pinned":true}],"active":0}"#;
+        assert!(!parse_session(old).unwrap().session.tabs[0].awake);
     }
 }

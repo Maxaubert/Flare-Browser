@@ -39,6 +39,13 @@
 //!   extension is off in the engine. A toolbar button's popup opens in the front tab's overlay view, under the
 //!   button, and takes the keys once ready; Escape in it, the button again, another tab, the page taking the keys,
 //!   a window resize, a Slint overlay or the popup's `window.close()` close it.
+//! - Tab sleeping (PR 10, spec section 10.1): [`fb_tabs::sleep::Sleeper`] keeps an idle clock per tab behind the
+//!   front one, looked at in [`Shell::tick`]. Level 1 asks the engine to suspend the page; level 2 closes its view
+//!   and the tab joins the restored ones that sleep with no view (the same wake path). The scroll position is read
+//!   by a script of the shell's own before each step and put back after the woken page's first good load. The front
+//!   tab, a tab that plays sound, one with a download under way, one kept awake (the tab menu, saved in the
+//!   session), a pinned one (unless the setting says otherwise) and a busy one never sleep. The tab menu's "Sleep
+//!   now" takes a tab behind straight to level 2.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -48,6 +55,7 @@ use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::TabModel;
 use fb_tabs::restore::{ClosedTab, SavedTab, Session, URL_MAX, clean_title, push_closed};
 use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
+use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
 use fb_web::url::{
@@ -64,6 +72,23 @@ use crate::shield::{AdblockOp, Shield, ShieldView};
 
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";
+
+/// The shell's own scripts (the scroll reads of tab sleeping) have ids from here up: the e2e's count from 1.
+pub const OWN_SCRIPTS: u64 = 1 << 48;
+/// A scroll read that does not come back within this goes on without it (a hung page still sleeps).
+pub const SCROLL_READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// The script that reads a page's scroll position (its answer: `[x, y]`).
+const SCROLL_READ: &str = "[window.scrollX, window.scrollY]";
+
+/// A scroll read under way before a step of a tab's sleep.
+#[derive(Clone, Debug)]
+struct ScrollRead {
+    tab: String,
+    step: Step,
+    at: Instant,
+    /// The person asked ("Sleep now"): the rules that keep a tab awake do not apply, only front and download.
+    manual: bool,
+}
 
 /// What the window is to do now, beyond showing [`Shell::view`]. Each says who takes the keys.
 #[allow(clippy::enum_variant_names)]
@@ -292,6 +317,13 @@ pub struct RowView {
     pub offset: f32,
     pub favicon_gen: u64,
     pub has_favicon: bool,
+    /// How deep it sleeps ([`Level::number`]).
+    pub sleep: i32,
+    /// The person keeps it awake.
+    pub keep_awake: bool,
+    /// The tab menu's "Sleep now" can act on it: a tab behind with a view, not loading or held, and no download under
+    /// way.
+    pub can_sleep: bool,
 }
 
 /// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
@@ -356,6 +388,10 @@ pub enum MenuItem {
     /// Pins the tab, or unpins a pinned one.
     Pin,
     Close,
+    /// Puts a tab behind the front one to sleep now (level 2).
+    Sleep,
+    /// Keeps the tab awake, or lets it sleep again.
+    KeepAwake,
 }
 
 impl MenuItem {
@@ -365,6 +401,8 @@ impl MenuItem {
             1 => Some(MenuItem::Reload),
             2 => Some(MenuItem::Pin),
             3 => Some(MenuItem::Close),
+            4 => Some(MenuItem::Sleep),
+            5 => Some(MenuItem::KeepAwake),
             _ => None,
         }
     }
@@ -442,6 +480,26 @@ pub struct Shell {
     settle_at: Option<Instant>,
     /// The toolbar popup: its tab, its entry and the button it hangs under.
     ext_popup: Option<(String, String, PhysRect)>,
+    /// Tab sleeping: the idle clocks.
+    sleeper: Sleeper,
+    /// Tabs the engine says are suspended (level 1).
+    suspended: BTreeSet<String>,
+    /// Tabs the person keeps awake (the tab menu).
+    keep_awake: BTreeSet<String>,
+    /// Tabs whose page plays sound.
+    audio: BTreeSet<String>,
+    /// The tab each download came from, by the engine's id, until it ends.
+    download_tabs: BTreeMap<u64, String>,
+    /// The scroll position read before a tab went to level 1, kept only while it stays there (a level-2 step of a
+    /// suspended tab takes it instead of waking the page to read it again).
+    scroll: BTreeMap<String, (f64, f64)>,
+    /// The address and scroll position of a tab at level 2, put back after its first good load if that is at
+    /// the same address.
+    restore: BTreeMap<String, (String, f64, f64)>,
+    /// The shell's scroll reads under way, by script id.
+    scroll_reads: BTreeMap<u64, ScrollRead>,
+    /// The last own script id used.
+    own_seq: u64,
 }
 
 impl Shell {
@@ -492,7 +550,22 @@ impl Shell {
             hold_next: false,
             settle_at: None,
             ext_popup: None,
+            sleeper: Sleeper::new(SleepConfig::default()),
+            suspended: BTreeSet::new(),
+            keep_awake: BTreeSet::new(),
+            audio: BTreeSet::new(),
+            download_tabs: BTreeMap::new(),
+            scroll: BTreeMap::new(),
+            restore: BTreeMap::new(),
+            scroll_reads: BTreeMap::new(),
+            own_seq: OWN_SCRIPTS,
         }
+    }
+
+    /// When tabs sleep.
+    pub fn with_sleep(mut self, cfg: SleepConfig) -> Self {
+        self.sleeper = Sleeper::new(cfg);
+        self
     }
 
     /// The installed extensions the shell starts with.
@@ -568,6 +641,9 @@ impl Shell {
             if t.pinned {
                 self.tabs.set_pinned(&id, true);
             }
+            if t.awake {
+                self.keep_awake.insert(id.clone());
+            }
             self.pages.insert(
                 id.clone(),
                 PageState {
@@ -607,6 +683,7 @@ impl Shell {
         if !self.asleep.remove(id) {
             return false;
         }
+        self.sleeper.woke(id);
         let Some(p) = self.pages.get_mut(id) else {
             return false;
         };
@@ -617,6 +694,8 @@ impl Shell {
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, &url);
         self.web.open(id, first, self.bounds, visible);
+        let behind = self.active() != Some(id);
+        self.web.set_background(id, behind);
         true
     }
 
@@ -646,6 +725,8 @@ impl Shell {
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, url);
         self.web.open(id, first, self.bounds, visible);
+        // Behind the front tab or not, whether an overlay hides it now or not.
+        self.web.set_background(id, !front);
     }
 
     // ---- reading ----
@@ -764,6 +845,9 @@ impl Shell {
                     offset: self.drag.offset(&t.id, i) as f32,
                     favicon_gen: page.map_or(0, |p| p.favicon_gen),
                     has_favicon: page.is_some_and(|p| p.favicon.is_some()),
+                    sleep: self.sleep_level(&t.id).number(),
+                    keep_awake: self.keep_awake.contains(&t.id),
+                    can_sleep: self.can_sleep_now(&t.id),
                 }
             })
             .collect();
@@ -894,6 +978,7 @@ impl Shell {
                             url,
                             title: saved_title(&page),
                             pinned,
+                            awake: self.keep_awake.contains(id),
                         },
                         index,
                     },
@@ -901,6 +986,7 @@ impl Shell {
             }
         }
         self.placed.remove(id);
+        self.forget_sleep(id);
         if self.ext_tab.as_deref() == Some(id) {
             if self.ext_state.popup_url.is_some() {
                 self.web.close_view(&Slot::overlay(id));
@@ -937,6 +1023,10 @@ impl Shell {
         if let Some(t) = self.tabs.get(id) {
             let pinned = !t.pinned;
             self.tabs.set_pinned(id, pinned);
+            // Pinned tabs never sleep (when the setting says so): a suspended one wakes.
+            if pinned && self.sleeper.config().pinned_awake && self.woke_from_level_1(id) {
+                self.web.resume(id);
+            }
         }
     }
 
@@ -960,6 +1050,7 @@ impl Shell {
             && self.has_view(b)
         {
             self.web.set_visible(b, false);
+            self.web.set_background(b, true);
             // The find's marks stay with nobody: the old page's go, and the new front page is searched below.
             if self.find.open && !self.find.query.is_empty() {
                 self.web.find(b, FindAsk::Stop);
@@ -968,14 +1059,22 @@ impl Shell {
         let Some(now) = self.active().map(str::to_string) else {
             return;
         };
+        // A suspended tab is woken (showing it would too); its idle clock starts again.
+        if self.woke_from_level_1(&now) {
+            self.web.resume(&now);
+        }
         // A sleeping tab gets its view now, at the page area (shown unless an overlay covers the page); its
         // page takes the keys once the view exists.
         let woke = self.wake(&now, !self.overlay_open());
         if woke {
             self.focus_when_ready = Some(now.clone());
-        } else if self.placed.get(&now) != Some(&self.bounds) {
-            self.placed.insert(now.clone(), self.bounds);
-            self.web.set_bounds(&now, self.bounds);
+        } else {
+            // The front page gets the normal memory target, even while an overlay hides it.
+            self.web.set_background(&now, false);
+            if self.placed.get(&now) != Some(&self.bounds) {
+                self.placed.insert(now.clone(), self.bounds);
+                self.web.set_bounds(&now, self.bounds);
+            }
         }
         // A tooltip belongs to where the pointer was: a new front tab ends it (the window hides its bubble).
         self.tip = false;
@@ -1074,6 +1173,14 @@ impl Shell {
                 Vec::new()
             }
             MenuItem::Close => self.close_tab(&id),
+            MenuItem::Sleep => {
+                self.sleep_now(&id, Instant::now());
+                Vec::new()
+            }
+            MenuItem::KeepAwake => {
+                self.toggle_keep_awake(&id);
+                Vec::new()
+            }
         }
     }
 
@@ -1258,6 +1365,7 @@ impl Shell {
                     url,
                     title: saved_title(p),
                     pinned: t.pinned,
+                    awake: self.keep_awake.contains(&t.id),
                 })
             })
             .collect();
@@ -1282,6 +1390,38 @@ impl Shell {
         self.asleep.contains(id)
     }
 
+    /// How deep the tab `id` sleeps.
+    pub fn sleep_level(&self, id: &str) -> Level {
+        if self.asleep.contains(id) {
+            Level::Discarded
+        } else if self.suspended.contains(id) {
+            Level::Suspended
+        } else {
+            Level::Awake
+        }
+    }
+
+    /// The person keeps the tab `id` awake.
+    pub fn kept_awake(&self, id: &str) -> bool {
+        self.keep_awake.contains(id)
+    }
+
+    /// The tab `id`'s page plays sound.
+    pub fn playing(&self, id: &str) -> bool {
+        self.audio.contains(id)
+    }
+
+    /// When tabs sleep.
+    pub fn sleep_config(&self) -> &SleepConfig {
+        self.sleeper.config()
+    }
+
+    /// Why the tab `id` does not sleep now (None: it may).
+    pub fn sleep_guard(&self, id: &str) -> Option<fb_tabs::sleep::Guard> {
+        let f = self.sleep_facts(id)?;
+        fb_tabs::sleep::guard(self.sleeper.config(), &f)
+    }
+
     /// Ctrl+Shift+T: the tab closed last opens again where it stood, in front, with its pinned flag. Its old
     /// title shows until the page says its own.
     pub fn reopen_closed(&mut self) -> Vec<UiAct> {
@@ -1292,6 +1432,9 @@ impl Shell {
         let id = self.new_tab(&c.tab.url, Place::End, true);
         if c.tab.pinned {
             self.tabs.set_pinned(&id, true);
+        }
+        if c.tab.awake {
+            self.keep_awake.insert(id.clone());
         }
         self.tabs.reorder(&id, c.index);
         if let Some(p) = self.pages.get_mut(&id) {
@@ -1323,6 +1466,9 @@ impl Shell {
             let url = p.url.clone();
             let front = self.active() == Some(id);
             self.web.close(id);
+            // The new view starts awake and silent: the old one's sleep and sound go with it.
+            self.audio.remove(id);
+            self.woke_from_level_1(id);
             self.make_view(id, &url, front);
         } else {
             self.web.go(id, Nav::Reload);
@@ -1739,7 +1885,7 @@ impl Shell {
     /// extension the engine has not answered for within [`EXT_TIMEOUT`] lets the page go to its address.
     /// True when something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
-        let mut changed = false;
+        let mut changed = self.sleep_tick(now);
         if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked)
             && now.saturating_duration_since(at) >= Duration::from_millis(CAPTURE_TIMEOUT_MS)
             && let Some(tab) = self.active().map(str::to_string)
@@ -1766,6 +1912,237 @@ impl Shell {
             changed = true;
         }
         changed
+    }
+
+    // ---- tab sleeping ----
+
+    /// What the shell knows of the tab `id` for its sleep (None: no such tab).
+    fn sleep_facts(&self, id: &str) -> Option<TabFacts> {
+        let t = self.tabs.get(id)?;
+        let page = self.pages.get(id)?;
+        Some(TabFacts {
+            front: self.active() == Some(id),
+            audio: self.audio.contains(id),
+            downloading: self.downloading(id),
+            keep_awake: self.keep_awake.contains(id),
+            pinned: t.pinned,
+            busy: self.busy(id, page, true),
+            viewless: !self.has_view(id),
+        })
+    }
+
+    /// A download from the tab `id` is under way (or paused).
+    fn downloading(&self, id: &str) -> bool {
+        self.download_tabs.iter().any(|(engine, tab)| {
+            tab == id
+                && self
+                    .downloads
+                    .items()
+                    .iter()
+                    .any(|i| i.engine == Some(*engine) && i.status.active())
+        })
+    }
+
+    /// Nothing to put to sleep now: no ready view yet (a page whose process ended is not waited for: level 2
+    /// frees its dead view), loading, or held for the extensions or (`menu`) by the tab menu open on it.
+    fn busy(&self, id: &str, page: &PageState, menu: bool) -> bool {
+        let held = self.hold_tab.as_deref() == Some(id)
+            || self.ext_tab.as_deref() == Some(id)
+            || self.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id)
+            || (menu && self.menu.as_deref() == Some(id));
+        (!page.ready && page.failed.is_none()) || page.loading || held
+    }
+
+    /// The tab menu's "Sleep now" can act on the tab `id` now (see [`Shell::sleep_now`]).
+    fn can_sleep_now(&self, id: &str) -> bool {
+        self.active() != Some(id)
+            && self.has_view(id)
+            && !self.downloading(id)
+            && self.pages.get(id).is_some_and(|p| !self.busy(id, p, false))
+    }
+
+    /// Looks at the idle clocks: tabs that are due go a level deeper. Reads that did not come back in time go
+    /// on without the scroll position. True when what the window shows changed.
+    fn sleep_tick(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        let late: Vec<u64> = self
+            .scroll_reads
+            .iter()
+            .filter(|(_, r)| now.saturating_duration_since(r.at) >= SCROLL_READ_TIMEOUT)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in late {
+            if let Some(r) = self.scroll_reads.remove(&id) {
+                log::info!("a sleeping tab's scroll position did not come: it sleeps without it");
+                changed |= self.sleep_step(&r, None);
+            }
+        }
+        let ids: Vec<String> = self.tabs.tabs().iter().map(|t| t.id.clone()).collect();
+        let facts: Vec<(String, TabFacts)> = ids
+            .into_iter()
+            .filter_map(|id| self.sleep_facts(&id).map(|f| (id, f)))
+            .collect();
+        let steps = self
+            .sleeper
+            .tick(now, facts.iter().map(|(id, f)| (id.as_str(), *f)));
+        for (id, step) in steps {
+            changed |= self.begin_sleep(&id, step, now, false);
+        }
+        changed
+    }
+
+    /// Starts a step of the tab `id`'s sleep: its scroll position is read first, then [`Shell::sleep_step`]. A
+    /// suspended tab is not read (the read would wake it): it already has the position read before level 1. A
+    /// manual ask takes over a read under way for the tab. True when what the window shows changed.
+    fn begin_sleep(&mut self, id: &str, step: Step, now: Instant, manual: bool) -> bool {
+        if let Some(r) = self.scroll_reads.values_mut().find(|r| r.tab == id) {
+            if manual {
+                r.step = Step::Discard;
+                r.manual = true;
+            }
+            return false;
+        }
+        let r = ScrollRead {
+            tab: id.to_string(),
+            step,
+            at: now,
+            manual,
+        };
+        if self.suspended.contains(id) {
+            return match step {
+                // Already at level 1 (asked again after a menu held it, say): nothing to do.
+                Step::Suspend => {
+                    self.sleeper.suspend_asked(id);
+                    false
+                }
+                Step::Discard => {
+                    let xy = self.scroll.get(id).copied();
+                    self.sleep_step(&r, xy)
+                }
+            };
+        }
+        self.own_seq += 1;
+        let script = self.own_seq;
+        self.scroll_reads.insert(script, r);
+        self.web.run_script(id, script, SCROLL_READ);
+        false
+    }
+
+    /// The answer of one of the shell's own scripts: a scroll read goes on to its step.
+    fn own_answer(&mut self, id: u64, result: &Result<String, String>) {
+        let Some(r) = self.scroll_reads.remove(&id) else {
+            // A scroll put back answers too: nothing to do.
+            return;
+        };
+        let xy = result.as_ref().ok().and_then(|j| scroll_of(j));
+        self.sleep_step(&r, xy);
+    }
+
+    /// Takes the tab a level deeper now, with the scroll position `xy` just read (None: at the top, or not known),
+    /// unless something keeps it awake since the step was decided. True when what the window shows changed.
+    fn sleep_step(&mut self, r: &ScrollRead, xy: Option<(f64, f64)>) -> bool {
+        let id = r.tab.as_str();
+        let (Some(f), Some(page)) = (self.sleep_facts(id), self.pages.get(id)) else {
+            return false;
+        };
+        if f.viewless || f.front || f.downloading {
+            return false;
+        }
+        if r.manual {
+            // The person asked: only a page that is not there yet, loads, or is held for the extensions stays
+            // (the menu they asked from may still be open on it).
+            if self.busy(id, page, false) {
+                return false;
+            }
+        } else if fb_tabs::sleep::guard(self.sleeper.config(), &f).is_some() {
+            // Busy counts too: a page that began to load during the read keeps its navigation.
+            return false;
+        }
+        match r.step {
+            Step::Suspend => {
+                // The position counts only while the page stays at level 1.
+                match xy {
+                    Some(xy) => self.scroll.insert(id.to_string(), xy),
+                    None => self.scroll.remove(id),
+                };
+                self.sleeper.suspend_asked(id);
+                self.web.suspend(id);
+                false
+            }
+            Step::Discard => self.discard(id, xy),
+        }
+    }
+
+    /// Level 2: the tab's view is closed; its address, title, icon and scroll position `xy` stay, and it wakes as a
+    /// restored tab does (on its first click). True when it had a view.
+    fn discard(&mut self, id: &str, xy: Option<(f64, f64)>) -> bool {
+        if !self.has_view(id) || self.active() == Some(id) {
+            return false;
+        }
+        self.web.close(id);
+        self.placed.remove(id);
+        self.asleep.insert(id.to_string());
+        self.suspended.remove(id);
+        self.scroll.remove(id);
+        self.audio.remove(id);
+        if let Some(p) = self.pages.get_mut(id) {
+            if !p.committed.is_empty() {
+                p.url = p.committed.clone();
+            }
+            // Its next load comes back to a page already in the history: not a visit.
+            p.visited = p.url.clone();
+            p.ready = false;
+            p.loading = false;
+            match xy {
+                Some((x, y)) => self.restore.insert(id.to_string(), (p.url.clone(), x, y)),
+                None => self.restore.remove(id),
+            };
+        }
+        log::info!("a tab behind sleeps (level 2): its view is closed");
+        true
+    }
+
+    /// The tab `id` is awake now (fronted, kept awake, loading, its page woken by a call, gone or made again): it
+    /// leaves level 1, the position read for it goes, and its idle clock starts again. True when it was at level 1
+    /// (the caller wakes the page when that is still to do).
+    fn woke_from_level_1(&mut self, id: &str) -> bool {
+        self.scroll.remove(id);
+        self.sleeper.woke(id);
+        self.suspended.remove(id)
+    }
+
+    /// The tab menu's "Sleep now": a tab behind goes to level 2 at once, even one a rule keeps awake (the person
+    /// asked). The front tab, or one with a download under way, stays (the menu does not offer it).
+    pub fn sleep_now(&mut self, id: &str, now: Instant) {
+        if !self.can_sleep_now(id) {
+            return;
+        }
+        self.begin_sleep(id, Step::Discard, now, true);
+    }
+
+    /// The tab menu's "Keep awake": the tab never sleeps (a suspended one wakes), or may sleep again.
+    pub fn toggle_keep_awake(&mut self, id: &str) {
+        if self.tabs.get(id).is_none() {
+            return;
+        }
+        if self.keep_awake.remove(id) {
+            return;
+        }
+        self.keep_awake.insert(id.to_string());
+        if self.woke_from_level_1(id) {
+            self.web.resume(id);
+        }
+    }
+
+    /// A closed tab's sleep state goes.
+    fn forget_sleep(&mut self, id: &str) {
+        self.suspended.remove(id);
+        self.keep_awake.remove(id);
+        self.audio.remove(id);
+        self.scroll.remove(id);
+        self.restore.remove(id);
+        self.scroll_reads.retain(|_, r| r.tab != id);
+        self.download_tabs.retain(|_, t| t != id);
     }
 
     // ---- the extension probe ----
@@ -2379,8 +2756,38 @@ impl Shell {
                 self.flush_ext();
             }
             WebEvent::View { event, .. } => return self.on_popup_event(*event),
+            WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
+            }
+            WebEvent::Suspended { tab, ok } => {
+                // Still behind the front tab with its view, and not woken since it was asked (an answer that comes
+                // after the tab was fronted and left again is old): the engine's answer counts.
+                if ok
+                    && self.has_view(&tab)
+                    && self.active() != Some(tab.as_str())
+                    && self.sleeper.suspend_was_asked(&tab)
+                {
+                    self.suspended.insert(tab);
+                } else {
+                    if !ok {
+                        log::info!("a tab behind could not be suspended: it waits for level 2");
+                    }
+                    if !self.suspended.contains(&tab) {
+                        self.scroll.remove(&tab);
+                    }
+                }
+            }
+            WebEvent::Resumed { tab } => {
+                // A call woke the page (a script, a navigation, a find): it is awake again.
+                self.woke_from_level_1(&tab);
+            }
+            WebEvent::Audio { tab, playing } => {
+                if playing && self.pages.contains_key(&tab) {
+                    self.audio.insert(tab);
+                } else {
+                    self.audio.remove(&tab);
+                }
             }
             WebEvent::Still { tab, token, png } => self.still_arrived(&tab, token, png),
             WebEvent::Key { key, .. } => {
@@ -2402,6 +2809,7 @@ impl Shell {
             WebEvent::Download {
                 tab, id, file, url, ..
             } => {
+                self.download_tabs.insert(id, tab.clone());
                 self.begin_download(id, &file, &url);
                 // The page stays where it was, so the bar shows its address again, and its count.
                 self.back_to_committed(&tab);
@@ -2415,6 +2823,9 @@ impl Shell {
             } => {
                 let now = (self.clock)();
                 self.downloads.progress(id, received, total, state, now);
+                if state.ended() {
+                    self.download_tabs.remove(&id);
+                }
             }
             WebEvent::Found { tab, seq, result } => {
                 // Only the front page's find is shown; an answer that comes after the bar closed, or for an older
@@ -2509,6 +2920,20 @@ impl Shell {
             _ => return Vec::new(),
         };
         let probe_tab = self.ext_tab.as_deref() == Some(tab.as_str());
+        if self.pages.contains_key(&tab) {
+            match &e {
+                // A page that loads again is awake (the menu's Reload woke a suspended one).
+                WebEvent::Loading { .. } => {
+                    self.woke_from_level_1(&tab);
+                }
+                // A page whose process ended neither sleeps nor plays: a new view says its own sound.
+                WebEvent::Gone { .. } => {
+                    self.woke_from_level_1(&tab);
+                    self.audio.remove(&tab);
+                }
+                _ => {}
+            }
+        }
         // A closed tab's last words are dropped.
         let Some(p) = self.pages.get_mut(&tab) else {
             return Vec::new();
@@ -2624,6 +3049,19 @@ impl Shell {
                         let now = (self.clock)();
                         self.lib.visit(&at, &title, now);
                     }
+                    // A tab woken from level 2 gets its scroll position back on its first good load (not on the
+                    // blank page a held tab waits on), only if that load is of the address it slept at.
+                    if url != START_PAGE
+                        && let Some((at, x, y)) = self.restore.remove(&tab)
+                        && at == url
+                    {
+                        self.own_seq += 1;
+                        self.web.run_script(
+                            &tab,
+                            self.own_seq,
+                            &format!("window.scrollTo({x}, {y})"),
+                        );
+                    }
                     // The blank page the extension's wait shows never opens the popup.
                     if probe_tab && url != START_PAGE {
                         self.maybe_open_popup();
@@ -2652,6 +3090,13 @@ impl Shell {
         }
         Vec::new()
     }
+}
+
+/// A scroll read's answer (`[x, y]`, the engine's JSON) as two finite numbers that are not both 0.
+fn scroll_of(json: &str) -> Option<(f64, f64)> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let (x, y) = (v.get(0)?.as_f64()?, v.get(1)?.as_f64()?);
+    (x.is_finite() && y.is_finite() && (x != 0.0 || y != 0.0)).then_some((x, y))
 }
 
 /// An address the history and the bookmarks keep: an `http` or `https` page.
@@ -3492,7 +3937,7 @@ mod tests {
         assert_eq!(s.menu_pick(MenuItem::NewTab), vec![UiAct::FocusAddress]);
         assert_eq!(s.tabs().len(), 3);
         assert_eq!(MenuItem::of_index(3), Some(MenuItem::Close));
-        assert_eq!(MenuItem::of_index(4), None);
+        assert_eq!(MenuItem::of_index(6), None);
     }
 
     #[test]
@@ -4313,6 +4758,7 @@ mod tests {
                     url: (*u).to_string(),
                     title: format!("Title {i}"),
                     pinned: false,
+                    awake: false,
                 })
                 .collect(),
             active,
@@ -5288,5 +5734,532 @@ mod tests {
         assert_eq!(s.library().error(), Some("not open"));
         assert!(!s.view().can_star);
         assert!(s.submit_address("http://127.0.0.1:1/b"));
+    }
+
+    // ---- tab sleeping ----
+
+    const SEC: Duration = Duration::from_secs(1);
+
+    /// Three loaded tabs (t3 in front) that sleep after 5 s (level 1) and 30 s (level 2).
+    fn sleepy() -> (Shell, FakeWeb, Seen) {
+        let (s, fake, seen) = three();
+        let mut s = s.with_sleep(SleepConfig {
+            on: true,
+            suspend_after: 5 * SEC,
+            discard_after: 30 * SEC,
+            pinned_awake: true,
+        });
+        for (t, u) in [("t1", "a"), ("t2", "b"), ("t3", "c")] {
+            s.on_event(loaded_in(t, &format!("http://127.0.0.1:1/{u}")));
+        }
+        drain(&mut s, &seen);
+        (s, fake, seen)
+    }
+
+    /// The scroll reads the shell asked of the tab, by id.
+    fn reads(fake: &FakeWeb, tab: &str) -> Vec<u64> {
+        fake.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Script(t, id, js) if t == tab && js == SCROLL_READ => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Answers the tab's last scroll read with `json`.
+    fn answer(s: &mut Shell, fake: &FakeWeb, seen: &Seen, tab: &str, json: &str) {
+        let id = *reads(fake, tab).last().expect("a scroll read");
+        assert!(id >= OWN_SCRIPTS);
+        s.on_event(WebEvent::Script {
+            id,
+            result: Ok(json.into()),
+        });
+        drain(s, seen);
+    }
+
+    fn count(fake: &FakeWeb, want: &Call) -> usize {
+        fake.calls().iter().filter(|c| *c == want).count()
+    }
+
+    #[test]
+    fn a_tab_behind_suspends_then_closes_and_comes_back_at_its_scroll() {
+        let (mut s, fake, seen) = sleepy();
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 4 * SEC);
+        assert!(reads(&fake, "t1").is_empty());
+        // Level 1: the scroll is read first, then the engine is asked to suspend.
+        s.tick(t0 + 5 * SEC);
+        assert_eq!(reads(&fake, "t1").len(), 1);
+        assert_eq!(reads(&fake, "t2").len(), 1);
+        assert!(reads(&fake, "t3").is_empty(), "the front tab never sleeps");
+        // The e2e's answers never hold the shell's own.
+        answer(&mut s, &fake, &seen, "t1", "[0,1234]");
+        answer(&mut s, &fake, &seen, "t2", "[0,0]");
+        assert!(s.scripts().is_empty());
+        assert_eq!(count(&fake, &Call::Suspend("t1".into())), 1);
+        assert_eq!(s.sleep_level("t1"), Level::Suspended);
+        assert_eq!(s.view().rows[0].sleep, 1);
+        assert!(fake.probe("t1").unwrap().suspended);
+        // Asked once only.
+        s.tick(t0 + 10 * SEC);
+        assert_eq!(reads(&fake, "t1").len(), 1);
+        // Level 2: the suspended page is not woken to be read again (its position was read before level 1); its
+        // view closes at once.
+        s.tick(t0 + 30 * SEC);
+        assert_eq!(reads(&fake, "t1").len(), 1);
+        assert!(!fake.calls().contains(&Call::Resume("t1".into())));
+        assert!(fake.calls().contains(&Call::Close("t1".into())));
+        assert_eq!(s.sleep_level("t1"), Level::Discarded);
+        assert_eq!(s.view().rows[0].sleep, 2);
+        assert_eq!(fake.controllers(), 1);
+        assert_eq!(s.page_of("t1").unwrap().url, "http://127.0.0.1:1/a");
+        // Nothing more while it has no view.
+        s.tick(t0 + 100 * SEC);
+        assert_eq!(reads(&fake, "t1").len(), 1);
+        // A click loads the same address; the first good load puts the scroll back.
+        s.pick("t1");
+        assert_eq!(
+            fake.view(&Slot::page("t1")).unwrap().url,
+            "http://127.0.0.1:1/a"
+        );
+        assert_eq!(s.sleep_level("t1"), Level::Awake);
+        drain(&mut s, &seen);
+        s.on_event(loaded_in("t1", "http://127.0.0.1:1/a"));
+        let back = fake.calls().into_iter().any(|c| {
+            matches!(c, Call::Script(t, id, js) if t == "t1" && id >= OWN_SCRIPTS && js == "window.scrollTo(0, 1234)")
+        });
+        assert!(back, "the scroll position is put back");
+        // A tab at the top gets no scroll script; its load is not a visit (it was one before).
+        s.pick("t2");
+        drain(&mut s, &seen);
+        s.on_event(loaded_in("t2", "http://127.0.0.1:1/b"));
+        assert!(!fake.calls().into_iter().any(|c| {
+            matches!(c, Call::Script(t, _, js) if t == "t2" && js.starts_with("window.scrollTo"))
+        }));
+    }
+
+    #[test]
+    fn a_hung_scroll_read_goes_on_without_it() {
+        let (mut s, fake, _seen) = sleepy();
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 30 * SEC);
+        assert_eq!(reads(&fake, "t1").len(), 1);
+        s.tick(t0 + 31 * SEC);
+        assert!(!fake.calls().contains(&Call::Close("t1".into())));
+        s.tick(t0 + 32 * SEC);
+        assert!(fake.calls().contains(&Call::Close("t1".into())));
+        // Its reads were not asked again meanwhile.
+        assert_eq!(reads(&fake, "t1").len(), 1);
+    }
+
+    #[test]
+    fn audio_downloads_keep_awake_and_pinned_tabs_never_sleep() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, fake, seen) = shell_with(Some(dir.path().to_path_buf()));
+        let mut s = s.with_sleep(SleepConfig {
+            on: true,
+            suspend_after: 5 * SEC,
+            discard_after: 30 * SEC,
+            pinned_awake: true,
+        });
+        s.open("http://127.0.0.1:1/a", rect(800));
+        for u in ["b", "c", "d", "e"] {
+            s.new_tab(&format!("http://127.0.0.1:1/{u}"), Place::End, true);
+        }
+        for t in ["t1", "t2", "t3", "t4", "t5"] {
+            s.on_event(loaded_in(t, "http://127.0.0.1:1/x"));
+        }
+        drain(&mut s, &seen);
+        // t1 plays sound, t2 downloads, t3 is kept awake, t4 is pinned; t5 is in front.
+        s.on_event(WebEvent::Audio {
+            tab: "t1".into(),
+            playing: true,
+        });
+        s.on_event(WebEvent::Download {
+            tab: "t2".into(),
+            id: 7,
+            file: "big.bin".into(),
+            host: "127.0.0.1".into(),
+            url: "http://127.0.0.1:1/big.bin".into(),
+        });
+        s.toggle_keep_awake("t3");
+        s.toggle_pin("t4");
+        assert_eq!(s.sleep_guard("t1"), Some(fb_tabs::sleep::Guard::Audio));
+        assert_eq!(s.sleep_guard("t2"), Some(fb_tabs::sleep::Guard::Download));
+        assert_eq!(s.sleep_guard("t3"), Some(fb_tabs::sleep::Guard::KeepAwake));
+        assert_eq!(s.sleep_guard("t4"), Some(fb_tabs::sleep::Guard::Pinned));
+        assert_eq!(s.sleep_guard("t5"), Some(fb_tabs::sleep::Guard::Front));
+        let t0 = Instant::now();
+        for t in [0, 5, 30, 3600] {
+            s.tick(t0 + t * SEC);
+        }
+        for t in ["t1", "t2", "t3", "t4", "t5"] {
+            assert!(reads(&fake, t).is_empty(), "{t} must stay awake");
+        }
+        // "Sleep now" on the downloading tab does nothing either.
+        s.sleep_now("t2", t0);
+        assert!(reads(&fake, "t2").is_empty());
+        // The sound stops and the download ends: their clocks start from then.
+        s.on_event(WebEvent::Audio {
+            tab: "t1".into(),
+            playing: false,
+        });
+        s.on_event(WebEvent::DownloadProgress {
+            id: 7,
+            received: 1,
+            total: Some(1),
+            state: fb_web::DownloadState::Done,
+        });
+        s.tick(t0 + 3601 * SEC);
+        assert!(reads(&fake, "t1").is_empty() && reads(&fake, "t2").is_empty());
+        s.tick(t0 + 3606 * SEC);
+        assert_eq!(reads(&fake, "t1").len(), 1);
+        assert_eq!(reads(&fake, "t2").len(), 1);
+        // Let go of "keep awake": it may sleep again.
+        s.toggle_keep_awake("t3");
+        s.tick(t0 + 3607 * SEC);
+        s.tick(t0 + 3612 * SEC);
+        assert_eq!(reads(&fake, "t3").len(), 1);
+    }
+
+    #[test]
+    fn a_pinned_tab_sleeps_when_the_setting_says_so() {
+        let (s, fake, _seen) = sleepy();
+        let mut s = s.with_sleep(SleepConfig {
+            on: true,
+            suspend_after: 5 * SEC,
+            discard_after: 30 * SEC,
+            pinned_awake: false,
+        });
+        s.toggle_pin("t1");
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 5 * SEC);
+        assert_eq!(reads(&fake, "t1").len(), 1);
+    }
+
+    #[test]
+    fn the_menu_puts_a_tab_behind_to_sleep_now_and_keeps_one_awake() {
+        let (mut s, fake, seen) = sleepy();
+        let now = Instant::now();
+        // The front tab stays.
+        s.sleep_now("t3", now);
+        assert!(reads(&fake, "t3").is_empty());
+        // A kept-awake tab behind still sleeps when the person asks.
+        s.toggle_keep_awake("t1");
+        s.open_menu("t1", now);
+        s.menu_pick(MenuItem::Sleep);
+        answer(&mut s, &fake, &seen, "t1", "[0,40]");
+        assert_eq!(s.sleep_level("t1"), Level::Discarded);
+        assert!(s.kept_awake("t1"));
+        // The menu's rows 4 and 5.
+        assert_eq!(MenuItem::of_index(4), Some(MenuItem::Sleep));
+        assert_eq!(MenuItem::of_index(5), Some(MenuItem::KeepAwake));
+        // Keep awake on a suspended tab wakes it.
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 5 * SEC);
+        answer(&mut s, &fake, &seen, "t2", "[0,0]");
+        assert_eq!(s.sleep_level("t2"), Level::Suspended);
+        s.open_menu("t2", t0);
+        s.menu_pick(MenuItem::KeepAwake);
+        assert!(fake.calls().contains(&Call::Resume("t2".into())));
+        assert_eq!(s.sleep_level("t2"), Level::Awake);
+        assert!(s.view().rows[1].keep_awake);
+        // Kept awake is saved, and comes back with a restore and a reopen.
+        let saved = s.session();
+        assert!(saved.tabs[0].awake && saved.tabs[1].awake && !saved.tabs[2].awake);
+        let (mut r, _, _) = shell();
+        r.restore(&saved, None, rect(800));
+        assert!(r.kept_awake("t1") && r.kept_awake("t2") && !r.kept_awake("t3"));
+        s.close_tab("t2");
+        assert!(s.closed().last().unwrap().tab.awake);
+        s.reopen_closed();
+        let back = s.active().unwrap().to_string();
+        assert!(s.kept_awake(&back));
+    }
+
+    #[test]
+    fn fronting_or_reloading_a_suspended_tab_wakes_it() {
+        let (mut s, fake, seen) = sleepy();
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 5 * SEC);
+        answer(&mut s, &fake, &seen, "t1", "[0,0]");
+        answer(&mut s, &fake, &seen, "t2", "[0,0]");
+        assert_eq!(s.sleep_level("t1"), Level::Suspended);
+        s.pick("t1");
+        assert!(fake.calls().contains(&Call::Resume("t1".into())));
+        assert_eq!(s.sleep_level("t1"), Level::Awake);
+        // A reload of a tab behind (the menu's) wakes it: its page loads again.
+        s.on_event(WebEvent::Loading {
+            tab: "t2".into(),
+            url: "http://127.0.0.1:1/t2".into(),
+            nav: 11,
+        });
+        assert_eq!(s.sleep_level("t2"), Level::Awake);
+        // An answer for a tab that is now in front does not suspend it.
+        s.tick(t0 + 100 * SEC);
+        s.on_event(WebEvent::Suspended {
+            tab: "t1".into(),
+            ok: true,
+        });
+        assert_eq!(s.sleep_level("t1"), Level::Awake);
+    }
+
+    /// The shell's own `scrollTo` scripts in the tab.
+    fn scrolls(fake: &FakeWeb, tab: &str) -> usize {
+        fake.calls()
+            .into_iter()
+            .filter(|c| matches!(c, Call::Script(t, _, js) if t == tab && js.starts_with("window.scrollTo")))
+            .count()
+    }
+
+    /// t1 and t2 at level 1, t1 read at 1234.
+    fn suspended_pair() -> (Shell, FakeWeb, Seen, Instant) {
+        let (mut s, fake, seen) = sleepy();
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 5 * SEC);
+        answer(&mut s, &fake, &seen, "t1", "[0,1234]");
+        answer(&mut s, &fake, &seen, "t2", "[0,0]");
+        assert_eq!(s.sleep_level("t1"), Level::Suspended);
+        (s, fake, seen, t0)
+    }
+
+    #[test]
+    fn a_position_read_for_level_1_never_lands_on_another_page() {
+        // Suspended, fronted (no reload), then sent elsewhere: no scroll.
+        let (mut s, fake, seen, _) = suspended_pair();
+        s.pick("t1");
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/other".into(),
+        });
+        s.on_event(loaded_in("t1", "http://127.0.0.1:1/other"));
+        s.on_event(loaded_in("t1", "http://127.0.0.1:1/a"));
+        assert_eq!(scrolls(&fake, "t1"), 0);
+        // At level 2, woken, then sent elsewhere before its first load ends: the other page is not scrolled, and
+        // the position is gone after that load.
+        let (mut s, fake, seen, t0) = suspended_pair();
+        s.tick(t0 + 30 * SEC);
+        assert_eq!(s.sleep_level("t1"), Level::Discarded);
+        s.pick("t1");
+        drain(&mut s, &seen);
+        s.on_event(loaded_in("t1", "http://127.0.0.1:1/elsewhere"));
+        s.on_event(loaded_in("t1", "http://127.0.0.1:1/a"));
+        assert_eq!(scrolls(&fake, "t1"), 0);
+    }
+
+    #[test]
+    fn a_tab_awake_since_its_last_read_goes_to_level_2_at_the_new_position() {
+        // Woken from level 1, scrolled to the top, behind again: the level-2 read says [0,0] and the old 1234 is
+        // not put back.
+        let (mut s, fake, seen, t0) = suspended_pair();
+        s.pick("t1");
+        s.pick("t3");
+        drain(&mut s, &seen);
+        let t1 = t0 + 100 * SEC;
+        s.tick(t1);
+        s.tick(t1 + 30 * SEC);
+        answer(&mut s, &fake, &seen, "t1", "[0,0]");
+        assert_eq!(s.sleep_level("t1"), Level::Discarded);
+        s.pick("t1");
+        drain(&mut s, &seen);
+        s.on_event(loaded_in("t1", "http://127.0.0.1:1/a"));
+        assert_eq!(scrolls(&fake, "t1"), 0);
+    }
+
+    #[test]
+    fn an_open_overlay_leaves_the_front_page_at_the_normal_memory_target() {
+        let (mut s, fake, seen) = three();
+        let now = Instant::now();
+        assert!(!fake.probe("t3").unwrap().memory_low);
+        assert!(fake.probe("t1").unwrap().memory_low && fake.probe("t2").unwrap().memory_low);
+        s.open_menu("t1", now);
+        s.set_tip(true, now);
+        drain(&mut s, &seen);
+        assert!(!visible(&fake, "t3"), "the overlay hides the page");
+        assert!(!fake.probe("t3").unwrap().memory_low);
+        s.close_menu();
+        s.set_tip(false, now);
+        // A new front tab gets the normal target and the old one goes Low.
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert!(!fake.probe("t1").unwrap().memory_low);
+        assert!(fake.probe("t3").unwrap().memory_low);
+    }
+
+    #[test]
+    fn pinning_a_suspended_tab_wakes_it() {
+        let (mut s, fake, _seen, _) = suspended_pair();
+        s.toggle_pin("t1");
+        assert!(fake.calls().contains(&Call::Resume("t1".into())));
+        assert_eq!(s.sleep_level("t1"), Level::Awake);
+        assert!(!fake.probe("t1").unwrap().suspended);
+        assert_eq!(s.sleep_guard("t1"), Some(fb_tabs::sleep::Guard::Pinned));
+    }
+
+    #[test]
+    fn a_gone_page_leaves_no_sound_or_level_behind() {
+        let (mut s, _fake, seen, _) = suspended_pair();
+        s.on_event(WebEvent::Audio {
+            tab: "t2".into(),
+            playing: true,
+        });
+        for t in ["t1", "t2"] {
+            s.on_event(WebEvent::Gone {
+                tab: t.into(),
+                why: "the renderer ended".into(),
+            });
+        }
+        assert_eq!(s.sleep_level("t1"), Level::Awake);
+        assert!(!s.playing("t2"));
+        // A dead page behind is not busy for ever: it may go to level 2, which frees its view.
+        assert_eq!(s.sleep_guard("t2"), None);
+        // A reload makes a new view that starts silent.
+        s.on_event(WebEvent::Audio {
+            tab: "t2".into(),
+            playing: true,
+        });
+        s.pick("t2");
+        s.go(Nav::Reload);
+        drain(&mut s, &seen);
+        assert!(!s.playing("t2"));
+    }
+
+    #[test]
+    fn a_guard_during_the_read_lets_level_1_be_asked_again() {
+        let (mut s, fake, seen) = sleepy();
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 5 * SEC);
+        s.on_event(WebEvent::Audio {
+            tab: "t1".into(),
+            playing: true,
+        });
+        answer(&mut s, &fake, &seen, "t1", "[0,10]");
+        assert_eq!(count(&fake, &Call::Suspend("t1".into())), 0);
+        s.tick(t0 + 6 * SEC);
+        s.on_event(WebEvent::Audio {
+            tab: "t1".into(),
+            playing: false,
+        });
+        s.tick(t0 + 7 * SEC);
+        s.tick(t0 + 12 * SEC);
+        answer(&mut s, &fake, &seen, "t1", "[0,10]");
+        assert_eq!(count(&fake, &Call::Suspend("t1".into())), 1);
+        assert_eq!(s.sleep_level("t1"), Level::Suspended);
+    }
+
+    #[test]
+    fn a_page_that_begins_to_load_during_the_read_keeps_its_navigation() {
+        let (mut s, fake, seen) = sleepy();
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 30 * SEC);
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/next".into(),
+            nav: 12,
+        });
+        answer(&mut s, &fake, &seen, "t1", "[0,10]");
+        assert!(!fake.calls().contains(&Call::Close("t1".into())));
+        assert_eq!(s.sleep_level("t1"), Level::Awake);
+    }
+
+    #[test]
+    fn sleep_now_during_a_level_1_read_closes_the_view() {
+        let (mut s, fake, seen) = sleepy();
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 5 * SEC);
+        assert_eq!(reads(&fake, "t1").len(), 1);
+        s.sleep_now("t1", t0 + 5 * SEC);
+        answer(&mut s, &fake, &seen, "t1", "[0,10]");
+        assert_eq!(s.sleep_level("t1"), Level::Discarded);
+        // Sleep now on a suspended tab closes it without waking it to read.
+        answer(&mut s, &fake, &seen, "t2", "[0,0]");
+        assert_eq!(s.sleep_level("t2"), Level::Suspended);
+        s.sleep_now("t2", t0 + 6 * SEC);
+        assert_eq!(s.sleep_level("t2"), Level::Discarded);
+        assert_eq!(reads(&fake, "t2").len(), 1);
+    }
+
+    #[test]
+    fn the_menu_offers_sleep_now_only_where_it_acts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _fake, seen) = shell_with(Some(dir.path().to_path_buf()));
+        s.open("http://127.0.0.1:1/a", rect(800));
+        s.new_tab("http://127.0.0.1:1/b", Place::End, true);
+        s.new_tab("http://127.0.0.1:1/c", Place::End, true);
+        drain(&mut s, &seen);
+        // Still loading: nothing to put to sleep yet.
+        assert!(!s.view().rows[0].can_sleep);
+        for t in ["t1", "t2", "t3"] {
+            s.on_event(loaded_in(t, "http://127.0.0.1:1/x"));
+        }
+        s.on_event(WebEvent::Download {
+            tab: "t2".into(),
+            id: 7,
+            file: "big.bin".into(),
+            host: "127.0.0.1".into(),
+            url: "http://127.0.0.1:1/big.bin".into(),
+        });
+        let rows = s.view().rows;
+        assert!(rows[0].can_sleep);
+        assert!(!rows[1].can_sleep, "a download under way");
+        assert!(!rows[2].can_sleep, "the front tab");
+    }
+
+    #[test]
+    fn a_page_woken_by_a_call_or_an_old_answer_is_awake() {
+        let (mut s, fake, seen, _) = suspended_pair();
+        // A call into the page (a script, a find) woke it: the engine says so.
+        s.on_event(WebEvent::Resumed { tab: "t1".into() });
+        assert_eq!(s.sleep_level("t1"), Level::Awake);
+        // An answer that comes after the tab was fronted and left again does not mark it.
+        s.pick("t2");
+        s.pick("t3");
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Suspended {
+            tab: "t2".into(),
+            ok: true,
+        });
+        assert_eq!(s.sleep_level("t2"), Level::Awake);
+        assert!(!fake.probe("t2").unwrap().suspended);
+    }
+
+    #[test]
+    fn closing_a_sleeping_tab_forgets_it_and_off_means_never() {
+        let (mut s, fake, seen) = sleepy();
+        let t0 = Instant::now();
+        s.tick(t0);
+        s.tick(t0 + 5 * SEC);
+        answer(&mut s, &fake, &seen, "t1", "[0,0]");
+        s.close_tab("t1");
+        assert_eq!(s.sleep_level("t1"), Level::Awake);
+        let (s2, fake2, _) = sleepy();
+        let mut s2 = s2.with_sleep(SleepConfig {
+            on: false,
+            ..SleepConfig::default()
+        });
+        s2.tick(t0);
+        s2.tick(t0 + 7200 * SEC);
+        assert!(reads(&fake2, "t1").is_empty());
+    }
+
+    #[test]
+    fn a_scroll_answer_is_two_numbers_not_both_zero() {
+        assert_eq!(scroll_of("[0,1234]"), Some((0.0, 1234.0)));
+        assert_eq!(scroll_of("[12.5,3]"), Some((12.5, 3.0)));
+        assert_eq!(scroll_of("[0,0]"), None);
+        assert_eq!(scroll_of("null"), None);
+        assert_eq!(scroll_of("[\"a\",1]"), None);
+        assert_eq!(scroll_of("not json"), None);
     }
 }

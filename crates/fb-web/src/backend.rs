@@ -257,6 +257,22 @@ pub enum WebEvent {
         tab: String,
         on: bool,
     },
+    /// The engine answered a `suspend` of the tab's page: `ok` when the page is suspended now (level 1 of tab
+    /// sleeping, spec section 10.1).
+    Suspended {
+        tab: String,
+        ok: bool,
+    },
+    /// A suspended page was woken by a call that makes it do something (a navigation, a script, a find, a still,
+    /// `resume`): it is awake again.
+    Resumed {
+        tab: String,
+    },
+    /// The page began or stopped playing sound (`IsDocumentPlayingAudio`): a tab that plays never sleeps.
+    Audio {
+        tab: String,
+        playing: bool,
+    },
     /// The browser process of the tab ended or the controller was closed under us.
     Gone {
         tab: String,
@@ -467,6 +483,9 @@ impl WebEvent {
             WebEvent::Key { .. } => "Key",
             WebEvent::Focus { .. } => "Focus",
             WebEvent::FullScreen { .. } => "FullScreen",
+            WebEvent::Suspended { .. } => "Suspended",
+            WebEvent::Resumed { .. } => "Resumed",
+            WebEvent::Audio { .. } => "Audio",
             WebEvent::Gone { .. } => "Gone",
             WebEvent::Script { .. } => "Script",
             WebEvent::Cdp { .. } => "Cdp",
@@ -572,6 +591,10 @@ pub struct ControllerProbe {
     pub browser_pid: u32,
     /// The browser offers to save passwords and fills them in, and fills in forms.
     pub autofill: bool,
+    /// The engine says the page is suspended (`IsSuspended`).
+    pub suspended: bool,
+    /// The memory target the app set for the page is Low (a page behind the front one, `set_background`).
+    pub memory_low: bool,
 }
 
 /// One web view per slot: the page of each tab that has one, and an overlay view above a tab's page
@@ -603,6 +626,17 @@ pub trait WebBackend {
     fn focus(&mut self, tab: &str);
     /// Gives the view of `slot` (an extension popup) the keyboard.
     fn focus_view(&mut self, slot: &Slot);
+    /// Level 1 of tab sleeping (spec section 10.1): asks the engine to suspend the tab's hidden page
+    /// (`TrySuspend`): its scripts and timers stop and it may give memory back, the view is kept. Answered by
+    /// `WebEvent::Suspended`. A visible page, or a tab with no view, answers `ok: false`.
+    fn suspend(&mut self, tab: &str);
+    /// Wakes a suspended page (`Resume`). Showing it, navigating it, or running a script in it wakes it too.
+    /// Each of these that woke a suspended page sends `WebEvent::Resumed`.
+    fn resume(&mut self, tab: &str);
+    /// The tab's page is behind the front one (`true`) or is the front one: a page behind gets the memory target
+    /// Low (`MemoryUsageTargetLevel`, spec section 10.1). Hiding a page (an overlay over the front one) does not
+    /// change it. A new view starts behind when it opens hidden.
+    fn set_background(&mut self, tab: &str, background: bool);
     /// Closes and frees the tab's page view. The browser environment goes with the last view.
     fn close(&mut self, tab: &str) {
         self.close_view(&Slot::page(tab));
@@ -934,5 +968,67 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn the_fake_suspends_only_a_hidden_page_and_any_use_wakes_it() {
+        let (sink, seen) = collecting();
+        let mut web = FakeWeb::new(sink);
+        let r = PhysRect {
+            x: 0,
+            y: 0,
+            w: 10,
+            h: 10,
+        };
+        web.open("t1", "https://a.example/", r, true);
+        web.suspend("t1");
+        web.suspend("nobody");
+        web.set_visible("t1", false);
+        web.suspend("t1");
+        let answers: Vec<bool> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                WebEvent::Suspended { ok, .. } => Some(*ok),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers, [false, false, true]);
+        // Hidden is not behind: the memory target follows `set_background` only.
+        let p = web.probe("t1").unwrap();
+        assert!(p.suspended && !p.memory_low);
+        web.set_background("t1", true);
+        assert!(web.probe("t1").unwrap().memory_low);
+        web.run_script("t1", 1, "1");
+        assert!(!web.probe("t1").unwrap().suspended);
+        web.suspend("t1");
+        web.resume("t1");
+        assert!(!web.probe("t1").unwrap().suspended);
+        // A resume of a page that is awake says nothing.
+        web.resume("t1");
+        let resumed = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, WebEvent::Resumed { .. }))
+            .count();
+        assert_eq!(resumed, 2);
+        web.suspend("t1");
+        web.set_visible("t1", true);
+        let p = web.probe("t1").unwrap();
+        assert!(!p.suspended && p.memory_low);
+        web.set_background("t1", false);
+        assert!(!web.probe("t1").unwrap().memory_low);
+        assert_eq!(
+            format!(
+                "{:?}",
+                WebEvent::Audio {
+                    tab: "t1".into(),
+                    playing: true
+                }
+            ),
+            "WebEvent::Audio"
+        );
     }
 }

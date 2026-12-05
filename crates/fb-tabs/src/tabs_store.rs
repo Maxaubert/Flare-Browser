@@ -140,6 +140,7 @@ mod tests {
                 url: url.into(),
                 title: "T".into(),
                 pinned: false,
+                awake: false,
             }],
             ..Session::default()
         }

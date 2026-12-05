@@ -54,7 +54,17 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `ui/term.slint`. Nothing starts before the first Ctrl+`. The dock is saved in `<profile>\settings.json`.
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
+- Tab sleeping (PR 10, spec 10.1): `fb-tabs/src/sleep.rs` is the policy (idle clocks, never-sleep guards), driven from
+  `Shell::tick`. Level 1 = `WebBackend::suspend` (TrySuspend), level 2 = the view closed, the tab joins `asleep` (the
+  restored tabs' wake path). Scroll is read by a shell script (ids from `OWN_SCRIPTS`, never in the e2e's answers) and put
+  back after the woken page's first good load. Hidden pages get `MemoryUsageTargetLevel` Low in the host. Times and
+  `pinned_awake` come from `settings.json`'s `sleep` object (`sleep_settings.rs`); keep awake is saved per tab (`awake`).
+- Engine switches (`AdditionalBrowserArguments`): only the list in `fb-web/src/switches.rs`. E2E-only flags
+  `--sleep-after-ms`, `--discard-after-ms`, `--engine-switch-off <name>`, `--ram-baseline` (stock WebView2).
 - `tools/e2e`: `fb-e2e`, the headless end-to-end runner with its own tiny HTTP server.
+- `tools/ram`: `fb-ram`, the RAM tool (private working set of the job's processes, `fb_win::mem`). Run by hand before a
+  merge that touches the engine, tabs or terminal: `fb-ram --exe target/release/FlareBrowser.exe --runs 3 --out <tmp>`,
+  then copy the table into `docs/ram.md`. CI runs `--quick` only. Results: [docs/ram.md](docs/ram.md).
 
 ## Build rules (from docs/plan.md, every PR)
 1. Own target folder: `export CARGO_TARGET_DIR=C:/Users/Admin/Documents/Claude/Github/Flare-Browser/target`

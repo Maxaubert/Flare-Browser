@@ -1,0 +1,20 @@
+[package]
+name = "fb-ram"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Measures Flare Browser's RAM headless (spec section 10.3)"
+
+[[bin]]
+name = "fb-ram"
+path = "src/main.rs"
+
+[dependencies]
+fb-win = { path = "../../crates/fb-win" }
+serde_json.workspace = true
+tempfile.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true
