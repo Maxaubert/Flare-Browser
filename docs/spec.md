@@ -259,7 +259,7 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
 - Install paths in v1, in order of certainty:
   1. "Load unpacked": pick a folder with a `manifest.json`.
   2. Install from a `.crx` or `.zip` file: the app checks the CRX header, unpacks it into the profile and loads it.
-  3. Install by Chrome Web Store id or URL: the app downloads the CRX from the store's update endpoint. **This needs Max's decision first.** The store's terms for use outside Chrome are not checked.
+  3. Install by Chrome Web Store id or URL: the app downloads the CRX from the store's update endpoint. On since PR 11 with Max's yes (2026-12-05): the extensions page's "Get extensions" opens the store in a tab, and a store detail page gets an "Add to Flare Browser" button in the address row. The store's terms for use outside Chrome are not checked.
 - The app calls `AddBrowserExtension` for each enabled extension at start. `AreBrowserExtensionsEnabled` is set on the environment.
 - Our own UI replaces what WebView2 does not give:
   - An extensions page: list, enable, disable, remove, version, permissions.
@@ -279,13 +279,14 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - Dark first, driven by the `fb-theme` token engine, so a later restyle is a preset change and not a rewrite.
 - Custom title bar, merged with the address row. Window buttons at the top right.
 - Icon-only controls get tooltips. Labelled controls get none.
-- No animations longer than 150 ms. No blur effects that cost GPU memory.
+- No animations longer than 150 ms, except the sidebar's slide between the rail and the full width: 240 ms on Flare's curve, as Max asked (PR 11, 2026-12-05). No blur effects that cost GPU memory.
+- The toolbar's tools (extensions, shield, downloads, terminal) sit at the top row's right end, next to the window buttons (PR 11).
 - Any UI change after the first skeleton starts with mockups that Max picks from.
 
 ## 14. Open points for Max
 
 1. README line "Built with Rust, Slint and CEF" is now wrong. It should say WebView2. The README also says the browser shares its look with Flare, but the brief says "own style". Both need a small docs fix.
-2. Install by Chrome Web Store id: allowed or not (section 12).
+2. Install by Chrome Web Store id: allowed or not (section 12). Decided 2026-12-05: yes (Max); on since PR 11.
 3. Installer and auto-update (Velopack in Flare) are not in this stack. Until they exist, "install" means a release build that runs from the target folder.
 4. macOS later would need CEF without extensions, or WKWebView. Extension support there will be weaker.
 

@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Ten PRs. Each one is a branch stacked on the one before it.
+Eleven PRs (PR 11 added 2026-12-05 at Max's request). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -48,6 +48,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 8 | `feat/terminal-dock` | Terminal panel, dock right, bottom, left, or detached. |
 | 9 | `feat/extensions` | Extension install, extensions page, action buttons, popups. |
 | 10 | `feat/tab-sleep-ram` | Tab sleeping, RAM tool, measured numbers. |
+| 11 | `feat/toolbar-store-anim` | Tools at the top row's right end, the sidebar's slide, Chrome Web Store installs on. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -257,7 +258,8 @@ Scope:
 - Install by Chrome Web Store id only if Max has said yes to it (spec section 14). If not, leave it out.
   (2026-12-05: built in PR 9 as its task asked, with no recorded yes. After the review it is off: only the e2e's
   local endpoint (`--ext-store-endpoint`, with `--e2e` and a profile of its own) turns it on, and a normal run never
-  calls the store. The first open question in the PR and in `docs/extension-probe.md`.)
+  calls the store. The first open question in the PR and in `docs/extension-probe.md`. Max said yes on 2026-12-05:
+  on in normal runs since PR 11.)
 - Install prompt with the permissions from the manifest.
 - Extensions page: list, enable, disable, remove, version, permissions, options page link.
 - Action buttons in the address bar, with a popup in a second WebView2 view.
@@ -301,7 +303,50 @@ Done 2026-12-05: every target met but one ([docs/ram.md](ram.md)): a tab discard
 1 MB (a restored tab never loaded: 0.03 MiB); proposed to accept for now. 20 restored tabs, 1 awake: 111.3 MiB. Both switch kinds
 kept. E2E `sleep-levels`, `sleep-download`, `sleep-ram`; CI runs `fb-ram --quick`.
 
+### PR 11: `feat/toolbar-store-anim`
+
+Asked for by Max on 2026-12-05 (not in the first plan). Stacked on PR 10.
+
+Scope:
+- The tools (extensions with the pinned extensions' buttons, shield, downloads, terminal) move from the end of the
+  address field to the right end of the top row, right next to the window buttons, in that order, with the same
+  hover and open styling (`ToolRow` in `ui/bar.slint`).
+- The sidebar slides between the rail (48 px) and the full width (224 px), both ways, as Flare's does
+  (`crates/fb/src/side_slide.rs`, copied from Flare's `side_slide.rs`): 240 ms of `cubic-bezier(0.16, 1, 0.3, 1)`,
+  started at the first frame that draws it, each frame reading the curve at its own time, a toggle mid-slide turning
+  back from the width shown. Frames step it (the winit `RedrawRequested` hook, as Flare's software path), with a
+  16 ms timer as a fallback. The page's view follows the page area at every step (no still), as Flare's web panel
+  follows its slot; a docked terminal's grid holds its size until the slide ends (Flare's fit hold). The sidebar keeps
+  its full layout while it slides, clipped, and takes the rail's layout only at rest. Windows' "Animation effects"
+  off makes it jump.
+- Chrome Web Store installs on (Max's yes, 2026-12-05): a normal run fetches store installs from the store's update
+  endpoint, HTTPS only. "Get extensions" on the extensions page opens `https://chromewebstore.google.com/` in a tab. On
+  a store detail page the address row shows "Add to Flare Browser", which runs the install by id with the usual
+  prompt (permissions listed). The e2e stays off the network: only its local endpoint and fake store site
+  (`--ext-store-endpoint`, `--ext-store-site`, `--e2e` on a profile of its own).
+
+Tests:
+- Unit: the slide (curve, start at the first frame, both ways, a turn mid-slide, an offset, reduced motion); the store
+  detail page id; `ext_get` and `store_add` in the shell; the store's on and off rules in `args`.
+- E2E `tabs-sidebar-slide`: each way, the slide held 60 ms in has a width between the two on Flare's curve, the page
+  live and its view on the page area; it ends at the rest width with the page next to it; a free slide ends too.
+- E2E `toolbar-right`: at two window widths, the terminal button ends at the window buttons and the tools sit at the
+  row's right end.
+- E2E `ext-store-add`: the fake store's home from "Get extensions", the button on its detail page, the prompt for the
+  probe's id from the local endpoint, the install runs, and a plain page has no button.
+- `tabs-layout` waits for the slide's end before it reads the page area.
+
+Acceptance checks:
+- One real store install by hand, headless, on a throwaway profile; nothing committed (result in the PR).
+- The gates of build rule 11 pass.
+
 ## Open decisions for Max
+
+- Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
+  not Chrome were not checked.
+- "Make the pages look better" (Max, 2026-12-05): the pages (extensions, shield, downloads, history) are still the
+  plain skeleton. Per this plan, visual design goes through mockups Max picks from; not done in PR 11.
+
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 

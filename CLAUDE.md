@@ -45,6 +45,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `extensions.json` list, the store fetch). No engine. App side (PR 9): `crates/fb/src/extensions.rs` (the list
   against the engine, the page, buttons), `ext_worker.rs` (its thread), `ui/extensions.slint`. The first tab waits on
   `about:blank` until the saved extensions are in step with the engine. Results: `docs/extension-probe.md`.
+- PR 11: the tools (`ToolRow`, `ui/bar.slint`) sit at the top row's right end by the window buttons. The sidebar slides
+  (`crates/fb/src/side_slide.rs`, Flare's 240 ms curve, stepped per frame in the winit `RedrawRequested` hook plus a
+  16 ms timer; the page's view follows each step; e2e `sidebar-at`/`sidebar-hold` hold it at an offset, state
+  `sidebar.sliding`). Chrome Web Store installs are on in normal runs (Max's yes 2026-12-05; `--e2e` only with its own
+  `--ext-store-endpoint` and `--ext-store-site`); a store detail page gets "Add to Flare Browser" in the address row.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
 - Terminal (PR 8): `crates/fb-term` (emulator on alacritty_terminal, pty over the bundled ConPTY, links, paths),
