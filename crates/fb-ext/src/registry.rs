@@ -5,8 +5,10 @@
 //! brings the engine in step with it at each start.
 //!
 //! The file is small and rewritten whole (a temporary file, then a rename). A file that is too large or cannot
-//! be read is kept aside as `extensions.json.bad` and the list starts empty; entries whose id or version could
-//! not make a safe folder name are dropped.
+//! be read is kept aside as `extensions.json.bad`; entries whose id or version could not make a safe folder name
+//! are dropped. When the file is missing or set aside, the list is rebuilt from the folders
+//! (`<id>\<version>\manifest.json`, the newest version of each id), so a lost list never makes the start's
+//! sweep delete what is installed.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -33,6 +35,8 @@ pub enum Source {
     File { path: String },
     /// The Chrome Web Store, by id.
     Store { id: String },
+    /// Found in the extensions folder when the list was missing or damaged (where it came from is not known).
+    Recovered,
 }
 
 impl Source {
@@ -42,6 +46,7 @@ impl Source {
             Source::Folder { path } => format!("folder {path}"),
             Source::File { path } => format!("file {path}"),
             Source::Store { .. } => "Chrome Web Store".to_string(),
+            Source::Recovered => "the extensions folder (its list was rebuilt)".to_string(),
         }
     }
 }
@@ -80,9 +85,40 @@ pub struct Entry {
     pub icon: Option<String>,
     #[serde(default)]
     pub options_page: Option<String>,
+    /// The manifest has an `action` (a toolbar button).
+    #[serde(default)]
+    pub has_action: bool,
 }
 
 impl Entry {
+    /// A new entry for the extension `id` with the manifest `m`: on, and pinned when it has a button.
+    pub fn from_manifest(
+        id: &str,
+        m: &crate::Manifest,
+        source: Source,
+        signed: bool,
+        installed_ms: i64,
+    ) -> Entry {
+        Entry {
+            id: id.to_string(),
+            engine_id: None,
+            name: m.name.clone(),
+            version: m.version.clone(),
+            enabled: true,
+            pinned: m.action.is_some(),
+            source,
+            signed,
+            installed_ms,
+            permissions: m.permissions.clone(),
+            host_permissions: m.host_permissions.clone(),
+            popup: m.popup().map(str::to_string),
+            title: m.action_title().to_string(),
+            icon: m.action_icon(32),
+            options_page: m.options_page.clone(),
+            has_action: m.action.is_some(),
+        }
+    }
+
     /// The folder the engine loads: `<root>\<id>\<version>`.
     pub fn folder(&self, root: &Path) -> PathBuf {
         root.join(&self.id).join(&self.version)
@@ -142,35 +178,81 @@ impl Registry {
         Some(self.entries.remove(i))
     }
 
-    /// Reads the list in the extensions folder `root`. A missing file is an empty list; one that is too large or
-    /// cannot be read is moved aside (`extensions.json.bad`) and the list is empty, with the reason.
+    /// Reads the list in the extensions folder `root`. One that is too large or cannot be read is moved aside
+    /// (`extensions.json.bad`); then, as for a missing file, the list is rebuilt from the folders. The note says
+    /// what was not read as it was saved (None: the list was read whole, or there is nothing installed).
     pub fn load(root: &Path) -> (Registry, Option<String>) {
         let path = root.join(REGISTRY_FILE);
-        let text = match read_capped(&path, REGISTRY_MAX) {
-            Ok(Some(t)) => t,
-            Ok(None) => return (Registry::default(), None),
-            Err(why) => return (Registry::default(), Some(set_aside(&path, why))),
+        let lost = match read_capped(&path, REGISTRY_MAX) {
+            Ok(Some(text)) => match serde_json::from_str::<Registry>(&text) {
+                Ok(r) => return Self::checked(r),
+                Err(e) => set_aside(&path, format!("not valid: {e}")),
+            },
+            Ok(None) => "extensions.json is missing".to_string(),
+            Err(why) => set_aside(&path, why),
         };
-        match serde_json::from_str::<Registry>(&text) {
-            Ok(mut r) => {
-                let before = r.entries.len();
-                r.entries.retain(Entry::is_sound);
-                let mut seen = std::collections::BTreeSet::new();
-                r.entries.retain(|e| seen.insert(e.id.clone()));
-                r.version = REGISTRY_VERSION;
-                let dropped = before - r.entries.len();
-                let note = (dropped > 0).then(|| {
-                    format!(
-                        "{dropped} entries were dropped (an unsafe id or version, or a repeated id)"
-                    )
-                });
-                (r, note)
-            }
-            Err(e) => (
-                Registry::default(),
-                Some(set_aside(&path, format!("not valid: {e}"))),
-            ),
+        let r = Self::rebuild(root);
+        if r.entries.is_empty() && !root.join(format!("{REGISTRY_FILE}.bad")).exists() {
+            return (Registry::default(), None);
         }
+        let n = r.entries.len();
+        (
+            r,
+            Some(format!("{lost}; {n} rebuilt from the extensions folder")),
+        )
+    }
+
+    /// The list as read: unsound and repeated entries dropped.
+    fn checked(mut r: Registry) -> (Registry, Option<String>) {
+        let before = r.entries.len();
+        r.entries.retain(Entry::is_sound);
+        let mut seen = std::collections::BTreeSet::new();
+        r.entries.retain(|e| seen.insert(e.id.clone()));
+        r.version = REGISTRY_VERSION;
+        let dropped = before - r.entries.len();
+        let note = (dropped > 0).then(|| {
+            format!("{dropped} entries were dropped (an unsafe id or version, or a repeated id)")
+        });
+        (r, note)
+    }
+
+    /// A list made from the folders `<root>\<id>\<version>\` that hold a valid manifest: the newest version of each
+    /// id, on, its source not known. Folders with another name are not looked at.
+    pub fn rebuild(root: &Path) -> Registry {
+        let mut out = Registry {
+            version: REGISTRY_VERSION,
+            entries: Vec::new(),
+        };
+        let Ok(items) = std::fs::read_dir(root) else {
+            return out;
+        };
+        let mut ids: Vec<String> = items
+            .flatten()
+            .filter(|i| i.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|i| i.file_name().into_string().ok())
+            .filter(|n| is_id(n))
+            .collect();
+        ids.sort();
+        for id in ids {
+            let Ok(versions) = std::fs::read_dir(root.join(&id)) else {
+                continue;
+            };
+            let best = versions
+                .flatten()
+                .filter(|v| v.file_type().is_ok_and(|t| t.is_dir()))
+                .filter_map(|v| v.file_name().into_string().ok())
+                .filter(|v| version_ok(v))
+                .filter_map(|v| {
+                    let m = crate::Manifest::read_dir(&root.join(&id).join(&v)).ok()?;
+                    (m.version == v).then_some(m)
+                })
+                .max_by_key(|m| version_key(&m.version));
+            if let Some(m) = best {
+                out.entries
+                    .push(Entry::from_manifest(&id, &m, Source::Recovered, false, 0));
+            }
+        }
+        out
     }
 
     /// Writes the list whole into `root` (made if missing).
@@ -205,6 +287,11 @@ fn read_capped(path: &Path, max: u64) -> Result<Option<String>, String> {
     Ok(Some(text))
 }
 
+/// A version as numbers, for ordering (`1.10` is after `1.9`).
+fn version_key(v: &str) -> Vec<u32> {
+    v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
+}
+
 fn set_aside(path: &Path, why: String) -> String {
     let bad = path.with_extension("json.bad");
     let _ = std::fs::rename(path, &bad);
@@ -232,6 +319,7 @@ mod tests {
             title: "t".into(),
             icon: None,
             options_page: None,
+            has_action: true,
         }
     }
 
@@ -300,6 +388,70 @@ mod tests {
         assert_eq!(r.entries.len(), 1);
         assert_eq!(r.entries[0].version, "1");
         assert!(note.unwrap().starts_with("3 "));
+    }
+
+    fn put_ext(root: &Path, id: &str, version: &str) {
+        let dir = root.join(id).join(version);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            format!(
+                r#"{{"manifest_version":3,"name":"n{id}","version":"{version}","action":{{}}}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_lost_list_is_rebuilt_from_the_folders_on_this_start_and_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put_ext(root, A, "1.9");
+        put_ext(root, A, "1.10");
+        put_ext(root, B, "2");
+        // Not an id, and a version folder whose manifest says another version: not taken.
+        std::fs::create_dir_all(root.join("notanid").join("1")).unwrap();
+        put_ext(root, "cccccccccccccccccccccccccccccccc", "3");
+        std::fs::rename(
+            root.join("cccccccccccccccccccccccccccccccc").join("3"),
+            root.join("cccccccccccccccccccccccccccccccc").join("4"),
+        )
+        .unwrap();
+        std::fs::write(root.join(REGISTRY_FILE), "{ not json").unwrap();
+
+        // The damaged start: set aside, rebuilt.
+        let (r, note) = Registry::load(root);
+        assert!(note.unwrap().contains("2 rebuilt"));
+        let got: Vec<(&str, &str)> = r
+            .entries
+            .iter()
+            .map(|e| (e.id.as_str(), e.version.as_str()))
+            .collect();
+        assert_eq!(got, [(A, "1.10"), (B, "2")]);
+        assert!(r.entries.iter().all(|e| e.enabled
+            && e.has_action
+            && e.engine_id.is_none()
+            && e.source == Source::Recovered));
+        assert!(!root.join(REGISTRY_FILE).exists());
+
+        // The next start with nothing saved in between: the file is missing and the .bad is there; the list is
+        // rebuilt again, never empty.
+        let (again, note) = Registry::load(root);
+        assert!(note.is_some());
+        assert_eq!(again.entries, r.entries);
+
+        // Once the rebuilt list is saved, the start after reads it whole.
+        again.save(root).unwrap();
+        let (third, note) = Registry::load(root);
+        assert_eq!(note, None);
+        assert_eq!(third.entries, r.entries);
+
+        // A missing file with folders and no .bad (a crash before the first write) is rebuilt too.
+        std::fs::remove_file(root.join(REGISTRY_FILE)).unwrap();
+        std::fs::remove_file(root.join("extensions.json.bad")).unwrap();
+        let (fourth, note) = Registry::load(root);
+        assert!(note.is_some());
+        assert_eq!(fourth.entries.len(), 2);
     }
 
     #[test]

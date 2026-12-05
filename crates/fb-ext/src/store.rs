@@ -92,6 +92,7 @@ pub fn download(url: &str, max: u64, https_only: bool) -> Result<Vec<u8>, String
         ureq::Error::Timeout(_) => "the store did not answer in time".to_string(),
         ureq::Error::HostNotFound => "the store could not be reached".to_string(),
         ureq::Error::Tls(_) => "the store's secure connection failed".to_string(),
+        ureq::Error::RequireHttpsOnly(_) => "only an HTTPS address is fetched".to_string(),
         _ => "the store could not be reached".to_string(),
     })?;
     let status = resp.status().as_u16();
@@ -163,10 +164,42 @@ mod tests {
         );
     }
 
+    /// A server on a local port that answers every request with `body` and counts the connections it took.
+    fn counting_server(body: &'static [u8]) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::Write;
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = std::sync::Arc::clone(&count);
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                let Ok(mut s) = s else { return };
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = std::io::Read::read(&mut s, &mut buf);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(body);
+            }
+        });
+        (format!("http://127.0.0.1:{port}/x.crx"), count)
+    }
+
     #[test]
     fn a_plain_http_download_is_refused_when_https_is_required() {
-        let e = download("http://127.0.0.1:9/x.crx", 10, true).unwrap_err();
-        assert!(!e.is_empty());
+        use std::sync::atomic::Ordering;
+        // A real server that would answer: with HTTPS required it is never even connected to.
+        let (url, count) = counting_server(b"crx");
+        let e = download(&url, 10, true).unwrap_err();
+        assert_eq!(e, "only an HTTPS address is fetched");
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        // The same address is fetched when plain HTTP is allowed (the e2e's local store).
+        assert_eq!(download(&url, 10, false).unwrap(), b"crx");
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 
     #[test]

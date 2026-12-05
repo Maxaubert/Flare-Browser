@@ -91,11 +91,24 @@ fn fresh_name() -> String {
 }
 
 /// The folder id of an extension whose package proves no id and whose manifest has no key: made from where it
-/// came from and the time, so it is new.
+/// came from (the full path, as Windows names it, in lower case), so installing the same folder or file again
+/// gives the same id and replaces it, as Chrome does for an unpacked extension.
 fn made_id(source: &Source) -> String {
+    let seed = match source {
+        Source::Folder { path } | Source::File { path } => {
+            let p = std::fs::canonicalize(path).map_or_else(
+                |_| path.clone(),
+                |c| c.to_string_lossy().into_owned(),
+            );
+            let p = p.strip_prefix(r"\\?\").unwrap_or(&p);
+            let p = p.replace('/', "\\").to_lowercase();
+            format!("fb-path:{}", p.trim_end_matches('\\'))
+        }
+        Source::Store { id } => format!("fb-store:{id}"),
+        Source::Recovered => format!("fb-new:{}", fresh_name()),
+    };
     let mut h = Sha256::new();
-    h.update(format!("{source:?}").as_bytes());
-    h.update(fresh_name().as_bytes());
+    h.update(seed.as_bytes());
     id_from_key(&h.finalize())
 }
 
@@ -422,9 +435,19 @@ mod tests {
         assert!(dest.join("p.html").is_file() && !s.folder.exists());
         // The same version again replaces the files.
         std::fs::write(src.path().join("p.html"), "<p>2").unwrap();
-        let mut again = stage_folder(root.path(), src.path()).unwrap();
-        again.id = s.id.clone();
+        // An unpacked folder without a key gets the same id each time (made from its path), so it replaces.
+        let again = stage_folder(root.path(), src.path()).unwrap();
+        assert_eq!(again.id, s.id);
         commit(root.path(), &again).unwrap();
+        // The same path typed another way is the same extension; another folder is another.
+        let other_spelling = format!("{}\\", src.path().display()).to_uppercase();
+        let third = stage_folder(root.path(), Path::new(&other_spelling)).unwrap();
+        assert_eq!(third.id, s.id);
+        discard(root.path(), &third.folder);
+        let other = folder_with(&[("manifest.json", MANIFEST), ("p.html", "<p>")]);
+        let fourth = stage_folder(root.path(), other.path()).unwrap();
+        assert_ne!(fourth.id, s.id);
+        discard(root.path(), &fourth.folder);
         assert_eq!(
             std::fs::read_to_string(dest.join("p.html")).unwrap(),
             "<p>2"
@@ -526,9 +549,8 @@ mod tests {
             .arg(outside.path())
             .output()
             .is_ok_and(|o| o.status.success());
-        if !ok {
-            return;
-        }
+        // A junction needs no privilege on Windows: a failure here is a broken test machine, not a skip.
+        assert!(ok, "mklink /J failed, so the junction case was not tested");
         let dest = tempfile::tempdir().unwrap();
         let r = copy_folder(src.path(), dest.path(), Limits::DEFAULT);
         assert!(matches!(r, Err(CrxError::Symlink(_))), "{r:?}");
