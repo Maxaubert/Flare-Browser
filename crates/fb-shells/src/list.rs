@@ -164,6 +164,7 @@ mod tests {
     fn shell_by_id_falls_back_to_powershell() {
         let l = list();
         assert_eq!(shell_by_id(Some("x"), &l[1..]).unwrap().id, "powershell");
+        assert_eq!(shell_by_id(None, &l[1..]).unwrap().id, "powershell");
     }
 
     /// macOS: no shell is preferred by name; the first (the login shell) is the default.

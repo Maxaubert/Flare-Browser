@@ -124,6 +124,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-detach", term::detach, Needs::Nothing),
     ("term-quit", term::quit, Needs::Nothing),
     ("term-settings", term::settings, Needs::Nothing),
+    ("term-features", term::features, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.

@@ -13,6 +13,9 @@
 //!   again; the shell is the same PID before and after, and it still answers. The detached window's own close
 //!   docks the panel again, hidden.
 //! - `term-quit`: a quit with a running shell leaves nothing from the job: no `OpenConsole.exe`, no shell.
+//! - `term-features`: the bar's terminal button opens the panel; a row is selected by a pointer drag and Ctrl+C
+//!   copies it (to the e2e's own clipboard), Ctrl+V pastes it back into the shell; find counts a word; a
+//!   Ctrl+click on a web address opens it as a browser tab; a second terminal tab starts its own shell and closes.
 //! - `term-settings`: the dock's side is written to `settings.json` and a restart on the same profile opens the
 //!   panel there.
 
@@ -391,4 +394,139 @@ pub fn settings(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("after the restart the panel is {}", term(&s)));
     }
     again.quit()
+}
+
+/// The screen row (index into the view) whose trimmed text is `text`, the last one.
+fn view_row(s: &Value, text: &str) -> Option<usize> {
+    let rows = panel(s)["rows"].as_u64()? as usize;
+    let screen = screen(s);
+    let from = rows.checked_sub(screen.len())?;
+    screen
+        .iter()
+        .rposition(|r| r.trim() == text)
+        .map(|i| from + i)
+}
+
+/// The rows of the screen that read exactly `text`.
+fn count_rows(s: &Value, text: &str) -> usize {
+    screen(s).iter().filter(|r| r.trim() == text).count()
+}
+
+/// The middle of the cell (row, col), in the body's device pixels.
+fn cell_point(s: &Value, row: usize, col: usize) -> Result<(i64, i64), String> {
+    let c = &panel(s)["cell"];
+    let n = |i: usize| c[i].as_i64().ok_or_else(|| format!("no cell size: {c}"));
+    let (w, h, pad) = (n(0)?, n(1)?, n(2)?);
+    Ok((pad + col as i64 * w + w / 2, pad + row as i64 * h + h / 2))
+}
+
+fn pointer(run: &mut Run, kind: i32, at: (i64, i64), ctrl: bool) -> Result<(), String> {
+    run.cmd(json!({"do": "term-pointer", "kind": kind, "x": at.0, "y": at.1, "ctrl": ctrl}))
+        .map(|_| ())
+}
+
+fn ctrl_key(run: &mut Run, key: &str, shift: bool) -> Result<(), String> {
+    run.cmd(json!({"do": "term-key", "key": key, "ctrl": true, "shift": shift}))
+        .map(|_| ())
+}
+
+/// `term-features`: the button, selection and copy, paste, find, links and terminal tabs, in the running app.
+pub fn features(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    // The bar's button opens it (the same callback a click calls).
+    run.cmd(json!({"do": "term-button"}))?;
+    let s = run.wait_for("the terminal's first prompt", SHELL_WAIT, shell_ready)?;
+    if term(&s)["open"] != true {
+        return Err(format!("the button did not open the panel: {}", term(&s)));
+    }
+    let shell = shell_pid(&s);
+
+    // Selection and copy: a drag over the row that reads fb-sel, then Ctrl+C.
+    let s = run_line(&mut run, "echo fb-sel", "fb-sel")?;
+    let row = view_row(&s, "fb-sel").ok_or("no fb-sel row in the view")?;
+    pointer(&mut run, 0, cell_point(&s, row, 0)?, false)?;
+    pointer(&mut run, 1, cell_point(&s, row, 5)?, false)?;
+    pointer(&mut run, 2, cell_point(&s, row, 5)?, false)?;
+    ctrl_key(&mut run, "c", false)?;
+    run.wait_for("the selection copied", WAIT, |s| {
+        panel(s)["clip"] == "fb-sel"
+    })?;
+
+    // Paste: `echo ` then Ctrl+V then Enter prints the copied text again.
+    run.cmd(json!({"do": "type-here", "text": "echo "}))?;
+    ctrl_key(&mut run, "v", false)?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("the pasted line's output", WAIT, |s| {
+        count_rows(s, "fb-sel") >= 2
+    })
+    .map_err(|e| {
+        format!(
+            "{e}\n  screen: {:#?}",
+            run.state().map(|s| screen(&s)).unwrap_or_default()
+        )
+    })?;
+
+    // Find: four rows hold fb-sel now (two command lines and their two outputs).
+    run.cmd(json!({"do": "term-find", "text": "fb-sel"}))?;
+    let s = run
+        .wait_for("the find count", WAIT, |s| {
+            panel(s)["find_open"] == true
+                && panel(s)["find_readout"]
+                    .as_str()
+                    .is_some_and(|r| r.ends_with(" of 4"))
+        })
+        .map_err(|e| {
+            format!(
+                "{e}\n  readout: {}",
+                run.state()
+                    .map(|s| panel(&s)["find_readout"].clone())
+                    .unwrap_or_default()
+            )
+        })?;
+    println!("  find fb-sel: {}", panel(&s)["find_readout"]);
+
+    // A link: Ctrl+click on a printed web address opens it as a browser tab.
+    let url = format!("{}/boot?from=term", ctx.base);
+    let s = run_line(&mut run, &format!("echo {url}"), &url)?;
+    let tabs_before = s["tabs"].as_array().map_or(0, Vec::len);
+    let row = view_row(&s, &url).ok_or("no link row in the view")?;
+    let at = cell_point(&s, row, 8)?;
+    pointer(&mut run, 0, at, true)?;
+    pointer(&mut run, 2, at, true)?;
+    run.wait_for("the link opened as a browser tab", WAIT, |s| {
+        s["tabs"].as_array().map_or(0, Vec::len) == tabs_before + 1
+            && s["tabs"]
+                .as_array()
+                .is_some_and(|t| t.iter().any(|t| t["url"] == url.as_str()))
+    })?;
+
+    // Terminal tabs: a second one with its own shell, then closed; the first shell is still there.
+    run.cmd(json!({"do": "term-new-tab"}))?;
+    let s = run.wait_for("a second terminal tab", SHELL_WAIT, |s| {
+        panel(s)["tabs"].as_array().map_or(0, Vec::len) == 2
+            && panel(s)["active"] == 1
+            && shell_ready(s)
+    })?;
+    let second = shell_pid(&s);
+    if second == shell {
+        return Err("the second tab has the first tab's shell".into());
+    }
+    run.cmd(json!({"do": "term-close-tab", "index": 1}))?;
+    let s = run.wait_for("the second tab closed", WAIT, |s| {
+        panel(s)["tabs"].as_array().map_or(0, Vec::len) == 1
+    })?;
+    if shell_pid(&s) != shell {
+        return Err(format!(
+            "the first shell changed: {shell} -> {}",
+            shell_pid(&s)
+        ));
+    }
+    let t0 = Instant::now();
+    while pid_alive(u32::try_from(second).unwrap_or(0)) {
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("the closed tab's shell {second} still runs"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    run.quit()
 }
