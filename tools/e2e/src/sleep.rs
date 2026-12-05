@@ -161,11 +161,20 @@ pub fn download(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// The private working set of every process in the run's job, in bytes, once two looks 1 s apart agree within 3 %
-/// (or after `within`). A process that ends between the job's list and the look is looked at again (10 tries).
-pub(crate) fn settled_ram(run: &Run, within: Duration) -> Result<u64, String> {
+/// The memory of every process in the run's job, in bytes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ram {
+    /// Private working set: what Task Manager shows, but Windows may trim it to the page file at any time.
+    pub ws: u64,
+    /// Private commit: all the memory the processes wrote to, in RAM or trimmed. The checks use this.
+    pub commit: u64,
+}
+
+/// The memory of every process in the run's job once two looks 1 s apart agree within 3 % on private commit (or
+/// after `within`). A process that ends between the job's list and the look is looked at again (10 tries).
+pub(crate) fn settled_ram(run: &Run, within: Duration) -> Result<Ram, String> {
     let t0 = Instant::now();
-    let mut last = None;
+    let mut last: Option<Ram> = None;
     loop {
         let mut look = None;
         for _ in 0..10 {
@@ -177,10 +186,13 @@ pub(crate) fn settled_ram(run: &Run, within: Duration) -> Result<u64, String> {
             }
         }
         let m = look.ok_or("the job's processes kept ending while they were looked at")?;
-        let now = m.private_ws();
+        let now = Ram {
+            ws: m.private_ws(),
+            commit: m.private_commit(),
+        };
         if let Some(prev) = last {
-            let diff = (now as f64 - prev as f64).abs();
-            if diff <= prev as f64 * 0.03 || t0.elapsed() >= within {
+            let diff = (now.commit as f64 - prev.commit as f64).abs();
+            if diff <= prev.commit as f64 * 0.03 || t0.elapsed() >= within {
                 return Ok(now);
             }
         }
@@ -233,21 +245,33 @@ pub fn ram(ctx: &Ctx) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(200));
     }
     let asleep = settled_ram(&run, Duration::from_secs(20))?;
+    let pids_asleep = run.job_pids()?.len();
     let mib = fb_win::mem::mib;
     println!(
-        "  {RAM_TABS} tabs of {HEAVY_MB} MiB each: {} MiB awake ({pids_awake} processes), {} MiB with 9 asleep ({} processes)",
-        mib(awake),
-        mib(asleep),
-        run.job_pids()?.len()
+        "  {RAM_TABS} tabs of {HEAVY_MB} MiB each: {} MiB awake ({} MiB private commit, {pids_awake} processes), \
+{} MiB with 9 asleep ({} MiB private commit, {pids_asleep} processes)",
+        mib(awake.ws),
+        mib(awake.commit),
+        mib(asleep.ws),
+        mib(asleep.commit),
     );
-    // The nine held 9 x 24 MiB of their own: at least half of that must be gone.
+    check(
+        pids_asleep + (RAM_TABS - 1) <= pids_awake,
+        &format!(
+            "the nine renderers did not end: {pids_awake} processes awake, {pids_asleep} asleep"
+        ),
+        &s,
+    )?;
+    // The nine pages wrote 9 x 24 MiB of their own: at least half of that must be gone. Private commit, not the
+    // working set: Windows may trim a page's memory to the page file (a CI runner does), and a trimmed page still
+    // holds it, so the working set would not show what the pages cost.
     let held = (RAM_TABS as u64 - 1) * HEAVY_MB * 1024 * 1024;
     check(
-        asleep + held / 2 <= awake,
+        awake.commit >= held && asleep.commit + held / 2 <= awake.commit,
         &format!(
-            "RAM did not drop enough: {} MiB awake, {} MiB asleep (the sleeping pages held {} MiB)",
-            mib(awake),
-            mib(asleep),
+            "RAM did not drop enough: {} MiB private commit awake, {} MiB asleep (the sleeping pages held {} MiB)",
+            mib(awake.commit),
+            mib(asleep.commit),
             mib(held)
         ),
         &s,
