@@ -12,6 +12,7 @@ mod adblock;
 mod downloads;
 mod ext;
 mod ext_install;
+mod omni;
 mod pages;
 mod server;
 mod session;
@@ -135,6 +136,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     ("tabs-nav", tabs::navigate, Needs::Nothing),
+    ("omni-bar", omni::bar, Needs::Nothing),
     ("tabs-popup", tabs::popup, Needs::Nothing),
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
     ("tabs-layout", tabs::layout, Needs::Nothing),
