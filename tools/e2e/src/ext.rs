@@ -12,7 +12,8 @@
 //! - `ext-tabs-api`: records what `chrome.tabs`, `chrome.action` and `chrome.windows` return. It reports and
 //!   fails only when nothing answers at all.
 //! - `ext-persist`: a report. Does an added extension stay in the profile? A second run on the same profile,
-//!   without `--load-extension`, looks for the content script's mark.
+//!   without `--load-extension`, looks for the content script's mark. Since PR 9 the app's own list rules at
+//!   start: an extension the engine kept that the list does not have is removed, so the answer is "not kept".
 //! - `ext-real`: a real extension given by hand (`--real-ext`, a CRX, a zip or a folder; never committed).
 
 use std::ffi::OsString;
@@ -24,7 +25,7 @@ use serde_json::Value;
 use crate::{Ctx, Run, check_park};
 
 /// The probe extension's files, written out fresh for each run.
-const FIXTURE: &[(&str, &str)] = &[
+pub(crate) const FIXTURE: &[(&str, &str)] = &[
     (
         "manifest.json",
         include_str!("../fixtures/ext-probe/manifest.json"),
@@ -41,11 +42,11 @@ const FIXTURE: &[(&str, &str)] = &[
     ("popup.js", include_str!("../fixtures/ext-probe/popup.js")),
 ];
 
-const PAGE_TITLE: &str = "fb-e2e ext page";
+pub(crate) const PAGE_TITLE: &str = "fb-e2e ext page";
 const POPUP_DONE: &str = "fb-probe popup done";
 
 /// Writes the probe extension into a new temporary folder.
-fn fixture() -> Result<tempfile::TempDir, String> {
+pub(crate) fn fixture() -> Result<tempfile::TempDir, String> {
     let dir = tempfile::Builder::new()
         .prefix("fb-e2e-ext-")
         .tempdir()
@@ -139,7 +140,7 @@ fn popup_error(s: &Value) -> Result<(), String> {
 }
 
 /// The value of one attribute of `<html>` (null when it is missing).
-fn attr_js(name: &str) -> String {
+pub(crate) fn attr_js(name: &str) -> String {
     format!("document.documentElement.getAttribute({name:?})")
 }
 
@@ -391,7 +392,8 @@ fn real_folder(
         println!("  folder {}: {:?} {}", path.display(), m.name, m.version);
         return Ok((path.to_path_buf(), None, None));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bytes = fb_ext::install::read_package(path, fb_ext::install::MAX_PACKAGE)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     let dir = tempfile::Builder::new()
         .prefix("fb-e2e-real-")
         .tempdir()
@@ -522,7 +524,10 @@ pub fn persist(ctx: &Ctx) -> Result<(), String> {
         Ok(_) => println!(
             "  PERSISTS: the second run, with no --load-extension, still runs the content script"
         ),
-        Err(_) => println!("  does not persist: the second run has no content script mark"),
+        Err(_) => println!(
+            "  not kept: the second run has no content script mark (since PR 9 the app removes at start what \
+             the engine has that its own list does not)"
+        ),
     }
     second.quit()
 }

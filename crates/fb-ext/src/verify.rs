@@ -474,6 +474,23 @@ pub mod sign {
         out.extend_from_slice(zip);
         Ok(out)
     }
+
+    /// A zip of `files` (name, bytes), deflated, for a test package.
+    pub fn zip(files: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (name, data) in files {
+                w.start_file(*name, opts).map_err(|e| e.to_string())?;
+                w.write_all(data).map_err(|e| e.to_string())?;
+            }
+            w.finish().map_err(|e| e.to_string())?;
+        }
+        Ok(buf.into_inner())
+    }
 }
 
 #[cfg(test)]
