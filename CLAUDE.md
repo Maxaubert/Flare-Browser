@@ -28,9 +28,13 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   switches on a second small thread that the quit waits for (`close_within`). Scriptlet resources are pinned to one
   commit of brave/adblock-resources with its SHA-256 (`lists::RESOURCES_COMMIT`); a new version is a change there.
   Under `--e2e` only `--filter-list` URLs are fetched (none by default); `--no-request-filter` is the perf
-  baseline. `crates/fb/src/shield.rs` is the shell's side
-  (the shield page, switches, credits); the engine asks it through `RequestFilter`/`PageScripts` on `WebBackend`,
-  with `try_borrow` only. Notices: `THIRD-PARTY-NOTICES.md`. `tools/check-no-lists.sh` keeps lists out of the repo.
+  baseline. `crates/fb/src/shield.rs` is the shell's side (the shield page, switches, credits); the engine asks it
+  through `RequestFilter`/`PageScripts` on `WebBackend`, with `try_borrow` only. Notices: `THIRD-PARTY-NOTICES.md`.
+  `tools/check-no-lists.sh` keeps lists out of the repo and the build.
+- Ad-block cost (measured 2026-12-05, `adblock-perf`, 300 loopback images): the `WebResourceRequested` hop costs
+  about 0.27 ms per request (+40 % on that page, over the plan's 10 %); our handler about 6 us; the page scripts
+  nothing measurable. WebView2 narrows the filter by resource context only, so a fix drops kinds from blocking:
+  Max's decision, open.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).

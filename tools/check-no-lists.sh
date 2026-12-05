@@ -5,8 +5,10 @@
 # code, never a list file.
 #
 #   bash tools/check-no-lists.sh                   # the tracked and new files of the repo
-#   bash tools/check-no-lists.sh target/release    # also every file in a build output folder
+#   bash tools/check-no-lists.sh target/release    # also the folder's list files, and its programs' bytes
 set -euo pipefail
+# Bytes, not characters: the programs are searched as they are.
+export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)"
 # A list's file name, or a list's own header at the start of a line. Built in pieces so this file does not match
 # itself.
