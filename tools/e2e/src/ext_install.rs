@@ -480,10 +480,10 @@ pub fn options_reinstall(ctx: &Ctx) -> Result<(), String> {
     std::thread::sleep(Duration::from_secs(2));
     let s = run.cmd(json!({"do": "extensions"}))?;
     let at = s["url"].as_str().unwrap_or_default();
-    if at.to_ascii_lowercase().starts_with("chrome-extension:") {
+    if at.eq_ignore_ascii_case(&options) || s["title"] == "fb-probe options" {
         return Err(format!("a web page sent its tab to {at}"));
     }
-    println!("  a web page's navigation to the options page is refused (still at {at})");
+    println!("  a web page's navigation to the options page is refused (the tab is at {at})");
 
     // The row's Options opens it in a new tab in front.
     run.cmd(json!({"do": "ext-options", "index": 0}))?;

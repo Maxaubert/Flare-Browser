@@ -1312,16 +1312,22 @@ impl Ctl {
                 self.shell.close_extensions();
                 self.apply(vec![UiAct::FocusPage]);
             }
-            // The page's field: its text, then its Install (the same callback as Enter in it).
+            // The page's field: its text, then its Install. The page's callbacks would run the same shell call,
+            // but from inside this command they are put off to a later turn of the loop (the window's state is
+            // borrowed here), so the state the runner reads as this command's could still be the one before it:
+            // the shell is called here directly, and the command is done only once the call has run.
             Cmd::ExtInstall(text) => {
                 app.set_ext_field(text.as_str().into());
-                app.invoke_ext_install(text.as_str().into());
+                self.shell.ext_install(&text);
             }
-            Cmd::ExtConfirm(yes) => app.invoke_ext_confirm(yes),
-            Cmd::ExtToggle(i) => app.invoke_ext_toggle(i32::try_from(i).unwrap_or(-1)),
-            Cmd::ExtPin(i) => app.invoke_ext_pin(i32::try_from(i).unwrap_or(-1)),
-            Cmd::ExtRemove(i) => app.invoke_ext_remove(i32::try_from(i).unwrap_or(-1)),
-            Cmd::ExtOptions(i) => app.invoke_ext_options(i32::try_from(i).unwrap_or(-1)),
+            Cmd::ExtConfirm(yes) => self.shell.ext_confirm(yes),
+            Cmd::ExtToggle(i) => self.shell.ext_toggle(i),
+            Cmd::ExtPin(i) => self.shell.ext_pin(i),
+            Cmd::ExtRemove(i) => self.shell.ext_remove(i),
+            Cmd::ExtOptions(i) => {
+                let acts = self.shell.ext_options(i);
+                self.apply(acts);
+            }
             // A left click through the window on the extension button at place `i` (where the bar draws it), so its
             // TouchArea and callback run as for the person's click.
             Cmd::ExtAction(i) => {
