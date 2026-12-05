@@ -1,0 +1,4 @@
+# Shell scripts run under bash on the runner: a CR breaks them.
+*.sh text eol=lf
+# The theme fixtures are compared byte for byte.
+crates/fb-theme/tests/fixtures/*.json -text

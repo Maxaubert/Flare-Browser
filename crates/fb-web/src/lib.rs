@@ -1,0 +1,16 @@
+//! The page engine behind the [`WebBackend`] seam (copied from Flare's `flare-web`, Windows only).
+//!
+//! `host` is the real thing: WebView2 (`host.rs`, COM). `fake` is a stand-in with no browser for the app
+//! logic's tests. `backend` is the trait and the events between them and the window. `url` holds the
+//! address rules and the overlay state machine, `walls` the navigation and permission decisions, `slot`
+//! where a view sits.
+
+pub mod backend;
+pub mod fake;
+#[cfg(windows)]
+pub mod host;
+pub mod slot;
+pub mod url;
+pub mod walls;
+
+pub use backend::*;
