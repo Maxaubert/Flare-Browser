@@ -70,7 +70,7 @@ jobs:
       # features and the exe would carry the e2e's `test-sign` signer. fb-e2e first, then fb on its own.
       - name: Release build
         run: |
-          cargo build --release --locked -p fb-e2e
+          cargo build --release --locked -p fb-e2e -p fb-ram
           cargo build --release --locked -p fb
 
       - name: No filter lists in the build output
@@ -82,6 +82,12 @@ jobs:
       - name: E2E
         shell: bash
         run: ./target/release/fb-e2e.exe --exe ./target/release/FlareBrowser.exe
+
+      # The RAM tool (spec section 10.3) once, quick, headless: it must run and write its table. Its numbers are not a
+      # gate (CI machines differ); the real ones are measured by hand into docs/ram.md.
+      - name: RAM tool (quick)
+        shell: bash
+        run: ./target/release/fb-ram.exe --exe ./target/release/FlareBrowser.exe --quick --out "$RUNNER_TEMP/ram.md" && test -s "$RUNNER_TEMP/ram.md"
 
       - name: Upload the exe
         if: always()

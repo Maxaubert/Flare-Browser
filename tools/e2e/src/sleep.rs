@@ -59,7 +59,10 @@ pub fn levels(ctx: &Ctx) -> Result<(), String> {
         "the e2e's sleep times are not in use",
         &s,
     )?;
-    let y = run.script(false, "window.scrollTo(0, 1234); Math.round(window.scrollY)")?;
+    let y = run.script(
+        false,
+        "window.scrollTo(0, 1234); Math.round(window.scrollY)",
+    )?;
     check(y == json!(1234), &format!("the page scrolled to {y}"), &s)?;
     open_url(&mut run, &typed(ctx, "/page-a"), "fb-e2e page a")?;
     // Level 1: the engine says the page behind is suspended, and its memory target is Low.
