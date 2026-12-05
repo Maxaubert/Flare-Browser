@@ -66,8 +66,12 @@ jobs:
       - name: Licences and advisories
         run: cargo deny check
 
+      # Two calls, so the tested FlareBrowser.exe is the shipped one: built together, cargo would unify fb-ext's
+      # features and the exe would carry the e2e's `test-sign` signer. fb-e2e first, then fb on its own.
       - name: Release build
-        run: cargo build --release --locked -p fb -p fb-e2e
+        run: |
+          cargo build --release --locked -p fb-e2e
+          cargo build --release --locked -p fb
 
       - name: No filter lists in the build output
         shell: bash

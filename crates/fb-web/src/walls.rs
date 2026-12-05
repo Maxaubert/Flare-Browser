@@ -5,7 +5,8 @@
 //! - Navigation: a page's main frame goes to http, https and `about:blank`, or to a `blob:` it made
 //!   itself; its frames go anywhere the engine allows. An overlay view (an extension popup) may also open
 //!   a page of an enabled extension the engine has ([`extension_page_allowed`]). A tab may open one (an
-//!   extension's options page) only when the app sent it there, not when a web page did
+//!   extension's options page) only when the app sent it to that very address (the host keeps a one-shot mark
+//!   per view), or from a page of the same extension; never when a web page, a redirect or a new window did
 //!   ([`extension_tab_allowed`]).
 //! - Permissions (camera, microphone, location, notifications and the rest): denied by default
 //!   (spec section 7). Asking in the UI comes with the permission prompt in a later PR.
@@ -35,20 +36,28 @@ pub fn extension_page_allowed(url: &str, loaded: &[String]) -> bool {
             .is_some_and(|h| loaded.iter().any(|id| id.eq_ignore_ascii_case(h)))
 }
 
-/// May a tab's main frame go to `url`, coming from `from`? To a page of an enabled extension (`loaded`) only
-/// when no page sent it there (the app opened the tab at it: `from` is empty or `about:blank`) or that same
-/// extension's own page did. A web page never sends a tab to an extension's page.
-pub fn extension_tab_allowed(url: &str, from: &str, loaded: &[String]) -> bool {
+/// May a tab's main frame go to `url`, coming from `from`? To a page of an enabled extension (`loaded`) only when
+/// the app sent the tab to this very address (`app_sent`, the host's one-shot mark of the app's last open or
+/// navigate) or that same extension's own page did. A web page, a server's redirect or a new window never sends a
+/// tab to an extension's page: an empty or `about:blank` `from` alone proves nothing.
+pub fn extension_tab_allowed(
+    url: &str,
+    from: &str,
+    app_sent: Option<&str>,
+    loaded: &[String],
+) -> bool {
     if !extension_page_allowed(url, loaded) {
         return false;
     }
-    let from = from.trim();
-    if from.is_empty() || from.eq_ignore_ascii_case("about:blank") {
+    let parsed = |u: &str| url::Url::parse(u.trim()).ok();
+    if app_sent
+        .and_then(parsed)
+        .is_some_and(|a| Some(a) == parsed(url))
+    {
         return true;
     }
     let host = |u: &str| {
-        url::Url::parse(u)
-            .ok()
+        parsed(u)
             .filter(|u| EXTENSION_SCHEMES.contains(&u.scheme()))
             .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
     };
@@ -104,25 +113,50 @@ mod tests {
     fn a_tab_opens_an_extension_page_only_from_the_app_or_that_extension() {
         let loaded = vec!["abcdefghijklmnopabcdefghijklmnop".to_string()];
         let opts = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html";
-        assert!(extension_tab_allowed(opts, "", &loaded));
-        assert!(extension_tab_allowed(opts, "about:blank", &loaded));
+        // The app sent the tab there (the same address, parsed).
+        assert!(extension_tab_allowed(opts, "", Some(opts), &loaded));
+        assert!(extension_tab_allowed(
+            opts,
+            "about:blank",
+            Some(" chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html "),
+            &loaded
+        ));
+        // A new view's first navigation or a page on about:blank with no mark: a redirect or a web page did it.
+        assert!(!extension_tab_allowed(opts, "", None, &loaded));
+        assert!(!extension_tab_allowed(opts, "about:blank", None, &loaded));
+        // The app sent the tab to a web page, which redirects to the extension.
+        assert!(!extension_tab_allowed(
+            opts,
+            "",
+            Some("https://evil.example/r"),
+            &loaded
+        ));
+        // The same extension's own page.
         assert!(extension_tab_allowed(
             opts,
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+            None,
             &loaded
         ));
         assert!(!extension_tab_allowed(
             opts,
             "https://evil.example/",
+            None,
             &loaded
         ));
         assert!(!extension_tab_allowed(
             opts,
             "chrome-extension://pppppppppppppppppppppppppppppppp/x.html",
+            None,
             &loaded
         ));
-        assert!(!extension_tab_allowed(opts, "", &[]));
-        assert!(!extension_tab_allowed("https://a.example/", "", &loaded));
+        assert!(!extension_tab_allowed(opts, "", Some(opts), &[]));
+        assert!(!extension_tab_allowed(
+            "https://a.example/",
+            "",
+            Some("https://a.example/"),
+            &loaded
+        ));
     }
 
     #[test]

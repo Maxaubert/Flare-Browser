@@ -601,6 +601,8 @@ pub trait WebBackend {
     fn capture_still(&mut self, tab: &str, token: u64);
     /// Gives the page the keyboard.
     fn focus(&mut self, tab: &str);
+    /// Gives the view of `slot` (an extension popup) the keyboard.
+    fn focus_view(&mut self, slot: &Slot);
     /// Closes and frees the tab's page view. The browser environment goes with the last view.
     fn close(&mut self, tab: &str) {
         self.close_view(&Slot::page(tab));

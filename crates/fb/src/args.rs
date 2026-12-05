@@ -13,9 +13,10 @@
 //! fetched at all: a test never reaches the network. `--no-request-filter` (same rule) sets no request filter and no
 //! page script in the engine at all: the baseline of the ad blocker's perf test.
 //!
-//! Hidden flag of the extensions' tests (PR 9): `--ext-store-endpoint <url>` fetches store installs from this address
-//! (the e2e's local server, plain HTTP allowed) in place of the Chrome Web Store's update endpoint. Same rule: only
-//! with `--e2e` and an explicit `--user-data-dir` ([`Args::store_endpoint`]).
+//! Hidden flag of the extensions' tests (PR 9): `--ext-store-endpoint <url>` turns on install by store id, fetched
+//! from this address (the e2e's local server, plain HTTP allowed). Same rule: only with `--e2e` and an explicit
+//! `--user-data-dir` ([`Args::store_endpoint`]). Without it install by store id is off and the Chrome Web Store is
+//! never asked.
 //!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
@@ -143,12 +144,13 @@ impl Args {
         self.probe_allowed() && self.no_request_filter
     }
 
-    /// Where store installs are fetched from, and whether plain HTTP is refused: the Chrome Web Store's endpoint
-    /// (HTTPS only), or under `--e2e` on a profile of its own the one `--ext-store-endpoint` names.
-    pub fn store_endpoint(&self) -> (String, bool) {
+    /// Where store installs are fetched from, and whether plain HTTP is refused. None (install by store id is
+    /// off) unless, under `--e2e` on a profile of its own, `--ext-store-endpoint` names the test's server. The
+    /// Chrome Web Store itself is never asked until Max says yes to it (spec section 14, plan PR 9).
+    pub fn store_endpoint(&self) -> Option<(String, bool)> {
         match (&self.ext_store_endpoint, self.probe_allowed()) {
-            (Some(url), true) => (url.clone(), false),
-            _ => (fb_ext::store::UPDATE_ENDPOINT.to_string(), true),
+            (Some(url), true) => Some((url.clone(), false)),
+            _ => None,
         }
     }
 

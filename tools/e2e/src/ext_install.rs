@@ -13,7 +13,13 @@
 //!   mark; turned on again, the mark is back.
 //! - `ext-remove`: removed, a reload has no mark and its folder goes.
 //! - `ext-action-popup`: a click on its button in the address row opens the popup under the button, inside the
-//!   page; Escape in the popup, or in the window after the click, closes it, and so does a second click.
+//!   page; Escape in the popup, or in the window after the click, closes it, and so does a second click. What
+//!   this proves of Escape in the popup: the shell's handling of a key the engine's hook passes from the overlay
+//!   view (`popup-key` hands the shell that event). The engine's own hook on the overlay view is not driven here:
+//!   a parked, unfocusable window gets no real key input, and the e2e never sends system input.
+//! - `ext-options-reinstall`: a web page cannot send its tab to the extension's options page; the row's Options
+//!   opens it in a new tab. The same folder installed again replaces the entry (one entry, the same id), and with
+//!   its version raised it replaces it again: the old version's folder goes and the new copy runs.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -45,6 +51,11 @@ fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
 /// Types `text` into the extensions page's field, takes its prompt (which must list the permissions) and waits
 /// until the engine has the extension. The answer is its entry in the list.
 fn install(run: &mut Run, text: &str) -> Result<Value, String> {
+    install_version(run, text, VERSION)
+}
+
+/// [`install`], for a package of `version`.
+fn install_version(run: &mut Run, text: &str, version: &str) -> Result<Value, String> {
     let s = run.cmd(json!({"do": "extensions"}))?;
     if s["extensions"]["open"] != true {
         return Err("the extensions page did not open".into());
@@ -89,7 +100,7 @@ fn install(run: &mut Run, text: &str) -> Result<Value, String> {
     }
     let e = s["extensions"]["entries"][0].clone();
     let folder = PathBuf::from(e["folder"].as_str().unwrap_or_default());
-    if !folder.join("manifest.json").is_file() || !folder.ends_with(VERSION) {
+    if !folder.join("manifest.json").is_file() || !folder.ends_with(version) {
         return Err(format!("no copy of the extension at {}", folder.display()));
     }
     println!(
@@ -451,5 +462,80 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
         )?;
     }
     println!("  its button closes it again");
+    run.quit()
+}
+
+/// `ext-options-reinstall`.
+pub fn options_reinstall(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let path = ext.path().to_string_lossy().into_owned();
+    let mut run = start(ctx, &[])?;
+    let e = install(&mut run, &path)?;
+    let id = e["id"].as_str().unwrap_or_default().to_string();
+    let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
+    let options = format!("chrome-extension://{engine}/options.html");
+
+    // A web page cannot send its tab to the extension's page (only the app, or the extension itself, may).
+    run.script(false, &format!("location.href = {options:?}; 'going'"))?;
+    std::thread::sleep(Duration::from_secs(2));
+    let s = run.cmd(json!({"do": "extensions"}))?;
+    let at = s["url"].as_str().unwrap_or_default();
+    if at.to_ascii_lowercase().starts_with("chrome-extension:") {
+        return Err(format!("a web page sent its tab to {at}"));
+    }
+    println!("  a web page's navigation to the options page is refused (still at {at})");
+
+    // The row's Options opens it in a new tab in front.
+    run.cmd(json!({"do": "ext-options", "index": 0}))?;
+    let s = run.wait_for("the options page", Duration::from_secs(30), |s| {
+        s["url"]
+            .as_str()
+            .is_some_and(|u| u.eq_ignore_ascii_case(&options))
+            && s["title"] == "fb-probe options"
+            && s["loading"] != true
+    })?;
+    println!("  Options opens {} in a new tab", s["url"]);
+
+    // The same folder again: the same id, one entry, the engine's copy replaced.
+    let again = install(&mut run, &path)?;
+    let s = run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-close"}))?;
+    let n = s["extensions"]["entries"].as_array().map_or(0, Vec::len);
+    if again["id"] != id.as_str() || n != 1 {
+        return Err(format!(
+            "the same folder installed again is not a replace ({n} entries, id {} then {})",
+            id, again["id"]
+        ));
+    }
+    println!("  the same folder again replaces it (id {id}, one entry)");
+
+    // A raised version replaces it again; the old version's folder goes.
+    let manifest = ext.path().join("manifest.json");
+    let text = std::fs::read_to_string(&manifest).map_err(|e| format!("the manifest: {e}"))?;
+    std::fs::write(
+        &manifest,
+        text.replace("\"version\": \"1.0.0\"", "\"version\": \"1.0.1\""),
+    )
+    .map_err(|e| format!("the manifest: {e}"))?;
+    let old_folder = PathBuf::from(e["folder"].as_str().unwrap_or_default());
+    let newer = install_version(&mut run, &path, "1.0.1")?;
+    let s = run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-close"}))?;
+    let n = s["extensions"]["entries"].as_array().map_or(0, Vec::len);
+    if newer["id"] != id.as_str() || newer["version"] != "1.0.1" || n != 1 {
+        return Err(format!("1.0.1 did not replace 1.0.0: {n} entries, {newer}"));
+    }
+    let t0 = Instant::now();
+    while old_folder.exists() {
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("{} is still there", old_folder.display()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // The tab in front is the options page; the test page is loaded in it again.
+    let engine = newer["engine_id"].as_str().unwrap_or_default().to_string();
+    reload(ctx, &mut run, "1")?;
+    has_mark(&mut run, &engine)?;
+    println!("  1.0.1 replaces 1.0.0, its folder goes and the new copy runs");
     run.quit()
 }

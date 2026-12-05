@@ -40,6 +40,10 @@ pub(crate) const FIXTURE: &[(&str, &str)] = &[
         include_str!("../fixtures/ext-probe/popup.html"),
     ),
     ("popup.js", include_str!("../fixtures/ext-probe/popup.js")),
+    (
+        "options.html",
+        include_str!("../fixtures/ext-probe/options.html"),
+    ),
 ];
 
 pub(crate) const PAGE_TITLE: &str = "fb-e2e ext page";

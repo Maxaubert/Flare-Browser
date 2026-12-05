@@ -30,6 +30,7 @@ pub enum Call {
     ParentMoved,
     Capture(String, u64),
     Focus(String),
+    FocusView(Slot),
     Close(String),
     /// `close_all` (the window is ending).
     CloseAll,
@@ -242,6 +243,13 @@ impl WebBackend for FakeWeb {
 
     fn focus(&mut self, tab: &str) {
         self.state.borrow_mut().calls.push(Call::Focus(tab.into()));
+    }
+
+    fn focus_view(&mut self, slot: &Slot) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::FocusView(slot.clone()));
     }
 
     fn close_view(&mut self, slot: &Slot) {

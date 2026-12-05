@@ -343,6 +343,9 @@ pub struct WebHost {
     /// The ids of the enabled extensions the engine has (added in this run, or listed from the profile): an
     /// overlay view may open their pages.
     extensions: Rc<RefCell<Vec<String>>>,
+    /// The address the app last sent each view to (an open or a navigate), taken by the view's next main-frame
+    /// navigation: a tab may open an extension's page only when the app sent it there.
+    app_sent: Rc<RefCell<HashMap<Slot, String>>>,
     /// The ad blocker's request filter and page scripts (a tab's page only, [`crate::filter`]).
     requests: crate::filter::Cell<RequestFilter>,
     page_scripts: crate::filter::Cell<PageScripts>,
@@ -565,6 +568,7 @@ impl WebHost {
             running: Rc::default(),
             finds: HashMap::new(),
             extensions: Rc::default(),
+            app_sent: Rc::default(),
             requests: Rc::default(),
             page_scripts: Rc::default(),
         }
@@ -1063,10 +1067,14 @@ impl WebHost {
             // An overlay may open the pages of the enabled extensions (an extension popup); a tab only when the
             // app sent it there (an options page).
             let (extensions, overlay) = (Rc::clone(&self.extensions), !slot.is_page());
+            let (app_sent, own_slot) = (Rc::clone(&self.app_sent), slot.clone());
             let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
                 let Some(args) = args else { return Ok(()) };
                 // SAFETY: `args` is the live event argument of this callback.
                 let uri = get_string(|p| unsafe { args.Uri(p) });
+                // One shot: the app's mark goes with this navigation, whether or not it is the one the app sent
+                // (a redirect after it starts a navigation of its own, with no mark).
+                let sent = app_sent.borrow_mut().remove(&own_slot);
                 // The page the navigation leaves (the address only changes once the new one commits).
                 // SAFETY: `w` is the live sender of this callback.
                 let from = w
@@ -1078,7 +1086,7 @@ impl WebHost {
                     if overlay {
                         walls::extension_page_allowed(&uri, &ids)
                     } else {
-                        walls::extension_tab_allowed(&uri, &from, &ids)
+                        walls::extension_tab_allowed(&uri, &from, sent.as_deref(), &ids)
                     }
                 };
                 // A link to an app is stopped here and the window may ask the person; the browser never
@@ -1514,6 +1522,9 @@ impl WebHost {
 
     /// Opens the slot's view for `url`; a view the slot has already is moved and sent there.
     fn put_view(&mut self, slot: &Slot, url: &str, bounds: PhysRect, visible: bool) {
+        self.app_sent
+            .borrow_mut()
+            .insert(slot.clone(), url.to_string());
         if let Some(v) = self.state.views.get_mut(slot) {
             v.url = url.to_string();
             v.bounds = bounds;
@@ -1542,6 +1553,9 @@ impl WebHost {
 
     /// Sends the slot's view to `url`.
     fn go_to(&mut self, slot: &Slot, url: &str) {
+        self.app_sent
+            .borrow_mut()
+            .insert(slot.clone(), url.to_string());
         if let Some(v) = self.state.views.get_mut(slot) {
             v.url = url.to_string();
         }
@@ -1937,7 +1951,11 @@ impl WebBackend for WebHost {
     }
 
     fn focus(&mut self, tab: &str) {
-        if let Some(l) = self.page(tab) {
+        self.focus_view(&Slot::page(tab));
+    }
+
+    fn focus_view(&mut self, slot: &Slot) {
+        if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe {
                 l.controller

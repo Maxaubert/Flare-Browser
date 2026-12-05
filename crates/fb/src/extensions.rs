@@ -6,9 +6,13 @@
 //!
 //! - Start: the folder is swept (what the list does not hold goes), and once the first view exists the engine's own
 //!   list is read ([`EngineOp::List`]) and brought in step with ours: a missing extension is added, a switch that
-//!   differs is set, and one we do not know is removed (not in the probe's runs). Until that is done, the first
-//!   tab waits on `about:blank` (the shell's hold), so no page loads with an extension the person turned off.
-//! - Install: the page's field takes a Chrome Web Store link or id, or the path of a folder, `.crx` or `.zip`. The
+//!   differs is set, and one we do not know is removed (not in the probe's runs; only once the start's adds have
+//!   answered, since an add of a folder the engine already has answers with the id it has). Until that is done,
+//!   the first tab waits on `about:blank` (the shell's hold), so the first page never loads with an extension the
+//!   person turned off. Only the first view is held: a tab opened or switched to during the settle (at most 10 s)
+//!   loads at once. Only the start's own calls end the settle; answers to the person's calls meanwhile do not.
+//! - Install: the page's field takes the path of a folder, `.crx` or `.zip` (a Chrome Web Store link or id only
+//!   when install by store id is on: the e2e's local store, until Max says yes to the real one). The
 //!   thread stages it ([`fb_ext::install`]); the prompt shows its name, version and permissions; a yes moves it in
 //!   place and the engine adds it. A new version of an installed extension replaces it (the engine's copy is
 //!   removed first, then the new folder added).
@@ -17,7 +21,7 @@
 //!   overlay view under the button. Badge text and dynamic icons stay inside the engine (WebView2 has no API to
 //!   read them), so the buttons show the manifest's icon and title only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use fb_ext::install::Staged;
@@ -69,6 +73,16 @@ pub enum Settle {
     Done,
 }
 
+/// One of the start's own calls to the engine, until it is answered. Answers to other calls (a switch or an
+/// install the person made meanwhile) do not end the start.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum StartOp {
+    List,
+    Add(PathBuf),
+    Enable(String),
+    Remove(String),
+}
+
 /// One toolbar button.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Button {
@@ -106,6 +120,8 @@ pub struct Prompt {
     pub permissions: Vec<String>,
     pub source: String,
     pub signed: bool,
+    /// What the signature check proved, in words ([`signing`]).
+    pub signing: String,
     /// It replaces this installed version.
     pub replaces: Option<String>,
 }
@@ -124,10 +140,16 @@ pub struct Extensions {
     keep_unknown: bool,
     /// Folders asked of the engine and not answered yet, with the entry each is for.
     adding: BTreeMap<PathBuf, String>,
-    /// Entries whose engine copy is being removed; with a folder to add once it is gone (a new version).
-    removing: BTreeMap<String, Option<PathBuf>>,
+    /// Entries whose engine copy is being removed: for a new version, the folder to add once it is gone and the
+    /// old version whose folder then goes.
+    removing: BTreeMap<String, Option<(PathBuf, Option<String>)>>,
     /// Engine ids of the start's removals of unknown extensions.
     stray: Vec<String>,
+    /// The start's calls not answered yet.
+    start_ops: BTreeSet<StartOp>,
+    /// The engine's ids at the start, held until the start's adds are answered: only then is it known which of
+    /// them are ours (an add of a folder the engine already had answers with the id it has).
+    engine_had: Option<Vec<String>>,
     engine_ops: Vec<EngineOp>,
     jobs: Vec<ExtJob>,
     /// Counts the changes the page and the buttons show.
@@ -155,6 +177,8 @@ impl Extensions {
             adding: BTreeMap::new(),
             removing: BTreeMap::new(),
             stray: Vec::new(),
+            start_ops: BTreeSet::new(),
+            engine_had: None,
             engine_ops: Vec::new(),
             jobs: vec![ExtJob::Sweep(keep)],
             generation: 1,
@@ -175,11 +199,14 @@ impl Extensions {
         self.keep_unknown = true;
     }
 
-    /// The list could not be read whole (set aside, or entries dropped): what the engine has and the folders hold
-    /// are kept this run (no removal of unknown extensions, no sweep), so a damaged list never deletes anything.
+    /// The list could not be read whole (missing or set aside and rebuilt from the folders, or entries dropped):
+    /// what the engine has and the folders hold are kept this run (no removal of unknown extensions, no sweep), so
+    /// a damaged list never deletes anything. The list as read is written at once, so the next start has a whole
+    /// one.
     pub fn list_damaged(&mut self) {
         self.keep_unknown = true;
         self.jobs.retain(|j| !matches!(j, ExtJob::Sweep(_)));
+        self.jobs.push(ExtJob::Save(self.reg.clone()));
     }
 
     pub fn root(&self) -> &Path {
@@ -236,20 +263,37 @@ impl Extensions {
     /// A view exists: the engine's list is asked for, once.
     pub fn engine_ready(&mut self) {
         if self.settle == Settle::Waiting {
+            self.start_ops.insert(StartOp::List);
             self.settle = Settle::Running(1);
             self.engine_ops.push(EngineOp::List);
         }
     }
 
-    /// One of the start's calls was answered. True when the start is done now.
-    fn settled_one(&mut self) -> bool {
-        if let Settle::Running(n) = self.settle {
-            if n <= 1 {
-                self.settle = Settle::Done;
-                return true;
+    /// One of the start's calls was answered (nothing when `op` is not one of them). True when the start is done
+    /// now.
+    fn start_answered(&mut self, op: &StartOp) -> bool {
+        let Settle::Running(_) = self.settle else {
+            return false;
+        };
+        self.start_ops.remove(op);
+        // The engine's unknown extensions are removed once every add of the start has answered.
+        if self.engine_had.is_some() && !self.start_ops.iter().any(|o| matches!(o, StartOp::Add(_)))
+        {
+            let had = self.engine_had.take().unwrap_or_default();
+            for id in had {
+                if self.reg.by_engine(&id).is_none() && !self.stray.contains(&id) {
+                    log::info!("extensions: the engine had one the list does not know: removed");
+                    self.stray.push(id.clone());
+                    self.start_ops.insert(StartOp::Remove(id.clone()));
+                    self.engine_ops.push(EngineOp::Remove(id));
+                }
             }
-            self.settle = Settle::Running(n - 1);
         }
+        if self.start_ops.is_empty() {
+            self.settle = Settle::Done;
+            return true;
+        }
+        self.settle = Settle::Running(self.start_ops.len());
         false
     }
 
@@ -257,6 +301,8 @@ impl Extensions {
     pub fn give_up(&mut self) {
         if self.settle != Settle::Done {
             self.settle = Settle::Done;
+            self.start_ops.clear();
+            self.engine_had = None;
             self.say(
                 true,
                 "the browser engine did not answer about the extensions in time",
@@ -273,46 +319,55 @@ impl Extensions {
                     true,
                     format!("the browser engine's list could not be read: {why}"),
                 );
-                return self.settled_one();
+                return self.start_answered(&StartOp::List);
             }
         };
-        let mut calls = 0usize;
         let root = self.root.clone();
-        for e in &self.reg.entries {
+        let running = matches!(self.settle, Settle::Running(_));
+        for i in 0..self.reg.entries.len() {
+            let e = &self.reg.entries[i];
+            // The engine's copy: by the id it gave, or (an add whose answer was never saved) by the entry's own
+            // id, which is the engine's when the manifest has a key.
             let theirs = e
                 .engine_id
                 .as_deref()
-                .and_then(|id| list.iter().find(|l| l.id == id));
+                .and_then(|id| list.iter().find(|l| l.id == id))
+                .or_else(|| {
+                    e.engine_id
+                        .is_none()
+                        .then(|| list.iter().find(|l| l.id == e.id))
+                        .flatten()
+                });
             match theirs {
-                Some(l) if l.enabled != e.enabled => {
-                    self.engine_ops
-                        .push(EngineOp::Enable(l.id.clone(), e.enabled));
-                    calls += 1;
+                Some(l) => {
+                    let (lid, on) = (l.id.clone(), l.enabled);
+                    let want = e.enabled;
+                    if e.engine_id.is_none() {
+                        self.reg.entries[i].engine_id = Some(lid.clone());
+                        self.jobs.push(ExtJob::Save(self.reg.clone()));
+                    }
+                    if on != want {
+                        self.engine_ops.push(EngineOp::Enable(lid.clone(), want));
+                        if running {
+                            self.start_ops.insert(StartOp::Enable(lid));
+                        }
+                    }
                 }
-                Some(_) => {}
                 None => {
                     let folder = e.folder(&root);
                     self.adding.insert(folder.clone(), e.id.clone());
-                    self.engine_ops.push(EngineOp::Add(folder));
-                    calls += 1;
+                    self.engine_ops.push(EngineOp::Add(folder.clone()));
+                    if running {
+                        self.start_ops.insert(StartOp::Add(folder));
+                    }
                 }
             }
         }
-        if !self.keep_unknown {
-            for l in &list {
-                if self.reg.by_engine(&l.id).is_none() {
-                    log::info!("extensions: the engine had one the list does not know: removed");
-                    self.stray.push(l.id.clone());
-                    self.engine_ops.push(EngineOp::Remove(l.id.clone()));
-                    calls += 1;
-                }
-            }
-        }
-        if let Settle::Running(n) = self.settle {
-            self.settle = Settle::Running(n + calls);
+        if !self.keep_unknown && running {
+            self.engine_had = Some(list.iter().map(|l| l.id.clone()).collect());
         }
         self.changed();
-        self.settled_one()
+        self.start_answered(&StartOp::List)
     }
 
     /// The engine answered an add. False when the folder is not one of ours (the probe's). The bool in the answer
@@ -323,8 +378,14 @@ impl Extensions {
         result: &Result<LoadedExtension, String>,
     ) -> Option<bool> {
         let id = self.adding.remove(Path::new(folder))?;
-        let mut more = 0usize;
+        let op = StartOp::Add(PathBuf::from(folder));
+        let of_start = self.start_ops.contains(&op);
         match result {
+            Ok(ext) if self.reg.get(&id).is_none() => {
+                // Removed while the add was under way: the engine's copy goes too.
+                log::info!("extensions: added after its removal: the engine's copy goes");
+                self.engine_ops.push(EngineOp::Remove(ext.id.clone()));
+            }
             Ok(ext) => {
                 let mut disable = None;
                 if let Some(e) = self.reg.get_mut(&id) {
@@ -338,8 +399,10 @@ impl Extensions {
                     }
                 }
                 if let Some(eid) = disable {
-                    self.engine_ops.push(EngineOp::Enable(eid, false));
-                    more = 1;
+                    self.engine_ops.push(EngineOp::Enable(eid.clone(), false));
+                    if of_start {
+                        self.start_ops.insert(StartOp::Enable(eid));
+                    }
                 }
                 let name = self
                     .reg
@@ -362,10 +425,7 @@ impl Extensions {
                 self.say(true, format!("{name} could not be loaded: {why}"));
             }
         }
-        if let Settle::Running(n) = self.settle {
-            self.settle = Settle::Running(n + more);
-        }
-        Some(self.settled_one())
+        Some(self.start_answered(&op))
     }
 
     /// The engine answered an enable or a remove. The answer is whether the start is done now.
@@ -380,9 +440,13 @@ impl Extensions {
             if let Err(why) = result {
                 log::warn!("extensions: an unknown one could not be removed: {why}");
             }
-            return self.settled_one();
+            return self.start_answered(&StartOp::Remove(engine_id.to_string()));
         }
         let id = self.reg.by_engine(engine_id).map(|e| e.id.clone());
+        let op = match change {
+            ExtChange::Enabled(_) => StartOp::Enable(engine_id.to_string()),
+            ExtChange::Removed => StartOp::Remove(engine_id.to_string()),
+        };
         match (change, id) {
             (ExtChange::Enabled(on), Some(id)) => match result {
                 Ok(()) => {
@@ -398,10 +462,14 @@ impl Extensions {
                     log::warn!("extensions: the engine's remove: {why}");
                 }
                 match self.removing.remove(&id) {
-                    // A new version: its folder is added now that the old copy is gone.
-                    Some(Some(folder)) => {
+                    // A new version: its folder is added now that the old copy is gone, and the old version's
+                    // folder (no longer held by the engine) goes.
+                    Some(Some((folder, old_version))) => {
                         if let Some(e) = self.reg.get_mut(&id) {
                             e.engine_id = None;
+                        }
+                        if let Some(v) = old_version {
+                            self.jobs.push(ExtJob::RemoveVersion(id.clone(), v));
                         }
                         self.adding.insert(folder.clone(), id);
                         self.engine_ops.push(EngineOp::Add(folder));
@@ -418,7 +486,7 @@ impl Extensions {
             }
             (_, None) => {}
         }
-        self.settled_one()
+        self.start_answered(&op)
     }
 
     // ---- the page ----
@@ -449,10 +517,7 @@ impl Extensions {
             return;
         }
         if text.is_empty() {
-            self.say(
-                true,
-                "Type a Chrome Web Store link or id, or the path of a folder, .crx or .zip file.",
-            );
+            self.say(true, "Type the full path of a folder, .crx or .zip file.");
             return;
         }
         self.busy = true;
@@ -501,6 +566,7 @@ impl Extensions {
             permissions,
             source: s.source.label(),
             signed: s.signed,
+            signing: signing(&s.source, s.signed, &s.id),
             replaces: self.reg.get(&s.id).map(|e| e.version.clone()),
         })
     }
@@ -527,39 +593,25 @@ impl Extensions {
     /// for a new version).
     fn committed(&mut self, s: &Staged, folder: PathBuf) {
         let m = &s.manifest;
-        let entry = Entry {
-            id: s.id.clone(),
-            engine_id: None,
-            name: m.name.clone(),
-            version: m.version.clone(),
-            enabled: true,
-            pinned: m.action.is_some(),
-            source: s.source.clone(),
-            signed: s.signed,
-            installed_ms: (self.clock)(),
-            permissions: m.permissions.clone(),
-            host_permissions: m.host_permissions.clone(),
-            popup: m.popup().map(str::to_string),
-            title: m.action_title().to_string(),
-            icon: m.action_icon(32),
-            options_page: m.options_page.clone(),
-        };
+        let entry = Entry::from_manifest(&s.id, m, s.source.clone(), s.signed, (self.clock)());
         let old = self.reg.put(entry);
         match old {
             Some(old) => {
-                if old.version != m.version {
-                    self.jobs
-                        .push(ExtJob::RemoveVersion(old.id.clone(), old.version.clone()));
-                }
+                let old_version = (old.version != m.version).then(|| old.version.clone());
                 match old.engine_id {
+                    // The engine's old copy goes first; the old version's folder goes once it has.
                     Some(eid) => {
                         if let Some(e) = self.reg.get_mut(&s.id) {
                             e.engine_id = Some(eid.clone());
                         }
-                        self.removing.insert(s.id.clone(), Some(folder));
+                        self.removing
+                            .insert(s.id.clone(), Some((folder, old_version)));
                         self.engine_ops.push(EngineOp::Remove(eid));
                     }
                     None => {
+                        if let Some(v) = old_version {
+                            self.jobs.push(ExtJob::RemoveVersion(old.id.clone(), v));
+                        }
                         self.adding.insert(folder.clone(), s.id.clone());
                         self.engine_ops.push(EngineOp::Add(folder));
                     }
@@ -648,7 +700,7 @@ impl Extensions {
                     version: e.version.clone(),
                     enabled: e.enabled,
                     pinned: e.pinned,
-                    has_action: e.popup.is_some() || !e.title.is_empty(),
+                    has_action: e.has_action,
                     has_options: e.options_page.is_some(),
                     permissions: if perms.is_empty() {
                         "No permissions".to_string()
@@ -656,13 +708,9 @@ impl Extensions {
                         perms.join(", ")
                     },
                     source: format!(
-                        "From {}{}",
+                        "From {}, {}",
                         e.source.label(),
-                        if e.signed {
-                            ", signature checked"
-                        } else {
-                            ", unsigned"
-                        }
+                        signing(&e.source, e.signed, &e.id)
                     ),
                     engine_id: e.engine_id.clone(),
                 }
@@ -676,7 +724,7 @@ impl Extensions {
             .entries
             .iter()
             .filter(|e| e.enabled && e.pinned && e.engine_id.is_some())
-            .filter(|e| e.popup.is_some() || !e.title.is_empty())
+            .filter(|e| e.has_action)
             .map(|e| Button {
                 id: e.id.clone(),
                 title: e.title.clone(),
@@ -693,6 +741,16 @@ impl Extensions {
     pub fn popup_url(&self, id: &str) -> Option<String> {
         let page = self.reg.get(id)?.popup.clone()?;
         self.page_url(id, &page)
+    }
+}
+
+/// What the signature check proved, in words: a store package's proves it is the store's extension of that id; a
+/// signed file's proves only that it matches its own key (anyone can make a key).
+pub fn signing(source: &fb_ext::Source, signed: bool, id: &str) -> String {
+    match (signed, source) {
+        (true, fb_ext::Source::Store { .. }) => "signature checked".to_string(),
+        (true, _) => format!("self-signed package, id {id}"),
+        (false, _) => "unsigned".to_string(),
     }
 }
 
@@ -879,12 +937,18 @@ mod tests {
         let folder = PathBuf::from(format!(r"C:\p\extensions\{A}\1.1"));
         x.on_done(ExtDone::Committed(Ok((staged(A, "1.1"), folder.clone()))));
         assert_eq!(x.take_engine_ops(), vec![EngineOp::Remove(EA.into())]);
+        // The old version's folder stays while the engine may still hold it.
+        assert!(
+            !x.take_jobs()
+                .iter()
+                .any(|j| matches!(j, ExtJob::RemoveVersion(..)))
+        );
+        x.on_changed(EA, ExtChange::Removed, Ok(()));
+        assert_eq!(x.take_engine_ops(), vec![EngineOp::Add(folder.clone())]);
         assert!(
             x.take_jobs()
                 .contains(&ExtJob::RemoveVersion(A.into(), "1.0".into()))
         );
-        x.on_changed(EA, ExtChange::Removed, Ok(()));
-        assert_eq!(x.take_engine_ops(), vec![EngineOp::Add(folder.clone())]);
         assert_eq!(x.registry().entries.len(), 1);
         x.on_added(folder.to_str().unwrap(), &Ok(loaded(EA, true)));
         let e = x.registry().get(A).unwrap();
@@ -912,23 +976,24 @@ mod tests {
         // The engine has A on (it should be off), not B, and one we do not know.
         assert!(!x.on_list(Ok(vec![loaded(EA, true), loaded(stray, true)])));
         let ops = x.take_engine_ops();
+        // The unknown one is removed only once the start's adds have answered.
         assert_eq!(
             ops,
             vec![
                 EngineOp::Enable(EA.into(), false),
                 EngineOp::Add(PathBuf::from(format!(r"C:\p\extensions\{b}\1.0"))),
-                EngineOp::Remove(stray.into()),
             ]
         );
         assert!(!x.on_changed(EA, ExtChange::Enabled(false), Ok(())));
-        assert!(!x.on_changed(stray, ExtChange::Removed, Ok(())));
         let done = x
             .on_added(
                 &format!(r"C:\p\extensions\{b}\1.0"),
                 &Ok(loaded("gggggggggggggggggggggggggggggggg", true)),
             )
             .unwrap();
-        assert!(done);
+        assert!(!done);
+        assert_eq!(x.take_engine_ops(), vec![EngineOp::Remove(stray.into())]);
+        assert!(x.on_changed(stray, ExtChange::Removed, Ok(())));
         assert_eq!(x.settle(), Settle::Done);
         assert!(!x.must_hold());
         // A disabled entry the engine adds anew is switched off again.
@@ -977,7 +1042,8 @@ mod tests {
             clock,
         );
         x.list_damaged();
-        assert!(x.take_jobs().is_empty());
+        // No sweep; the list as read is written, so the next start reads a whole one.
+        assert_eq!(x.take_jobs(), vec![ExtJob::Save(Registry::default())]);
         x.engine_ready();
         x.take_engine_ops();
         x.on_list(Ok(vec![loaded(EA, true)]));
@@ -986,5 +1052,139 @@ mod tests {
                 .iter()
                 .any(|op| matches!(op, EngineOp::Remove(_)))
         );
+    }
+
+    /// A list with `A` (engine id `engine`, on) and nothing else, its start not begun.
+    fn started_with(engine: Option<&str>) -> Extensions {
+        let mut reg = Registry::default();
+        let mut e = installed().registry().get(A).unwrap().clone();
+        e.engine_id = engine.map(str::to_string);
+        reg.put(e);
+        let mut x = Extensions::new(PathBuf::from(r"C:\p\extensions"), reg, clock);
+        x.take_jobs();
+        x.engine_ready();
+        x.take_engine_ops();
+        x
+    }
+
+    #[test]
+    fn an_add_whose_answer_was_never_saved_is_matched_by_its_key_not_added_and_removed() {
+        // A keyed extension: the engine's id is the entry's own. The app ended between the add and the save.
+        let mut x = started_with(None);
+        assert!(x.on_list(Ok(vec![loaded(A, true)])));
+        assert!(x.take_engine_ops().is_empty());
+        assert_eq!(x.registry().get(A).unwrap().engine_id.as_deref(), Some(A));
+        assert!(matches!(x.take_jobs().last(), Some(ExtJob::Save(_))));
+        assert_eq!(x.settle(), Settle::Done);
+    }
+
+    #[test]
+    fn an_unkeyed_copy_the_engine_has_is_added_again_and_never_removed_as_unknown() {
+        // Without a key the engine's id comes from the folder: the add answers with the id it already has.
+        let mut x = started_with(None);
+        assert!(!x.on_list(Ok(vec![loaded(EA, true)])));
+        let folder = format!(r"C:\p\extensions\{A}\1.0");
+        assert_eq!(
+            x.take_engine_ops(),
+            vec![EngineOp::Add(PathBuf::from(&folder))]
+        );
+        assert_eq!(x.on_added(&folder, &Ok(loaded(EA, true))), Some(true));
+        assert!(x.take_engine_ops().is_empty(), "no stray remove");
+        assert_eq!(x.registry().get(A).unwrap().engine_id.as_deref(), Some(EA));
+    }
+
+    #[test]
+    fn an_answer_to_the_persons_own_call_does_not_end_the_start() {
+        let mut reg = Registry::default();
+        reg.put(installed().registry().get(A).unwrap().clone());
+        let b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let mut missing = reg.get(A).unwrap().clone();
+        missing.id = b.into();
+        missing.engine_id = None;
+        reg.put(missing);
+        let mut x = Extensions::new(PathBuf::from(r"C:\p\extensions"), reg, clock);
+        x.engine_ready();
+        x.take_engine_ops();
+        assert!(!x.on_list(Ok(vec![loaded(EA, true)])));
+        x.take_engine_ops();
+        // The person turns A off while B's add is under way: its answer is not the start's.
+        x.toggle(A);
+        assert_eq!(
+            x.take_engine_ops(),
+            vec![EngineOp::Enable(EA.into(), false)]
+        );
+        assert!(!x.on_changed(EA, ExtChange::Enabled(false), Ok(())));
+        assert!(matches!(x.settle(), Settle::Running(1)));
+        let folder = format!(r"C:\p\extensions\{b}\1.0");
+        assert_eq!(
+            x.on_added(
+                &folder,
+                &Ok(loaded("gggggggggggggggggggggggggggggggg", true))
+            ),
+            Some(true)
+        );
+        assert_eq!(x.settle(), Settle::Done);
+    }
+
+    #[test]
+    fn a_remove_while_the_add_is_under_way_removes_the_engines_copy_too() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        x.install("x");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.0"))));
+        x.confirm();
+        let folder = format!(r"C:\p\extensions\{A}\1.0");
+        x.on_done(ExtDone::Committed(Ok((
+            staged(A, "1.0"),
+            PathBuf::from(&folder),
+        ))));
+        x.take_engine_ops();
+        x.remove(A);
+        assert!(x.registry().entries.is_empty());
+        x.on_added(&folder, &Ok(loaded(EA, true)));
+        assert_eq!(x.take_engine_ops(), vec![EngineOp::Remove(EA.into())]);
+        assert!(x.registry().entries.is_empty());
+    }
+
+    #[test]
+    fn an_extension_without_an_action_gets_no_pin_and_no_button() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        let mut s = staged(A, "1.0");
+        s.manifest = Manifest::parse(
+            r#"{"manifest_version":3,"name":"Plain","version":"1.0","content_scripts":[{"matches":["http://*/*"],"js":["c.js"]}]}"#,
+        )
+        .unwrap();
+        x.install("x");
+        x.on_done(ExtDone::Staged(Ok(s.clone())));
+        x.confirm();
+        let folder = format!(r"C:\p\extensions\{A}\1.0");
+        x.on_done(ExtDone::Committed(Ok((s, PathBuf::from(&folder)))));
+        x.on_added(&folder, &Ok(loaded(EA, true)));
+        let row = &x.rows()[0];
+        assert!(!row.has_action && !row.pinned);
+        // Even pinned by hand, it has no button.
+        x.toggle_pin(A);
+        assert!(x.buttons().is_empty());
+    }
+
+    #[test]
+    fn only_a_store_package_is_called_signature_checked() {
+        let store = Source::Store { id: A.into() };
+        let file = Source::File {
+            path: r"C:\x.crx".into(),
+        };
+        assert_eq!(signing(&store, true, A), "signature checked");
+        assert_eq!(
+            signing(&file, true, A),
+            format!("self-signed package, id {A}")
+        );
+        assert_eq!(signing(&file, false, A), "unsigned");
     }
 }

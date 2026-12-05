@@ -34,9 +34,11 @@
 //!   shield page reaches over the page, as the downloads list does; a switch loads the page in front again.
 //! - Extensions (PR 9): [`crate::extensions::Extensions`] holds the installed list, the extensions page and the
 //!   install prompt; the shell hands the engine its calls. While the start brings the engine in step with the list,
-//!   the first tab waits on `about:blank` (the same hold as the probe's). A toolbar button's popup opens in the
-//!   front tab's overlay view, under the button; Escape in it, the button again, another tab, the page taking the
-//!   keys, a Slint overlay or the popup's `window.close()` close it.
+//!   the first tab waits on `about:blank` (the same hold as the probe's). Only that first view is held: a tab the
+//!   person opens or switches to during the settle (at most 10 s) loads at once, possibly before a turned-off
+//!   extension is off in the engine. A toolbar button's popup opens in the front tab's overlay view, under the
+//!   button, and takes the keys once ready; Escape in it, the button again, another tab, the page taking the keys,
+//!   a window resize, a Slint overlay or the popup's `window.close()` close it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -87,6 +89,8 @@ pub enum UiAct {
     ShowInFolder(PathBuf),
     /// Ctrl+`: the terminal panel opens, or hides (PR 8; the panel lives in the window's glue).
     ToggleTerminal,
+    /// The toolbar popup takes the keys (it is ready): Escape and typing go to it, not to the page under it.
+    FocusPopup,
 }
 
 /// The find bar.
@@ -1576,6 +1580,14 @@ impl Shell {
         vec![UiAct::FocusPage]
     }
 
+    /// Gives the open toolbar popup the keys.
+    pub fn focus_popup(&mut self) {
+        if let Some((tab, _, _)) = &self.ext_popup {
+            let slot = Slot::overlay(tab);
+            self.web.focus_view(&slot);
+        }
+    }
+
     /// The toolbar popup: its tab, entry and anchor.
     pub fn ext_popup(&self) -> Option<&(String, String, PhysRect)> {
         self.ext_popup.as_ref()
@@ -1702,10 +1714,8 @@ impl Shell {
             self.web
                 .set_view_bounds(&Slot::overlay(&tab), popup_rect(bounds));
         }
-        if let Some((tab, _, anchor)) = self.ext_popup.clone() {
-            self.web
-                .set_view_bounds(&Slot::overlay(&tab), popup_under(anchor, bounds));
-        }
+        // The buttons move with the window's width, so the popup's anchor is stale: it closes, as Chrome's does.
+        self.close_ext_popup();
     }
 
     /// The window moved: the engine places its own popups (a select's list) again.
@@ -1861,6 +1871,11 @@ impl Shell {
             WebEvent::Ready { .. } => {
                 self.popup.ready = true;
                 self.popup.failed = None;
+                // A click on the button leaves the keys where they were (often the page): the popup takes them,
+                // so Escape reaches its key hook and it can be typed in at once.
+                if self.ext_popup.is_some() {
+                    return vec![UiAct::FocusPopup];
+                }
             }
             WebEvent::Failed { why, .. } | WebEvent::Gone { why, .. } => {
                 log::warn!("the extension popup: {why}");
@@ -4555,6 +4570,7 @@ mod tests {
             title: "Probe button".into(),
             icon: None,
             options_page: Some("options.html".into()),
+            has_action: true,
         });
         let x = Extensions::new(PathBuf::from(r"C:\p\extensions"), reg, now);
         (s.with_extensions(x), fake, seen)
@@ -4652,6 +4668,20 @@ mod tests {
         assert!(s.ext_popup().is_none());
         assert!(fake.view(&Slot::overlay("t1")).is_none());
         assert!(s.escape_popup().is_empty());
+        // Once its view is ready the popup takes the keys (the click left them in the page), so Escape reaches
+        // the popup's key hook.
+        s.ext_action(0, anchor);
+        let acts = s.on_event(WebEvent::View {
+            slot: Slot::overlay("t1"),
+            event: Box::new(WebEvent::Ready { tab: "t1".into() }),
+        });
+        assert_eq!(acts, vec![UiAct::FocusPopup]);
+        s.focus_popup();
+        assert!(fake.calls().contains(&Call::FocusView(Slot::overlay("t1"))));
+        // A resize moves the buttons: the popup closes rather than hang at the old place.
+        s.place(rect(900));
+        assert!(s.ext_popup().is_none());
+        assert!(fake.view(&Slot::overlay("t1")).is_none());
     }
 
     #[test]

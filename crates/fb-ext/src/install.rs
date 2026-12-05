@@ -96,10 +96,8 @@ fn fresh_name() -> String {
 fn made_id(source: &Source) -> String {
     let seed = match source {
         Source::Folder { path } | Source::File { path } => {
-            let p = std::fs::canonicalize(path).map_or_else(
-                |_| path.clone(),
-                |c| c.to_string_lossy().into_owned(),
-            );
+            let p = std::fs::canonicalize(path)
+                .map_or_else(|_| path.clone(), |c| c.to_string_lossy().into_owned());
             let p = p.strip_prefix(r"\\?\").unwrap_or(&p);
             let p = p.replace('/', "\\").to_lowercase();
             format!("fb-path:{}", p.trim_end_matches('\\'))

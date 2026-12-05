@@ -442,6 +442,11 @@ impl Ctl {
                 UiAct::OpenFile(path) => self.launch("open", path),
                 UiAct::ShowInFolder(path) => self.launch("show", path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
+                UiAct::FocusPopup => {
+                    if !self.e2e {
+                        self.shell.focus_popup();
+                    }
+                }
             }
         }
         self.sync();
@@ -558,15 +563,7 @@ impl Ctl {
                 None => format!("{} {}", p.name, p.version),
             };
             app.set_ext_prompt_title(title.as_str().into());
-            let source = format!(
-                "From {}{}",
-                p.source,
-                if p.signed {
-                    ", signature checked"
-                } else {
-                    ", not signed"
-                }
-            );
+            let source = format!("From {}, {}", p.source, p.signing);
             app.set_ext_prompt_source(source.as_str().into());
             let perms: Vec<slint::SharedString> =
                 p.permissions.iter().map(|p| p.as_str().into()).collect();
@@ -2178,8 +2175,8 @@ fn wire_extensions(app: &AppWindow) {
     });
 }
 
-/// The installed extensions and their thread: the list as saved, the probe's runs keeping what they add, and the
-/// store's endpoint (the e2e may name its own).
+/// The installed extensions and their threads: the list as saved, the probe's runs keeping what they add, and the
+/// store's endpoint (none: install by store id is off; only the e2e names one).
 fn start_extensions(
     args: &Args,
     profile: &Path,
@@ -2198,22 +2195,20 @@ fn start_extensions(
     if args.store_flag_ignored() {
         log::warn!("--ext-store-endpoint works only with --e2e and --user-data-dir: ignored");
     }
-    let (endpoint, https_only) = args.store_endpoint();
-    let worker = ext_worker::ExtWorker::start(
-        root,
-        ext_worker::StoreSource {
+    let store = args
+        .store_endpoint()
+        .map(|(endpoint, https_only)| ext_worker::StoreSource {
             endpoint,
             https_only,
-        },
-        |done| {
-            let _ = slint::invoke_from_event_loop(move || {
-                with_ctl(move |c| {
-                    c.shell.ext_done(done);
-                    c.sync();
-                })
-            });
-        },
-    );
+        });
+    let worker = ext_worker::ExtWorker::start(root, store, |done| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_ctl(move |c| {
+                c.shell.ext_done(done);
+                c.sync();
+            })
+        });
+    });
     match worker {
         Ok(w) => (x, Some(w)),
         Err(e) => {

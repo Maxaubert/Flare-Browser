@@ -115,6 +115,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     (
+        "ext-options-reinstall",
+        ext_install::options_reinstall,
+        Needs::Nothing,
+    ),
+    (
         "tabs-open-switch-close",
         tabs::open_switch_close,
         Needs::Nothing,

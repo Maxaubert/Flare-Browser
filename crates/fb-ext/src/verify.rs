@@ -647,10 +647,16 @@ mod tests {
         let both = sign::crx_with(&zip, &rsa, &[&rsa, &ec]).unwrap();
         let h = split(&both).unwrap().header.unwrap();
         assert_eq!((h.rsa.len(), h.ecdsa.len()), (1, 1));
-        assert_eq!(verify(&both).unwrap(), crate::crx::id_from_key(&rsa.public_der));
+        assert_eq!(
+            verify(&both).unwrap(),
+            crate::crx::id_from_key(&rsa.public_der)
+        );
         // An ECDSA key alone proves its own id.
         let alone = sign::crx_with(&zip, &ec, &[&ec]).unwrap();
-        assert_eq!(verify(&alone).unwrap(), crate::crx::id_from_key(&ec.public_der));
+        assert_eq!(
+            verify(&alone).unwrap(),
+            crate::crx::id_from_key(&ec.public_der)
+        );
         // A flipped bit in the ECDSA signature fails the whole file, even with a good RSA proof.
         let p = split(&both).unwrap();
         let mut h = p.header.unwrap();

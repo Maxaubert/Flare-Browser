@@ -1,9 +1,10 @@
-//! The extensions' thread (PR 9): the file and network work of [`crate::extensions`], so the window never waits on
-//! a download, an unpack, a copy or a write. Jobs come in order on a channel; answers go back through `done`, which
-//! queues them to the UI thread.
+//! The extensions' threads (PR 9): the file and network work of [`crate::extensions`], so the window never waits on
+//! a download, an unpack, a copy or a write. Staging (a copy, an unpack, a download) runs on a thread of its own,
+//! so a long one never holds up the list's writes; every other job runs in order on the second thread. Answers go
+//! back through `done`, which queues them to the UI thread.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -13,42 +14,69 @@ use fb_ext::store;
 
 use crate::extensions::{ExtDone, ExtJob};
 
-/// Where store installs come from: the endpoint, and whether plain HTTP is refused.
+/// Where store installs come from: the endpoint, and whether plain HTTP is refused. Install by store id is off
+/// (no source) until Max says yes to it (spec section 14); only the e2e names a local endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreSource {
     pub endpoint: String,
     pub https_only: bool,
 }
 
+/// What a store id or link gets while install by store id is off.
+pub const STORE_OFF: &str = "install by Chrome Web Store id is not turned on; download the .crx or .zip file and give its path";
+
 pub struct ExtWorker {
     tx: Option<mpsc::Sender<ExtJob>>,
+    stage_tx: Option<mpsc::Sender<String>>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl ExtWorker {
-    /// Starts the thread for the extensions folder `root`.
+    /// Starts the threads for the extensions folder `root`.
     pub fn start(
         root: PathBuf,
-        store: StoreSource,
-        done: impl Fn(ExtDone) + Send + 'static,
+        store: Option<StoreSource>,
+        done: impl Fn(ExtDone) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
+        let done = Arc::new(done);
+        let (stage_tx, stage_rx) = mpsc::channel::<String>();
+        {
+            let (root, done) = (root.clone(), Arc::clone(&done));
+            // Left behind at the end (the process ends): a download may run for minutes.
+            std::thread::Builder::new()
+                .name("fb-ext-stage".into())
+                .spawn(move || {
+                    for text in stage_rx {
+                        done(ExtDone::Staged(stage(&root, store.as_ref(), &text)));
+                    }
+                })?;
+        }
         let (tx, rx) = mpsc::channel::<ExtJob>();
         let handle = std::thread::Builder::new()
             .name("fb-extensions".into())
             .spawn(move || {
                 for job in rx {
-                    if let Some(answer) = run(&root, &store, job) {
+                    if let Some(answer) = run(&root, job) {
                         done(answer);
                     }
                 }
             })?;
         Ok(Self {
             tx: Some(tx),
+            stage_tx: Some(stage_tx),
             handle: Some(handle),
         })
     }
 
     pub fn send(&self, job: ExtJob) {
+        if let ExtJob::Stage(text) = job {
+            if let Some(tx) = &self.stage_tx
+                && tx.send(text).is_err()
+            {
+                log::warn!("extensions: the staging thread has ended");
+            }
+            return;
+        }
         if let Some(tx) = &self.tx
             && tx.send(job).is_err()
         {
@@ -57,9 +85,10 @@ impl ExtWorker {
     }
 
     /// The window is ending: no more jobs; the ones queued (a list's last write) get up to `within` to finish. A
-    /// download under way is left behind (the process ends).
+    /// staging under way (a download) is left behind (the process ends); it never holds up the list's writes.
     pub fn close_within(&mut self, within: Duration) {
         self.tx = None;
+        self.stage_tx = None;
         let t0 = Instant::now();
         while let Some(h) = &self.handle {
             if h.is_finished() {
@@ -75,13 +104,18 @@ impl ExtWorker {
     }
 }
 
-/// Does one job; the answer, for the jobs that have one.
-fn run(root: &Path, store: &StoreSource, job: ExtJob) -> Option<ExtDone> {
+/// Does one job of the ordered thread; the answer, for the jobs that have one.
+fn run(root: &Path, job: ExtJob) -> Option<ExtDone> {
     match job {
-        ExtJob::Stage(text) => Some(ExtDone::Staged(stage(root, store, &text))),
-        ExtJob::Commit(s) => Some(ExtDone::Committed(
-            install::commit(root, &s).map(|folder| (*s, folder)),
-        )),
+        ExtJob::Stage(_) => None,
+        ExtJob::Commit(s) => Some(ExtDone::Committed(match install::commit(root, &s) {
+            Ok(folder) => Ok((*s, folder)),
+            Err(e) => {
+                // Not left in `.staging` until the next start.
+                install::discard(root, &s.folder);
+                Err(e)
+            }
+        })),
         ExtJob::Discard(folder) => {
             install::discard(root, &folder);
             None
@@ -112,20 +146,20 @@ fn run(root: &Path, store: &StoreSource, job: ExtJob) -> Option<ExtDone> {
     }
 }
 
-/// Stages what the person typed: a store link or id (fetched, its signatures checked against that id), or the
-/// full path of a folder, `.crx` or `.zip` file.
-pub fn stage(root: &Path, src: &StoreSource, text: &str) -> Result<Staged, String> {
+/// Stages what the person typed: the full path of a folder, `.crx` or `.zip` file, or (only with a store source) a
+/// store link or id (fetched, its signatures checked against that id).
+pub fn stage(root: &Path, src: Option<&StoreSource>, text: &str) -> Result<Staged, String> {
     if let Some(id) = store::store_id(text) {
+        let Some(src) = src else {
+            return Err(STORE_OFF.into());
+        };
         let url = store::crx_url(&src.endpoint, &id);
         let bytes = store::download(&url, store::MAX_DOWNLOAD, src.https_only)?;
         return install::stage_package(root, &bytes, Source::Store { id: id.clone() }, Some(&id));
     }
     let path = Path::new(text);
     if !path.is_absolute() {
-        return Err(
-            "not a Chrome Web Store link or id, nor the full path of a folder, .crx or .zip file"
-                .into(),
-        );
+        return Err("not the full path of a folder, .crx or .zip file".into());
     }
     if path.is_dir() {
         return install::stage_folder(root, path);
@@ -148,22 +182,22 @@ pub fn stage(root: &Path, src: &StoreSource, text: &str) -> Result<Staged, Strin
 mod tests {
     use super::*;
 
-    fn source() -> StoreSource {
-        StoreSource {
+    fn source() -> Option<StoreSource> {
+        Some(StoreSource {
             endpoint: "https://127.0.0.1:9/crx".into(),
             https_only: true,
-        }
+        })
     }
 
     #[test]
     fn text_that_is_neither_a_store_link_nor_a_full_path_is_refused() {
         let root = tempfile::tempdir().unwrap();
         for bad in ["dark reader", "ext", r"relative\folder"] {
-            let e = stage(root.path(), &source(), bad).unwrap_err();
-            assert!(e.contains("not a Chrome Web Store"), "{bad}: {e}");
+            let e = stage(root.path(), source().as_ref(), bad).unwrap_err();
+            assert!(e.contains("not the full path"), "{bad}: {e}");
         }
         let missing = root.path().join("nope");
-        let e = stage(root.path(), &source(), missing.to_str().unwrap()).unwrap_err();
+        let e = stage(root.path(), source().as_ref(), missing.to_str().unwrap()).unwrap_err();
         assert!(e.contains("no folder or file"), "{e}");
     }
 
@@ -196,12 +230,55 @@ mod tests {
     }
 
     #[test]
-    fn a_store_id_is_fetched_from_the_endpoint_and_refused_over_plain_http() {
+    fn a_store_id_is_refused_without_a_store_source_before_any_connection() {
+        // A real local server: with the store off, nothing connects to it, whatever the id.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let root = tempfile::tempdir().unwrap();
+        let id = "a".repeat(32);
+        for text in [
+            id.clone(),
+            format!("https://chromewebstore.google.com/detail/x/{id}"),
+        ] {
+            assert_eq!(stage(root.path(), None, &text).unwrap_err(), STORE_OFF);
+        }
+        assert!(listener.accept().is_err(), "a connection was made");
+    }
+
+    #[test]
+    fn a_store_id_with_a_plain_http_endpoint_is_refused_when_https_is_required() {
+        let root = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let src = StoreSource {
-            endpoint: "http://127.0.0.1:9/crx".into(),
+            endpoint: format!("http://{}/crx", listener.local_addr().unwrap()),
             https_only: true,
         };
-        assert!(stage(root.path(), &src, &"a".repeat(32)).is_err());
+        let e = stage(root.path(), Some(&src), &"a".repeat(32)).unwrap_err();
+        assert_eq!(e, "only an HTTPS address is fetched");
+        assert!(listener.accept().is_err(), "a connection was made");
+    }
+
+    #[test]
+    fn a_long_staging_never_holds_up_the_lists_write() {
+        let root = tempfile::tempdir().unwrap();
+        // A store endpoint that accepts and never answers: the staging thread waits on it.
+        let hang = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let src = StoreSource {
+            endpoint: format!("http://{}/crx", hang.local_addr().unwrap()),
+            https_only: false,
+        };
+        let (tx, _rx) = mpsc::channel();
+        let mut w = ExtWorker::start(root.path().to_path_buf(), Some(src), move |d| {
+            let _ = tx.send(d);
+        })
+        .unwrap();
+        w.send(ExtJob::Stage("a".repeat(32)));
+        std::thread::sleep(Duration::from_millis(200));
+        w.send(ExtJob::Save(fb_ext::Registry::default()));
+        w.close_within(Duration::from_secs(5));
+        assert!(w.handle.is_none(), "the list's thread did not end");
+        assert!(root.path().join(fb_ext::registry::REGISTRY_FILE).is_file());
+        drop(hang);
     }
 }
