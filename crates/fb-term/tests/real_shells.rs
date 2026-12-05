@@ -104,14 +104,7 @@ fn wait_cwd(rig: &Rig, dir: &Path, ms: u64) -> bool {
 }
 
 fn spawn_def(def: &ShellDef, dir: &Path) -> Rig {
-    let env = pty_env(
-        &std_env(),
-        Some(def.id.as_str()),
-        None,
-        None,
-        Some("tok"),
-        None,
-    );
+    let env = pty_env(&std_env(), Some(def.id.as_str()), &[]);
     let args: Vec<&str> = def.args.iter().map(String::as_str).collect();
     Rig::spawn(&def.exe, &args, dir, Some(env), 100, 30)
 }
@@ -123,7 +116,7 @@ fn any_row(rig: &Rig, pred: impl Fn(&str) -> bool) -> bool {
 #[test]
 fn cmd_reports_its_folder_with_osc_9_9() {
     let dir = temp_dir_named("flare-m2-cwd");
-    let env = pty_env(&std_env(), Some("cmd"), None, None, Some("tok"), None);
+    let env = pty_env(&std_env(), Some("cmd"), &[]);
     let rig = Rig::spawn(&sys_tools().cmd, &[], dir.path(), Some(env), 100, 30);
     assert!(
         wait_cwd(&rig, dir.path(), 10_000),
@@ -173,20 +166,21 @@ fn the_environment_reaches_the_shell() {
     let get = |k: &str| std::env::var(k).unwrap_or_default();
     let from = vec![
         ("CLAUDECODE".to_string(), "1".to_string()),
-        ("FB_TAB_ID".to_string(), "old".to_string()),
+        ("FB_TERM_ID".to_string(), "old".to_string()),
         ("TERM".to_string(), "dumb".to_string()),
         ("PATH".to_string(), get("PATH")),
         ("SystemRoot".to_string(), get("SystemRoot")),
         ("ComSpec".to_string(), get("ComSpec")),
     ];
-    let env = pty_env(&from, Some("cmd"), None, None, Some("tok-7"), None);
+    let mut env = pty_env(&from, Some("cmd"), &["FB_TERM_ID"]);
+    env.push(("FB_TERM_ID".to_string(), "tok-7".to_string()));
     let rig = Rig::spawn(&sys_tools().cmd, &[], dir.path(), Some(env), 100, 30);
     assert!(
         wait_cwd(&rig, dir.path(), 10_000),
         "cmd never reached its prompt; screen {:?}",
         rig.screen()
     );
-    rig.type_str("echo [%TERM%][%COLORTERM%][%FB_TAB_ID%][%CLAUDECODE%]\r");
+    rig.type_str("echo [%TERM%][%COLORTERM%][%FB_TERM_ID%][%CLAUDECODE%]\r");
     let want = "[xterm-256color][truecolor][tok-7][%CLAUDECODE%]";
     assert!(
         rig.wait_for(10_000, |e| {
@@ -233,7 +227,7 @@ fn the_cd_line_moves_cmd() {
 #[test]
 fn a_cmd_prompt_with_text_typed_is_not_mistaken_for_a_report() {
     let dir = temp_dir_named("flare-m2-typed");
-    let env = pty_env(&std_env(), Some("cmd"), None, None, Some("tok"), None);
+    let env = pty_env(&std_env(), Some("cmd"), &[]);
     let rig = Rig::spawn(&sys_tools().cmd, &[], dir.path(), Some(env), 100, 30);
     assert!(wait_cwd(&rig, dir.path(), 10_000), "no first Cwd");
     rig.wait_quiet(300);

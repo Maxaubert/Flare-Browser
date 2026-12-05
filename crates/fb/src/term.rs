@@ -24,6 +24,7 @@ use fb_render::raster::{DEFAULT_FAMILIES, Rasterizer};
 use fb_term::emulator::{DecorReq, Emulator, TermEvent};
 use fb_term::keys::KeyEvent;
 use fb_term::link_scan::LinkTarget;
+use fb_term::link_target::LinkAction;
 use fb_term::pty::{PortableSpawner, PtyProcess, PtySpawner, SpawnSpec};
 
 /// The longest paste written to a shell, in UTF-16 units (a bigger clipboard text is refused).
@@ -92,17 +93,11 @@ fn pick_shell(e2e: bool) -> Option<(String, String, Vec<String>)> {
     Some((def.id.clone(), def.exe.clone(), args))
 }
 
-/// The shell's environment: this process's, with the terminal's own TERM and COLORTERM, and the tab's id as
-/// `FB_TERM_ID`.
-fn shell_env(id: u64) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| {
-            let up = k.to_ascii_uppercase();
-            up != "TERM" && up != "COLORTERM" && up != fb_win::names::ENV_TERM_ID
-        })
-        .collect();
-    env.push(("TERM".into(), "xterm-256color".into()));
-    env.push(("COLORTERM".into(), "truecolor".into()));
+/// The shell's environment: this process's through `fb_shells::env::pty_env` (another app's session and tab
+/// variables dropped, the terminal's own TERM and COLORTERM), with the tab's id as `FB_TERM_ID`.
+fn shell_env(id: u64, shell_id: &str) -> Vec<(String, String)> {
+    let from: Vec<(String, String)> = std::env::vars().collect();
+    let mut env = fb_shells::env::pty_env(&from, Some(shell_id), &[fb_win::names::ENV_TERM_ID]);
     env.push((fb_win::names::ENV_TERM_ID.into(), id.to_string()));
     env
 }
@@ -302,7 +297,7 @@ fn run_shell(
         exe,
         args,
         cwd: home_dir(),
-        env: shell_env(id),
+        env: shell_env(id, &shell_id),
         cols,
         rows,
     };
@@ -805,11 +800,9 @@ impl Panel {
         match kind {
             PointerKind::Down => {
                 if ctrl {
-                    open = emu.link_at_view(row, col).and_then(|m| match m.target {
-                        LinkTarget::Web(u) => Some(u),
-                        LinkTarget::Osc8 { uri } => Some(uri),
-                        LinkTarget::Path { .. } => None,
-                    });
+                    open = emu
+                        .link_at_view(row, col)
+                        .and_then(|m| link_to_open(&m.target, emu.shown_for(&m).as_deref()));
                 }
                 emu.sel_clear();
                 self.anchor = Some((abs, col));
@@ -985,6 +978,18 @@ fn conpty_state() -> serde_json::Value {
     }
 }
 
+/// The address a Ctrl+click on a link opens as a browser tab, if any. Only an http or https address passes
+/// (`fb_term::link_target::click_action`: an OSC 8 link's target and the address its label shows are both
+/// checked), and then the same check as an address handed over by a second launch (`fb_web::url::normalize_url`:
+/// no login in the address, at most `TARGET_MAX` characters). A file path, `file:`, `javascript:`, `data:` or a
+/// browser page opens nothing: any program's output can print such a link.
+fn link_to_open(target: &LinkTarget, shown: Option<&str>) -> Option<String> {
+    match fb_term::link_target::click_action(target, shown, None, 0) {
+        LinkAction::OpenUrl(u) => fb_web::url::normalize_url(&u).ok(),
+        LinkAction::OpenPath { .. } | LinkAction::Nothing => None,
+    }
+}
+
 /// A pointer event on the terminal body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerKind {
@@ -996,6 +1001,64 @@ pub enum PointerKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn osc8(uri: &str) -> LinkTarget {
+        LinkTarget::Osc8 { uri: uri.into() }
+    }
+
+    #[test]
+    fn a_ctrl_click_opens_only_web_addresses() {
+        assert_eq!(
+            link_to_open(&LinkTarget::Web("https://example.com/a".into()), None).as_deref(),
+            Some("https://example.com/a")
+        );
+        assert_eq!(
+            link_to_open(&osc8("http://127.0.0.1:8080/x"), None).as_deref(),
+            Some("http://127.0.0.1:8080/x")
+        );
+        for bad in [
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "edge://settings",
+            "about:config",
+            "ms-settings:privacy",
+            "http://user:pass@example.com/",
+        ] {
+            assert_eq!(link_to_open(&osc8(bad), None), None, "{bad}");
+            assert_eq!(
+                link_to_open(&LinkTarget::Web(bad.into()), None),
+                None,
+                "{bad}"
+            );
+        }
+        // A label that shows another web address opens the address it shows.
+        assert_eq!(
+            link_to_open(
+                &osc8("https://other.example/"),
+                Some("https://shown.example/p")
+            )
+            .as_deref(),
+            Some("https://shown.example/p")
+        );
+        let long = format!(
+            "https://example.com/{}",
+            "a".repeat(fb_web::url::TARGET_MAX)
+        );
+        assert_eq!(link_to_open(&osc8(&long), None), None);
+        assert_eq!(
+            link_to_open(
+                &LinkTarget::Path {
+                    text: "C:/x.txt".into(),
+                    line: None,
+                    col: None,
+                    alts: Vec::new(),
+                },
+                None
+            ),
+            None
+        );
+    }
 
     #[test]
     fn slint_keys_become_the_encoders_keys() {

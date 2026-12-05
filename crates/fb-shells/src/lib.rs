@@ -5,5 +5,4 @@ pub mod list;
 pub mod paste;
 pub mod prompt;
 pub mod ps_quote;
-pub mod resume;
 pub mod sys;

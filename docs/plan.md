@@ -244,6 +244,11 @@ Acceptance checks:
 - The detached window in e2e mode is also off-screen and unfocusable.
 - The ConPTY hashes match the pinned values.
 
+Note (2026-12-05, review of PR 8): `fb-proc` was dropped. Its only callers were the macOS parts of `fb-shells` and the
+`fb-term` tests, which this Windows app never builds, so the crate was compiled and tested for nothing. The
+terminal's process cleanup is the kill-on-close job in `fb-term`'s pty code. The agent parts of `fb-shells`
+(`resume.rs`, and the control pipe, tab token, MCP and plugin variables of `env.rs`) were removed too.
+
 ### PR 9: `feat/extensions`
 
 Scope:

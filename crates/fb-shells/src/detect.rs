@@ -110,8 +110,6 @@ impl Probe for RealProbe {
                     .status(); // sync-ok: runs on a worker, after the probe timed out
                     let _ = tree;
                 }
-                #[cfg(not(windows))]
-                fb_proc::signal_group(child.id(), fb_proc::Signal::Kill);
                 let _ = child.kill();
                 let _ = child.wait(); // sync-ok: runs on a worker, reaps the killed probe
                 break None;
@@ -428,33 +426,6 @@ mod tests {
         let r = p.run(&sys.cmd, &["/c", "ping -n 6 127.0.0.1 >nul"]);
         assert!(!r.ok);
         assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn real_probe_times_out_and_kills_the_child_and_its_children() {
-        let p = RealProbe {
-            timeout: Duration::from_millis(300),
-        };
-        let dir = std::env::temp_dir().join(format!("flare-probe-{}", std::process::id()));
-        let _ = std::fs::create_dir(&dir);
-        let pidfile = dir.join("grandchild.pid");
-        let script = format!("/bin/sleep 30 & echo $! > '{}'; wait", pidfile.display());
-        let t = Instant::now();
-        let r = p.run("/bin/sh", &["-c", &script]);
-        assert!(!r.ok);
-        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
-        let grandchild: u32 = std::fs::read_to_string(&pidfile)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let gone = fb_proc::wait_for_exit(grandchild, Duration::from_secs(3));
-        if !gone {
-            fb_proc::signal(grandchild, fb_proc::Signal::Kill);
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(gone, "the probe's child outlived the timeout");
     }
 
     #[cfg(not(windows))]

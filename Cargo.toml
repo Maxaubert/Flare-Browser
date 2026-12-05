@@ -4,7 +4,6 @@ members = [
     "crates/fb",
     "crates/fb-adblock",
     "crates/fb-ext",
-    "crates/fb-proc",
     "crates/fb-render",
     "crates/fb-shells",
     "crates/fb-store",
