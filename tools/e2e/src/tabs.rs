@@ -357,6 +357,7 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "sidebar"}))?;
     let s = run.wait_for("the page after a collapse", WAIT, |s| {
         s["sidebar"]["mode"] == "collapsed"
+            && s["sidebar"]["sliding"] == false
             && placed_right(s)
             && s["ui"]["page_rect"][0].as_i64().unwrap_or(i64::MAX) < x0
     })?;
@@ -390,7 +391,7 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
     })?;
     run.cmd(json!({"do": "sidebar"}))?;
     let s2 = run.wait_for("the page after expanding again", WAIT, |s| {
-        s["sidebar"]["mode"] == "expanded" && placed_right(s)
+        s["sidebar"]["mode"] == "expanded" && s["sidebar"]["sliding"] == false && placed_right(s)
     })?;
     check(
         s2["ui"]["page_rect"][0].as_i64() == Some(x0),
@@ -398,6 +399,188 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
         &s2,
     )?;
     check_park(&s2)?;
+    run.quit()
+}
+
+/// The sidebar's width (logical pixels) at rest: the rail and the full width (`side_slide.rs`).
+const RAIL_W: f64 = 48.0;
+const FULL_W: f64 = 224.0;
+
+/// CSS `cubic-bezier(0.16, 1, 0.3, 1)` at time fraction `t` (Flare's sidebar curve), worked out here on its own so
+/// the check does not take the app's word for it.
+fn flare_curve(t: f64) -> f64 {
+    let at = |a: f64, b: f64, s: f64| {
+        3.0 * a * (1.0 - s).powi(2) * s + 3.0 * b * (1.0 - s) * s * s + s.powi(3)
+    };
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..60 {
+        let mid = (lo + hi) / 2.0;
+        if at(0.16, 0.3, mid) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    at(1.0, 1.0, (lo + hi) / 2.0)
+}
+
+/// `tabs-sidebar-slide` (PR 11): the sidebar slides between the rail and the full width both ways, on Flare's
+/// curve, and the page's view follows the page area at every step (held at an offset for the check).
+pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let s = run.wait_for("the page placed", WAIT, placed_right)?;
+    check(
+        s["sidebar"]["now"].as_f64() == Some(FULL_W) && s["sidebar"]["sliding"] == false,
+        "the sidebar starts at its full width, still",
+        &s,
+    )?;
+    for (word, from, to) in [("collapsed", FULL_W, RAIL_W), ("expanded", RAIL_W, FULL_W)] {
+        // The slide held 60 ms into its 240: a width between the two, and the page's view where the page area
+        // is now (it follows each step, no still).
+        run.cmd(json!({"do": "sidebar-at", "ms": 60}))?;
+        let mid = run.wait_for(&format!("the sidebar mid-slide ({word})"), WAIT, |s| {
+            let now = s["sidebar"]["now"].as_f64().unwrap_or(from);
+            s["sidebar"]["mode"] == word
+                && s["sidebar"]["sliding"] == true
+                && now > from.min(to) + 1.0
+                && now < from.max(to) - 1.0
+                && placed_right(s)
+        })?;
+        let now = mid["sidebar"]["now"].as_f64().unwrap_or(0.0);
+        // Flare's curve, cubic-bezier(0.16, 1, 0.3, 1), at 60 of 240 ms (the hold puts it exactly there).
+        let k = (now - from) / (to - from);
+        let want = flare_curve(60.0 / 240.0);
+        check(
+            (k - want).abs() < 0.01,
+            &format!(
+                "{word}: the curve is Flare's (at 60 ms: {k:.3} of the way, the curve says {want:.3})"
+            ),
+            &mid,
+        )?;
+        check(
+            mid["overlay"]["still_shown"] == false && mid["probe"]["visible"] == true,
+            &format!("{word}: the page stays live while it slides"),
+            &mid,
+        )?;
+        println!(
+            "  {word}: at 60 ms the sidebar is {now:.1} px wide ({k:.2} of the way), the page follows"
+        );
+        run.cmd(json!({"do": "sidebar-hold", "ms": null}))?;
+        let end = run.wait_for(&format!("the slide's end ({word})"), WAIT, |s| {
+            s["sidebar"]["sliding"] == false && placed_right(s)
+        })?;
+        check(
+            end["sidebar"]["now"].as_f64() == Some(to),
+            &format!("{word}: the slide ends at its rest width"),
+            &end,
+        )?;
+        let side_w = end["sidebar"]["width"].as_i64().unwrap_or(-1);
+        check(
+            end["ui"]["page_rect"][0].as_i64() == Some(side_w),
+            &format!("{word}: the page starts where the sidebar ends"),
+            &end,
+        )?;
+    }
+    // A slide left to run on its own ends too (the frames or the fallback step drive it).
+    run.cmd(json!({"do": "sidebar"}))?;
+    let s = run.wait_for("a free slide's end", WAIT, |s| {
+        s["sidebar"]["mode"] == "collapsed"
+            && s["sidebar"]["sliding"] == false
+            && s["sidebar"]["now"].as_f64() == Some(RAIL_W)
+            && placed_right(s)
+    })?;
+    // It went there in steps, not in one jump: frames or the fallback tick showed widths between the rests.
+    let steps = &s["sidebar"]["steps"];
+    let between = steps["between"].as_u64().unwrap_or(0);
+    check(
+        between >= 2,
+        &format!("the free slide jumped instead of sliding (steps {steps})"),
+        &s,
+    )?;
+    println!(
+        "  a free slide: {} frames, {} ticks, {between} widths between the rests",
+        steps["frames"], steps["ticks"]
+    );
+    // Once nothing is owed the 16 ms fallback timer stops: after a free slide, after a slide held past its end and
+    // let go, and after two toggles in a row.
+    let idle = |s: &Value| s["sidebar"]["sliding"] == false && s["sidebar"]["timer"] == false;
+    run.wait_for("the fallback timer stopped after a free slide", WAIT, idle)?;
+    run.cmd(json!({"do": "sidebar-at", "ms": 400}))?;
+    run.cmd(json!({"do": "sidebar-hold", "ms": null}))?;
+    run.wait_for(
+        "the fallback timer stopped after a hold past the end",
+        WAIT,
+        |s| idle(s) && s["sidebar"]["now"].as_f64() == Some(FULL_W),
+    )?;
+    run.cmd(json!({"do": "sidebar"}))?;
+    run.cmd(json!({"do": "sidebar"}))?;
+    let s = run.wait_for("the fallback timer stopped after two toggles", WAIT, |s| {
+        idle(s) && s["sidebar"]["now"].as_f64() == Some(FULL_W)
+    })?;
+    println!("  the fallback timer stops once nothing is owed");
+    check_park(&s)?;
+    run.quit()
+}
+
+/// `toolbar-right` (PR 11): the tools (extensions, shield, downloads, terminal) sit at the top row's right end, right
+/// next to the window buttons, at any width.
+pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    // Each width: the tools' left end, their width and the window's width (logical).
+    let mut seen: Vec<(f64, f64, f64)> = Vec::new();
+    // 900 x 600 and 640 x 480 logical pixels (above the 560 x 400 floor, inside a small screen), in device pixels.
+    let scale = run
+        .state()
+        .and_then(|s| s["ui"]["scale"].as_f64())
+        .unwrap_or(1.0);
+    for (lw, lh) in [(900.0, 600.0), (640.0, 480.0)] {
+        let (w, h) = ((lw * scale).round() as i64, (lh * scale).round() as i64);
+        run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
+        let s = run.wait_for(&format!("the window at {w} x {h}"), WAIT, |s| {
+            let got = |i: usize| s["ui"]["window"][i].as_i64().unwrap_or(-100);
+            (got(0) - w).abs() <= 2 && (got(1) - h).abs() <= 2 && placed_right(s)
+        })?;
+        let t = &s["toolbar"];
+        let (ext_x, right, buttons_x) = (
+            t["ext_x"].as_f64().unwrap_or(-1.0),
+            t["right"].as_f64().unwrap_or(-1.0),
+            t["window_buttons_x"].as_f64().unwrap_or(-1.0),
+        );
+        let win_w = s["ui"]["window"][0].as_f64().unwrap_or(0.0) / scale;
+        check(
+            buttons_x > 0.0 && (buttons_x - right).abs() <= 6.0 && right <= buttons_x + 0.5,
+            &format!(
+                "{w}: the terminal button ends right at the window buttons ({right} vs {buttons_x})"
+            ),
+            &s,
+        )?;
+        check(
+            ext_x > 0.0 && ext_x < right,
+            &format!("{w}: the tools are laid out ({ext_x} to {right})"),
+            &s,
+        )?;
+        println!(
+            "  {w} x {h}: tools from {ext_x:.0} to {right:.0}, window buttons at {buttons_x:.0}"
+        );
+        if seen.is_empty() {
+            check(
+                ext_x > win_w * 0.5,
+                &format!("{w}: the tools sit at the row's right end (from {ext_x} of {win_w})"),
+                &s,
+            )?;
+        }
+        if let Some(&(x0, tw0, ww0)) = seen.first() {
+            // The tools move as one block with the window's right edge, the field takes the rest.
+            check(
+                ((right - ext_x) - tw0).abs() < 1.0 && ((x0 - ext_x) - (ww0 - win_w)).abs() < 1.5,
+                &format!(
+                    "{w}: the tools moved with the right edge ({x0} to {ext_x}, window {ww0} to {win_w})"
+                ),
+                &s,
+            )?;
+        }
+        seen.push((ext_x, right - ext_x, win_w));
+    }
     run.quit()
 }
 

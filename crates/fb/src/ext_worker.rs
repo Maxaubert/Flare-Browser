@@ -4,7 +4,7 @@
 //! back through `done`, which queues them to the UI thread.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -14,8 +14,9 @@ use fb_ext::store;
 
 use crate::extensions::{ExtDone, ExtJob};
 
-/// Where store installs come from: the endpoint, and whether plain HTTP is refused. Install by store id is off
-/// (no source) until Max says yes to it (spec section 14); only the e2e names a local endpoint.
+/// Where store installs come from: the endpoint, and whether plain HTTP is refused. A normal run has the Chrome Web
+/// Store's (HTTPS only; Max's yes, 2026-12-05); an e2e run only its own local endpoint, or none (no source: install
+/// by store id is off).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreSource {
     pub endpoint: String,
@@ -29,6 +30,8 @@ pub struct ExtWorker {
     tx: Option<mpsc::Sender<ExtJob>>,
     stage_tx: Option<mpsc::Sender<String>>,
     handle: Option<JoinHandle<()>>,
+    /// The engine's version once the backend reported it ([`ExtWorker::engine_version`]): the store is told it.
+    engine: Arc<OnceLock<String>>,
 }
 
 impl ExtWorker {
@@ -39,15 +42,22 @@ impl ExtWorker {
         done: impl Fn(ExtDone) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         let done = Arc::new(done);
+        let engine = Arc::new(OnceLock::<String>::new());
         let (stage_tx, stage_rx) = mpsc::channel::<String>();
         {
-            let (root, done) = (root.clone(), Arc::clone(&done));
+            let (root, done, engine) = (root.clone(), Arc::clone(&done), Arc::clone(&engine));
             // Left behind at the end (the process ends): a download may run for minutes.
             std::thread::Builder::new()
                 .name("fb-ext-stage".into())
                 .spawn(move || {
                     for text in stage_rx {
-                        done(ExtDone::Staged(stage(&root, store.as_ref(), &text)));
+                        let version = store::prod_version(engine.get().map(String::as_str));
+                        done(ExtDone::Staged(stage(
+                            &root,
+                            store.as_ref(),
+                            &version,
+                            &text,
+                        )));
                     }
                 })?;
         }
@@ -65,7 +75,16 @@ impl ExtWorker {
             tx: Some(tx),
             stage_tx: Some(stage_tx),
             handle: Some(handle),
+            engine,
         })
+    }
+
+    /// The engine's version, as the backend reported it (the WebView2 runtime's): store fetches from now on ask
+    /// for the newest package that this Chrome version runs. Only the first report counts.
+    pub fn engine_version(&self, version: &str) {
+        if self.engine.get().is_none() {
+            let _ = self.engine.set(version.to_string());
+        }
     }
 
     pub fn send(&self, job: ExtJob) {
@@ -147,13 +166,18 @@ fn run(root: &Path, job: ExtJob) -> Option<ExtDone> {
 }
 
 /// Stages what the person typed: the full path of a folder, `.crx` or `.zip` file, or (only with a store source) a
-/// store link or id (fetched, its signatures checked against that id).
-pub fn stage(root: &Path, src: Option<&StoreSource>, text: &str) -> Result<Staged, String> {
+/// store link or id (fetched for the Chrome version `prodversion`, its signatures checked against that id).
+pub fn stage(
+    root: &Path,
+    src: Option<&StoreSource>,
+    prodversion: &str,
+    text: &str,
+) -> Result<Staged, String> {
     if let Some(id) = store::store_id(text) {
         let Some(src) = src else {
             return Err(STORE_OFF.into());
         };
-        let url = store::crx_url(&src.endpoint, &id);
+        let url = store::crx_url(&src.endpoint, &id, prodversion);
         let bytes = store::download(&url, store::MAX_DOWNLOAD, src.https_only)?;
         return install::stage_package(root, &bytes, Source::Store { id: id.clone() }, Some(&id));
     }
@@ -193,11 +217,17 @@ mod tests {
     fn text_that_is_neither_a_store_link_nor_a_full_path_is_refused() {
         let root = tempfile::tempdir().unwrap();
         for bad in ["dark reader", "ext", r"relative\folder"] {
-            let e = stage(root.path(), source().as_ref(), bad).unwrap_err();
+            let e = stage(root.path(), source().as_ref(), store::PROD_VERSION, bad).unwrap_err();
             assert!(e.contains("not the full path"), "{bad}: {e}");
         }
         let missing = root.path().join("nope");
-        let e = stage(root.path(), source().as_ref(), missing.to_str().unwrap()).unwrap_err();
+        let e = stage(
+            root.path(),
+            source().as_ref(),
+            store::PROD_VERSION,
+            missing.to_str().unwrap(),
+        )
+        .unwrap_err();
         assert!(e.contains("no folder or file"), "{e}");
     }
 
@@ -240,7 +270,10 @@ mod tests {
             id.clone(),
             format!("https://chromewebstore.google.com/detail/x/{id}"),
         ] {
-            assert_eq!(stage(root.path(), None, &text).unwrap_err(), STORE_OFF);
+            assert_eq!(
+                stage(root.path(), None, store::PROD_VERSION, &text).unwrap_err(),
+                STORE_OFF
+            );
         }
         assert!(listener.accept().is_err(), "a connection was made");
     }
@@ -254,7 +287,13 @@ mod tests {
             endpoint: format!("http://{}/crx", listener.local_addr().unwrap()),
             https_only: true,
         };
-        let e = stage(root.path(), Some(&src), &"a".repeat(32)).unwrap_err();
+        let e = stage(
+            root.path(),
+            Some(&src),
+            store::PROD_VERSION,
+            &"a".repeat(32),
+        )
+        .unwrap_err();
         assert_eq!(e, "only an HTTPS address is fetched");
         assert!(listener.accept().is_err(), "a connection was made");
     }
@@ -280,5 +319,41 @@ mod tests {
         assert!(w.handle.is_none(), "the list's thread did not end");
         assert!(root.path().join(fb_ext::registry::REGISTRY_FILE).is_file());
         drop(hang);
+    }
+
+    #[test]
+    fn the_store_is_told_the_engines_version_and_a_204_says_none_runs_here() {
+        use std::io::{Read, Write};
+        let root = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let src = StoreSource {
+            endpoint: format!("http://{}/crx", listener.local_addr().unwrap()),
+            https_only: false,
+        };
+        let seen = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        let (tx, rx) = mpsc::channel();
+        let mut w = ExtWorker::start(root.path().to_path_buf(), Some(src), move |d| {
+            let _ = tx.send(d);
+        })
+        .unwrap();
+        w.engine_version("143.0.3650.75");
+        w.engine_version("1.0.0.0");
+        w.send(ExtJob::Stage("a".repeat(32)));
+        let ExtDone::Staged(Err(e)) = rx.recv_timeout(Duration::from_secs(10)).unwrap() else {
+            panic!("staged from a 204");
+        };
+        assert!(
+            e.contains("no version of this extension that runs here"),
+            "{e}"
+        );
+        let request = seen.join().unwrap();
+        assert!(request.contains("prodversion=143.0.0.0&"), "{request}");
+        w.close_within(Duration::from_secs(5));
     }
 }

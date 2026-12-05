@@ -27,6 +27,7 @@ mod png_image;
 mod rc_text;
 mod shell;
 mod shield;
+mod side_slide;
 mod sleep_settings;
 mod term;
 mod term_glue;
@@ -310,6 +311,24 @@ struct Ctl {
     ext_shown: Option<(u64, Option<String>)>,
     /// Each extension icon file, decoded once.
     ext_icons: HashMap<std::path::PathBuf, Option<slint::Image>>,
+    /// The sidebar's slide (PR 11): its width, eased frame by frame, on the clock that starts at `slide_t0`.
+    slide: side_slide::SideSlide,
+    slide_t0: Instant,
+    /// Steps the slide when no frame comes (a window that is not drawn); frames step it otherwise.
+    slide_timer: slint::Timer,
+    /// The e2e holds the slide at an offset for a check: no frame moves it until released.
+    slide_held: bool,
+    /// The steps of the last slide, for the e2e: by a frame, by the fallback tick, and how many of them showed a
+    /// width strictly between the two rests.
+    slide_steps: SlideSteps,
+}
+
+/// The steps one slide took (e2e).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlideSteps {
+    pub frames: u32,
+    pub ticks: u32,
+    pub between: u32,
 }
 
 /// The records' rows the window shows now.
@@ -600,6 +619,10 @@ impl Ctl {
 
     /// Hands what the shell wants of the extensions' thread to it.
     fn dispatch_ext(&mut self) {
+        // The engine's version, once the backend reported it: the store is asked for packages it runs.
+        if let (Some(w), Some(v)) = (&self.ext_worker, self.shell.runtime()) {
+            w.engine_version(v);
+        }
         for job in self.shell.take_ext_jobs() {
             match &self.ext_worker {
                 Some(w) => w.send(job),
@@ -758,7 +781,9 @@ impl Ctl {
         }
         let live: std::collections::HashSet<&str> = v.rows.iter().map(|r| r.id.as_str()).collect();
         self.icons.retain(|id, _| live.contains(id.as_str()));
-        app.set_collapsed(v.sidebar == SidebarMode::Collapsed);
+        let collapsed = v.sidebar == SidebarMode::Collapsed;
+        app.set_collapsed(collapsed);
+        self.aim_slide(&app, collapsed);
         app.set_carrying(self.shell.dragging());
         app.set_url(v.address.as_str().into());
         // Another tab in front: the field shows its address, even while it holds the keys (the text typed
@@ -806,6 +831,7 @@ impl Ctl {
             app.set_still(img);
         }
         app.set_show_still(v.show_still);
+        app.set_store_add(v.store_add);
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
         self.show_extensions(&app, &v);
@@ -815,6 +841,126 @@ impl Ctl {
         self.dispatch_adblock();
         self.persist();
         self.write_state();
+    }
+
+    // ---- the sidebar's slide (PR 11, Flare's audit V3) ----
+
+    /// The slide's clock: fractional ms since the controller was made.
+    fn slide_now(&self) -> f64 {
+        self.slide_t0.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// The sidebar's mode reached the window: its width heads for the new rest. A slide shows its start until its
+    /// first frame takes the time ([`Ctl::on_frame`]). Outside the e2e, Windows' "animation effects" off jumps.
+    fn aim_slide(&mut self, app: &AppWindow, collapsed: bool) {
+        // Windows is asked only when the rest changes (every `sync` comes here).
+        let changes = self.slide.target() != Some(side_slide::rest(collapsed));
+        let reduced = changes && !self.e2e && animations_off();
+        let owed = self.slide.aim(collapsed, reduced);
+        if changes {
+            self.slide_steps = SlideSteps::default();
+        }
+        app.set_side_w_now(self.slide.shown());
+        app.set_side_sliding(self.slide.running());
+        if owed {
+            ask_frame(app);
+            self.start_slide_timer();
+        } else if !self.slide_held {
+            // Toggled back before the first frame, or a jump: nothing owed, so the fallback step stops.
+            self.slide_timer.stop();
+        }
+    }
+
+    /// A frame begins: a slide that has not started starts now, and the width takes its place on the curve at
+    /// this moment (`tick`: the fallback timer's step, not a frame). True while the slide owes more frames.
+    fn on_frame(&mut self, tick: bool) -> bool {
+        if self.slide_held {
+            return false;
+        }
+        if !self.slide.running() {
+            // Nothing to step (the slide ended or was undone elsewhere): the fallback step need not tick on.
+            self.slide_timer.stop();
+            return false;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        let w = self.slide.frame(self.slide_now());
+        app.set_side_w_now(w);
+        let steps = &mut self.slide_steps;
+        if tick {
+            steps.ticks += 1;
+        } else {
+            steps.frames += 1;
+        }
+        let w = f64::from(w);
+        if w > side_slide::RAIL_W + 0.5 && w < side_slide::FULL_W - 0.5 {
+            steps.between += 1;
+        }
+        let more = self.slide.running();
+        if !more {
+            self.slide_timer.stop();
+            app.set_side_sliding(false);
+            // The terminal's grid was held at its size during the slide: it fits once now, to the boxes of the
+            // last width (laid out here first: `content-moved` would come only after this frame).
+            self.layout_terminal();
+            self.term_tick();
+            self.write_state();
+        }
+        more
+    }
+
+    /// The e2e's check at an offset: Some(ms) puts a running slide ms into its time and holds it there until None
+    /// lets it go on.
+    fn hold_slide(&mut self, ms: Option<f64>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        match ms {
+            Some(ms) => {
+                let w = self.slide.place(self.slide_now(), ms.max(0.0));
+                app.set_side_w_now(w);
+                self.slide_held = true;
+            }
+            None => {
+                self.slide_held = false;
+                if self.slide.running() {
+                    ask_frame(&app);
+                    self.start_slide_timer();
+                } else {
+                    // Held past its end: it has arrived, the fallback step stops and the docked terminal fits.
+                    self.slide_timer.stop();
+                    app.set_side_sliding(false);
+                    self.layout_terminal();
+                    self.term_tick();
+                }
+            }
+        }
+    }
+
+    /// Steps the slide every 16 ms besides the frames: a window that is not drawn (the parked e2e window may get
+    /// no frames) still slides, and a frame that comes steps it at its own time anyway.
+    fn start_slide_timer(&mut self) {
+        if self.slide_timer.running() {
+            return;
+        }
+        self.slide_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(SLIDE_STEP_MS),
+            || {
+                if step_slide(true) {
+                    CTL.with(|c| {
+                        if let Some(app) = c
+                            .borrow()
+                            .as_ref()
+                            .and_then(|c| c.try_borrow().ok().and_then(|c| c.app.upgrade()))
+                        {
+                            ask_frame(&app);
+                        }
+                    });
+                }
+            },
+        );
     }
 
     /// Hands the session to its store when it changed since the last save (written on a short delay).
@@ -971,6 +1117,33 @@ impl Ctl {
             extensions_shown: app.get_extensions_open(),
             extensions_focused: app.get_extensions_focused(),
             ext_row: (app.get_ext_row_x(), app.get_ext_row_y()),
+            sidebar_sliding: app.get_side_sliding(),
+            sidebar_now: app.get_side_w_now(),
+            sidebar_steps: (
+                self.slide_steps.frames,
+                self.slide_steps.ticks,
+                self.slide_steps.between,
+            ),
+            sidebar_timer: self.slide_timer.running(),
+            tools: (
+                app.get_tools_ext_x(),
+                app.get_tools_right(),
+                app.get_window_buttons_x(),
+            ),
+            store_add: app.get_store_add(),
+            store_btn: [
+                app.get_store_btn_x(),
+                app.get_store_btn_y(),
+                app.get_store_btn_w(),
+                app.get_store_btn_h(),
+            ],
+            bar_right: app.get_bar_right(),
+            ext_get_btn: [
+                app.get_ext_get_x(),
+                app.get_ext_get_y(),
+                app.get_ext_get_w(),
+                app.get_ext_get_h(),
+            ],
             cmd_done: self.cmd_done,
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
@@ -1333,6 +1506,35 @@ impl Ctl {
                 let acts = self.shell.ext_options(i);
                 self.apply(acts);
             }
+            // A left click through the window at the middle of the button's box, where the bar or the page draws
+            // it, so its TouchArea and callback run as for the person's click. A button that is hidden or has no
+            // width gets no click (the runner then sees nothing happen).
+            Cmd::StoreAdd => {
+                let (w, h) = (app.get_store_btn_w(), app.get_store_btn_h());
+                if app.get_store_add() && w > 0.0 {
+                    click_at(
+                        &app,
+                        app.get_store_btn_x() + w / 2.0,
+                        app.get_store_btn_y() + h / 2.0,
+                    );
+                }
+            }
+            Cmd::ExtGet => {
+                let (w, h) = (app.get_ext_get_w(), app.get_ext_get_h());
+                if w > 0.0 {
+                    click_at(
+                        &app,
+                        app.get_ext_get_x() + w / 2.0,
+                        app.get_ext_get_y() + h / 2.0,
+                    );
+                }
+            }
+            Cmd::SlideHold(ms) => self.hold_slide(ms.map(f64::from)),
+            Cmd::SidebarAt(ms) => {
+                self.shell.toggle_sidebar();
+                self.sync();
+                self.hold_slide(Some(f64::from(ms)));
+            }
             // A left click through the window on the extension button at place `i` (where the bar draws it), so its
             // TouchArea and callback run as for the person's click.
             Cmd::ExtAction(i) => {
@@ -1502,6 +1704,43 @@ fn with_ctl(f: impl FnOnce(&mut Ctl) + 'static) {
     }
 }
 
+/// The slide's fallback step when no frame comes (Flare's `SLIDE_STEP_MS`).
+const SLIDE_STEP_MS: u64 = 16;
+
+/// A frame begins (or the fallback timer ticks): the sidebar's slide takes its place. True while it owes more
+/// frames. A busy controller skips this one; the next frame or tick steps it.
+fn step_slide(tick: bool) -> bool {
+    CTL.with(|c| {
+        c.borrow()
+            .as_ref()
+            .and_then(|c| c.try_borrow_mut().ok().map(|mut c| c.on_frame(tick)))
+            .unwrap_or(false)
+    })
+}
+
+/// Asks for a frame at once, straight from the OS window: Slint's own request waits for its frame timer.
+fn ask_frame(app: &AppWindow) {
+    let os = app
+        .window()
+        .with_winit_window(|w| w.request_redraw())
+        .is_some();
+    if !os {
+        app.window().request_redraw();
+    }
+}
+
+/// Windows' "Animation effects" are off (Settings, Accessibility, Visual effects): the sidebar jumps.
+fn animations_off() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut on: i32 = 1;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL into the pointed-to i32, which lives for the call.
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    ok != 0 && on == 0
+}
+
 /// What lives as long as the event loop: the timers and the hand-off pipe.
 struct Live {
     _timers: Vec<slint::Timer>,
@@ -1530,7 +1769,7 @@ fn run(
         .map_err(|e| format!("the window backend: {e}"))?;
     let app = AppWindow::new().map_err(|e| format!("the window: {e}"))?;
     let placed = place_window(&app, profile, e2e);
-    reapply_on_scale_change(&app, placed.clone().filter(|w| !w.maximised), e2e);
+    wire_winit_events(&app, placed.clone().filter(|w| !w.maximised), e2e);
     app.show()
         .map_err(|e| format!("the window could not show: {e}"))?;
     // Maximised once it exists (never under --e2e: that would show and activate the parked window).
@@ -1679,17 +1918,22 @@ impl<T> Reapply<T> {
     }
 }
 
-/// Sets the saved logical size (and outside the e2e the saved place) once more when the window's scale
-/// changes at startup. `placed`: the saved state applied before the show, none when maximised or missing.
-fn reapply_on_scale_change(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
+/// The window's one winit event hook. It sets the saved logical size (and outside the e2e the saved place) once
+/// more when the window's scale changes at startup. `placed`: the saved state applied before the show, none when maximised or missing.
+///
+/// The same hook steps the sidebar's slide (PR 11) at each frame, as Flare's software path does: while it runs,
+/// the next frame is asked for straight from the OS window, and each present paces it.
+fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
     use slint::winit_030::EventResult;
     use slint::winit_030::winit::event::WindowEvent;
-    let Some(placed) = placed else {
-        return;
-    };
-    let mut reapply = Reapply::new(Some(placed), Instant::now());
+    let mut reapply = Reapply::new(placed, Instant::now());
     app.window().on_winit_window_event(move |w, ev| {
         match ev {
+            WindowEvent::RedrawRequested => {
+                if step_slide(false) {
+                    w.with_winit_window(|ww| ww.request_redraw());
+                }
+            }
             WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } => {
                 reapply.user_acted();
             }
@@ -2149,6 +2393,19 @@ fn wire_extensions(app: &AppWindow) {
             c.sync();
         })
     });
+    app.on_ext_get(|| {
+        with_ctl(|c| {
+            let acts = c.shell.ext_get();
+            c.apply(acts);
+        })
+    });
+    app.on_store_add_clicked(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.store_add();
+            c.apply(acts);
+        })
+    });
     app.on_ext_confirm(|yes| {
         with_ctl(move |c| {
             c.shell.ext_confirm(yes);
@@ -2409,7 +2666,19 @@ fn start(
         shell = shell.with_extension(ext_plan(folder, popup));
     }
     let (exts, ext_worker) = start_extensions(args, profile);
-    shell = shell.with_extensions(exts);
+    // The store's pages (PR 11): on whenever install by store id is (its endpoint), the e2e's fake site in a test.
+    // Under `--e2e` only the fake site counts: with no site flag there is no home and no detail page, so a run
+    // never opens the real store.
+    let store_site = args.store_endpoint().map(|_| {
+        if args.e2e {
+            crate::shell::StoreSite::test(args.store_site())
+        } else {
+            crate::shell::StoreSite::real()
+        }
+    });
+    // The page offers "Get extensions" (and names store links) only where there is a store to open.
+    app.set_ext_store_on(store_site.as_ref().is_some_and(|s| s.home.is_some()));
+    shell = shell.with_extensions(exts).with_store(store_site);
     shell.take_keys();
     // The ad blocker: its switches as saved (a small capped file), its credits for the About section, and the
     // filter and scripts the engine asks (before the first view). Its thread starts once the controller exists.
@@ -2510,6 +2779,11 @@ fn start(
         ext_worker,
         ext_shown: None,
         ext_icons: HashMap::new(),
+        slide: side_slide::SideSlide::default(),
+        slide_t0: Instant::now(),
+        slide_timer: slint::Timer::default(),
+        slide_held: false,
+        slide_steps: SlideSteps::default(),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
     // Its updates go through the controller, so the thread starts once the controller is there.

@@ -194,7 +194,7 @@ component SideRow inherits Rectangle {
         }
         if !root.collapsed: Text {
             x: 32px;
-            width: parent.width - 32px - 26px;
+            width: max(0px, parent.width - 32px - 26px);
             height: parent.height;
             text: root.tab.title;
             font-family: Theme.font-ui;
@@ -301,6 +301,8 @@ export component Sidebar inherits Rectangle {
     callback tip(string, length, length, length, length);
 
     background: Theme.side;
+    // While it slides (PR 11) the full layout is cut at the sidebar's edge.
+    clip: true;
 
     VerticalLayout {
         // The top: the window moves by it, and the collapse button sits at its end.

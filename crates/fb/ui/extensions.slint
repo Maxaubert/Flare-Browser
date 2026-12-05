@@ -1,6 +1,7 @@
 // The extensions page (PR 9, a plain skeleton in the copied style; the design comes later through mockups): over
 // the page area, as the shield page is, so the page is covered by its still while it shows (spec section 3).
-// A field takes the full path of a folder, .crx or .zip file (install by store id is off until it is approved). The install prompt
+// "Get extensions" opens the Chrome Web Store in a tab (PR 11; its pages then offer "Add to Flare Browser" in the
+// address row). A field takes a store link or id, or the full path of a folder, .crx or .zip file. The install prompt
 // lists what the extension asks for before anything is installed. Each row: name, version, where it came from,
 // its permissions, and labelled buttons (no tooltips) to turn it off or on, pin its button, open its options and
 // remove it.
@@ -30,6 +31,10 @@ export component ExtensionsPage inherits Rectangle {
     in property <string> prompt-source;
     in property <[string]> prompt-permissions;
     in-out property <string> field;
+    // Install by store id is on (a normal run; an e2e run only with its local store).
+    in property <bool> store-on;
+    callback get-extensions();
+    property <string> placeholder: root.store-on ? "A Chrome Web Store link, or the full path of a folder, .crx or .zip file" : "The full path of a folder, .crx or .zip file";
     callback install(string);
     callback confirm(bool);
     callback toggle(int);
@@ -51,6 +56,11 @@ export component ExtensionsPage inherits Rectangle {
     }
     public function focus-page() { keys.focus(); }
     out property <bool> page-has-focus: keys.has-focus || input.has-focus;
+    // The "Get extensions" button's box in the window, for the e2e's click.
+    out property <length> get-x: get-box.absolute-position.x;
+    out property <length> get-y: get-box.absolute-position.y;
+    out property <length> get-w: get-box.width;
+    out property <length> get-h: get-box.height;
 
     Flickable {
         width: parent.width;
@@ -72,10 +82,27 @@ export component ExtensionsPage inherits Rectangle {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
+                // Always here (0 wide while the store is off), so the e2e can find its box.
+                get-box := Rectangle {
+                    width: root.store-on ? get-btn.width : 0px;
+                    height: get-btn.height;
+                    visible: root.store-on;
+                    get-btn := TextButton {
+                        label: "Get extensions";
+                        clicked => { root.get-extensions(); }
+                    }
+                }
                 TextButton {
                     label: "Close";
                     clicked => { root.close(); }
                 }
+            }
+            if root.store-on: Text {
+                text: "Find an extension in the Chrome Web Store, then press \"Add to Flare Browser\" next to the address.";
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                wrap: word-wrap;
             }
             HorizontalLayout {
                 spacing: 8px;
@@ -108,12 +135,12 @@ export component ExtensionsPage inherits Rectangle {
                             vertical-alignment: center;
                             single-line: true;
                             accessible-role: text-input;
-                            accessible-label: "The full path of a folder, .crx or .zip file";
+                            accessible-label: root.placeholder;
                         }
                         if input.text == "": Text {
                             width: parent.width;
                             height: parent.height;
-                            text: "The full path of a folder, .crx or .zip file";
+                            text: root.placeholder;
                             font-family: Theme.font-ui;
                             font-size: 12.5px;
                             color: Theme.dim2;
