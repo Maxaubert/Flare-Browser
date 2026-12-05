@@ -18,6 +18,12 @@ export global Ink {
     out property <color> selection: #fe8f3459;
 }
 
+// The pages' one column: every page's head and rows have this width at most, so the head stays in place from page
+// to page.
+export global PageColumn {
+    out property <length> max: 760px;
+}
+
 // A drawn icon: one path on the 24-unit viewbox, stroked (and filled when asked).
 export component Icon inherits Rectangle {
     in property <string> path;
@@ -129,12 +135,14 @@ export component IconButton inherits Rectangle {
     }
 }
 
-// An on and off switch: the accent track when on, its knob sliding across.
+// An on and off switch: the accent track when on, its knob sliding across. A switch with no text beside it shows
+// its label as a tooltip (`tip`, connected only there).
 export component Switch inherits Rectangle {
     in property <bool> checked;
     in property <string> label;
     in property <bool> enabled: true;
     callback toggled();
+    callback tip(string, length, length, length, length);
     width: 34px;
     height: 20px;
     border-radius: self.height / 2;
@@ -159,7 +167,13 @@ export component Switch inherits Rectangle {
     }
     ta := TouchArea {
         enabled: root.enabled;
-        clicked => { root.toggled(); }
+        clicked => {
+            root.tip("", 0px, 0px, 0px, 0px);
+            root.toggled();
+        }
+        changed has-hover => {
+            root.tip(self.has-hover ? root.label : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
     }
 }
 

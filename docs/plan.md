@@ -362,20 +362,33 @@ Scope:
 - History: the visits grouped under their day (Today, Yesterday, the weekday, then the date), each with its site's
   mark, title, host and local clock time; the delete cross shows on hover. Downloads: rows on one surface, the file's
   kind on a tile, a progress line that glides. Shield: switches for the site and everywhere, the lists and credits in
-  a group. Extensions: the extension's icon (from its manifest), a version chip, switches for on and off, the
-  install prompt as a raised panel with the permissions ticked off. The sidebar's bookmarks: site marks, a folder's
-  chevron, and a line on how to bookmark when there are none.
+  a group. A change of behaviour: while blocking is off everywhere, the site's switch is shown off and cannot be
+  turned (its line says to turn blocking on everywhere first). Before, the site's button still flipped the site's
+  exception, which did nothing visible until blocking came back on. Extensions: the extension's icon (from its
+  manifest), a version chip, switches for on and off (each with its name as a tooltip), the install prompt as a raised
+  panel with the permissions ticked off. The sidebar's bookmarks: site marks, a folder's chevron, and a line on how to
+  bookmark when there are none. Every page has the same column width (760 px at most), so the head stays in place.
 - Short motion through `Motion.d`: each page fades in over the still (140 ms), hover and press fills (90 ms), the
   switch's knob (140 ms). Helper text uses `Theme.dim` (5.6:1 on the ground), not `dim2` (3.6:1).
-- Site icons are kept in memory for this session only, by host, from the tabs' icons (no schema change).
-- E2E hook `snapshot`: the window as Slint draws it, written as a PNG, with its colours and ink.
+- Site icons are kept in memory for this session only, by host, from the tabs' icons (no schema change). An icon is
+  filed under the site of the address it was seen on (the engine's event carries it), shrunk to 40 px, at most 512
+  sites, the oldest let go first; the same icon again rebuilds no rows.
+- The pages' lists are kept as one model each: a changed row is set in place, so a download's bar glides, a switch's
+  knob slides and a hover stays through an update.
+- Each visit's day and clock time use the time zone's offset at that time (summer time or not then).
+- E2E hook `snapshot`: the window as Slint draws it, written as a PNG, with its colours, ink, the page area's hash
+  and the open page's opacity. The e2e state has `marks`: the rows and the rows with an icon of each list.
 
 Tests:
-- Unit: `page_look` (host, letter, the mark's colour reads on every hue, day headings and clock time with the local
-  offset, a file's kind); `png_image` encode, crop, colours and ink; the snapshot command's parse.
-- E2E `page-design`: the four pages empty, then with rows (three visits, a bookmark and a folder, a download, an
-  extension), each shot written (`--shots <folder>` keeps them), each page area drawn, each filled shot different
-  from its empty one, the downloads and extensions pages with more ink filled than empty.
+- Unit: `page_look` (host, letter, the mark's colour reads on every hue, day headings and clock time with each
+  time's own offset across a clock change, a file's kind); `png_image` encode, crop, shrink, colours and ink;
+  `site_icons` (same bytes change nothing, oldest let go); a late favicon keeps its site (shell); the snapshot
+  command's parse.
+- E2E `page-design`: the four pages empty, then with rows (three visits, one of them a page with an icon, a bookmark
+  and a folder, a download, an extension with an icon, blocking turned off for the site), each shot taken once the
+  page's fade is over and written (`--shots <folder>` keeps them), each page area drawn, each filled page area different from its
+  empty one, the downloads and extensions pages with more ink filled than empty, the history with more colours, and
+  the rows' icons there (history, bookmarks, extension).
 
 Acceptance checks:
 - The shots looked at by eye; the gates of build rule 11 pass.

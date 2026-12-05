@@ -1,19 +1,25 @@
 //! The pages' design (PR 12): each page over the page area (history, downloads, shield, extensions) is drawn
 //! empty and then with rows, and Slint's own drawing of the window is written as a PNG. The shots are for the eye
-//! (`--shots <folder>` keeps them; without it they go in the run's throwaway profile). The test checks only what a
-//! picture can prove without a golden: each shot has the window's size and is not flat (a page that did not draw,
-//! or drew one colour, fails), the empty and the filled shot of a page differ, and the downloads and extensions
-//! pages, whose rows sit on a surface, have more ink (pixels off the ground) with rows than empty.
+//! (`--shots <folder>` keeps them; without it they go in the run's throwaway profile). The test checks what a
+//! picture can prove without a golden: each shot is taken once the page's fade is over, has the window's size and is
+//! not flat (a page that did not draw, or drew one colour, fails); the page area (not the whole window, whose address
+//! and sidebar change between the passes) differs between the empty and the filled shot of a page; the downloads
+//! and extensions pages, whose rows sit on a surface, have more ink with rows than empty; and the history, whose rows
+//! carry a many-coloured site icon, has more colours with rows than its grey empty state. The window's own count of
+//! rows, and of rows with an icon, is checked beside the shots.
 //!
-//! - `page-design`: the four pages empty, then after three visits, a bookmark and a folder, a download and an
-//!   extension install: the four pages filled, and the sidebar with its bookmarks.
+//! - `page-design`: the four pages empty, then after three visits (the last to a page with an icon), a bookmark and a
+//!   folder, a download, an extension with an icon and blocking turned off for the site: the four pages filled, and
+//!   the sidebar with its bookmarks.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::ext::fixture;
 use crate::ext_install::install;
+use crate::server::{ICON_PAGE_TITLE, icon_png};
 use crate::tabs::{WAIT, check, front_title, start, typed};
 use crate::{Ctx, Run, check_park};
 
@@ -22,6 +28,18 @@ const PAGES: [&str; 4] = ["history", "downloads", "shield", "extensions"];
 
 /// The fewest colours a drawn page has (text with its smoothing, icons, fills; a flat shot has one or two).
 const MIN_COLOURS: u64 = 24;
+
+/// The longest a shot waits for the page's fade to end (the fade is at most 150 ms, spec section 13).
+const SETTLE: Duration = Duration::from_secs(3);
+
+/// What a shot found: the page area's ink (per thousand), its colours and its hash, and the app's state then.
+#[derive(Clone, Debug, Default)]
+struct Shot {
+    ink: u64,
+    colours: u64,
+    hash: u64,
+    state: Value,
+}
 
 /// Where the shots go: `--shots`, or the run's profile.
 fn shots_dir(ctx: &Ctx, run: &Run) -> Result<PathBuf, String> {
@@ -34,18 +52,42 @@ fn shots_dir(ctx: &Ctx, run: &Run) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Writes the window as `<name>.png` once the page's entrance has settled, and checks it: `area` names the count to
-/// hold to [`MIN_COLOURS`] (`page_colours`: the page area alone; `colours`: the whole window). The answer is the page
-/// area's ink: how much of it is drawn on, per thousand.
-fn shot(run: &mut Run, dir: &std::path::Path, name: &str, area: &str) -> Result<u64, String> {
-    // The entrance (at most 150 ms, spec section 13) is over well before this.
-    std::thread::sleep(std::time::Duration::from_millis(400));
+/// Writes the window as `<name>.png` once the page's entrance has settled (the shot is taken again until the page
+/// in front is fully opaque; `whole` shots, of the sidebar, need no page) and checks it: `area` names the count to
+/// hold to [`MIN_COLOURS`] (`page_colours`: the page area alone; `colours`: the whole window).
+fn shot(
+    run: &mut Run,
+    dir: &std::path::Path,
+    name: &str,
+    area: &str,
+    whole: bool,
+) -> Result<Shot, String> {
     let path = dir.join(format!("{name}.png"));
-    let s = run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
-    let snap = &s["snapshot"];
-    if let Some(e) = snap["error"].as_str() {
-        return Err(format!("the shot {name}: {e}"));
-    }
+    let want = path.to_string_lossy().to_string();
+    let t0 = Instant::now();
+    let (s, snap) = loop {
+        let s = run.cmd(json!({"do": "snapshot", "path": want}))?;
+        let snap = s["snapshot"].clone();
+        if let Some(e) = snap["error"].as_str() {
+            return Err(format!("the shot {name}: {e}"));
+        }
+        // The answer is this shot's, not an earlier one's.
+        check(
+            snap["path"].as_str() == Some(want.as_str()),
+            &format!("the shot {name} is the one asked for ({})", snap["path"]),
+            &s,
+        )?;
+        let opacity = snap["page_opacity"].as_f64().unwrap_or(0.0);
+        if whole || opacity >= 0.999 {
+            break (s, snap);
+        }
+        if t0.elapsed() > SETTLE {
+            return Err(format!(
+                "the shot {name}: the page's fade did not end (opacity {opacity} after {SETTLE:?})"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    };
     let (w, h) = (
         snap["w"].as_u64().unwrap_or(0),
         snap["h"].as_u64().unwrap_or(0),
@@ -61,20 +103,21 @@ fn shot(run: &mut Run, dir: &std::path::Path, name: &str, area: &str) -> Result<
         &format!("the shot {name} is drawn ({colours} colours in {area}, at least {MIN_COLOURS})"),
         &s,
     )?;
-    let ink = snap["page_ink"].as_u64().unwrap_or(0);
+    let got = Shot {
+        ink: snap["page_ink"].as_u64().unwrap_or(0),
+        colours: snap["page_colours"].as_u64().unwrap_or(0),
+        hash: snap["page_hash"].as_u64().unwrap_or(0),
+        state: s.clone(),
+    };
     println!(
-        "  {name}: {w} x {h}, {colours} {area}, page ink {ink}, {}",
+        "  {name}: {w} x {h}, {colours} {area}, page ink {}, {}",
+        got.ink,
         path.display()
     );
-    Ok(ink)
+    Ok(got)
 }
 
-/// The bytes of a shot written before.
-fn bytes(dir: &std::path::Path, name: &str) -> Vec<u8> {
-    std::fs::read(dir.join(format!("{name}.png"))).unwrap_or_default()
-}
-
-/// Opens a page by its key or command, shoots it and closes it again. The answer: the page area's ink.
+/// Opens a page by its key or command, shoots it and closes it again.
 fn page(
     run: &mut Run,
     dir: &std::path::Path,
@@ -82,15 +125,15 @@ fn page(
     open: Value,
     is_open: impl Fn(&Value) -> bool,
     close: Value,
-) -> Result<u64, String> {
+) -> Result<Shot, String> {
     run.cmd(open)?;
     run.wait_for(&format!("the {name} page"), WAIT, |s| {
         is_open(s) && s["overlay"]["phase"] == "still"
     })?;
-    let ink = shot(run, dir, name, "page_colours")?;
+    let got = shot(run, dir, name, "page_colours", false)?;
     run.cmd(close)?;
     run.wait_for(&format!("the {name} page closed"), WAIT, |s| !is_open(s))?;
-    Ok(ink)
+    Ok(got)
 }
 
 fn history_open(s: &Value) -> bool {
@@ -98,8 +141,8 @@ fn history_open(s: &Value) -> bool {
     !h.is_null() && h["loaded"] == true
 }
 
-/// The four pages, shot as `<prefix>-<page>`. The answer: each page's ink, in the order of [`PAGES`].
-fn all_pages(run: &mut Run, dir: &std::path::Path, prefix: &str) -> Result<Vec<u64>, String> {
+/// The four pages, shot as `<prefix>-<page>`, in the order of [`PAGES`].
+fn all_pages(run: &mut Run, dir: &std::path::Path, prefix: &str) -> Result<Vec<Shot>, String> {
     let history = page(
         run,
         dir,
@@ -135,9 +178,22 @@ fn all_pages(run: &mut Run, dir: &std::path::Path, prefix: &str) -> Result<Vec<u
     Ok(vec![history, downloads, shield, extensions])
 }
 
+/// The probe extension with an icon: [`icon_png`] as `icon.png`, named in its manifest's `icons`.
+fn fixture_with_icon() -> Result<tempfile::TempDir, String> {
+    let ext = fixture()?;
+    let manifest = ext.path().join("manifest.json");
+    let text = std::fs::read_to_string(&manifest).map_err(|e| format!("the manifest: {e}"))?;
+    let mut m: Value = serde_json::from_str(&text).map_err(|e| format!("the manifest: {e}"))?;
+    m["icons"] = json!({"32": "icon.png"});
+    std::fs::write(&manifest, m.to_string()).map_err(|e| format!("the manifest: {e}"))?;
+    std::fs::write(ext.path().join("icon.png"), icon_png())
+        .map_err(|e| format!("the extension's icon: {e}"))?;
+    Ok(ext)
+}
+
 /// `page-design`.
 pub fn design(ctx: &Ctx) -> Result<(), String> {
-    let ext = fixture()?;
+    let ext = fixture_with_icon()?;
     let mut run = start(ctx, "/boot", "fb-e2e boot")?;
     let dir = shots_dir(ctx, &run)?;
     run.wait_for("the extensions settled", WAIT, |s| {
@@ -158,17 +214,22 @@ pub fn design(ctx: &Ctx) -> Result<(), String> {
     })?;
     let empty = all_pages(&mut run, &dir, "empty")?;
 
-    // Rows for every page: visits, a bookmark and a folder, a download, an extension.
+    // Rows for every page: visits (the last to a page with an icon: the engine gives the other pages a plain globe,
+    // and a site's mark is the last icon seen on it), a bookmark and a folder, a
+    // download, an extension with an icon, and the site's blocking turned off.
     for (path, title) in [
-        ("/page-a", "fb-e2e page a"),
         ("/page-b", "fb-e2e page b"),
         ("/page-c", "fb-e2e page c"),
+        ("/icon-page", ICON_PAGE_TITLE),
     ] {
         run.cmd(json!({"do": "address", "text": typed(ctx, path)}))?;
         run.wait_for(&format!("the page {title}"), WAIT, |s| {
             front_title(s, title)
         })?;
     }
+    run.wait_for("the site's icon", WAIT, |s| {
+        s["marks"]["site_icons"].as_u64().unwrap_or(0) >= 1
+    })?;
     run.key("ctrl+d")?;
     run.wait_for("the page bookmarked", WAIT, |s| {
         s["records"]["starred"] == true
@@ -184,30 +245,63 @@ pub fn design(ctx: &Ctx) -> Result<(), String> {
         s["downloads"]["items"][0]["state"] == "done"
     })?;
     install(&mut run, &ext.path().to_string_lossy())?;
-    let s = run.wait_for("the page c in front", WAIT, |s| {
-        front_title(s, "fb-e2e page c")
+    run.wait_for("the icon page in front", WAIT, |s| {
+        front_title(s, ICON_PAGE_TITLE)
+    })?;
+    run.cmd(json!({"do": "shield-site"}))?;
+    let s = run.wait_for("the site's blocking off", WAIT, |s| {
+        s["adblock"]["site_on"] == false
+            && s["overlay"]["phase"] == "live"
+            && front_title(s, ICON_PAGE_TITLE)
     })?;
     check_park(&s)?;
+    // The rows carry their icons: the site's in the history and the bookmark, the extension's own.
+    check(
+        s["marks"]["bookmark_icons"].as_u64().unwrap_or(0) >= 1
+            && s["marks"]["ext_icons"].as_u64().unwrap_or(0) >= 1,
+        &format!(
+            "the bookmark and the extension show their icons: {}",
+            s["marks"]
+        ),
+        &s,
+    )?;
     let full = all_pages(&mut run, &dir, "full")?;
-    shot(&mut run, &dir, "full-sidebar", "colours")?;
+    // The state while the history page was open, at its shot.
+    let history = &full[0].state;
+    check(
+        history["records"]["history"]["entries"]
+            .as_array()
+            .is_some_and(|e| e.len() >= 3)
+            && history["marks"]["history_rows"].as_u64().unwrap_or(0) >= 3
+            && history["marks"]["history_icons"].as_u64().unwrap_or(0) >= 3,
+        &format!(
+            "the history page had the three visits with the site's icon: {}",
+            history["marks"]
+        ),
+        history,
+    )?;
+    shot(&mut run, &dir, "full-sidebar", "colours", true)?;
 
     for (i, name) in PAGES.iter().enumerate() {
-        let (a, b) = (
-            bytes(&dir, &format!("empty-{name}")),
-            bytes(&dir, &format!("full-{name}")),
-        );
-        if a.is_empty() || a == b {
+        let (a, b) = (&empty[i], &full[i]);
+        if a.hash == 0 || a.hash == b.hash {
             return Err(format!(
-                "the {name} page looks the same empty and with rows"
+                "the {name} page area looks the same empty and with rows"
             ));
         }
-        // A group of rows is a surface over the ground: more ink than the empty state. The shield page has no rows of
-        // its own (its site line changes), and the history's rows sit on the ground with about the ink of its empty
-        // state, so those two are held only to differing from their empty shot.
-        if (*name == "downloads" || *name == "extensions") && full[i] <= empty[i] {
+        // A group of rows is a surface over the ground: more ink than the empty state. The history's rows sit on
+        // the ground with about the ink of its empty state, but carry the site's many-coloured icon; the shield page
+        // has no rows of its own (its site switch and line change).
+        if (*name == "downloads" || *name == "extensions") && b.ink <= a.ink {
             return Err(format!(
                 "the {name} page with rows has no more ink than empty ({} against {} per thousand): were its rows drawn?",
-                full[i], empty[i]
+                b.ink, a.ink
+            ));
+        }
+        if *name == "history" && b.colours <= a.colours {
+            return Err(format!(
+                "the history page with rows has no more colours than empty ({} against {}): were its rows drawn?",
+                b.colours, a.colours
             ));
         }
     }

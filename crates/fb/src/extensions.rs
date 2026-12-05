@@ -105,7 +105,7 @@ pub struct Row {
     pub pinned: bool,
     pub has_action: bool,
     pub has_options: bool,
-    /// The permissions and sites in one line.
+    /// The permissions and sites in one line, as the row shows it ("Can use: ...", or that it asks for none).
     pub permissions: String,
     /// Where it came from, and whether it was signed.
     pub source: String,
@@ -740,9 +740,9 @@ impl Extensions {
                     has_action: e.has_action,
                     has_options: e.options_page.is_some(),
                     permissions: if perms.is_empty() {
-                        "No permissions".to_string()
+                        "Asks for no permissions".to_string()
                     } else {
-                        perms.join(", ")
+                        format!("Can use: {}", perms.join(", "))
                     },
                     source: format!(
                         "From {}, {}",

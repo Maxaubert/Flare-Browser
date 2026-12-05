@@ -5,7 +5,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { TextButton, Switch, PageHead, Section, Icon, Ink } from "page.slint";
+import { TextButton, Switch, PageHead, Section, Icon, Ink, PageColumn } from "page.slint";
 
 // One row of a group: a title, a line under it, and what it controls at its end.
 component SwitchRow inherits Rectangle {
@@ -97,7 +97,7 @@ export component ShieldPage inherits Rectangle {
         height: parent.height;
         content-height: body.preferred-height + 48px;
         body := VerticalLayout {
-            width: min(parent.width - 48px, 720px);
+            width: min(parent.width - 48px, PageColumn.max);
             x: (parent.width - self.width) / 2;
             padding-top: 24px;
             spacing: 0px;

@@ -4,7 +4,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { TextButton, IconButton, PageHead, Field, Section, EmptyState, SiteMark, Ink } from "page.slint";
+import { TextButton, IconButton, PageHead, Field, Section, EmptyState, SiteMark, Ink, PageColumn } from "page.slint";
 
 export struct SuggestRow {
     title: string,
@@ -115,7 +115,7 @@ export component HistoryPage inherits Rectangle {
     opacity: self.visible ? 1 : 0;
     animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
-    property <length> col-w: min(root.width - 48px, 860px);
+    property <length> col-w: min(root.width - 48px, PageColumn.max);
     property <length> col-x: (root.width - self.col-w) / 2;
 
     head := VerticalLayout {

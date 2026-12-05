@@ -58,7 +58,10 @@ fn parse() -> Result<Opts, String> {
             "--keep" => keep = true,
             "--list" => list = true,
             "--real-ext" => real_ext = it.next().map(PathBuf::from),
-            "--shots" => shots = it.next().map(PathBuf::from),
+            "--shots" => match it.next() {
+                Some(dir) if !dir.starts_with('-') => shots = Some(PathBuf::from(dir)),
+                _ => return Err("--shots needs a folder".to_string()),
+            },
             f if f.starts_with('-') => return Err(format!("unknown flag {f}")),
             f => filters.push(f.to_string()),
         }

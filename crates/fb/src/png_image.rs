@@ -82,6 +82,57 @@ pub fn encode_png(img: &Rgba) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// `img` made no larger than `max` pixels on its longer side (its shape kept), each new pixel the average of the
+/// old pixels it covers, weighted by their alpha. An image that already fits comes back as it is.
+pub fn shrink(img: Rgba, max: u32) -> Rgba {
+    let (w, h) = (img.width, img.height);
+    if max == 0 || (w <= max && h <= max) || img.pixels.len() != w as usize * h as usize * 4 {
+        return img;
+    }
+    let (nw, nh) = if w >= h {
+        (
+            max,
+            (u64::from(h) * u64::from(max) / u64::from(w)).max(1) as u32,
+        )
+    } else {
+        (
+            (u64::from(w) * u64::from(max) / u64::from(h)).max(1) as u32,
+            max,
+        )
+    };
+    let mut pixels = Vec::with_capacity(nw as usize * nh as usize * 4);
+    for ny in 0..nh {
+        let (y0, y1) = (ny * h / nh, ((ny + 1) * h / nh).max(ny * h / nh + 1));
+        for nx in 0..nw {
+            let (x0, x1) = (nx * w / nw, ((nx + 1) * w / nw).max(nx * w / nw + 1));
+            let (mut r, mut g, mut b, mut a, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = (y as usize * w as usize + x as usize) * 4;
+                    let pa = u64::from(img.pixels[i + 3]);
+                    r += u64::from(img.pixels[i]) * pa;
+                    g += u64::from(img.pixels[i + 1]) * pa;
+                    b += u64::from(img.pixels[i + 2]) * pa;
+                    a += pa;
+                    n += 1;
+                }
+            }
+            match (r.checked_div(a), g.checked_div(a), b.checked_div(a)) {
+                (Some(r), Some(g), Some(b)) => {
+                    pixels.extend_from_slice(&[r as u8, g as u8, b as u8, (a / n.max(1)) as u8])
+                }
+                // Wholly see-through.
+                _ => pixels.extend_from_slice(&[0, 0, 0, 0]),
+            }
+        }
+    }
+    Rgba {
+        width: nw,
+        height: nh,
+        pixels,
+    }
+}
+
 /// The part of `img` in the box (`x`, `y`, `w`, `h`), cut to the image. None when nothing of the box is in it.
 pub fn crop(img: &Rgba, x: i32, y: i32, w: i32, h: i32) -> Option<Rgba> {
     let clamp = |v: i64, hi: u32| v.clamp(0, i64::from(hi)) as u32;
@@ -177,6 +228,46 @@ mod tests {
         assert_eq!((c.width, c.height), (3, 1));
         assert_eq!(crop(&img, 3, 0, 2, 2), None);
         assert_eq!(crop(&img, 0, 0, 0, 2), None);
+    }
+
+    #[test]
+    fn a_shrunk_image_fits_and_keeps_its_colour() {
+        // 256 by 128, all one opaque colour: 32 by 16 of the same colour.
+        let big = Rgba {
+            width: 256,
+            height: 128,
+            pixels: [10, 200, 30, 255].repeat(256 * 128),
+        };
+        let s = shrink(big, 32);
+        assert_eq!((s.width, s.height), (32, 16));
+        assert!(
+            s.pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [10, 200, 30, 255])
+        );
+        // A see-through pixel does not darken its opaque neighbour; its alpha halves the new pixel's.
+        let half = Rgba {
+            width: 2,
+            height: 1,
+            pixels: vec![200, 100, 50, 255, 0, 0, 0, 0],
+        };
+        assert_eq!(shrink(half, 1).pixels, vec![200, 100, 50, 127]);
+        // A tall image keeps its shape; a small one is left alone.
+        let tall = Rgba {
+            width: 10,
+            height: 100,
+            pixels: vec![0; 10 * 100 * 4],
+        };
+        let t = shrink(tall, 20);
+        assert_eq!((t.width, t.height), (2, 20));
+        let small = Rgba {
+            width: 3,
+            height: 3,
+            pixels: vec![1; 36],
+        };
+        assert_eq!(shrink(small.clone(), 32), small);
     }
 
     #[test]

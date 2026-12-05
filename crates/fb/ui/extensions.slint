@@ -7,7 +7,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { TextButton, Switch, PageHead, Field, Section, EmptyState, Icon, Ink } from "page.slint";
+import { TextButton, Switch, PageHead, Field, Section, EmptyState, Icon, Ink, PageColumn } from "page.slint";
 
 export struct ExtRowItem {
     name: string,
@@ -104,7 +104,7 @@ export component ExtensionsPage inherits Rectangle {
         height: parent.height;
         content-height: body.preferred-height + 48px;
         body := VerticalLayout {
-            width: min(parent.width - 48px, 760px);
+            width: min(parent.width - 48px, PageColumn.max);
             x: (parent.width - self.width) / 2;
             padding-top: 24px;
             spacing: 0px;
@@ -325,7 +325,7 @@ export component ExtensionsPage inherits Rectangle {
                                     overflow: elide;
                                 }
                                 Text {
-                                    text: row.permissions == "No permissions" ? "Asks for no permissions" : "Can use: " + row.permissions;
+                                    text: row.permissions;
                                     font-family: Theme.font-ui;
                                     font-size: 12px;
                                     color: Theme.dim;
@@ -333,7 +333,7 @@ export component ExtensionsPage inherits Rectangle {
                                 }
                                 HorizontalLayout {
                                     padding-top: 6px;
-                                        spacing: 6px;
+                                    spacing: 6px;
                                     alignment: start;
                                     if row.has-action: TextButton {
                                         label: row.pinned ? "Unpin" : "Pin to the toolbar";
@@ -357,6 +357,7 @@ export component ExtensionsPage inherits Rectangle {
                                     checked: row.enabled;
                                     label: row.enabled ? "Turn " + row.name + " off" : "Turn " + row.name + " on";
                                     toggled => { root.toggle(i); }
+                                    tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                                 }
                             }
                         }

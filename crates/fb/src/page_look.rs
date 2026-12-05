@@ -51,8 +51,8 @@ fn hsl(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
     (to(r), to(g), to(b))
 }
 
-/// The local day number of `ms` (ms since the Unix epoch, `offset_ms` the local time's distance from UTC).
-fn local_day(ms: i64, offset_ms: i64) -> i64 {
+/// The local day number of `ms` (ms since the Unix epoch, `offset_ms` the local time's distance from UTC then).
+pub fn local_day(ms: i64, offset_ms: i64) -> i64 {
     (ms + offset_ms).div_euclid(86_400_000)
 }
 
@@ -96,9 +96,10 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// The heading of the day `then` falls on, seen at `now`: Today, Yesterday, the weekday within the week, else the
-/// date (with the year only when it is not this year's).
-pub fn day_label(then: i64, now: i64, offset_ms: i64) -> String {
-    let (d, today) = (local_day(then, offset_ms), local_day(now, offset_ms));
+/// date (with the year only when it is not this year's). Each time has its own distance from UTC (`then_offset`,
+/// `now_offset`): a clock change (summer time) may lie between them.
+pub fn day_label(then: i64, then_offset: i64, now: i64, now_offset: i64) -> String {
+    let (d, today) = (local_day(then, then_offset), local_day(now, now_offset));
     match today - d {
         i64::MIN..=0 => "Today".to_string(),
         1 => "Yesterday".to_string(),
@@ -121,27 +122,58 @@ pub fn clock(ms: i64, offset_ms: i64) -> String {
     format!("{:02}:{:02}", mins / 60, mins % 60)
 }
 
-/// The local time's distance from UTC now (ms), from the system's time zone; 0 when it cannot be read.
-pub fn local_offset_ms() -> i64 {
-    use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
+/// The local time's distance from UTC (ms) at the time `ms` (ms since the Unix epoch), by the system's time zone
+/// and its rules for that date (summer time or not then, not now); 0 when it cannot be read.
+pub fn local_offset_at(ms: i64) -> i64 {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+    };
     // 100 ns steps since 1601-01-01.
-    let ticks = (crate::library::now_ms() + 11_644_473_600_000).max(0) as u64 * 10_000;
+    let ticks = (ms + 11_644_473_600_000).max(0) as u64 * 10_000;
     let utc = FILETIME {
         dwLowDateTime: ticks as u32,
         dwHighDateTime: (ticks >> 32) as u32,
     };
+    let zero = SYSTEMTIME {
+        wYear: 0,
+        wMonth: 0,
+        wDayOfWeek: 0,
+        wDay: 0,
+        wHour: 0,
+        wMinute: 0,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    let (mut utc_st, mut local_st) = (zero, zero);
     let mut local = FILETIME {
         dwLowDateTime: 0,
         dwHighDateTime: 0,
     };
-    // SAFETY: both pointers are to live FILETIMEs on this stack.
-    let ok = unsafe { FileTimeToLocalFileTime(&utc, &mut local) };
-    if ok == 0 {
+    // SAFETY: every pointer is to a live FILETIME or SYSTEMTIME on this stack; a null zone is the system's own.
+    let ok = unsafe {
+        FileTimeToSystemTime(&utc, &mut utc_st) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc_st, &mut local_st) != 0
+            && SystemTimeToFileTime(&local_st, &mut local) != 0
+    };
+    if !ok {
         return 0;
     }
     let l = (u64::from(local.dwHighDateTime) << 32) | u64::from(local.dwLowDateTime);
     (l as i64 - ticks as i64) / 10_000
+}
+
+/// [`local_offset_at`], asked once for each quarter hour (a zone's clock changes happen on a quarter hour in UTC).
+#[derive(Default)]
+pub struct Offsets(std::collections::HashMap<i64, i64>);
+
+impl Offsets {
+    pub fn at(&mut self, ms: i64) -> i64 {
+        *self
+            .0
+            .entry(ms.div_euclid(900_000))
+            .or_insert_with(|| local_offset_at(ms))
+    }
 }
 
 /// A downloaded file's kind for its tile: its extension in capitals, at most four letters (`FILE` when it has none
@@ -223,28 +255,50 @@ mod tests {
         // 2026-12-05 12:00 UTC, a Saturday.
         let now = 1_796_472_000_000;
         assert_eq!(civil(local_day(now, 0)), (2026, 12, 5));
-        assert_eq!(day_label(now - 3_600_000, now, 0), "Today");
-        assert_eq!(day_label(now - DAY, now, 0), "Yesterday");
-        assert_eq!(day_label(now - 2 * DAY, now, 0), "Thursday");
-        assert_eq!(day_label(now - 6 * DAY, now, 0), "Sunday");
-        assert_eq!(day_label(now - 7 * DAY, now, 0), "28 November");
-        assert_eq!(day_label(now - 400 * DAY, now, 0), "31 October 2025");
+        assert_eq!(day_label(now - 3_600_000, 0, now, 0), "Today");
+        assert_eq!(day_label(now - DAY, 0, now, 0), "Yesterday");
+        assert_eq!(day_label(now - 2 * DAY, 0, now, 0), "Thursday");
+        assert_eq!(day_label(now - 6 * DAY, 0, now, 0), "Sunday");
+        assert_eq!(day_label(now - 7 * DAY, 0, now, 0), "28 November");
+        assert_eq!(day_label(now - 400 * DAY, 0, now, 0), "31 October 2025");
         // A time a little in the future (a clock moved back) is today.
-        assert_eq!(day_label(now + 60_000, now, 0), "Today");
+        assert_eq!(day_label(now + 60_000, 0, now, 0), "Today");
     }
 
     #[test]
     fn the_local_offset_moves_the_day_and_the_clock() {
         // 2026-12-05 23:30 UTC: in UTC+1 it is already the 6th, 00:30.
         let t = 1_796_472_000_000 + 11 * 3_600_000 + 30 * 60_000;
+        let h = 3_600_000;
         assert_eq!(clock(t, 0), "23:30");
-        assert_eq!(clock(t, 3_600_000), "00:30");
-        assert_eq!(day_label(t, t + 3_600_000, 3_600_000), "Today");
-        assert_eq!(
-            day_label(t - 3_600_000, t + 3_600_000, 3_600_000),
-            "Yesterday"
-        );
-        assert_eq!(clock(0, -3_600_000), "23:00");
+        assert_eq!(clock(t, h), "00:30");
+        assert_eq!(day_label(t, h, t + h, h), "Today");
+        assert_eq!(day_label(t - h, h, t + h, h), "Yesterday");
+        assert_eq!(clock(0, -h), "23:00");
+    }
+
+    #[test]
+    fn a_visit_before_a_clock_change_keeps_its_own_offset() {
+        // Summer time (UTC+2) then, winter time (UTC+1) now: 2026-10-24 22:30 UTC is 00:30 on the 25th in summer
+        // time. With today's offset it would read 23:30 on the 24th.
+        let then = 1_792_881_000_000;
+        let now = then + 2 * DAY;
+        let (summer, winter) = (2 * 3_600_000, 3_600_000);
+        assert_eq!(clock(then, summer), "00:30");
+        assert_eq!(clock(then, winter), "23:30");
+        // Two days on, at 23:30 winter time on the 26th: the visit was yesterday by its own clock.
+        assert_eq!(day_label(then, summer, now, winter), "Yesterday");
+        assert_eq!(day_label(then, winter, now, winter), "Saturday");
+    }
+
+    #[test]
+    fn the_offsets_are_asked_once_a_quarter_hour() {
+        let mut o = Offsets::default();
+        o.0.insert(0, 7);
+        assert_eq!(o.at(0), 7);
+        assert_eq!(o.at(899_999), 7);
+        // The system's own offset is a whole number of minutes.
+        assert_eq!(o.at(1_792_881_000_000) % 60_000, 0);
     }
 
     #[test]

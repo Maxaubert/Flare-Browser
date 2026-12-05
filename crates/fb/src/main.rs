@@ -29,6 +29,7 @@ mod rc_text;
 mod shell;
 mod shield;
 mod side_slide;
+mod site_icons;
 mod sleep_settings;
 mod term;
 mod term_glue;
@@ -244,14 +245,27 @@ fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
     Some(slint::Image::from_rgba8(buf))
 }
 
+/// A site's icon for the marks: a PNG made no larger than [`site_icons::PX`], so a long session's many sites stay
+/// small in memory.
+fn site_icon_image(png: &[u8]) -> Option<slint::Image> {
+    let img = png_image::shrink(
+        png_image::decode_png(png, png_image::ICON_MAX_PIXELS)?,
+        site_icons::PX,
+    );
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        &img.pixels,
+        img.width,
+        img.height,
+    );
+    Some(slint::Image::from_rgba8(buf))
+}
+
 /// How long the pointer rests on an icon before its tooltip shows.
 const TIP_WAIT: Duration = Duration::from_millis(450);
 /// The longest a quit waits for `browser.db`'s thread to finish its queue and close the file.
 const DB_CLOSE_WITHIN: Duration = Duration::from_secs(3);
 /// The longest a quit waits for the extensions' list to be written.
 const EXT_CLOSE_WITHIN: Duration = Duration::from_secs(2);
-/// The most site icons kept for the history page and the bookmarks.
-const SITE_ICONS_MAX: usize = 512;
 /// The largest extension icon file read.
 const EXT_ICON_MAX: u64 = 1024 * 1024;
 /// The longest a quit waits for the ad blocker's switches to be written.
@@ -275,9 +289,15 @@ struct Ctl {
     /// Each tab's decoded icon, by the icon's count.
     icons: HashMap<String, (u64, Option<slint::Image>)>,
     /// The last icon seen for each site (by host) this session, for the history page and the bookmarks (PR 12;
-    /// nothing is kept on disk), and its count of changes.
-    site_icons: HashMap<String, slint::Image>,
+    /// nothing is kept on disk), and its count of changes (a change only when a site's icon is new or another).
+    site_icons: site_icons::SiteIcons<slint::Image>,
     site_icons_gen: u64,
+    /// The pages' lists, each kept as one model, so a row's own state (a hover, a press, a bar's or a switch's
+    /// motion) lives through an update: changed rows are set in place ([`set_rows`]).
+    download_model: Rc<slint::VecModel<DownloadItem>>,
+    ext_model: Rc<slint::VecModel<ExtRowItem>>,
+    history_model: Rc<slint::VecModel<HistRow>>,
+    bookmark_model: Rc<slint::VecModel<BookmarkItem>>,
     /// The decoded still, by its count.
     still: (u64, Option<slint::Image>),
     /// The tooltip asked for: its text and the box it belongs to.
@@ -340,20 +360,17 @@ pub struct SlideSteps {
     pub between: u32,
 }
 
-/// The records' rows the window shows now.
+/// The records' rows the window shows now (the history's and the bookmarks' are in their models).
 #[derive(Default)]
 struct Shown {
     suggestions: Vec<SuggestRow>,
-    history: Vec<HistRow>,
     history_open: bool,
-    bookmarks: Vec<BookmarkItem>,
     menu: Vec<slint::SharedString>,
-    /// What the rows were made from: the records' key and, while the history page is open, the minute (its
-    /// "min ago" text moves on with the clock). None: not made yet.
+    /// What the rows were made from: the records' key and, while the history page is open, the local day (its day
+    /// headings, Today and Yesterday, move on at midnight). None: not made yet.
     key: Option<ShownKey>,
 }
 
-/// `Shell::records_key` and the minute, when the history page is open.
 /// A site's mark as the window draws it (PR 12).
 struct SiteMark {
     icon: Option<slint::Image>,
@@ -361,8 +378,32 @@ struct SiteMark {
     tint: slint::Color,
 }
 
-/// The site icons' count of changes comes last (a late icon shows in the rows).
+/// `Shell::records_key` and the local day, when the history page is open. The site icons' count of changes comes
+/// last (a late icon shows in the rows).
 type ShownKey = ((u64, Option<i64>), Option<i64>, u64);
+
+/// Puts `new` into `model`. When every row is the same item as before (by `same`), only the changed rows are set,
+/// so each keeps its element and its state; another list (a row added, gone or moved) replaces them all.
+fn set_rows<T: Clone + PartialEq + 'static>(
+    model: &slint::VecModel<T>,
+    new: Vec<T>,
+    same: impl Fn(&T, &T) -> bool,
+) {
+    let kept = model.row_count() == new.len()
+        && new
+            .iter()
+            .enumerate()
+            .all(|(i, r)| model.row_data(i).is_some_and(|old| same(&old, r)));
+    if !kept {
+        model.set_vec(new);
+        return;
+    }
+    for (i, r) in new.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&r) {
+            model.set_row_data(i, r);
+        }
+    }
+}
 
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
@@ -546,7 +587,8 @@ impl Ctl {
                 .into(),
             })
             .collect();
-        app.set_download_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+        // A progress step sets its row in place: the bar glides, and a hover or a press on another row stays.
+        set_rows(&self.download_model, rows, |a, b| a.id == b.id);
     }
 
     /// Shows the shield button and page.
@@ -596,7 +638,10 @@ impl Ctl {
                 }
             })
             .collect();
-        app.set_ext_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+        // A switch turned sets its row in place: the knob slides and the icon dims.
+        set_rows(&self.ext_model, rows, |a, b| {
+            a.name == b.name && a.source == b.source
+        });
         let (error, text) = x.message().cloned().unwrap_or_default();
         app.set_ext_message(text.as_str().into());
         app.set_ext_message_error(error);
@@ -726,7 +771,7 @@ impl Ctl {
         };
         let (r, g, b) = page_look::mark_colour(key);
         SiteMark {
-            icon: self.site_icons.get(&host).cloned(),
+            icon: self.site_icons.get(&host),
             letter: page_look::monogram(key),
             tint: slint::Color::from_rgb_u8(r, g, b),
         }
@@ -737,9 +782,15 @@ impl Ctl {
         app.set_can_star(v.can_star);
         app.set_starred(v.starred);
         let now = library::now_ms();
+        let mut offsets = page_look::Offsets::default();
+        let now_offset = offsets.at(now);
         let records = self.shell.records_key();
-        let minute = self.shell.library().history_open().then_some(now / 60_000);
-        let key = Some((records, minute, self.site_icons_gen));
+        let today = self
+            .shell
+            .library()
+            .history_open()
+            .then(|| page_look::local_day(now, now_offset));
+        let key = Some((records, today, self.site_icons_gen));
         if key == self.shown.key {
             return;
         }
@@ -767,7 +818,6 @@ impl Ctl {
             app.set_history_open(open);
             self.shown.history_open = open;
         }
-        let offset = page_look::local_offset_ms();
         let history: Vec<HistRow> = v
             .history
             .as_ref()
@@ -776,7 +826,9 @@ impl Ctl {
                 h.entries
                     .iter()
                     .map(|e| {
-                        let day = page_look::day_label(e.last_visit, now, offset);
+                        // Each visit by the clock of its own time (summer time or not then).
+                        let offset = offsets.at(e.last_visit);
+                        let day = page_look::day_label(e.last_visit, offset, now, now_offset);
                         let first = day != last_day;
                         last_day.clone_from(&day);
                         let mark = self.site_mark(&e.url, &e.title);
@@ -796,10 +848,7 @@ impl Ctl {
                     .collect()
             })
             .unwrap_or_default();
-        if history != self.shown.history {
-            app.set_history_rows(slint::ModelRc::new(slint::VecModel::from(history.clone())));
-            self.shown.history = history;
-        }
+        set_rows(&self.history_model, history, |a, b| a.url == b.url);
         app.set_history_loaded(v.history.as_ref().is_some_and(|h| h.loaded));
         let bookmarks: Vec<BookmarkItem> = v
             .bookmarks
@@ -818,12 +867,9 @@ impl Ctl {
                 }
             })
             .collect();
-        if bookmarks != self.shown.bookmarks {
-            app.set_bookmarks(slint::ModelRc::new(slint::VecModel::from(
-                bookmarks.clone(),
-            )));
-            self.shown.bookmarks = bookmarks;
-        }
+        set_rows(&self.bookmark_model, bookmarks, |a, b| {
+            a.title == b.title && a.folder == b.folder && a.inner == b.inner
+        });
         let menu: Vec<slint::SharedString> =
             v.bookmark_menu.iter().map(|m| m.as_str().into()).collect();
         if menu != self.shown.menu {
@@ -1120,19 +1166,19 @@ impl Ctl {
                 Some((_, img)) => img.clone(),
                 None => {
                     let page = self.shell.page_of(&r.id);
-                    let img = page
-                        .and_then(|p| p.favicon.as_deref())
-                        .and_then(|b| slint_image(b, png_image::ICON_MAX_PIXELS));
-                    let host = page.map(|p| page_look::host_of(&p.url)).unwrap_or_default();
-                    if let Some(i) = &img
-                        && !host.is_empty()
+                    let bytes = page.and_then(|p| p.favicon.as_deref());
+                    let img = bytes.and_then(|b| slint_image(b, png_image::ICON_MAX_PIXELS));
+                    // The icon is its site's: the site of the address it was seen on (the tab may be on another
+                    // by now), kept small. The same icon again changes nothing, so the rows are not rebuilt.
+                    let host = page
+                        .map(|p| page_look::host_of(&p.favicon_url))
+                        .unwrap_or_default();
+                    if let Some(b) = bytes
+                        && img.is_some()
+                        && self
+                            .site_icons
+                            .put(&host, site_icons::bytes_hash(b), || site_icon_image(b))
                     {
-                        // A long session's many sites: the oldest are let go all at once (they come back with
-                        // their tabs).
-                        if self.site_icons.len() >= SITE_ICONS_MAX {
-                            self.site_icons.clear();
-                        }
-                        self.site_icons.insert(host, i.clone());
                         self.site_icons_gen += 1;
                     }
                     self.icons
@@ -1232,6 +1278,23 @@ impl Ctl {
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
         state["snapshot"] = self.snapshot.clone();
+        // The marks the pages draw (PR 12): how many rows show a site's or an extension's own icon.
+        let with_icon = |n: usize, has: &dyn Fn(usize) -> bool| (0..n).filter(|&i| has(i)).count();
+        state["marks"] = serde_json::json!({
+            "site_icons": self.site_icons.len(),
+            "history_rows": self.history_model.row_count(),
+            "download_rows": self.download_model.row_count(),
+            "ext_rows": self.ext_model.row_count(),
+            "history_icons": with_icon(self.history_model.row_count(), &|i| {
+                self.history_model.row_data(i).is_some_and(|r| r.has_icon)
+            }),
+            "bookmark_icons": with_icon(self.bookmark_model.row_count(), &|i| {
+                self.bookmark_model.row_data(i).is_some_and(|r| r.has_icon)
+            }),
+            "ext_icons": with_icon(self.ext_model.row_count(), &|i| {
+                self.ext_model.row_data(i).is_some_and(|r| r.has_icon)
+            }),
+        });
         state["term"] = self.term_json(&app);
         hook.write(&state);
     }
@@ -1773,7 +1836,8 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
 }
 
 /// The window as Slint draws it, written as a PNG to `path` (an e2e command, PR 12). The answer: the file, the
-/// size and how many colours the shot has (up to 4096), or the error.
+/// size, how many colours the shot and its page area have (up to 4096), the page area's ink and hash, and the open
+/// page's opacity when it was taken; or the error.
 fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
     let shot = match app.window().take_snapshot() {
         Ok(buf) => png_image::Rgba {
@@ -1789,7 +1853,7 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
     if let Err(e) = std::fs::write(path, bytes) {
         return serde_json::json!({ "error": format!("{}: {e}", path.display()) });
     }
-    // The page area alone (where the pages draw), in device pixels.
+    // The page area alone (where the pages draw), in device pixels; its hash tells two shots of it apart.
     let r = page_rect(app);
     let page = png_image::crop(&shot, r.x, r.y, r.w, r.h);
     serde_json::json!({
@@ -1799,6 +1863,8 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
         "colours": png_image::colours(&shot, 4096),
         "page_colours": page.as_ref().map_or(0, |p| png_image::colours(p, 4096)),
         "page_ink": page.as_ref().map_or(0, png_image::ink),
+        "page_hash": page.as_ref().map_or(0, |p| site_icons::bytes_hash(&p.pixels)),
+        "page_opacity": app.get_page_opacity(),
     })
 }
 
@@ -2864,6 +2930,14 @@ fn start(
     );
     let rows = Rc::new(slint::VecModel::<TabRow>::default());
     app.set_rows(slint::ModelRc::from(Rc::clone(&rows)));
+    let download_model = Rc::new(slint::VecModel::<DownloadItem>::default());
+    app.set_download_rows(slint::ModelRc::from(Rc::clone(&download_model)));
+    let ext_model = Rc::new(slint::VecModel::<ExtRowItem>::default());
+    app.set_ext_rows(slint::ModelRc::from(Rc::clone(&ext_model)));
+    let history_model = Rc::new(slint::VecModel::<HistRow>::default());
+    app.set_history_rows(slint::ModelRc::from(Rc::clone(&history_model)));
+    let bookmark_model = Rc::new(slint::VecModel::<BookmarkItem>::default());
+    app.set_bookmarks(slint::ModelRc::from(Rc::clone(&bookmark_model)));
     let ctl = Rc::new(RefCell::new(Ctl {
         app: app.as_weak(),
         shell,
@@ -2872,8 +2946,12 @@ fn start(
         e2e,
         rows,
         icons: HashMap::new(),
-        site_icons: HashMap::new(),
+        site_icons: site_icons::SiteIcons::new(site_icons::MAX),
         site_icons_gen: 0,
+        download_model,
+        ext_model,
+        history_model,
+        bookmark_model,
         still: (0, None),
         tip_want: None,
         tip_timer: slint::Timer::default(),
