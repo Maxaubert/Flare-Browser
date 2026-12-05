@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twelve PRs (PR 11 and PR 12 added 2026-12-05 at Max's request). Each one is a branch stacked on the one before it.
+Thirteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -50,6 +50,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 10 | `feat/tab-sleep-ram` | Tab sleeping, RAM tool, measured numbers. |
 | 11 | `feat/toolbar-store-anim` | Tools at the top row's right end, the sidebar's slide, Chrome Web Store installs on. |
 | 12 | `feat/page-design` | The pages' design: history, downloads, shield, extensions, the sidebar's bookmarks. |
+| 13 | `feat/centered-urlbar` | Ctrl+L opens a centered address bar over the dimmed page, with "Switch to tab". |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -393,6 +394,42 @@ Tests:
 Acceptance checks:
 - The shots looked at by eye; the gates of build rule 11 pass.
 
+### PR 13: `feat/centered-urlbar`
+
+Asked for by Max on 2026-12-05, after Zen: "copy how the search bar works in zen it shows up in the center of the screen
+and looks pretty nice, only when its like active and i only want it centered when i click ctrl l if i click the url bar
+i want to type there instead". Stacked on PR 12. Designed straight in code (no mockups), as PR 12.
+
+Scope:
+- Ctrl+L opens a floating address bar (`ui/omni.slint`) centered across the window, in its upper third (18 % down,
+  under the address row), 640 px wide at most (48 px less than the window when narrower), rounded, raised with a
+  layered shadow (the software renderer draws no blur), in the theme's tokens. The page area dims (black at 32 %). It
+  opens with the page's address selected. Ctrl+L again selects it again. Ctrl+T, a new tab and a click on the toolbar
+  field keep the inline field.
+- Its list: open tabs that hold every typed word ("Switch to tab", 3 at most, not the front tab, first), then the
+  history and bookmarks from the existing suggestions (a record at an open tab's address is not listed twice), each
+  with its site's mark (PR 12). Up and down, Enter, a click on a row; Escape or a click outside closes it and the page
+  takes the keys. Another chord from it closes it at once.
+- The page is a child window: the bar counts as an overlay (`Shell::overlay_open`), so the page's still is taken and
+  the view hidden; the bar's entrance (fade and a slight grow, 140 ms through `Motion.d`) starts once the still covers
+  the page. It fades out over the still (`Omni::Closing`); the window brings the live page back when the fade is over
+  (`finish_omni`, 160 ms), so it is seen and nothing flickers. `Motion.reduce` (new) is set from Windows' "Animation
+  effects": off, every motion in the window is 0 ms and the bar closes at once.
+
+Tests:
+- Unit: `match_tabs` (every word, title or address, not the front or a blank tab, 3 at most); the list's order and
+  selection over tabs and records, no record twice; the shell's bar: Ctrl+L over the still, a reopen during the fade,
+  the fade's end live, Enter (and a refused text that keeps it open), "Switch to tab" (no load, no new tab), a click on
+  a record's row, the toolbar field with no tabs, another chord closing it.
+- E2E `omni-bar`: Ctrl+L shows the bar over the still (the view hidden), centered, in the upper third, at most 640 px,
+  the page's address in it and the keys in its field; typing offers the other tab, Down and Enter switch to it; an
+  address typed and Enter goes there, the page live; Escape closes it (and its fade ends); a click outside closes it; a
+  click on the toolbar field gives that field the keys and opens no bar. Shots: `omni-bar-open.png`, `omni-bar.png`.
+  `tabs-nav` checks Ctrl+L gives the bar the keys.
+
+Acceptance checks:
+- The shots looked at by eye; the gates of build rule 11 pass.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -401,6 +438,8 @@ Acceptance checks:
   spec section 13 and this plan say mockups first). Max to say if the look stands or wants mockup variants.
 - Site icons on the history page and the bookmarks are known only for sites open in a tab this session; keeping them
   on disk needs a `browser.db` schema change (not done).
+- The centered bar (PR 13) was designed in code, not through mockups: Max to say if the look stands. Open tabs show only
+  in the centered bar's list, not the toolbar field's.
 - There is no settings page yet (spec section 1: "a few toggles"); PR 12 restyled the switches that exist (shield,
   extensions).
 
