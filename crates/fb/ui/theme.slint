@@ -33,7 +33,9 @@ export global Theme {
 // Motion (Flare's `Motion.d`): every duration goes through it, so a later "reduce motion" can set them to 0.
 // Spec section 13: nothing longer than 150 ms.
 export global Motion {
-    pure public function d(t: duration) -> duration { return min(t, 150ms); }
+    // Windows' "Animation effects" are off (set by the window at start, PR 13): every motion is 0 ms.
+    in-out property <bool> reduce;
+    pure public function d(t: duration) -> duration { return root.reduce ? 0ms : min(t, 150ms); }
 }
 
 // Device-pixel helpers. A global cannot use phx, so the window sets Px.scale from `1px / 1phx`.

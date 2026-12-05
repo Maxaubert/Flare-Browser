@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::shell::{ExtPlan, ExtState, PageState, Shell};
+use crate::shell::{ExtPlan, ExtState, Omni, PageState, Shell};
 use fb_tabs::keymap::{Key, vk};
 use fb_web::url::Phase;
 use fb_web::{ControllerProbe, Slot};
@@ -133,6 +133,8 @@ pub enum Cmd {
     ClickSuggestion(usize),
     /// A left click through the window in the middle of the page area.
     ClickPage,
+    /// A left click through the window on the toolbar's address field (it types there: no centered bar, PR 13).
+    ClickAddress,
     /// Ctrl+F's bar opens and the text is typed into its field.
     Find(String),
     /// The find bar's next and previous buttons.
@@ -300,6 +302,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         }
         "click-suggestion" => Cmd::ClickSuggestion(index("index")?),
         "click-page" => Cmd::ClickPage,
+        "click-address" => Cmd::ClickAddress,
         "history-search" => Cmd::HistorySearch(v["text"].as_str()?.to_string()),
         "history-delete" => Cmd::HistoryDelete(index("index")?),
         "history-last" => Cmd::HistoryLast(v["minutes"].as_i64()?),
@@ -564,6 +567,14 @@ pub struct UiFacts {
     pub store_btn: [f32; 4],
     pub bar_right: f32,
     pub ext_get_btn: [f32; 4],
+    /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
+    /// (1: fully shown), its box and its first row's top (logical pixels, window coordinates).
+    pub omni_drawn: bool,
+    pub omni_focused: bool,
+    pub omni_text: String,
+    pub omni_shown: f32,
+    pub omni_box: [f32; 4],
+    pub omni_rows_y: f32,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -666,6 +677,11 @@ pub fn records_json(shell: &Shell) -> Value {
             "bookmarked": s.bookmarked,
         })).collect::<Vec<_>>(),
         "suggest_selected": r.suggest_selected,
+        "tab_hits": r.tab_hits.iter().map(|t| json!({
+            "id": t.id,
+            "url": t.url,
+            "title": t.title,
+        })).collect::<Vec<_>>(),
         "history": r.history.as_ref().map(|h| json!({
             "query": h.query,
             "loaded": h.loaded,
@@ -893,6 +909,19 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "can_back": view.can_back,
         "can_forward": view.can_forward,
         "window_title": view.window_title,
+    });
+    v["omni"] = json!({
+        "state": match shell.omni() {
+            Omni::Closed => "closed",
+            Omni::Open => "open",
+            Omni::Closing => "closing",
+        },
+        "drawn": ui.omni_drawn,
+        "focused": ui.omni_focused,
+        "text": ui.omni_text,
+        "shown": ui.omni_shown,
+        "box": ui.omni_box,
+        "rows_y": ui.omni_rows_y,
     });
     v["records"] = records_json(shell);
     v["find"] = find_json(shell, ui);

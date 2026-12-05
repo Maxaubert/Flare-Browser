@@ -272,6 +272,8 @@ const EXT_ICON_MAX: u64 = 1024 * 1024;
 const ADBLOCK_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 /// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
 const TIP_MARGIN: f32 = 12.0;
+/// How long the centered bar's fade-out takes before the live page comes back (its `Motion.d(140ms)`, and a frame).
+const OMNI_FADE: Duration = Duration::from_millis(160);
 
 /// Two boxes (x, y, width, height) share some area.
 fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
@@ -432,6 +434,22 @@ impl Ctl {
                             }
                         }
                         app.invoke_focus_address();
+                    }
+                }
+                UiAct::FocusOmni => {
+                    if let Some(app) = self.app.upgrade() {
+                        if !self.e2e {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The bar is made visible first, so its field can take the keys at once (it shows once the
+                        // page's still covers the page).
+                        app.set_omni_open(true);
+                        app.invoke_focus_omni();
                     }
                 }
                 UiAct::FocusPage => {
@@ -796,15 +814,32 @@ impl Ctl {
         }
         self.shown.key = key;
         let v = self.shell.records();
-        let suggestions: Vec<SuggestRow> = v
-            .suggestions
+        // The open tabs' rows first (the centered bar's "Switch to tab"), then the records'; the selection counts
+        // over both.
+        let rows = v
+            .tab_hits
             .iter()
+            .map(|t| (t.url.as_str(), t.title.as_str(), false, true))
+            .chain(
+                v.suggestions
+                    .iter()
+                    .map(|s| (s.url.as_str(), s.title.as_str(), s.bookmarked, false)),
+            );
+        let suggestions: Vec<SuggestRow> = rows
             .enumerate()
-            .map(|(i, s)| SuggestRow {
-                title: s.title.as_str().into(),
-                url: s.url.as_str().into(),
-                bookmarked: s.bookmarked,
-                selected: v.suggest_selected == Some(i),
+            .map(|(i, (url, title, bookmarked, tab))| {
+                let mark = self.site_mark(url, title);
+                SuggestRow {
+                    title: title.into(),
+                    url: url.into(),
+                    bookmarked,
+                    selected: v.suggest_selected == Some(i),
+                    tab,
+                    has_icon: mark.icon.is_some(),
+                    icon: mark.icon.unwrap_or_default(),
+                    letter: mark.letter.into(),
+                    tint: mark.tint,
+                }
             })
             .collect();
         if suggestions != self.shown.suggestions {
@@ -949,6 +984,7 @@ impl Ctl {
             app.set_still(img);
         }
         app.set_show_still(v.show_still);
+        app.set_omni_open(v.omni);
         app.set_store_add(v.store_add);
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
@@ -1273,6 +1309,17 @@ impl Ctl {
                 app.get_ext_get_w(),
                 app.get_ext_get_h(),
             ],
+            omni_drawn: app.get_omni_drawn(),
+            omni_focused: app.get_omni_focused(),
+            omni_text: app.get_omni_text().to_string(),
+            omni_shown: app.get_omni_shown(),
+            omni_box: [
+                app.get_omni_x(),
+                app.get_omni_y(),
+                app.get_omni_w(),
+                app.get_omni_h(),
+            ],
+            omni_rows_y: app.get_omni_rows_y(),
             cmd_done: self.cmd_done,
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
@@ -1314,6 +1361,31 @@ impl Ctl {
         } else {
             self.sync();
         }
+    }
+
+    /// The centered bar fades out (PR 13): not when Windows' "Animation effects" are off.
+    fn omni_fade(&self) -> bool {
+        self.e2e || !animations_off()
+    }
+
+    /// The centered bar was closed by `acts`' call (`Shell::close_omni` and its kin): while it fades out over the
+    /// still, a timer waits for the fade's end, then the live page comes back and takes the keys.
+    fn omni_closed(&mut self, acts: Vec<UiAct>) {
+        if self.shell.omni() == shell::Omni::Closing {
+            slint::Timer::single_shot(OMNI_FADE, || {
+                with_ctl(|c| {
+                    let acts = c.shell.finish_omni();
+                    c.apply(acts);
+                })
+            });
+        }
+        self.apply(acts);
+    }
+
+    /// Enter in the centered bar.
+    fn omni_submit(&mut self, text: &str) {
+        let acts = self.shell.submit_omni(text, self.omni_fade());
+        self.omni_closed(acts);
     }
 
     /// A right click on the row at `index`, at (`x`, `y`) in the window.
@@ -1538,9 +1610,26 @@ impl Ctl {
                 key_event_in(target, slint::SharedString::from(k));
             }
             Cmd::ClickSuggestion(i) => {
-                let x = app.get_suggest_x() + 40.0;
-                let y = app.get_suggest_y() + 4.0 + 34.0 * i as f32 + 17.0;
+                // The centered bar's rows while it is open (PR 13), else the toolbar field's list.
+                let (x, y) = if app.get_omni_open() {
+                    (
+                        app.get_omni_x() + 60.0,
+                        app.get_omni_rows_y() + 44.0 * i as f32 + 22.0,
+                    )
+                } else {
+                    (
+                        app.get_suggest_x() + 40.0,
+                        app.get_suggest_y() + 4.0 + 34.0 * i as f32 + 17.0,
+                    )
+                };
                 click_at(&app, x, y);
+            }
+            Cmd::ClickAddress => {
+                click_at(
+                    &app,
+                    app.get_field_x() + app.get_field_w().min(200.0) / 2.0,
+                    18.0,
+                );
             }
             Cmd::Find(text) => {
                 // The bar opens and its field takes the keys, then the text is typed into it (the same path as
@@ -1949,6 +2038,9 @@ fn run(
         .select()
         .map_err(|e| format!("the window backend: {e}"))?;
     let app = AppWindow::new().map_err(|e| format!("the window: {e}"))?;
+    // Windows' "Animation effects" off: every motion in the window is 0 ms (never under --e2e, which waits on the
+    // motions it checks).
+    app.global::<Motion>().set_reduce(!e2e && animations_off());
     let placed = place_window(&app, profile, e2e);
     wire_winit_events(&app, placed.clone().filter(|w| !w.maximised), e2e);
     app.show()
@@ -2337,6 +2429,26 @@ fn wire_records(app: &AppWindow) {
         with_ctl(|c| {
             c.shell.end_suggest();
             c.apply(vec![UiAct::FocusPage]);
+        })
+    });
+    // The centered bar (PR 13).
+    app.on_omni_submit(|text| {
+        let text = text.to_string();
+        with_ctl(move |c| c.omni_submit(&text))
+    });
+    let close = || {
+        with_ctl(|c| {
+            let acts = c.shell.close_omni(c.omni_fade());
+            c.omni_closed(acts);
+        })
+    };
+    app.on_omni_escape(close);
+    app.on_omni_dismissed(close);
+    app.on_omni_picked(|i| {
+        with_ctl(move |c| {
+            let i = usize::try_from(i).unwrap_or(usize::MAX);
+            let acts = c.shell.pick_omni(i, c.omni_fade());
+            c.omni_closed(acts);
         })
     });
     app.on_address_blurred(|| {

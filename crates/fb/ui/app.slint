@@ -14,9 +14,11 @@ import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
 import { TermPanel, TermTabItem } from "term.slint";
+import { OmniBar } from "omni.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, TermTabItem, ExtButtonItem, ExtRowItem }
 export { TermWindow } from "term.slint";
+export { Motion } from "theme.slint";
 
 // One window button: an icon drawn as a path, a hover fill, red for Close.
 component TitleButton inherits Rectangle {
@@ -80,6 +82,25 @@ export component AppWindow inherits Window {
     in property <bool> starred;
     // The address bar's suggestions (empty: the list is closed).
     in property <[SuggestRow]> suggestions;
+    // The centered address bar (Ctrl+L, PR 13): open (false while it fades out), and for the e2e its field, whether
+    // it is drawn, how far its entrance has come and its box (logical, window coordinates).
+    in property <bool> omni-open;
+    out property <bool> omni-focused: omni.input-has-focus;
+    out property <string> omni-text: omni.text;
+    out property <bool> omni-drawn: omni.visible;
+    out property <float> omni-shown: omni.shown;
+    out property <length> omni-x: omni.box-x;
+    out property <length> omni-y: omni.box-y;
+    out property <length> omni-w: omni.box-w;
+    out property <length> omni-h: omni.box-h;
+    out property <length> omni-rows-y: omni.rows-y;
+    // The toolbar field's box (logical, window coordinates), for the e2e's click on it.
+    out property <length> field-x: bar.field-x;
+    out property <length> field-w: bar.field-w;
+    callback omni-submit(string);
+    callback omni-escape();
+    callback omni-dismissed();
+    callback omni-picked(int);
     // The history page.
     in property <bool> history-open;
     in property <[HistRow]> history-rows;
@@ -331,6 +352,8 @@ export component AppWindow inherits Window {
     callback key(string, bool, bool, bool, bool) -> bool;
 
     public function focus-address() { bar.focus-address(); }
+    // The centered bar takes the keys, the page's address in it, selected (PR 13).
+    public function focus-omni() { omni.show(root.url); }
     // The tab in front changed: the address field shows its address.
     public function show-address() { bar.show-address(); }
     // Lets the address field go (the page takes the keys back).
@@ -579,7 +602,7 @@ export component AppWindow inherits Window {
                     }
                     // The page hides behind its still while the suggestions show: a click on it is a way out
                     // with the mouse (the list itself is drawn above, so its rows still take their clicks).
-                    if root.suggestions.length > 0: TouchArea {
+                    if root.suggestions.length > 0 && !root.omni-open: TouchArea {
                         width: parent.width;
                         height: parent.height;
                         clicked => { root.suggest-dismissed(); }
@@ -636,9 +659,30 @@ export component AppWindow inherits Window {
                 }
             }
         }
+
+        // The centered address bar, inside the keys' scope so the app's chords work from its field (PR 13).
+        omni := OmniBar {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            open: root.omni-open;
+            covered: root.show-still;
+            rows: root.omni-open ? root.suggestions : [];
+            dim-x: page.absolute-position.x;
+            dim-y: page.absolute-position.y;
+            dim-w: page.width;
+            dim-h: page.height;
+            submit(t) => { root.omni-submit(t); }
+            escape => { root.omni-escape(); }
+            dismissed => { root.omni-dismissed(); }
+            typed(t) => { root.typed(t); }
+            move(d) => { root.suggest-move(d); }
+            picked(i) => { root.omni-picked(i); }
+        }
     }
 
-    if root.suggestions.length > 0: SuggestList {
+    if root.suggestions.length > 0 && !root.omni-open: SuggestList {
         x: root.suggest-x;
         y: root.suggest-y;
         width: max(bar.field-w, 280px);

@@ -46,8 +46,71 @@ struct Suggest {
     /// The question asked for it.
     token: u64,
     items: Vec<Suggestion>,
-    /// The row picked by the arrow keys.
+    /// Open tabs whose title or address holds every typed word ("Switch to tab", the centered bar only, PR 13):
+    /// they come first in the list, before the records.
+    tabs: Vec<TabHit>,
+    /// The row picked by the arrow keys (the tabs' rows first, then the records').
     selected: Option<usize>,
+}
+
+impl Suggest {
+    /// A record whose address an open tab's row already offers is not listed twice.
+    fn drop_open_tabs(&mut self) {
+        let tabs = &self.tabs;
+        self.items.retain(|s| !tabs.iter().any(|t| t.url == s.url));
+    }
+}
+
+/// How many open tabs the centered bar's list offers at most (PR 13).
+pub const TAB_HITS_MAX: usize = 3;
+
+/// An open tab that matches the typed text: "Switch to tab" (PR 13).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabHit {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+}
+
+/// What a row of the list leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picked {
+    /// An open tab comes to the front.
+    Tab(String),
+    /// The page in front goes to this address (from the records).
+    Url(String),
+}
+
+/// The open tabs (`id`, address, title) that hold every word of `text` in their title or address, in the given
+/// order, at most [`TAB_HITS_MAX`]. The tab in front (`front`) and blank tabs are left out: switching to them does
+/// nothing. No words: none.
+pub fn match_tabs<'a>(
+    text: &str,
+    tabs: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    front: Option<&str>,
+    blank: &str,
+) -> Vec<TabHit> {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    tabs.into_iter()
+        .filter(|(id, url, _)| {
+            Some(*id) != front && !url.is_empty() && !url.eq_ignore_ascii_case(blank)
+        })
+        .filter(|(_, url, title)| {
+            let (url, title) = (url.to_lowercase(), title.to_lowercase());
+            words
+                .iter()
+                .all(|w| url.contains(w.as_str()) || title.contains(w.as_str()))
+        })
+        .take(TAB_HITS_MAX)
+        .map(|(id, url, title)| TabHit {
+            id: id.to_string(),
+            url: url.to_string(),
+            title: title.to_string(),
+        })
+        .collect()
 }
 
 /// The history page.
@@ -195,6 +258,7 @@ impl Library {
             {
                 self.suggest.items = items;
                 self.suggest.selected = None;
+                self.suggest.drop_open_tabs();
                 true
             }
             Answer::History(entries) => match &mut self.history {
@@ -377,9 +441,11 @@ impl Library {
 
     /// The list shows (it has rows for the text typed).
     pub fn suggesting(&self) -> bool {
-        !self.suggest.items.is_empty() && !self.suggest.text.is_empty()
+        !(self.suggest.items.is_empty() && self.suggest.tabs.is_empty())
+            && !self.suggest.text.is_empty()
     }
 
+    /// The records' rows (after the open tabs' rows).
     pub fn suggestions(&self) -> &[Suggestion] {
         if self.suggesting() {
             &self.suggest.items
@@ -388,15 +454,48 @@ impl Library {
         }
     }
 
+    /// The open tabs' rows ("Switch to tab"), first in the list.
+    pub fn tab_hits(&self) -> &[TabHit] {
+        if self.suggesting() {
+            &self.suggest.tabs
+        } else {
+            &[]
+        }
+    }
+
+    /// The open tabs that match the text typed now (the centered bar sets them after [`Library::typed`]).
+    pub fn set_tab_hits(&mut self, tabs: Vec<TabHit>) {
+        if self.suggest.text.is_empty() || self.suggest.tabs == tabs {
+            return;
+        }
+        self.suggest.tabs = tabs;
+        self.suggest.selected = None;
+        self.suggest.drop_open_tabs();
+        self.changed();
+    }
+
+    /// The row picked by the arrows, counted over the whole list (the open tabs' rows first).
     pub fn selected(&self) -> Option<usize> {
         self.suggest.selected.filter(|_| self.suggesting())
+    }
+
+    /// What the row at `index` of the whole list leads to.
+    pub fn pick(&self, index: usize) -> Option<Picked> {
+        let tabs = self.tab_hits();
+        match tabs.get(index) {
+            Some(t) => Some(Picked::Tab(t.id.clone())),
+            None => self
+                .suggestions()
+                .get(index - tabs.len())
+                .map(|s| Picked::Url(s.url.clone())),
+        }
     }
 
     /// The arrow keys: the selection moves by `delta` (down is +1); past either end it goes back to the
     /// typed text.
     pub fn move_selection(&mut self, delta: i32) {
         self.changed();
-        let n = self.suggest.items.len() as i64;
+        let n = (self.suggest.tabs.len() + self.suggest.items.len()) as i64;
         if n == 0 {
             return;
         }
@@ -410,9 +509,13 @@ impl Library {
         };
     }
 
-    /// The address of the suggestion at `index`.
+    /// The address of the records' row at `index` of the whole list (an open tab's row has none).
+    #[cfg(test)]
     pub fn suggestion_url(&self, index: usize) -> Option<String> {
-        self.suggestions().get(index).map(|s| s.url.clone())
+        match self.pick(index) {
+            Some(Picked::Url(u)) => Some(u),
+            _ => None,
+        }
     }
 
     // ---- bookmarks ----
@@ -684,6 +787,81 @@ mod tests {
         assert_eq!(l.selected(), None);
         l.move_selection(-1);
         assert_eq!(l.selected(), Some(1));
+    }
+
+    #[test]
+    fn open_tabs_match_every_word_but_not_the_front_or_a_blank_tab() {
+        let tabs = [
+            ("t1", "https://news.example/a", "Morning News"),
+            ("t2", "about:blank", ""),
+            ("t3", "https://docs.example/rust", "The Rust Book"),
+            ("t4", "https://news.example/b", "Evening news"),
+            ("t5", "https://news.example/c", "Late news"),
+            ("t6", "https://news.example/d", "Night news"),
+        ];
+        let ids = |hits: Vec<TabHit>| hits.into_iter().map(|h| h.id).collect::<Vec<_>>();
+        // Every word, in the title or the address, any case; the front tab left out; three at most.
+        assert_eq!(
+            ids(match_tabs("NEWS example", tabs, Some("t4"), "about:blank")),
+            ["t1", "t5", "t6"]
+        );
+        assert_eq!(
+            ids(match_tabs("rust book", tabs, None, "about:blank")),
+            ["t3"]
+        );
+        assert!(match_tabs("rust news", tabs, None, "about:blank").is_empty());
+        assert!(match_tabs("blank", tabs, None, "about:blank").is_empty());
+        assert!(match_tabs("  ", tabs, None, "about:blank").is_empty());
+    }
+
+    #[test]
+    fn the_open_tabs_come_first_and_the_selection_counts_over_both() {
+        let mut l = loaded();
+        l.typed("news", 1);
+        let (token, _) = last_read(&mut l);
+        let hit = TabHit {
+            id: "t2".into(),
+            url: "https://news.example/".into(),
+            title: "News".into(),
+        };
+        // The tabs alone already make a list (the store has not answered).
+        l.set_tab_hits(vec![hit.clone()]);
+        assert!(l.suggesting());
+        assert_eq!(l.pick(0), Some(Picked::Tab("t2".into())));
+        l.on_answer(token, Answer::Suggest(vec![suggestion("https://n/")]));
+        assert_eq!(l.tab_hits(), std::slice::from_ref(&hit));
+        // A record at an open tab's address is not listed twice.
+        let (token2, _) = {
+            l.typed("news x", 2);
+            last_read(&mut l)
+        };
+        l.set_tab_hits(vec![hit.clone()]);
+        l.on_answer(
+            token2,
+            Answer::Suggest(vec![
+                suggestion("https://news.example/"),
+                suggestion("https://n/"),
+            ]),
+        );
+        assert_eq!(l.suggestions().len(), 1);
+        l.move_selection(1);
+        l.move_selection(1);
+        assert_eq!(l.selected(), Some(1));
+        assert_eq!(l.pick(1), Some(Picked::Url("https://n/".into())));
+        assert_eq!(l.suggestion_url(0), None);
+        assert_eq!(l.pick(2), None);
+        // Past the end: back to the typed text.
+        l.move_selection(1);
+        assert_eq!(l.selected(), None);
+        // The list's end takes the tabs too; with no text no tabs are kept.
+        l.end_suggest();
+        assert!(l.tab_hits().is_empty());
+        l.set_tab_hits(vec![TabHit {
+            id: "t9".into(),
+            url: "https://x/".into(),
+            title: String::new(),
+        }]);
+        assert!(!l.suggesting());
     }
 
     #[test]

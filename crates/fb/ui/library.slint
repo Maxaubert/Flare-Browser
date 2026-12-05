@@ -11,6 +11,13 @@ export struct SuggestRow {
     url: string,
     bookmarked: bool,
     selected: bool,
+    // An open tab ("Switch to tab", the centered bar only, PR 13).
+    tab: bool,
+    // The site's mark (PR 13): its icon when one is known this session, else its letter on its colour.
+    has-icon: bool,
+    icon: image,
+    letter: string,
+    tint: color,
 }
 
 export struct HistRow {

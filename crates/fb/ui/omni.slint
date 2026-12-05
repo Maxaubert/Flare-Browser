@@ -1,0 +1,296 @@
+// The centered address bar (PR 13, Max's ask of 2026-12-05, after Zen's): Ctrl+L opens it in the middle of the
+// window, in its upper third, raised over the page with a soft shadow; the page area dims behind it. It opens with
+// the page's address selected. Its list holds the open tabs that match ("Switch to tab"), then the history and the
+// bookmarks, each with its site's mark. Up and down pick a row, Enter goes, Escape or a click outside closes it.
+// A click on the toolbar's own field types there (no centered bar).
+//
+// The page is a child window above everything Slint draws, so the bar shows only once the page is covered by its
+// still (`covered`): its entrance (a fade and a slight grow, through `Motion.d`) starts then. It fades out over the
+// still too; the window brings the live page back when the fade is over.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { SiteMark, Ink } from "page.slint";
+import { SuggestRow } from "library.slint";
+
+export global OmniLook {
+    // The bar's width at most, its input row's height and a row's height.
+    out property <length> max-w: 640px;
+    out property <length> input-h: 54px;
+    out property <length> row-h: 44px;
+    // The list's padding above and below its rows.
+    out property <length> pad: 6px;
+}
+
+// One row of the list: the site's mark, the title over the address, and "Switch to tab" or a star at its end.
+component OmniRow inherits Rectangle {
+    in property <SuggestRow> item;
+    // Takes clicks (not while the bar fades out).
+    in property <bool> live: true;
+    callback picked();
+    height: OmniLook.row-h;
+    border-radius: 8px;
+    background: root.item.selected ? Theme.accent.with-alpha(0.16) : ta.has-hover ? Theme.hover-hi : transparent;
+    animate background { duration: Motion.d(90ms); easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.item.tab ? "Switch to tab: " + root.item.title : root.item.title;
+    accessible-action-default => { root.picked(); }
+    ta := TouchArea {
+        enabled: root.live;
+        clicked => { root.picked(); }
+    }
+    SiteMark {
+        x: Px.snap(14px);
+        y: (parent.height - self.height) / 2;
+        size: 20px;
+        has-icon: root.item.has-icon;
+        icon: root.item.icon;
+        letter: root.item.letter;
+        tint: root.item.tint;
+    }
+    property <length> text-x: Px.snap(48px);
+    property <length> end-w: root.item.tab ? chip.width + Px.snap(12px) : root.item.bookmarked ? Px.snap(34px) : Px.snap(12px);
+    Text {
+        x: root.text-x;
+        y: Px.snap(6px);
+        width: parent.width - root.text-x - root.end-w;
+        height: Px.snap(18px);
+        text: root.item.title == "" ? root.item.url : root.item.title;
+        font-family: Theme.font-ui;
+        font-size: 13.5px;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.text-x;
+        y: Px.snap(23px);
+        width: parent.width - root.text-x - root.end-w;
+        height: Px.snap(15px);
+        text: root.item.url;
+        font-family: Theme.font-ui;
+        font-size: 11.5px;
+        color: root.item.selected ? Theme.text-soft : Theme.dim;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // An open tab: the row brings it to the front instead of loading its address again. Labelled: no tooltip.
+    chip := Rectangle {
+        x: parent.width - self.width - Px.snap(12px);
+        y: (parent.height - self.height) / 2;
+        width: chip-text.preferred-width + Px.snap(16px);
+        height: Px.snap(22px);
+        visible: root.item.tab;
+        border-radius: Px.snap(6px);
+        background: Theme.accent.with-alpha(root.item.selected ? 0.28 : 0.16);
+        chip-text := Text {
+            text: "Switch to tab";
+            font-family: Theme.font-ui;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: Theme.accent-hi;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if root.item.bookmarked && !root.item.tab: Path {
+        x: parent.width - Px.snap(26px) - self.stroke-width / 2;
+        y: (parent.height - 13px) / 2 - self.stroke-width / 2;
+        width: 13px + self.stroke-width;
+        height: 13px + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Glyphs.star;
+        fill: Theme.accent.with-alpha(0.85);
+        stroke: Theme.accent;
+        stroke-width: 1.5 * 13px / 24;
+        stroke-line-join: round;
+    }
+}
+
+export component OmniBar inherits Rectangle {
+    // The bar is open (false while it fades out), and the page is covered by its still (it may show now).
+    in property <bool> open;
+    in property <bool> covered;
+    in property <[SuggestRow]> rows;
+    in-out property <string> text;
+    // The page area (window coordinates): it dims behind the bar.
+    in property <length> dim-x;
+    in property <length> dim-y;
+    in property <length> dim-w;
+    in property <length> dim-h;
+    out property <bool> input-has-focus: input.has-focus;
+    // The bar's box in the window, its first row's top and how far its entrance has come (1: fully shown), for the
+    // e2e.
+    out property <length> box-x: panel.absolute-position.x;
+    out property <length> box-y: panel.absolute-position.y;
+    out property <length> box-w: panel.width;
+    out property <length> box-h: panel.height;
+    out property <length> rows-y: panel.absolute-position.y + OmniLook.input-h + Px.hair() + OmniLook.pad;
+    out property <float> shown: root.grow;
+    callback submit(string);
+    callback escape();
+    // A click outside the bar.
+    callback dismissed();
+    // The person typed (not the window setting the text), and the arrow keys.
+    callback typed(string);
+    callback move(int);
+    callback picked(int);
+    // Opens with `url` in the field, selected, and the keys in the field.
+    public function show(url: string) {
+        root.text = url;
+        input.focus();
+        input.select-all();
+    }
+
+    // 0: gone, 1: fully shown. It heads for 1 once the page's still covers the page, and back to 0 on close.
+    property <float> grow: root.open && root.covered ? 1 : 0;
+    animate grow { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    // Made always (its field keeps the keys from the first moment), drawn only while open or fading.
+    visible: root.open || root.grow > 0.001;
+
+    // A click anywhere outside the bar closes it.
+    // Only while open: a bar that fades out (or is left undrawn) takes no clicks from the window under it.
+    TouchArea {
+        enabled: root.open;
+        clicked => {
+            if (root.open) {
+                root.dismissed();
+            }
+        }
+    }
+    // The page area dims a little behind the bar.
+    Rectangle {
+        x: root.dim-x;
+        y: root.dim-y;
+        width: root.dim-w;
+        height: root.dim-h;
+        background: #000000.with-alpha(0.32 * root.grow);
+    }
+
+    property <length> full-w: min(OmniLook.max-w, root.width - 48px);
+    property <length> list-h: root.rows.length > 0 ? Px.hair() + OmniLook.pad * 2 + root.rows.length * OmniLook.row-h : 0px;
+    // The soft shadow under the bar, drawn as layers (the software renderer draws no blur): each a little wider and
+    // lower, fainter as it spreads.
+    for layer[i] in [
+        { grow: 1px, drop: 2px, alpha: 0.07 },
+        { grow: 2px, drop: 4px, alpha: 0.05 },
+        { grow: 4px, drop: 6px, alpha: 0.04 },
+        { grow: 6px, drop: 9px, alpha: 0.03 },
+        { grow: 9px, drop: 12px, alpha: 0.02 },
+        { grow: 12px, drop: 16px, alpha: 0.015 },
+    ]: Rectangle {
+        x: panel.x - layer.grow;
+        y: panel.y - layer.grow + layer.drop;
+        width: panel.width + layer.grow * 2;
+        height: panel.height + layer.grow * 2;
+        border-radius: 14px + layer.grow;
+        background: #000000.with-alpha(layer.alpha * root.grow);
+    }
+    // A slight grow on the way in: from 96 % of its width and 10 px higher.
+    panel := Rectangle {
+        width: Px.snap(root.full-w * (0.96 + 0.04 * root.grow));
+        height: OmniLook.input-h + root.list-h;
+        x: Px.snap((root.width - self.width) / 2);
+        y: Px.snap(max(Theme.bar-height + 32px, root.height * 0.18) - 10px * (1 - root.grow));
+        opacity: root.grow;
+        border-radius: 14px;
+        background: Theme.side-flat;
+        border-width: Px.hair();
+        border-color: Theme.text.with-alpha(0.10);
+        drop-shadow-offset-y: 16px;
+        drop-shadow-blur: 44px;
+        drop-shadow-color: #000000b0;
+        clip: true;
+        // Clicks on the bar stay on it.
+        TouchArea {
+            enabled: root.open;
+        }
+        // The search glyph, then the field.
+        Path {
+            x: Px.snap(18px) - self.stroke-width / 2;
+            y: (OmniLook.input-h - 18px) / 2 - self.stroke-width / 2;
+            width: 18px + self.stroke-width;
+            height: 18px + self.stroke-width;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Glyphs.search;
+            fill: transparent;
+            stroke: input.has-focus ? Theme.accent : Theme.dim;
+            stroke-width: 2.0 * 18px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        FocusScope {
+            x: Px.snap(48px);
+            y: 0px;
+            width: parent.width - self.x - Px.snap(18px);
+            height: OmniLook.input-h;
+            capture-key-pressed(event) => {
+                // Fading out: the keys do nothing more here.
+                if (!root.open) {
+                    return accept;
+                }
+                if (event.text == Key.Return) {
+                    root.submit(input.text);
+                    return accept;
+                }
+                if (event.text == Key.Escape) {
+                    root.escape();
+                    return accept;
+                }
+                if (event.text == Key.UpArrow) {
+                    root.move(-1);
+                    return accept;
+                }
+                if (event.text == Key.DownArrow) {
+                    root.move(1);
+                    return accept;
+                }
+                reject
+            }
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                font-family: Theme.font-ui;
+                font-size: 16px;
+                color: Theme.text;
+                selection-background-color: Ink.selection;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-role: text-input;
+                accessible-label: "Search or type an address";
+                edited => {
+                    if (root.open) {
+                        root.typed(self.text);
+                    }
+                }
+            }
+            if input.text == "": Text {
+                width: parent.width;
+                height: parent.height;
+                text: "Search or type an address";
+                font-family: Theme.font-ui;
+                font-size: 16px;
+                color: Theme.dim2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.rows.length > 0: Rectangle {
+            x: Px.snap(14px);
+            y: OmniLook.input-h;
+            width: parent.width - Px.snap(28px);
+            height: Px.hair();
+            background: Theme.divider;
+        }
+        for row[i] in root.rows: OmniRow {
+            x: Px.snap(6px);
+            y: OmniLook.input-h + Px.hair() + OmniLook.pad + i * OmniLook.row-h;
+            width: parent.width - Px.snap(12px);
+            item: row;
+            live: root.open;
+            picked => { root.picked(i); }
+        }
+    }
+}
