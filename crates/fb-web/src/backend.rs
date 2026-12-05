@@ -110,6 +110,17 @@ pub enum WebEvent {
         can_back: bool,
         can_forward: bool,
     },
+    /// The page asked for a window of its own after the person's click (`target=_blank`, `window.open`): the
+    /// app opens `url` as a new tab beside it (spec section 7). A request no click started never gets here.
+    NewTab {
+        tab: String,
+        url: String,
+    },
+    /// The page's icon changed: its PNG bytes, or None when the page has none or it could not be read.
+    Favicon {
+        tab: String,
+        png: Option<Vec<u8>>,
+    },
     /// A navigation to an address that may not open here was cancelled.
     Refused {
         tab: String,
@@ -337,6 +348,8 @@ impl WebEvent {
             WebEvent::Download { .. } => "Download",
             WebEvent::Title { .. } => "Title",
             WebEvent::History { .. } => "History",
+            WebEvent::NewTab { .. } => "NewTab",
+            WebEvent::Favicon { .. } => "Favicon",
             WebEvent::Refused { .. } => "Refused",
             WebEvent::AppLink { .. } => "AppLink",
             WebEvent::Still { .. } => "Still",
@@ -511,6 +524,16 @@ mod tests {
             site: "bank.example".into(),
         };
         assert_eq!(format!("{a:?}"), "WebEvent::AppLink");
+        let n = WebEvent::NewTab {
+            tab: "t1".into(),
+            url: "https://private.example/?token=abc".into(),
+        };
+        assert_eq!(format!("{n:?}"), "WebEvent::NewTab");
+        let f = WebEvent::Favicon {
+            tab: "t1".into(),
+            png: Some(vec![1, 2]),
+        };
+        assert_eq!(format!("{f:?}"), "WebEvent::Favicon");
     }
 
     #[test]

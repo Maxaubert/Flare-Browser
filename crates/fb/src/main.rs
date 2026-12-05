@@ -1,5 +1,6 @@
-//! Flare Browser: the app (PR 1 skeleton). One Slint window with a custom title bar and one page area;
-//! one WebView2 tab in it, at the address from the command line or the start page.
+//! Flare Browser: the app. One Slint window: the tab sidebar, the address row merged with the title bar, and
+//! the page area, where the tab in front's WebView2 view sits. The first tab opens the address from the
+//! command line, or the start page. The logic is in `shell.rs`; this file is the glue.
 //!
 //! Start order: the profile folder and its log, the Job Object (before any child exists), the
 //! single-instance lock (a second launch hands its address to the first and exits), then the window
@@ -8,17 +9,19 @@
 
 mod args;
 mod e2e;
+mod png_image;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod rc_text;
 mod shell;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fb_web::host::{HostConfig, WebHost, installed_runtime};
 use fb_web::{Sink, WebEvent};
@@ -29,8 +32,13 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 
+use fb_tabs::keymap::{self, Key};
+use fb_tabs::sidebar::{ROW_PITCH, SidebarMode};
+use fb_web::Nav;
+use slint::Model;
+
 use crate::args::Args;
-use crate::shell::{ExtPlan, Shell, UiAct};
+use crate::shell::{ExtPlan, MenuItem, RowView, Security, Shell, UiAct};
 
 slint::include_modules!();
 
@@ -158,29 +166,195 @@ fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
     }
 }
 
+/// A Slint image of a PNG of at most `max_pixels` pixels.
+fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
+    let img = png_image::decode_png(png, max_pixels)?;
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        &img.pixels,
+        img.width,
+        img.height,
+    );
+    Some(slint::Image::from_rgba8(buf))
+}
+
+/// How long the pointer rests on an icon before its tooltip shows.
+const TIP_WAIT: Duration = Duration::from_millis(450);
+/// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
+const TIP_MARGIN: f32 = 12.0;
+
+/// Two boxes (x, y, width, height) share some area.
+fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
 struct Ctl {
     app: slint::Weak<AppWindow>,
     shell: Shell,
     hwnd: isize,
     hook: Option<e2e::Hook>,
+    e2e: bool,
+    /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
+    rows: Rc<slint::VecModel<TabRow>>,
+    /// Each tab's decoded icon, by the icon's count.
+    icons: HashMap<String, (u64, Option<slint::Image>)>,
+    /// The decoded still, by its count.
+    still: (u64, Option<slint::Image>),
+    /// The tooltip asked for: its text and the box it belongs to.
+    tip_want: Option<(String, f32, f32, f32, f32)>,
+    tip_timer: slint::Timer,
+    /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
+    front: Option<String>,
+    /// The last e2e command done.
+    cmd_done: u64,
 }
 
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
-        for act in self.shell.on_event(e) {
+        // A chord from the page ends a tooltip, as a key in the window does.
+        if matches!(e, WebEvent::Key { .. }) {
+            self.hide_tip();
+        }
+        let acts = self.shell.on_event(e);
+        self.apply(acts);
+    }
+
+    /// Carries out what the shell asked of the window, then shows its state.
+    fn apply(&mut self, acts: Vec<UiAct>) {
+        for act in acts {
             match act {
-                UiAct::Title(t) => {
+                UiAct::FocusAddress => {
                     if let Some(app) = self.app.upgrade() {
-                        app.set_page_title(t.into());
+                        // The window takes the keys from the page's child window first (never under --e2e: the
+                        // parked window must not be activated).
+                        if !self.e2e {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        app.invoke_focus_address();
+                    }
+                }
+                UiAct::FocusPage => {
+                    if let Some(app) = self.app.upgrade() {
+                        app.invoke_blur_address();
+                    }
+                    if !self.e2e {
+                        self.shell.focus_page();
                     }
                 }
             }
         }
+        self.sync();
+    }
+
+    /// Shows the shell's state in the window and writes the e2e state.
+    fn sync(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let v = self.shell.view();
+        // The rows: changed ones are set in place, so a row being pressed keeps its state.
+        let rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
+        if rows.len() == self.rows.row_count() {
+            for (i, r) in rows.into_iter().enumerate() {
+                if self.rows.row_data(i).as_ref() != Some(&r) {
+                    self.rows.set_row_data(i, r);
+                }
+            }
+        } else {
+            self.rows.set_vec(rows);
+        }
+        let live: std::collections::HashSet<&str> = v.rows.iter().map(|r| r.id.as_str()).collect();
+        self.icons.retain(|id, _| live.contains(id.as_str()));
+        app.set_collapsed(v.sidebar == SidebarMode::Collapsed);
+        app.set_carrying(self.shell.dragging());
+        app.set_url(v.address.as_str().into());
+        // Another tab in front: the field shows its address, even while it holds the keys (the text typed
+        // belonged to the tab before).
+        let front = self.shell.active().map(str::to_string);
+        if front != self.front {
+            self.front = front;
+            app.invoke_show_address();
+            // The shell ended the tooltip with the old front tab: its bubble and any wait for one go too.
+            self.tip_want = None;
+            self.tip_timer.stop();
+            app.set_tip_shown(false);
+        }
+        app.set_loading(v.loading);
+        app.set_can_back(v.can_back);
+        app.set_can_forward(v.can_forward);
+        app.set_security(match v.security {
+            Security::None => 0,
+            Security::Secure => 1,
+            Security::Plain | Security::Broken => 2,
+        });
+        app.set_window_title(v.window_title.as_str().into());
+        app.set_menu_open(v.menu.is_some());
+        if let Some(i) = v.menu {
+            app.set_menu_pinned(v.rows.get(i).is_some_and(|r| r.pinned));
+        }
+        let (png, generation) = self.shell.still();
+        if png.is_none() {
+            // No still (the overlay closed): its pixels are let go, here and in the window.
+            if self.still.1.is_some() {
+                self.still = (generation, None);
+                app.set_still(slint::Image::default());
+            }
+        } else if self.still.0 != generation {
+            self.still = (
+                generation,
+                png.and_then(|b| slint_image(b, png_image::STILL_MAX_PIXELS)),
+            );
+        }
+        let picture = png.is_some() && self.still.1.is_some();
+        app.set_has_still(picture);
+        if let Some(img) = self.still.1.clone().filter(|_| picture) {
+            app.set_still(img);
+        }
+        app.set_show_still(v.show_still);
         self.write_state();
+    }
+
+    /// One sidebar row as Slint draws it, its icon decoded once per change.
+    fn row(&mut self, r: &RowView) -> TabRow {
+        let icon = if r.has_favicon {
+            let cached = self.icons.get(&r.id).filter(|(g, _)| *g == r.favicon_gen);
+            match cached {
+                Some((_, img)) => img.clone(),
+                None => {
+                    let img = self
+                        .shell
+                        .page_of(&r.id)
+                        .and_then(|p| p.favicon.as_deref())
+                        .and_then(|b| slint_image(b, png_image::ICON_MAX_PIXELS));
+                    self.icons
+                        .insert(r.id.clone(), (r.favicon_gen, img.clone()));
+                    img
+                }
+            }
+        } else {
+            None
+        };
+        TabRow {
+            id: r.id.as_str().into(),
+            title: r.title.as_str().into(),
+            has_icon: icon.is_some(),
+            icon: icon.unwrap_or_default(),
+            active: r.active,
+            pinned: r.pinned,
+            loading: r.loading,
+            offset: r.offset,
+        }
     }
 
     fn write_state(&self) {
         let Some(hook) = &self.hook else { return };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let r = window_park::report(self.hwnd);
         let park = e2e::Park {
             rect: r.rect,
@@ -188,7 +362,196 @@ impl Ctl {
             foreground: r.foreground,
             problems: r.problems(),
         };
-        hook.write(&e2e::shell_json(self.hwnd, &self.shell, &park));
+        let size = app.window().size();
+        let ui = e2e::UiFacts {
+            address: app.get_draft().to_string(),
+            address_focused: app.get_address_focused(),
+            page_rect: (
+                app.get_page_x(),
+                app.get_page_y(),
+                app.get_page_w(),
+                app.get_page_h(),
+            ),
+            sidebar_w: app.get_sidebar_w(),
+            window: (
+                i32::try_from(size.width).unwrap_or(-1),
+                i32::try_from(size.height).unwrap_or(-1),
+            ),
+            menu_shown: app.get_menu_open(),
+            still_shown: app.get_show_still(),
+            still_picture: app.get_has_still(),
+            cmd_done: self.cmd_done,
+        };
+        hook.write(&e2e::shell_json(self.hwnd, &self.shell, &park, &ui));
+    }
+
+    /// A key the window's widgets did not take, as Slint names it.
+    fn slint_key(&mut self, text: &str, mods: (bool, bool, bool), repeat: bool) {
+        self.hide_tip();
+        if let Some(vk) = keymap::vk_of_slint(text) {
+            let key = Key::new(vk, mods.0, mods.1, mods.2);
+            let acts = self.shell.on_key(&key, repeat);
+            self.apply(acts);
+        }
+    }
+
+    /// The address field's Enter: the page goes there and takes the keys back.
+    fn submit(&mut self, text: &str) {
+        if self.shell.submit_address(text) {
+            self.apply(vec![UiAct::FocusPage]);
+        } else {
+            self.sync();
+        }
+    }
+
+    /// A right click on the row at `index`, at (`x`, `y`) in the window.
+    fn open_menu(&mut self, index: usize, x: f32, y: f32) {
+        let Some(id) = self.shell.tabs().tabs().get(index).map(|t| t.id.clone()) else {
+            return;
+        };
+        self.hide_tip();
+        if let Some(app) = self.app.upgrade() {
+            app.set_menu_x(x);
+            app.set_menu_y(y);
+        }
+        self.shell.open_menu(&id, Instant::now());
+        self.sync();
+    }
+
+    /// A tooltip is asked for (`text` empty: the pointer left). It shows after a short rest, once the page
+    /// is covered by its still (a tooltip may reach over the page).
+    fn tip(&mut self, text: String, b: (f32, f32, f32, f32)) {
+        if text.is_empty() {
+            self.hide_tip();
+            return;
+        }
+        self.tip_want = Some((text, b.0, b.1, b.2, b.3));
+        self.tip_timer
+            .start(slint::TimerMode::SingleShot, TIP_WAIT, || {
+                with_ctl(Ctl::show_tip)
+            });
+    }
+
+    fn show_tip(&mut self) {
+        let Some((text, x, y, w, h)) = self.tip_want.clone() else {
+            return;
+        };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        if self.shell.dragging() || app.get_menu_open() {
+            return;
+        }
+        let scale = app.window().scale_factor();
+        let size = app.window().size().to_logical(scale);
+        // The bubble's size as Slint measures the text.
+        app.set_tip_text(text.into());
+        let (bw, bh) = (app.get_tip_w(), app.get_tip_h());
+        // Below its box, kept inside the window.
+        let tx = (x + w / 2.0 - bw / 2.0).clamp(4.0, (size.width - bw - 4.0).max(4.0));
+        let ty = if y + h + bh + 6.0 < size.height {
+            y + h + 6.0
+        } else {
+            (y - bh - 6.0).max(0.0)
+        };
+        app.set_tip_x(tx);
+        app.set_tip_y(ty);
+        app.set_tip_shown(true);
+        // Only a bubble that reaches over the page covers it with its still (its shadow and entrance count).
+        let page = page_rect(&app);
+        let m = TIP_MARGIN;
+        let bubble = (tx - m, ty - m, bw + 2.0 * m, bh + 2.0 * m);
+        let area = (
+            page.x as f32 / scale,
+            page.y as f32 / scale,
+            page.w as f32 / scale,
+            page.h as f32 / scale,
+        );
+        if overlaps(bubble, area) {
+            self.shell.set_tip(true, Instant::now());
+        }
+        self.sync();
+    }
+
+    fn hide_tip(&mut self) {
+        self.tip_want = None;
+        self.tip_timer.stop();
+        if let Some(app) = self.app.upgrade()
+            && app.get_tip_shown()
+        {
+            app.set_tip_shown(false);
+            self.shell.set_tip(false, Instant::now());
+            self.sync();
+        }
+    }
+
+    /// One of the e2e runner's commands, through the same paths as the person's keys and clicks.
+    fn run_cmd(&mut self, id: u64, cmd: e2e::Cmd) {
+        use e2e::Cmd;
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        match cmd {
+            Cmd::Key { key, repeat } => {
+                let acts = self.shell.on_key(&key, repeat);
+                self.apply(acts);
+            }
+            Cmd::CtrlUp => self.shell.ctrl_released(),
+            Cmd::Address(text) => {
+                // The field takes the keys, then Enter submits the text (the same path as the field's own).
+                self.apply(vec![UiAct::FocusAddress]);
+                self.submit(&text);
+            }
+            Cmd::Pick(i) => {
+                let top = f64::from(app.get_list_top());
+                let y = top + f64::from(ROW_PITCH) * i as f64 + 10.0;
+                let acts = self.shell.drag_press(i, y, top);
+                self.shell.drag_release();
+                self.apply(acts);
+            }
+            Cmd::Close(i) => {
+                let acts = self.shell.close_index(i);
+                self.apply(acts);
+            }
+            Cmd::NewTab => {
+                let acts = self.shell.new_blank_tab();
+                self.apply(acts);
+            }
+            Cmd::Menu(i) => {
+                let top = app.get_list_top();
+                let x = app.get_sidebar_w() as f32 / app.window().scale_factor() - 30.0;
+                self.open_menu(i, x, top + ROW_PITCH * i as f32 + 15.0);
+            }
+            Cmd::MenuPick(item) => {
+                if let Some(item) = MenuItem::of_index(item) {
+                    let acts = self.shell.menu_pick(item);
+                    self.apply(acts);
+                }
+            }
+            Cmd::MenuClose => self.shell.close_menu(),
+            Cmd::Sidebar => self.shell.toggle_sidebar(),
+            Cmd::Resize(w, h) => app.window().set_size(slint::PhysicalSize::new(w, h)),
+            Cmd::Drag { from, to } => {
+                let top = f64::from(app.get_list_top());
+                let p = f64::from(ROW_PITCH);
+                let start = top + p * from as f64 + 10.0;
+                // The leading edge passes the middle of the row before the slot (down) or of the slot's row (up).
+                let dx = if to > from {
+                    (to as f64 - 1.0 - from as f64) * p + 1.0
+                } else {
+                    (to as f64 - from as f64) * p + p / 2.0 - 1.0
+                };
+                let acts = self.shell.drag_press(from, start, top);
+                for k in 1..=4 {
+                    self.shell.drag_move(start + dx * f64::from(k) / 4.0);
+                }
+                self.shell.drag_release();
+                self.apply(acts);
+            }
+            Cmd::Cdp { method, params } => self.shell.run_cdp(id, &method, &params),
+        }
+        self.cmd_done = id;
+        self.sync();
     }
 
     /// The window is ending: the views and the browser go, then the event loop.
@@ -298,7 +661,10 @@ fn wire_window(app: &AppWindow) {
         move || {
             if let Some(app) = weak.upgrade() {
                 let r = page_rect(&app);
-                with_ctl(move |c| c.shell.place(r));
+                with_ctl(move |c| {
+                    c.shell.place(r);
+                    c.write_state();
+                });
             }
         }
     });
@@ -319,6 +685,7 @@ fn wire_window(app: &AppWindow) {
             }
         }
     });
+    wire_tabs(app);
     app.on_close_clicked(|| {
         with_ctl(Ctl::shut_down);
         if CTL.with(|c| c.borrow().is_none()) {
@@ -332,6 +699,117 @@ fn wire_window(app: &AppWindow) {
         }
         slint::CloseRequestResponse::HideWindow
     });
+}
+
+/// The sidebar, the address row, the menu, the tooltips and the keys.
+fn wire_tabs(app: &AppWindow) {
+    app.on_tab_pressed(|i, y| {
+        with_ctl(move |c| {
+            c.hide_tip();
+            let top = c.app.upgrade().map_or(0.0, |a| a.get_list_top());
+            let acts = c.shell.drag_press(
+                usize::try_from(i).unwrap_or(usize::MAX),
+                f64::from(y),
+                f64::from(top),
+            );
+            c.apply(acts);
+        })
+    });
+    app.on_tab_moved(|y| {
+        with_ctl(move |c| {
+            c.shell.drag_move(f64::from(y));
+            c.sync();
+        })
+    });
+    app.on_tab_released(|| {
+        with_ctl(|c| {
+            c.shell.drag_release();
+            c.sync();
+        })
+    });
+    app.on_tab_close(|i| {
+        with_ctl(move |c| {
+            c.hide_tip();
+            let acts = c
+                .shell
+                .close_index(usize::try_from(i).unwrap_or(usize::MAX));
+            c.apply(acts);
+        })
+    });
+    app.on_tab_menu(|i, x, y| {
+        with_ctl(move |c| c.open_menu(usize::try_from(i).unwrap_or(usize::MAX), x, y))
+    });
+    app.on_new_tab(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.new_blank_tab();
+            c.apply(acts);
+        })
+    });
+    app.on_toggle_sidebar(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            c.shell.toggle_sidebar();
+            c.sync();
+        })
+    });
+    let go = |nav: Nav| {
+        move || {
+            with_ctl(move |c| {
+                c.hide_tip();
+                c.shell.go(nav);
+                c.sync();
+            })
+        }
+    };
+    app.on_back(go(Nav::Back));
+    app.on_forward(go(Nav::Forward));
+    app.on_reload(go(Nav::Reload));
+    app.on_stop(go(Nav::Stop));
+    app.on_submit(|text| {
+        let text = text.to_string();
+        with_ctl(move |c| c.submit(&text))
+    });
+    app.on_address_escape(|| with_ctl(|c| c.apply(vec![UiAct::FocusPage])));
+    app.on_menu_picked(|i| {
+        with_ctl(move |c| {
+            if let Some(item) = MenuItem::of_index(i) {
+                let acts = c.shell.menu_pick(item);
+                c.apply(acts);
+            }
+        })
+    });
+    app.on_menu_dismissed(|| {
+        with_ctl(|c| {
+            c.shell.close_menu();
+            c.sync();
+        })
+    });
+    app.on_tip(|text, x, y, w, h| {
+        let text = text.to_string();
+        with_ctl(move |c| c.tip(text, (x, y, w, h)))
+    });
+    // The window's own keys: a chord is taken at once (the answer cannot wait) and acted on in turn.
+    app.on_key(|text, ctrl, shift, alt, repeat| {
+        let Some(vk) = keymap::vk_of_slint(&text) else {
+            return false;
+        };
+        if !Shell::takes_key(&Key::new(vk, ctrl, shift, alt)) {
+            return false;
+        }
+        let text = text.to_string();
+        with_ctl(move |c| c.slint_key(&text, (ctrl, shift, alt), repeat));
+        true
+    });
+}
+
+/// Ctrl is held down now (the physical key, wherever the keyboard is: the page's process gets the key
+/// messages, so this thread's own key state would be stale).
+fn ctrl_held() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    // SAFETY: a plain query of the keyboard's state.
+    let state = unsafe { GetAsyncKeyState(i32::from(keymap::vk::CONTROL as u16)) };
+    state < 0
 }
 
 /// The extension the probe flags ask for: its folder made absolute (the engine needs a full path) and
@@ -402,20 +880,30 @@ fn start(
     if let Some((folder, popup)) = args.probe_extension() {
         shell = shell.with_extension(ext_plan(folder, popup));
     }
+    shell.take_keys();
     shell.open(&args::start_url(args.url.as_deref()), page_rect(app));
+    let rows = Rc::new(slint::VecModel::<TabRow>::default());
+    app.set_rows(slint::ModelRc::from(Rc::clone(&rows)));
     let ctl = Rc::new(RefCell::new(Ctl {
         app: app.as_weak(),
         shell,
         hwnd,
         hook,
+        e2e,
+        rows,
+        icons: HashMap::new(),
+        still: (0, None),
+        tip_want: None,
+        tip_timer: slint::Timer::default(),
+        front: None,
+        cmd_done: 0,
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
-    ctl.borrow().write_state();
+    ctl.borrow_mut().sync();
 
     let mut timers = Vec::new();
     // The window's place on the screen, looked at four times a second: a move tells the engine, so the
-    // popups it draws itself (a select's list) open at the right place. The same timer gives up on an
-    // extension the engine has not answered for (`Shell::tick`).
+    // popups it draws itself (a select's list) open at the right place.
     let moved = slint::Timer::default();
     {
         let weak = app.as_weak();
@@ -430,16 +918,29 @@ fn start(
                     *last.borrow_mut() = now;
                     with_ctl(|c| c.shell.parent_moved());
                 }
-                // The engine's answer for an extension may never come: the page then loads anyway.
-                with_ctl(|c| {
-                    if c.shell.tick(std::time::Instant::now()) {
-                        c.write_state();
-                    }
-                });
             },
         );
     }
     timers.push(moved);
+    // The still of a page under a menu may never come (a hung page), nor the engine's answer for an
+    // extension: looked at every 50 ms (`Shell::tick`), so the page is hidden within the capture's time-out. Outside the e2e, the end of a Ctrl+Tab walk is Ctrl let go.
+    let fast = slint::Timer::default();
+    fast.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(50),
+        move || {
+            with_ctl(move |c| {
+                if c.shell.tick(Instant::now()) {
+                    c.sync();
+                }
+                if !e2e && c.shell.walking() && !ctrl_held() {
+                    c.shell.ctrl_released();
+                    c.sync();
+                }
+            })
+        },
+    );
+    timers.push(fast);
     // The e2e hook's quit request, looked for every 50 ms (e2e only).
     if e2e {
         let quit_watch = slint::Timer::default();
@@ -457,6 +958,14 @@ fn start(
                         c.shell.run_script(ask.popup, ask.id, &ask.js);
                         c.write_state();
                     }
+                    match c.hook.as_ref().and_then(e2e::Hook::take_cmd) {
+                        Some(Ok((id, cmd))) => c.run_cmd(id, cmd),
+                        Some(Err(Some(id))) => {
+                            c.cmd_done = id;
+                            c.write_state();
+                        }
+                        Some(Err(None)) | None => {}
+                    }
                 })
             },
         );
@@ -467,8 +976,12 @@ fn start(
         let a = Args::parse(h.args.into_iter().skip(1));
         if let Some(url) = a.url {
             let url = args::start_url(Some(&url));
-            let _ =
-                slint::invoke_from_event_loop(move || with_ctl(move |c| c.shell.navigate(&url)));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctl(move |c| {
+                    c.shell.navigate(&url);
+                    c.sync();
+                })
+            });
         }
     });
     let server = match server {

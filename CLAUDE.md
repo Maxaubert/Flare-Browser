@@ -4,7 +4,9 @@ A native Windows browser with vertical tabs: Rust, Slint (winit, software render
 Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](docs/plan.md).
 
 ## Layout
-- `crates/fb`: the app (`FlareBrowser.exe`). `main.rs` is glue; `shell.rs` is the logic, tested with the fake backend.
+- `crates/fb`: the app (`FlareBrowser.exe`). `main.rs` is glue; `shell.rs` is the logic (tabs, address bar, keys,
+  the menu over the page), tested with the fake backend. `ui/*.slint` is the window (sidebar, address row, menu).
+- `crates/fb-tabs`: pure tab logic (tab list with pinned group, used list and Ctrl walk, drag, chord table).
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 and zip unpack). No network, no engine.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
@@ -37,8 +39,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - E2E: `cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe [filters]` (`--list`, `--keep`)
 - A real extension, by hand only: `--real-ext <crx, zip or folder> ext-real` (fetched into a scratch folder,
   never committed, never in CI). Results: [docs/extension-probe.md](docs/extension-probe.md).
-- The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit` and
-  `script.json` (one script to run in the page or the popup view).
+- The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit`,
+  `script.json` (one script to run in the page or the popup view) and `cmd.json` (one key or click, run through
+  the same handler as the person's; never system input).
 
 ## Git
 - Code goes on a branch and a PR, never on main. Never merge without Max's yes.

@@ -1,0 +1,110 @@
+// The tab menu (the pattern of Flare's `menus.slint`: a panel on the menu ground with 28 px rows, filling
+// the window so a press outside it dismisses). It reaches over the page, so the page is covered by its
+// still while it is open (spec section 3).
+import { Theme, Px } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+
+component MenuItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> danger;
+    callback picked();
+    height: 28px;
+    border-radius: Theme.radius-button;
+    background: ta.has-hover ? Theme.hover-hi : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.picked(); }
+    Path {
+        x: 10px - self.stroke-width / 2;
+        y: (parent.height - 13px) / 2 - self.stroke-width / 2;
+        width: 13px + self.stroke-width;
+        height: 13px + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        fill: transparent;
+        stroke: ta.has-hover ? Theme.text : Theme.text-soft;
+        stroke-width: 1.7 * 13px / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        opacity: 0.85;
+    }
+    Text {
+        x: 32px;
+        height: parent.height;
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 12px;
+        color: ta.has-hover ? Theme.text : Theme.text-soft;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.picked(); }
+    }
+}
+
+// The menu over the whole window. `at-x` and `at-y` are where it was asked for (the pointer); it is kept
+// inside the window.
+export component TabMenu inherits Rectangle {
+    in property <length> at-x;
+    in property <length> at-y;
+    // The tab is pinned (the third row says Unpin).
+    in property <bool> pinned;
+    // The menu's rows in order: 0 new tab, 1 reload, 2 pin or unpin, 3 close.
+    callback picked(int);
+    callback dismissed();
+
+    TouchArea {
+        clicked => { root.dismissed(); }
+    }
+    panel := Rectangle {
+        width: 188px;
+        height: lay.preferred-height;
+        x: Px.snap(min(root.at-x, root.width - self.width - 4px));
+        y: Px.snap(min(root.at-y, root.height - self.height - 4px));
+        background: Theme.side-flat;
+        border-radius: 7px;
+        border-width: Px.hair();
+        border-color: Theme.divider;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #0000008c;
+        // A press on the panel itself (between rows) keeps the menu open.
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 4px;
+            spacing: 0px;
+            MenuItem {
+                label: "New tab";
+                icon: Glyphs.plus-sidebar;
+                picked => { root.picked(0); }
+            }
+            MenuItem {
+                label: "Reload";
+                icon: Glyphs.reload;
+                picked => { root.picked(1); }
+            }
+            MenuItem {
+                label: root.pinned ? "Unpin tab" : "Pin tab";
+                icon: root.pinned ? Glyphs.pin-off : Glyphs.pin;
+                picked => { root.picked(2); }
+            }
+            Rectangle {
+                height: 9px;
+                Rectangle {
+                    x: 8px;
+                    y: 4px;
+                    width: parent.width - 16px;
+                    height: Px.hair();
+                    background: Theme.divider;
+                }
+            }
+            MenuItem {
+                label: "Close tab";
+                icon: Glyphs.menu-close;
+                picked => { root.picked(3); }
+            }
+        }
+    }
+}

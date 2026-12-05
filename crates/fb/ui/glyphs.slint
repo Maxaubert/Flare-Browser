@@ -1,0 +1,19 @@
+// The SVG paths the browser's chrome draws (copied from Flare's `glyphs.slint`, cut to the ones used here, plus
+// the browser's own). Each is drawn on a 24-unit viewbox.
+
+export global Glyphs {
+    out property <string> close: "M6 6l12 12M18 6L6 18";
+    out property <string> plus-sidebar: "M12 5v14m7-7H5";
+    out property <string> chevron-left: "M15 6l-6 6 6 6";
+    out property <string> reload: "M19 12a7 7 0 1 1-2.05-4.95M19 5v4.5h-4.5";
+    out property <string> chevron-right: "M9 6l6 6-6 6";
+    out property <string> pin: "M15 3l6 6-3 1-4 4 .5 4.5L10 14l-6 6-1-1 6-6-4.5-4.5L9 8l4-4z";
+    out property <string> menu-close: "M7 7l10 10M17 7L7 17";
+    out property <string> badge-lock: "M5.5 11h13v9.5h-13zM8 11V8a4 4 0 0 1 8 0v3";
+    out property <string> badge-globe: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5a3.8 8.5 0 0 1 0 17a3.8 8.5 0 0 1 0-17z";
+    out property <string> menu-panel: "M4.5 5h15a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM14.5 5v14";
+    // An open lock: a page sent in the clear (http).
+    out property <string> lock-open: "M5.5 11h13v9.5h-13zM8 11V8a4 4 0 0 1 7.6-1.7";
+    // A thumbtack pushed in: unpin.
+    out property <string> pin-off: "M15 3l6 6-3 1-4 4 .5 4.5L10 14l-6 6-1-1 6-6-4.5-4.5L9 8l4-4zM3 3l18 18";
+}
