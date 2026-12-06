@@ -23,6 +23,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No later step pushes, so the token is not left in .git/config.
+          persist-credentials: false
 
       - name: No em-dashes
         shell: bash
@@ -77,6 +80,11 @@ jobs:
         shell: bash
         run: bash tools/check-no-lists.sh target/release
 
+      # The About text says the notices ship with the app; build.rs only warns when its copy fails.
+      - name: Notices beside the exe
+        shell: bash
+        run: test -s target/release/THIRD-PARTY-NOTICES.md && test -s target/release/THIRD-PARTY-CRATES.md
+
       # The e2e suite against the release exe: headless (parked, unfocusable), a throwaway profile per run.
       # WebView2 Runtime is part of the windows-latest image.
       - name: E2E
@@ -98,5 +106,7 @@ jobs:
             target/release/FlareBrowser.exe
             target/release/conpty.dll
             target/release/OpenConsole.exe
+            target/release/THIRD-PARTY-NOTICES.md
+            target/release/THIRD-PARTY-CRATES.md
           if-no-files-found: ignore
           retention-days: 7

@@ -349,6 +349,7 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "dock_chip": [f.dock_chip_x, f.dock_chip_y, f.dock_chip_w, f.dock_chip_h],
         "term_menu": [f.menu_x, f.menu_y, f.menu_w, f.menu_h],
         "term_menu_scrolls": f.menu_scrolls,
+        "badge": [f.badge_x, f.badge_y, f.badge_w, f.badge_h],
     });
     if let (Some(a), Some(b)) = (v.as_object_mut(), more.as_object()) {
         a.extend(b.clone());
@@ -1725,6 +1726,7 @@ impl Ctl {
             shield_focused: app.get_shield_focused(),
             shield_count: app.get_shield_count(),
             shield_lists: app.get_shield_lists().to_string(),
+            shield_about: app.get_shield_about().to_string(),
             extensions_shown: app.get_extensions_open(),
             extensions_focused: app.get_extensions_focused(),
             ext_row: (app.get_ext_row_x(), app.get_ext_row_y()),
@@ -2191,6 +2193,7 @@ impl Ctl {
                 self.shell.close_shield();
                 self.apply(vec![UiAct::FocusPage]);
             }
+            Cmd::ShieldScrollEnd => app.invoke_shield_scroll_to_end(),
             Cmd::TermDock(i) => self.term_dock(i),
             Cmd::TermNewTab => self.term_new_tab(),
             Cmd::TermButton => app.invoke_terminal_clicked(),
@@ -2518,7 +2521,27 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
     // The page area alone (where the pages draw), in device pixels; its hash tells two shots of it apart.
     let r = page_rect(app);
     let page = png_image::crop(&shot, r.x, r.y, r.w, r.h);
+    // The shield page's Slint badge (PR 21), in device pixels, while that page is open: the upper half of its box,
+    // where `AboutSlint` draws its logo (12 px padding, then the image at least 48 px tall; the version text is
+    // below). Its ink and colours say the logo is drawn (its SVG decoded by this build's renderer).
+    let logo = app
+        .get_shield_open()
+        .then(|| {
+            let f = app.get_layout_facts();
+            let s = app.window().scale_factor();
+            let px = |v: f32| (v * s).round() as i32;
+            png_image::crop(
+                &shot,
+                px(f.badge_x),
+                px(f.badge_y),
+                px(f.badge_w),
+                px(f.badge_h / 2.0),
+            )
+        })
+        .flatten();
     serde_json::json!({
+        "logo_ink": logo.as_ref().map_or(0, png_image::ink),
+        "logo_colours": logo.as_ref().map_or(0, |b| png_image::colours(b, 4096)),
         "path": path.to_string_lossy(),
         "w": shot.width,
         "h": shot.height,
@@ -3274,6 +3297,12 @@ fn wire_shield(app: &AppWindow) {
             c.sync();
         })
     });
+    app.on_shield_open_slint(|| {
+        with_ctl(|c| {
+            let acts = c.shell.open_slint_site();
+            c.apply(acts);
+        })
+    });
 }
 
 /// The extensions button's, page's and buttons' callbacks.
@@ -3615,6 +3644,7 @@ fn start(
             .collect::<Vec<_>>(),
     )));
     app.set_shield_notice(shield::ENGINE_NOTICE.into());
+    app.set_shield_about(shield::about_line(env!("CARGO_PKG_VERSION")).into());
     shell = shell.with_shield(shield::Shield::new(switches, credits));
     // The e2e's perf baseline (`--no-request-filter`): no request filter and no page script at all.
     if args.request_filter_off() {

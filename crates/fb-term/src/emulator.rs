@@ -68,7 +68,8 @@ pub enum TermEvent {
     Title(String),
     ResetTitle,
     Bell,
-    /// OSC 9;9 folder report (and OSC 7 on macOS).
+    /// OSC 9;9 folder report. It can be a UNC path from the shell, so a consumer must reject remote
+    /// (`\\server\share`) paths before it opens or runs anything there.
     Cwd(String),
     /// OSC 52 write, at most `OSC52_MAX` chars.
     ClipboardWrite(String),
@@ -296,8 +297,8 @@ impl Emulator {
                     return;
                 };
                 match ident {
-                    // OSC 9;9 everywhere; on macOS also OSC 7 (`parse_cwd_report`).
-                    7 | 9 => {
+                    // OSC 9;9 only; OSC 7 is never a folder report (`parse_cwd_report`).
+                    9 => {
                         if let Some(p) = parse_cwd_report(ident, data).filter(|p| !has_control(p)) {
                             out.push(TermEvent::Cwd(p));
                         }
@@ -1948,22 +1949,13 @@ mod tests {
         assert!(e.feed(b"\x1b]9;4;100;50\x07").is_empty());
     }
 
-    #[cfg(not(windows))]
     #[test]
-    fn osc_7_is_the_folder_report_on_macos() {
+    fn osc_7_is_never_a_folder_report() {
         let mut e = Emulator::new(80, 24);
-        assert_eq!(
-            e.feed(b"\x1b]7;file:///Users/me/a%20b\x1b\\"),
-            vec![TermEvent::Cwd("/Users/me/a b".into())]
-        );
-        assert_eq!(
-            e.feed(b"\x1b]7;file://localhost/tmp\x07"),
-            vec![TermEvent::Cwd("/tmp".into())]
-        );
-        // Another machine's folder (a shell in ssh) and an encoded CR are never a folder here.
         for bad in [
-            &b"\x1b]7;file://far-away/home/me\x07"[..],
-            b"\x1b]7;file:///tmp/x%0Dcalc\x07",
+            &b"\x1b]7;file:///Users/me/a%20b\x1b\\"[..],
+            b"\x1b]7;file://localhost/tmp\x07",
+            b"\x1b]7;file://far-away/home/me\x07",
         ] {
             let evs = e.feed(bad);
             assert!(
