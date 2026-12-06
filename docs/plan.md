@@ -591,7 +591,12 @@ act as pages of the tab (`Shell::go`, `go_to`, `front_changed`, `InternalPage`, 
   the page and goes there. Enter on the page's own name in the field does nothing.
 - Back closes the page and shows the tab's page under it (no navigation). Forward closes it and goes forward when the
   tab can. Back from a page a navigation reached from an internal page shows that internal page again, until another
-  navigation in the tab.
+  navigation in the tab or a step inside the new document (`history.pushState`, a `#fragment`). That navigation
+  counts as a step of the tab only once its document is in place (`WebEvent::Url`); one that ends with no document
+  (a download, a cancel, a refusal, a 204, the same address) leaves the tab where it was, so Back then only shows the
+  internal page again, without a step back (`LeftPage`, `Leg`).
+- Typed text is a search even when it is the page's name ("history" on the History page); only Enter on the untouched
+  name keeps the page. Reload (F5, Ctrl+R, the button) over an internal page does nothing.
 - Another tab in front, or a new tab, closes any page (the shield too). One page is open at a time.
 - While a page is up the address field and the window title show its name ("History", "Downloads", "Shield",
   "Extensions"), with no lock and no star, and Back is on.
@@ -605,35 +610,50 @@ visible, while its box showed 100 % of the page (pixels); the next CI run with t
 then popup), so the local headless runs could not show it. Nobody has looked at a real screen. Fix: `raise_overlays`
 in `fb_web::host` puts every shown overlay view's window at the top of the z-order whenever a view is made, shown,
 hidden or moved. With the fix disabled, the new z-order check in `ext-upgrade-popup` fails; with it, the check passes.
+The view's window is the child window with the view's box, or the nearest within 2 pixels per edge; a shown overlay
+with no such window is logged at info ("toolbar popup: no child window has the overlay's box ..."). A window of
+another process is moved with `SWP_ASYNCWINDOWPOS`, so a hung renderer never blocks the window's thread.
 Also checked: an extension installed and pinned by the `main` build (929465c), then clicked with this build, opens
 its popup, which stays open with content. This holds for the fixture and for the real Bitwarden 2026.11.0 from the
 store, on the hidden desktop with real focus: the popup holds the keys (`document.hasFocus()`) and is drawn (0 % of
 its box shows the page). The registry entry after the upgrade is sound (engine id, pinned, enabled, popup page). Max's
 log has no popup lines, because the old code logged none. Shipped to confirm it on his PC:
-- After a popup opens, the app logs the main window's child windows, top first
-  (`toolbar popup: windows, top first: ...`).
+- As a popup opens and 600 ms after (open or closed by then), the app logs the main window's child windows, top first
+  (`toolbar popup: windows at the open, top first: ...`, `toolbar popup (open after 600 ms): ...`).
 - A popup log with a reason for each open, refusal and close (`Shell::popup_log`, in `fb.log` at info level as
   "toolbar popup: ..." and in the e2e state).
-- `--e2e-focus` (with `--e2e`): the window takes the keys for real, refused on the person's own desktop.
-  `tools/e2e/hidden.ps1` runs the runner on a hidden Windows desktop (`HiddenDesktop.cs`), where scenarios marked
-  `Needs::HiddenDesktop` run; elsewhere they skip.
+- `--e2e-focus` (with `--e2e`): the window takes the keys for real, only on the e2e's own hidden desktop, told
+  positively by its name (`fb-e2e-<pid>`, `window_park::on_test_desktop`; the runner and the app use the same test).
+  Anywhere else it is refused, also on a locked screen or under a UAC prompt (input desktop `Winlogon`, the thread's
+  `Default`). `tools/e2e/hidden.ps1` runs the runner on a hidden Windows desktop (`HiddenDesktop.cs`), where scenarios
+  marked `Needs::HiddenDesktop` run; elsewhere they skip. The runner there is in a job of its own and ends with it
+  after `-TimeoutMinutes` (60 by default, exit code 124).
 - Runner options `--old-exe <exe>` (the build that installs first) and `--store-id <id>` (a real store extension,
   network, by hand).
 
 Tests:
 - Unit (`shell.rs`): the page's name in the field and Back on, typing over it, the centered bar, Enter on the name,
-  Back and Forward from a page, a new tab and another tab, Back to the page from a navigation and its end, one page at
-  a time, a bookmark and a history row, and the popup log's reasons.
+  a typed name is a search, Back and Forward from a page, a new tab and another tab, Back to the page from a
+  navigation and its end, a step inside the new document, a navigation with no document (ended, refused, on its way),
+  a redirect, Reload does nothing, one page at a time, a bookmark (`bookmark_click`, each page) and a history row
+  (`history_open_row`), and the popup log's reasons. `fb-web`: the overlay's window found within 2 pixels. `fb-win`:
+  only an `fb-e2e-` desktop name counts as hidden.
 - E2E `pages-leave`: for each of the four pages, Back (key and button), Forward (key and button), Ctrl+L and Enter, the
-  toolbar field and Enter, a suggestion, a bookmark, a new tab and "Switch to tab" leave it, live, with the field
-  showing the address; Back from there shows the page again. Plain Back and Forward update the field. The Back and
-  Forward "button" runs the code the button's callback runs, not a click. On the hidden desktop it runs with
-  `--e2e-focus` (the focus calls included).
+  toolbar field and Enter, a suggestion, a bookmark, a history row (the History page), a new tab and "Switch to tab"
+  leave it, live, with the field showing the address; Back from there shows the page again. Plain Back and Forward
+  update the field. The Back and Forward "button" runs `Ctl::nav_button`, the one body the buttons' callbacks run,
+  not a click (the callbacks' wiring itself is not covered). On the hidden desktop it runs with `--e2e-focus` (the
+  focus calls included).
 - E2E `ext-upgrade-popup`: the fixture installed by `--old-exe` (else this build), clicked by this one: the popup stays
   open 1.5 s with content, is drawn, and its window is above the page's (z-order); Escape closes it. Then the pointer comes onto the button, its tooltip shows
   over the page (required), and a click opens the popup, which stays and is drawn; the pointer resting on the button
   after the click shows no tooltip and leaves the popup open. `ext-popup-focus` (hidden desktop only): the same with
   real focus, and the popup holds the keys. Unit: a click after the tooltip opens the popup and it stays.
+- The "is drawn" pixel check of the popup is evidence only on CI's software renderer: locally a headless `PrintWindow`
+  capture shows the popup even with its window under the page's. Locally only the z-order check tests the fix.
+- Manual gate: `ext-popup-focus` and the `--e2e-focus` runs of `pages-leave` and `ext-upgrade-popup` need the hidden
+  desktop, so CI (and a plain local run) skips them. Before a merge of a change to popups or focus, run
+  `pwsh tools/e2e/hidden.ps1 <fb-e2e.exe> --exe <FlareBrowser.exe> pages-leave ext-upgrade-popup ext-popup-focus`.
 
 Known gaps:
 - The Bitwarden fix (the popup's window above the page's) is not confirmed on Max's PC. If it still fails, his `fb.log`
@@ -642,10 +662,13 @@ Known gaps:
   and Bitwarden's own state (account, lock).
 - The internal pages are still overlays over the tab's view, not documents in the tab's history. Back from a page shows
   the page under it, never a step of the tab's history before it.
+- The mouse's Back and Forward buttons over an internal page do nothing (the page is drawn by the window, not the
+  engine, and the window does not read those buttons yet).
 
 Acceptance checks:
 - The gates of build rule 11 pass; `pages-leave` and `ext-upgrade-popup` pass.
 - Max: one click on Bitwarden's button, then the `toolbar popup` lines of `%APPDATA%\FlareBrowser\logs\fb.log`.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is

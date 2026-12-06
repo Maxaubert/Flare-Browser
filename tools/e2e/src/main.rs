@@ -223,7 +223,7 @@ struct Ctx {
     old_exe: Option<PathBuf>,
     /// A real store extension for `ext-upgrade-popup` (`--store-id`, by hand only: it needs the network).
     store_id: Option<String>,
-    /// The runner is on a desktop the person does not see.
+    /// The runner is on the e2e's own hidden desktop (`hidden.ps1`), told by the desktop's name.
     hidden_desktop: bool,
 }
 
@@ -271,7 +271,8 @@ fn main() -> ExitCode {
         shots: opts.shots,
         old_exe: opts.old_exe,
         store_id: opts.store_id,
-        hidden_desktop: !fb_win::window_park::on_input_desktop(),
+        // The same positive test as the app's: a locked screen is not a hidden desktop.
+        hidden_desktop: fb_win::window_park::on_test_desktop(),
     };
     let (mut failed, mut skipped) = (0, 0);
     for (name, run, needs) in &chosen {

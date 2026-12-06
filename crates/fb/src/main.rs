@@ -795,6 +795,14 @@ impl Ctl {
         }
     }
 
+    /// The toolbar's Back, Forward, Reload and Stop buttons: the one body their callbacks and the e2e's `nav-button`
+    /// both run.
+    fn nav_button(&mut self, nav: Nav) {
+        self.hide_tip();
+        let acts = self.shell.go(nav);
+        self.apply(acts);
+    }
+
     /// An extension's button, at its box in the window (logical pixels): its popup opens under it.
     fn ext_action(&mut self, index: usize, x: f32, y: f32, w: f32, h: f32) {
         self.hide_tip();
@@ -812,17 +820,27 @@ impl Ctl {
         self.shell.set_ui_scale(scale);
         let acts = self.shell.ext_action(index, anchor);
         self.apply(acts);
-        // Which view is drawn over which, a moment after the popup opened (PR 16): the popup's view must be above
-        // the page's. Logged for a popup that "does not open" on a person's PC.
+        // Which view is drawn over which, as the popup opens and a moment after (PR 16): the popup's view must be
+        // above the page's. Logged for a popup that "does not open" on a person's PC; the second line comes even when
+        // the popup closed at once.
         if self.shell.ext_popup_open() {
             let hwnd = self.hwnd;
+            let order = move || fb_win::child_order::describe(&fb_win::child_order::children(hwnd));
+            log::info!(
+                "extensions: the toolbar popup: windows at the open, top first: {}",
+                order()
+            );
             slint::Timer::single_shot(Duration::from_millis(600), move || {
                 with_ctl(move |c| {
-                    if c.shell.ext_popup_open() {
-                        let line =
-                            fb_win::child_order::describe(&fb_win::child_order::children(hwnd));
-                        log::info!("extensions: the toolbar popup: windows, top first: {line}");
-                    }
+                    let state = if c.shell.ext_popup_open() {
+                        "open"
+                    } else {
+                        "closed"
+                    };
+                    log::info!(
+                        "extensions: the toolbar popup ({state} after 600 ms): windows, top first: {}",
+                        order()
+                    );
                 });
             });
         }
@@ -1445,8 +1463,8 @@ impl Ctl {
         // Under `--e2e-focus` the window may be focusable and in front, but only on a hidden desktop: the one
         // thing that keeps it off the person's screen is checked instead.
         let problems = if self.real_focus {
-            if window_park::on_input_desktop() {
-                vec!["--e2e-focus on the person's own desktop".to_string()]
+            if !window_park::on_test_desktop() {
+                vec!["--e2e-focus off the e2e's hidden desktop".to_string()]
             } else {
                 Vec::new()
             }
@@ -2056,11 +2074,7 @@ impl Ctl {
                 click_at(&app, x, y);
             }
             // What the buttons' callbacks do (this runs inside the window's own handler, so it cannot invoke them).
-            Cmd::NavButton(back) => {
-                self.hide_tip();
-                let acts = self.shell.go(if back { Nav::Back } else { Nav::Forward });
-                self.apply(acts);
-            }
+            Cmd::NavButton(back) => self.nav_button(if back { Nav::Back } else { Nav::Forward }),
             Cmd::ExtHover(i) => {
                 let x = app.get_ext_row_x() + 28.0 * i as f32 + 13.0;
                 let y = app.get_ext_row_y() + 13.0;
@@ -2673,15 +2687,7 @@ fn wire_tabs(app: &AppWindow) {
             c.sync();
         })
     });
-    let go = |nav: Nav| {
-        move || {
-            with_ctl(move |c| {
-                c.hide_tip();
-                let acts = c.shell.go(nav);
-                c.apply(acts);
-            })
-        }
-    };
+    let go = |nav: Nav| move || with_ctl(move |c| c.nav_button(nav));
     app.on_back(go(Nav::Back));
     app.on_forward(go(Nav::Forward));
     app.on_reload(go(Nav::Reload));
@@ -2690,7 +2696,12 @@ fn wire_tabs(app: &AppWindow) {
         let text = text.to_string();
         with_ctl(move |c| c.submit(&text))
     });
-    app.on_address_escape(|| with_ctl(|c| c.apply(vec![UiAct::FocusPage])));
+    app.on_address_escape(|| {
+        with_ctl(|c| {
+            c.shell.address_escaped();
+            c.apply(vec![UiAct::FocusPage]);
+        })
+    });
     app.on_menu_picked(|i| {
         with_ctl(move |c| {
             if let Some(item) = MenuItem::of_index(i) {
@@ -3232,9 +3243,10 @@ fn start(
     let e2e = args.e2e;
     let hwnd = hwnd_of(app).ok_or("the window has no HWND")?;
     // `--e2e-focus` (PR 16): the window takes the keys as in a normal run, but only on a desktop the person does
-    // not see (the e2e's hidden desktop). On the person's own desktop the flag is refused.
+    // not see (the e2e's hidden desktop, told by its name). Anywhere else (the person's desktop, a locked screen) the
+    // flag is refused.
     let focus_mode = args.focus_mode() && {
-        let hidden = !window_park::on_input_desktop();
+        let hidden = window_park::on_test_desktop();
         if !hidden {
             log::warn!("--e2e-focus works only on a hidden desktop: refused");
         }

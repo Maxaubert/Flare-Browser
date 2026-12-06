@@ -4,7 +4,8 @@
 //!
 //! - Back (the key, and the button's code, not a click): the page under it, with no navigation of the tab.
 //! - Ctrl+L, an address and Enter; the toolbar field, an address and Enter; a suggestion of the toolbar field; a
-//!   bookmark: the tab goes there. Back from there shows the internal page again, and Back once more the page under.
+//!   bookmark; a row of the history page: the tab goes there. Back from there shows the internal page again, and
+//!   Back once more the page under.
 //! - Forward (the key, and the button): the tab's next page.
 //! - A new tab, and "Switch to tab" in the centered bar: the other tab, with no internal page over it, and none over
 //!   the first tab when it comes back.
@@ -227,6 +228,27 @@ pub fn leave(ctx: &Ctx) -> Result<(), String> {
         run.key("alt+left")?;
         left(&mut run, &format!("{label}: Back again"), &nav1, NAV1)?;
         println!("  {label}: a bookmark goes there");
+
+        // A row of the history page (that page only): the tab goes there, and Back shows the history again.
+        if label == "History" {
+            open_page(&mut run, label)?;
+            let s = run.wait_for("the history rows", Duration::from_secs(10), |s| {
+                s["records"]["history"]["entries"]
+                    .as_array()
+                    .is_some_and(|l| l.iter().any(|x| x["url"] == nav2.as_str()))
+            })?;
+            let i = s["records"]["history"]["entries"]
+                .as_array()
+                .and_then(|l| l.iter().position(|x| x["url"] == nav2.as_str()))
+                .unwrap_or(0);
+            run.cmd(json!({"do": "history-open", "index": i}))?;
+            left(&mut run, &format!("{label}: a history row"), &nav2, NAV2)?;
+            run.key("alt+left")?;
+            back_on_page(&mut run, &format!("{label}: Back to it"), label, NAV1)?;
+            run.key("alt+left")?;
+            left(&mut run, &format!("{label}: Back again"), &nav1, NAV1)?;
+            println!("  {label}: a history row goes there");
+        }
 
         // A new tab: a blank tab in front with no page over it; closed, the first tab shows its page.
         open_page(&mut run, label)?;
