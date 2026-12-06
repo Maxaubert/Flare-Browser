@@ -150,6 +150,14 @@ export component WebBar inherits Rectangle {
     }
     init => { root.draft = root.url; }
 
+    // A narrow row keeps the field usable (audit 2026-12-06, 31): Forward goes first, then Reload (Alt+Right and F5
+    // still work), then the star. The field's least width before a button goes.
+    property <length> field-min: 120px;
+    property <bool> show-fwd: root.width - Px.snap(96px) - Px.snap(8px) >= root.field-min;
+    property <bool> show-reload: root.width - Px.snap(68px) - Px.snap(8px) >= root.field-min;
+    out property <bool> folded: !root.show-fwd;
+    out property <bool> reload-shown: root.show-reload;
+
     back-btn := WebButton {
         x: Px.snap(6px);
         y: (parent.height - self.height) / 2;
@@ -161,6 +169,7 @@ export component WebBar inherits Rectangle {
     }
     fwd-btn := WebButton {
         x: back-btn.x + self.width + Px.snap(2px);
+        visible: root.show-fwd;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-right;
         label: "Forward";
@@ -169,7 +178,8 @@ export component WebBar inherits Rectangle {
         hovered(on) => { root.tip(on ? "Forward" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     reload-btn := WebButton {
-        x: fwd-btn.x + self.width + Px.snap(2px);
+        x: (root.show-fwd ? fwd-btn.x : back-btn.x) + self.width + Px.snap(2px);
+        visible: root.show-reload;
         y: (parent.height - self.height) / 2;
         path: root.loading ? Glyphs.close : Glyphs.reload;
         label: root.loading ? "Stop loading" : "Reload";
@@ -177,7 +187,7 @@ export component WebBar inherits Rectangle {
         hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     field := Rectangle {
-        x: reload-btn.x + reload-btn.width + Px.snap(8px);
+        x: (root.show-reload ? reload-btn.x : back-btn.x) + reload-btn.width + Px.snap(8px);
         y: (parent.height - self.height) / 2;
         width: max(0px, parent.width - self.x - Px.snap(8px));
         height: Px.snap(26px);
@@ -202,7 +212,7 @@ export component WebBar inherits Rectangle {
         }
         FocusScope {
             x: root.security != 0 ? Px.snap(30px) : Px.snap(10px);
-            width: parent.width - self.x - (root.can-star ? Px.snap(34px) : Px.snap(10px));
+            width: parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px));
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {
@@ -262,7 +272,7 @@ export component WebBar inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: Px.snap(22px);
             height: Px.snap(22px);
-            visible: root.can-star;
+            visible: root.can-star && parent.width >= Px.snap(110px);
             border-radius: Theme.radius-button;
             background: sta.has-hover ? Theme.hover : transparent;
             accessible-role: button;
@@ -282,7 +292,7 @@ export component WebBar inherits Rectangle {
                 stroke-line-join: round;
             }
             sta := TouchArea {
-                enabled: root.can-star;
+                enabled: star.visible;
                 clicked => {
                     root.tip("", 0px, 0px, 0px, 0px);
                     root.star-clicked();
@@ -317,6 +327,12 @@ export component ToolRow inherits Rectangle {
     // The extensions' buttons and the extensions page (PR 9).
     in property <[ExtButtonItem]> ext-buttons;
     in property <bool> extensions-open;
+    // The most pinned extensions' buttons the row may show (a narrow window, audit 2026-12-06, 31); the rest are
+    // left out until the row is wide enough again.
+    in property <int> max-pinned: 1000;
+    out property <int> pinned-shown: min(root.ext-buttons.length, max(0, root.max-pinned));
+    // The row's width without the pinned buttons.
+    out property <length> base-w: ext-btn.width + shield-btn.width + dl-btn.width + term-btn.width + Px.snap(2px) * 3 + Px.snap(4px) * 2;
     // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
     out property <length> ext-row-x: ext-row.absolute-position.x;
     out property <length> ext-row-y: ext-row.absolute-position.y;
@@ -336,11 +352,12 @@ export component ToolRow inherits Rectangle {
     ext-row := Rectangle {
         x: Px.snap(4px);
         y: (parent.height - Px.snap(26px)) / 2;
-        width: root.ext-buttons.length * Px.snap(28px);
+        width: root.pinned-shown * Px.snap(28px);
         height: Px.snap(26px);
         for b[i] in root.ext-buttons: ExtButton {
             x: i * Px.snap(28px);
             y: 0px;
+            visible: i < root.pinned-shown;
             item: b;
             activated => { root.ext-action(i, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
             hovered(on) => { root.tip(on ? b.title : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }

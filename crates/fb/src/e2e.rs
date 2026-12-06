@@ -236,8 +236,24 @@ pub enum Cmd {
     /// A left click through the window on the extensions' dialog's yes button ("yes": true) or its Cancel, at the
     /// middle of the box it is drawn in, so its TouchArea and callback run (PR 14). No click while it is closed.
     DialogClick(bool),
+    /// Shows or hides the extensions' dialog's details, as its Details button does (audit 2026-12-06, 20: the long
+    /// list on a short page).
+    DialogDetails,
     /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
     ExtGet,
+    /// A left click through the window at a logical point (`"x"`, `"y"`), whatever is drawn there: its TouchArea and
+    /// callback run as for the person's click, then the pointer leaves the window (review of PR 20).
+    ClickAt {
+        x: i32,
+        y: i32,
+    },
+    /// A wheel turn through the window at a logical point (`"dy"` logical pixels, up positive), then the pointer leaves
+    /// the window (review of PR 20).
+    WheelAt {
+        x: i32,
+        y: i32,
+        dy: i32,
+    },
     /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
     /// these). The answer's state has `snapshot` with the size and how many colours the shot has.
     Snapshot(String),
@@ -485,6 +501,16 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "sidebar-at" => Cmd::SidebarAt(u32::try_from(v["ms"].as_u64()?).ok()?),
         "dialog-click" => Cmd::DialogClick(v["yes"].as_bool()?),
         "ext-get" => Cmd::ExtGet,
+        "dialog-details" => Cmd::DialogDetails,
+        "click-at" => Cmd::ClickAt {
+            x: i32::try_from(v["x"].as_i64()?).ok()?,
+            y: i32::try_from(v["y"].as_i64()?).ok()?,
+        },
+        "wheel-at" => Cmd::WheelAt {
+            x: i32::try_from(v["x"].as_i64()?).ok()?,
+            y: i32::try_from(v["y"].as_i64()?).ok()?,
+            dy: i32::try_from(v["dy"].as_i64()?).ok()?,
+        },
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
         _ => return None,
     };
@@ -732,6 +758,9 @@ pub struct UiFacts {
     pub omni_shown: f32,
     pub omni_box: [f32; 4],
     pub omni_rows_y: f32,
+    /// Where the window's parts sit (logical pixels), for the small-window layout check (audit 2026-12-06):
+    /// `LayoutFacts` as a JSON object, or null.
+    pub layout: Value,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -1124,6 +1153,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["downloads"] = downloads_json(shell, ui);
     v["adblock"] = adblock_json(shell, ui);
     v["extensions"] = extensions_json(shell, ui);
+    v["layout"] = ui.layout.clone();
     v["cmd_done"] = json!(ui.cmd_done);
     v
 }
@@ -1379,6 +1409,27 @@ mod tests {
     }
 
     #[test]
+    fn the_point_commands_need_their_point() {
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":-4}"#),
+            Some((3, Cmd::ClickAt { x: 10, y: -4 }))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"click-at","x":10}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"wheel-at","x":1,"y":2,"dy":-300}"#),
+            Some((
+                5,
+                Cmd::WheelAt {
+                    x: 1,
+                    y: 2,
+                    dy: -300
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":6,"do":"wheel-at","x":1,"y":2}"#), None);
+    }
+
+    #[test]
     fn the_snapshot_command_needs_its_path() {
         assert_eq!(
             parse_cmd(r#"{"id":3,"do":"snapshot","path":"C:\\shots\\a.png"}"#),
@@ -1394,6 +1445,7 @@ mod tests {
             ("shield-site", Cmd::ShieldSite),
             ("shield-all", Cmd::ShieldAll),
             ("shield-close", Cmd::ShieldClose),
+            ("dialog-details", Cmd::DialogDetails),
         ] {
             let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((7, cmd)));

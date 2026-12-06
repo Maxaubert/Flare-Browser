@@ -19,6 +19,7 @@ mod downloads;
 mod ext;
 mod ext_install;
 mod frames;
+mod layout;
 mod omni;
 mod pages;
 mod pages_nav;
@@ -213,6 +214,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("sleep-download", sleep::download, Needs::Nothing),
     ("sleep-ram", sleep::ram, Needs::Nothing),
     ("page-design", pages::design, Needs::Nothing),
+    ("layout-small", layout::small, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
