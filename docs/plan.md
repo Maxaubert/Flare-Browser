@@ -618,15 +618,19 @@ Tests:
   a time, a bookmark and a history row, and the popup log's reasons.
 - E2E `pages-leave`: for each of the four pages, Back (key and button), Forward (key and button), Ctrl+L and Enter, the
   toolbar field and Enter, a suggestion, a bookmark, a new tab and "Switch to tab" leave it, live, with the field
-  showing the address; Back from there shows the page again. Plain Back and Forward update the field.
+  showing the address; Back from there shows the page again. Plain Back and Forward update the field. The Back and
+  Forward "button" runs the code the button's callback runs, not a click. On the hidden desktop it runs with
+  `--e2e-focus` (the focus calls included).
 - E2E `ext-upgrade-popup`: the fixture installed by `--old-exe` (else this build), clicked by this one: the popup stays
-  open 1.5 s with content and is drawn; Escape closes it; a hover then a click opens it. `ext-popup-focus`
-  (hidden desktop only): the same with real focus, and the popup holds the keys.
+  open 1.5 s with content and is drawn; Escape closes it. Then the pointer comes onto the button, its tooltip shows
+  over the page (required), and a click opens the popup, which stays and is drawn; the pointer resting on the button
+  after the click shows no tooltip and leaves the popup open. `ext-popup-focus` (hidden desktop only): the same with
+  real focus, and the popup holds the keys. Unit: a click after the tooltip opens the popup and it stays.
 
 Known gaps:
 - The Bitwarden cause on Max's PC is not found. Needs his `fb.log` "toolbar popup" lines after one click.
-- Not covered headless: a physical mouse click, the toolbar tooltip over the page, placement on a real screen, and
-  Bitwarden's own state (account, lock).
+- Not covered headless: a physical mouse click (the e2e sends Slint pointer events), placement on a real screen,
+  and Bitwarden's own state (account, lock).
 - The internal pages are still overlays over the tab's view, not documents in the tab's history. Back from a page shows
   the page under it, never a step of the tab's history before it.
 
