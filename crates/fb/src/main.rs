@@ -3535,7 +3535,11 @@ fn start(
                 let now = app.window().position();
                 if *last.borrow() != now {
                     *last.borrow_mut() = now;
-                    with_ctl(|c| c.shell.parent_moved());
+                    // A moved window closes its popup: the frame goes at once with it.
+                    with_ctl(|c| {
+                        c.shell.parent_moved();
+                        c.sync();
+                    });
                 }
                 with_ctl(Ctl::observe_window);
             },
@@ -3556,6 +3560,12 @@ fn start(
                 // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
                 if c.shell.take_popup_focus() {
                     c.apply(vec![UiAct::FocusPopup]);
+                }
+                // The view's rounded corners, tried again until its window has the box (no sync needed for that).
+                if c.popup_frame.as_ref().is_some_and(|f| !f.rounded)
+                    && let Some(app) = c.app.upgrade()
+                {
+                    c.sync_popup_frame(app.window().scale_factor());
                 }
                 if !e2e && c.shell.walking() && !ctrl_held() {
                     c.shell.ctrl_released();

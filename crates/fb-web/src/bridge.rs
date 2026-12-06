@@ -49,9 +49,12 @@ pub(crate) fn call(
     params: &str,
     then: impl FnOnce(Option<String>) + 'static,
 ) {
-    let mut then = Some(then);
+    // Shared with the handler: a call refused at once never reaches it, and `then` still runs (with None).
+    let then = std::rc::Rc::new(std::cell::RefCell::new(Some(then)));
+    let held = std::rc::Rc::clone(&then);
     let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
-        if let Some(f) = then.take() {
+        let f = held.borrow_mut().take();
+        if let Some(f) = f {
             f(err.is_ok().then_some(json));
         }
         Ok(())
@@ -61,7 +64,11 @@ pub(crate) fn call(
     let r =
         unsafe { webview.CallDevToolsProtocolMethod(PCWSTR(m.as_ptr()), PCWSTR(p.as_ptr()), &h) };
     if let Err(e) = r {
-        log::warn!("the page bridge's {method}: {}", e.message());
+        log::warn!("the DevTools call {method}: {}", e.message());
+        let f = then.borrow_mut().take();
+        if let Some(f) = f {
+            f(None);
+        }
     }
 }
 

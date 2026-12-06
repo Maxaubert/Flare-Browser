@@ -12,7 +12,8 @@
 //!   (a `MutationObserver` and a `ResizeObserver`, at most once per 40 ms). It calls the binding only when the
 //!   numbers change.
 //! - The measure: the root element's width set to `min-content` and its height to `auto` for one synchronous layout,
-//!   then put back (nothing is drawn in between, and the script's own observer drops the records of it). So a
+//!   then put back (nothing is drawn in between, the script's own observer drops the records of it, and the scroll of
+//!   every box the person scrolled, and of the window, is put back too: that layout may clamp it). So a
 //!   `height: 100%` page does not report the box it was given back as its wish; a root with a size of its own (not
 //!   the viewport's) keeps it.
 
@@ -39,6 +40,9 @@ pub const SCRIPT: &str = r#"(() => {
   const send = globalThis.fbPopupSize;
   if (typeof send !== 'function' || window.top !== window) return;
   let last = '', timer = 0, mo = null;
+  // The boxes the person scrolled: the measure's layout may clamp their scroll, so it is put back after it.
+  const scrolled = new Set();
+  document.addEventListener('scroll', (e) => { if (e.target && e.target.nodeType === 1) scrolled.add(e.target); }, true);
   const px = (v) => parseFloat(v) || 0;
   const measure = () => {
     const d = document.documentElement;
@@ -48,11 +52,16 @@ pub const SCRIPT: &str = r#"(() => {
     const cs = getComputedStyle(d);
     const mx = px(cs.marginLeft) + px(cs.marginRight), my = px(cs.marginTop) + px(cs.marginBottom);
     const own = d.getBoundingClientRect();
+    for (const e of scrolled) if (!e.isConnected) scrolled.delete(e);
+    const at = [...scrolled].map((e) => [e, e.scrollLeft, e.scrollTop]);
+    const win = [scrollX, scrollY];
     s.setProperty('width', 'min-content', 'important');
     s.setProperty('height', 'auto', 'important');
     const r = d.getBoundingClientRect();
     for (const [p, v, pr] of keep) { if (v) s.setProperty(p, v, pr); else s.removeProperty(p); }
     if (!had && s.length === 0) d.removeAttribute('style');
+    for (const [e, l, t] of at) { if (e.scrollLeft !== l) e.scrollLeft = l; if (e.scrollTop !== t) e.scrollTop = t; }
+    if (scrollX !== win[0] || scrollY !== win[1]) scrollTo(win[0], win[1]);
     if (mo) mo.takeRecords();
     let w = r.width + mx, h = r.height + my;
     // A root with a size of its own (not the viewport's) keeps it.
