@@ -40,7 +40,7 @@ use crate::{Ctx, Run, check_park};
 const VERSION: &str = "1.0.0";
 
 /// Starts the app on the test page and waits until the start's extensions are settled and the page loaded.
-fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
+pub(crate) fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
     let url = format!("{}/ext-page", ctx.base);
     let mut run = Run::start_with(ctx, &url, flags, |_| Ok(()))?;
     let s = run.wait_for("the page", Duration::from_secs(45), |s| {
@@ -693,9 +693,10 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
         ));
     }
     let inside = px >= gx && py >= gy && px + pw <= gx + gw && py + ph <= gy + gh;
-    // Under the button: its top on the page's top edge (the button sits above it), its right edge on the
-    // button's (or pushed inside the page).
-    let under = py == gy.max(ay + ah) && (px + pw == (ax + aw).min(gx + gw) || px == gx);
+    // Under the button: its top on the page's top edge (the button sits above it), its left edge on the button's,
+    // or its right edge (near the window's right edge), or pushed inside the page (PR 17).
+    let under = py == gy.max(ay + ah)
+        && (px == ax || px + pw == (ax + aw).min(gx + gw) || px == gx || px + pw == gx + gw);
     if pw <= 0 || ph <= 0 || !inside || !under {
         return Err(format!(
             "the popup {pop} is not under the button {anchor} inside the page {page}"
@@ -882,7 +883,7 @@ pub fn upgrade_popup(ctx: &Ctx) -> Result<(), String> {
 
 /// Installs whatever `text` names through the extensions page (no check of the permissions), and waits until the
 /// engine has it. The answer is its entry.
-fn install_any(run: &mut Run, text: &str) -> Result<Value, String> {
+pub(crate) fn install_any(run: &mut Run, text: &str) -> Result<Value, String> {
     run.cmd(json!({"do": "extensions"}))?;
     run.cmd(json!({"do": "ext-install", "text": text}))?;
     let s = run.wait_for("the install prompt", Duration::from_secs(90), |s| {

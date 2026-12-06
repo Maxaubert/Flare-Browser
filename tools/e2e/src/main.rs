@@ -22,8 +22,10 @@ mod frames;
 mod omni;
 mod pages;
 mod pages_nav;
+mod popup_size;
 mod server;
 mod session;
+mod shots;
 mod sleep;
 mod store;
 mod tabs;
@@ -151,6 +153,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         ext_install::upgrade_popup,
         Needs::Nothing,
     ),
+    ("ext-popup-size", popup_size::popup_size, Needs::Nothing),
     (
         "ext-popup-focus",
         ext_install::popup_focus,
