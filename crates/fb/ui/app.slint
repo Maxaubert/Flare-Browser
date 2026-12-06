@@ -92,6 +92,11 @@ export struct LayoutFacts {
     menu-w: length,
     menu-h: length,
     menu-scrolls: bool,
+    // PR 21 (audit finding 1): the shield page's Slint badge box.
+    badge-x: length,
+    badge-y: length,
+    badge-w: length,
+    badge-h: length,
 }
 
 // One window button: an icon drawn as a path, a hover fill, red for Close.
@@ -207,6 +212,7 @@ export component AppWindow inherits Window {
     in property <string> shield-lists;
     in property <[string]> shield-credits;
     in property <string> shield-notice;
+    in property <string> shield-about;
     // The extensions (PR 9): the toolbar buttons, the extensions page, its prompt and its rows.
     in property <[ExtButtonItem]> ext-buttons;
     in property <bool> extensions-open;
@@ -310,6 +316,10 @@ export component AppWindow inherits Window {
         menu-w: term.menu-box-w,
         menu-h: term.menu-box-h,
         menu-scrolls: term.menu-scrolls,
+        badge-x: shield.badge-x,
+        badge-y: shield.badge-y,
+        badge-w: shield.badge-w,
+        badge-h: shield.badge-h,
     };
     // The address row's right end (logical, window coordinates), for the e2e.
     out property <length> bar-right: bar.bar-right;
@@ -495,6 +505,7 @@ export component AppWindow inherits Window {
     callback shield-all-toggled();
     callback shield-refresh();
     callback shield-close();
+    callback shield-open-slint();
     // The extensions button and page, and an extension's button at its box in the window.
     callback extensions-clicked();
     callback extensions-close();
@@ -544,6 +555,8 @@ export component AppWindow inherits Window {
     public function focus-downloads() { downloads.focus-list(); }
     // The shield page takes the keys (Escape closes it).
     public function focus-shield() { shield.focus-page(); }
+    // The e2e: the shield page scrolled to its foot (the About block).
+    public function shield-scroll-to-end() { shield.scroll-to-end(); }
     // The extensions page takes the keys (Escape closes it).
     public function focus-extensions() { extensions.focus-page(); }
     // The terminal takes the keys; its find row takes them.
@@ -772,6 +785,8 @@ export component AppWindow inherits Window {
                         lists-line: root.shield-lists;
                         credits: root.shield-credits;
                         notice: root.shield-notice;
+                        about: root.shield-about;
+                        open-slint => { root.shield-open-slint(); }
                         site-toggled => { root.shield-site-toggled(); }
                         all-toggled => { root.shield-all-toggled(); }
                         refresh => { root.shield-refresh(); }

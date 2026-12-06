@@ -2,6 +2,9 @@
 // its still while it shows (spec section 3). It says how many requests were blocked on the page in front, switches
 // blocking for the page's site or everywhere, and holds the About section: the lists' state, the credits of the
 // list authors and adblock-rust's MPL-2.0 notice. Labelled buttons have no tooltip.
+// Its foot is the app's About block (audit 2026-12-06, finding 1): the app's name and version, where the third-party
+// notices are, and Slint's `AboutSlint` badge, the attribution Slint's Royalty-free licence asks for.
+import { AboutSlint, Palette } from "std-widgets.slint";
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
@@ -68,10 +71,14 @@ export component ShieldPage inherits Rectangle {
     in property <string> lists-line;
     in property <[string]> credits;
     in property <string> notice;
+    // The About block's first line ("Flare Browser <version>").
+    in property <string> about;
     callback site-toggled();
     callback all-toggled();
     callback refresh();
     callback close();
+    // A press on the Slint badge: slint.dev opens in a new tab (the widget's own press would open the system's browser).
+    callback open-slint();
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
     background: Theme.ground;
@@ -93,6 +100,20 @@ export component ShieldPage inherits Rectangle {
     out property <bool> page-has-focus: keys.has-focus;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
+    // The Slint badge's box (window coordinates), for the e2e's layout and ink checks.
+    out property <length> badge-x: badge.absolute-position.x;
+    out property <length> badge-y: badge.absolute-position.y;
+    out property <length> badge-w: badge.width;
+    out property <length> badge-h: badge.height;
+    // Scrolls the page to its foot (the e2e, to see the About block on a short page).
+    public function scroll-to-end() {
+        list.content-y = min(0px, list.height - list.content-height);
+    }
+
+    // The badge's logo for a dark ground (the theme is dark).
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+    }
 
     list := Flickable {
         width: parent.width;
@@ -234,6 +255,55 @@ export component ShieldPage inherits Rectangle {
                     font-size: 11.5px;
                     color: Theme.dim;
                     wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                padding-top: 28px;
+                padding-bottom: 10px;
+                Section { text: "About"; }
+            }
+            Rectangle {
+                background: Ink.surface;
+                border-radius: 10px;
+                border-width: Px.hair();
+                border-color: Theme.divider;
+                VerticalLayout {
+                    padding: 14px;
+                    padding-left: 16px;
+                    spacing: 4px;
+                    Text {
+                        text: root.about;
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "Made with Slint. The notices of the code by others ship with the app in THIRD-PARTY-NOTICES.md.";
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+                    // The badge at most 280 px wide, never wider than the group (a narrow page shrinks it).
+                    HorizontalLayout {
+                        alignment: start;
+                        badge := Rectangle {
+                            width: min(280px, parent.width);
+                            height: logo.min-height;
+                            logo := AboutSlint {
+                                width: parent.width;
+                                height: parent.height;
+                            }
+                            // After the logo, so it takes the press: the widget's own press would open the
+                            // system's browser.
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open-slint(); }
+                            }
+                        }
+                    }
                 }
             }
         }

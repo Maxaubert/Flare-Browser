@@ -55,6 +55,11 @@ fn page_end(s: &Value) -> (f64, f64) {
     (f(&p[0]) + f(&p[2]), f(&p[1]) + f(&p[3]))
 }
 
+/// The page area's left end (logical).
+fn page_start(s: &Value) -> f64 {
+    f(&lay(s)["page"][0])
+}
+
 /// Resizes the window to `lw` x `lh` logical pixels and waits for it.
 fn resize(run: &mut Run, lw: f64, lh: f64) -> Result<Value, String> {
     let scale = run
@@ -313,6 +318,16 @@ fn check_page(
     if page == "extensions" {
         on_page("ext_info_right", "the first extension's text and buttons")?;
         on_page("ext_switch_right", "the first extension's switch")?;
+    }
+    if page == "shield" {
+        // PR 21: the About block's Slint badge stays on a narrow page (it shrinks with the column).
+        let b = &lay(&s)["badge"];
+        let r = f(&b[0]) + f(&b[2]);
+        check(
+            f(&b[2]) > 0.0 && f(&b[0]) >= page_start(&s) - SLACK && r <= right + SLACK,
+            &format!("{name}: the Slint badge ends at {r}, on the page (to {right})"),
+            &s,
+        )?;
     }
     run.cmd(close)?;
     run.wait_for(&format!("{name}: the {page} page closed"), WAIT, |s| {
@@ -874,6 +889,83 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
     shot(&mut run, &dir, "term-short-main", "colours", true)?;
     check_pages(&mut run, &dir, "term-short", Some(true))?;
     check_dialog(&mut run, &dir, "term-short", &other_path)?;
+    let s = run.state().ok_or("no state")?;
+    check_park(&s)?;
+    run.quit()
+}
+
+/// `about-slint` (PR 21, audit finding 1): the shield page's About block, scrolled into view, shows Slint's
+/// `AboutSlint` badge on the page, with its logo drawn (the upper half of its box has ink and many colours: the SVG
+/// was decoded and drawn by this build's renderer), and its first line names the app. At the smallest window the badge
+/// still ends on the page. A press on it (Slint's site in a new tab) is checked by a unit test only: the e2e stays off
+/// the network.
+pub fn about(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/boot", "fb-e2e boot")?;
+    let dir = shots_dir(ctx, &run)?;
+    for (lw, lh, name) in [(1000.0, 700.0, "about"), (560.0, 400.0, "about-small")] {
+        resize(&mut run, lw, lh)?;
+        run.cmd(json!({"do": "shield"}))?;
+        run.wait_for(&format!("{name}: the shield page"), WAIT, |s| {
+            s["adblock"]["open"] == true && s["overlay"]["phase"] == "still"
+        })?;
+        run.cmd(json!({"do": "shield-scroll-end"}))?;
+        // The scroll lands at the next frame: wait until the badge's box is inside the page area.
+        let inside = |s: &Value| {
+            let b = &lay(s)["badge"];
+            let (right, bottom) = page_end(s);
+            f(&b[2]) > 0.0
+                && f(&b[3]) > 0.0
+                && f(&b[0]) >= page_start(s) - SLACK
+                && f(&b[1]) >= f(&lay(s)["page"][1]) - SLACK
+                && f(&b[0]) + f(&b[2]) <= right + SLACK
+                && f(&b[1]) + f(&b[3]) <= bottom + SLACK
+        };
+        run.wait_for(&format!("{name}: the Slint badge in view"), WAIT, inside)?;
+        let got = shot(
+            &mut run,
+            &dir,
+            &format!("{name}-shield"),
+            "page_colours",
+            false,
+        )?;
+        let s = got.state;
+        check(
+            inside(&s),
+            &format!("{name}: the Slint badge is on the page"),
+            &s,
+        )?;
+        let b = &lay(&s)["badge"];
+        check(
+            f(&b[2]) <= 280.0 + SLACK && f(&b[3]) >= 48.0,
+            &format!(
+                "{name}: the badge is at most 280 px wide and holds the 48 px logo ({} x {})",
+                b[2], b[3]
+            ),
+            &s,
+        )?;
+        let snap = &s["snapshot"];
+        let (ink, colours) = (f(&snap["logo_ink"]), f(&snap["logo_colours"]));
+        check(
+            ink >= 50.0 && colours >= 24.0,
+            &format!("{name}: the Slint logo is drawn (ink {ink} per thousand, {colours} colours)"),
+            &s,
+        )?;
+        check(
+            s["adblock"]["about"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("Flare Browser ")),
+            &format!(
+                "{name}: the About line names the app ({})",
+                s["adblock"]["about"]
+            ),
+            &s,
+        )?;
+        println!("  {name}: badge {b}, logo ink {ink}, {colours} colours");
+        run.cmd(json!({"do": "shield-close"}))?;
+        run.wait_for(&format!("{name}: the shield page closed"), WAIT, |s| {
+            s["adblock"]["open"] != true
+        })?;
+    }
     let s = run.state().ok_or("no state")?;
     check_park(&s)?;
     run.quit()
