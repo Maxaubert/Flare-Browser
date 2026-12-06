@@ -30,6 +30,7 @@ mod popup_frame;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod rc_text;
+mod settings_file;
 mod shell;
 mod shield;
 mod side_slide;
@@ -54,7 +55,7 @@ use fb_web::host::{HostConfig, WebHost, installed_runtime};
 use fb_web::{Sink, WebEvent};
 use fb_win::job::Job;
 use fb_win::session_end::SessionEndWatch;
-use fb_win::single_instance::{self, Acquired, Handoff};
+use fb_win::single_instance::{self, Acquired, Handoff, SecondLaunch};
 use fb_win::window_state::{NormalBounds, Observed, WindowState, WindowStateStore};
 use fb_win::{dwm, monitors, names, paths, resize_edges, window_app_id, window_park};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -80,6 +81,12 @@ fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some("--helper-hook") => return ExitCode::from(helper_cli::hook()),
         Some("--helper-mcp") => return ExitCode::from(helper_cli::mcp()),
+        // The opener copy (audit 2026-12-06, 2): started outside the app's job to open a downloaded file, so the app
+        // it opens outlives the browser. One call, then it ends.
+        Some(fb_win::detached::OPEN_FLAG) => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            return ExitCode::from(fb_win::detached::run_copy(&args));
+        }
         _ => {}
     }
     // The WebView2 loader would let these replace the profile's engine folder and the browser's flags.
@@ -114,22 +121,38 @@ fn main() -> ExitCode {
     for flag in &args.unknown {
         log::info!("an unknown flag was ignored: {flag}");
     }
-    // Every child goes into one job with kill-on-close, so nothing outlives the app (spec section 4.2).
+    // Every child goes into one job with kill-on-close, so nothing outlives the app (spec section 4.2), but what the
+    // app opens for the person: started with CREATE_BREAKAWAY_FROM_JOB (`fb_win::detached`), it leaves the job.
     // The handle is left open for Windows to close at exit: closing it here would end the app at once
     // with exit code 0, whatever `main` returns.
     // `ManuallyDrop` keeps it open on every path out of `main`; `run` waits on it at the quit
     // (`wait_for_engine`).
-    let job = match Job::kill_on_close().and_then(|j| j.assign_self().map(|()| j)) {
+    let job = match Job::kill_on_close_breakaway_ok().and_then(|j| j.assign_self().map(|()| j)) {
         Ok(j) => Some(std::mem::ManuallyDrop::new(j)),
         Err(e) => {
             log::warn!("the job object could not be set up: {e}");
             None
         }
     };
+    // A terminal's console host and shell start out of the app's job, into the shell's own kill-on-close job, so a
+    // window app the person starts from a shell can leave that one and outlive the browser (audit 2026-12-06, 2).
+    if let Some(raw) = job.as_deref().map(Job::raw) {
+        APP_JOB.store(raw, std::sync::atomic::Ordering::Relaxed);
+        fb_term::pty::set_around_spawn(move |start| fb_win::job::with_silent_breakaway(raw, start));
+    }
     let instance = single_instance::instance_names(&profile);
     let _guard = match single_instance::acquire(&instance) {
         Ok(Acquired::First(guard)) => Some(guard),
-        Ok(Acquired::Second) => return hand_off(&instance),
+        Ok(Acquired::Second) => match hand_off(&instance) {
+            SecondLaunch::HandedOff => return ExitCode::SUCCESS,
+            SecondLaunch::Failed(_) => return ExitCode::FAILURE,
+            SecondLaunch::First(guard) => {
+                log::info!(
+                    "the running instance ended during the hand-off: this launch runs as the first"
+                );
+                Some(guard)
+            }
+        },
         Err(e) => {
             log::warn!("the single-instance lock: {e}");
             None
@@ -157,24 +180,43 @@ fn init_log(profile: &Path) {
     let _ = b.try_init();
 }
 
-/// A second launch: hand the address to the first instance and end.
-fn hand_off(instance: &single_instance::InstanceNames) -> ExitCode {
+/// How long one try of the hand-off waits for the running instance's pipe.
+const HANDOFF_STEP: Duration = Duration::from_secs(1);
+/// How long a second launch keeps trying: the hand-off, or the lock of an instance that is quitting (its engine may
+/// take [`ENGINE_EXIT_LIMIT`] and its files a few seconds more).
+const HANDOFF_TOTAL: Duration = Duration::from_secs(20);
+
+/// A second launch: hand the address to the first instance and end; or, when that instance is quitting (its pipe is
+/// gone, its lock still held), wait for its lock and run as the first.
+fn hand_off(
+    instance: &single_instance::InstanceNames,
+) -> SecondLaunch<single_instance::InstanceGuard> {
     let h = Handoff {
         cwd: std::env::current_dir()
             .map(|d| d.to_string_lossy().into_owned())
             .unwrap_or_default(),
         args: std::env::args().collect(),
     };
-    match single_instance::send_handoff(instance, &h, Duration::from_secs(5)) {
-        Ok(()) => {
-            log::info!("handed off to the running instance");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            log::error!("the hand-off failed: {e:?}");
-            ExitCode::FAILURE
-        }
+    // Split once: a retry sends only the parts not yet sent (review of PR 19, 8).
+    let parts = single_instance::split_handoff(&h);
+    let mut sent = 0;
+    let r = single_instance::second_launch(
+        |wait| single_instance::send_parts(instance, &parts, &mut sent, wait),
+        || {
+            single_instance::acquire(instance).map(|a| match a {
+                Acquired::First(guard) => Some(guard),
+                Acquired::Second => None,
+            })
+        },
+        HANDOFF_STEP,
+        HANDOFF_TOTAL,
+    );
+    match &r {
+        SecondLaunch::HandedOff => log::info!("handed off to the running instance"),
+        SecondLaunch::Failed(e) => log::error!("the hand-off failed: {e}"),
+        SecondLaunch::First(_) => {}
     }
+    r
 }
 
 /// The window's HWND, when it has one.
@@ -211,6 +253,9 @@ pub(crate) fn slint_vk(text: &str, ctrl: bool) -> Option<u32> {
     keymap::vk_of_slint(text)
 }
 
+/// The app's own job's handle (0: none), for the e2e's look at what is in it.
+static APP_JOB: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 /// The main window's HWND once it exists: every later window (the detached terminal) is made owned by it, so it
 /// has no taskbar button of its own, stays above the main window and is hidden with it (spec section 11).
 static OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -238,14 +283,59 @@ fn window_attributes(
     }
 }
 
-/// The page area in device pixels, as the window lays it out now.
+/// The page's view in device pixels, as the window lays it out now: the page area less the window's resize band
+/// where the area reaches the window's edge (none while the window is maximised or full screen).
 fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
+    let band = hwnd_of(app)
+        .and_then(resize_edges::window_band)
+        .map_or(0, |b| b.x);
+    if app.get_resize_band() != band {
+        app.set_resize_band(band);
+    }
     fb_web::url::PhysRect {
         x: app.get_page_x(),
         y: app.get_page_y(),
         w: app.get_page_w().max(0),
         h: app.get_page_h().max(0),
     }
+}
+
+/// The e2e's view of the resize band (audit 2026-12-06, 4): its width, and whether a child window (the page's view)
+/// covers the band's outer and inner pixel at the right edge, the bottom edge and the bottom-right corner. Windows asks
+/// the window under the pointer, so a covered band does not resize. `page_center` says a child is found where the view
+/// is, so a clear band is not a probe that finds nothing.
+fn edges_facts(hwnd: isize, page: &fb_web::url::PhysRect, w: u32, h: u32) -> serde_json::Value {
+    let (w, h) = (i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0));
+    let band = resize_edges::window_band(hwnd).map_or(0, |b| b.x);
+    let at = |x: i32, y: i32| resize_edges::child_at(hwnd, x, y);
+    let covered: Vec<bool> = [
+        (w - 1, h / 2),
+        (w - band, h / 2),
+        (w / 2, h - 1),
+        (w / 2, h - band),
+        (w - 1, h - 1),
+    ]
+    .into_iter()
+    .map(|(x, y)| at(x, y))
+    .collect();
+    // The left and top edges too (review of PR 19, 9): the sidebar and the toolbar sit there today, but a view placed
+    // at the window's edge would cover them the same way.
+    let left_top: Vec<bool> = [
+        (0, h / 2),
+        ((band - 1).max(0), h / 2),
+        (w / 2, 0),
+        (w / 2, (band - 1).max(0)),
+        (0, 0),
+    ]
+    .into_iter()
+    .map(|(x, y)| at(x, y))
+    .collect();
+    serde_json::json!({
+        "band": band,
+        "covered": covered,
+        "covered_left_top": left_top,
+        "page_center": at(page.x + page.w / 2, page.y + page.h / 2),
+    })
 }
 
 /// A Slint image of a PNG of at most `max_pixels` pixels.
@@ -610,11 +700,23 @@ impl Ctl {
         let spawned = std::thread::Builder::new()
             .name("fb-open".into())
             .spawn(move || {
-                let r = if what == "open" {
-                    fb_win::shell_open::open_file_on_worker(&path)
+                let what_open = if what == "open" {
+                    fb_win::detached::Open::File
                 } else {
-                    fb_win::shell_open::show_in_folder_on_worker(&path)
+                    fb_win::detached::Open::Folder
                 };
+                // Through a copy of the app outside its job: the app it opens outlives the browser, and the quit
+                // does not wait for it (audit 2026-12-06, 2).
+                let r = std::env::current_exe()
+                    .map_err(|e| format!("the app's own path: {e}"))
+                    .and_then(|exe| {
+                        fb_win::detached::open(
+                            &exe,
+                            what_open,
+                            &path,
+                            fb_win::detached::ANSWER_WAIT,
+                        )
+                    });
                 if let Err(e) = r {
                     log::warn!("a download's {what}: {e}");
                 }
@@ -1544,6 +1646,11 @@ impl Ctl {
                 app.get_page_w(),
                 app.get_page_h(),
             ),
+            edges: edges_facts(self.hwnd, &page_rect(&app), size.width, size.height),
+            app_job: match APP_JOB.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => serde_json::Value::Null,
+                raw => serde_json::json!(fb_win::job::pids_of(raw).unwrap_or_default()),
+            },
             sidebar_w: app.get_sidebar_w(),
             window: (
                 i32::try_from(size.width).unwrap_or(-1),

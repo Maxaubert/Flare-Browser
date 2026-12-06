@@ -7,6 +7,8 @@ pub mod atomic;
 pub mod child_order;
 pub mod clipboard;
 pub mod debounce;
+#[cfg(windows)]
+pub mod detached;
 pub mod dwm;
 #[cfg(windows)]
 pub mod helper_pipe;

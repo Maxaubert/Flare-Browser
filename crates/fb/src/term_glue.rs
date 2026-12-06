@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Model};
 
 use crate::dock::{self, Dock, Place, Side};
+use crate::settings_file::{self, Settings};
 use crate::term::{Panel, PointerKind};
 use crate::{AppWindow, Ctl, TermTabItem, TermWindow, with_ctl};
 use fb_term::mouse_report::{MouseButton, MouseMods};
@@ -23,8 +24,6 @@ const TICK: Duration = Duration::from_millis(16);
 const IDLE_TICK: Duration = Duration::from_millis(500);
 /// A dock change is written this long after the last one (a splitter drag writes once, at its end).
 const SETTINGS_DELAY: Duration = Duration::from_millis(400);
-/// The largest settings file read.
-const SETTINGS_MAX: u64 = 64 * 1024;
 /// The longest a quit waits for the shells to end.
 pub const TERM_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 /// The e2e state is written at most this often for terminal output alone.
@@ -75,18 +74,13 @@ impl TermUi {
 }
 
 /// The dock as `settings.json` holds it (its `terminal` object); the default when the file is missing, too big or
-/// broken.
+/// broken (such a file is left as it is: never deleted, never written over).
 fn read_settings(file: &Path) -> Dock {
-    let Some(text) = crate::e2e::read_small(file, SETTINGS_MAX) else {
-        return Dock::default();
-    };
-    match serde_json::from_str::<serde_json::Value>(&text) {
-        Ok(v) => Dock::from_json(&v["terminal"]),
-        Err(e) => {
-            log::warn!("{}: {e}", file.display());
-            Dock::default()
-        }
+    let s = settings_file::read(file);
+    if let Settings::Unreadable(why) = &s {
+        log::warn!("settings: {why}");
     }
+    Dock::from_json(&s.get("terminal"))
 }
 
 /// The window's HWND, for a window that has one.
@@ -282,14 +276,8 @@ impl Ctl {
             self.save_detached_size(&w);
         }
         let file = &self.term.settings_file;
-        let mut v = crate::e2e::read_small(file, SETTINGS_MAX)
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .filter(serde_json::Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({}));
-        v["terminal"] = self.term.dock.to_json();
-        let text = serde_json::to_string_pretty(&v).unwrap_or_default();
-        if let Err(e) = fb_win::atomic::write_atomic(file, &text) {
-            log::warn!("{}: {e}", file.display());
+        if let Err(e) = settings_file::update(file, "terminal", self.term.dock.to_json()) {
+            log::warn!("the dock's settings: {e}");
         }
     }
 
@@ -418,7 +406,7 @@ impl Ctl {
         // fit hold), not at every frame.
         let hold = !detached && self.slide.running();
         if showing && w > 0 && h > 0 {
-            panel.view.set_scale(scale);
+            panel.set_scale(scale);
             if !hold {
                 panel.set_body(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
             }

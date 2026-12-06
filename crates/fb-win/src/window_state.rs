@@ -2,7 +2,7 @@
 //!
 //! The window's size, position and maximised flag, kept in `window.json`. Width and height are logical
 //! pixels; x and y are device pixels (physical, the only unambiguous thing across monitors of different
-//! scales). A remembered position is used only when the window would overlap a monitor that is there now.
+//! scales). A remembered position is used only when the window's top row would be on a monitor that is there now.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -49,8 +49,8 @@ fn fallback() -> WindowState {
 
 /// Safe to open a window with. Width and height (logical) must be finite numbers, rounded and at least
 /// 560 x 400. A broken or foreign file gives 1180 x 780 with no position. x and y (device pixels) are
-/// kept only when both are numbers AND the window (logical size times scale, in device pixels) overlaps
-/// some work area. `scale` is a number above 0, clamped to 0.5..=4.0, else 1.0.
+/// kept only when both are numbers AND enough of the window's top row (logical size times scale, in device
+/// pixels) is on some work area to grab it ([`title_row_reachable`]). `scale` is a number above 0, clamped to 0.5..=4.0, else 1.0.
 pub fn parse_window_state(raw: &str, areas: &[Area]) -> WindowState {
     let raw = raw.trim_start_matches('\u{feff}');
     let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(raw) else {
@@ -78,13 +78,7 @@ pub fn parse_window_state(raw: &str, areas: &[Area]) -> WindowState {
         (Some(x), Some(y)) => {
             let (x, y) = (i64::from(x.round() as i32), i64::from(y.round() as i32));
             let dw = (f64::from(width) * scale).round() as i64;
-            let dh = (f64::from(height) * scale).round() as i64;
-            let visible = areas.iter().any(|a| {
-                let (ax, ay) = (i64::from(a.x), i64::from(a.y));
-                let (aw, ah) = (i64::from(a.width), i64::from(a.height));
-                x + dw > ax && x < ax + aw && y + dh > ay && y < ay + ah
-            });
-            if visible {
+            if title_row_reachable(x, y, dw, scale, areas) {
                 (Some(x as i32), Some(y as i32))
             } else {
                 (None, None)
@@ -100,6 +94,30 @@ pub fn parse_window_state(raw: &str, areas: &[Area]) -> WindowState {
         maximised,
         scale,
     }
+}
+
+/// The window's top row (the tool row with the window buttons, `Theme.bar-height`), in logical pixels: the only
+/// place a frameless window is dragged from.
+pub const TITLE_ROW: f64 = 36.0;
+/// How much of the top row must show on one work area to be grabbed, in logical pixels: this wide, and half the
+/// row high.
+const GRAB_W: f64 = 120.0;
+
+/// A saved place is kept only when the person can still grab the window there: some work area shows at least
+/// [`GRAB_W`] (or the whole width of a narrower window) of its top row, and at least half the row's height (audit
+/// 2026-12-06, 29: any overlap was enough, so a window with only its lower part on a screen kept its place, its
+/// window buttons and address bar off every screen).
+fn title_row_reachable(x: i64, y: i64, dw: i64, scale: f64, areas: &[Area]) -> bool {
+    let row = (TITLE_ROW * scale).round() as i64;
+    let need_w = ((GRAB_W * scale).round() as i64).min(dw).max(1);
+    let need_h = (row / 2).max(1);
+    areas.iter().any(|a| {
+        let (ax, ay) = (i64::from(a.x), i64::from(a.y));
+        let (ar, ab) = (ax + i64::from(a.width), ay + i64::from(a.height));
+        let w = (x + dw).min(ar) - x.max(ax);
+        let h = (y + row).min(ab) - y.max(ay);
+        w >= need_w && h >= need_h
+    })
 }
 
 /// The cap when Windows reported no monitor at all, in device pixels.
@@ -398,6 +416,43 @@ mod tests {
         let raw = r#"{"width":1000,"height":700,"x":-1000,"y":0,"scale":2.0}"#;
         let s = parse_window_state(raw, &ONE);
         assert_eq!(s.x, Some(-1000));
+    }
+
+    /// Audit 2026-12-06, 29: a window whose top row (the only place it is dragged from) is off every screen loses
+    /// its place, even when its lower part is on one.
+    #[test]
+    fn a_place_whose_top_row_is_off_every_screen_is_dropped() {
+        let at = |x: i32, y: i32, scale: f64| {
+            let raw = format!(r#"{{"width":1000,"height":700,"x":{x},"y":{y},"scale":{scale}}}"#);
+            parse_window_state(&raw, &ONE).x.is_some()
+        };
+        assert!(at(100, 100, 1.0), "well inside");
+        assert!(!at(100, -600, 1.0), "only the lower 100 px on the screen");
+        assert!(!at(100, -30, 1.0), "the row 6 px high on the screen");
+        assert!(at(100, -10, 1.0), "most of the row shows");
+        assert!(
+            !at(100, 1025, 1.0),
+            "15 px of the row above the bottom edge"
+        );
+        assert!(at(100, 1015, 1.0), "25 px of the row above the bottom edge");
+        assert!(!at(1900, 100, 1.0), "a 20 px sliver at the right edge");
+        assert!(at(1780, 100, 1.0), "140 px of the row at the right edge");
+        assert!(!at(-950, 100, 1.0), "a 50 px sliver at the left edge");
+        // At 2x the row is 72 device px, and half of it must show.
+        assert!(at(100, -32, 2.0));
+        assert!(!at(100, -40, 2.0));
+        // A second screen above the first: the row on it counts.
+        let two = [
+            ONE[0],
+            Area {
+                x: 0,
+                y: -1080,
+                width: 1920,
+                height: 1080,
+            },
+        ];
+        let raw = r#"{"width":1000,"height":700,"x":100,"y":-600}"#;
+        assert_eq!(parse_window_state(raw, &two).y, Some(-600));
     }
 
     #[test]

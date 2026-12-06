@@ -144,6 +144,18 @@ fn retry_spawn<T>(
     }
 }
 
+/// What runs around each shell's start, when the app set it ([`set_around_spawn`]).
+type AroundSpawn = Box<dyn Fn(&mut dyn FnMut()) + Send + Sync>;
+static AROUND_SPAWN: std::sync::OnceLock<AroundSpawn> = std::sync::OnceLock::new();
+
+/// Sets what runs around each shell's start (once; a later call is ignored): it gets the start and must call it
+/// once. The app lets the shell leave its own job there (audit 2026-12-06, 2): a window app the person starts from
+/// a shell then leaves the shell's job and outlives the app, which it could not while the shell was in the app's
+/// job (a silent breakaway stops at a job that allows a breakaway only on request).
+pub fn set_around_spawn(f: impl Fn(&mut dyn FnMut()) + Send + Sync + 'static) {
+    let _ = AROUND_SPAWN.set(Box::new(f));
+}
+
 impl PortablePty {
     /// Opens a pty and starts the program in it. A start the OS refused for a passing reason (see
     /// `spawn_error_is_transient`) is tried again after a short pause, up to three times: a busy
@@ -161,14 +173,6 @@ impl PortablePty {
     /// tried again; once the program runs, a later failure is final (a second try would leave it behind).
     fn spawn_once(spec: &SpawnSpec) -> Result<Self, (String, bool)> {
         let fail = |e: anyhow::Error| (e.to_string(), anyhow_is_transient(&e));
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: spec.rows,
-                cols: spec.cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(fail)?;
         let mut cmd = CommandBuilder::new(&spec.exe);
         cmd.args(&spec.args);
         // portable-pty starts from the process and registry environment; Flare passes its own exactly.
@@ -177,7 +181,34 @@ impl PortablePty {
             cmd.env(k, v);
         }
         cmd.cwd(&spec.cwd);
-        let mut child = pair.slave.spawn_command(cmd).map_err(fail)?;
+        // The console host (started with the pty) and the shell, inside the app's start when it set one: both leave
+        // the app's job then. The console host ends on its own once the app is gone, and its console's programs
+        // with it; one ended by a job would leave them running.
+        let mut cmd = Some(cmd);
+        let mut made = None;
+        let mut start = || {
+            let Some(cmd) = cmd.take() else { return };
+            made = Some(
+                native_pty_system()
+                    .openpty(PtySize {
+                        rows: spec.rows,
+                        cols: spec.cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .and_then(|pair| {
+                        let child = pair.slave.spawn_command(cmd)?;
+                        Ok((pair, child))
+                    }),
+            );
+        };
+        match AROUND_SPAWN.get() {
+            Some(around) => around(&mut start),
+            None => start(),
+        }
+        let (pair, mut child) = made
+            .unwrap_or_else(|| Err(anyhow::anyhow!("the shell was not started")))
+            .map_err(fail)?;
         let pid = child.process_id().unwrap_or(0);
         // Every shell joins the kill-on-close job: nothing outlives the process that started it.
         #[cfg(windows)]
@@ -1346,12 +1377,75 @@ start \"\" /b \"{d}\\{gui}\" -n 120 127.0.0.1 >nul\r
                 std::env::var("FB_GUI_JOB_TAG").unwrap()
             ),
         );
+        if let Ok(how) = std::env::var("FB_GUI_JOB_IN_APP_JOB") {
+            // The app's own job, and (as the app does) its shells started out of it.
+            let job = fb_win::job::Job::kill_on_close_breakaway_ok().expect("a job");
+            job.assign_self().expect("in the job");
+            let raw = job.raw();
+            std::mem::forget(job);
+            if how == "around" {
+                set_around_spawn(move |start| fb_win::job::with_silent_breakaway(raw, start));
+            }
+        }
         let p = start_probes(&dir, &con, &gui);
         let gui_pid = wait_pid(&gui).expect("the GUI child started");
         let con_pid = wait_pid(&con).expect("the console child started");
         std::mem::forget(p);
         std::fs::write(&out, format!("{gui_pid} {con_pid}")).unwrap();
         std::process::abort();
+    }
+
+    /// A crash of a helper in the app's job whose shell started a GUI probe and a console probe: whether each is
+    /// still alive after it. `how`: "plain" starts the shell in the app's job, "around" as the app does.
+    #[cfg(windows)]
+    fn gui_and_console_after_an_app_crash(how: &str) -> (bool, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let tag = format!("app{how}{}", std::process::id());
+        probes(dir.path(), &format!("job{tag}"));
+        let out = dir.path().join("pids.txt");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pty::tests::gui_job_helper_starts_a_gui_app_then_aborts",
+                "--nocapture",
+            ])
+            .env("FB_GUI_JOB_HELPER_OUT", &out)
+            .env("FB_GUI_JOB_HELPER_DIR", dir.path())
+            .env("FB_GUI_JOB_TAG", &tag)
+            .env("FB_GUI_JOB_IN_APP_JOB", how)
+            .status()
+            .unwrap();
+        assert!(!status.success(), "the helper aborts");
+        let pids: Vec<u32> = std::fs::read_to_string(&out)
+            .expect("helper wrote its pids")
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        std::thread::sleep(Duration::from_secs(2));
+        let end = Instant::now() + Duration::from_secs(10);
+        while alive(pids[1]) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let gui_alive = alive(pids[0]);
+        let con_alive = alive(pids[1]);
+        for p in &pids {
+            end_pid(*p);
+        }
+        (gui_alive, con_alive)
+    }
+
+    /// Audit 2026-12-06, 2: a window app the person starts from a shell outlives the app, also inside the app's own
+    /// job (which allows a breakaway only on request): the app starts its shells out of that job
+    /// ([`set_around_spawn`]). A console child still ends with the app. Started the plain way, the window app ended
+    /// with the app (a silent breakaway from the shell's job stopped at the app's).
+    #[cfg(windows)]
+    #[test]
+    fn a_gui_app_started_in_the_apps_job_outlives_the_app() {
+        let (gui, con) = gui_and_console_after_an_app_crash("around");
+        assert!(gui, "a GUI app started from a shell outlives the app");
+        assert!(!con, "a console child still ends with the app");
+        let (gui, _) = gui_and_console_after_an_app_crash("plain");
+        assert!(!gui, "without the app's start the GUI app ended with it");
     }
 
     #[cfg(windows)]
