@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Nineteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 19 on 2026-12-06). Each one is a branch stacked on the one before it.
+Twenty PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 20 on 2026-12-06). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -57,6 +57,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 17 | `fix/popup-size-look` | The toolbar popup sized from its page as in Chrome, anchored under its button, with a frame. |
 | 18 | `feat/browser-helper-term` | Claude in the terminal panel as a browsing helper; xterm mouse reporting; a close button in the panel header. |
 | 19 | `fix/audit-bugs-core` | Audit bugs (issue #19): apps opened or started from a terminal outlive the app; the resize band; history, terminal, find, settings, launch and window fixes. |
+| 20 | `fix/audit-ui-layout` | Audit layout bugs (issue #19): the window's parts fit small, portrait and short windows. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -907,6 +908,57 @@ Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite with `term-job`.
 - Max: open a download, quit the browser, the app stays; start `notepad` from the terminal, quit, notepad stays; the
   right and bottom window edges resize.
+
+### PR 20: `fix/audit-ui-layout`
+
+Base: `fix/audit-bugs-core`. Issue #19 (part of #18): the visible layout bugs of the audit of 2026-12-06 (findings 20,
+31, 32, 40, 41, 42, 47, 48, 49 and 50). Each was checked again against the code first; all ten were still there. Max
+was away: no mockups, no questions.
+
+Scope:
+- 20: the install dialog's card is at most the page area less 16 px. Its text (head, warnings, details) scrolls; Add and
+  Cancel stay at its foot. On a card under 300 px, Details moves into the text.
+- 31: the address row folds Forward, then Reload, so the field keeps 120 px. Pinned buttons that do not fit beside the
+  bar are left out (shown again when the row widens). When the row cannot hold the tools and a 120 px field (the
+  smallest window with the sidebar open), the tools move into the sidebar's top, left of its collapse button. The tools
+  never cover the sidebar's controls.
+- 32: the terminal header's tabs share the room (64 px each at least; the strip scrolls past that). When the dock chips
+  do not fit, they fold into one "Dock" chip whose menu (New tab, Right, Bottom, Left, Detach, Hide) stays inside the
+  panel. The close X keeps its own slot.
+- 40: the centered bar's list ends 16 px above the window's foot and scrolls; the selected row is kept in view.
+- 41: the bookmarks take at most 240 px and at most 40 % of the height they share with the tab list (two rows at least).
+- 42: the find bar's readout gives way, and Close is never over Next.
+- 47 to 50: the pages' margin is 12 px on a page under 420 px (`PageColumn.width`). A head on a narrow column has no icon
+  tile; the history's ranges and the extensions' "Get extensions" go on their own row under the title. An extension's
+  buttons stack under its text on a column under 440 px ("Pin" for "Pin to the toolbar"). A download's buttons go under
+  its name when the name would get under 120 px ("Show" for "Show in folder" on the narrowest). The history's head
+  scrolls with the list on a short page (under 160 px left for the list); on a tall page it stays put as before.
+
+Tests:
+- E2E `layout-small` (new): the window's layout facts (`layout` in the state, from Slint's `LayoutFacts`) at 560 x 400,
+  560 x 720, 900 x 400 and 900 x 640, then with a terminal docked right (wide and smallest window) and at the bottom of a
+  short window (a 140 px page): the tools between the sidebar and the window buttons or in the sidebar's top, the field
+  at least 110 px, the pinned button left out at 560 and shown at 900, the tab list at least half its shared room, Close
+  right of Next, each page's close button and the history's ranges on the page, the history's list at least 150 px or
+  its head scrolling, the centered bar's list inside the window, the terminal chips left of the X, and an install
+  dialog with a 40-site list inside a 240 px wide and a 140 px tall page, with Add and Cancel inside it with the details
+  open, and Cancel taking a click. Every step writes a PNG (`--shots`).
+- Unit: the `dialog-details` command is parsed.
+
+Known gaps:
+- On the smallest window with the sidebar open the field is about 133 px wide (Forward folded). Raising the window's
+  least width (560) would give more: Max to say.
+- A pinned extension's button left out on a narrow row has no other way to its popup (Chrome puts it in its puzzle
+  menu; our extensions button opens the page).
+- A terminal panel squeezed under its least width (the smallest window, docked right: 91 px) shows only the Dock chip
+  and the X; its tabs show again when the panel is wider.
+- The terminal tab strip scrolls by drag only, and does not bring the front tab into view.
+- The history's head no longer stays put on a short page (it scrolls with the visits there).
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite with `layout-small`.
+- Max: shrink the window to its smallest with the sidebar open, then open the pages, Ctrl+L, Ctrl+F, the terminal and an
+  extension install.
 
 ## Open decisions for Max
 
