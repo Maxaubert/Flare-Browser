@@ -84,7 +84,9 @@ fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
         );
         return None;
     }
-    std::fs::read(path).ok()
+    // Capped again while reading: a file that grows after the size check is refused too.
+    let file = std::fs::File::open(path).ok()?;
+    fb_guard::read_capped(file, max).ok()
 }
 
 /// Writes `data` to `path` whole: a sibling temporary file, then a rename over it.

@@ -7,6 +7,7 @@ publish = false
 description = "Ad and tracker blocking for Flare Browser: adblock-rust, the filter lists' fetch and cache, the switches"
 
 [dependencies]
+fb-guard = { path = "../fb-guard" }
 adblock.workspace = true
 ureq.workspace = true
 serde.workspace = true
