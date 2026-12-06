@@ -1,4 +1,4 @@
-//! The centered address bar (PR 13). `omni-bar`: Ctrl+L opens the bar centered in the window, in its upper third,
+//! The centered address bar (PR 13). `omni-bar`: Ctrl+L opens the bar centered in the window, its top 35 % down,
 //! over the page's still (the page's view hidden), with the page's address in it and the keys in its field. Typing
 //! offers an open tab ("Switch to tab") and Enter on it brings that tab to the front. Typing an address and Enter
 //! goes there; Escape closes the bar; a click outside it closes it; a real click on the tab's row switches to it;
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::frames::{Area, Frame, Recorder};
 use crate::tabs::{
     WAIT, active, check, front_title, open_tab, start, tabs, typed, views_follow_front,
 };
@@ -91,7 +92,7 @@ fn gone(run: &mut Run, path: &std::path::Path) -> Result<Value, String> {
     }
 }
 
-/// The bar's box sits centered in the window, in its upper third, below the address row and inside the page area,
+/// The bar's box sits centered in the window, its top 35 % down, below the address row and inside the page area,
 /// at most 640 px wide.
 fn check_box(s: &Value) -> Result<(), String> {
     let b = &omni(s)["box"];
@@ -114,13 +115,30 @@ fn check_box(s: &Value) -> Result<(), String> {
         &format!("{what}: about 640 px wide"),
         s,
     )?;
+    // Its top 35 % down the window (PR 15), raised only on a short window so the fullest list still fits.
+    let want_y = (win_h * 0.35)
+        .min(win_h - BOTTOM_GAP - FULL_H)
+        .max(BAR_H + 32.0);
     check(
-        y >= page_y && y < win_h / 3.0,
-        &format!("{what}: in the upper third, over the page area"),
+        y >= page_y && (y - want_y).abs() <= 2.0,
+        &format!("{what}: its top 35 % down (about {want_y}), over the page area"),
         s,
     )?;
+    if win_h >= BAR_H + 32.0 + FULL_H + BOTTOM_GAP {
+        check(
+            y + FULL_H <= win_h - BOTTOM_GAP + 1.0,
+            &format!("{what}: the fullest list ends inside the window"),
+            s,
+        )?;
+    }
     check(h >= 40.0, &format!("{what}: has its field"), s)
 }
+
+/// The bar with its fullest list (11 rows) in logical px, and the room kept under it (`omni.slint`'s `OmniLook`).
+const FULL_H: f64 = 54.0 + 1.0 + 12.0 + 11.0 * 44.0;
+const BOTTOM_GAP: f64 = 16.0;
+/// The address row's height (`Theme.bar-height`): the bar never goes above 32 px under it.
+const BAR_H: f64 = 36.0;
 
 /// Where the shot `name` goes: `--shots`, or the run's profile.
 fn shot_path(ctx: &Ctx, run: &Run, name: &str) -> Result<PathBuf, String> {
@@ -310,5 +328,285 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)?;
+
+    // A short window (720 px tall, logical): the bar rises so its fullest list still ends inside the window.
+    let scale = f(&s["ui"]["scale"]).max(0.5);
+    let w = s["ui"]["window"][0].as_u64().unwrap_or(1600);
+    let h = (720.0 * scale).round() as u64;
+    run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
+    run.wait_for("the short window", WAIT, |s| {
+        s["ui"]["window"] == json!([w, h])
+    })?;
+    run.key("ctrl+l")?;
+    run.wait_for("the bar in the short window", WAIT, shown)?;
+    let path = shot_path(ctx, &run, "omni-bar-short")?;
+    let s = settle(&mut run, &path)?;
+    println!("    shot: {}", path.display());
+    check_box(&s)?;
+    check(
+        f(&omni(&s)["box"][1]) < 720.0 * 0.35 - 1.0,
+        "the bar rises on a short window",
+        &s,
+    )?;
+    no_cover_timed_out(&s)?;
     run.quit()
+}
+
+/// The page's colours of the fixture pages `/green` and `/magenta`.
+const GREEN: [u8; 3] = [0x1f, 0xa0, 0x40];
+const MAGENTA: [u8; 3] = [0xc0, 0x20, 0x8c];
+
+/// One recorded open of the bar (PR 15): what the window really showed (`PrintWindow`, the page's view included)
+/// from just before Ctrl+L until the bar has settled. Every sample's page area (outside the bar's column) must keep
+/// the page's colour: the live page, then its still, dimmed. A bare area (black) or another page's picture is a
+/// flash. The still's cover (a window of its own over the page area, which `PrintWindow` of the main window does not
+/// see) stands over the hand-over: samples taken while it shows are covered by it. It must go because the main
+/// window showed the still ("landed"), and samples must come close enough around its end that a flash cannot fall
+/// between them.
+fn recorded_open(run: &mut Run, area: Area, want: [u8; 3], what: &str) -> Result<(), String> {
+    let before = run.state().ok_or("no state")?;
+    let count = |s: &Value, k: &str| s[k].as_array().map_or(0, Vec::len);
+    let (hides_before, covers_before) = (
+        before["overlay"]["hides"].as_array().map_or(0, Vec::len),
+        count(&before, "covers"),
+    );
+    let rec = Recorder::start(run.hwnd()?, area, want);
+    std::thread::sleep(Duration::from_millis(150));
+    run.key("ctrl+l")?;
+    run.wait_for(&format!("the bar shown ({what})"), WAIT, shown)?;
+    let s = run.wait_for(&format!("the still's cover gone ({what})"), WAIT, |s| {
+        s["cover_up"] == false && count(s, "covers") > covers_before
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    let frames = rec.finish()?;
+    let hides: Vec<Value> = s["overlay"]["hides"]
+        .as_array()
+        .map(|h| h.iter().skip(hides_before).cloned().collect())
+        .unwrap_or_default();
+    let covers: Vec<Value> = s["covers"]
+        .as_array()
+        .map(|h| h.iter().skip(covers_before).cloned().collect())
+        .unwrap_or_default();
+    check(
+        hides.len() == 1 && hides[0][1] == "covered",
+        &format!("{what}: the view hid once, with its still ready ({hides:?})"),
+        &s,
+    )?;
+    check(
+        covers.len() == 1 && covers[0][2] == "landed",
+        &format!("{what}: one cover, gone once the window showed the still ({covers:?})"),
+        &s,
+    )?;
+    let (up, down) = (
+        covers[0][0].as_u64().unwrap_or(0),
+        covers[0][1].as_u64().unwrap_or(0),
+    );
+    let hid = hides[0][0].as_u64().unwrap_or(0);
+    let covered = |ms: u64| ms >= up && ms <= down;
+    println!(
+        "    {what}: {}",
+        frames
+            .iter()
+            .map(|f| if covered(f.ms) {
+                'c'
+            } else if f.page_share < 0.9 {
+                'X'
+            } else {
+                '.'
+            })
+            .collect::<String>()
+    );
+    let bad: Vec<&Frame> = frames
+        .iter()
+        .filter(|f| !covered(f.ms) && f.page_share < 0.9)
+        .collect();
+    let near: Vec<u64> = frames
+        .iter()
+        .map(|f| f.ms)
+        .filter(|&ms| ms + 150 >= down && ms <= down + 300)
+        .collect();
+    let gap = near
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .max()
+        .unwrap_or(u64::MAX);
+    let after = frames.iter().find(|f| f.ms > down).map(|f| f.ms - down);
+    println!(
+        "    {what}: {} samples, {} off colour, cover up {} ms (from {} ms before the hide), largest gap around its end {gap} ms, first after it +{after:?} ms",
+        frames.len(),
+        bad.len(),
+        down.saturating_sub(up),
+        hid.saturating_sub(up),
+    );
+    check(
+        frames.len() >= 20 && up <= hid + 3,
+        &format!(
+            "{what}: the window recorded ({} samples), the cover up before the hide",
+            frames.len()
+        ),
+        &s,
+    )?;
+    check(
+        bad.is_empty(),
+        &format!(
+            "{what}: no sample shows the page area bare or in another colour (ms after the hide: {:?})",
+            bad.iter()
+                .map(|f| (f.ms.saturating_sub(hid), f.mean))
+                .collect::<Vec<_>>()
+        ),
+        &s,
+    )?;
+    check(
+        after.is_some_and(|a| a <= 80) && gap <= 120,
+        &format!(
+            "{what}: samples close around the cover's end (first after it {after:?} ms, largest gap {gap} ms)"
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for(&format!("the page live again ({what})"), WAIT, live_again)?;
+    std::thread::sleep(Duration::from_millis(400));
+    Ok(())
+}
+/// `omni-first-open` (PR 15, Max on 2026-12-06: "the first time i open the search it flashes the screen"): the
+/// very first Ctrl+L after the start (no overlay before it) shows no flash, nor does a later one, nor one after a
+/// navigation to a page of another colour (where the window's leftover would be the old page).
+pub fn first_open(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/green", "fb-e2e green")?;
+    std::thread::sleep(Duration::from_millis(800));
+    let s = run.state().ok_or("no state")?;
+    let shows_only = s["shown_log"]
+        .as_array()
+        .is_some_and(|l| l.iter().all(|e| e[2] == true));
+    let no_hides = s["overlay"]["hides"].as_array().is_none_or(Vec::is_empty);
+    check(
+        shows_only && no_hides && s["overlay"]["phase"] == "live",
+        "Ctrl+L comes first: no view hid since the start",
+        &s,
+    )?;
+    let area = page_area(&s);
+    recorded_open(&mut run, area, GREEN, "the first open")?;
+    recorded_open(&mut run, area, GREEN, "a later open")?;
+    let magenta = format!("{}/magenta", ctx.base);
+    run.cmd(json!({"do": "address", "text": magenta}))?;
+    run.wait_for("the magenta page live", WAIT, |s| {
+        front_title(s, "fb-e2e magenta") && live_again(s)
+    })?;
+    std::thread::sleep(Duration::from_millis(800));
+    recorded_open(&mut run, area, MAGENTA, "an open after a navigation")?;
+    run.quit()
+}
+
+/// The page area in the client area (physical px), with the bar's column (at most 640 px and its shadow) left out
+/// of the samples.
+fn page_area(s: &Value) -> Area {
+    let p = &s["ui"]["page_rect"];
+    let px = |v: &Value| v.as_i64().and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+    let scale = f(&s["ui"]["scale"]).max(0.5);
+    let win_w = px(&s["ui"]["window"][0]);
+    let half = ((640.0 / 2.0 + 30.0) * scale).round() as i32;
+    Area {
+        x: px(&p[0]),
+        y: px(&p[1]),
+        w: px(&p[2]),
+        h: px(&p[3]),
+        skip: (win_w / 2 - half, win_w / 2 + half),
+    }
+}
+
+/// The longest the still's cover may stay when nothing watches the window (ms): a few frames (measured 45 to 76
+/// ms headless), under its own time-out of 150 ms.
+const COVER_QUICK_MS: u64 = 120;
+
+/// Waits for the still's cover after `covers_before` lines of its log to go, and checks it went because the
+/// view's window was hidden and the window began frames since ("landed"), within [`COVER_QUICK_MS`], and that the
+/// view's window was seen shown when the cover came (so the look for it finds it at all). The answer: the state.
+fn cover_landed(run: &mut Run, covers_before: usize, what: &str) -> Result<Value, String> {
+    let count = |s: &Value| s["covers"].as_array().map_or(0, Vec::len);
+    let s = run.wait_for(&format!("the still's cover gone ({what})"), WAIT, |s| {
+        s["cover_up"] == false && count(s) > covers_before
+    })?;
+    let covers: Vec<Value> = s["covers"]
+        .as_array()
+        .map(|h| h.iter().skip(covers_before).cloned().collect())
+        .unwrap_or_default();
+    let c = covers.first().cloned().unwrap_or(Value::Null);
+    let up = c[1]
+        .as_u64()
+        .unwrap_or(0)
+        .saturating_sub(c[0].as_u64().unwrap_or(0));
+    println!(
+        "    {what}: cover {} after {up} ms, the view seen hidden after {} ms (seen shown at the show: {})",
+        c[2], c[3], c[4]
+    );
+    check(
+        covers.len() == 1 && c[4] == true,
+        &format!("{what}: one cover, the view's window seen shown as it came ({covers:?})"),
+        &s,
+    )?;
+    check(
+        c[2] == "landed" && up <= COVER_QUICK_MS,
+        &format!(
+            "{what}: the cover went because the view hid and the window drew, within {COVER_QUICK_MS} ms ({covers:?})"
+        ),
+        &s,
+    )?;
+    Ok(s)
+}
+
+/// `omni-cover` (PR 15 review): the still's cover with NOTHING recording the window (a `PrintWindow` loop changes
+/// what the parked window does). Ctrl+L on the first open after the start, Ctrl+L after a navigation, and Ctrl+H
+/// (the history page, opaque over the page area): each cover goes because the view's window hid and the window
+/// began frames since, within [`COVER_QUICK_MS`], never by its time-out.
+///
+/// It checks the app's own facts only, not pixels: the parked window's own DC clips everything away (an empty
+/// clip box, `GetPixel` gives CLR_INVALID), and its GDI paints reach `PrintWindow` only while one is running, so
+/// what the window shows with no recorder cannot be read headless. `omni-first-open` holds the pixel proof.
+pub fn cover(ctx: &Ctx) -> Result<(), String> {
+    let count = |s: &Value| s["covers"].as_array().map_or(0, Vec::len);
+    let mut run = start(ctx, "/green", "fb-e2e green")?;
+    std::thread::sleep(Duration::from_millis(800));
+    for what in ["the first open", "an open after a navigation"] {
+        if what != "the first open" {
+            let magenta = format!("{}/magenta", ctx.base);
+            run.cmd(json!({"do": "address", "text": magenta}))?;
+            run.wait_for("the magenta page live", WAIT, |s| {
+                front_title(s, "fb-e2e magenta") && live_again(s)
+            })?;
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        let n = count(&run.state().ok_or("no state")?);
+        run.key("ctrl+l")?;
+        run.wait_for(&format!("the bar shown ({what})"), WAIT, shown)?;
+        cover_landed(&mut run, n, what)?;
+        run.cmd(json!({"do": "press", "key": "escape"}))?;
+        run.wait_for(&format!("the page live again ({what})"), WAIT, live_again)?;
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    let n = count(&run.state().ok_or("no state")?);
+    run.key("ctrl+h")?;
+    run.wait_for("the history page over the page's still", WAIT, |s| {
+        s["overlay"]["phase"] == "still"
+    })?;
+    cover_landed(&mut run, n, "the history page")?;
+    run.key("ctrl+h")?;
+    run.wait_for("the history page closed", WAIT, |s| {
+        s["overlay"]["phase"] == "live"
+    })?;
+    run.quit()
+}
+
+/// No cover in the run went by its time-out, and every still had one (PR 15 review: a time-out means the cover
+/// could not tell when the window had the still, and stood over the overlay all that time).
+fn no_cover_timed_out(s: &Value) -> Result<(), String> {
+    let covers = s["covers"].as_array().cloned().unwrap_or_default();
+    let bad: Vec<&Value> = covers
+        .iter()
+        .filter(|c| c[2] == "timeout" || c[2].as_str().is_some_and(|w| w.starts_with("no-cover")))
+        .collect();
+    check(
+        bad.is_empty(),
+        &format!("no still's cover went by its time-out or was missing ({bad:?})"),
+        s,
+    )
 }

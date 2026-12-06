@@ -8,7 +8,10 @@
 //!   front is placed first). Closing the last tab opens a fresh one, so the window always has a page.
 //! - Airspace (spec section 3): a view is a child window above everything Slint draws. While the tab menu
 //!   is open, a still of the page is taken, the view is hidden and the still is drawn in its place
-//!   ([`fb_web::url::step`]); a still that does not come within [`CAPTURE_TIMEOUT_MS`] is given up on.
+//!   ([`fb_web::url::step`]); a still that does not come within [`CAPTURE_TIMEOUT_MS`] is given up on. The
+//!   view hides only once the window has decoded the still and covered the page area with it
+//!   ([`Shell::hide_behind_still`], at most [`COVER_TIMEOUT_MS`] later), so the page area never shows what was
+//!   painted there before (PR 15).
 //! - Pop-ups: a page's request for a window after the person's click opens as a tab beside it.
 //! - Session (PR 4): [`Shell::restore`] brings back the saved tabs. Only the tab in front gets a view; the
 //!   others sleep (a page state with the saved address and title, and no view) until they first come to the
@@ -60,7 +63,8 @@ use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
 use fb_web::url::{
-    CAPTURE_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search, normalize_url, site_of, step,
+    CAPTURE_TIMEOUT_MS, COVER_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search,
+    normalize_url, site_of, step,
 };
 use fb_web::{
     DownloadControl, FindAsk, FindMatches, LoadedExtension, Nav, Slot, WebBackend, WebEvent,
@@ -281,6 +285,8 @@ pub const POPUP_H: i32 = 480;
 const POPUP_GAP: i32 = 8;
 /// How many shows and hides of the tabs' views the log keeps.
 const SHOWN_LOG: usize = 64;
+/// How many hides of the front view behind its still the log keeps.
+const HIDE_LOG: usize = 16;
 /// How long the bubble for an extension just added stays (PR 14).
 pub const BUBBLE_TIME: Duration = Duration::from_secs(5);
 
@@ -510,6 +516,8 @@ struct Airspace {
     token: u64,
     /// When the still was asked for (for the time-out).
     asked: Option<Instant>,
+    /// When the still was given to the window to draw under the view (for its time-out, PR 15).
+    drawn: Option<Instant>,
     still: Option<Vec<u8>>,
     /// Counts the stills, so the window decodes each once.
     still_gen: u64,
@@ -602,6 +610,10 @@ pub struct Shell {
     /// The last shows and hides of the tabs' views (see [Shell::shown_log]), and their count in the run.
     shown_log: Vec<(u64, String, bool)>,
     shown_seq: u64,
+    /// The last hides of the front view behind its still (see [Shell::hide_log]).
+    hide_log: Vec<(u64, &'static str)>,
+    /// The view hid with no cover since the window last asked ([`Shell::take_uncovered_hide`]).
+    uncovered_hide: bool,
     /// The bubble for an extension just added, and when it showed (PR 14).
     bubble: Option<(String, Instant)>,
     /// The store pages whose bridge has spoken: the tab and the bridge's world there (PR 14).
@@ -632,6 +644,7 @@ impl Shell {
                 phase: Phase::Live,
                 token: 0,
                 asked: None,
+                drawn: None,
                 still: None,
                 still_gen: 0,
             },
@@ -670,6 +683,8 @@ impl Shell {
             own_seq: OWN_SCRIPTS,
             omni: Omni::Closed,
             shown_log: Vec::new(),
+            hide_log: Vec::new(),
+            uncovered_hide: false,
             shown_seq: 0,
             bubble: None,
             store_tabs: BTreeMap::new(),
@@ -1224,6 +1239,7 @@ impl Shell {
         self.tip = false;
         // A new front tab starts its own life with the overlays: no still of it exists yet.
         self.air.asked = None;
+        self.air.drawn = None;
         self.air.still = None;
         if self.overlay_open() {
             self.air.phase = Phase::Still;
@@ -1435,24 +1451,87 @@ impl Shell {
                 Act::DropStill => {
                     self.air.still = None;
                     self.air.asked = None;
+                    self.air.drawn = None;
                 }
             }
         }
     }
 
-    /// The still arrived (or could not be taken): the view hides behind it.
+    /// The still arrived (or could not be taken). A picture is decoded in the window first, the view still shown;
+    /// the window then covers the page area with it and hides the view ([`Shell::hide_behind_still`]). With none
+    /// the view hides now.
     fn still_arrived(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
         if self.active() != Some(tab) {
             return;
         }
-        if let Some((phase, acts)) = fb_web::url::captured(self.air.phase, token) {
+        if let Some((phase, acts)) = fb_web::url::captured(self.air.phase, token, png.is_some()) {
+            let now = Instant::now();
             self.air.phase = phase;
             self.air.asked = None;
+            self.air.drawn = matches!(phase, Phase::Covering(_)).then_some(now);
             self.air.still = png;
             self.air.still_gen += 1;
+            if phase == Phase::Still {
+                self.log_hide("no-picture");
+                self.uncovered_hide = true;
+            }
             let tab = tab.to_string();
-            self.apply_air(&tab, &acts, Instant::now());
+            self.apply_air(&tab, &acts, now);
         }
+    }
+
+    /// The still decoded and waiting under the view, by its token: the window covers the page area with it and
+    /// hides the view ([`Shell::hide_behind_still`]).
+    pub fn covering(&self) -> Option<u64> {
+        match self.air.phase {
+            Phase::Covering(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The window has the still `token` decoded and (when `covered`) shown in its cover over the page area: the
+    /// view is told to hide now, and the window draws the still in its place in the frames that follow. True when
+    /// the view hid (an older still, or one after the overlay closed, is ignored).
+    pub fn hide_behind_still(&mut self, token: u64, covered: bool) -> bool {
+        self.hide_over_still(token, if covered { "covered" } else { "uncovered" })
+    }
+
+    fn hide_over_still(&mut self, token: u64, how: &'static str) -> bool {
+        let Some((phase, acts)) = fb_web::url::painted(self.air.phase, token) else {
+            return false;
+        };
+        let Some(tab) = self.active().map(str::to_string) else {
+            return false;
+        };
+        self.air.phase = phase;
+        self.air.drawn = None;
+        self.log_hide(how);
+        self.apply_air(&tab, &acts, Instant::now());
+        true
+    }
+
+    /// The view hid with no cover and no window pass that draws the page area again (the time-out in
+    /// [`Shell::tick`], or no picture) since the last ask: the window draws it again now. Cleared by the ask.
+    pub fn take_uncovered_hide(&mut self) -> bool {
+        std::mem::take(&mut self.uncovered_hide)
+    }
+
+    /// Notes when (wall clock, ms) and how the front view hid behind its still, for the e2e (PR 15): "covered"
+    /// (the still decoded and its cover shown first), "uncovered" (decoded, but no cover could be shown),
+    /// "timeout" (the window did not take the still in time) or "no-picture".
+    fn log_hide(&mut self, how: &'static str) {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        if self.hide_log.len() >= HIDE_LOG {
+            self.hide_log.remove(0);
+        }
+        self.hide_log.push((ms, how));
+    }
+
+    /// The last hides of the front view behind its still: (wall clock ms, how), see [`Shell::log_hide`].
+    pub fn hide_log(&self) -> &[(u64, &'static str)] {
+        &self.hide_log
     }
 
     // ---- the address bar and navigation ----
@@ -2301,6 +2380,15 @@ impl Shell {
             log::info!("the page's still did not come in time: hidden without one");
             self.still_arrived(&tab, t, None);
             changed = true;
+        }
+        if let (Phase::Covering(t), Some(at)) = (self.air.phase, self.air.drawn)
+            && now.saturating_duration_since(at) >= Duration::from_millis(COVER_TIMEOUT_MS)
+        {
+            log::info!("the window did not take the still in time: the page hidden anyway");
+            if self.hide_over_still(t, "timeout") {
+                self.uncovered_hide = true;
+                changed = true;
+            }
         }
         if let Some(at) = self.asked_at
             && now.saturating_duration_since(at) >= EXT_TIMEOUT
@@ -3769,7 +3857,24 @@ mod tests {
     }
 
     /// Feeds every event the fake has said so far into the shell, until it says nothing new.
+    /// The engine's events, then the window's frame with a still drawn (as the real window does after each).
     fn drain(s: &mut Shell, seen: &Seen) {
+        loop {
+            let next: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
+            if next.is_empty() {
+                return;
+            }
+            for e in next {
+                s.on_event(e);
+            }
+            if let Some(t) = s.covering() {
+                s.hide_behind_still(t, true);
+            }
+        }
+    }
+
+    /// The engine's events only: a still that arrives stays under the view (the window has not taken it yet).
+    fn drain_events(s: &mut Shell, seen: &Seen) {
         loop {
             let next: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
             if next.is_empty() {
@@ -4027,6 +4132,81 @@ mod tests {
         assert!(visible(&fake, "t3"));
         // Closed already: nothing.
         assert!(s.close_omni(true).is_empty());
+    }
+
+    // ---- the still drawn before the view hides (PR 15) ----
+
+    #[test]
+    fn the_view_hides_only_once_the_window_has_the_still_covered() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        // The still arrived: the window has it ready, the view still on top (hidden at once, the first open showed
+        // the bare area until the still's first frame).
+        let t = s.covering().expect("the still is made ready first");
+        assert!(!s.view().show_still && s.still().0.is_some());
+        assert!(visible(&fake, "t3"));
+        // An older still changes nothing.
+        assert!(!s.hide_behind_still(t - 1, true));
+        assert!(visible(&fake, "t3"));
+        // The window has it decoded and covered: the view hides.
+        assert!(s.hide_behind_still(t, true));
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(s.view().show_still && !visible(&fake, "t3"));
+        assert_eq!(s.hide_log().last().map(|h| h.1), Some("covered"));
+        // A second time changes nothing.
+        assert!(!s.hide_behind_still(t, true));
+        assert_eq!(s.hide_log().len(), 1);
+    }
+
+    #[test]
+    fn the_bar_closed_before_the_stills_frame_leaves_the_page_live() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        let t = s.covering().expect("covering");
+        assert_eq!(s.close_omni(false), [UiAct::FocusPage]);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        // The window's late turn hides nothing.
+        assert!(!s.hide_behind_still(t, true));
+        assert!(visible(&fake, "t3"));
+    }
+
+    #[test]
+    fn a_stills_frame_that_never_comes_hides_the_view_after_its_time_out() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        assert!(s.covering().is_some());
+        let now = Instant::now();
+        s.tick(now);
+        assert!(s.covering().is_some() && visible(&fake, "t3"));
+        assert!(s.tick(now + Duration::from_millis(COVER_TIMEOUT_MS)));
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(!visible(&fake, "t3"));
+        assert_eq!(s.hide_log().last().map(|h| h.1), Some("timeout"));
+        // The window draws the page area again after this hide too, once.
+        assert!(s.take_uncovered_hide());
+        assert!(!s.take_uncovered_hide());
+    }
+
+    #[test]
+    fn another_tab_in_front_while_the_still_is_drawn_starts_over() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        let t = s.covering().expect("covering");
+        s.close_omni(false);
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert!(!s.hide_behind_still(t, true));
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t1"));
     }
 
     #[test]
