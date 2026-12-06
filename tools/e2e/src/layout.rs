@@ -795,8 +795,10 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
             // The sidebar's top holds fewer than three: the rest are left out, and the place of the first one left
             // out opens no popup (the Extensions button sits there now).
             check(
-                shown >= 1 && shown < pinned,
-                &format!("{name}: {shown} of {pinned} pinned buttons shown in the sidebar's top"),
+                shown == 2,
+                &format!(
+                    "{name}: {shown} of {pinned} pinned buttons shown in the sidebar's top, want 2"
+                ),
                 &s,
             )?;
             let log = |s: &Value| s["extensions"]["popup_log"].as_array().map_or(0, Vec::len);
@@ -807,7 +809,12 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
                 json!({"do": "snapshot", "path": dir.join("min-hidden-pin.png").to_string_lossy()}),
             )?;
             std::thread::sleep(Duration::from_millis(300));
-            let s = run.state().ok_or("no state")?;
+            // The click landed: it reached the Extensions button that sits there now (its page opens), not a popup.
+            let s = run.wait_for(
+                &format!("{name}: the extensions page from a click on the left-out button's place"),
+                WAIT,
+                |s| s["extensions"]["open"] == true,
+            )?;
             check(
                 s["extensions"]["popup"].is_null() && log(&s) == logged,
                 &format!(
@@ -815,9 +822,7 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
                 ),
                 &s,
             )?;
-            if s["extensions"]["open"] == true {
-                run.cmd(json!({"do": "ext-close"}))?;
-            }
+            run.cmd(json!({"do": "ext-close"}))?;
             run.wait_for(&format!("{name}: the extensions page closed"), WAIT, |s| {
                 s["extensions"]["open"] != true && s["overlay"]["phase"] == "live"
             })?;
