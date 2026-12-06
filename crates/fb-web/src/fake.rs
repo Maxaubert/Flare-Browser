@@ -71,6 +71,8 @@ pub enum Call {
     ViewBounds(Slot, PhysRect),
     ViewVisible(Slot, bool),
     CloseView(Slot),
+    /// `set_view_zoom` of an overlay (a page's is `Zoom`).
+    ViewZoom(Slot, f64),
 }
 
 /// How a test plays the page's DevTools: method and params in, the answer out.
@@ -431,11 +433,12 @@ impl WebBackend for FakeWeb {
         }
     }
 
-    fn set_zoom(&mut self, tab: &str, factor: f64) {
-        self.state
-            .borrow_mut()
-            .calls
-            .push(Call::Zoom(tab.into(), factor));
+    fn set_view_zoom(&mut self, slot: &Slot, factor: f64) {
+        self.state.borrow_mut().calls.push(if slot.is_page() {
+            Call::Zoom(slot.owner.clone(), factor)
+        } else {
+            Call::ViewZoom(slot.clone(), factor)
+        });
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {

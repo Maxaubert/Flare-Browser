@@ -1034,7 +1034,12 @@ impl WebHost {
                     webview,
                 };
                 view.creating = false;
-                Self::go_live(view, live, self.low_memory_hidden && slot.is_page());
+                Self::go_live(
+                    view,
+                    live,
+                    self.low_memory_hidden && slot.is_page(),
+                    !slot.is_page(),
+                );
                 self.raise_overlays();
                 ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
             }
@@ -1069,13 +1074,25 @@ impl WebHost {
     }
 
     /// Puts the view where it was asked to be and sends it to its address.
-    fn go_live(view: &mut View, live: Live, low_memory: bool) {
+    fn go_live(view: &mut View, live: Live, low_memory: bool, overlay: bool) {
         let url = wide(&view.url);
-        // SAFETY: `live` holds live COM objects owned here; `url` is NUL-terminated and outlives the call.
+        // SAFETY: `live` holds live COM objects owned here.
         unsafe {
             let _ = live.controller.SetBounds(to_rect(view.bounds));
             let _ = live.controller.SetIsVisible(view.visible);
-            let _ = live.webview.Navigate(PCWSTR(url.as_ptr()));
+        }
+        let go = {
+            let webview = live.webview.clone();
+            move || {
+                // SAFETY: a live view; `url` is NUL-terminated and outlives the call.
+                let _ = unsafe { webview.Navigate(PCWSTR(url.as_ptr())) };
+            }
+        };
+        // An overlay (a toolbar popup) is readied first: its first document must get the popup's scripts (PR 17).
+        if overlay {
+            crate::sizer::prepare(&live.webview, go);
+        } else {
+            go();
         }
         if low_memory {
             set_memory_low(&live.webview, view.background);
@@ -1122,6 +1139,10 @@ impl WebHost {
             .then(|| DocBridge::new(Rc::clone(&self.bridge)));
         if let Some(b) = &bridge {
             b.hear(&webview, ViewSink::new(&self.sink, slot));
+        }
+        // An overlay (a toolbar popup) tells how big its document wants to be, as Chrome sizes one (PR 17).
+        if !slot.is_page() {
+            crate::sizer::hear(&webview, ViewSink::new(&self.sink, slot));
         }
 
         // ---- navigation ----
@@ -1541,11 +1562,6 @@ impl WebHost {
 
     fn live(&self, slot: &Slot) -> Option<&Live> {
         self.state.views.get(slot).and_then(|v| v.live.as_ref())
-    }
-
-    /// The live view of the tab's page.
-    fn page(&self, tab: &str) -> Option<&Live> {
-        self.live(&Slot::page(tab))
     }
 
     /// The live view of `slot`, woken first when it is suspended: a call that makes the page do something (a
@@ -2436,8 +2452,8 @@ impl WebBackend for WebHost {
         }
     }
 
-    fn set_zoom(&mut self, tab: &str, factor: f64) {
-        if let Some(l) = self.page(tab) {
+    fn set_view_zoom(&mut self, slot: &Slot, factor: f64) {
+        if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetZoomFactor(factor) };
         }

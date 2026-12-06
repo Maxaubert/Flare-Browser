@@ -319,6 +319,16 @@ pub enum WebEvent {
         id: u64,
         result: Result<String, String>,
     },
+    /// An overlay view's document says how big it wants to be (PR 17, [`crate::sizer`]): its preferred content size
+    /// in CSS pixels, as Chrome sizes an action popup, and the device pixels per CSS pixel it lays out at
+    /// (`devicePixelRatio`, in thousandths). Measured by the app's own script; the numbers are still the page's
+    /// layout, so the app clamps them.
+    ContentSize {
+        tab: String,
+        w: u32,
+        h: u32,
+        dpr_milli: u32,
+    },
     /// Something the diagnostics log keeps about a page or the browser (rule 247): sites and fixed words only,
     /// sanitised here in `fb-web`, so no address leaves it for the log.
     Note {
@@ -520,6 +530,7 @@ impl WebEvent {
             WebEvent::Script { .. } => "Script",
             WebEvent::Cdp { .. } => "Cdp",
             WebEvent::Bridge { .. } => "Bridge",
+            WebEvent::ContentSize { .. } => "ContentSize",
             WebEvent::Note { .. } => "Note",
             WebEvent::Extension { .. } => "Extension",
             WebEvent::Extensions(_) => "Extensions",
@@ -710,7 +721,12 @@ pub trait WebBackend {
     /// answers at once with an error.
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str);
     /// Sets the browser's own zoom of the tab's page.
-    fn set_zoom(&mut self, tab: &str, factor: f64);
+    fn set_zoom(&mut self, tab: &str, factor: f64) {
+        self.set_view_zoom(&Slot::page(tab), factor);
+    }
+    /// Sets the browser's own zoom of the view in `slot` (PR 17: a toolbar popup taller than the page area is
+    /// zoomed out to fit, so nothing of it is cut).
+    fn set_view_zoom(&mut self, slot: &Slot, factor: f64);
     /// Runs a script in the page; answered by `WebEvent::Script`. The app's own scripts only, never
     /// text from a page or a caller (the e2e hook reads facts of the page with it).
     fn run_script(&mut self, tab: &str, id: u64, js: &str) {

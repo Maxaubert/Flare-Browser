@@ -43,7 +43,7 @@ fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String
 }
 
 /// Calls the DevTools method `method` with `params`; `then` gets the answer's JSON (None: it failed).
-fn call(
+pub(crate) fn call(
     webview: &ICoreWebView2,
     method: &str,
     params: &str,
@@ -70,9 +70,9 @@ pub fn binding_params() -> String {
     serde_json::json!({ "name": BRIDGE_BINDING, "executionContextName": BRIDGE_WORLD }).to_string()
 }
 
-/// The parameters of a new world of the bridge's in the frame `frame`.
-pub fn world_params(frame: &str) -> String {
-    serde_json::json!({ "frameId": frame, "worldName": BRIDGE_WORLD }).to_string()
+/// The parameters of a new isolated world named `world` in the frame `frame`.
+pub fn world_params(frame: &str, world: &str) -> String {
+    serde_json::json!({ "frameId": frame, "worldName": world }).to_string()
 }
 
 /// The parameters of an evaluation in the world `context`: never the person's gesture.
@@ -223,20 +223,25 @@ impl DocBridge {
 
 /// Runs `source` now in a new world of the bridge's in the main frame's document.
 fn run_now(webview: &ICoreWebView2, source: String) {
+    run_in_world(webview, BRIDGE_WORLD, source);
+}
+
+/// Runs `source` now in a new isolated world named `world` in the main frame's document.
+pub(crate) fn run_in_world(webview: &ICoreWebView2, world: &'static str, source: String) {
     let view = webview.clone();
     call(webview, "Page.getFrameTree", "{}", move |answer| {
         let Some(frame) = answer.as_deref().and_then(main_frame) else {
-            log::warn!("the page bridge found no main frame");
+            log::warn!("the {world} world found no main frame");
             return;
         };
         let view2 = view.clone();
         call(
             &view,
             "Page.createIsolatedWorld",
-            &world_params(&frame),
+            &world_params(&frame, world),
             move |answer| match answer.as_deref().and_then(world_context) {
                 Some(context) => reply(&view2, context, &source),
-                None => log::warn!("the page bridge's world could not be made"),
+                None => log::warn!("the {world} world could not be made"),
             },
         );
     });
@@ -267,7 +272,7 @@ mod tests {
 
     #[test]
     fn the_script_lives_in_the_bridges_world_and_answers_are_never_a_gesture() {
-        let w: serde_json::Value = serde_json::from_str(&world_params("F1")).unwrap();
+        let w: serde_json::Value = serde_json::from_str(&world_params("F1", BRIDGE_WORLD)).unwrap();
         assert_eq!(
             (w["frameId"].clone(), w["worldName"].clone()),
             ("F1".into(), BRIDGE_WORLD.into())
