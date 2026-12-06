@@ -148,7 +148,7 @@ fn icon_list(v: Option<&serde_json::Value>) -> Vec<(u32, String)> {
 }
 
 /// The icon closest to `want` pixels: the smallest at least that large, else the largest.
-fn pick_icon(list: &[(u32, String)], want: u32) -> Option<&str> {
+pub fn pick_icon(list: &[(u32, String)], want: u32) -> Option<&str> {
     list.iter()
         .find(|(size, _)| *size >= want)
         .or_else(|| list.last())
