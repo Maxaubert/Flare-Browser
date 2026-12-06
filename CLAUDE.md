@@ -49,7 +49,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   (`crates/fb/src/side_slide.rs`, Flare's 240 ms curve, stepped per frame in the winit `RedrawRequested` hook plus a
   16 ms timer; the page's view follows each step; e2e `sidebar-at`/`sidebar-hold` hold it at an offset, state
   `sidebar.sliding`). Chrome Web Store installs are on in normal runs (Max's yes 2026-12-05; `--e2e` only with its own
-  `--ext-store-endpoint` and `--ext-store-site`); a store detail page gets "Add to Flare Browser" in the address row.
+  `--ext-store-endpoint` and `--ext-store-site`).
+- PR 14: the store's own button installs (`store_page.rs` script in an isolated world via `fb_web::bridge`) through the
+  install dialog (`ui/ext_dialog.slint`); names from `_locales` (`fb_ext::locales`), Chrome's warnings (`fb_ext::warnings`).
+  Popups: no tooltip while one is open (a tooltip's still closes it). e2e `ext-store-button`.
 - PR 13: Ctrl+L opens the centered address bar (`ui/omni.slint`, `Shell::open_omni`); a click on the toolbar field
   types inline. It is an overlay (still, view hidden), fades out over the still and goes live at `finish_omni`.
   `Motion.reduce` follows Windows' "Animation effects" (not under `--e2e`). The parked e2e window draws only on a

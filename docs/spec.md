@@ -259,7 +259,7 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
 - Install paths in v1, in order of certainty:
   1. "Load unpacked": pick a folder with a `manifest.json`.
   2. Install from a `.crx` or `.zip` file: the app checks the CRX header, unpacks it into the profile and loads it.
-  3. Install by Chrome Web Store id or URL: the app downloads the CRX from the store's update endpoint. On since PR 11 with Max's yes (2026-12-05): the extensions page's "Get extensions" opens the store in a tab, and a store detail page gets an "Add to Flare Browser" button in the address row. The store's terms for use outside Chrome are not checked.
+  3. Install by Chrome Web Store id or URL: the app downloads the CRX from the store's update endpoint. On since PR 11 with Max's yes (2026-12-05): the extensions page's "Get extensions" opens the store in a tab, and (PR 14) the store's own "Add to Chrome" button installs through the app's dialog. The store's terms for use outside Chrome are not checked.
 - The app calls `AddBrowserExtension` for each enabled extension at start. `AreBrowserExtensionsEnabled` is set on the environment.
 - Our own UI replaces what WebView2 does not give:
   - An extensions page: list, enable, disable, remove, version, permissions.

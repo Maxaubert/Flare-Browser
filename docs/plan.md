@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Thirteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request). Each one is a branch stacked on the one before it.
+Fourteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 on 2026-12-06). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -51,6 +51,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 11 | `feat/toolbar-store-anim` | Tools at the top row's right end, the sidebar's slide, Chrome Web Store installs on. |
 | 12 | `feat/page-design` | The pages' design: history, downloads, shield, extensions, the sidebar's bookmarks. |
 | 13 | `feat/centered-urlbar` | Ctrl+L opens a centered address bar over the dimmed page, with "Switch to tab". |
+| 14 | `fix/store-button-and-popups` | The store's own button installs through a Chrome-like dialog; no flash on Get extensions; popups stay open. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -446,6 +447,59 @@ Tests:
 Acceptance checks:
 - The shots looked at by eye; the gates of build rule 11 pass.
 
+### PR 14: `fix/store-button-and-popups`
+
+Asked for by Max on 2026-12-06: "when i click in extensoins teh button to install or find new extensions whch opesn
+the store it flasehs another tab first ... dont do that, jsut open the store as a new tab". With it, from the same
+task: a Chrome-like install from the store's own button, and toolbar popups (Bitwarden) that stay open. Based on main.
+
+What the store's button does in WebView2 (checked 2026-12-06, WebView2 158, throwaway profile): the page's main world
+has Edge's `chrome.webstorePrivate` and `chrome.management`; "Add to Chrome" calls
+`webstorePrivate.beginInstallWithManifest3`, which never answers (no dialog, no install, the button stays pending).
+The store reads "installed" from `webstorePrivate.getExtensionStatus`, which the engine answers from its own profile.
+
+Scope:
+- "Get extensions" (and a row's Options) no longer closes the extensions page first: that showed the tab under it live
+  for a moment before the new tab came. The new tab in front closes the page itself (`front_changed`). The shell logs
+  every show and hide of a view (`Shell::shown_log`, in the e2e state) so the e2e can prove it.
+- Toolbar popups stay open. Cause: opening a popup rebuilt the whole button model, the new button under the resting
+  pointer got hover and started its tooltip (450 ms), and the tooltip reached over the page, so its still closed the
+  popup. Now the buttons are set in place (`set_rows`) and no tooltip shows while a popup is open. The popup's size
+  is in logical pixels (360 x 480 times the scale), so it is not cramped on a high-DPI screen.
+- The address row's orange "Add to Flare Browser" is gone (no fallback). The store's own blue button installs: a
+  script of the app runs in an isolated world of the store's pages (`fb_web::bridge`, `store_page.rs`; one world per
+  document, made once its DOM is loaded), with a DevTools binding as its only way to the app. It takes the person's
+  trusted click on the button (the page's own handler never sees it) and keeps the label right: "Add to Chrome", or
+  "Remove from Chrome" for an installed one. The id is the tab's address as the shell knows it, never one the page
+  names. The Runtime domain is on only while the page is on the store.
+- The install prompt is a compact dialog over the page (`ui/ext_dialog.slint`), for the store's button and the
+  extensions page's field alike: the extension's icon, its real name (`__MSG_` filled in from `_locales` for the
+  Windows UI languages, then `default_locale`, `fb_ext::locales`), Chrome's permission warnings, grouped and with no
+  line twice (`fb_ext::warnings`; Bitwarden gives exactly "Read and change all your data on all websites", "Read and
+  modify data you copy and paste", "Display notifications"), a "Details" toggle with the raw list, "Add extension" and
+  "Cancel". Escape cancels; Enter does nothing. A click while the dialog is open (getting ready, or asking) opens no
+  second one; a remove from the store's button asks first. The same version of a store extension is never asked
+  again; a newer one shows as an update.
+- After an install a bubble under the toolbar's extensions says "<name> was added" for 5 s. New extensions with a
+  button are pinned.
+
+Tests:
+- Unit: locales (placeholders, language order, case, a path as a language), warnings (Bitwarden's three lines, named
+  sites up to three, the history lines), the bridge's parameters, the store script only on the store's own origin;
+  the shell: Get extensions shows no other tab, the store's button through one dialog (repeated clicks, no stacking,
+  remove with a question, Cancel keeps it), a dialog closed while getting ready drops its extension, the same version
+  is not asked again, the popup's scaled size.
+- E2E `ext-store-button` (it replaces `ext-store-add`): the fake store; Get extensions opens it with no other tab
+  shown; three trusted clicks on its button give one dialog and one fetch, none reaches the page's handler, the name
+  comes from the probe's `_locales`, Chrome's warning shows; Add extension installs it pinned; the bubble shows and
+  goes; the button reads Remove and its click asks first; Cancel keeps it. `ext-action-popup`: 1.5 s after a real
+  click the popup is still open and has content.
+- By hand, headless, on the real store (throwaway profiles): Bitwarden, uBlock Origin Lite and Dark Reader installed
+  through the store's button at 100 % and 150 %; Bitwarden's dialog shows its three lines; Bitwarden's and uBlock
+  Origin Lite's popups stay open.
+
+Acceptance checks:
+- The gates of build rule 11 pass; the shots looked at by eye.
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -456,6 +510,8 @@ Acceptance checks:
   on disk needs a `browser.db` schema change (not done).
 - The centered bar (PR 13) was designed in code, not through mockups: Max to say if the look stands. Open tabs show only
   in the centered bar's list, not the toolbar field's.
+- The install dialog and the added bubble (PR 14) were designed in code, not through mockups: Max to say if the look
+  stands. The store's button labels are English ("Add to Chrome", "Remove from Chrome") whatever the store's language.
 - There is no settings page yet (spec section 1: "a few toggles"); PR 12 restyled the switches that exist (shield,
   extensions).
 
