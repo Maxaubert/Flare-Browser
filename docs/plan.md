@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty-one PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06). Each one is a branch stacked on the one before it.
+Twenty-two PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 on 2026-12-07). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -59,6 +59,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 19 | `fix/audit-bugs-core` | Audit bugs (issue #19): apps opened or started from a terminal outlive the app; the resize band; history, terminal, find, settings, launch and window fixes. |
 | 20 | `fix/audit-ui-layout` | Audit layout bugs (issue #19): the window's parts fit small, portrait and short windows. |
 | 21 | `chore/audit-cleanup` | Audit gaps, bloat and dead code (issues #20, #21, #22): Slint attribution, third-party notices, dependabot, dead code out. |
+| 22 | `refactor/audit-smell` | Audit code smells (issue #23): shared helpers for copied code, macOS leftovers out, safe extractions; a split plan for issue #24. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1020,6 +1021,50 @@ Known gaps:
 Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite with `about-slint`.
 - Max: open the shield page and look at its About block.
+
+### PR 22: `refactor/audit-smell`
+
+Base: `chore/audit-cleanup`. Issue #23 (smell) and issue #24 (arch), part of #18: the smell findings of the audit of
+2026-12-06 (findings 10, 13, 14, 15, 21, 22, 23 and 24) and, for the arch findings 8, 9 and 43, a written plan only.
+Each finding was checked again against the code first; all were still there. Max was away: no mockups, no questions.
+
+Scope:
+- 13: `path_open.rs`'s three click resolvers share one `resolve_file_where(cwd, text, home, allowed)`. The rule is
+  still asked twice, on the name as typed and on the name the file system gives (rule 14); a unit test pins that,
+  and that a folder never reaches the rule. `open_term_path` shares the lookup (`resolve_hit`).
+- 23: fb-term's `cfg(not(windows))` arms (they named a `macos` module never copied), the POSIX errno table in
+  `spawn_error_is_transient`, the unused `PtyProcess::foreground_pid`, the macOS comments and `path_open.rs`'s
+  POSIX test twins are gone. The errno test became a Windows one; the missing-program test runs on Windows now.
+- 24: one rule-34 scan, `tools/rules/sync_calls.rs`. fb-term's and fb-shells' `tests/sync_calls.rs` pull it in
+  with a `#[path]` module, so each still scans its own `src`.
+- 21, 22: a new small crate, `fb-guard`, with `read_capped` / `read_capped_string` (a read that stops one byte past
+  its limit) and `is_device_name` (Windows' device names, one table). Its callers: fb-ext's store download,
+  package read, manifest read and registry read, fb-adblock's list fetch and its cache (which now also caps while it
+  reads, not only before), fb's download names and fb-ext's CRX entry names.
+- 14: `PageState::restore_blocked` and `PageState::back_to_committed` replace the copies in `on_page_event` and the
+  tab's sleep.
+- 15: `WebHost::configure`'s handlers are helpers of their own (`hear_nav_starting`, `hear_nav_completed`,
+  `hear_source_changed`, `hear_history`, `hear_title`, `hear_process_failed`, `note_close_requests`,
+  `hear_full_screen`, `hear_audio`), registered in the same order.
+- 10 (the safe part): `start()` hands the window mode, the session-end watch, the timers and the hand-off pipe to
+  helpers. `Ctl`'s fields are not grouped.
+- 8, 9, 43: [arch-split-plan.md](arch-split-plan.md), a spec and plan for splitting `shell.rs`, moving the e2e
+  driver and the wiring out of `main.rs`, and breaking up `url.rs`. For Max's approval; no code moved.
+
+Tests:
+- Unit: `fb-guard` (the limit, one byte over, an endless reader, text that is not UTF-8, a failed read, device
+  names in any case and with extensions), the shared resolver asking its rule on both names, the two `PageState`
+  rules, the spawn errors on Windows, and that the shared sync scan finds the running crate's files.
+- The whole unit suite and the e2e suite, unchanged.
+
+Known gaps:
+- `Ctl`'s fields are not grouped into sub-structs (finding 10's second half): it changes code, not only places;
+  it is an optional step in the split plan.
+- `on_page_event` keeps its one match; only the copied rules moved out.
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite.
+- Max: read [arch-split-plan.md](arch-split-plan.md) and say yes, or what to change.
 
 ## Open decisions for Max
 
