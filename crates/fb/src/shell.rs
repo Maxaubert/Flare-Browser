@@ -664,6 +664,8 @@ pub struct Shell {
     placed: BTreeMap<String, PhysRect>,
     sidebar: SidebarMode,
     drag: TabDrag,
+    /// The tab ids in order when the carry was pressed: the carry's lanes and slot are in terms of that list.
+    drag_ids: Vec<String>,
     /// The tab the menu is open for.
     menu: Option<String>,
     /// A tooltip is shown (it may reach over the page).
@@ -775,6 +777,7 @@ impl Shell {
             placed: BTreeMap::new(),
             sidebar: SidebarMode::default(),
             drag: TabDrag::new(Axis::Y),
+            drag_ids: Vec::new(),
             menu: None,
             tip: false,
             focus_when_ready: None,
@@ -1122,6 +1125,7 @@ impl Shell {
     /// What the window shows now.
     pub fn view(&self) -> ShellView {
         let active = self.active();
+        let drag_stale = self.drag_stale();
         let rows = self
             .tabs
             .tabs()
@@ -1136,7 +1140,11 @@ impl Shell {
                     active: Some(t.id.as_str()) == active,
                     pinned: t.pinned,
                     loading: page.is_some_and(|p| p.loading),
-                    offset: self.drag.offset(&t.id, i) as f32,
+                    offset: if drag_stale {
+                        0.0
+                    } else {
+                        self.drag.offset(&t.id, i) as f32
+                    },
                     favicon_gen: page.map_or(0, |p| p.favicon_gen),
                     has_favicon: page.is_some_and(|p| p.favicon.is_some()),
                     sleep: self.sleep_level(&t.id).number(),
@@ -1460,18 +1468,46 @@ impl Shell {
         let lanes = row_lanes(self.tabs.len(), top);
         self.drag
             .press(&tab.id, index, y, lanes, row_span(first, count, top), false);
+        self.drag_ids = self.tab_ids();
         self.pick(&tab.id)
     }
 
     pub fn drag_move(&mut self, y: f64) {
+        if self.drag_stale() {
+            self.drag.cancel();
+            return;
+        }
         self.drag.moved(y);
     }
 
     /// The press ended: a carried tab lands at its slot.
     pub fn drag_release(&mut self) {
+        if self.drag_stale() {
+            self.drag.cancel();
+            return;
+        }
         if let Release::Drop { id, slot } = self.drag.release() {
             self.tabs.reorder(&id, slot);
         }
+    }
+
+    /// The tab ids in the sidebar's order.
+    fn tab_ids(&self) -> Vec<String> {
+        self.tabs.tabs().iter().map(|t| t.id.clone()).collect()
+    }
+
+    /// A tab opened, closed or moved while a tab was pressed (a page's `window.open`, a script's `window.close`, an
+    /// extension's `tabs.create`): the carry's lanes and slot are in terms of the old list, so it is cancelled
+    /// rather than dropping the tab one slot off (audit 2026-12-06, 46).
+    fn drag_stale(&self) -> bool {
+        self.drag.carry().is_some()
+            && (self.drag_ids.len() != self.tabs.len()
+                || self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .zip(&self.drag_ids)
+                    .any(|(t, id)| t.id != *id))
     }
 
     /// A tab is being carried.
@@ -1756,7 +1792,6 @@ impl Shell {
             Some(Picked::Url(u)) => Some(u),
             None => None,
         };
-        let text = picked.as_deref().unwrap_or(text);
         // Enter on the internal page's own name, untouched (the field shows it while the page is up), keeps the page.
         // Typed text is a search even when it is the name ("history" on the History page).
         if picked.is_none()
@@ -1767,12 +1802,20 @@ impl Shell {
         {
             return true;
         }
-        let url = match address_or_search(text) {
-            Ok(u) => u,
-            Err(e) => {
-                log::info!("the address was refused: {e:?}");
-                return false;
-            }
+        // A picked suggestion is an address from the records, as a click on it takes it (`from_records`): never the
+        // typed text's rule, whose length cap refused a visited address over 2048 characters (audit 2026-12-06, 39).
+        let url = match picked {
+            Some(u) => match from_records(&u) {
+                Some(u) => u,
+                None => return false,
+            },
+            None => match address_or_search(text) {
+                Ok(u) => u,
+                Err(e) => {
+                    log::info!("the address was refused: {e:?}");
+                    return false;
+                }
+            },
         };
         let Some(id) = self.active().map(str::to_string) else {
             return false;
@@ -4220,6 +4263,16 @@ impl Shell {
                     p.blocked = p.blocked.saturating_add(kept);
                 }
                 p.committed.clone_from(&url);
+                // A step inside the page is a visit: the engine says no `Loaded` for `history.pushState` (single-page
+                // sites such as YouTube or GitHub), and the page's next title is then the new address's (audit
+                // 2026-12-06, 3). A `replaceState` or a `#fragment` step counts too: the engine does not tell them
+                // apart.
+                if recordable(&url) && p.visited != url {
+                    p.visited.clone_from(&url);
+                    let title = p.title.clone();
+                    let now = (self.clock)();
+                    self.lib.visit(&url, &title, now);
+                }
                 p.url = url;
             }
             WebEvent::Title { title, .. } => {
@@ -5267,6 +5320,41 @@ mod tests {
         s.drag_move(top - 100.0);
         s.drag_release();
         assert_eq!(order(&s), ["t1", "t3", "t2"]);
+    }
+
+    /// Audit 2026-12-06, 46: a tab that opens or closes while another is carried cancels the carry: its slot was
+    /// counted in the old list, so it landed one place off, and the wrong rows slid.
+    #[test]
+    fn a_tab_that_opens_or_closes_during_a_carry_cancels_it() {
+        let (mut s, _, _) = three();
+        let pitch = f64::from(fb_tabs::sidebar::ROW_PITCH);
+        let top = 50.0;
+        // Carry t1 below t3; a page opens a tab meanwhile.
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        assert!(s.dragging());
+        s.open_handed("http://127.0.0.1:1/new");
+        assert!(
+            s.view().rows.iter().all(|r| r.offset == 0.0),
+            "no row slides"
+        );
+        s.drag_release();
+        assert_eq!(order(&s), ["t1", "t2", "t3", "t4"], "nothing moved");
+        assert!(!s.dragging());
+        // A tab closes during a carry: the same.
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        assert!(s.dragging());
+        s.close_tab("t4");
+        s.drag_move(top + 5.0 + 2.0 * pitch + 4.0);
+        assert!(!s.dragging(), "a move after the change ends the carry");
+        s.drag_release();
+        assert_eq!(order(&s), ["t1", "t2", "t3"]);
+        // With the list unchanged a carry still lands.
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        s.drag_release();
+        assert_eq!(order(&s), ["t2", "t3", "t1"]);
     }
 
     #[test]
@@ -7715,6 +7803,83 @@ mod tests {
         });
         visit_in(&mut s, "t1", "about:blank", "");
         assert!(writes(&mut s).is_empty());
+    }
+
+    /// Audit 2026-12-06, 3: a step inside the page (`history.pushState`, as YouTube and GitHub move between their
+    /// pages) raises no load, but is a visit; the page's later title goes to that visit.
+    #[test]
+    fn a_step_inside_the_page_is_a_visit_and_keeps_its_title() {
+        let (mut s, _, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        visit_in(&mut s, "t1", "http://127.0.0.1:1/a", "A");
+        writes(&mut s);
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/watch?v=1".into(),
+        });
+        s.on_event(WebEvent::Title {
+            tab: "t1".into(),
+            title: "Video 1".into(),
+        });
+        assert_eq!(
+            writes(&mut s),
+            [
+                Write::Visit {
+                    url: "http://127.0.0.1:1/watch?v=1".into(),
+                    title: "A".into(),
+                    time: clock()
+                },
+                Write::Title {
+                    url: "http://127.0.0.1:1/watch?v=1".into(),
+                    title: "Video 1".into()
+                }
+            ]
+        );
+        // The same step said again (a `Loaded` after a fragment step, a second event) is one visit.
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/watch?v=1".into(),
+        });
+        s.on_event(loaded("http://127.0.0.1:1/watch?v=1"));
+        assert!(writes(&mut s).is_empty());
+        // A step to a page the records do not keep is no visit.
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "about:blank#x".into(),
+        });
+        assert!(writes(&mut s).is_empty());
+    }
+
+    /// Audit 2026-12-06, 39: the arrows and Enter on a suggested address longer than the field takes (2048) open it,
+    /// as a click on it does; it used to close the list and load nothing.
+    #[test]
+    fn enter_on_a_long_suggestion_opens_it() {
+        let (mut s, fake, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.address_typed("long");
+        let (token, _) = last_read(&mut s);
+        let long = format!(
+            "http://127.0.0.1:1/long?{}",
+            "q".repeat(fb_web::url::TARGET_MAX)
+        );
+        s.on_store(
+            token,
+            Answer::Suggest(vec![Suggestion {
+                url: long.clone(),
+                title: String::new(),
+                visits: 1,
+                bookmarked: false,
+                score: 1.0,
+            }]),
+        );
+        s.suggest_move(1);
+        assert_eq!(s.records().suggest_selected, Some(0));
+        assert!(s.submit_address("long"));
+        assert_eq!(navigations(&fake).last(), Some(&long));
+        // Typed text that long is still refused.
+        assert!(!s.submit_address(&long));
     }
 
     #[test]
