@@ -1052,6 +1052,12 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
             return Err(format!("no shim {shim}"));
         }
     }
+    // The panel's own shell finds the shim first.
+    clean_line(
+        &mut run,
+        r"echo ('fb-shim-' + ((Get-Command claude).Source -like '*\helper\bin\claude.cmd'))",
+        "fb-shim-True",
+    )?;
     // The driver.
     let dir = run.profile().join("e2e-helper");
     std::fs::create_dir_all(dir.join("fake")).map_err(|e| e.to_string())?;
@@ -1173,6 +1179,9 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("the token is written in {leaks:?}"));
     }
     println!("  hook, MCP (page text, tabs, picture), shim and refusals work; token in no file");
+    if let Some(claude) = std::env::var_os("FB_E2E_LIVE_CLAUDE") {
+        live_claude(&mut run, &dir, std::path::Path::new(&claude))?;
+    }
     run.quit()?;
 
     // Navigation turned on in settings.json.
@@ -1198,6 +1207,7 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "navigate", "arguments": {"url": "file:///C:/Windows/win.ini"}}}),
         json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "navigate", "arguments": {"url": target}}}),
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "open_tab", "arguments": {"url": format!("{}/boot", ctx.base)}}}),
     ];
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     put(&dir, "mcp.in", &text)?;
@@ -1217,10 +1227,25 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     if a.get(&4).map(|v| &v["result"]["isError"]) != Some(&json!(false)) {
         return Err(format!("navigate: {:?}", a.get(&4)));
     }
-    run.wait_for("the front tab at the new address", WAIT, |s| {
-        s["url"].as_str() == Some(target.as_str())
-    })?;
-    println!("  navigation: off by default, on through settings.json, file: refused");
+    if a.get(&5).map(|v| &v["result"]["isError"]) != Some(&json!(false)) {
+        return Err(format!("open_tab: {:?}", a.get(&5)));
+    }
+    let boot = format!("{}/boot", ctx.base);
+    run.wait_for(
+        "two tabs: the navigated one, the new one in front",
+        WAIT,
+        |s| {
+            let tabs = s["tabs"].as_array().cloned().unwrap_or_default();
+            tabs.len() == 2
+                && s["url"].as_str() == Some(boot.as_str())
+                && tabs
+                    .iter()
+                    .any(|t| t["url"].as_str() == Some(target.as_str()))
+        },
+    )?;
+    println!(
+        "  navigation: off by default, on through settings.json (navigate, open_tab), file: refused"
+    );
     run.quit()
 }
 
@@ -1252,4 +1277,84 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         }
     }
     out
+}
+
+/// By hand only (`FB_E2E_LIVE_CLAUDE` names a signed-in `claude.exe`; it costs a short model call): the real
+/// Claude Code, started through the shim from the panel's shell, with only the helper's settings and MCP server
+/// (`--setting-sources local --strict-mcp-config`, no session saved). Its answer must quote the boot page's text,
+/// which only `current_page` gives, and name the title, which the hook gives.
+fn live_claude(
+    run: &mut Run,
+    dir: &std::path::Path,
+    claude: &std::path::Path,
+) -> Result<(), String> {
+    let d = dir.display();
+    let batch = format!(
+        "@echo off\r\n\
+setlocal\r\n\
+cd /d \"{d}\"\r\n\
+set ANTHROPIC_API_KEY=\r\n\
+set \"FB_HELPER_CLAUDE={}\"\r\n\
+call claude -p \"Call the current_page tool, then answer in one line: the page title from the prompt note, a bar, then the first sentence of the page text.\" --setting-sources local --strict-mcp-config --no-session-persistence --output-format stream-json --verbose < nul > \"{d}\\live.out\" 2> \"{d}\\live.err\"\r\n\
+call claude -p \"Do not call any tool. Reply with only the page title that the Flare Browser note in this prompt gives.\" --setting-sources local --strict-mcp-config --no-session-persistence --output-format json < nul > \"{d}\\live2.out\" 2>> \"{d}\\live.err\"\r\n\
+endlocal\r\n",
+        claude.display()
+    );
+    let cmd = put(dir, "live.cmd", &batch)?;
+    run.cmd(json!({"do": "term-focus"}))?;
+    run.cmd(json!({"do": "type-here", "text": format!("& '{}'; echo ('fb-li' + 've-done')", cmd.display())}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("the live claude run", Duration::from_secs(240), |s| {
+        has_row(s, "fb-live-done")
+    })?;
+    let out = got(dir, "live.out");
+    let events: Vec<Value> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let init = events
+        .iter()
+        .find(|e| e["type"] == "system" && e["subtype"] == "init")
+        .ok_or_else(|| format!("no init event; stderr: {}", got(dir, "live.err")))?;
+    let servers = init["mcp_servers"].to_string();
+    let tools: Vec<&str> = init["tools"]
+        .as_array()
+        .map(|t| {
+            t.iter()
+                .filter_map(Value::as_str)
+                .filter(|n| n.contains("flare-browser"))
+                .collect()
+        })
+        .unwrap_or_default();
+    println!("  live: servers {servers}; tools {tools:?}");
+    let used = events.iter().any(|e| {
+        e["type"] == "assistant"
+            && e["message"]["content"].as_array().is_some_and(|c| {
+                c.iter().any(|b| {
+                    b["type"] == "tool_use" && b["name"] == "mcp__flare-browser__current_page"
+                })
+            })
+    });
+    let result = events
+        .iter()
+        .rev()
+        .find(|e| e["type"] == "result")
+        .and_then(|e| e["result"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    println!("  live: current_page called: {used}; answer: {result:?}");
+    if !servers.contains("connected") || tools.len() != 3 || !used {
+        return Err(format!("the live run: {servers} {tools:?} used {used}"));
+    }
+    if !result.contains("fb-e2e boot") || !result.contains("Flare Browser e2e boot page") {
+        return Err(format!("the live answer: {result:?}"));
+    }
+    // The second run calls no tool: the title can only come from the prompt hook's note.
+    let two: Value = serde_json::from_str(got(dir, "live2.out").trim()).unwrap_or_default();
+    let title = two["result"].as_str().unwrap_or_default();
+    println!("  live: the hook's title alone: {title:?}");
+    if !title.contains("fb-e2e boot") {
+        return Err(format!("the hook's note did not reach Claude: {two}"));
+    }
+    Ok(())
 }

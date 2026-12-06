@@ -138,22 +138,30 @@ pub fn clean_text(s: &str, max: usize) -> String {
 /// collapsed to one, the fence's own words taken out (a page cannot end the fence early), at most `max`
 /// characters in all (a cut ends in `...`).
 pub fn clean_lines(s: &str, max: usize) -> String {
+    clean_lines_cut(s, max).0
+}
+
+/// [`clean_lines`], and whether the text was cut.
+pub fn clean_lines_cut(s: &str, max: usize) -> (String, bool) {
     let mut out = String::new();
     let mut count = 0usize;
     let mut blank = false;
     for line in s.split(['\n', '\u{2028}', '\u{2029}']) {
         let left = max.saturating_sub(count);
-        if left == 0 {
-            out.push_str("...");
-            break;
-        }
-        let one = clean_text(line, left)
-            .replace(BEGIN, "[fence words removed]")
-            .replace(END, "[fence words removed]");
+        let one = clean_text(line, left.max(1));
         if one.is_empty() {
             blank = !out.is_empty();
             continue;
         }
+        if left == 0 {
+            out.push_str("...");
+            return (out, true);
+        }
+        let len = one.chars().count();
+        let cut = len > left;
+        let one = one
+            .replace(BEGIN, "[fence words removed]")
+            .replace(END, "[fence words removed]");
         if !out.is_empty() {
             out.push('\n');
             if blank {
@@ -161,14 +169,13 @@ pub fn clean_lines(s: &str, max: usize) -> String {
             }
         }
         blank = false;
-        count += one.chars().count();
-        let cut = one.ends_with("...") && count >= max;
+        count += len;
         out.push_str(&one);
         if cut {
-            break;
+            return (out, true);
         }
     }
-    out
+    (out, false)
 }
 
 /// A one-line field as a quoted, cleaned string.
@@ -258,12 +265,16 @@ pub fn script_object(json: &str) -> Option<Value> {
 /// `current_page`'s result from the page script's object, cleaned and cut to `max` characters of text.
 pub fn page_text_result(obj: &Value, max: usize) -> Value {
     let s = |k: &str| obj[k].as_str().unwrap_or_default();
-    let text = clean_lines(s("text"), max);
+    let length = obj["length"].as_u64().unwrap_or(0);
+    let (text, cut) = clean_lines_cut(s("text"), max);
+    // The page script reads at most TEXT_MAX characters of the page.
+    let cut = cut || length > TEXT_MAX as u64;
     json!({
         "url": clean_text(s("url"), HREF_MAX),
         "title": clean_text(s("title"), FIELD_MAX),
         "text": text,
-        "length": obj["length"].as_u64().unwrap_or(0),
+        "length": length,
+        "cut": cut,
         "selection": clean_text(s("selection"), SELECTION_MAX),
     })
 }
@@ -673,11 +684,7 @@ pub fn page_report(r: &Value) -> String {
     let shown = s("text");
     out.push_str(&format!(
         "Text ({len} characters on the page{}):\n{}\n{END}",
-        if (shown.chars().count() as u64) < len {
-            ", cut"
-        } else {
-            ""
-        },
+        if r["cut"] == true { ", cut" } else { "" },
         clean_lines(shown, TEXT_MAX)
     ));
     out
@@ -745,7 +752,15 @@ mod tests {
             10,
         );
         assert_eq!(r["text"], format!("{}...", "x".repeat(10)));
-        assert_eq!(r["length"], 50);
+        assert_eq!(r["cut"], true);
+        assert!(page_report(&r).contains(", cut)"));
+        // White space collapsed is not a cut.
+        let r = page_text_result(&json!({"text": "a    b\n\n\n\nc", "length": 12}), 100);
+        assert_eq!(r["cut"], false);
+        assert!(!page_report(&r).contains(", cut"));
+        assert_eq!(clean_lines_cut("ab\ncd", 2), ("ab...".to_string(), true));
+        assert_eq!(clean_lines_cut("ab\n\n", 2), ("ab".to_string(), false));
+        assert_eq!(r["length"], 12);
     }
 
     #[test]
