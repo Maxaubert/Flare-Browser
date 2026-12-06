@@ -15,8 +15,6 @@ use serde_json::Value;
 
 use crate::args::RamFlags;
 
-/// The largest `settings.json` read.
-const SETTINGS_MAX: u64 = 64 * 1024;
 /// The shortest time a setting may give (a person's file; the e2e's flags may go lower).
 pub const MIN_SECS: u64 = 30;
 
@@ -41,10 +39,8 @@ pub fn from_json(v: &Value) -> SleepConfig {
 
 /// The sleep of this run: `settings.json`'s, then the e2e's flags over it (the baseline turns it off).
 pub fn config(settings_file: &Path, flags: Option<&RamFlags>) -> SleepConfig {
-    let v = crate::e2e::read_small_bytes(settings_file, SETTINGS_MAX)
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .unwrap_or(Value::Null);
-    with_flags(from_json(&v["sleep"]), flags)
+    let v = crate::settings_file::read(settings_file).get("sleep");
+    with_flags(from_json(&v), flags)
 }
 
 /// The e2e's flags over `c`.
@@ -124,7 +120,11 @@ mod tests {
         assert_eq!(config(&file, None), SleepConfig::default());
         std::fs::write(&file, r#"{"sleep":{"pinned_awake":false}}"#).unwrap();
         assert!(!config(&file, None).pinned_awake);
-        std::fs::write(&file, vec![b' '; (SETTINGS_MAX + 1) as usize]).unwrap();
+        std::fs::write(
+            &file,
+            vec![b' '; (crate::settings_file::SETTINGS_MAX + 1) as usize],
+        )
+        .unwrap();
         assert_eq!(config(&file, None), SleepConfig::default());
         // The big file is left alone (never removed).
         assert!(file.exists());

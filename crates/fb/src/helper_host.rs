@@ -26,8 +26,6 @@ use fb_win::names;
 pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
 /// A request still waiting after this is dropped (its pipe thread gave up already).
 const WAIT_DROP: Duration = Duration::from_secs(20);
-/// The largest settings file read.
-const SETTINGS_MAX: u64 = 64 * 1024;
 
 /// What every shell started in the panel gets, once the helper runs.
 #[derive(Clone)]
@@ -97,9 +95,7 @@ fn new_token() -> Option<String> {
 
 /// Whether `settings.json` allows navigation: `"helper": {"allow_navigation": true}`. Off by default.
 pub fn navigation_allowed(settings: &Path) -> bool {
-    crate::e2e::read_small(settings, SETTINGS_MAX)
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .is_some_and(|v| v["helper"]["allow_navigation"] == true)
+    crate::settings_file::read(settings).get("helper")["allow_navigation"] == true
 }
 
 /// What a request waits for.
@@ -398,6 +394,15 @@ mod tests {
         )
         .unwrap();
         assert!(navigation_allowed(&f));
+        // A file over the old 64 KiB read is read now, and never deleted (audit 2026-12-06, 12).
+        let pad = " ".repeat(70 * 1024);
+        std::fs::write(
+            &f,
+            format!(r#"{{"helper": {{"allow_navigation": true}}}}{pad}"#),
+        )
+        .unwrap();
+        assert!(navigation_allowed(&f));
+        assert!(f.exists());
     }
 
     #[test]
