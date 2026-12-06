@@ -3245,9 +3245,9 @@ impl Shell {
         }
     }
 
-    /// Escape in the toolbar field: what was typed is dropped and the field shows the page again, so Enter on an
-    /// internal page's name is its name once more.
-    pub fn address_escaped(&mut self) {
+    /// The toolbar field shows the page again (Escape in it, or it lost the keys with the centered bar closed): what
+    /// was typed is dropped, so Enter on an internal page's name is its name once more.
+    pub fn address_reset(&mut self) {
         self.typed_over_page = false;
     }
 
@@ -3824,7 +3824,8 @@ impl Shell {
                 left.leg = Leg::Missed;
                 false
             }
-            (Leg::Committed(_), WebEvent::SameDocument { .. }) => true,
+            // A step inside the document in place (the new one, or the one the person stayed on).
+            (Leg::Committed(_) | Leg::Missed, WebEvent::SameDocument { .. }) => true,
             _ => false,
         };
         if forget {
@@ -8385,6 +8386,22 @@ mod tests {
         assert_eq!(s.internal_page(), None);
         assert_eq!(s.view().address, "https://a.example/");
 
+        // Ended with no document, then a step inside the page the person stayed on: Back is that page's own.
+        let (mut s, fake, seen) = with_page(InternalPage::Extensions);
+        assert!(s.submit_address("https://files.example/a.zip"));
+        drain(&mut s, &seen);
+        s.on_event(loading(7, "https://files.example/a.zip"));
+        s.on_event(loaded_nav(7, "https://files.example/a.zip", false));
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "https://a.example/#more".into(),
+        });
+        let before = fake.calls().len();
+        s.go(Nav::Back);
+        drain(&mut s, &seen);
+        assert!(went_back(&fake, before));
+        assert_eq!(s.internal_page(), None);
+
         // Refused before the engine began it.
         let (mut s, fake, seen) = with_page(InternalPage::Shield);
         assert!(s.submit_address("https://c.example/"));
@@ -8469,7 +8486,7 @@ mod tests {
         // Typed, then Escape: the field shows the name again, untouched.
         let (mut s, _, seen) = with_page(InternalPage::History);
         s.address_typed("hist");
-        s.address_escaped();
+        s.address_reset();
         assert!(s.submit_address("History"));
         drain(&mut s, &seen);
         assert_eq!(s.internal_page(), Some(InternalPage::History));

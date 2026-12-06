@@ -1116,6 +1116,11 @@ impl Ctl {
             // frame, so after Back or Forward it showed the address before until something else drew.
             app.invoke_show_address();
         }
+        // The toolbar field without the keys shows the page, untouched: an Enter on an internal page's name after it
+        // is the name again (the centered bar keeps what is typed in it while it is open).
+        if !app.get_address_focused() && self.shell.omni() == shell::Omni::Closed {
+            self.shell.address_reset();
+        }
         app.set_loading(v.loading);
         app.set_can_back(v.can_back);
         app.set_can_forward(v.can_forward);
@@ -2698,7 +2703,7 @@ fn wire_tabs(app: &AppWindow) {
     });
     app.on_address_escape(|| {
         with_ctl(|c| {
-            c.shell.address_escaped();
+            c.shell.address_reset();
             c.apply(vec![UiAct::FocusPage]);
         })
     });
