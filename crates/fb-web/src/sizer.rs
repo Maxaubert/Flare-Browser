@@ -9,13 +9,15 @@
 //! - Once a document's DOM is loaded, the script runs in a new world in it (as the page bridge's does, see
 //!   [`crate::bridge`]). It measures at once, at the window's `load`, a few times in the first second (a page that
 //!   sets its size from storage, as Bitwarden does), and after any change of the DOM or of the root's or body's box
-//!   (a `MutationObserver` and a `ResizeObserver`, at most once per 40 ms). It calls the binding only when the
-//!   numbers change.
+//!   (a `MutationObserver` and a `ResizeObserver`, 40 ms after a change, about 4 times a second at most for a page
+//!   that changes all the time). It calls the binding only when the numbers change.
 //! - The measure: the root element's width set to `min-content` and its height to `auto` for one synchronous layout,
-//!   then put back (nothing is drawn in between, the script's own observer drops the records of it, and the scroll of
-//!   every box the person scrolled, and of the window, is put back too: that layout may clamp it). So a
-//!   `height: 100%` page does not report the box it was given back as its wish; a root with a size of its own (not
-//!   the viewport's) keeps it.
+//!   then put back, through a style sheet of the script's own world that the document adopts (empty between
+//!   measures): no attribute of the page changes, so neither the page's observers nor the script's own see it, and
+//!   nothing is drawn in between. The scroll of every box the person scrolled, and of the window, is put back too:
+//!   that layout may clamp it. So a `height: 100%` page does not report the box it was given back as its wish; a root
+//!   with a size of its own in its style (a px `width` or `height`, not `auto` or a percentage) keeps it. That is
+//!   read from the style, not from the box: a root of its own size is the viewport's size once the popup took it.
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{DOMContentLoadedEventHandler, DevToolsProtocolEventReceivedEventHandler};
@@ -39,39 +41,54 @@ pub const MAX_H: u32 = 600;
 pub const SCRIPT: &str = r#"(() => {
   const send = globalThis.fbPopupSize;
   if (typeof send !== 'function' || window.top !== window) return;
-  let last = '', timer = 0, mo = null;
+  let last = '', timer = 0, recent = [];
   // The boxes the person scrolled: the measure's layout may clamp their scroll, so it is put back after it.
   const scrolled = new Set();
   document.addEventListener('scroll', (e) => { if (e.target && e.target.nodeType === 1) scrolled.add(e.target); }, true);
   const px = (v) => parseFloat(v) || 0;
+  // The measure's override lives in a sheet of this world's own that the document adopts, empty between measures:
+  // no attribute of the page changes, so the page's own observers never see a measure.
+  let sheet = null;
+  try { sheet = new CSSStyleSheet(); } catch (e) {}
+  const RULE = ':root { width: min-content !important; height: auto !important }';
+  // A size of the root's own on an axis: a length from the page's style (`width: 700px`), not `auto` or a
+  // percentage (a `height: 100%` root is the viewport's size, not a wish).
+  const own = (d, p) => {
+    try { const v = d.computedStyleMap().get(p); return !!v && v.unit === 'px'; } catch (e) { return false; }
+  };
   const measure = () => {
     const d = document.documentElement;
-    if (!d) return;
-    const s = d.style, had = d.hasAttribute('style');
-    const keep = ['width', 'height'].map((p) => [p, s.getPropertyValue(p), s.getPropertyPriority(p)]);
+    if (!d || !sheet) return;
     const cs = getComputedStyle(d);
     const mx = px(cs.marginLeft) + px(cs.marginRight), my = px(cs.marginTop) + px(cs.marginBottom);
-    const own = d.getBoundingClientRect();
+    const ownW = own(d, 'width'), ownH = own(d, 'height');
+    const box = d.getBoundingClientRect();
     for (const e of scrolled) if (!e.isConnected) scrolled.delete(e);
     const at = [...scrolled].map((e) => [e, e.scrollLeft, e.scrollTop]);
     const win = [scrollX, scrollY];
-    s.setProperty('width', 'min-content', 'important');
-    s.setProperty('height', 'auto', 'important');
+    // The page may have set its own list of adopted sheets since: ours goes (back) in at its end.
+    const list = document.adoptedStyleSheets;
+    if (!list.includes(sheet)) document.adoptedStyleSheets = [...list, sheet];
+    sheet.replaceSync(RULE);
     const r = d.getBoundingClientRect();
-    for (const [p, v, pr] of keep) { if (v) s.setProperty(p, v, pr); else s.removeProperty(p); }
-    if (!had && s.length === 0) d.removeAttribute('style');
+    sheet.replaceSync('');
     for (const [e, l, t] of at) { if (e.scrollLeft !== l) e.scrollLeft = l; if (e.scrollTop !== t) e.scrollTop = t; }
     if (scrollX !== win[0] || scrollY !== win[1]) scrollTo(win[0], win[1]);
-    if (mo) mo.takeRecords();
     let w = r.width + mx, h = r.height + my;
-    // A root with a size of its own (not the viewport's) keeps it.
-    if (Math.abs(own.width + mx - innerWidth) > 1) w = Math.max(w, own.width + mx);
-    if (Math.abs(own.height + my - innerHeight) > 1) h = Math.max(h, own.height + my);
+    if (ownW) w = Math.max(w, box.width + mx);
+    if (ownH) h = Math.max(h, box.height + my);
     const msg = Math.ceil(w - 0.01) + ',' + Math.ceil(h - 0.01) + ',' + Math.round(devicePixelRatio * 1000);
     if (msg !== last) { last = msg; send(msg); }
   };
-  const soon = () => { if (!timer) timer = setTimeout(() => { timer = 0; measure(); }, 40); };
-  mo = new MutationObserver(soon);
+  // 40 ms after a change; a page that changes all the time (a spinner, a clock) is measured at most about 4 times a
+  // second once it made 5 measures in the last second.
+  const soon = () => {
+    if (timer) return;
+    const now = performance.now();
+    recent = recent.filter((t) => now - t < 1000);
+    timer = setTimeout(() => { timer = 0; recent.push(performance.now()); measure(); }, recent.length >= 5 ? 250 : 40);
+  };
+  const mo = new MutationObserver(soon);
   mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   const ro = new ResizeObserver(soon);
   ro.observe(document.documentElement);
@@ -265,13 +282,5 @@ mod tests {
             (b["name"].clone(), b["executionContextName"].clone()),
             (SIZE_BINDING.into(), SIZE_WORLD.into())
         );
-    }
-
-    #[test]
-    fn the_script_calls_only_its_binding_and_puts_the_root_back() {
-        assert!(SCRIPT.contains("globalThis.fbPopupSize"));
-        assert!(SCRIPT.contains("takeRecords"));
-        assert!(SCRIPT.contains("removeProperty"));
-        assert!(!SCRIPT.contains("chrome.webview"));
     }
 }

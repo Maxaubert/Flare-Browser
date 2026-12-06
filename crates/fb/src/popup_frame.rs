@@ -4,30 +4,74 @@
 //! The popup's view is a child window of the main window (spec section 3), and Windows gives rounded corners and a
 //! shadow (the DWM corner preference) to top-level windows only. Slint cannot draw the shadow either: the page's view
 //! covers that area. So the frame is two parts:
-//! - The view's own window gets a rounded window region ([`round_view`]): its corners are cut.
+//! - The view's own window gets a rounded window region: its corners are cut. That is the engine's window, so
+//!   `fb-web` puts it on (`WebBackend::set_view_corners`, asked by the shell as the popup shows).
 //! - A layered window owned by the main window (so always just above it, as the still's cover in `still_cover.rs`),
 //!   the popup's box plus a margin for the shadow, draws the border and the shadow with per-pixel alpha
 //!   ([`pixels`]). Inside the border it is fully clear, and it takes no clicks (`WS_EX_TRANSPARENT`), no keys and
 //!   never the focus (`WS_EX_NOACTIVATE`), so the popup under it is used as before.
 //!
-//! The frame follows the popup's box (its size follows the page, PR 17) and goes when the popup closes or hides.
+//! The frame follows the popup's box (its size follows the page, PR 17) and goes when the popup closes or hides. A
+//! moved main window hides it at once (a subclass of the main window sees the move): the popup's view moves with
+//! the window, the frame would not, and the popup closes on the window's next position check.
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT, SIZE};
+use std::cell::Cell;
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen,
-    CreateCompatibleDC, CreateDIBSection, CreateRoundRectRgn, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, GetDC, GetWindowRgnBox, HGDIOBJ, ReleaseDC, ScreenToClient, SelectObject,
-    SetWindowRgn,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HGDIOBJ,
+    ReleaseDC, ScreenToClient, SelectObject,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumChildWindows, GW_OWNER, GWL_EXSTYLE,
-    GetParent, GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible, RegisterClassW,
-    SW_SHOWNOACTIVATE, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, IsWindowVisible, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
+    ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_NCDESTROY, WM_WINDOWPOSCHANGED, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use fb_win::popup_look::{geometry, pixels};
+
+/// The id of the main window's subclass that hides the frame on a move.
+const MOVE_ID: usize = 0x4642_5046;
+
+thread_local! {
+    /// The client area's top left corner on the screen the shown frame was placed for.
+    static PLACED_AT: Cell<(i32, i32)> = const { Cell::new((i32::MIN, i32::MIN)) };
+}
+
+/// The top left corner of `owner`'s client area on the screen.
+fn client_origin(owner: HWND) -> Option<(i32, i32)> {
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: a plain query on a window of this process; `p` is a valid in-out value.
+    (unsafe { ClientToScreen(owner, &raw mut p) } != 0).then_some((p.x, p.y))
+}
+
+/// The main window's subclass while a frame shows: a move of its client area hides the frame at once. Only the
+/// frame window is touched (no app state), since the message comes inside the app's own calls too.
+unsafe extern "system" fn move_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
+    if msg == WM_WINDOWPOSCHANGED
+        && client_origin(hwnd).is_some_and(|at| at != PLACED_AT.with(Cell::get))
+    {
+        // SAFETY: `data` is the frame window this subclass was put on for; it is removed before that window goes.
+        unsafe { ShowWindow(data as HWND, SW_HIDE) };
+    }
+    if msg == WM_NCDESTROY {
+        // SAFETY: removes this subclass before the window goes, as comctl32 asks.
+        unsafe { RemoveWindowSubclass(hwnd, Some(move_proc), MOVE_ID) };
+    }
+    // SAFETY: the next procedure in the chain, with the message as it came.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
 
 const CLASS: &[u16] = &[
     b'F' as u16,
@@ -48,11 +92,10 @@ const CLASS: &[u16] = &[
 /// A shown frame.
 pub struct Frame {
     hwnd: HWND,
+    owner: HWND,
     /// The popup's box it was drawn for (client px of the owner) and the scale.
     pub rect: (i32, i32, i32, i32),
     pub scale: f32,
-    /// The popup view's window got its rounded region.
-    pub rounded: bool,
 }
 
 impl Frame {
@@ -94,24 +137,23 @@ impl Frame {
         }
         let mut f = Frame {
             hwnd,
+            owner: owner_h,
             rect: (0, 0, 0, 0),
             scale: 0.0,
-            rounded: false,
         };
         if let Err(e) = f.update(owner, rect, scale) {
             f.close();
             return Err(e);
         }
-        // SAFETY: our own window.
+        // SAFETY: our own window; the subclass on our own main window, from its thread, its data that window.
         unsafe {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            SetWindowSubclass(owner_h, Some(move_proc), MOVE_ID, hwnd as usize);
         }
         Ok(f)
     }
 
-    /// Follows the popup box `rect` (client px of `owner`): drawn again when the box or the scale changed. The view's
-    /// window gets its rounded corners again (also when nothing changed: the view's window may take its new box
-    /// a moment after it was asked to).
+    /// Follows the popup box `rect` (client px of `owner`): drawn again when the box or the scale changed.
     pub fn update(
         &mut self,
         owner: isize,
@@ -119,27 +161,28 @@ impl Frame {
         scale: f32,
     ) -> Result<(), &'static str> {
         if rect == self.rect && (scale - self.scale).abs() <= f32::EPSILON {
-            self.rounded = round_view(owner, rect, scale);
             return Ok(());
         }
         let (x, y, w, h) = rect;
         let (_, m) = geometry(scale);
-        let mut at = POINT { x: x - m, y: y - m };
-        // SAFETY: our own live owner window.
-        if unsafe { ClientToScreen(owner as HWND, &raw mut at) } == 0 {
+        let Some(origin) = client_origin(owner as HWND) else {
             return Err("no-place");
-        }
+        };
+        let at = POINT {
+            x: origin.0 + x - m,
+            y: origin.1 + y - m,
+        };
         let (fw, fh, px) = pixels(w, h, scale);
         layered(self.hwnd, at, fw, fh, &px)?;
+        PLACED_AT.with(|p| p.set(origin));
         self.rect = rect;
         self.scale = scale;
-        self.rounded = round_view(owner, rect, scale);
         Ok(())
     }
 
     /// What the e2e reads: the frame window's box (screen px), its owner, its extended style, and the view's
-    /// rounded region's box (window px of the view), when it has one.
-    pub fn facts(&self, owner: isize) -> serde_json::Value {
+    /// rounded region's box (`region`, window px of the view, from the web backend), when it has one.
+    pub fn facts(&self, owner: isize, region: Option<[i32; 4]>) -> serde_json::Value {
         // SAFETY: plain queries on our own window and the owner's children.
         unsafe {
             let mut r: RECT = std::mem::zeroed();
@@ -151,14 +194,8 @@ impl Frame {
                 y: r.top,
             };
             ScreenToClient(owner as HWND, &raw mut tl);
-            let region = view_window(owner, self.rect).and_then(|v| {
-                let mut b: RECT = std::mem::zeroed();
-                // COMPLEXREGION is 3: a rounded region is never a plain box.
-                let kind = GetWindowRgnBox(v, &raw mut b);
-                (kind > 1).then(
-                    || serde_json::json!({"kind": kind, "box": [b.left, b.top, b.right, b.bottom]}),
-                )
-            });
+            let rounded = region.is_some();
+            let region = region.map(|b| serde_json::json!({"box": b}));
             let (radius, margin) = geometry(self.scale);
             serde_json::json!({
                 "hwnd": self.hwnd as isize,
@@ -171,15 +208,17 @@ impl Frame {
                 "layered": ex & WS_EX_LAYERED != 0,
                 "click_through": ex & WS_EX_TRANSPARENT != 0,
                 "no_activate": ex & WS_EX_NOACTIVATE != 0,
-                "rounded": self.rounded,
+                "rounded": rounded,
                 "view_region": region,
             })
         }
     }
 
     pub fn close(self) {
-        // SAFETY: our own window, made in `show`.
+        // SAFETY: the subclass put on our own main window in `show` (removing one that is not there does nothing);
+        // our own window, made in `show`.
         unsafe {
+            RemoveWindowSubclass(self.owner, Some(move_proc), MOVE_ID);
             DestroyWindow(self.hwnd);
         }
     }
@@ -250,98 +289,5 @@ fn layered(hwnd: HWND, at: POINT, w: i32, h: i32, px: &[u8]) -> Result<(), &'sta
         }
         ReleaseDC(std::ptr::null_mut(), screen);
         if ok { Ok(()) } else { Err("no-picture") }
-    }
-}
-
-/// Is the window box `got` the popup's box `want` (both `(x, y, w, h)`, client px), within 2 px per edge (the
-/// controller rounds)?
-pub fn same_box(want: (i32, i32, i32, i32), got: (i32, i32, i32, i32)) -> bool {
-    let near = |a: i32, b: i32| (a - b).abs() <= 2;
-    near(want.0, got.0)
-        && near(want.1, got.1)
-        && near(want.0 + want.2, got.0 + got.2)
-        && near(want.1 + want.3, got.1 + got.3)
-}
-
-/// The popup view's window: the owner's shown child window with the popup's box.
-fn view_window(owner: isize, rect: (i32, i32, i32, i32)) -> Option<HWND> {
-    struct Acc {
-        parent: HWND,
-        want: (i32, i32, i32, i32),
-        found: Option<HWND>,
-    }
-    unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> i32 {
-        // SAFETY: `lparam` is the `&mut Acc` passed below, alive for the whole enumeration on this thread.
-        let acc = unsafe { &mut *(lparam as *mut Acc) };
-        // SAFETY: plain window queries on a handle the enumeration just gave.
-        unsafe {
-            if GetParent(hwnd) != acc.parent || IsWindowVisible(hwnd) == 0 {
-                return 1;
-            }
-            let mut r: RECT = std::mem::zeroed();
-            if GetWindowRect(hwnd, &raw mut r) == 0 {
-                return 1;
-            }
-            let mut tl = POINT {
-                x: r.left,
-                y: r.top,
-            };
-            ScreenToClient(acc.parent, &raw mut tl);
-            if same_box(acc.want, (tl.x, tl.y, r.right - r.left, r.bottom - r.top)) {
-                acc.found = Some(hwnd);
-                return 0;
-            }
-        }
-        1
-    }
-    let mut acc = Acc {
-        parent: owner as HWND,
-        want: rect,
-        found: None,
-    };
-    // SAFETY: `acc` outlives the call and the callback only runs inside it, on this thread.
-    unsafe {
-        EnumChildWindows(
-            owner as HWND,
-            Some(each),
-            std::ptr::addr_of_mut!(acc) as LPARAM,
-        );
-    }
-    acc.found
-}
-
-/// Gives the popup view's window rounded corners (a window region). False when its window is not found or the
-/// region was refused.
-fn round_view(owner: isize, rect: (i32, i32, i32, i32), scale: f32) -> bool {
-    let Some(view) = view_window(owner, rect) else {
-        return false;
-    };
-    let (r, _) = geometry(scale);
-    let d = (r * 2.0).round() as i32;
-    // SAFETY: a region made here; on success the system owns it, on failure it is let go here.
-    unsafe {
-        let mut wr: RECT = std::mem::zeroed();
-        GetWindowRect(view, &raw mut wr);
-        let rgn = CreateRoundRectRgn(0, 0, wr.right - wr.left + 1, wr.bottom - wr.top + 1, d, d);
-        if rgn.is_null() {
-            return false;
-        }
-        if SetWindowRgn(view, rgn, 1) == 0 {
-            DeleteObject(rgn as HGDIOBJ);
-            return false;
-        }
-    }
-    true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_view_window_is_found_within_two_pixels() {
-        assert!(same_box((10, 20, 300, 400), (10, 20, 300, 400)));
-        assert!(same_box((10, 20, 300, 400), (11, 19, 301, 400)));
-        assert!(!same_box((10, 20, 300, 400), (10, 20, 360, 480)));
     }
 }

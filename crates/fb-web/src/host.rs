@@ -66,6 +66,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
 };
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateRoundRectRgn, DeleteObject, GetWindowRgnBox, HGDIOBJ, SetWindowRgn,
+};
 
 use crate::backend::{
     ControllerProbe, DownloadControl, DownloadState, ExtChange, FindAsk, FindMatches, KeyFilter,
@@ -195,6 +198,17 @@ struct View {
     visible: bool,
     /// A page behind the front tab (`set_background`): its memory target is Low.
     background: bool,
+    /// The zoom the app asked for (`set_view_zoom`), also before the view is live: an overlay takes it before its
+    /// first navigation (PR 17).
+    zoom: f64,
+    /// The radius of the view's rounded corners, device px (`set_view_corners`); 0: square.
+    corners: f64,
+    /// The window region last put on the view's window: its width, height and corner diameter.
+    region: Option<(i32, i32, i32)>,
+    /// An overlay's own child window of the parent, once found ([`Host::own_window`]).
+    window: Option<HWND>,
+    /// The parent's child windows just before the overlay's controller was asked for: its window is not one of them.
+    before: Vec<HWND>,
 }
 
 /// A download the browser started and is holding until it is told yes or no.
@@ -985,6 +999,21 @@ impl WebHost {
             return;
         }
         view.creating = true;
+        // An overlay's own window is one of the parent's child windows that are not there yet (PR 17, its corners).
+        if !slot.is_page() {
+            let before: Vec<HWND> = self
+                .child_window_handles()
+                .into_iter()
+                .map(|(h, _, _)| h)
+                .collect();
+            if let Some(v) = self.state.views.get_mut(slot) {
+                v.window = None;
+                v.before = before;
+            }
+        }
+        let Some(view) = self.state.views.get_mut(slot) else {
+            return;
+        };
         let (inbox, sink) = (Rc::clone(&self.inbox), Arc::clone(&self.sink));
         let (held_slot, generation) = (slot.clone(), view.generation);
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
@@ -1040,6 +1069,7 @@ impl WebHost {
                     self.low_memory_hidden && slot.is_page(),
                     !slot.is_page(),
                 );
+                self.apply_corners(slot);
                 self.raise_overlays();
                 ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
             }
@@ -1080,6 +1110,11 @@ impl WebHost {
         unsafe {
             let _ = live.controller.SetBounds(to_rect(view.bounds));
             let _ = live.controller.SetIsVisible(view.visible);
+            // An overlay's zoom asked for before it was live is on before its first document (PR 17): the page's
+            // first viewport is then the one the app sized its box for.
+            if overlay && (view.zoom - 1.0).abs() > 1e-9 {
+                let _ = live.controller.SetZoomFactor(view.zoom);
+            }
         }
         let go = {
             let webview = live.webview.clone();
@@ -1691,6 +1726,94 @@ impl WebHost {
             let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, flags) };
         }
     }
+    /// A live overlay's own child window of the parent (PR 17: its rounded corners go on it). The controller gives
+    /// no handle (its window may be the engine process's), so it is the parent's child window that was not there
+    /// before the controller was asked for (`View::before`), is no other view's and has the view's box (within
+    /// [`OVERLAY_SLACK`]): a page view made at the same time has another box. Asked before each new box is set
+    /// (the window then sits at the box it was given before, the waiting box as the popup shows). Kept once found;
+    /// None while there is none.
+    fn own_window(&mut self, slot: &Slot) -> Option<HWND> {
+        let v = self.state.views.get(slot)?;
+        if slot.is_page() || v.live.is_none() {
+            return None;
+        }
+        if v.window.is_some() {
+            return v.window;
+        }
+        let taken: Vec<HWND> = self
+            .state
+            .views
+            .iter()
+            .filter(|(s, _)| *s != slot)
+            .filter_map(|(_, o)| o.window)
+            .collect();
+        let fresh: Vec<(HWND, PhysRect)> = self
+            .child_window_handles()
+            .into_iter()
+            .filter(|(h, _, _)| !v.before.contains(h) && !taken.contains(h))
+            .map(|(h, _, r)| (h, r))
+            .collect();
+        let boxes: Vec<PhysRect> = fresh.iter().map(|(_, r)| *r).collect();
+        let (picked, _) = overlay_windows(&[v.bounds], &boxes);
+        let found = picked.first().map(|&i| fresh[i].0);
+        if let (Some(w), Some(v)) = (found, self.state.views.get_mut(slot)) {
+            v.window = Some(w);
+        }
+        found
+    }
+
+    /// Puts the slot's rounded corners (`View::corners`) on its own window as a window region sized to its box,
+    /// or takes the region away at 0. Only when the box or the radius changed.
+    fn apply_corners(&mut self, slot: &Slot) {
+        let wants = self
+            .state
+            .views
+            .get(slot)
+            .is_some_and(|v| v.corners > 0.0 || v.region.is_some());
+        if !wants {
+            return;
+        }
+        let Some(hwnd) = self.own_window(slot) else {
+            log::info!(
+                "toolbar popup: its view's own window is not known yet (its corners stay square)"
+            );
+            return;
+        };
+        let Some(v) = self.state.views.get_mut(slot) else {
+            return;
+        };
+        let d = (v.corners * 2.0).round();
+        let d = if d.is_finite() && d > 0.0 {
+            d.min(10_000.0) as i32
+        } else {
+            0
+        };
+        let (w, h) = (v.bounds.w.max(0), v.bounds.h.max(0));
+        let want = (d > 0).then_some((w, h, d));
+        if want == v.region {
+            return;
+        }
+        let raw = hwnd.0;
+        // SAFETY: the view's own window (it lives as long as its controller, which is live); a region made here is
+        // the system's once `SetWindowRgn` takes it, and is let go here when it does not.
+        let ok = unsafe {
+            if d == 0 {
+                SetWindowRgn(raw, std::ptr::null_mut(), 1) != 0
+            } else {
+                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+                if rgn.is_null() {
+                    false
+                } else if SetWindowRgn(raw, rgn, 1) == 0 {
+                    DeleteObject(rgn as HGDIOBJ);
+                    false
+                } else {
+                    true
+                }
+            }
+        };
+        v.region = if ok { want } else { None };
+    }
+
     /// Closes the slot's view and frees its controller; the browser environment stays.
     fn drop_view(&mut self, slot: &Slot) {
         self.cancel_downloads(Some(slot));
@@ -1727,6 +1850,11 @@ impl WebHost {
                 bounds,
                 visible,
                 background: slot.is_page() && !visible,
+                zoom: 1.0,
+                corners: 0.0,
+                region: None,
+                window: None,
+                before: Vec::new(),
             },
         );
         self.ensure(slot);
@@ -2075,6 +2203,10 @@ impl WebBackend for WebHost {
     }
 
     fn set_view_bounds(&mut self, slot: &Slot, bounds: PhysRect) {
+        // An overlay's own window is looked for while it is still at its old box.
+        if !slot.is_page() {
+            let _ = self.own_window(slot);
+        }
         if let Some(v) = self.state.views.get_mut(slot) {
             v.bounds = bounds;
         }
@@ -2082,6 +2214,7 @@ impl WebBackend for WebHost {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetBounds(to_rect(bounds)) };
         }
+        self.apply_corners(slot);
         self.raise_overlays();
     }
 
@@ -2453,10 +2586,37 @@ impl WebBackend for WebHost {
     }
 
     fn set_view_zoom(&mut self, slot: &Slot, factor: f64) {
+        // Kept for a view not live yet: it takes it as it goes live (an overlay before its first navigation).
+        if let Some(v) = self.state.views.get_mut(slot) {
+            v.zoom = factor;
+        }
         if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetZoomFactor(factor) };
         }
+    }
+
+    fn set_view_corners(&mut self, slot: &Slot, radius: f64) {
+        if let Some(v) = self.state.views.get_mut(slot) {
+            v.corners = radius;
+        }
+        self.apply_corners(slot);
+    }
+
+    fn view_region(&self, slot: &Slot) -> Option<[i32; 4]> {
+        let v = self.state.views.get(slot)?;
+        v.live.as_ref()?;
+        let hwnd = v.window?;
+        let mut b = windows_sys::Win32::Foundation::RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // 0 is ERROR (no region) and 1 NULLREGION.
+        // SAFETY: a plain query on the view's own window, live with its controller; `b` is a valid out value.
+        let kind = unsafe { GetWindowRgnBox(hwnd.0, &raw mut b) };
+        (kind > 1).then_some([b.left, b.top, b.right, b.bottom])
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {

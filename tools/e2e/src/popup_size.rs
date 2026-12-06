@@ -442,6 +442,18 @@ pub fn popup_size(ctx: &Ctx) -> Result<(), String> {
         )?;
         run.wait_for("the popup at the root's own size", WAIT, shown_at(w, h))?;
         std::thread::sleep(Duration::from_millis(1200));
+        // A change of the DOM after the settle measures again: the wish must stay the root's size (a measure that
+        // took the root at the viewport's size for "not its own" flipped it to the min-content size here).
+        run.script(
+            true,
+            "const p = document.createElement('p'); p.className = 'fbpoke'; p.textContent = 'poke'; document.body.appendChild(p); 1",
+        )?;
+        std::thread::sleep(Duration::from_millis(400));
+        run.script(
+            true,
+            "document.querySelectorAll('.fbpoke').forEach((p) => p.remove()); 1",
+        )?;
+        std::thread::sleep(Duration::from_millis(400));
         let s = run.state().ok_or("no state")?;
         let log = s["extensions"]["popup_log"]
             .as_array()
@@ -490,6 +502,14 @@ pub fn popup_size(ctx: &Ctx) -> Result<(), String> {
     }
     check_box(&mut run, &s, (480.0, 600.0))?;
     check_frame(&s)?;
+    // The zoom is on before the page's first document: it saw 600 CSS px of height at its start, as unzoomed.
+    let first = run.script(true, "window.fbFirstHeight")?;
+    if first.as_f64().unwrap_or(0.0) < 599.5 {
+        return Err(format!(
+            "zoomed, at its start the popup's page saw a viewport {first} CSS px tall, not 600"
+        ));
+    }
+    println!("  zoomed, at its start the page saw {first} CSS px of height");
     shot(&run, &dir, "popup-size-zoomed", &s)?;
     let v = run.script(true, INSIDE_JS)?;
     if v["inside"] != true || v["hits"] != true {

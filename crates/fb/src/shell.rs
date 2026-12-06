@@ -2516,6 +2516,12 @@ impl Shell {
             .map(|f| f.place.rect)
     }
 
+    /// The rounded region on the open toolbar popup's view (its window's pixels), for the e2e.
+    pub fn popup_view_region(&self) -> Option<[i32; 4]> {
+        let (tab, _, _) = self.ext_popup.as_ref()?;
+        self.web.view_region(&Slot::overlay(tab))
+    }
+
     /// True once after the popup showed: the window gives it the keys then.
     pub fn take_popup_focus(&mut self) -> bool {
         std::mem::take(&mut self.popup_focus_due)
@@ -2540,6 +2546,12 @@ impl Shell {
         }
         if (place.zoom - old.zoom).abs() > 1e-9 {
             self.web.set_view_zoom(&slot, place.zoom);
+            // Still waiting out of sight: the waiting box follows the zoom, so the page's viewport stays Chrome's
+            // largest popup (800 x 600 CSS px) at the new zoom.
+            if !fit.shown {
+                self.web
+                    .set_view_bounds(&slot, waiting_box(self.ui_scale, place.zoom));
+            }
         }
         // The page lays out at its own scale: one unlike the window's (and the zoom) is worth a line.
         let raster = f64::from(dpr_milli) / 1000.0 / old.zoom.max(MIN_POPUP_ZOOM);
@@ -2581,6 +2593,9 @@ impl Shell {
         fit.shown = true;
         let r = fit.place.rect;
         self.web.set_view_bounds(&Slot::overlay(&tab), r);
+        // The view's corners are rounded as its frame's (the window draws the frame's border and shadow around it).
+        let radius = f64::from(fb_win::popup_look::geometry(self.ui_scale).0);
+        self.web.set_view_corners(&Slot::overlay(&tab), radius);
         self.popup_focus_due = self.popup.ready;
         self.note_popup(format!(
             "shown at {},{} {}x{} after {} ms ({why})",
@@ -7282,6 +7297,14 @@ mod tests {
         assert!(s.tick(t0 + POPUP_SETTLE));
         assert_eq!(fake.view(&slot).unwrap().bounds, want);
         assert_eq!(s.popup_shown(), Some(want));
+        // As it shows, its view's corners are rounded as its frame's (by the web backend, on the engine's window).
+        let radius = f64::from(fb_win::popup_look::geometry(2.25).0);
+        assert!(radius > 0.0);
+        assert!(
+            fake.calls()
+                .contains(&Call::ViewCorners(slot.clone(), radius))
+        );
+        assert!((fake.view(&slot).unwrap().corners - radius).abs() < 1e-9);
         // A change of the page's size later moves the box at once (it shows already).
         popup_says(&mut s, sized(480, 400));
         let now = popup_place(anchor, page, (480, 400), 2.25).rect;
@@ -7323,10 +7346,21 @@ mod tests {
                 .iter()
                 .any(|c| matches!(c, Call::ViewZoom(v, z) if *v == slot && *z < 1.0))
         );
+        // The zoom is the view's before it is live (the backend keeps it for its first document), and the waiting
+        // box is sized for it, so the page's first viewport is 800 x 600 CSS px.
+        let first = popup_place(anchor, page, (POPUP_W as u32, POPUP_H as u32), 2.25);
+        let v = fake.view(&slot).unwrap();
+        assert!((v.zoom - first.zoom).abs() < 1e-9 && first.zoom < 1.0);
+        assert_eq!(v.bounds, waiting_box(2.25, first.zoom));
         popup_says(&mut s, sized(480, 600));
         let p = popup_place(anchor, page, (480, 600), 2.25);
         assert!(p.zoom < 1.0);
+        assert!((p.zoom - first.zoom).abs() > 1e-9);
         assert!(fake.calls().contains(&Call::ViewZoom(slot.clone(), p.zoom)));
+        // Its zoom changed while it waits: the waiting box follows it.
+        let v = fake.view(&slot).unwrap();
+        assert!((v.zoom - p.zoom).abs() < 1e-9);
+        assert_eq!(v.bounds, waiting_box(2.25, p.zoom));
         assert!(p.rect.bottom() <= page.bottom());
         // Sized but its load never told: it shows after the longer wait.
         let t0 = Instant::now();
@@ -7341,6 +7375,10 @@ mod tests {
         assert!(!s.tick(t0 + POPUP_SIZED_WAIT));
         assert!(s.tick(t0 + POPUP_WAIT));
         assert!(fake.view(&slot).unwrap().bounds.right() > 0);
+        // It shows at the default box, zoomed for it (the zoom was set as it opened, never changed after).
+        let v = fake.view(&slot).unwrap();
+        assert_eq!(v.bounds, first.rect);
+        assert!((v.zoom - first.zoom).abs() < 1e-9);
         assert!(
             s.popup_log()
                 .last()

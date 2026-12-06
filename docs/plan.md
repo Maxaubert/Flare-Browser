@@ -689,9 +689,13 @@ Root causes (checked 2026-12-06 with Bitwarden 2026.11.0 from the store, headles
 Scope:
 - Size from content, as Chrome sizes an action popup: `fb_web::sizer` runs a script in an isolated world of the popup's
   document (a DevTools binding, `fbPopupSize`, is its only way to the app; web messages stay off). It measures the
-  root's min-content width and its height at that width (the root's `width`/`height` set for one synchronous layout and
-  put back), at once, at `load`, a few times in the first second and after any DOM or box change (`MutationObserver`,
-  `ResizeObserver`, at most every 40 ms), and says it only when it changes (the scroll of each box the person scrolled is put back after the measure) (`WebEvent::ContentSize`, clamped to Chrome's
+  root's min-content width and its height at that width (the root's `width`/`height` overridden for one synchronous
+  layout through a style sheet of the script's own world that the document adopts, empty between measures, so no
+  attribute of the page changes and the page's observers see nothing), at once, at `load`, a few times in the first
+  second and after any DOM or box change (`MutationObserver`, `ResizeObserver`, 40 ms after a change, about 4 times a
+  second at most for a page that changes all the time). A root with a size of its own in its style (a px `width` or
+  `height`, read with `computedStyleMap`, not from its box, which equals the viewport once the popup took it) keeps it.
+  It says the size only when it changes (the scroll of each box the person scrolled is put back after the measure) (`WebEvent::ContentSize`, clamped to Chrome's
   25..800 x 25..600). The box is that times the window's scale, rounded up, so the viewport is exactly the box and holds
   the whole wish.
 - The popup is not a tab: before the popup's first navigation a script for each new document
@@ -705,13 +709,17 @@ Scope:
   has stayed the same for 120 ms after the load (or 1 s after a size with no load, or 2.5 s with no size, at the default
   360 x 480). Then it takes the keys. Later changes move the box at once.
 - A page area too short (or narrow) for the box zooms the popup's page out to fit (`set_view_zoom`, at least 0.25):
-  nothing is cut.
+  nothing is cut. The host keeps a zoom asked for before the view is live and sets it before the first navigation, so
+  the first document sees the waiting box's 800 x 600 CSS px; a zoom that changes while the popup waits resizes the
+  waiting box with it.
 - Anchor: right under its button, its left edge at the button's when it fits in the page area, else its right edge at
-  the button's (near the window's right edge), kept inside the page area. It closes when the window moves (its frame
-  does not follow, and goes at once) or the page area moves.
+  the button's (near the window's right edge), kept inside the page area. Left edge first differs from PR 16 and from
+  Chrome, which align the right edge (open question for Max). It closes when the window moves (a subclass of the main
+  window hides the frame at the move itself; the window's position check then closes the popup) or the page area moves.
 - Frame (`crates/fb/src/popup_frame.rs`, its look in `fb_win::popup_look`): the view is a child window, and DWM's
   corner preference and shadow exist for top-level windows only, so: the view's window gets a rounded region (radius
-  8 logical px), and an owned, layered, click-through, no-activate window around it draws a 1 px border (the theme's
+  8 logical px; `WebBackend::set_view_corners`, put on by `fb-web` on the view's own window, found as the one that
+  hides when its new controller is hidden, and following its box), and an owned, layered, click-through, no-activate window around it draws a 1 px border (the theme's
   divider over its menu fill) and a soft shadow (20 logical px margin). It follows the box and goes with the popup.
 - The popup log says each size, its box and zoom, and when and why it showed.
 
@@ -720,16 +728,17 @@ Tests:
   225 % is 1080 x 1350; a too-short page area zooms and never cuts, down to 0.25; the popup waits out of sight at 800 x 600 CSS px, follows
   each size, shows once settled (or after its waits) and then takes the keys; the same size changes nothing; the window
   moving closes it; a size for no popup is dropped. `fb_web::sizer`: the payload clamped to Chrome's limits, only our
-  binding heard, the script puts the root back. `fb_win::popup_look`: clear over the box, the border at its edge, the
-  shadow outside and lower. `popup_frame`: the view's window found within 2 px.
+  binding heard. The zoom is the view's before it is live, the waiting box is sized for it and follows a zoom change
+  while waiting; a popup with no size in a short window shows at the default box at that zoom; the shown view gets its
+  rounded corners. `fb_win::popup_look`: clear over the box, the border at its edge, the shadow outside and lower.
 - E2E `ext-popup-size` (a probe sized like Bitwarden, `tools/e2e/fixtures/ext-size`): 480 x 600 CSS px, box = wish x scale
   x zoom, viewport x `devicePixelRatio` = box, first shown at its final box, its page saw 600 CSS px of height at its start; the menu at the right edge and the dialog at
   the bottom right with its X fully inside and hit at their centres; root min-height 300 gives a 300 px box at once; no
-  width of its own gives its min-content (narrow, as Chrome) and its width back gives 480 x 600 again; a root with its own size (700 x 500, 800 x 600) settles at it with one size, no
-  flapping; the frame and the
+  width of its own gives its min-content (narrow, as Chrome) and its width back gives 480 x 600 again; a root with its own size (700 x 500, 800 x 600) settles at it with one size and keeps it
+  across a DOM change after the settle (no flapping); the frame and the
   view's rounded region following each box; a list scrolled to 300 keeps its scroll across a change; the frame window owned, layered, click-through,
   no-activate, around the box with its margin, the view's region rounded; a 480 px tall window zooms the popup (0.74)
-  with the menu and dialog still inside. Shots `popup-size-*.png` (the window read with `PrintWindow`, the frame drawn
+  with the menu and dialog still inside, and its page saw 600 CSS px of height at its start. Shots `popup-size-*.png` (the window read with `PrintWindow`, the frame drawn
   over it from `popup_look`, since a layered window's pixels cannot be read back).
 - By hand, headless, network: `fb-e2e --store-id nngceckbapebfimnlniiiahkandclblb ext-popup-size` with the real
   Bitwarden: asks 480 x 600, box 1080 x 1350 at 225 %, body and overlays inside, frame and rounded region (the shot
@@ -743,6 +752,9 @@ Known gaps:
 - The frame window is above the main window, so for the moment a popup is open it is also above a detached terminal
   window over that spot.
 - The frame's shadow can reach past the main window's edge when the popup sits at it (the frame is its own window).
+- The frame window's drawn pixels and the view's real clipping are not read back: the e2e checks the frame's styles,
+  its box and the region's box, and the shots draw the frame again from `popup_look`.
+- A root with an `!important` inline `width` or `height` wins over the measure's sheet (its own size is then measured).
 - `chrome.extension.getViews({type: 'popup'})` still does not list our popup (Edge's extension system sees a tab).
 
 Acceptance checks:

@@ -850,7 +850,7 @@ impl Ctl {
     }
 
     /// The frame around the toolbar popup follows it (PR 17): it shows with the popup, follows its box (its size
-    /// follows the page) and goes with it. The view's rounded corners are tried again until its window has the box.
+    /// follows the page) and goes with it. The view's own rounded corners are `fb-web`'s (`set_view_corners`).
     fn sync_popup_frame(&mut self, scale: f32) {
         let want = self.shell.popup_shown().map(|r| (r.x, r.y, r.w, r.h));
         match (want, self.popup_frame.as_mut()) {
@@ -860,7 +860,7 @@ impl Ctl {
                 }
             }
             (Some(r), Some(f)) => {
-                if (f.rect != r || (f.scale - scale).abs() > f32::EPSILON || !f.rounded)
+                if (f.rect != r || (f.scale - scale).abs() > f32::EPSILON)
                     && let Err(why) = f.update(self.hwnd, r, scale)
                 {
                     log::warn!("extensions: the toolbar popup's frame: {why}");
@@ -870,7 +870,7 @@ impl Ctl {
                 Ok(f) => {
                     log::info!(
                         "extensions: the toolbar popup's frame shows (view's corners rounded: {})",
-                        f.rounded
+                        self.shell.popup_view_region().is_some()
                     );
                     self.popup_frame = Some(f);
                 }
@@ -1521,7 +1521,9 @@ impl Ctl {
             popup_frame: self
                 .popup_frame
                 .as_ref()
-                .map_or(serde_json::Value::Null, |f| f.facts(self.hwnd)),
+                .map_or(serde_json::Value::Null, |f| {
+                    f.facts(self.hwnd, self.shell.popup_view_region())
+                }),
             address: app.get_draft().to_string(),
             address_focused: app.get_address_focused(),
             page_rect: (
@@ -3560,12 +3562,6 @@ fn start(
                 // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
                 if c.shell.take_popup_focus() {
                     c.apply(vec![UiAct::FocusPopup]);
-                }
-                // The view's rounded corners, tried again until its window has the box (no sync needed for that).
-                if c.popup_frame.as_ref().is_some_and(|f| !f.rounded)
-                    && let Some(app) = c.app.upgrade()
-                {
-                    c.sync_popup_frame(app.window().scale_factor());
                 }
                 if !e2e && c.shell.walking() && !ctrl_held() {
                     c.shell.ctrl_released();

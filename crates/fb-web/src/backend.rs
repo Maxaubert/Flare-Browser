@@ -727,6 +727,14 @@ pub trait WebBackend {
     /// Sets the browser's own zoom of the view in `slot` (PR 17: a toolbar popup taller than the page area is
     /// zoomed out to fit, so nothing of it is cut).
     fn set_view_zoom(&mut self, slot: &Slot, factor: f64);
+    /// Rounds the corners of the overlay view in `slot` to `radius` device pixels (a window region on the view's own
+    /// window, that follows its box; 0: square again). PR 17: the toolbar popup's frame. A page view stays square.
+    fn set_view_corners(&mut self, _slot: &Slot, _radius: f64) {}
+    /// The rounded region the view in `slot` has now, `[left, top, right, bottom]` in its window's pixels (the e2e
+    /// reads it). None: no region, or no window known.
+    fn view_region(&self, _slot: &Slot) -> Option<[i32; 4]> {
+        None
+    }
     /// Runs a script in the page; answered by `WebEvent::Script`. The app's own scripts only, never
     /// text from a page or a caller (the e2e hook reads facts of the page with it).
     fn run_script(&mut self, tab: &str, id: u64, js: &str) {
