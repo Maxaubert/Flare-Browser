@@ -19,7 +19,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
 use std::thread::JoinHandle;
 use std::time::Duration;
-#[cfg(any(windows, test))]
 use std::time::Instant;
 
 #[cfg(windows)]
@@ -593,6 +592,42 @@ impl std::fmt::Display for HandoffError {
     }
 }
 
+/// How a second launch ends.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SecondLaunch<G> {
+    /// The running instance took the hand-off.
+    HandedOff,
+    /// The running instance ended meanwhile (it was quitting): this launch holds the lock now and runs as the first.
+    First(G),
+    /// Neither: why.
+    Failed(String),
+}
+
+/// A second launch: the hand-off is tried for `step` at a time (`send`); when no instance answers, the lock is
+/// tried again (`acquire`, `Some` when this launch got it), until `total` has passed. A launch during the first
+/// instance's quit (its hand-off pipe already closed, its lock held until it ends) used to try the pipe for 5 s and
+/// give up, opening nothing (audit 2026-12-06, 28). A server that is not this user (`Untrusted`) is never retried.
+pub fn second_launch<G>(
+    mut send: impl FnMut(Duration) -> Result<(), HandoffError>,
+    mut acquire: impl FnMut() -> Result<Option<G>, String>,
+    step: Duration,
+    total: Duration,
+) -> SecondLaunch<G> {
+    let t0 = Instant::now();
+    loop {
+        match send(step) {
+            Ok(()) => return SecondLaunch::HandedOff,
+            Err(HandoffError::Untrusted(m)) => return SecondLaunch::Failed(m),
+            Err(HandoffError::Failed(m)) => match acquire() {
+                Ok(Some(guard)) => return SecondLaunch::First(guard),
+                Ok(None) if t0.elapsed() < total => {}
+                Ok(None) => return SecondLaunch::Failed(m),
+                Err(e) => return SecondLaunch::Failed(e),
+            },
+        }
+    }
+}
+
 #[cfg(windows)]
 pub fn send_handoff(
     names: &InstanceNames,
@@ -728,6 +763,60 @@ mod tests {
     /// How long the server thread waits before its first `ConnectNamedPipe` (tests only; each
     /// nextest test is its own process, so one test setting it touches no other).
     pub(super) static FIRST_CONNECT_DELAY_MS: AtomicU64 = AtomicU64::new(0);
+
+    /// Audit 2026-12-06, 28: a launch while the first instance quits (no pipe, the lock still held) waits for the
+    /// lock and runs as the first, instead of giving up.
+    #[test]
+    fn a_launch_during_the_quit_runs_as_the_first_once_the_lock_is_free() {
+        let step = Duration::from_millis(1);
+        // The pipe is gone; the lock frees at the third look.
+        let mut looks = 0;
+        let r = second_launch(
+            |_| Err(HandoffError::Failed("no pipe".into())),
+            || {
+                looks += 1;
+                Ok((looks >= 3).then_some("guard"))
+            },
+            step,
+            Duration::from_secs(30),
+        );
+        assert_eq!(r, SecondLaunch::First("guard"));
+        assert_eq!(looks, 3);
+        // A running instance takes it at once, and the lock is never asked for.
+        let r = second_launch(
+            |_| Ok(()),
+            || -> Result<Option<()>, String> { panic!() },
+            step,
+            step,
+        );
+        assert_eq!(r, SecondLaunch::HandedOff);
+        // Another user's server: never retried, never run as the first.
+        let r = second_launch(
+            |_| Err(HandoffError::Untrusted("other user".into())),
+            || -> Result<Option<()>, String> { panic!("the lock is never tried") },
+            step,
+            Duration::from_secs(30),
+        );
+        assert_eq!(r, SecondLaunch::Failed("other user".into()));
+        // A first instance that never ends: given up after the total.
+        let t0 = Instant::now();
+        let r = second_launch(
+            |_| Err(HandoffError::Failed("no pipe".into())),
+            || Ok(None::<()>),
+            step,
+            Duration::from_millis(50),
+        );
+        assert_eq!(r, SecondLaunch::Failed("no pipe".into()));
+        assert!(t0.elapsed() >= Duration::from_millis(50));
+        // The lock cannot be made at all.
+        let r = second_launch(
+            |_| Err(HandoffError::Failed("no pipe".into())),
+            || Err::<Option<()>, _>("CreateMutexW failed".to_string()),
+            step,
+            Duration::from_secs(30),
+        );
+        assert_eq!(r, SecondLaunch::Failed("CreateMutexW failed".into()));
+    }
 
     #[test]
     fn a_big_handoff_is_split_under_the_caps_and_loses_no_argument() {

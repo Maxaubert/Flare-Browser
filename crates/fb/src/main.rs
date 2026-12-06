@@ -30,6 +30,7 @@ mod popup_frame;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod rc_text;
+mod settings_file;
 mod shell;
 mod shield;
 mod side_slide;
@@ -54,7 +55,7 @@ use fb_web::host::{HostConfig, WebHost, installed_runtime};
 use fb_web::{Sink, WebEvent};
 use fb_win::job::Job;
 use fb_win::session_end::SessionEndWatch;
-use fb_win::single_instance::{self, Acquired, Handoff};
+use fb_win::single_instance::{self, Acquired, Handoff, SecondLaunch};
 use fb_win::window_state::{NormalBounds, Observed, WindowState, WindowStateStore};
 use fb_win::{dwm, monitors, names, paths, resize_edges, window_app_id, window_park};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -129,7 +130,16 @@ fn main() -> ExitCode {
     let instance = single_instance::instance_names(&profile);
     let _guard = match single_instance::acquire(&instance) {
         Ok(Acquired::First(guard)) => Some(guard),
-        Ok(Acquired::Second) => return hand_off(&instance),
+        Ok(Acquired::Second) => match hand_off(&instance) {
+            SecondLaunch::HandedOff => return ExitCode::SUCCESS,
+            SecondLaunch::Failed(_) => return ExitCode::FAILURE,
+            SecondLaunch::First(guard) => {
+                log::info!(
+                    "the running instance ended during the hand-off: this launch runs as the first"
+                );
+                Some(guard)
+            }
+        },
         Err(e) => {
             log::warn!("the single-instance lock: {e}");
             None
@@ -157,24 +167,40 @@ fn init_log(profile: &Path) {
     let _ = b.try_init();
 }
 
-/// A second launch: hand the address to the first instance and end.
-fn hand_off(instance: &single_instance::InstanceNames) -> ExitCode {
+/// How long one try of the hand-off waits for the running instance's pipe.
+const HANDOFF_STEP: Duration = Duration::from_secs(1);
+/// How long a second launch keeps trying: the hand-off, or the lock of an instance that is quitting (its engine may
+/// take [`ENGINE_EXIT_LIMIT`] and its files a few seconds more).
+const HANDOFF_TOTAL: Duration = Duration::from_secs(20);
+
+/// A second launch: hand the address to the first instance and end; or, when that instance is quitting (its pipe is
+/// gone, its lock still held), wait for its lock and run as the first.
+fn hand_off(
+    instance: &single_instance::InstanceNames,
+) -> SecondLaunch<single_instance::InstanceGuard> {
     let h = Handoff {
         cwd: std::env::current_dir()
             .map(|d| d.to_string_lossy().into_owned())
             .unwrap_or_default(),
         args: std::env::args().collect(),
     };
-    match single_instance::send_handoff(instance, &h, Duration::from_secs(5)) {
-        Ok(()) => {
-            log::info!("handed off to the running instance");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            log::error!("the hand-off failed: {e:?}");
-            ExitCode::FAILURE
-        }
+    let r = single_instance::second_launch(
+        |wait| single_instance::send_handoff(instance, &h, wait),
+        || {
+            single_instance::acquire(instance).map(|a| match a {
+                Acquired::First(guard) => Some(guard),
+                Acquired::Second => None,
+            })
+        },
+        HANDOFF_STEP,
+        HANDOFF_TOTAL,
+    );
+    match &r {
+        SecondLaunch::HandedOff => log::info!("handed off to the running instance"),
+        SecondLaunch::Failed(e) => log::error!("the hand-off failed: {e}"),
+        SecondLaunch::First(_) => {}
     }
+    r
 }
 
 /// The window's HWND, when it has one.
