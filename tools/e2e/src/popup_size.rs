@@ -324,6 +324,14 @@ pub fn popup_size(ctx: &Ctx) -> Result<(), String> {
     println!("  {shown}");
     check_box(&mut run, &s, (480.0, 600.0))?;
     check_frame(&s)?;
+    // At its start the page saw a popup's room, not one pixel (Bitwarden picks its layout from it).
+    let first = run.script(true, "window.fbFirstHeight")?;
+    if first.as_f64().unwrap_or(0.0) < 599.5 {
+        return Err(format!(
+            "at its start the popup's page saw a viewport {first} CSS px tall, not 600"
+        ));
+    }
+    println!("  at its start the page saw {first} CSS px of height");
     shot(&run, &dir, "popup-size-open", &s)?;
 
     // Its menu and dialog stay inside, and can be clicked.

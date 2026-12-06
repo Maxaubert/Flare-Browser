@@ -360,18 +360,29 @@ pub fn popup_place(anchor: PhysRect, page: PhysRect, css: (u32, u32), scale: f32
     }
 }
 
-/// The box a toolbar popup waits in until its size is known: one device pixel at its top left corner (see
-/// [`Shell::ext_action`]).
-pub fn waiting_box(r: PhysRect) -> PhysRect {
-    PhysRect {
-        x: r.x,
-        y: r.y,
-        w: 1.min(r.w),
-        h: 1.min(r.h),
-    }
+/// The box a toolbar popup waits in until its size is known (see [`Shell::ext_action`]): as big as the biggest popup
+/// (Chrome's 800 x 600 CSS px at `scale` and the place's `zoom`), so a page that reads its viewport at the start sees a
+/// popup's room, as in Chrome, where the popup's viewport grows with its page (Bitwarden picks a shorter layout below
+/// 600 px). It sits just past the client area's top left corner: shown (a hidden page's timers are slowed to about
+/// once a second) but out of sight. Checked 2026-12-06: the probe's 60 ms timer still runs there.
+pub fn waiting_box(scale: f32, zoom: f64) -> PhysRect {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        f64::from(scale.clamp(0.5, 4.0))
+    } else {
+        1.0
+    };
+    let px = |css: u32| {
+        let v = (f64::from(css) * scale * zoom.clamp(MIN_POPUP_ZOOM, 1.0)).ceil();
+        if v.is_finite() { v as i32 } else { 1 }
+    };
+    let (w, h) = (px(MAX_POPUP_CSS.0), px(MAX_POPUP_CSS.1));
+    PhysRect { x: -w, y: -h, w, h }
 }
 
-/// How the open toolbar popup is sized and when it shows (PR 17): it opens one pixel big (it does not show), follows the
+/// Chrome's largest action popup, CSS px.
+pub const MAX_POPUP_CSS: (u32, u32) = (800, 600);
+
+/// How the open toolbar popup is sized and when it shows (PR 17): it opens out of sight (not hidden), follows the
 /// size its page says ([`WebEvent::ContentSize`]), and shows once that size has settled after the page's load (or
 /// after [`POPUP_SIZED_WAIT`], or [`POPUP_WAIT`] with no size at all).
 #[derive(Clone, Debug)]
@@ -2441,7 +2452,7 @@ impl Shell {
         );
         let rect = place.rect;
         self.note_popup(format!(
-            "open {url} at {},{} {}x{} (one pixel big until its size is known; button at {},{} {}x{}, page area {},{} {}x{}, \
+            "open {url} at {},{} {}x{} (out of sight until its size is known; button at {},{} {}x{}, page area {},{} {}x{}, \
              scale {})",
             rect.x,
             rect.y,
@@ -2467,10 +2478,14 @@ impl Shell {
             opened: now,
             changed: now,
         });
-        // Shown but one pixel big until then, not hidden: a hidden page's timers are slowed to about once a second,
+        // Shown but out of sight until then, not hidden: a hidden page's timers are slowed to about once a second,
         // so a page that sets its size from a timer (the e2e's probe) would say it late.
-        self.web
-            .open_view(&Slot::overlay(&tab), &url, waiting_box(rect), true);
+        self.web.open_view(
+            &Slot::overlay(&tab),
+            &url,
+            waiting_box(self.ui_scale, place.zoom),
+            true,
+        );
         if place.zoom < 1.0 {
             self.web.set_view_zoom(&Slot::overlay(&tab), place.zoom);
         }
@@ -7125,9 +7140,11 @@ mod tests {
             v.url,
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html"
         );
-        // It opens one pixel big at the default size's corner, under its button (PR 17).
+        // It opens out of sight at the biggest popup's size (PR 17); its place is under its button.
         let def = popup_place(anchor, rect(800), (POPUP_W as u32, POPUP_H as u32), 1.0).rect;
-        assert_eq!(v.bounds, waiting_box(def));
+        assert_eq!(v.bounds, waiting_box(1.0, 1.0));
+        assert_eq!((v.bounds.w, v.bounds.h), (800, 600));
+        assert!(v.bounds.right() <= 0 && v.bounds.bottom() <= 0);
         assert_eq!(def.right(), anchor.right());
         assert_eq!(def.y, rect(800).y);
         // The engine's key hook gives the app Escape from the popup view.
@@ -7247,16 +7264,17 @@ mod tests {
         };
         let slot = Slot::overlay("t1");
         s.ext_action(0, anchor);
-        assert_eq!(fake.view(&slot).unwrap().bounds.w, 1);
+        assert_eq!(fake.view(&slot).unwrap().bounds, waiting_box(2.25, 1.0));
         assert!(s.popup_shown().is_none());
         // Bitwarden's first measure (before its width is set), then its own size a moment later.
         popup_says(&mut s, sized(120, 600));
         popup_says(&mut s, popup_loaded());
         popup_says(&mut s, sized(480, 600));
         let want = popup_place(anchor, page, (480, 600), 2.25).rect;
-        // Not yet: it stays one pixel big until it shows.
+        // Not yet: it stays out of sight, at the biggest popup's size, until it shows.
         let waiting = fake.view(&slot).unwrap().bounds;
-        assert_eq!((waiting.w, waiting.h), (1, 1));
+        assert_eq!((waiting.w, waiting.h), (1800, 1350));
+        assert!(waiting.right() <= 0 && waiting.bottom() <= 0);
         assert_eq!((want.w, want.h), (1080, 1350));
         // It shows only once the size stayed the same for a moment after the load.
         let t0 = Instant::now();
@@ -7322,7 +7340,7 @@ mod tests {
         popup_says(&mut s, popup_loaded());
         assert!(!s.tick(t0 + POPUP_SIZED_WAIT));
         assert!(s.tick(t0 + POPUP_WAIT));
-        assert!(fake.view(&slot).unwrap().bounds.w > 1);
+        assert!(fake.view(&slot).unwrap().bounds.right() > 0);
         assert!(
             s.popup_log()
                 .last()

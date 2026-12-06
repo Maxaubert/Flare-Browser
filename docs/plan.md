@@ -698,7 +698,10 @@ Scope:
   (`Page.addScriptToEvaluateOnNewDocument`, with the Page domain on) makes `chrome.tabs.getCurrent()` answer `undefined`,
   as Chrome does in a popup. `AddScriptToExecuteOnDocumentCreated` did not run in the extension's page in our checks,
   and a script added after the navigation started missed the first document.
-- It opens one device pixel big (not hidden: a hidden page's timers slow to about once a second) and shows once its size
+- It opens out of sight, just past the client area's top left corner, at the biggest popup's size (800 x 600 CSS px at the
+  window's scale): not hidden, since a hidden page's timers slow to about once a second, and not small, since Bitwarden
+  reads `innerHeight` at its start and below 600 picks a shorter layout (`body-3xs` at 240 px, seen with a one pixel
+  box; Chrome's popup viewport grows with its page). It shows once its size
   has stayed the same for 120 ms after the load (or 1 s after a size with no load, or 2.5 s with no size, at the default
   360 x 480). Then it takes the keys. Later changes move the box at once.
 - A page area too short (or narrow) for the box zooms the popup's page out to fit (`set_view_zoom`, at least 0.25):
@@ -714,13 +717,13 @@ Scope:
 
 Tests:
 - Unit (`shell.rs`): the box is the wish times the scale rounded up, under the button (left or right edge), 480 x 600 at
-  225 % is 1080 x 1350; a too-short page area zooms and never cuts, down to 0.25; the popup waits one pixel big, follows
+  225 % is 1080 x 1350; a too-short page area zooms and never cuts, down to 0.25; the popup waits out of sight at 800 x 600 CSS px, follows
   each size, shows once settled (or after its waits) and then takes the keys; the same size changes nothing; the window
   moving closes it; a size for no popup is dropped. `fb_web::sizer`: the payload clamped to Chrome's limits, only our
   binding heard, the script puts the root back. `fb_win::popup_look`: clear over the box, the border at its edge, the
   shadow outside and lower. `popup_frame`: the view's window found within 2 px.
 - E2E `ext-popup-size` (a probe sized like Bitwarden, `tools/e2e/fixtures/ext-size`): 480 x 600 CSS px, box = wish x scale
-  x zoom, viewport x `devicePixelRatio` = box, first shown at its final box; the menu at the right edge and the dialog at
+  x zoom, viewport x `devicePixelRatio` = box, first shown at its final box, its page saw 600 CSS px of height at its start; the menu at the right edge and the dialog at
   the bottom right with its X fully inside and hit at their centres; root min-height 300 gives a 300 px box at once; no
   width of its own gives its min-content (narrow, as Chrome) and its width back gives 480 x 600 again, the frame and the
   view's rounded region following each box; a list scrolled to 300 keeps its scroll across a change; the frame window owned, layered, click-through,
