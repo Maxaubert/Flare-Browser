@@ -1,0 +1,26 @@
+# Weekly update PRs for the pinned crates and the SHA-pinned actions (audit 2026-12-06, finding 17; the pattern of
+# Flare's dependabot.yml). The crates are pinned with `=` (build rule 9): Dependabot proposes the bump and rewrites the
+# pin. The actions are pinned to commit SHAs with a version comment: Dependabot updates both. Minor and patch bumps
+# come as one grouped PR per ecosystem; a major bump comes as its own PR, so one that needs code changes never blocks
+# the small ones. Dependabot never merges: each PR goes through CI and Max's yes like any other.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
