@@ -104,6 +104,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - E2E: `cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe [filters]` (`--list`, `--keep`)
 - A real extension, by hand only: `--real-ext <crx, zip or folder> ext-real` (fetched into a scratch folder,
   never committed, never in CI). Results: [docs/extension-probe.md](docs/extension-probe.md).
+- Real focus, headless: `pwsh -NoProfile -File tools/e2e/hidden.ps1 <fb-e2e.exe> --exe <FlareBrowser.exe> [args]` runs
+  the runner on a hidden Windows desktop, where `Needs::HiddenDesktop` scenarios (`ext-popup-focus`) run with
+  `--e2e-focus`. Upgrade checks: `--old-exe <older FlareBrowser.exe>`; a store extension: `--store-id <id>` (network).
 - The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit`,
   `script.json` (one script to run in the page or the popup view) and `cmd.json` (one key or click, run through
   the same handler as the person's; never system input). `keys`, `type-here`, `press`, `click-suggestion` and `click-page`

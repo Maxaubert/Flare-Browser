@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Fourteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 on 2026-12-06). Each one is a branch stacked on the one before it.
+Sixteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14, PR 15 and PR 16 on 2026-12-06). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -53,6 +53,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 13 | `feat/centered-urlbar` | Ctrl+L opens a centered address bar over the dimmed page, with "Switch to tab". |
 | 14 | `fix/store-button-and-popups` | The store's own button installs through a Chrome-like dialog; no flash on Get extensions; popups stay open. |
 | 15 | `fix/omni-position-flash` | The centered bar's top at 35 %; no flash when the bar first opens. |
+| 16 | `fix/popup-and-pages-nav` | The internal pages act as pages of the tab; the toolbar popup's log and focus tests. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -576,6 +577,62 @@ Acceptance checks:
 - The gates of build rule 11 pass; `omni-first-open` and `omni-cover` pass.
 - Before the merge, with Max's yes to put a window on screen: Ctrl+L, Ctrl+H and the tab menu on a real screen, first
   open after the start and after a navigation, looked at by eye for a flash or a bar hidden behind the cover.
+
+### PR 16: `fix/popup-and-pages-nav`
+
+Asked for by Max on 2026-12-06: "bitwarden extension still don't work, it doesn't open the panel", and "when you're on
+the extension page you can't get away from it ... it's just a normal page like any other". Based on PR 15
+(`fix/omni-position-flash`).
+
+Internal pages (history, downloads, shield, extensions). Root cause: a navigation closed only the history page, Back
+and Forward closed none, another tab in front left the shield open, and opening one page left another open. Now they
+act as pages of the tab (`Shell::go`, `go_to`, `front_changed`, `InternalPage`, `LeftPage` in `shell.rs`):
+- A navigation from any source (Ctrl+L and Enter, the toolbar field, a suggestion, a bookmark, a history row) closes
+  the page and goes there. Enter on the page's own name in the field does nothing.
+- Back closes the page and shows the tab's page under it (no navigation). Forward closes it and goes forward when the
+  tab can. Back from a page a navigation reached from an internal page shows that internal page again, until another
+  navigation in the tab.
+- Another tab in front, or a new tab, closes any page (the shield too). One page is open at a time.
+- While a page is up the address field and the window title show its name ("History", "Downloads", "Shield",
+  "Extensions"), with no lock and no star, and Back is on.
+- The toolbar field showed the address before after a Back or Forward (also on `main`): Slint's `changed url` runs only
+  at the field's next frame. `Ctl::sync` now sets the field when it does not hold the keys.
+
+Toolbar popup (Bitwarden). Not reproduced headless: an extension installed and pinned by the `main` build (929465c),
+then clicked with this build, opens its popup, which stays open with content. Checked with the fixture and with the
+real Bitwarden 2026.11.0 from the store, on the hidden desktop with real focus: the popup holds the keys
+(`document.hasFocus()`) and is drawn (pixels, 0 % of its box showing the page under it). The registry entry after the
+upgrade is sound (engine id, pinned, enabled, popup page). Max's log has no popup lines, because the old code logged
+none. Shipped to find it on his PC:
+- A popup log with a reason for each open, refusal and close (`Shell::popup_log`, in `fb.log` at info level as
+  "toolbar popup: ..." and in the e2e state).
+- `--e2e-focus` (with `--e2e`): the window takes the keys for real, refused on the person's own desktop.
+  `tools/e2e/hidden.ps1` runs the runner on a hidden Windows desktop (`HiddenDesktop.cs`), where scenarios marked
+  `Needs::HiddenDesktop` run; elsewhere they skip.
+- Runner options `--old-exe <exe>` (the build that installs first) and `--store-id <id>` (a real store extension,
+  network, by hand).
+
+Tests:
+- Unit (`shell.rs`): the page's name in the field and Back on, typing over it, the centered bar, Enter on the name,
+  Back and Forward from a page, a new tab and another tab, Back to the page from a navigation and its end, one page at
+  a time, a bookmark and a history row, and the popup log's reasons.
+- E2E `pages-leave`: for each of the four pages, Back (key and button), Forward (key and button), Ctrl+L and Enter, the
+  toolbar field and Enter, a suggestion, a bookmark, a new tab and "Switch to tab" leave it, live, with the field
+  showing the address; Back from there shows the page again. Plain Back and Forward update the field.
+- E2E `ext-upgrade-popup`: the fixture installed by `--old-exe` (else this build), clicked by this one: the popup stays
+  open 1.5 s with content and is drawn; Escape closes it; a hover then a click opens it. `ext-popup-focus`
+  (hidden desktop only): the same with real focus, and the popup holds the keys.
+
+Known gaps:
+- The Bitwarden cause on Max's PC is not found. Needs his `fb.log` "toolbar popup" lines after one click.
+- Not covered headless: a physical mouse click, the toolbar tooltip over the page, placement on a real screen, and
+  Bitwarden's own state (account, lock).
+- The internal pages are still overlays over the tab's view, not documents in the tab's history. Back from a page shows
+  the page under it, never a step of the tab's history before it.
+
+Acceptance checks:
+- The gates of build rule 11 pass; `pages-leave` and `ext-upgrade-popup` pass.
+- Max: one click on Bitwarden's button, then the `toolbar popup` lines of `%APPDATA%\FlareBrowser\logs\fb.log`.
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
