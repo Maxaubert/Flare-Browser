@@ -471,7 +471,11 @@ Scope:
   document, made once its DOM is loaded), with a DevTools binding as its only way to the app. It takes the person's
   trusted click on the button (the page's own handler never sees it) and keeps the label right: "Add to Chrome", or
   "Remove from Chrome" for an installed one. The id is the tab's address as the shell knows it, never one the page
-  names. The Runtime domain is on only while the page is on the store.
+  names. The Runtime domain goes on when a navigation to the store starts and off once a document elsewhere
+  commits (a navigation that never commits keeps the store's binding). The shell answers a bridge only while the
+  tab is at a store page, and lets a tab's context go once it leaves the store. A store page back from the
+  back/forward cache asks again. Banner buttons with English words ("Switch to Chrome", "Install Chrome") are never
+  taken over.
 - The install prompt is a compact dialog over the page (`ui/ext_dialog.slint`), for the store's button and the
   extensions page's field alike: the extension's icon, its real name (`__MSG_` filled in from `_locales` for the
   Windows UI languages, then `default_locale`, `fb_ext::locales`), Chrome's permission warnings, grouped and with no
@@ -480,8 +484,10 @@ Scope:
   "Cancel". Escape cancels; Enter does nothing. A click while the dialog is open (getting ready, or asking) opens no
   second one; a remove from the store's button asks first. The same version of a store extension is never asked
   again; a newer one shows as an update.
-- After an install a bubble under the toolbar's extensions says "<name> was added" for 5 s. New extensions with a
-  button are pinned.
+- After an install a bubble under the toolbar's extensions says "<name> was added" for 5 s. It covers the page with
+  its still, so it ends at once on a click on it or on the page, a key, a toolbar button, another overlay or another
+  tab in front (an extension's welcome tab shows live). Only the person's own install raises it. New extensions with
+  a button are pinned.
 
 Tests:
 - Unit: locales (placeholders, language order, case, a path as a language), warnings (Bitwarden's three lines, named
@@ -492,8 +498,14 @@ Tests:
 - E2E `ext-store-button` (it replaces `ext-store-add`): the fake store; Get extensions opens it with no other tab
   shown; three trusted clicks on its button give one dialog and one fetch, none reaches the page's handler, the name
   comes from the probe's `_locales`, Chrome's warning shows; Add extension installs it pinned; the bubble shows and
-  goes; the button reads Remove and its click asks first; Cancel keeps it. `ext-action-popup`: 1.5 s after a real
-  click the popup is still open and has content.
+  goes; the button reads Remove and its click asks first; Cancel keeps it. The dialog holds the keys: Enter adds
+  nothing, Escape cancels. The id follows the store's in-page moves (`history.pushState`). `ext-action-popup`: 1.5 s
+  after a real click the popup is still open and has content (with the two popup fixes taken out, it fails: checked
+  2026-12-06).
+- Review fixes (PR 14): unit tests for a failed dialog closed during a commit, a cancel while staging, a failed dialog
+  replaced by the next install, a remove question whose extension went another way, a row's add during an install,
+  the bubble under a new front tab, a click, a key, a toolbar button and another overlay, the field's dialog taking
+  the keys, and a tab that left the store never told what is installed.
 - By hand, headless, on the real store (throwaway profiles): Bitwarden, uBlock Origin Lite and Dark Reader installed
   through the store's button at 100 % and 150 %; Bitwarden's dialog shows its three lines; Bitwarden's and uBlock
   Origin Lite's popups stay open.

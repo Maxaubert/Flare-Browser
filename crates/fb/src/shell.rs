@@ -1382,6 +1382,11 @@ impl Shell {
     /// An overlay is open over the page: the menu, a tooltip, the suggestions, the history page or the
     /// bookmark menu.
     fn overlay_open(&self) -> bool {
+        self.other_overlay_open() || self.bubble.is_some()
+    }
+
+    /// An overlay other than the added bubble is open.
+    fn other_overlay_open(&self) -> bool {
         self.omni != Omni::Closed
             || self.menu.is_some()
             || self.tip
@@ -1391,12 +1396,16 @@ impl Shell {
             || self.shield.is_open()
             || self.exts.is_open()
             || self.exts.dialog_open()
-            || self.bubble.is_some()
             || self.bookmark_menu.is_some()
     }
 
     /// Moves the front tab's view toward what the overlays want (spec section 3).
     fn follow_overlay(&mut self, now: Instant) {
+        // Another overlay ends the added bubble: the bubble's catch of clicks on the page area must never sit over
+        // the extensions page, a menu or the dialog.
+        if self.bubble.is_some() && self.other_overlay_open() {
+            self.bubble = None;
+        }
         let Some(active) = self.active().map(str::to_string) else {
             return;
         };
@@ -1769,8 +1778,10 @@ impl Shell {
     fn exts_changed(&mut self) {
         if let Some(added) = self.exts.take_added() {
             self.bubble = Some((added.name, Instant::now()));
-            self.follow_overlay(Instant::now());
         }
+        // The bubble may have come, or a remove question may have closed (its extension went another way): the
+        // page follows.
+        self.follow_overlay(Instant::now());
         self.tell_store_pages();
     }
 
@@ -6159,6 +6170,77 @@ mod tests {
         s.on_key(&Key::new(vk::LEFT, false, false, true), false);
         assert_eq!(s.view().ext_bubble, None);
         assert!(!s.overlay_open());
+    }
+
+    #[test]
+    fn another_overlay_ends_the_bubble() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.toggle_extensions();
+        assert_eq!(
+            s.view().ext_bubble,
+            None,
+            "no catch of clicks over the page"
+        );
+        assert!(s.exts().is_open() && s.overlay_open());
+    }
+
+    #[test]
+    fn a_remove_question_closed_by_a_remove_elsewhere_gives_the_page_back() {
+        let (s, fake, seen) = shell();
+        fake.state.borrow_mut().extension = Some(Ok(probe_ext()));
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open(
+            &format!("https://chromewebstore.google.com/detail/x/{STORE_ID}"),
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.dismiss_bubble();
+        assert_eq!(click_store(&mut s), vec![UiAct::FocusDialog]);
+        assert!(matches!(
+            s.view().ext_dialog,
+            Some(DialogView::Remove { .. })
+        ));
+        assert!(s.overlay_open());
+        // The extension goes another way (its row on the extensions page is not open: the engine's remove alone).
+        let row = s
+            .exts()
+            .registry()
+            .entries
+            .iter()
+            .position(|e| e.id == STORE_ID)
+            .unwrap();
+        // The still was taken: the page is hidden under the question.
+        let tab = s.active().unwrap().to_string();
+        let capture = fake
+            .calls()
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Call::Capture(t, token) if *t == tab => Some(*token),
+                _ => None,
+            })
+            .unwrap();
+        s.on_event(WebEvent::Still {
+            tab: tab.clone(),
+            token: capture,
+            png: None,
+        });
+        let before = fake.calls().len();
+        s.ext_remove(row);
+        drain(&mut s, &seen);
+        assert!(!s.exts().has(STORE_ID));
+        assert_eq!(s.view().ext_dialog, None);
+        assert!(!s.overlay_open());
+        assert!(
+            fake.calls()[before..]
+                .iter()
+                .any(|c| matches!(c, Call::Visible(t, true) if *t == tab)),
+            "the page is shown live again"
+        );
     }
 
     #[test]
