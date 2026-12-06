@@ -288,6 +288,9 @@ struct Ctl {
     hwnd: isize,
     hook: Option<e2e::Hook>,
     e2e: bool,
+    /// The window moves the keys for real (SetFocus, the views' MoveFocus): a normal run, or `--e2e-focus` on a
+    /// desktop that is not the person's (PR 16). Never in a plain e2e run: its parked window must not be activated.
+    real_focus: bool,
     /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
     rows: Rc<slint::VecModel<TabRow>>,
     /// Each tab's decoded icon, by the icon's count.
@@ -437,7 +440,7 @@ impl Ctl {
                     if let Some(app) = self.app.upgrade() {
                         // The window takes the keys from the page's child window first (never under --e2e: the
                         // parked window must not be activated).
-                        if !self.e2e {
+                        if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
@@ -451,7 +454,7 @@ impl Ctl {
                 UiAct::FocusOmni | UiAct::SelectOmni => {
                     let fresh = matches!(act, UiAct::FocusOmni);
                     if let Some(app) = self.app.upgrade() {
-                        if !self.e2e {
+                        if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
@@ -474,13 +477,13 @@ impl Ctl {
                     if let Some(app) = self.app.upgrade() {
                         app.invoke_blur_address();
                     }
-                    if !self.e2e {
+                    if self.real_focus {
                         self.shell.focus_page();
                     }
                 }
                 UiAct::FocusHistory => {
                     if let Some(app) = self.app.upgrade() {
-                        if !self.e2e {
+                        if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
@@ -495,7 +498,7 @@ impl Ctl {
                 }
                 UiAct::FocusFind => {
                     if let Some(app) = self.app.upgrade() {
-                        if !self.e2e {
+                        if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
@@ -510,7 +513,7 @@ impl Ctl {
                 }
                 UiAct::FocusDownloads => {
                     if let Some(app) = self.app.upgrade() {
-                        if !self.e2e {
+                        if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
@@ -525,7 +528,7 @@ impl Ctl {
                 }
                 UiAct::FocusShield => {
                     if let Some(app) = self.app.upgrade() {
-                        if !self.e2e {
+                        if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
@@ -540,7 +543,7 @@ impl Ctl {
                 }
                 UiAct::FocusExtensions => {
                     if let Some(app) = self.app.upgrade() {
-                        if !self.e2e {
+                        if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
@@ -557,13 +560,13 @@ impl Ctl {
                 UiAct::ShowInFolder(path) => self.launch("show", path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
                 UiAct::FocusPopup => {
-                    if !self.e2e {
+                    if self.real_focus {
                         self.shell.focus_popup();
                     }
                 }
                 UiAct::FocusDialog => {
                     if let Some(app) = self.app.upgrade() {
-                        if !self.e2e {
+                        if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
@@ -1076,6 +1079,10 @@ impl Ctl {
             self.tip_want = None;
             self.tip_timer.stop();
             app.set_tip_shown(false);
+        } else if !app.get_address_focused() && app.get_draft().as_str() != v.address {
+            // The field shows the page's address now (PR 16): the field's own `changed url` runs only at its next
+            // frame, so after Back or Forward it showed the address before until something else drew.
+            app.invoke_show_address();
         }
         app.set_loading(v.loading);
         app.set_can_back(v.can_back);
@@ -1356,7 +1363,7 @@ impl Ctl {
             let acts = self.shell.open_handed(&url);
             self.apply(acts);
         }
-        if !self.e2e {
+        if self.real_focus {
             use windows_sys::Win32::UI::WindowsAndMessaging::{
                 IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
             };
@@ -1421,11 +1428,22 @@ impl Ctl {
             return;
         };
         let r = window_park::report(self.hwnd);
+        // Under `--e2e-focus` the window may be focusable and in front, but only on a hidden desktop: the one
+        // thing that keeps it off the person's screen is checked instead.
+        let problems = if self.real_focus {
+            if window_park::on_input_desktop() {
+                vec!["--e2e-focus on the person's own desktop".to_string()]
+            } else {
+                Vec::new()
+            }
+        } else {
+            r.problems()
+        };
         let park = e2e::Park {
             rect: r.rect,
             ex_style: r.ex_style,
             foreground: r.foreground,
-            problems: r.problems(),
+            problems,
         };
         let size = app.window().size();
         let ui = e2e::UiFacts {
@@ -1546,7 +1564,9 @@ impl Ctl {
     /// The address field's Enter: the page goes there and takes the keys back.
     fn submit(&mut self, text: &str) {
         if self.shell.submit_address(text) {
-            self.apply(vec![UiAct::FocusPage]);
+            // The page takes the keys; an internal page kept by an Enter on its own name keeps them.
+            let act = self.shell.focus_in_front();
+            self.apply(vec![act]);
         } else {
             self.sync();
         }
@@ -1598,7 +1618,7 @@ impl Ctl {
     fn omni_blurred(&mut self) {
         // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
         let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        if !self.e2e && front as isize != self.hwnd {
+        if self.real_focus && front as isize != self.hwnd {
             return;
         }
         let acts = self.shell.close_omni(self.omni_fade());
@@ -2016,6 +2036,19 @@ impl Ctl {
                 let x = app.get_ext_row_x() + 28.0 * i as f32 + 13.0;
                 let y = app.get_ext_row_y() + 13.0;
                 click_at(&app, x, y);
+            }
+            // What the buttons' callbacks do (this runs inside the window's own handler, so it cannot invoke them).
+            Cmd::NavButton(back) => {
+                self.hide_tip();
+                let acts = self.shell.go(if back { Nav::Back } else { Nav::Forward });
+                self.apply(acts);
+            }
+            Cmd::ExtHover(i) => {
+                let x = app.get_ext_row_x() + 28.0 * i as f32 + 13.0;
+                let y = app.get_ext_row_y() + 13.0;
+                let position = slint::LogicalPosition::new(x, y);
+                app.window()
+                    .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
             }
             // A key in the popup view, through the same handler as the engine's key hook (the view is a child
             // window the e2e never types into).
@@ -2612,8 +2645,8 @@ fn wire_tabs(app: &AppWindow) {
         move || {
             with_ctl(move |c| {
                 c.hide_tip();
-                c.shell.go(nav);
-                c.sync();
+                let acts = c.shell.go(nav);
+                c.apply(acts);
             })
         }
     };
@@ -3166,7 +3199,21 @@ fn start(
 ) -> Result<Live, String> {
     let e2e = args.e2e;
     let hwnd = hwnd_of(app).ok_or("the window has no HWND")?;
-    if e2e {
+    // `--e2e-focus` (PR 16): the window takes the keys as in a normal run, but only on a desktop the person does
+    // not see (the e2e's hidden desktop). On the person's own desktop the flag is refused.
+    let focus_mode = args.focus_mode() && {
+        let hidden = !window_park::on_input_desktop();
+        if !hidden {
+            log::warn!("--e2e-focus works only on a hidden desktop: refused");
+        }
+        hidden
+    };
+    let real_focus = !e2e || focus_mode;
+    if focus_mode {
+        window_park::park(hwnd);
+        window_park::activate(hwnd);
+        log::info!("e2e: the window takes the keys for real (a hidden desktop)");
+    } else if e2e {
         window_park::make_unfocusable(hwnd);
         window_park::park(hwnd);
     } else {
@@ -3337,6 +3384,7 @@ fn start(
         hwnd,
         hook,
         e2e,
+        real_focus,
         rows,
         icons: HashMap::new(),
         site_icons: site_icons::SiteIcons::new(site_icons::MAX),

@@ -1,6 +1,12 @@
 //! fb-e2e: the headless end-to-end runner (the pattern of Flare's `tools/e2e`, written new).
 //!
-//! `fb-e2e --exe <path>\FlareBrowser.exe [--list] [--keep] [--real-ext <crx, zip or folder>] [--shots <folder>] [filter ...]`
+//! `fb-e2e --exe <path>\FlareBrowser.exe [--list] [--keep] [--real-ext <crx, zip or folder>] [--shots <folder>]`
+//! `[--old-exe <path>] [--store-id <id>] [filter ...]`
+//!
+//! `--old-exe` is an older build that `ext-upgrade-popup` installs with first (default: `--exe`); `--store-id` makes
+//! it install that extension from the real Chrome Web Store (network, by hand only) instead of the probe fixture.
+//! Scenarios that need the window to take the keys for real (`ext-popup-focus`) run only on a hidden desktop:
+//! `tools/e2e/hidden.ps1` runs the whole runner there, and the app gets `--e2e-focus`.
 //!
 //! Each scenario starts the app with `--e2e` and a throwaway `--user-data-dir`, inside a Job Object of
 //! the runner's with kill-on-close, and talks to it through the e2e hook folder (`<profile>\e2e\`: the
@@ -15,6 +21,7 @@ mod ext_install;
 mod frames;
 mod omni;
 mod pages;
+mod pages_nav;
 mod server;
 mod session;
 mod sleep;
@@ -45,6 +52,8 @@ struct Opts {
     list: bool,
     real_ext: Option<PathBuf>,
     shots: Option<PathBuf>,
+    old_exe: Option<PathBuf>,
+    store_id: Option<String>,
     filters: Vec<String>,
 }
 
@@ -53,6 +62,7 @@ fn parse() -> Result<Opts, String> {
     let (mut keep, mut list, mut filters) = (false, false, Vec::new());
     let mut real_ext = None;
     let mut shots = None;
+    let (mut old_exe, mut store_id) = (None, None);
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -60,6 +70,8 @@ fn parse() -> Result<Opts, String> {
             "--keep" => keep = true,
             "--list" => list = true,
             "--real-ext" => real_ext = it.next().map(PathBuf::from),
+            "--old-exe" => old_exe = it.next().map(PathBuf::from),
+            "--store-id" => store_id = it.next(),
             "--shots" => match it.next() {
                 Some(dir) if !dir.starts_with('-') => shots = Some(PathBuf::from(dir)),
                 _ => return Err("--shots needs a folder".to_string()),
@@ -79,6 +91,8 @@ fn parse() -> Result<Opts, String> {
         list,
         real_ext,
         shots,
+        old_exe,
+        store_id,
         filters,
     })
 }
@@ -91,6 +105,8 @@ enum Needs {
     Nothing,
     /// A real extension given with `--real-ext` (never in CI: it is fetched by hand, never committed).
     RealExt,
+    /// A desktop the person does not see: the window takes the keys for real (`tools/e2e/hidden.ps1`, PR 16).
+    HiddenDesktop,
 }
 
 const SCENARIOS: &[(&str, Scenario, Needs)] = &[
@@ -130,6 +146,17 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         ext_install::action_popup,
         Needs::Nothing,
     ),
+    (
+        "ext-upgrade-popup",
+        ext_install::upgrade_popup,
+        Needs::Nothing,
+    ),
+    (
+        "ext-popup-focus",
+        ext_install::popup_focus,
+        Needs::HiddenDesktop,
+    ),
+    ("pages-leave", pages_nav::leave, Needs::Nothing),
     (
         "ext-options-reinstall",
         ext_install::options_reinstall,
@@ -192,6 +219,12 @@ struct Ctx {
     real_ext: Option<PathBuf>,
     /// Where `page-design` writes its shots (`--shots`); None: in the run's throwaway profile.
     shots: Option<PathBuf>,
+    /// The older build `ext-upgrade-popup` installs with (`--old-exe`).
+    old_exe: Option<PathBuf>,
+    /// A real store extension for `ext-upgrade-popup` (`--store-id`, by hand only: it needs the network).
+    store_id: Option<String>,
+    /// The runner is on a desktop the person does not see.
+    hidden_desktop: bool,
 }
 
 fn main() -> ExitCode {
@@ -236,12 +269,20 @@ fn main() -> ExitCode {
         keep: opts.keep,
         real_ext: opts.real_ext,
         shots: opts.shots,
+        old_exe: opts.old_exe,
+        store_id: opts.store_id,
+        hidden_desktop: !fb_win::window_park::on_input_desktop(),
     };
     let (mut failed, mut skipped) = (0, 0);
     for (name, run, needs) in &chosen {
         if *needs == Needs::RealExt && ctx.real_ext.is_none() {
             skipped += 1;
             println!("SKIP {name}: needs --real-ext <crx, zip or folder>");
+            continue;
+        }
+        if *needs == Needs::HiddenDesktop && !ctx.hidden_desktop {
+            skipped += 1;
+            println!("SKIP {name}: needs a hidden desktop (tools/e2e/hidden.ps1)");
             continue;
         }
         let t0 = Instant::now();
@@ -313,6 +354,17 @@ impl Run {
         flags: &[OsString],
         profile: tempfile::TempDir,
     ) -> Result<Self, String> {
+        Self::start_exe(ctx, &ctx.exe, url, flags, profile)
+    }
+
+    /// As `start_on`, with another build of the app (`--old-exe`: an older release on the same profile, PR 16).
+    fn start_exe(
+        ctx: &Ctx,
+        exe: &Path,
+        url: &str,
+        flags: &[OsString],
+        profile: tempfile::TempDir,
+    ) -> Result<Self, String> {
         let hook = profile.path().join(fb_win::names::E2E_FOLDER);
         for name in [QUIT_FILE, STATE_FILE, SCRIPT_FILE, CMD_FILE] {
             let file = hook.join(name);
@@ -321,7 +373,7 @@ impl Run {
             }
         }
         let job = Job::kill_on_close().map_err(|e| format!("the runner's job: {e}"))?;
-        let mut command = Command::new(&ctx.exe);
+        let mut command = Command::new(exe);
         command
             .arg("--e2e")
             .arg("--user-data-dir")
