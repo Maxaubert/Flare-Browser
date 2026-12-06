@@ -53,7 +53,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 13 | `feat/centered-urlbar` | Ctrl+L opens a centered address bar over the dimmed page, with "Switch to tab". |
 | 14 | `fix/store-button-and-popups` | The store's own button installs through a Chrome-like dialog; no flash on Get extensions; popups stay open. |
 | 15 | `fix/omni-position-flash` | The centered bar's top at 35 %; no flash when the bar first opens. |
-| 16 | `fix/popup-and-pages-nav` | The internal pages act as pages of the tab; the toolbar popup's log and focus tests. |
+| 16 | `fix/popup-and-pages-nav` | The internal pages act as pages of the tab; the toolbar popup's window above the page's. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -598,14 +598,13 @@ act as pages of the tab (`Shell::go`, `go_to`, `front_changed`, `InternalPage`, 
 - The toolbar field showed the address before after a Back or Forward (also on `main`): Slint's `changed url` runs only
   at the field's next frame. `Ctl::sync` now sets the field when it does not hold the keys.
 
-Toolbar popup (Bitwarden). Likely cause, found on CI (2026-12-06): the popup's view window was UNDER the page's view
-window in the main window's z-order. The app's state said the popup was open and visible, but on the CI's software
-renderer the popup's box showed 100 % of the page (pixels). On this PC's GPU compositor the popup still showed, which
-is why it did not reproduce here. The child-window list confirms it: page first, then popup, in both cases. Fix:
-`raise_overlays` in `fb_web::host` puts every shown overlay view's window at the top of the z-order whenever a view
-is made, shown, hidden or moved. With the fix disabled, the new z-order check in `ext-upgrade-popup` fails; with it,
-the check passes. Not confirmed on Max's PC yet.
-
+Toolbar popup (Bitwarden). Likely cause, not confirmed on Max's PC: the popup's view window was under the page's view
+window in the main window's z-order. Evidence: one CI run (47646402098) had the app's state say the popup was open and
+visible, while its box showed 100 % of the page (pixels); the next CI run with the fix showed 0 %. Locally, a headless
+`PrintWindow` capture showed the popup even with its window under the page's (seen with the fix disabled: page first,
+then popup), so the local headless runs could not show it. Nobody has looked at a real screen. Fix: `raise_overlays`
+in `fb_web::host` puts every shown overlay view's window at the top of the z-order whenever a view is made, shown,
+hidden or moved. With the fix disabled, the new z-order check in `ext-upgrade-popup` fails; with it, the check passes.
 Also checked: an extension installed and pinned by the `main` build (929465c), then clicked with this build, opens
 its popup, which stays open with content. This holds for the fixture and for the real Bitwarden 2026.11.0 from the
 store, on the hidden desktop with real focus: the popup holds the keys (`document.hasFocus()`) and is drawn (0 % of
