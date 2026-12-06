@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 20 on 2026-12-06). Each one is a branch stacked on the one before it.
+Twenty-one PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -58,6 +58,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 18 | `feat/browser-helper-term` | Claude in the terminal panel as a browsing helper; xterm mouse reporting; a close button in the panel header. |
 | 19 | `fix/audit-bugs-core` | Audit bugs (issue #19): apps opened or started from a terminal outlive the app; the resize band; history, terminal, find, settings, launch and window fixes. |
 | 20 | `fix/audit-ui-layout` | Audit layout bugs (issue #19): the window's parts fit small, portrait and short windows. |
+| 21 | `chore/audit-cleanup` | Audit gaps, bloat and dead code (issues #20, #21, #22): Slint attribution, third-party notices, dependabot, dead code out. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -971,6 +972,54 @@ Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite with `layout-small`.
 - Max: shrink the window to its smallest with the sidebar open, then open the pages, Ctrl+L, Ctrl+F, the terminal and an
   extension install.
+
+### PR 21: `chore/audit-cleanup`
+
+Base: `fix/audit-ui-layout`. Issues #20 (gaps), #21 (bloat) and #22 (dead), part of #18: every finding of those three
+kinds in the audit of 2026-12-06 (findings 1, 5, 6, 7, 16, 17, 25, 30, 33, 34, 35, 36, 37, 38, 44, 51, 52, 53 and 54).
+Each was checked again against the code first; all were still there. Max was away: no mockups, no questions.
+
+Scope:
+- 1: Slint's Royalty-free licence asks for the `AboutSlint` widget in an About screen. The app has no menu or settings
+  page yet, so the shield page (its toolbar button) ends with an About group: "Flare Browser <version>", where the
+  notices are, and the badge (at most 280 px, never wider than the column; a press opens slint.dev in a new tab). The
+  README carries the "Made with Slint" badge too (the licence's option b). Third-party notices: `THIRD-PARTY-CRATES.md`
+  (the crates built into the exe, made from `Cargo.lock` by `tools/notices/gen-notices.ps1` with cargo-about) and
+  `THIRD-PARTY-NOTICES.md` with Slint's licence text, ConPTY (MIT), the WebView2 static loader (SDK 1.0.3800.47's
+  licence) and SQLite (public domain). `build.rs` copies both next to the exe; CI uploads them.
+- 5, 6, 16, 35, 44: fb-render's `stats`, `atlas`, `sample` and `device_pixels` modules, `hit::to_phys` and
+  `metrics::font_px` deleted. 7: fb-shells' `paste` module deleted. 37, 38, 52, 53: `legible_ansi`, `send_hit_test`,
+  the `radius-sm` token and `DEFAULT_INK` / `DEFAULT_CURSOR` deleted.
+- 25, 30: fb-shells' folder-follow leftovers (`decide_follow`, `Follow`, `folder_after_report`, `is_remote`, `is_unc`)
+  and its `cfg(not(windows))` arms (they named a `macos` module never copied) removed. Nothing in the app acts on a
+  folder report, so no UNC check is lost. The same kind of arms in fb-term and fb-render are finding 23 (issue #23),
+  not done here.
+- 33, 34, 36: `log` out of fb-shells, `uuid` out of fb-term and the workspace.
+- 17: `.github/dependabot.yml` (cargo and github-actions, weekly, minor and patch grouped) and
+  `.github/workflows/advisories.yml` (`cargo deny check advisories`, daily and by hand). 54: CI's checkout has
+  `persist-credentials: false`.
+- 51: the `deny.toml` comment on ttf-parser said it reaches us only through cosmic-text; fb-render's `fallback.rs` uses
+  it directly. The comment is fixed. The move of `fallback.rs` to skrifa (and a cosmic-text on fontdb 0.24) is not done.
+
+Tests:
+- E2E `about-slint` (new): the shield page scrolled to its foot at 1000 x 700 and 560 x 400; the badge's box inside the
+  page area, at most 280 px wide and at least 48 px tall; the upper half of its box (the logo) has ink and at least 24
+  colours in Slint's own drawing (the SVG decoded and drawn by the software renderer); the About line names the app.
+  `layout-small` checks the badge ends on each narrow shield page.
+- Unit: the About line, the badge opening slint.dev in a new tab in front (the shield closes), the
+  `shield-scroll-end` command's parse.
+
+Known gaps:
+- The About block sits on the shield page, not in an About screen reached from a top-level menu (the app has neither
+  yet). The README badge covers the licence's other option. Max to say where About should live.
+- The badge's press is not run end to end (it would load slint.dev; the e2e stays off the network).
+- `THIRD-PARTY-CRATES.md` is not checked against `Cargo.lock` in CI: after a dependency bump, run
+  `tools/notices/gen-notices.ps1` and commit the result.
+- The advisories workflow runs only from the default branch, so it has not run yet.
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite with `about-slint`.
+- Max: open the shield page and look at its About block.
 
 ## Open decisions for Max
 
