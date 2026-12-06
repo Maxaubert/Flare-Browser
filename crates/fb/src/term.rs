@@ -534,11 +534,19 @@ impl View {
         }
     }
 
-    pub fn set_scale(&mut self, scale: f32) {
+    /// A new scale (a DPI change): the glyphs are made again at it. True when it changed.
+    pub fn set_scale(&mut self, scale: f32) -> bool {
         if (scale - self.scale).abs() > f32::EPSILON && scale > 0.0 {
             self.scale = scale;
             self.glyphs.set_scale(scale);
+            return true;
         }
+        false
+    }
+
+    /// A lazily found fallback font has arrived: cells drawn blank while it was looked for can draw now.
+    pub fn fallback_ready(&self) -> bool {
+        self.glyphs.fallback_ready()
     }
 
     pub fn metrics(&self) -> CellMetrics {
@@ -627,6 +635,10 @@ pub struct Panel {
     mouse: MouseRouter,
     /// Wheel movement not yet a whole notch (logical pixels), for reports and arrows.
     wheel_acc: f32,
+    /// Lines the wheel has moved the view by but not yet scrolled (less than one), for a slow touchpad scroll.
+    lines_acc: f32,
+    /// The body's size or the scale changed: the tab in front is painted again although its shell printed nothing.
+    repaint: bool,
     /// The e2e only: the last mouse reports and wheel bytes written to the shell, as text with ESC as `\e`.
     mouse_log: VecDeque<String>,
 }
@@ -653,6 +665,8 @@ impl Panel {
             frames: 0,
             mouse: MouseRouter::default(),
             wheel_acc: 0.0,
+            lines_acc: 0.0,
+            repaint: false,
             mouse_log: VecDeque::new(),
         }
     }
@@ -722,7 +736,8 @@ impl Panel {
         }
     }
 
-    /// Closes the tab at `index` (its shell ends). The one after it comes to the front.
+    /// Closes the tab at `index` (its shell ends). A tab in front that was not closed stays in front; closing the
+    /// one in front brings the one after it (or the last).
     pub fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
@@ -732,9 +747,7 @@ impl Panel {
         self.graveyard(tab);
         self.mouse.reset();
         self.anchor = None;
-        if self.active >= self.tabs.len() {
-            self.active = self.tabs.len().saturating_sub(1);
-        }
+        self.active = active_after_close(self.active, index, self.tabs.len());
         if let Some(t) = self.tabs.get(self.active) {
             t.mark_dirty();
         }
@@ -775,15 +788,37 @@ impl Panel {
     }
 
     /// The body's size changed (device pixels): every tab's grid follows.
+    /// The image is painted again even when the grid keeps its columns and rows: the old one would be stretched to
+    /// the new box.
     pub fn set_body(&mut self, w: u32, h: u32) {
         if (w, h) == self.body || w == 0 || h == 0 {
             return;
         }
         self.body = (w, h);
-        let (cols, rows) = self.view.dims(w, h);
+        self.regrid();
+    }
+
+    /// A new scale (the window moved to a monitor with another DPI): the cells change size, so the grid follows
+    /// and the tab in front is painted again.
+    pub fn set_scale(&mut self, scale: f32) {
+        if self.view.set_scale(scale) && self.body.0 > 0 && self.body.1 > 0 {
+            self.regrid();
+        }
+    }
+
+    /// Every tab's grid to the body at the view's scale, and a new frame.
+    fn regrid(&mut self) {
+        let (cols, rows) = self.view.dims(self.body.0, self.body.1);
         for t in &self.tabs {
             t.resize(cols, rows);
         }
+        self.repaint = true;
+    }
+
+    /// Something other than the shell's output asks for a frame: a new body or scale, or a fallback font that
+    /// arrived for cells drawn blank.
+    fn wants_frame(&self) -> bool {
+        self.repaint || self.view.fallback_ready()
     }
 
     /// A key on the panel: the panel's own (copy, paste, find, scroll) or the shell's. True when it was taken.
@@ -1000,6 +1035,7 @@ impl Panel {
         if wheel_route(1, &ctx, shift, col, row).is_some() {
             let (notches, rest) = take_notches(self.wheel_acc + dy);
             self.wheel_acc = rest;
+            self.lines_acc = 0.0;
             match wheel_route(notches, &ctx, shift, col, row) {
                 Some(WheelAction::Bytes(b)) => self.send_report(b),
                 Some(WheelAction::ScrollView(n)) => {
@@ -1011,8 +1047,10 @@ impl Panel {
             return;
         }
         self.wheel_acc = 0.0;
-        // About three lines per wheel notch (120 units of 40 logical pixels).
-        let lines = (dy / 40.0 * 3.0).round() as i32;
+        // About three lines per wheel notch (120 units of 40 logical pixels). The part of a line a small step gives
+        // is kept for the next one (a touchpad's slow scroll).
+        let (lines, rest) = take_lines(self.lines_acc, dy);
+        self.lines_acc = rest;
         if lines != 0 {
             tab.emu().scroll_view(lines);
             tab.mark_dirty();
@@ -1115,10 +1153,12 @@ impl Panel {
         if w == 0 || h == 0 {
             return None;
         }
+        let wants = self.wants_frame();
         let tab = self.tabs.get(self.active)?;
-        if !tab.take_dirty() && !force {
+        if !tab.take_dirty() && !force && !wants {
             return None;
         }
+        self.repaint = false;
         let find_open = self.find_open;
         let mut emu = tab.emu();
         let img = self.view.render(&mut emu, w, h, focused, find_open);
@@ -1249,6 +1289,25 @@ fn link_to_open(target: &LinkTarget, shown: Option<&str>) -> Option<String> {
     }
 }
 
+/// The tab in front after the tab at `closed` was removed, `left` tabs remaining: a tab left of the one in front
+/// moves it one place down; the one in front closed gives the one after it (or the last).
+fn active_after_close(active: usize, closed: usize, left: usize) -> usize {
+    let active = if closed < active { active - 1 } else { active };
+    active.min(left.saturating_sub(1))
+}
+
+/// Lines the view scrolls for `dy` logical pixels (up positive), with `acc` lines not yet scrolled from before:
+/// about three lines a notch of 40 px. Gives the whole lines and the rest, so a touchpad's many small steps add up
+/// instead of each rounding to nothing.
+fn take_lines(acc: f32, dy: f32) -> (i32, f32) {
+    let total = acc + dy / 40.0 * 3.0;
+    if !total.is_finite() {
+        return (0, 0.0);
+    }
+    let whole = total.trunc();
+    (whole as i32, total - whole)
+}
+
 /// A pointer event on the terminal body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerKind {
@@ -1319,6 +1378,99 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// Audit 2026-12-06, 11: closing a tab left of the one in front keeps that one in front (it used to bring the
+    /// next one, which then took the keys and pastes).
+    #[test]
+    fn closing_a_tab_left_of_the_front_one_keeps_the_front_one() {
+        // [A, B, C], B in front: A closes, B (now at 0) stays in front.
+        assert_eq!(active_after_close(1, 0, 2), 0);
+        // C closes: B stays.
+        assert_eq!(active_after_close(1, 2, 2), 1);
+        // B itself closes: the one after it (C, now at 1).
+        assert_eq!(active_after_close(1, 1, 2), 1);
+        // The last one in front closes: the new last.
+        assert_eq!(active_after_close(2, 2, 2), 1);
+        // The only tab closes.
+        assert_eq!(active_after_close(0, 0, 0), 0);
+        // `drop_ended` closes from the back: A and C ended, B in front stays in front.
+        let mut active = 1;
+        let mut len = 3;
+        for i in [2, 0] {
+            len -= 1;
+            active = active_after_close(active, i, len);
+        }
+        assert_eq!((active, len), (0, 1));
+    }
+
+    /// Audit 2026-12-06, 27: small wheel steps (a touchpad) add up to lines instead of each rounding to none.
+    #[test]
+    fn small_wheel_steps_add_up_to_lines() {
+        let mut acc = 0.0;
+        let mut lines = 0;
+        // 4 px a step: 0.3 lines each, which used to round to 0 every time.
+        for _ in 0..10 {
+            let (n, rest) = take_lines(acc, 4.0);
+            lines += n;
+            acc = rest;
+        }
+        assert_eq!(lines, 3, "ten 4 px steps are three lines");
+        assert!(acc.abs() < 1e-3, "{acc}");
+        // A notch is still three lines, down as up.
+        assert_eq!(take_lines(0.0, 40.0), (3, 0.0));
+        assert_eq!(take_lines(0.0, -40.0), (-3, 0.0));
+        // Steps down take back what steps up left.
+        let (n, rest) = take_lines(0.0, 6.0);
+        assert_eq!(n, 0);
+        let (n, rest) = take_lines(rest, -6.0);
+        assert_eq!(n, 0);
+        assert!(rest.abs() < 1e-6);
+        assert_eq!(take_lines(0.0, f32::NAN), (0, 0.0));
+    }
+
+    /// Audit 2026-12-06, 18: a new body size that keeps the grid's columns and rows, and a new scale, paint the tab
+    /// again (the old image was stretched until the shell printed).
+    #[test]
+    fn a_new_body_or_scale_asks_for_a_frame() {
+        let mut p = Panel::new(1.0, true);
+        assert!(!p.wants_frame());
+        p.set_body(800, 400);
+        assert!(p.repaint, "a first body");
+        p.repaint = false;
+        // A pixel more is the same grid, but the image's box changed.
+        p.set_body(801, 400);
+        assert!(p.repaint, "a body one pixel wider");
+        p.repaint = false;
+        p.set_body(801, 400);
+        assert!(!p.repaint, "the same body");
+        p.set_scale(1.0);
+        assert!(!p.repaint, "the same scale");
+        p.set_scale(1.5);
+        assert!(p.repaint, "a new scale");
+        assert!(p.wants_frame());
+    }
+
+    /// Audit 2026-12-06, 19: a cell only a lazily found fallback font covers is drawn blank at first; when the font
+    /// arrives the panel asks for a frame, even with no output from the shell after it.
+    #[test]
+    fn a_fallback_font_that_arrives_asks_for_a_frame() {
+        let mut p = Panel::new(1.0, true);
+        let mut emu = Emulator::new(10, 2);
+        emu.feed("x\u{3FFFD}".as_bytes());
+        let _ = p.view.render(&mut emu, 200, 60, true, false);
+        let t0 = Instant::now();
+        while !p.wants_frame() {
+            assert!(
+                t0.elapsed() < Duration::from_secs(60),
+                "the fallback's answer never asked for a frame"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!p.repaint, "only the fallback asks");
+        // The frame takes the answer: no more frames are asked for.
+        let _ = p.view.render(&mut emu, 200, 60, true, false);
+        assert!(!p.wants_frame());
     }
 
     #[test]
