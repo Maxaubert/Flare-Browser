@@ -20,6 +20,9 @@ mod downloads;
 mod e2e;
 mod ext_worker;
 mod extensions;
+mod helper;
+mod helper_cli;
+mod helper_host;
 mod library;
 mod page_look;
 mod png_image;
@@ -36,6 +39,7 @@ mod still_cover;
 mod store_page;
 mod term;
 mod term_glue;
+mod term_mouse;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -71,6 +75,13 @@ use crate::shell::{ExtPlan, MenuItem, RowView, Security, Shell, ShellView, UiAct
 slint::include_modules!();
 
 fn main() -> ExitCode {
+    // The browsing helper's two small programs (PR 18), started by Claude Code in a terminal panel's shell: they
+    // only talk to the running app over its pipe, so nothing else of the app starts (no log, no lock, no window).
+    match std::env::args().nth(1).as_deref() {
+        Some("--helper-hook") => return ExitCode::from(helper_cli::hook()),
+        Some("--helper-mcp") => return ExitCode::from(helper_cli::mcp()),
+        _ => {}
+    }
     // The WebView2 loader would let these replace the profile's engine folder and the browser's flags.
     let overrides: Vec<&str> = fb_web::host::OVERRIDE_ENV_VARS
         .into_iter()
@@ -432,6 +443,7 @@ impl Ctl {
             self.hide_tip();
         }
         let acts = self.shell.on_event(e);
+        self.helper_drain();
         self.apply(acts);
     }
 
@@ -2021,13 +2033,24 @@ impl Ctl {
             Cmd::TermCloseTab(i) => self.term_close_tab(i),
             Cmd::TermHide => self.toggle_terminal(),
             Cmd::TermFocus => self.focus_terminal(),
-            Cmd::TermPointer { kind, x, y, ctrl } => {
-                self.term_pointer(kind, x as f32, y as f32, ctrl);
+            Cmd::TermPointer {
+                kind,
+                button,
+                x,
+                y,
+                mods,
+            } => {
+                self.term_pointer(kind, button, x as f32, y as f32, mods);
             }
+            Cmd::TermBody(events) => self.term_body_events(events),
+            Cmd::TermCloseClick { stay } => self.term_close_click(stay),
+            Cmd::TermCloseHover(on) => self.term_close_hover(on),
             Cmd::TermFind(text) => {
                 self.term_find(&text, None);
             }
-            Cmd::TermWheel(dy) => self.term_wheel(dy as f32),
+            Cmd::TermWheel { dy, x, y, mods } => {
+                self.term_wheel(dy as f32, x as f32, y as f32, mods)
+            }
             Cmd::TermKey {
                 text,
                 ctrl,
@@ -2165,6 +2188,8 @@ impl Ctl {
                         &fb_web::Slot::overlay(&tab),
                         WebEvent::Key { tab, key: k },
                     ));
+                    // As in `on_event`: an engine answer the event brought reaches the helper's waiting request.
+                    self.helper_drain();
                     self.apply(acts);
                 }
             }

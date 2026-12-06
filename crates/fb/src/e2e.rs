@@ -189,17 +189,35 @@ pub enum Cmd {
     TermHide,
     /// The terminal's body takes the keys (the person's click on it).
     TermFocus,
-    /// A pointer on the body (`"kind": 0` down, 1 move, 2 up; device pixels from the body's corner).
+    /// A pointer on the body (`"kind": 0` down, 1 move, 2 up; `"button"` 0 left (the default), 1 middle, 2 right,
+    /// -1 none; device pixels from the body's corner; `"ctrl"`, `"shift"`, `"alt"` as the modifier bits 4, 1, 2).
     TermPointer {
         kind: i32,
+        button: i32,
         x: i32,
         y: i32,
-        ctrl: bool,
+        mods: i32,
     },
     /// The panel's find row: open with this text.
     TermFind(String),
     /// A wheel turn on the panel's body, in Slint's units (positive: up, into the scrollback).
-    TermWheel(i32),
+    TermWheel {
+        dy: i32,
+        x: i32,
+        y: i32,
+        mods: i32,
+    },
+    /// Pointer events on the terminal panel's body through its window, as the person's pointer (so the body's
+    /// TouchArea and its Slint wiring run): `"events": [{"ev": "move"|"press"|"release"|"wheel"|"exit", "x", "y",
+    /// "button", "dy"}]`, (x, y) device pixels from the body's corner.
+    TermBody(Vec<BodyEv>),
+    /// A real click (through the window, as the person's pointer) on the terminal panel's close button (PR 18).
+    /// The pointer then leaves the window, unless `"stay": true` (it stays where it clicked, as a person's does).
+    TermCloseClick {
+        stay: bool,
+    },
+    /// The pointer onto the close button (its tooltip shows), or off it with `"off": true`.
+    TermCloseHover(bool),
     /// The detached window's own close (its title bar's X).
     TermCloseWindow,
     /// A key with its modifiers into the panel's key handler (the one its body's key callback calls): `"key"` is
@@ -259,6 +277,63 @@ pub fn parse_key(text: &str) -> Option<Key> {
         }
     }
     (k.vk != 0).then_some(k)
+}
+
+/// One pointer event of [`Cmd::TermBody`]: (x, y) device pixels from the body's corner; `button` 0 left, 1 middle,
+/// 2 right; `dy` logical pixels of wheel (up positive).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyEv {
+    Move {
+        x: i32,
+        y: i32,
+    },
+    Press {
+        x: i32,
+        y: i32,
+        button: i32,
+    },
+    Release {
+        x: i32,
+        y: i32,
+        button: i32,
+    },
+    Wheel {
+        x: i32,
+        y: i32,
+        dy: i32,
+    },
+    /// The pointer leaves the window (Slint ends a grab with a cancel).
+    Exit,
+}
+
+fn body_ev(v: &serde_json::Value) -> Option<BodyEv> {
+    let x = v["x"].as_f64().unwrap_or(0.0) as i32;
+    let y = v["y"].as_f64().unwrap_or(0.0) as i32;
+    let button = || {
+        i32::try_from(v["button"].as_i64().unwrap_or(0))
+            .ok()
+            .filter(|b| (0..=2).contains(b))
+    };
+    Some(match v["ev"].as_str()? {
+        "move" => BodyEv::Move { x, y },
+        "press" => BodyEv::Press {
+            x,
+            y,
+            button: button()?,
+        },
+        "release" => BodyEv::Release {
+            x,
+            y,
+            button: button()?,
+        },
+        "wheel" => BodyEv::Wheel {
+            x,
+            y,
+            dy: i32::try_from(v["dy"].as_i64()?).ok()?,
+        },
+        "exit" => BodyEv::Exit,
+        _ => return None,
+    })
 }
 
 /// Reads a `cmd.json` request: its id and what to do.
@@ -365,12 +440,34 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             kind: i32::try_from(v["kind"].as_i64()?)
                 .ok()
                 .filter(|k| (0..=2).contains(k))?,
+            button: match &v["button"] {
+                serde_json::Value::Null => 0,
+                b => i32::try_from(b.as_i64()?)
+                    .ok()
+                    .filter(|b| (-1..=2).contains(b))?,
+            },
             x: v["x"].as_f64()? as i32,
             y: v["y"].as_f64()? as i32,
-            ctrl: v["ctrl"].as_bool().unwrap_or(false),
+            mods: mods_of(&v),
         },
         "term-find" => Cmd::TermFind(v["text"].as_str()?.to_string()),
-        "term-wheel" => Cmd::TermWheel(i32::try_from(v["dy"].as_i64()?).ok()?),
+        "term-wheel" => Cmd::TermWheel {
+            dy: i32::try_from(v["dy"].as_i64()?).ok()?,
+            x: v["x"].as_f64().unwrap_or(0.0) as i32,
+            y: v["y"].as_f64().unwrap_or(0.0) as i32,
+            mods: mods_of(&v),
+        },
+        "term-body" => Cmd::TermBody(
+            v["events"]
+                .as_array()?
+                .iter()
+                .map(body_ev)
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        "term-close-click" => Cmd::TermCloseClick {
+            stay: v["stay"].as_bool().unwrap_or(false),
+        },
+        "term-close-hover" => Cmd::TermCloseHover(!v["off"].as_bool().unwrap_or(false)),
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {
             text: v["key"]
@@ -392,6 +489,12 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         _ => return None,
     };
     Some((id, cmd))
+}
+
+/// The modifier bits of a pointer or wheel command: `"shift"` 1, `"alt"` 2, `"ctrl"` 4.
+fn mods_of(v: &serde_json::Value) -> i32 {
+    let on = |k: &str| v[k].as_bool().unwrap_or(false);
+    i32::from(on("shift")) | (i32::from(on("alt")) << 1) | (i32::from(on("ctrl")) << 2)
 }
 
 /// The largest request file read (a script or a command): a bigger one is dropped unread.
@@ -1180,11 +1283,72 @@ mod tests {
                 5,
                 Cmd::TermPointer {
                     kind: 1,
+                    button: 0,
                     x: 10,
                     y: 4,
-                    ctrl: false
+                    mods: 0
                 }
             ))
+        );
+        assert_eq!(
+            parse_cmd(
+                r#"{"id":5,"do":"term-pointer","kind":0,"button":2,"x":1,"y":2,"shift":true,"ctrl":true}"#
+            ),
+            Some((
+                5,
+                Cmd::TermPointer {
+                    kind: 0,
+                    button: 2,
+                    x: 1,
+                    y: 2,
+                    mods: 5
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-pointer","kind":0,"button":3,"x":1,"y":2}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-wheel","dy":-60,"x":7,"y":9,"alt":true}"#),
+            Some((
+                5,
+                Cmd::TermWheel {
+                    dy: -60,
+                    x: 7,
+                    y: 9,
+                    mods: 2
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(
+                r#"{"id":5,"do":"term-body","events":[{"ev":"press","x":3,"y":4,"button":2},{"ev":"exit"},{"ev":"wheel","dy":-60}]}"#
+            ),
+            Some((
+                5,
+                Cmd::TermBody(vec![
+                    BodyEv::Press {
+                        x: 3,
+                        y: 4,
+                        button: 2
+                    },
+                    BodyEv::Exit,
+                    BodyEv::Wheel {
+                        x: 0,
+                        y: 0,
+                        dy: -60
+                    },
+                ])
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-body","events":[{"ev":"jump"}]}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-close-hover","off":true}"#),
+            Some((5, Cmd::TermCloseHover(false)))
         );
         assert_eq!(
             parse_cmd(r#"{"id":6,"do":"term-pointer","kind":7,"x":1,"y":1}"#),
@@ -1200,6 +1364,8 @@ mod tests {
             ("term-hide", Cmd::TermHide),
             ("term-focus", Cmd::TermFocus),
             ("term-close-window", Cmd::TermCloseWindow),
+            ("term-close-click", Cmd::TermCloseClick { stay: false }),
+            ("term-close-hover", Cmd::TermCloseHover(true)),
         ] {
             let text = format!(r#"{{"id":8,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((8, cmd)));

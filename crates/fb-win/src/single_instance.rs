@@ -220,7 +220,7 @@ pub fn mutex_sddl(sid: &str) -> String {
 
 /// Builds a security descriptor from SDDL (LocalAlloc'd; free with LocalFree).
 #[cfg(windows)]
-fn descriptor_from_sddl(sddl: &str) -> Result<PSECURITY_DESCRIPTOR, String> {
+pub(crate) fn descriptor_from_sddl(sddl: &str) -> Result<PSECURITY_DESCRIPTOR, String> {
     let sddl = wide(sddl);
     let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     // SAFETY: `sddl` is NUL-terminated and outlives the call; `sd` receives the descriptor.
