@@ -30,15 +30,23 @@ const SCRIPT: &str = r#"(() => {
   const send = (o) => {
     try { fbBridge(JSON.stringify(o)); } catch (e) {}
   };
-  // The store's Add/Remove button: near the extension's title, its text names Chrome.
+  // The store's Add/Remove button: near the extension's title. Its known label wins; a store in another language
+  // names Chrome in its own words. A banner's button ("Switch to Chrome", "Install Chrome") is never it.
+  const KNOWN = /^(add to chrome|remove from chrome)$/i;
+  const BANNER = /\b(switch|install|get|download|use|try|open)\b[^]*\bchrome\b/i;
   const findButton = () => {
     const h1 = document.querySelector('h1');
     let n = h1;
     for (let i = 0; n && i < 8; i++, n = n.parentElement) {
+      let other = null;
       for (const b of n.querySelectorAll('button')) {
         const t = (b.textContent || '').trim();
-        if (t.length > 0 && t.length < 60 && /chrome/i.test(t)) return b;
+        if (t.length === 0 || t.length >= 60 || !/chrome/i.test(t) || BANNER.test(t)) continue;
+        if (KNOWN.test(t)) return b;
+        if (!other) other = b;
       }
+      // The nearest block that holds a button is the item's header: no wider block is searched.
+      if (other) return other;
     }
     return null;
   };
@@ -93,6 +101,13 @@ const SCRIPT: &str = r#"(() => {
   };
   if (document.documentElement) watch(); else document.addEventListener('DOMContentLoaded', watch);
   setInterval(changed, 500);
+  // Back from the back/forward cache: no new document and no DOMContentLoaded, so this world lives on with an old
+  // list. It asks again (and again every half second until the app answers).
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    installed = null;
+    send({ kind: 'page' });
+  });
   send({ kind: 'page' });
 })();"#;
 
@@ -122,13 +137,23 @@ impl StoreBridge {
     }
 }
 
+/// Whether `url` is one of the store's pages (one the bridge has a script for).
+fn on_site(site: &str, url: &str) -> bool {
+    url.strip_prefix(site)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'))
+}
+
+/// Whether `url` is a page of `store` that gets the bridge: the shell answers a bridge only there.
+pub fn is_store_page(store: &StoreSite, url: &str) -> bool {
+    StoreBridge::new(store.clone())
+        .site()
+        .is_some_and(|site| on_site(&site, url))
+}
+
 impl PageBridger for StoreBridge {
     fn script(&self, url: &str) -> Option<String> {
         let site = self.site()?;
-        let on_site = url
-            .strip_prefix(&site)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'));
-        if !on_site {
+        if !on_site(&site, url) {
             return None;
         }
         let quoted = serde_json::to_string(&site).ok()?;

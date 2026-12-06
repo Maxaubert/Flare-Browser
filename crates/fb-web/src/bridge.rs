@@ -6,8 +6,10 @@
 //! - At the view's start its `Runtime.bindingCalled` events are heard; each call of ours becomes a `WebEvent::Bridge`
 //!   with the world's execution context.
 //! - At each navigation of the main frame the Runtime domain is turned on when the new address is one the bridge has
-//!   a script for (the binding's calls are reported only then), and off otherwise, so no other site runs with it.
-//!   `Runtime.addBinding` names the binding for the bridge's world with each turn on (turning it off drops it).
+//!   a script for (the binding's calls are reported only then). It is turned off once a new document at another
+//!   address commits (not at the start: a navigation that never commits leaves the store's document and its
+//!   binding in place), so no other site runs with it. `Runtime.addBinding` names the binding for the bridge's
+//!   world with each turn on (turning it off drops it).
 //! - Once a main-frame document's DOM is loaded, at such an address, the script runs in a new world of the bridge's in
 //!   it (`Page.createIsolatedWorld`, then `Runtime.evaluate`): one world per document. (Not
 //!   `Page.addScriptToEvaluateOnNewDocument`: added at a navigation's start, it missed the new document when the
@@ -177,10 +179,24 @@ impl DocBridge {
         let _ = unsafe { w2.add_DOMContentLoaded(&h, &mut token) };
     }
 
-    /// The page's main frame is going to `url`: the Runtime domain (and the binding) is on only for an address the
-    /// bridge has a script for.
+    /// The page's main frame is going to `url`: the Runtime domain (and the binding) is turned on for an address the
+    /// bridge has a script for. It is never turned off here: a navigation that does not commit (a download, a 204,
+    /// Stop, a failed load) leaves the store's document in place, and its binding must stay. [`Self::committed`]
+    /// turns it off once another document is in place.
     pub(crate) fn navigating(&self, webview: &ICoreWebView2, url: &str) {
+        if Self::script(&self.source, url).is_some() {
+            self.set_runtime(webview, true);
+        }
+    }
+
+    /// A new main-frame document at `url` is in place: the Runtime domain is on only when the bridge has a script
+    /// for it.
+    pub(crate) fn committed(&self, webview: &ICoreWebView2, url: &str) {
         let want = Self::script(&self.source, url).is_some();
+        self.set_runtime(webview, want);
+    }
+
+    fn set_runtime(&self, webview: &ICoreWebView2, want: bool) {
         if want == self.runtime.get() {
             return;
         }

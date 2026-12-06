@@ -1835,7 +1835,8 @@ impl Ctl {
             // the shell is called here directly, and the command is done only once the call has run.
             Cmd::ExtInstall(text) => {
                 app.set_ext_field(text.as_str().into());
-                self.shell.ext_install(&text);
+                let acts = self.shell.ext_install(&text);
+                self.apply(acts);
             }
             Cmd::ExtConfirm(yes) => {
                 let acts = self.shell.ext_dialog(yes);
@@ -2799,8 +2800,8 @@ fn wire_extensions(app: &AppWindow) {
     });
     app.on_ext_install(|text| {
         with_ctl(move |c| {
-            c.shell.ext_install(&text);
-            c.sync();
+            let acts = c.shell.ext_install(&text);
+            c.apply(acts);
         })
     });
     app.on_ext_get(|| {
@@ -2814,6 +2815,12 @@ fn wire_extensions(app: &AppWindow) {
             c.hide_tip();
             let acts = c.shell.ext_dialog(yes);
             c.apply(acts);
+        })
+    });
+    app.on_ext_bubble_dismissed(|| {
+        with_ctl(|c| {
+            c.shell.dismiss_bubble();
+            c.sync();
         })
     });
     app.on_ext_toggle(|i| {
@@ -2876,8 +2883,8 @@ fn start_extensions(
     let worker = ext_worker::ExtWorker::start(root, store, |done| {
         let _ = slint::invoke_from_event_loop(move || {
             with_ctl(move |c| {
-                c.shell.ext_done(done);
-                c.sync();
+                let acts = c.shell.ext_done(done);
+                c.apply(acts);
             })
         });
     });

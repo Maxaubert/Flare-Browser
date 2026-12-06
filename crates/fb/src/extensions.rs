@@ -206,6 +206,12 @@ pub struct Extensions {
     dialog_error: Option<String>,
     /// The install being staged was cancelled: its answer is dropped.
     stage_dropped: bool,
+    /// A staging is under way (its `Staged` answer has not come). `busy` also covers the commit and the engine's
+    /// add, so a cancel drops a stage only while this is on.
+    staging: bool,
+    /// The folder the person's install asked the engine to add: only its answer ends the install and raises the
+    /// bubble (a row switched on meanwhile does not).
+    installing: Option<PathBuf>,
     /// How many stagings were asked for (the e2e: repeated clicks ask once).
     stages: u64,
     /// The last install that ended in the engine, for the bubble (taken once).
@@ -241,6 +247,8 @@ impl Extensions {
             asking: None,
             dialog_error: None,
             stage_dropped: false,
+            staging: false,
+            installing: None,
             stages: 0,
             added: None,
         }
@@ -440,6 +448,12 @@ impl Extensions {
         let id = self.adding.remove(Path::new(folder))?;
         let op = StartOp::Add(PathBuf::from(folder));
         let of_start = self.start_ops.contains(&op);
+        // Only the person's own install ends here: an add for a row switched on meanwhile does not.
+        let ours = self.installing.as_deref() == Some(Path::new(folder));
+        if ours {
+            self.installing = None;
+            self.busy = false;
+        }
         match result {
             Ok(ext) if self.reg.get(&id).is_none() => {
                 // Removed while the add was under way: the engine's copy goes too.
@@ -469,8 +483,7 @@ impl Extensions {
                     .get(&id)
                     .map(|e| e.name.clone())
                     .unwrap_or_default();
-                if self.busy {
-                    self.busy = false;
+                if ours {
                     self.added = Some(Added {
                         id: id.clone(),
                         name: name.clone(),
@@ -485,7 +498,6 @@ impl Extensions {
                     .get(&id)
                     .map(|e| e.name.clone())
                     .unwrap_or_default();
-                self.busy = false;
                 self.say(true, format!("{name} could not be loaded: {why}"));
             }
         }
@@ -543,6 +555,7 @@ impl Extensions {
                         if let Some(e) = self.reg.remove(&id) {
                             self.say(false, format!("{} was removed.", e.name));
                         }
+                        self.forget_asking(&id);
                         self.jobs.push(ExtJob::RemoveFiles(id));
                         self.save();
                     }
@@ -579,7 +592,7 @@ impl Extensions {
     pub fn install(&mut self, text: &str) {
         let text = text.trim().trim_matches('"').trim();
         self.drop_failed();
-        if self.busy || self.staged.is_some() || self.asking.is_some() {
+        if self.busy || self.staged.is_some() || self.dialog_open() {
             return;
         }
         if text.is_empty() {
@@ -590,6 +603,8 @@ impl Extensions {
             return;
         }
         self.busy = true;
+        self.staging = true;
+        self.stage_dropped = false;
         self.asking = Some(Asking::Install);
         self.dialog_error = None;
         self.stages += 1;
@@ -601,7 +616,7 @@ impl Extensions {
     /// install being got ready) another click opens nothing more: one dialog, never a stack of them.
     pub fn install_store(&mut self, id: &str) {
         self.drop_failed();
-        if self.asking.is_some() {
+        if self.dialog_open() {
             return;
         }
         if self.busy {
@@ -616,7 +631,7 @@ impl Extensions {
 
     /// The store page's own Remove button for the installed extension `id`: the dialog asks first.
     pub fn ask_remove(&mut self, id: &str) {
-        if self.asking.is_none() && self.reg.get(id).is_some() {
+        if !self.dialog_open() && self.reg.get(id).is_some() {
             self.asking = Some(Asking::Remove(id.to_string()));
             self.dialog_error = None;
             self.changed();
@@ -625,6 +640,9 @@ impl Extensions {
 
     /// The thread staged (or could not stage) an extension: the dialog's prompt shows it.
     pub fn on_done(&mut self, done: ExtDone) {
+        if matches!(done, ExtDone::Staged(_)) {
+            self.staging = false;
+        }
         match done {
             // The dialog was closed while it was got ready: it is dropped, unasked.
             ExtDone::Staged(Ok(s)) if self.stage_dropped => {
@@ -753,8 +771,20 @@ impl Extensions {
         }
     }
 
+    /// Whether a dialog shows: a remove question for an entry that has gone (removed another way) shows none.
     pub fn dialog_open(&self) -> bool {
-        self.asking.is_some()
+        match &self.asking {
+            Some(Asking::Remove(id)) => self.reg.get(id).is_some(),
+            Some(Asking::Install) => true,
+            None => false,
+        }
+    }
+
+    /// An entry left the list: a remove question about it goes too.
+    fn forget_asking(&mut self, id: &str) {
+        if matches!(&self.asking, Some(Asking::Remove(a)) if a == id) {
+            self.asking = None;
+        }
     }
 
     /// How many stagings were asked for in this run.
@@ -788,7 +818,8 @@ impl Extensions {
         self.dialog_error = None;
         if self.staged.is_some() {
             self.cancel();
-        } else if self.busy {
+        } else if self.staging {
+            // Only a stage under way is dropped: a commit or an engine add (a failed dialog over one) goes on.
             self.stage_dropped = true;
             self.message = None;
         }
@@ -829,6 +860,7 @@ impl Extensions {
     fn committed(&mut self, s: &Staged, folder: PathBuf) {
         let m = &s.manifest;
         let entry = Entry::from_manifest(&s.id, m, s.source.clone(), s.signed, (self.clock)());
+        self.installing = Some(folder.clone());
         let old = self.reg.put(entry);
         match old {
             Some(old) => {
@@ -902,6 +934,7 @@ impl Extensions {
                 if let Some(e) = self.reg.remove(id) {
                     self.say(false, format!("{} was removed.", e.name));
                 }
+                self.forget_asking(id);
                 self.jobs.push(ExtJob::RemoveFiles(id.to_string()));
                 self.save();
             }
@@ -1153,6 +1186,123 @@ mod tests {
         assert_eq!(
             x.message().unwrap(),
             &(true, "Not installed: bad".to_string())
+        );
+    }
+
+    #[test]
+    fn a_failed_dialog_closed_during_a_commit_does_not_drop_the_next_install() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        x.take_jobs();
+        x.install_store(A);
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.0"))));
+        x.dialog_confirm();
+        assert!(x.busy() && !x.dialog_open());
+        // The store's button again before the engine answers: the dialog says another install is under way.
+        x.install_store(A);
+        assert!(matches!(x.dialog(), Some(DialogView::Failed(_))));
+        x.dialog_cancel();
+        assert!(!x.dialog_open());
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{A}\1.0"));
+        x.on_done(ExtDone::Committed(Ok((staged(A, "1.0"), folder.clone()))));
+        x.on_added(folder.to_str().unwrap(), &Ok(loaded(EA, true)));
+        assert!(!x.busy());
+        assert_eq!(x.take_added().map(|a| a.id).as_deref(), Some(A));
+        // The next install's prompt shows: its stage is not dropped.
+        x.install_store("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "2.0"))));
+        assert!(matches!(x.dialog(), Some(DialogView::Prompt(p)) if p.version == "2.0"));
+        assert!(!x.busy());
+    }
+
+    #[test]
+    fn a_cancel_while_staging_drops_that_stage_only() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        x.take_jobs();
+        x.install_store(A);
+        x.dialog_cancel();
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.0"))));
+        assert!(!x.dialog_open() && !x.busy() && x.prompt().is_none());
+        assert!(matches!(&x.take_jobs()[..], [.., ExtJob::Discard(_)]));
+        x.install_store(A);
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.0"))));
+        assert!(matches!(x.dialog(), Some(DialogView::Prompt(_))));
+    }
+
+    #[test]
+    fn a_failed_install_dialog_is_replaced_by_the_next_install() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        x.take_jobs();
+        x.install_store(A);
+        x.on_done(ExtDone::Staged(Err("offline".into())));
+        assert!(
+            matches!(x.dialog(), Some(DialogView::Failed(why)) if why == "Not installed: offline")
+        );
+        let before = x.stages();
+        x.install_store(A);
+        assert_eq!(x.stages(), before + 1);
+        assert!(matches!(x.dialog(), Some(DialogView::Getting)));
+        // The same from the extensions page's field.
+        x.on_done(ExtDone::Staged(Err("offline".into())));
+        x.install("again");
+        assert_eq!(x.stages(), before + 2);
+        assert!(matches!(x.dialog(), Some(DialogView::Getting)));
+    }
+
+    #[test]
+    fn a_remove_question_goes_when_its_extension_goes_another_way() {
+        let mut x = installed();
+        x.ask_remove(A);
+        assert!(matches!(x.dialog(), Some(DialogView::Remove { .. })));
+        // Removed by another path (the page's row) while the question is up.
+        x.remove(A);
+        x.on_changed(EA, ExtChange::Removed, Ok(()));
+        assert!(x.dialog().is_none() && !x.dialog_open());
+        // The store's button works again.
+        x.install_store(A);
+        assert!(matches!(x.dialog(), Some(DialogView::Getting)));
+    }
+
+    #[test]
+    fn a_row_switched_on_during_an_install_raises_no_bubble_and_ends_nothing() {
+        let mut x = installed();
+        x.take_added();
+        x.install("other");
+        x.on_done(ExtDone::Staged(Ok(staged(
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "3.0",
+        ))));
+        x.confirm();
+        let folder = PathBuf::from(r"C:\p\extensions\bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\3.0");
+        x.on_done(ExtDone::Committed(Ok((
+            staged("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "3.0"),
+            folder.clone(),
+        ))));
+        x.take_engine_ops();
+        // A row's add (not the install's) answers first.
+        let row = PathBuf::from(r"C:\p\extensions\row");
+        x.adding.insert(row.clone(), A.into());
+        x.on_added(row.to_str().unwrap(), &Ok(loaded(EA, true)));
+        assert!(x.busy() && x.take_added().is_none());
+        x.on_added(
+            folder.to_str().unwrap(),
+            &Ok(loaded("ffffffffffffffffffffffffffffffff", true)),
+        );
+        assert!(!x.busy());
+        assert_eq!(
+            x.take_added().map(|a| a.id).as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
         );
     }
 

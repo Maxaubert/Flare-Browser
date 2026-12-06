@@ -165,6 +165,8 @@ export component AppWindow inherits Window {
     out property <length> ext-dialog-no-h: ext-dialog.no-h;
     // The bubble for an extension just added ("" : none).
     in property <string> ext-bubble;
+    // A click on the bubble or on the page's still under it ends the bubble.
+    callback ext-bubble-dismissed();
     in-out property <string> ext-field;
     // A toolbar popup is open: Escape in the window closes it.
     in property <bool> ext-popup-open;
@@ -753,6 +755,11 @@ export component AppWindow inherits Window {
         anchor-x: tools.ext-btn-x;
         anchor-y: page.absolute-position.y + 6px;
         limit-w: root.width;
+        area-x: page.absolute-position.x;
+        area-y: page.absolute-position.y;
+        area-w: page.width;
+        area-h: page.height;
+        dismissed => { root.ext-bubble-dismissed(); }
     }
 
     tip := Tip {

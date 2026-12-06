@@ -247,14 +247,33 @@ export component ExtDialog inherits Rectangle {
     }
 }
 
-// "<name> was added", under the toolbar's extensions button. It goes by itself (the shell's timer).
+// "<name> was added", under the toolbar's extensions button. It goes by itself (the shell's timer), or at once on
+// a click on it or on the page, a key, a toolbar button or another tab in front.
 export component ExtAddedBubble inherits Rectangle {
     in property <string> name;
     // The extensions button's left end and the bubble's top (window coordinates).
     in property <length> anchor-x;
     in property <length> anchor-y;
     in property <length> limit-w;
+    // The page area (window coordinates): the bubble covers it with the page's still, so a click or a wheel on it
+    // ends the bubble and the page comes back live at once.
+    in property <length> area-x;
+    in property <length> area-y;
+    in property <length> area-w;
+    in property <length> area-h;
+    callback dismissed();
     property <length> w: 300px;
+    TouchArea {
+        x: root.area-x;
+        y: root.area-y;
+        width: root.area-w;
+        height: root.area-h;
+        clicked => { root.dismissed(); }
+        scroll-event(e) => {
+            root.dismissed();
+            accept
+        }
+    }
     Rectangle {
         x: max(8px, min(root.anchor-x + 14px - root.w + 22px, root.limit-w - root.w - 8px));
         y: root.anchor-y;
@@ -267,6 +286,9 @@ export component ExtAddedBubble inherits Rectangle {
         drop-shadow-offset-y: 8px;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000080;
+        TouchArea {
+            clicked => { root.dismissed(); }
+        }
         inner := HorizontalLayout {
             padding: 14px;
             spacing: 10px;

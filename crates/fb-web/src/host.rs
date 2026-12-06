@@ -1201,6 +1201,7 @@ impl WebHost {
         }
         {
             let sink = ViewSink::new(&self.sink, slot);
+            let bridge = bridge.clone();
             let h = SourceChangedEventHandler::create(Box::new(move |w, args| {
                 let Some(w) = w else { return Ok(()) };
                 // SAFETY: `w` and `args` are the live arguments of this callback.
@@ -1211,6 +1212,10 @@ impl WebHost {
                     .as_ref()
                     .is_none_or(|a| get_bool(|b| unsafe { a.IsNewDocument(b) }));
                 if new_document {
+                    // The bridge's Runtime goes off only now that another document is in place (PR 14).
+                    if let Some(bridge) = &bridge {
+                        bridge.committed(&w, &url);
+                    }
                     sink.send(|tab| WebEvent::Url { tab, url });
                 } else {
                     sink.send(|tab| WebEvent::SameDocument { tab, url });

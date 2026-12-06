@@ -402,6 +402,41 @@ pub fn store_button(ctx: &Ctx) -> Result<(), String> {
             "the store's button does not read Add to Chrome: {b}"
         ));
     }
+    // The store moves between its pages without a new load (PR 11's check, kept): the id the app installs follows
+    // the address (another item, then the home with none), and comes back for the probe's page. The script's
+    // half-second follow keeps the button's label.
+    let other = "b".repeat(32);
+    for (path, want) in [
+        (
+            format!("/store/detail/other/{other}"),
+            Value::from(other.as_str()),
+        ),
+        ("/store/".to_string(), Value::Null),
+        (
+            format!("/store/detail/fb-probe/{id}"),
+            Value::from(id.as_str()),
+        ),
+    ] {
+        run.script(
+            false,
+            &format!("history.pushState({{}}, '', {path:?}); 'moved'"),
+        )?;
+        run.wait_for(
+            &format!("the store page's id after a move to {path}"),
+            Duration::from_secs(15),
+            |s| s["extensions"]["store_page"] == want,
+        )?;
+        if !want.is_null() {
+            run.script_until(
+                false,
+                &format!("the button's label after a move to {path}"),
+                STORE_BUTTON_JS,
+                Duration::from_secs(5),
+                |v| v[0] == "Add to Chrome",
+            )?;
+        }
+    }
+    println!("  the id follows the store's in-page moves");
     // Three quick clicks: one dialog, one fetch, and none reaches the page's own handler.
     for _ in 0..3 {
         click_store_button(&mut run)?;
@@ -443,6 +478,25 @@ pub fn store_button(ctx: &Ctx) -> Result<(), String> {
         warns.len(),
         warns
     );
+    // The dialog holds the keys: Enter does not add (the person must press the button), Escape cancels (checked
+    // on the remove question below, so the install goes on here).
+    if s["extensions"]["dialog_focused"] != true {
+        return Err("the install dialog does not hold the keys".into());
+    }
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    std::thread::sleep(Duration::from_millis(500));
+    let s = run.state().unwrap_or_default();
+    if s["extensions"]["dialog"]["mode"] != "prompt"
+        || s["extensions"]["entries"]
+            .as_array()
+            .is_some_and(|e| !e.is_empty())
+    {
+        return Err(format!(
+            "Enter acted on the dialog: {}",
+            s["extensions"]["dialog"]
+        ));
+    }
+    println!("  the dialog holds the keys and Enter adds nothing");
     // Add extension, through the dialog's own button.
     run.cmd(json!({"do": "dialog-click", "yes": true}))?;
     let s = run.wait_for("the engine's copy", Duration::from_secs(30), |s| {
@@ -484,6 +538,24 @@ pub fn store_button(ctx: &Ctx) -> Result<(), String> {
     if s["extensions"]["stages"] != 1 {
         return Err("the click on an installed extension fetched it again".into());
     }
+    if s["extensions"]["dialog_focused"] != true {
+        return Err("the remove question does not hold the keys".into());
+    }
+    // Escape cancels it and keeps the extension.
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    let s = run.wait_for(
+        "the question cancelled by Escape",
+        Duration::from_secs(10),
+        |s| s["extensions"]["dialog"].is_null() && s["extensions"]["dialog_drawn"] == false,
+    )?;
+    if s["extensions"]["entries"].as_array().map_or(0, Vec::len) != 1 {
+        return Err("Escape removed the extension".into());
+    }
+    println!("  Escape cancels the dialog");
+    click_store_button(&mut run)?;
+    run.wait_for("the remove question again", Duration::from_secs(15), |s| {
+        s["extensions"]["dialog"]["mode"] == "remove"
+    })?;
     // Cancel keeps it; the dialog goes and the page is live again.
     run.cmd(json!({"do": "dialog-click", "yes": false}))?;
     let s = run.wait_for("the dialog closed", Duration::from_secs(10), |s| {
