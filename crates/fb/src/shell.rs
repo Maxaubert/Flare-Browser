@@ -80,8 +80,18 @@ use crate::shield::{AdblockOp, Shield, ShieldView};
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";
 
+/// An answer for the browsing helper: a script's result or a still, by its id.
+#[derive(Debug)]
+pub enum HelperDone {
+    Script(u64, Result<String, String>),
+    Still(u64, Option<Vec<u8>>),
+}
+
 /// The shell's own scripts (the scroll reads of tab sleeping) have ids from here up: the e2e's count from 1.
 pub const OWN_SCRIPTS: u64 = 1 << 48;
+/// The browsing helper's scripts and stills (PR 18) have ids and tokens from here up: their answers are kept for the
+/// window to hand on ([`Shell::take_helper`]), never seen by the e2e's answers or the still's phases.
+pub const HELPER_IDS: u64 = 1 << 56;
 /// A scroll read that does not come back within this goes on without it (a hung page still sleeps).
 pub const SCROLL_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// The script that reads a page's scroll position (its answer: `[x, y]`).
@@ -725,6 +735,8 @@ pub struct Shell {
     scroll_reads: BTreeMap<u64, ScrollRead>,
     /// The last own script id used.
     own_seq: u64,
+    /// The browsing helper's answers not yet taken ([`Shell::take_helper`]).
+    helper_done: Vec<HelperDone>,
     /// The centered address bar (PR 13).
     omni: Omni,
     /// The last shows and hides of the tabs' views (see [Shell::shown_log]), and their count in the run.
@@ -810,6 +822,7 @@ impl Shell {
             restore: BTreeMap::new(),
             scroll_reads: BTreeMap::new(),
             own_seq: OWN_SCRIPTS,
+            helper_done: Vec::new(),
             omni: Omni::Closed,
             shown_log: Vec::new(),
             hide_log: Vec::new(),
@@ -1701,6 +1714,34 @@ impl Shell {
     /// The last hides of the front view behind its still: (wall clock ms, how), see [`Shell::log_hide`].
     pub fn hide_log(&self) -> &[(u64, &'static str)] {
         &self.hide_log
+    }
+
+    // ---- the browsing helper (PR 18) ----
+
+    /// Runs the helper's fixed script `js` in the page of the tab `tab`; the answer comes back by `id` (from
+    /// [`HELPER_IDS`] up) through [`Shell::take_helper`].
+    pub fn helper_script(&mut self, tab: &str, id: u64, js: &str) {
+        self.web.run_view_script(&Slot::page(tab), id, js);
+    }
+
+    /// Asks for a picture of the page of the tab `tab`; it comes back by `token` (from [`HELPER_IDS`] up). The
+    /// view and the still's phases are not touched.
+    pub fn helper_still(&mut self, tab: &str, token: u64) {
+        self.web.capture_still(tab, token);
+    }
+
+    /// The helper's answers that came since the last call.
+    pub fn take_helper(&mut self) -> Vec<HelperDone> {
+        std::mem::take(&mut self.helper_done)
+    }
+
+    /// Sends the tab in front to `url` (an address the caller checked). False with no tab.
+    pub fn helper_navigate(&mut self, url: &str) -> bool {
+        let Some(id) = self.active().map(str::to_string) else {
+            return false;
+        };
+        self.go_to(&id, url);
+        true
     }
 
     // ---- the address bar and navigation ----
@@ -3877,6 +3918,9 @@ impl Shell {
                 context,
                 payload,
             } => return self.on_store_bridge(&tab, context, &payload),
+            WebEvent::Script { id, result } if id >= HELPER_IDS => {
+                self.helper_done.push(HelperDone::Script(id, result));
+            }
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
@@ -3909,6 +3953,9 @@ impl Shell {
                 } else {
                     self.audio.remove(&tab);
                 }
+            }
+            WebEvent::Still { token, png, .. } if token >= HELPER_IDS => {
+                self.helper_done.push(HelperDone::Still(token, png));
             }
             WebEvent::Still { tab, token, png } => self.still_arrived(&tab, token, png),
             WebEvent::Key { key, .. } => {
