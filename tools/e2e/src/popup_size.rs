@@ -143,8 +143,9 @@ fn check_box(run: &mut Run, s: &Value, css: (f64, f64)) -> Result<Value, String>
     Ok(v)
 }
 
-/// The frame window is there, owned, layered, click-through, never active, around the box; the view is rounded.
-fn check_frame(s: &Value) -> Result<(), String> {
+/// The frame window is there, owned, layered, click-through, never active, around the box; the view is rounded to
+/// the box. The answer: a line about it.
+fn frame_ok(s: &Value) -> Result<String, String> {
     let pf = &s["extensions"]["popup_frame"];
     let r = &fit(s)["rect"];
     if pf.is_null() {
@@ -177,10 +178,21 @@ fn check_frame(s: &Value) -> Result<(), String> {
     if pf["rounded"] != true || pf["view_region"].is_null() {
         return Err(format!("the popup's view has no rounded corners: {pf}"));
     }
-    println!(
+    // The region follows the box: a region left from an earlier size would cut the view or leave square corners.
+    let b = &pf["view_region"]["box"];
+    let (bw, bh) = (n(&b[2]) - n(&b[0]), n(&b[3]) - n(&b[1]));
+    if (bw - n(&r[2])).abs() > 1 || (bh - n(&r[3])).abs() > 1 {
+        return Err(format!("the view's rounded region {b} is not the box {r}"));
+    }
+    Ok(format!(
         "  frame {} (margin {m}, radius {}), view region {}",
         pf["client_box"], pf["radius"], pf["view_region"]
-    );
+    ))
+}
+
+/// [`frame_ok`], said.
+fn check_frame(s: &Value) -> Result<(), String> {
+    println!("{}", frame_ok(s)?);
     Ok(())
 }
 
@@ -215,6 +227,24 @@ const INSIDE_JS: &str = r#"(() => {
   return { vw, vh, menu: box('menu'), dialog: box('dialog'), close: box('close'),
     inside: inside(box('menu')) && inside(box('dialog')) && inside(box('close')),
     hits: hit('last') && hit('close') };
+})()"#;
+
+/// Turns the probe's `main` into a list that fills the rest of the popup and scrolls (40 rows, past 600 px).
+const SCROLLER_JS: &str = r#"(() => {
+  const st = document.createElement('style');
+  st.id = 'fbscroll';
+  st.textContent = 'body { display: flex; flex-direction: column } main { flex: 1; min-height: 0; overflow: auto }';
+  document.head.appendChild(st);
+  const rows = document.createElement('div');
+  rows.id = 'rows';
+  for (let i = 0; i < 40; i++) {
+    const r = document.createElement('div');
+    r.style.height = '24px';
+    r.textContent = 'row ' + i;
+    rows.appendChild(r);
+  }
+  document.querySelector('main').appendChild(rows);
+  return 1;
 })()"#;
 
 /// A real extension's open overlays (Angular CDK panes, dialogs, menus) and its body: inside the viewport.
@@ -317,6 +347,37 @@ pub fn popup_size(ctx: &Ctx) -> Result<(), String> {
         return Err("the dialog's X did not close it".into());
     }
 
+    // A measure never moves the person's scroll: a list that fills the rest of the popup (its height from the
+    // viewport, so the measure's layout grows it and would clamp its scroll) keeps its place across a change.
+    run.script(true, SCROLLER_JS)?;
+    std::thread::sleep(Duration::from_millis(500));
+    let at = run.script(
+        true,
+        "const m = document.querySelector('main'); m.scrollTop = 300; m.scrollTop",
+    )?;
+    if at != 300 {
+        return Err(format!("the probe's list does not scroll to 300: {at}"));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    run.script(
+        true,
+        "const r = document.createElement('div'); r.textContent = 'one more'; document.getElementById('rows').appendChild(r); 1",
+    )?;
+    std::thread::sleep(Duration::from_millis(800));
+    let kept = run.script(true, "document.querySelector('main').scrollTop")?;
+    let s = run.state().ok_or("no state")?;
+    if kept != 300 || !shown_at(480, 600)(&s) {
+        return Err(format!(
+            "after a change the list's scroll is {kept}, not 300 (or the popup moved: {})",
+            fit(&s)
+        ));
+    }
+    println!("  a change keeps the list scrolled at {kept}");
+    run.script(
+        true,
+        "document.getElementById('fbscroll').remove(); document.getElementById('rows').remove(); 1",
+    )?;
+
     // Resize on change: shorter, then no width of its own (narrow, as in Chrome).
     run.script(true, "document.documentElement.classList.add('short'); 1")?;
     let s = run.wait_for("the shorter popup", WAIT, shown_at(480, 300))?;
@@ -338,8 +399,18 @@ pub fn popup_size(ctx: &Ctx) -> Result<(), String> {
     })?;
     let wish = fit(&s)["wish"].clone();
     check_box(&mut run, &s, (f(&wish[0]), f(&wish[1])))?;
+    let s = run.wait_for("the narrow popup's frame", WAIT, |s| frame_ok(s).is_ok())?;
+    check_frame(&s)?;
     println!("  with no width of its own the page asks {wish} (its min-content)");
     shot(&run, &dir, "popup-size-narrow", &s)?;
+    // And back: its width again, the box, the frame and the rounded region grow with it.
+    run.script(true, "document.documentElement.classList.remove('auto'); 1")?;
+    let s = run.wait_for("the popup grown back", WAIT, |s| {
+        shown_at(480, 600)(s) && frame_ok(s).is_ok()
+    })?;
+    check_box(&mut run, &s, (480.0, 600.0))?;
+    check_frame(&s)?;
+    println!("  back to 480 x 600");
     run.cmd(json!({"do": "press", "key": "escape"}))?;
     run.wait_for("the popup closed", WAIT, |s| {
         s["extensions"]["popup"].is_null() && s["extensions"]["popup_frame"].is_null()
