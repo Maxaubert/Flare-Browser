@@ -287,6 +287,9 @@ pub fn engine_starting() -> EngineStart {
 /// app: Windows closes it at the exit, which ends what is left in it.
 static ENGINE_JOB: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
 
+/// The log line of a browser process that joined the engine's job (the e2e `term-job` looks for it).
+pub const ENGINE_JOINED: &str = "the engine's browser process is in the engine's job";
+
 /// Puts the engine's browser process `pid` in the engine's own job (see [`ENGINE_JOB`]). A pid already there is
 /// skipped. Errors are logged: the browser then stays as it was, in the app's job.
 pub fn keep_engine_in_job(pid: u32) {
@@ -311,8 +314,11 @@ pub fn keep_engine_in_job(pid: u32) {
     let job = std::mem::ManuallyDrop::new(Job {
         handle: raw as HANDLE,
     });
-    if let Err(e) = job.assign(pid) {
-        log::warn!("the engine's browser process {pid} could not join the engine's job: {e}");
+    match job.assign(pid) {
+        Ok(()) => log::info!("{ENGINE_JOINED} (pid {pid})"),
+        Err(e) => {
+            log::warn!("the engine's browser process {pid} could not join the engine's job: {e}");
+        }
     }
 }
 

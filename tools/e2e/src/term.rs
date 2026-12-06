@@ -555,6 +555,12 @@ pub fn job(ctx: &Ctx) -> Result<(), String> {
         if log.contains("engine processes still ran after") {
             return Err("the quit waited for processes left in the app's job".into());
         }
+        // Review of PR 19, 1: the real browser process joined the engine's own job, which lets nothing it starts out.
+        if !log.contains(fb_win::job::ENGINE_JOINED)
+            || log.contains("could not join the engine's job")
+        {
+            return Err("the engine's browser process is not in the engine's job".into());
+        }
         if !pid_alive(gui) {
             return Err("the window app started from the shell ended with the app".into());
         }
