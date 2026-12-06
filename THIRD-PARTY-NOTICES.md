@@ -148,6 +148,7 @@ tools, not to the loader, and nothing of them ships.
 
 - SQLite's C source is compiled into the exe. Its authors put it in the public domain
   (https://sqlite.org/copyright.html). Its header says: "The author disclaims copyright to this source code."
+
 ## adblock-rust 0.13.6 (crate `adblock`)
 
 - Made by Brave Software, Inc. and the adblock-rust contributors.

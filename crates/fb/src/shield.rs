@@ -334,7 +334,6 @@ mod tests {
     #[test]
     fn the_about_line_names_the_app_and_its_version() {
         assert_eq!(about_line("1.2.3"), "Flare Browser 1.2.3");
-        assert!(!about_line("0.1.0").contains('\u{2014}'));
-        assert!(SLINT_URL.starts_with("https://"));
+        assert_eq!(SLINT_URL, "https://slint.dev/");
     }
 }

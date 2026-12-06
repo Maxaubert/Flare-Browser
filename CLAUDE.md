@@ -33,7 +33,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `tools/check-no-lists.sh` keeps lists out of the repo and the build.
 - Third-party notices (PR 21): after any crate change (a dependabot bump too) run `tools/notices/gen-notices.ps1` and
   commit `THIRD-PARTY-CRATES.md`; non-crate code (Slint, ConPTY, WebView2 loader, SQLite) is in
-  `THIRD-PARTY-NOTICES.md` by hand. Slint's `AboutSlint` badge (its licence's attribution) is on the shield page.
+  `THIRD-PARTY-NOTICES.md` by hand. A bump of `slint*`, `webview2-com-sys` (its loader SHA-256 and SDK version),
+  `libsqlite3-sys`/`rusqlite` (the SQLite version) or `adblock` also needs the hand-written versions there and in
+  `shield.rs` `ENGINE_NOTICE` updated. Slint's `AboutSlint` badge (its licence's attribution) is on the shield page.
 - Ad-block cost (measured 2026-12-05, `adblock-perf`, 300 loopback images): the `WebResourceRequested` hop costs
   about 0.24 to 0.27 ms per request; our handler about 6 us; the page scripts nothing measurable. The gate is a
   budget of 1 ms per request (median of 3 runs), not 10 % of a loopback load. Narrowing the filter by resource

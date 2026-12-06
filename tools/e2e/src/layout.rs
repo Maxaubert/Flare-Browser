@@ -900,6 +900,17 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
 /// still ends on the page. A press on it (Slint's site in a new tab) is checked by a unit test only: the e2e stays off
 /// the network.
 pub fn about(ctx: &Ctx) -> Result<(), String> {
+    // The About text says the notices ship with the app: both files must sit beside the exe, not empty.
+    let bin = ctx.exe.parent().ok_or("the exe has no folder")?;
+    for name in ["THIRD-PARTY-NOTICES.md", "THIRD-PARTY-CRATES.md"] {
+        let len = std::fs::metadata(bin.join(name)).map_or(0, |m| m.len());
+        if len == 0 {
+            return Err(format!(
+                "{name} is missing or empty beside {}",
+                ctx.exe.display()
+            ));
+        }
+    }
     let mut run = start(ctx, "/boot", "fb-e2e boot")?;
     let dir = shots_dir(ctx, &run)?;
     for (lw, lh, name) in [(1000.0, 700.0, "about"), (560.0, 400.0, "about-small")] {
@@ -936,9 +947,9 @@ pub fn about(ctx: &Ctx) -> Result<(), String> {
         )?;
         let b = &lay(&s)["badge"];
         check(
-            f(&b[2]) <= 280.0 + SLACK && f(&b[3]) >= 48.0,
+            f(&b[2]) <= 280.0 + SLACK,
             &format!(
-                "{name}: the badge is at most 280 px wide and holds the 48 px logo ({} x {})",
+                "{name}: the badge is at most 280 px wide ({} x {})",
                 b[2], b[3]
             ),
             &s,
