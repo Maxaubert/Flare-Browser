@@ -1,4 +1,4 @@
-//! The centered address bar (PR 13). `omni-bar`: Ctrl+L opens the bar centered in the window, in its upper third,
+//! The centered address bar (PR 13). `omni-bar`: Ctrl+L opens the bar centered in the window, its top 35 % down,
 //! over the page's still (the page's view hidden), with the page's address in it and the keys in its field. Typing
 //! offers an open tab ("Switch to tab") and Enter on it brings that tab to the front. Typing an address and Enter
 //! goes there; Escape closes the bar; a click outside it closes it; a real click on the tab's row switches to it;
@@ -91,7 +91,7 @@ fn gone(run: &mut Run, path: &std::path::Path) -> Result<Value, String> {
     }
 }
 
-/// The bar's box sits centered in the window, in its upper third, below the address row and inside the page area,
+/// The bar's box sits centered in the window, its top 35 % down, below the address row and inside the page area,
 /// at most 640 px wide.
 fn check_box(s: &Value) -> Result<(), String> {
     let b = &omni(s)["box"];
@@ -114,13 +114,30 @@ fn check_box(s: &Value) -> Result<(), String> {
         &format!("{what}: about 640 px wide"),
         s,
     )?;
+    // Its top 35 % down the window (PR 15), raised only on a short window so the fullest list still fits.
+    let want_y = (win_h * 0.35)
+        .min(win_h - BOTTOM_GAP - FULL_H)
+        .max(BAR_H + 32.0);
     check(
-        y >= page_y && y < win_h / 3.0,
-        &format!("{what}: in the upper third, over the page area"),
+        y >= page_y && (y - want_y).abs() <= 2.0,
+        &format!("{what}: its top 35 % down (about {want_y}), over the page area"),
         s,
     )?;
+    if win_h >= BAR_H + 32.0 + FULL_H + BOTTOM_GAP {
+        check(
+            y + FULL_H <= win_h - BOTTOM_GAP + 1.0,
+            &format!("{what}: the fullest list ends inside the window"),
+            s,
+        )?;
+    }
     check(h >= 40.0, &format!("{what}: has its field"), s)
 }
+
+/// The bar with its fullest list (11 rows) in logical px, and the room kept under it (`omni.slint`'s `OmniLook`).
+const FULL_H: f64 = 54.0 + 1.0 + 12.0 + 11.0 * 44.0;
+const BOTTOM_GAP: f64 = 16.0;
+/// The address row's height (`Theme.bar-height`): the bar never goes above 32 px under it.
+const BAR_H: f64 = 36.0;
 
 /// Where the shot `name` goes: `--shots`, or the run's profile.
 fn shot_path(ctx: &Ctx, run: &Run, name: &str) -> Result<PathBuf, String> {
@@ -310,5 +327,25 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)?;
+
+    // A short window (720 px tall, logical): the bar rises so its fullest list still ends inside the window.
+    let scale = f(&s["ui"]["scale"]).max(0.5);
+    let w = s["ui"]["window"][0].as_u64().unwrap_or(1600);
+    let h = (720.0 * scale).round() as u64;
+    run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
+    run.wait_for("the short window", WAIT, |s| {
+        s["ui"]["window"] == json!([w, h])
+    })?;
+    run.key("ctrl+l")?;
+    run.wait_for("the bar in the short window", WAIT, shown)?;
+    let path = shot_path(ctx, &run, "omni-bar-short")?;
+    let s = settle(&mut run, &path)?;
+    println!("    shot: {}", path.display());
+    check_box(&s)?;
+    check(
+        f(&omni(&s)["box"][1]) < 720.0 * 0.35 - 1.0,
+        "the bar rises on a short window",
+        &s,
+    )?;
     run.quit()
 }
