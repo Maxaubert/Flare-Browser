@@ -104,7 +104,13 @@ pub fn navigation_allowed(settings: &Path) -> bool {
 
 /// What a request waits for.
 enum Want {
-    Text(usize),
+    /// The page's text, at most `max` characters; the address and title the browser had for the tab when the
+    /// request came (never the page script's own: a page can make those up).
+    Text {
+        max: usize,
+        url: String,
+        title: String,
+    },
     Shot,
 }
 
@@ -267,7 +273,14 @@ impl Ctl {
                     let max = params["max"].as_u64().map_or(helper::TEXT_DEFAULT, |n| {
                         (n as usize).clamp(1, helper::TEXT_MAX)
                     });
-                    host.waits.insert(id, (tx, Want::Text(max), now));
+                    let (url, title) = self
+                        .shell
+                        .page_of(&tab)
+                        .map(|p| (p.url.clone(), p.title.clone()))
+                        .unwrap_or_default();
+                    let host = &mut self.term.helper;
+                    host.waits
+                        .insert(id, (tx, Want::Text { max, url, title }, now));
                     self.shell.helper_script(&tab, id, helper::PAGE_TEXT_JS);
                 } else {
                     host.waits.insert(id, (tx, Want::Shot, now));
@@ -315,10 +328,12 @@ impl Ctl {
                 continue;
             };
             match (done, want) {
-                (HelperDone::Script(_, result), Want::Text(max)) => {
+                (HelperDone::Script(_, result), Want::Text { max, url, title }) => {
                     let answer = match result {
                         Ok(json) => match helper::script_object(&json) {
-                            Some(obj) => helper::answer_ok(helper::page_text_result(&obj, max)),
+                            Some(obj) => {
+                                helper::answer_ok(helper::page_text_result(&obj, max, &url, &title))
+                            }
                             None => helper::answer_err("the page gave no text"),
                         },
                         Err(e) => helper::answer_err(&format!(

@@ -65,34 +65,7 @@ pub fn mcp() -> u8 {
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut out = std::io::stdout().lock();
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match input
-            .by_ref()
-            .take(LINE_MAX as u64 + 1)
-            .read_until(b'\n', &mut buf)
-        {
-            Ok(0) | Err(_) => return 0,
-            Ok(_) => {}
-        }
-        if buf.len() > LINE_MAX {
-            // Too long: skip the rest of the line.
-            let mut rest = Vec::new();
-            if input.read_until(b'\n', &mut rest).is_err() {
-                return 0;
-            }
-            continue;
-        }
-        let Ok(msg) = serde_json::from_slice::<Value>(&buf) else {
-            if String::from_utf8_lossy(&buf).trim().is_empty() {
-                continue;
-            }
-            let e = json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}});
-            let _ = writeln!(out, "{e}");
-            let _ = out.flush();
-            continue;
-        };
+    let mut handle = |msg: &Value| {
         let mut ask = |method: &str, params: Value| match &link {
             Some(l) => l.ask(method, params, TOOL_WAIT),
             None => Err("this is not a shell in Flare Browser's terminal panel".to_string()),
@@ -102,9 +75,127 @@ pub fn mcp() -> u8 {
                 .and_then(|l| l.ask("hello", json!({}), HOOK_WAIT * 2).ok())
                 .is_some_and(|h| h["navigation"] == true)
         };
-        if let Some(answer) = helper::mcp_handle(&msg, &mut ask, &mut navigation) {
-            let _ = writeln!(out, "{answer}");
+        helper::mcp_handle(msg, &mut ask, &mut navigation)
+    };
+    serve_lines(&mut input, &mut out, LINE_MAX, &mut handle);
+    0
+}
+
+/// One line read by [`next_line`].
+#[derive(Debug, PartialEq, Eq)]
+enum Line {
+    /// A whole line (its `\n` kept, when it had one).
+    Msg(Vec<u8>),
+    /// A line longer than the limit: the rest of it was skipped, the next line is untouched.
+    TooLong,
+    /// The input ended (or broke).
+    End,
+}
+
+/// The next line of `input`, at most `max` bytes before its `\n`. A longer line is skipped to its end in bounded
+/// chunks, so the message after it is read whole.
+fn next_line(input: &mut impl BufRead, max: usize) -> Line {
+    let mut buf = Vec::new();
+    match input
+        .by_ref()
+        .take(max as u64 + 1)
+        .read_until(b'\n', &mut buf)
+    {
+        Ok(0) | Err(_) => return Line::End,
+        Ok(_) => {}
+    }
+    if buf.last() == Some(&b'\n') {
+        return if buf.len() - 1 > max {
+            Line::TooLong
+        } else {
+            Line::Msg(buf)
+        };
+    }
+    if buf.len() <= max {
+        // The input ended without a line end.
+        return Line::Msg(buf);
+    }
+    // Too long and its end not reached yet: skip to it, a bounded chunk at a time.
+    loop {
+        let mut chunk = Vec::new();
+        match input.by_ref().take(64 * 1024).read_until(b'\n', &mut chunk) {
+            Ok(0) | Err(_) => return Line::TooLong,
+            Ok(_) if chunk.last() == Some(&b'\n') => return Line::TooLong,
+            Ok(_) => {}
+        }
+    }
+}
+
+/// The MCP server's loop: each line a JSON-RPC message for `handle`, each answer one line on `out`. A line too long
+/// or not JSON gets a JSON-RPC error (its id cannot be known), so the caller never waits for it.
+fn serve_lines(
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    max: usize,
+    handle: &mut dyn FnMut(&Value) -> Option<Value>,
+) {
+    let error = |code: i64, message: &str| json!({"jsonrpc": "2.0", "id": null, "error": {"code": code, "message": message}});
+    loop {
+        let answer = match next_line(input, max) {
+            Line::End => return,
+            Line::TooLong => Some(error(-32600, "request too large")),
+            Line::Msg(buf) => match serde_json::from_slice::<Value>(&buf) {
+                Ok(msg) => handle(&msg),
+                Err(_) if String::from_utf8_lossy(&buf).trim().is_empty() => None,
+                Err(_) => Some(error(-32700, "parse error")),
+            },
+        };
+        if let Some(a) = answer {
+            let _ = writeln!(out, "{a}");
             let _ = out.flush();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(input: &[u8], max: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut handle = |m: &Value| Some(json!({"id": m["id"].clone(), "result": "ok"}));
+        serve_lines(&mut &input[..], &mut out, max, &mut handle);
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_line_one_byte_too_long_does_not_eat_the_next_message() {
+        // 11 bytes and its line end, with a limit of 10: refused, and the message after it is answered.
+        let long = format!("{}\n", "x".repeat(11));
+        let input = format!("{long}{{\"id\":7}}\n");
+        let out = lines(input.as_bytes(), 10);
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(out[0].contains("-32600"), "{out:?}");
+        assert!(out[1].contains("\"id\":7"), "{out:?}");
+    }
+
+    #[test]
+    fn a_much_longer_line_is_skipped_to_its_end() {
+        let input = format!("{}\n{{\"id\":8}}\n", "y".repeat(200_000));
+        let out = lines(input.as_bytes(), 10);
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(out[0].contains("-32600"));
+        assert!(out[1].contains("\"id\":8"));
+    }
+
+    #[test]
+    fn short_lines_blank_lines_and_bad_json() {
+        let out = lines(b"{\"id\":1}\n\n  \nnot json\n{\"id\":2}", 100);
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!(out[0].contains("\"id\":1"));
+        assert!(out[1].contains("-32700"));
+        assert!(out[2].contains("\"id\":2"));
+        // Exactly the limit is fine.
+        let out = lines(b"{\"id\":3}\n", 8);
+        assert!(out[0].contains("\"id\":3"), "{out:?}");
     }
 }
