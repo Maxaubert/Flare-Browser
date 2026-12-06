@@ -561,12 +561,14 @@ pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     // Each width: the tools' left end, their width and the window's width (logical).
     let mut seen: Vec<(f64, f64, f64)> = Vec::new();
-    // 900 x 600 and 640 x 480 logical pixels (above the 560 x 400 floor, inside a small screen), in device pixels.
+    // 900 x 600 and 720 x 480 logical pixels (above the 560 x 400 floor, inside a small screen), in device pixels. Under
+    // about 692 px with the sidebar open the row cannot hold the tools beside the whole bar, and the tools move to the
+    // sidebar's top (`layout-small` checks that; review of PR 20, 2).
     let scale = run
         .state()
         .and_then(|s| s["ui"]["scale"].as_f64())
         .unwrap_or(1.0);
-    for (lw, lh) in [(900.0, 600.0), (640.0, 480.0)] {
+    for (lw, lh) in [(900.0, 600.0), (720.0, 480.0)] {
         let (w, h) = ((lw * scale).round() as i64, (lh * scale).round() as i64);
         run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
         let s = run.wait_for(&format!("the window at {w} x {h}"), WAIT, |s| {

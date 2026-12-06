@@ -241,6 +241,19 @@ pub enum Cmd {
     DialogDetails,
     /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
     ExtGet,
+    /// A left click through the window at a logical point (`"x"`, `"y"`), whatever is drawn there: its TouchArea and
+    /// callback run as for the person's click, then the pointer leaves the window (review of PR 20).
+    ClickAt {
+        x: i32,
+        y: i32,
+    },
+    /// A wheel turn through the window at a logical point (`"dy"` logical pixels, up positive), then the pointer leaves
+    /// the window (review of PR 20).
+    WheelAt {
+        x: i32,
+        y: i32,
+        dy: i32,
+    },
     /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
     /// these). The answer's state has `snapshot` with the size and how many colours the shot has.
     Snapshot(String),
@@ -489,6 +502,15 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "dialog-click" => Cmd::DialogClick(v["yes"].as_bool()?),
         "ext-get" => Cmd::ExtGet,
         "dialog-details" => Cmd::DialogDetails,
+        "click-at" => Cmd::ClickAt {
+            x: i32::try_from(v["x"].as_i64()?).ok()?,
+            y: i32::try_from(v["y"].as_i64()?).ok()?,
+        },
+        "wheel-at" => Cmd::WheelAt {
+            x: i32::try_from(v["x"].as_i64()?).ok()?,
+            y: i32::try_from(v["y"].as_i64()?).ok()?,
+            dy: i32::try_from(v["dy"].as_i64()?).ok()?,
+        },
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
         _ => return None,
     };
@@ -1384,6 +1406,27 @@ mod tests {
             let text = format!(r#"{{"id":8,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((8, cmd)));
         }
+    }
+
+    #[test]
+    fn the_point_commands_need_their_point() {
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":-4}"#),
+            Some((3, Cmd::ClickAt { x: 10, y: -4 }))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"click-at","x":10}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"wheel-at","x":1,"y":2,"dy":-300}"#),
+            Some((
+                5,
+                Cmd::WheelAt {
+                    x: 1,
+                    y: 2,
+                    dy: -300
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":6,"do":"wheel-at","x":1,"y":2}"#), None);
     }
 
     #[test]

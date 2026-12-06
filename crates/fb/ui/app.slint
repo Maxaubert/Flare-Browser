@@ -62,6 +62,36 @@ export struct LayoutFacts {
     term-chips-right: length,
     term-close-x: length,
     term-folded: bool,
+    // Review of PR 20: the bar's Reload shown; the find bar's Close's right end and the bar's right end; the history's scroll, its head's top
+    // and the empty gap in its head; the centered bar's shown list (top, height, scroll); the first download's buttons'
+    // and the first extension's column's and switch's right ends; the terminal panel's box, its Dock chip's box, its
+    // menu's box (0 wide while closed) and whether the menu's items scroll.
+    bar-reload: bool,
+    find-close-right: length,
+    find-bar-right: length,
+    history-scrolled: length,
+    history-head-top: length,
+    history-gap-x: length,
+    history-gap-y: length,
+    omni-view-top: length,
+    omni-view-h: length,
+    omni-scrolled: length,
+    dl-acts-right: length,
+    ext-info-right: length,
+    ext-switch-right: length,
+    term-x: length,
+    term-y: length,
+    term-w: length,
+    term-h: length,
+    dock-chip-x: length,
+    dock-chip-y: length,
+    dock-chip-w: length,
+    dock-chip-h: length,
+    menu-x: length,
+    menu-y: length,
+    menu-w: length,
+    menu-h: length,
+    menu-scrolls: bool,
 }
 
 // One window button: an icon drawn as a path, a hover fill, red for Close.
@@ -254,6 +284,32 @@ export component AppWindow inherits Window {
         term-chips-right: term.chips-right,
         term-close-x: term.close-x,
         term-folded: term.chips-folded,
+        bar-reload: bar.reload-shown,
+        find-close-right: find-row.close-right,
+        find-bar-right: find-row.bar-right,
+        history-scrolled: history.scrolled,
+        history-head-top: history.head-top,
+        history-gap-x: history.gap-x,
+        history-gap-y: history.gap-y,
+        omni-view-top: omni.view-top,
+        omni-view-h: omni.view-h,
+        omni-scrolled: omni.view-scrolled,
+        dl-acts-right: downloads.first-acts-right,
+        ext-info-right: extensions.first-info-right,
+        ext-switch-right: extensions.first-switch-right,
+        term-x: term.absolute-position.x,
+        term-y: term.absolute-position.y,
+        term-w: term.width,
+        term-h: term.height,
+        dock-chip-x: term.dock-chip-x,
+        dock-chip-y: term.dock-chip-y,
+        dock-chip-w: term.dock-chip-w,
+        dock-chip-h: term.dock-chip-h,
+        menu-x: term.menu-box-x,
+        menu-y: term.menu-box-y,
+        menu-w: term.menu-box-w,
+        menu-h: term.menu-box-h,
+        menu-scrolls: term.menu-scrolls,
     };
     // The address row's right end (logical, window coordinates), for the e2e.
     out property <length> bar-right: bar.bar-right;
@@ -536,9 +592,15 @@ export component AppWindow inherits Window {
                     height: Theme.bar-height;
                     background: Theme.title;
                     // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
-                    // audit 2026-12-06, 31): the tools move to the sidebar's top, left of its collapse button.
+                    // audit 2026-12-06, 31): the tools move to the sidebar's top, left of its collapse button. They come
+                    // back to the row only once it holds them with every pinned button the sidebar's top showed, beside
+                    // the bar with all its buttons and a 120 px field (224 px), so a wider window never shows fewer
+                    // pinned buttons or folds Reload (review of PR 20, 2).
+                    property <int> side-pinned: min(root.ext-buttons.length,
+                        max(0, Math.floor((side.width - Px.snap(48px) - tools.base-w) / Px.snap(28px))));
                     property <bool> tools-in-side: side.width >= Px.snap(166px)
-                        && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(48px) < Px.snap(120px);
+                        && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px)
+                            - self.side-pinned * Px.snap(28px) < 0px;
                     property <length> row-tools-w: self.tools-in-side ? 0px : tools.width;
                     WindowMoveArea {
                         x: 0px;
@@ -576,7 +638,7 @@ export component AppWindow inherits Window {
                     tools := ToolRow {
                         x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
                         max-pinned: parent.tools-in-side
-                            ? Math.floor((side.width - Px.snap(48px) - self.base-w) / Px.snap(28px))
+                            ? parent.side-pinned
                             : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px)) / Px.snap(28px));
                         height: parent.height;
                         dl-active: root.dl-active;

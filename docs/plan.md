@@ -919,9 +919,10 @@ Scope:
 - 20: the install dialog's card is at most the page area less 16 px. Its text (head, warnings, details) scrolls; Add and
   Cancel stay at its foot. On a card under 300 px, Details moves into the text.
 - 31: the address row folds Forward, then Reload, so the field keeps 120 px. Pinned buttons that do not fit beside the
-  bar are left out (shown again when the row widens). When the row cannot hold the tools and a 120 px field (the
-  smallest window with the sidebar open), the tools move into the sidebar's top, left of its collapse button. The tools
-  never cover the sidebar's controls.
+  bar are left out (shown again when the row widens). When the row cannot hold the tools, the bar with all its buttons
+  and a 120 px field, and the pinned buttons the sidebar's top shows (the smallest window with the sidebar open), the
+  tools move into the sidebar's top, left of its collapse button, so a wider window never shows fewer pinned buttons
+  or drops Reload. The tools never cover the sidebar's controls.
 - 32: the terminal header's tabs share the room (64 px each at least; the strip scrolls past that). When the dock chips
   do not fit, they fold into one "Dock" chip whose menu (New tab, Right, Bottom, Left, Detach, Hide) stays inside the
   panel. The close X keeps its own slot.
@@ -938,18 +939,29 @@ Tests:
 - E2E `layout-small` (new): the window's layout facts (`layout` in the state, from Slint's `LayoutFacts`) at 560 x 400,
   560 x 720, 900 x 400 and 900 x 640, then with a terminal docked right (wide and smallest window) and at the bottom of a
   short window (a 140 px page): the tools between the sidebar and the window buttons or in the sidebar's top, the field
-  at least 110 px, the pinned button left out at 560 and shown at 900, the tab list at least half its shared room, Close
-  right of Next, each page's close button and the history's ranges on the page, the history's list at least 150 px or
-  its head scrolling, the centered bar's list inside the window, the terminal chips left of the X, and an install
+  at least 110 px, the tab list at least half its shared room, Close right of Next, each page's close button and the
+  history's ranges on the page, the centered bar's list inside the window, the terminal chips left of the X, and an install
   dialog with a 40-site list inside a 240 px wide and a 140 px tall page, with Add and Cancel inside it with the details
   open, and Cancel taking a click. Every step writes a PNG (`--shots`).
-- Unit: the `dialog-details` command is parsed.
+- Review of PR 20 (the same e2e): three extensions pinned. At 560 x 400 the sidebar's top shows 2 of the 3, and a click
+  where the third would be opens no popup; at 900 wide all 3 show. A sweep from 560 to 900 wide (400 tall) asserts the
+  pinned buttons shown never fall and the bar keeps Reload once the tools are in the row. The history's head scrolls
+  with the visits on the 140 px page and stays put at 560 x 720 and 900 x 640 (after a wheel turn, by its top); on a tall
+  page a click on the head's empty gap over a scrolled visit opens and deletes nothing. The centered bar: Down to its
+  last row, that row in the list's shown part, the list 16 px above the foot and scrolling on a 400 px window; one letter
+  less brings the list back to its top. The find bar's Close ends on the bar. The first download's buttons and the first
+  extension's column and switch end on the page. On the smallest window with the terminal docked right, the chips are
+  folded, a click on Dock opens its menu inside the panel, its Bottom docks the panel at the bottom (the menu inside the
+  lower panel too), and a panel hidden with its menu open comes back without it.
+- Unit: the `dialog-details`, `click-at` and `wheel-at` commands are parsed.
 
 Known gaps:
 - On the smallest window with the sidebar open the field is about 133 px wide (Forward folded). Raising the window's
   least width (560) would give more: Max to say.
 - A pinned extension's button left out on a narrow row has no other way to its popup (Chrome puts it in its puzzle
-  menu; our extensions button opens the page).
+  menu; our extensions button opens the page). With up to 2 pinned on the smallest window none is left out.
+- The Dock menu is capped at the panel's height under its header and scrolls; the e2e checks it only in a 219 px panel
+  (no drag to the 120 px least height), where it fits whole.
 - A terminal panel squeezed under its least width (the smallest window, docked right: 91 px) shows only the Dock chip
   and the X; its tabs show again when the panel is wider.
 - The terminal tab strip scrolls by drag only, and does not bring the front tab into view.

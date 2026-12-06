@@ -303,7 +303,7 @@ fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
 /// The e2e's view of where the window's parts sit (logical pixels, window coordinates), for the small-window layout
 /// check (audit 2026-12-06, findings 20, 31, 32, 40, 41, 42 and 47 to 50).
 fn layout_json(f: &LayoutFacts) -> serde_json::Value {
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "side_right": f.side_right,
         "tab_list_h": f.tab_list_h,
         "field_x": f.field_x,
@@ -330,7 +330,30 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "term_chips_right": f.term_chips_right,
         "term_close_x": f.term_close_x,
         "term_folded": f.term_folded,
-    })
+    });
+    // In two parts: one `json!` this long passes the macro's recursion limit.
+    let more = serde_json::json!({
+        "bar_reload": f.bar_reload,
+        "find_close_right": f.find_close_right,
+        "find_bar_right": f.find_bar_right,
+        "history_scrolled": f.history_scrolled,
+        "history_head_top": f.history_head_top,
+        "history_gap": [f.history_gap_x, f.history_gap_y],
+        "omni_view_top": f.omni_view_top,
+        "omni_view_h": f.omni_view_h,
+        "omni_scrolled": f.omni_scrolled,
+        "dl_acts_right": f.dl_acts_right,
+        "ext_info_right": f.ext_info_right,
+        "ext_switch_right": f.ext_switch_right,
+        "term": [f.term_x, f.term_y, f.term_w, f.term_h],
+        "dock_chip": [f.dock_chip_x, f.dock_chip_y, f.dock_chip_w, f.dock_chip_h],
+        "term_menu": [f.menu_x, f.menu_y, f.menu_w, f.menu_h],
+        "term_menu_scrolls": f.menu_scrolls,
+    });
+    if let (Some(a), Some(b)) = (v.as_object_mut(), more.as_object()) {
+        a.extend(b.clone());
+    }
+    v
 }
 
 /// The e2e's view of the resize band (audit 2026-12-06, 4): its width, and whether a child window (the page's view)
@@ -2272,6 +2295,23 @@ impl Ctl {
                 if app.get_ext_dialog_open() {
                     app.invoke_ext_dialog_toggle_details();
                 }
+            }
+            Cmd::ClickAt { x, y } => {
+                click_at(&app, x as f32, y as f32);
+                app.window()
+                    .dispatch_event(slint::platform::WindowEvent::PointerExited);
+            }
+            Cmd::WheelAt { x, y, dy } => {
+                use slint::platform::WindowEvent;
+                let position = slint::LogicalPosition::new(x as f32, y as f32);
+                let w = app.window();
+                w.dispatch_event(WindowEvent::PointerMoved { position });
+                w.dispatch_event(WindowEvent::PointerScrolled {
+                    position,
+                    delta_x: 0.0,
+                    delta_y: dy as f32,
+                });
+                w.dispatch_event(WindowEvent::PointerExited);
             }
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
             Cmd::SlideHold(ms) => self.hold_slide(ms.map(f64::from)),

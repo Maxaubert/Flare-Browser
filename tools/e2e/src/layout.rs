@@ -2,18 +2,22 @@
 //! to 50). Each check reads where the window's parts sit (`layout` in the state, logical pixels, from Slint) and
 //! takes a shot of Slint's own drawing for the eye (`--shots <folder>` keeps them).
 //!
-//! - `layout-small`: with history, ten bookmark folders, a download and an extension pinned to the toolbar, at 560 x 400 (the
-//!   smallest window), 560 x 720 (portrait), 900 x 400 (short) and 900 x 640: the tools never cover the sidebar and the
-//!   address field keeps its room (pinned buttons that do not fit are left out), the tab list keeps most of its room
+//! - `layout-small`: with history, ten bookmark folders, a download and three extensions pinned to the toolbar, at 560 x
+//!   400 (the smallest window), 560 x 720 (portrait), 900 x 400 (short) and 900 x 640: the tools never cover the sidebar
+//!   and the address field keeps its room (pinned buttons that do not fit are left out: 2 of 3 on the smallest window,
+//!   and a widening window never shows fewer; review of PR 20), the tab list keeps most of its room
 //!   beside the bookmarks, the find bar's Close stays right of Next, each internal page's close button (and the
-//!   history's ranges) stay on the page, a short history page scrolls its head, and the centered bar's list ends in the
-//!   window (it scrolls when it is longer). Then with a terminal docked right and two terminal tabs: the header's chips
-//!   end left of its close button, and the pages at the page width the panel leaves. Then docked at the bottom on a
-//!   short window (the page 140 px tall) and docked right on the smallest window (the page 240 px wide): the install
-//!   dialog of an extension with a long list stays in the page, its Add and Cancel in it with the details open, and
-//!   Cancel takes a click.
+//!   history's ranges, a download's buttons, an extension's switch) stay on the page, a short history page scrolls its
+//!   head and a tall one keeps it put (a click on it reaches no visit under it), and the centered bar's list ends in the
+//!   window (it scrolls when it is longer, the selected row in view, new text back to its top). Then with a terminal
+//!   docked right and two terminal tabs: the header's chips end left of its close button, and the pages at the page width
+//!   the panel leaves. Then docked at the bottom on a short window (the page 140 px tall) and docked right on the
+//!   smallest window (the page 240 px wide): the install dialog of an extension with a long list stays in the page, its
+//!   Add and Cancel in it with the details open, and Cancel takes a click; there the folded Dock chip's menu opens inside
+//!   the panel and docks it.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -133,15 +137,19 @@ fn check_find(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
     let s = run.wait_for(&format!("{name}: the find bar"), WAIT, |s| {
         s["find"]["open"] == true
     })?;
-    let (next, close) = (
-        f(&lay(&s)["find_next_right"]),
-        f(&lay(&s)["find_close_left"]),
+    let l = lay(&s);
+    let (next, close, close_r, bar_r) = (
+        f(&l["find_next_right"]),
+        f(&l["find_close_left"]),
+        f(&l["find_close_right"]),
+        f(&l["find_bar_right"]),
     );
     let (w, _) = logical(&s);
+    // Close wholly on the bar, and the bar in the window (review of PR 20, 8).
     check(
-        close >= next + 2.0 && close <= w,
+        close >= next + 2.0 && close_r > close && close_r <= bar_r + SLACK && bar_r <= w + SLACK,
         &format!(
-            "{name}: the find bar's Close ({close}) is right of Next ({next}) and in the window"
+            "{name}: the find bar's Close ({close} to {close_r}) is right of Next ({next}) and on the bar (to {bar_r}, window {w})"
         ),
         &s,
     )?;
@@ -153,7 +161,108 @@ fn check_find(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// One internal page: open, its head's close button (and the history's ranges) on the page, a shot, closed.
+/// The history's head as the visits scroll (review of PR 20, 1 and 4). It moves with them on a short page and stays
+/// put otherwise (`want_short` pins which, where the size says). On a tall page, a click on the head's empty gap with a
+/// visit under it opens nothing and deletes nothing. The list is scrolled back to its top after.
+fn check_history_scroll(
+    run: &mut Run,
+    dir: &Path,
+    name: &str,
+    s: &Value,
+    want_short: Option<bool>,
+) -> Result<(), String> {
+    let l = lay(s);
+    let short = l["history_head_scrolls"] == true;
+    if let Some(want) = want_short {
+        check(
+            short == want,
+            &format!("{name}: the history's head scrolls with the visits: {short}, want {want}"),
+            s,
+        )?;
+    }
+    let p = &l["page"];
+    let (px, py, pw, ph) = (f(&p[0]), f(&p[1]), f(&p[2]), f(&p[3]));
+    let at = |v: f64| v.round() as i64;
+    run.cmd(
+        json!({"do": "wheel-at", "x": at(px + pw / 2.0), "y": at(py + ph - 12.0), "dy": -240}),
+    )?;
+    let scrolled = run.wait_for(
+        &format!("{name}: the visits scrolled"),
+        Duration::from_secs(2),
+        |s| f(&lay(s)["history_scrolled"]) > 0.5,
+    );
+    let s = match scrolled {
+        Ok(s) => s,
+        // A tall page with every visit in view: nothing scrolls, so the head cannot move.
+        Err(_) if !short => {
+            println!("  {name}: the history has no room to scroll");
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    let l = lay(&s);
+    let (top, by) = (f(&l["history_head_top"]), f(&l["history_scrolled"]));
+    if short {
+        check(
+            top < py - 0.5,
+            &format!(
+                "{name}: the short page's head moved up with the visits (its top {top}, the page's {py}, scrolled {by})"
+            ),
+            &s,
+        )?;
+    } else {
+        check(
+            (top - py).abs() <= SLACK,
+            &format!(
+                "{name}: the head stays at the page's top ({top}, the page's {py}) as the visits scroll {by}"
+            ),
+            &s,
+        )?;
+        // The gap's place in the list's content: a visit is under it once it lies past the head and the first day's
+        // title.
+        let head_h = ph - f(&l["history_list_h"]);
+        let (gx, gy) = (f(&l["history_gap"][0]), f(&l["history_gap"][1]));
+        if gy - py + by >= head_h + 40.0 {
+            let url = s["url"].clone();
+            let visits = |s: &Value| {
+                s["records"]["history"]["entries"]
+                    .as_array()
+                    .map_or(0, Vec::len)
+            };
+            let n = visits(&s);
+            run.cmd(json!({"do": "click-at", "x": at(gx), "y": at(gy)}))?;
+            // The click's callbacks run on a later turn of the app's loop: one more round trip, then a look.
+            std::thread::sleep(Duration::from_millis(300));
+            run.cmd(json!({"do": "snapshot", "path": dir.join(format!("{name}-history-head-click.png")).to_string_lossy()}))?;
+            std::thread::sleep(Duration::from_millis(200));
+            let s = run.state().ok_or("no state")?;
+            check(
+                history_open(&s) && s["url"] == url && visits(&s) == n,
+                &format!(
+                    "{name}: a click on the head's gap at ({gx}, {gy}) over a visit opened or deleted nothing (history open {}, url {} was {url}, {} visits were {n})",
+                    history_open(&s),
+                    s["url"],
+                    visits(&s)
+                ),
+                &s,
+            )?;
+            println!("  {name}: a click on the history's head over a scrolled visit did nothing");
+        } else {
+            println!("  {name}: no visit under the history's head after the scroll");
+        }
+    }
+    run.cmd(
+        json!({"do": "wheel-at", "x": at(px + pw / 2.0), "y": at(py + ph - 12.0), "dy": 100_000}),
+    )?;
+    run.wait_for(&format!("{name}: the visits back at the top"), WAIT, |s| {
+        f(&lay(s)["history_scrolled"]) <= 0.5
+    })?;
+    Ok(())
+}
+
+/// One internal page: open, its head's close button (and the history's ranges, its head as it scrolls; a download's
+/// buttons; an extension's column and switch) on the page, a shot, closed.
+#[allow(clippy::too_many_arguments)]
 fn check_page(
     run: &mut Run,
     dir: &Path,
@@ -162,6 +271,7 @@ fn check_page(
     open: Value,
     is_open: impl Fn(&Value) -> bool,
     close: Value,
+    want_short: Option<bool>,
 ) -> Result<(), String> {
     run.cmd(open)?;
     run.wait_for(&format!("{name}: the {page} page"), WAIT, |s| {
@@ -186,15 +296,23 @@ fn check_page(
             &format!("{name}: the history's ranges end at {acts}, on the page (to {right})"),
             &s,
         )?;
-        let list = f(&l["history_list_h"]);
+        check_history_scroll(run, dir, name, &s, want_short)?;
+    }
+    // Review of PR 20, 9: the first download's buttons, the first extension's text column and switch on the page.
+    let on_page = |key: &str, what: &str| {
+        let r = f(&lay(&s)[key]);
         check(
-            l["history_head_scrolls"] == true || list >= 150.0,
-            &format!(
-                "{name}: the history's list keeps {list} px (or its head scrolls: {})",
-                l["history_head_scrolls"]
-            ),
+            r > 0.0 && r <= right + SLACK,
+            &format!("{name}: {what} ends at {r}, on the page (to {right})"),
             &s,
-        )?;
+        )
+    };
+    if page == "downloads" {
+        on_page("dl_acts_right", "the first download's buttons")?;
+    }
+    if page == "extensions" {
+        on_page("ext_info_right", "the first extension's text and buttons")?;
+        on_page("ext_switch_right", "the first extension's switch")?;
     }
     run.cmd(close)?;
     run.wait_for(&format!("{name}: the {page} page closed"), WAIT, |s| {
@@ -208,8 +326,13 @@ fn history_open(s: &Value) -> bool {
     !h.is_null() && h["loaded"] == true
 }
 
-/// The four internal pages.
-fn check_pages(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
+/// The four internal pages (`want_short`: whether the history's head must scroll with its visits at this size).
+fn check_pages(
+    run: &mut Run,
+    dir: &Path,
+    name: &str,
+    want_short: Option<bool>,
+) -> Result<(), String> {
     check_page(
         run,
         dir,
@@ -218,6 +341,7 @@ fn check_pages(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
         json!({"do": "key", "key": "ctrl+h"}),
         history_open,
         json!({"do": "history-close"}),
+        want_short,
     )?;
     check_page(
         run,
@@ -227,6 +351,7 @@ fn check_pages(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
         json!({"do": "downloads"}),
         |s| s["downloads"]["open"] == true,
         json!({"do": "downloads"}),
+        None,
     )?;
     check_page(
         run,
@@ -236,6 +361,7 @@ fn check_pages(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
         json!({"do": "shield"}),
         |s| s["adblock"]["open"] == true,
         json!({"do": "shield-close"}),
+        None,
     )?;
     check_page(
         run,
@@ -245,45 +371,109 @@ fn check_pages(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
         json!({"do": "extensions"}),
         |s| s["extensions"]["open"] == true,
         json!({"do": "ext-close"}),
+        None,
     )
 }
 
-/// The centered bar with every visit listed: its list ends in the window, and scrolls when it is longer.
-fn check_omni(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
+/// The rows in the centered bar's list: the open tabs that match, then the records.
+fn omni_rows(s: &Value) -> usize {
+    let r = &s["records"];
+    r["tab_hits"].as_array().map_or(0, Vec::len) + r["suggestions"].as_array().map_or(0, Vec::len)
+}
+
+/// A snapshot once the centered bar is fully shown (or after 3 s).
+fn omni_shot(run: &mut Run, path: &Path) -> Result<Value, String> {
+    let want = path.to_string_lossy().to_string();
+    let t0 = Instant::now();
+    loop {
+        let s = run.cmd(json!({"do": "snapshot", "path": want}))?;
+        if f(&s["omni"]["shown"]) >= 0.999 || t0.elapsed() > Duration::from_secs(3) {
+            return Ok(s);
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// The centered bar with every visit listed: its list ends in the window (16 px above its foot) and scrolls when it
+/// is longer, the last row in view once selected (review of PR 20, 6), and new text brings the list's top back
+/// (review of PR 20, 5).
+fn check_omni(run: &mut Run, dir: &Path, name: &str, lh: f64) -> Result<(), String> {
     run.key("ctrl+l")?;
     run.wait_for(&format!("{name}: the centered bar"), WAIT, |s| {
         s["omni"]["state"] == "open" && s["omni"]["focused"] == true
     })?;
     run.cmd(json!({"do": "type-here", "text": "page a"}))?;
     run.wait_for(&format!("{name}: the bar's rows"), WAIT, |s| {
-        f(&s["omni"]["box"][3]) > 120.0
+        f(&s["omni"]["box"][3]) > 120.0 && omni_rows(s) >= 2
     })?;
+    // The tabs' rows come at once, the records' a moment later: the count once it settles.
+    std::thread::sleep(Duration::from_millis(500));
+    let n = omni_rows(&run.state().ok_or("no state")?);
     // Down to the last row: the list scrolls it into view.
-    for _ in 0..12 {
+    for _ in 0..n {
         run.cmd(json!({"do": "press", "key": "down"}))?;
     }
+    let last = n - 1;
+    run.wait_for(
+        &format!("{name}: the last of {n} rows selected"),
+        WAIT,
+        |s| s["records"]["suggest_selected"].as_u64() == Some(last as u64),
+    )?;
     let path = dir.join(format!("{name}-omni.png"));
-    let want = path.to_string_lossy().to_string();
-    let t0 = std::time::Instant::now();
-    let s = loop {
-        let s = run.cmd(json!({"do": "snapshot", "path": want}))?;
-        if f(&s["omni"]["shown"]) >= 0.999 || t0.elapsed() > std::time::Duration::from_secs(3) {
-            break s;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(30));
-    };
+    let s = omni_shot(run, &path)?;
     let (_, h) = logical(&s);
-    let bottom = f(&lay(&s)["omni_bottom"]);
+    let l = lay(&s);
+    let bottom = f(&l["omni_bottom"]);
     check(
-        bottom <= h - 8.0,
-        &format!("{name}: the centered bar's list ends at {bottom}, inside the window ({h})"),
+        bottom <= h - 16.0 + SLACK,
+        &format!("{name}: the centered bar's list ends at {bottom}, 16 px inside the window ({h})"),
         &s,
     )?;
+    let (top, view_h) = (f(&l["omni_view_top"]), f(&l["omni_view_h"]));
+    let row_top = f(&s["omni"]["rows_y"]) + 44.0 * last as f64;
+    check(
+        row_top >= top - SLACK && row_top + 44.0 <= top + view_h + SLACK,
+        &format!(
+            "{name}: the selected row {last} ({row_top} to {}) is in the list's shown part ({top} to {})",
+            row_top + 44.0,
+            top + view_h
+        ),
+        &s,
+    )?;
+    let scrolls = l["omni_scrolls"] == true;
+    if lh <= 400.0 {
+        check(
+            scrolls,
+            &format!("{name}: the bar's list of {n} rows scrolls on a window {lh} tall"),
+            &s,
+        )?;
+    }
     println!(
-        "  {name}: the bar's list ends at {bottom:.0} of {h:.0} (scrolls: {}), {}",
-        lay(&s)["omni_scrolls"],
+        "  {name}: the bar's list of {n} rows ends at {bottom:.0} of {h:.0} (scrolls: {scrolls}), {}",
         path.display()
     );
+    let scrolled = f(&l["omni_scrolled"]);
+    if scrolled > 0.5 {
+        // One letter less: the same rows, none selected; the best matches at the top come back into view.
+        run.cmd(json!({"do": "type-here", "text": "\u{8}"}))?;
+        run.wait_for(
+            &format!("{name}: the bar's text one letter shorter"),
+            WAIT,
+            |s| s["omni"]["text"] == "page " && s["records"]["suggest_selected"].is_null(),
+        )?;
+        std::thread::sleep(Duration::from_millis(500));
+        let s = run.state().ok_or("no state")?;
+        let n2 = omni_rows(&s);
+        let now = f(&lay(&s)["omni_scrolled"]);
+        check(
+            n2 == n && now <= 0.5,
+            &format!(
+                "{name}: after typing, the list ({n2} rows, was {n}) is back at its top (scrolled {now}, was {scrolled})"
+            ),
+            &s,
+        )?;
+        println!("  {name}: typing brought the bar's list back to its top (from {scrolled:.0})");
+    }
     run.cmd(json!({"do": "press", "key": "escape"}))?;
     run.wait_for(&format!("{name}: the bar closed"), WAIT, |s| {
         s["omni"]["state"] == "closed"
@@ -303,6 +493,157 @@ fn check_term_header(s: &Value, name: &str) -> Result<(), String> {
         ),
         s,
     )
+}
+
+/// A box `[x, y, w, h]` inside another (both window coordinates).
+fn box_inside(b: &Value, outer: &Value) -> bool {
+    let (x, y, w, h) = (f(&b[0]), f(&b[1]), f(&b[2]), f(&b[3]));
+    let (ox, oy, ow, oh) = (f(&outer[0]), f(&outer[1]), f(&outer[2]), f(&outer[3]));
+    w > 0.0
+        && x >= ox - SLACK
+        && y >= oy - SLACK
+        && x + w <= ox + ow + SLACK
+        && y + h <= oy + oh + SLACK
+}
+
+/// Opens the folded "Dock" chip's menu with a click on the chip, and checks it lies inside the panel.
+fn open_dock_menu(run: &mut Run, name: &str) -> Result<Value, String> {
+    let s = run.state().ok_or("no state")?;
+    let c = &lay(&s)["dock_chip"];
+    let (x, y) = (f(&c[0]) + f(&c[2]) / 2.0, f(&c[1]) + f(&c[3]) / 2.0);
+    run.cmd(json!({"do": "click-at", "x": x.round() as i64, "y": y.round() as i64}))?;
+    let s = run.wait_for(&format!("{name}: the Dock menu"), WAIT, |s| {
+        f(&lay(s)["term_menu"][2]) > 0.0
+    })?;
+    let l = lay(&s);
+    check(
+        box_inside(&l["term_menu"], &l["term"]),
+        &format!(
+            "{name}: the Dock menu {} is inside the panel {} (its items scroll: {})",
+            l["term_menu"], l["term"], l["term_menu_scrolls"]
+        ),
+        &s,
+    )?;
+    Ok(s)
+}
+
+/// The folded dock chips on the smallest window (review of PR 20, 7): they are folded, the Dock chip's menu opens
+/// inside the panel, its "Bottom" docks the panel at the bottom; there, folded again, the menu stays inside the lower
+/// panel; and a panel hidden with its menu open shows no menu when it comes back.
+fn check_dock_menu(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
+    let s = run.state().ok_or("no state")?;
+    check(
+        lay(&s)["term_folded"] == true,
+        &format!("{name}: the terminal header's dock chips are folded"),
+        &s,
+    )?;
+    let s = open_dock_menu(run, name)?;
+    shot(run, dir, &format!("{name}-dock-menu"), "colours", true)?;
+    // "Bottom" is the third item: 4 px of padding, then 26 px a row.
+    let m = &lay(&s)["term_menu"];
+    let (mx, my, mw, mh) = (f(&m[0]), f(&m[1]), f(&m[2]), f(&m[3]));
+    let y = my + 4.0 + 2.0 * 26.0 + 13.0;
+    check(
+        y <= my + mh,
+        &format!(
+            "{name}: the menu's Bottom item ({y}) is in the menu ({my} to {})",
+            my + mh
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "click-at", "x": (mx + mw / 2.0).round() as i64, "y": y.round() as i64}))?;
+    let s = run.wait_for(
+        &format!("{name}: docked at the bottom from the menu"),
+        WAIT,
+        |s| {
+            s["term"]["place"] == "bottom"
+                && s["term"]["docked"] == true
+                && f(&lay(s)["term_menu"][2]) <= 0.0
+        },
+    )?;
+    check_term_header(&s, &format!("{name}-bottom"))?;
+    if lay(&s)["term_folded"] == true {
+        let s = open_dock_menu(run, &format!("{name}-bottom"))?;
+        println!(
+            "  {name}-bottom: the Dock menu {} in a panel {} (its items scroll: {})",
+            lay(&s)["term_menu"],
+            lay(&s)["term"],
+            lay(&s)["term_menu_scrolls"]
+        );
+    } else {
+        // Open the menu where the chips fold: back to the right.
+        run.cmd(json!({"do": "term-dock", "place": "right"}))?;
+        run.wait_for(&format!("{name}: docked right again"), WAIT, |s| {
+            s["term"]["place"] == "right" && s["term"]["docked"] == true
+        })?;
+        open_dock_menu(run, name)?;
+    }
+    // Hidden with the menu open, then shown again: no menu.
+    run.cmd(json!({"do": "term-hide"}))?;
+    run.wait_for(&format!("{name}: the panel hidden"), WAIT, |s| {
+        s["term"]["docked"] != true
+    })?;
+    run.cmd(json!({"do": "term-hide"}))?;
+    let s = run.wait_for(&format!("{name}: the panel back"), WAIT, |s| {
+        s["term"]["docked"] == true
+    })?;
+    check(
+        f(&lay(&s)["term_menu"][2]) <= 0.0,
+        &format!(
+            "{name}: the panel came back without its menu ({})",
+            lay(&s)["term_menu"]
+        ),
+        &s,
+    )?;
+    Ok(())
+}
+
+/// Installs the extension at `path` through the extensions page's field and its dialog's own Add button (the page is
+/// open), and waits until it is the `n`th, pinned to the toolbar.
+fn install(run: &mut Run, path: &str, n: usize) -> Result<(), String> {
+    run.cmd(json!({"do": "ext-install", "text": path}))?;
+    run.wait_for(&format!("the install dialog of extension {n}"), WAIT, |s| {
+        s["extensions"]["dialog_drawn"] == true && s["extensions"]["dialog"]["mode"] == "prompt"
+    })?;
+    run.cmd(json!({"do": "dialog-click", "yes": true}))?;
+    run.wait_for(&format!("extension {n} installed"), WAIT, |s| {
+        s["extensions"]["entries"]
+            .as_array()
+            .is_some_and(|e| e.len() == n && e.iter().all(|x| x["engine_id"].is_string()))
+            && s["extensions"]["busy"] == false
+    })?;
+    // A new extension with an action is pinned to the toolbar.
+    run.wait_for(&format!("extension {n}'s button"), WAIT, |s| {
+        s["layout"]["pinned"].as_u64() == Some(n as u64)
+    })?;
+    Ok(())
+}
+
+/// The window made wider step by step on a short window (review of PR 20, 2): the pinned buttons shown never fall,
+/// and once the tools sit in the row the bar keeps Reload.
+fn check_widths(run: &mut Run) -> Result<(), String> {
+    let mut before = 0;
+    for lw in [
+        560.0, 600.0, 640.0, 680.0, 700.0, 720.0, 760.0, 800.0, 900.0,
+    ] {
+        let s = resize(run, lw, 400.0)?;
+        let name = format!("sweep-{lw}");
+        check_top_row(&s, &name)?;
+        let l = lay(&s);
+        let shown = l["pinned_shown"].as_i64().unwrap_or(-1);
+        check(
+            shown >= before,
+            &format!("{name}: {shown} pinned buttons shown, {before} at the narrower size"),
+            &s,
+        )?;
+        check(
+            l["tools_in_side"] == true || l["bar_reload"] == true,
+            &format!("{name}: the tools in the row and the bar keeps Reload"),
+            &s,
+        )?;
+        before = shown;
+    }
+    Ok(())
 }
 
 /// An install of `ext` through the extensions page's field: its dialog stays in the page area with Add and Cancel
@@ -384,9 +725,10 @@ fn long_fixture() -> Result<tempfile::TempDir, String> {
 
 /// `layout-small`.
 pub fn small(ctx: &Ctx) -> Result<(), String> {
-    let ext = long_fixture()?;
-    let ext_path = ext.path().to_string_lossy().to_string();
-    // A second copy, never added: its dialog is the one checked on the small pages.
+    // Three extensions pinned (more than the sidebar's top holds on the smallest window), each a copy in its own
+    // folder (its own id).
+    let exts = [long_fixture()?, fixture()?, fixture()?];
+    // Another copy, never added: its dialog is the one checked on the small pages.
     let other = long_fixture()?;
     let other_path = other.path().to_string_lossy().to_string();
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
@@ -417,48 +759,75 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the download done", WAIT, |s| {
         s["downloads"]["items"][0]["state"] == "done"
     })?;
-    // The extension, installed through its dialog's own Add button.
     run.cmd(json!({"do": "extensions"}))?;
     run.wait_for("the extensions page", WAIT, |s| {
         s["extensions"]["open"] == true
     })?;
-    run.cmd(json!({"do": "ext-install", "text": ext_path}))?;
-    run.wait_for("the install dialog", WAIT, |s| {
-        s["extensions"]["dialog_drawn"] == true && s["extensions"]["dialog"]["mode"] == "prompt"
-    })?;
-    run.cmd(json!({"do": "dialog-click", "yes": true}))?;
-    run.wait_for("the extension installed", WAIT, |s| {
-        s["extensions"]["entries"][0]["engine_id"].is_string() && s["extensions"]["busy"] == false
-    })?;
-    // A new extension with an action is pinned to the toolbar.
-    run.wait_for("the extension's button", WAIT, |s| {
-        s["layout"]["pinned"].as_i64() == Some(1)
-    })?;
+    for (i, ext) in exts.iter().enumerate() {
+        install(&mut run, &ext.path().to_string_lossy(), i + 1)?;
+    }
+    let pinned = exts.len() as i64;
     run.cmd(json!({"do": "ext-close"}))?;
     run.wait_for("the extensions page closed", WAIT, |s| {
         s["extensions"]["open"] != true && s["overlay"]["phase"] == "live"
     })?;
 
-    for (name, lw, lh) in [
-        ("min", 560.0, 400.0),
-        ("portrait", 560.0, 720.0),
-        ("short", 900.0, 400.0),
-        ("wide", 900.0, 640.0),
+    // Where the history's head must scroll with its visits: never on a tall page.
+    for (name, lw, lh, want_short) in [
+        ("min", 560.0, 400.0, None),
+        ("portrait", 560.0, 720.0, Some(false)),
+        ("short", 900.0, 400.0, None),
+        ("wide", 900.0, 640.0, Some(false)),
     ] {
         let s = resize(&mut run, lw, lh)?;
         check_park(&s)?;
         check_top_row(&s, name)?;
         check_sidebar(&s, name)?;
-        // The one pinned button: left out on the smallest window (the field keeps its room), shown on a wide one.
         let shown = lay(&s)["pinned_shown"].as_i64().unwrap_or(-1);
-        if lw >= 900.0 && shown != 1 {
-            return Err(format!("{name}: the pinned button is not shown ({shown})"));
+        if lw >= 900.0 {
+            check(
+                shown == pinned,
+                &format!("{name}: {shown} of {pinned} pinned buttons shown"),
+                &s,
+            )?;
+        }
+        if name == "min" {
+            // The sidebar's top holds fewer than three: the rest are left out, and the place of the first one left
+            // out opens no popup (the Extensions button sits there now).
+            check(
+                shown >= 1 && shown < pinned,
+                &format!("{name}: {shown} of {pinned} pinned buttons shown in the sidebar's top"),
+                &s,
+            )?;
+            let log = |s: &Value| s["extensions"]["popup_log"].as_array().map_or(0, Vec::len);
+            let logged = log(&s);
+            run.cmd(json!({"do": "ext-action", "index": shown}))?;
+            std::thread::sleep(Duration::from_millis(300));
+            run.cmd(
+                json!({"do": "snapshot", "path": dir.join("min-hidden-pin.png").to_string_lossy()}),
+            )?;
+            std::thread::sleep(Duration::from_millis(300));
+            let s = run.state().ok_or("no state")?;
+            check(
+                s["extensions"]["popup"].is_null() && log(&s) == logged,
+                &format!(
+                    "{name}: a click where the left-out button {shown} would be opened no popup"
+                ),
+                &s,
+            )?;
+            if s["extensions"]["open"] == true {
+                run.cmd(json!({"do": "ext-close"}))?;
+            }
+            run.wait_for(&format!("{name}: the extensions page closed"), WAIT, |s| {
+                s["extensions"]["open"] != true && s["overlay"]["phase"] == "live"
+            })?;
         }
         shot(&mut run, &dir, &format!("{name}-main"), "colours", true)?;
         check_find(&mut run, &dir, name)?;
-        check_pages(&mut run, &dir, name)?;
-        check_omni(&mut run, &dir, name)?;
+        check_pages(&mut run, &dir, name, want_short)?;
+        check_omni(&mut run, &dir, name, lh)?;
     }
+    check_widths(&mut run)?;
 
     // A terminal docked right with two tabs.
     run.key("ctrl+`")?;
@@ -471,7 +840,10 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
             .as_array()
             .is_some_and(|t| t.len() >= 2)
     })?;
-    for (name, lw, lh) in [("term-wide", 900.0, 640.0), ("term-min", 560.0, 400.0)] {
+    for (name, lw, lh, want_short) in [
+        ("term-wide", 900.0, 640.0, Some(false)),
+        ("term-min", 560.0, 400.0, None),
+    ] {
         resize(&mut run, lw, lh)?;
         run.cmd(json!({"do": "term-dock", "place": "right"}))?;
         let s = run.wait_for(&format!("{name}: docked right"), WAIT, |s| {
@@ -480,13 +852,14 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
         check_term_header(&s, name)?;
         check_top_row(&s, name)?;
         shot(&mut run, &dir, &format!("{name}-main"), "colours", true)?;
-        check_pages(&mut run, &dir, name)?;
+        check_pages(&mut run, &dir, name, want_short)?;
         if lw < 900.0 {
             // The page as narrow as it gets beside the panel: the dialog stays in it.
             check_dialog(&mut run, &dir, name, &other_path)?;
+            check_dock_menu(&mut run, &dir, name)?;
         }
     }
-    // Docked at the bottom of a short window: a page 140 px tall.
+    // Docked at the bottom of a short window: a page 140 px tall, its history's head scrolls with the visits.
     resize(&mut run, 900.0, 400.0)?;
     run.cmd(json!({"do": "term-dock", "place": "bottom"}))?;
     let s = run.wait_for("term-short: docked at the bottom", WAIT, |s| {
@@ -494,7 +867,7 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
     })?;
     check_term_header(&s, "term-short")?;
     shot(&mut run, &dir, "term-short-main", "colours", true)?;
-    check_pages(&mut run, &dir, "term-short")?;
+    check_pages(&mut run, &dir, "term-short", Some(true))?;
     check_dialog(&mut run, &dir, "term-short", &other_path)?;
     let s = run.state().ok_or("no state")?;
     check_park(&s)?;

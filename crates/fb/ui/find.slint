@@ -56,6 +56,10 @@ export component FindBar inherits Rectangle {
     // Next's right end and Close's left end (window coordinates), for the e2e's layout check.
     out property <length> next-right: next.absolute-position.x + next.width;
     out property <length> close-left: close-btn.absolute-position.x;
+    // Close's right end and the bar's own right end (window coordinates): Close stays wholly on the bar (review of
+    // PR 20, 8).
+    out property <length> close-right: close-btn.absolute-position.x + close-btn.width;
+    out property <length> bar-right: root.absolute-position.x + root.width;
     callback query-edited(string);
     callback next();
     callback previous();

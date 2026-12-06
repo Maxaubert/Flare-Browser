@@ -67,6 +67,29 @@ export component TermPanel inherits Rectangle {
     out property <length> chips-right: header.absolute-position.x + header.chips-x
         + (header.folded ? small-chips.width : full-chips.width);
     changed chips-folded => { root.menu-open = false; }
+    // A hidden panel (Ctrl+`, its close button) drops the menu, so the next open does not show it again.
+    changed visible => {
+        if (!self.visible) {
+            root.menu-open = false;
+        }
+    }
+    // The folded chips' menu's box inside the panel: under the Dock chip, no taller than the panel leaves under the
+    // header (a low bottom panel: its items scroll; review of PR 20, 7).
+    property <length> menu-full-h: 6 * 26px + 8px;
+    property <length> menu-w: min(130px, root.width - 8px);
+    property <length> menu-h: max(0px, min(root.menu-full-h, root.height - header.height - 6px));
+    property <length> menu-x: max(4px, min(header.chips-x + small-chips.width - root.menu-w, root.width - root.menu-w - 4px));
+    property <length> menu-y: header.height + 2px;
+    // For the e2e: the Dock chip's box and the menu's box (window coordinates), and whether its items scroll.
+    out property <length> dock-chip-x: dock-chip.absolute-position.x;
+    out property <length> dock-chip-y: dock-chip.absolute-position.y;
+    out property <length> dock-chip-w: dock-chip.width;
+    out property <length> dock-chip-h: dock-chip.height;
+    out property <length> menu-box-x: root.absolute-position.x + root.menu-x;
+    out property <length> menu-box-y: root.absolute-position.y + root.menu-y;
+    out property <length> menu-box-w: root.menu-open ? root.menu-w : 0px;
+    out property <length> menu-box-h: root.menu-open ? root.menu-h : 0px;
+    out property <bool> menu-scrolls: root.menu-h < root.menu-full-h;
     // The body's corner in the window's logical pixels, for the e2e's pointer events on the body.
     out property <length> body-x: body.absolute-position.x;
     out property <length> body-y: body.absolute-position.y;
@@ -354,10 +377,10 @@ export component TermPanel inherits Rectangle {
         clicked => { root.menu-open = false; }
     }
     if root.menu-open: Rectangle {
-        width: min(130px, root.width - 8px);
-        height: menu-col.preferred-height;
-        x: max(4px, min(header.chips-x + small-chips.width - self.width, root.width - self.width - 4px));
-        y: header.height + 2px;
+        width: root.menu-w;
+        height: root.menu-h;
+        x: root.menu-x;
+        y: root.menu-y;
         background: Theme.side-flat;
         border-radius: 7px;
         border-width: Px.hair();
@@ -365,40 +388,48 @@ export component TermPanel inherits Rectangle {
         drop-shadow-offset-y: 6px;
         drop-shadow-blur: 18px;
         drop-shadow-color: #0000008c;
+        clip: true;
         TouchArea { }
-        menu-col := VerticalLayout {
-            padding: 4px;
-            for item[k] in [
-                { label: "New tab", on: false, place: -2 },
-                { label: "Right", on: root.place == 0, place: 0 },
-                { label: "Bottom", on: root.place == 1, place: 1 },
-                { label: "Left", on: root.place == 2, place: 2 },
-                { label: root.place == 3 ? "Dock" : "Detach", on: root.place == 3, place: 3 },
-                { label: "Hide", on: false, place: -1 },
-            ]: Rectangle {
-                height: 26px;
-                border-radius: Theme.radius-button;
-                background: item.on ? Theme.hover-hi : (item-ta.has-hover ? Theme.hover : transparent);
-                accessible-role: button;
-                accessible-label: item.label;
-                Text {
-                    x: 10px;
-                    height: parent.height;
-                    text: item.label;
-                    color: item.on ? Theme.text : Theme.text-soft;
-                    font-size: 12px;
-                    font-family: Theme.font-ui;
-                    vertical-alignment: center;
-                }
-                item-ta := TouchArea {
-                    clicked => {
-                        root.menu-open = false;
-                        if (item.place == -2) {
-                            root.new-tab();
-                        } else if (item.place < 0) {
-                            root.hide-panel();
-                        } else {
-                            root.dock(item.place);
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: root.menu-full-h;
+            interactive: root.menu-h < root.menu-full-h;
+            VerticalLayout {
+                width: parent.width;
+                padding: 4px;
+                for item[k] in [
+                    { label: "New tab", on: false, place: -2 },
+                    { label: "Right", on: root.place == 0, place: 0 },
+                    { label: "Bottom", on: root.place == 1, place: 1 },
+                    { label: "Left", on: root.place == 2, place: 2 },
+                    { label: root.place == 3 ? "Dock" : "Detach", on: root.place == 3, place: 3 },
+                    { label: "Hide", on: false, place: -1 },
+                ]: Rectangle {
+                    height: 26px;
+                    border-radius: Theme.radius-button;
+                    background: item.on ? Theme.hover-hi : (item-ta.has-hover ? Theme.hover : transparent);
+                    accessible-role: button;
+                    accessible-label: item.label;
+                    Text {
+                        x: 10px;
+                        height: parent.height;
+                        text: item.label;
+                        color: item.on ? Theme.text : Theme.text-soft;
+                        font-size: 12px;
+                        font-family: Theme.font-ui;
+                        vertical-alignment: center;
+                    }
+                    item-ta := TouchArea {
+                        clicked => {
+                            root.menu-open = false;
+                            if (item.place == -2) {
+                                root.new-tab();
+                            } else if (item.place < 0) {
+                                root.hide-panel();
+                            } else {
+                                root.dock(item.place);
+                            }
                         }
                     }
                 }

@@ -44,6 +44,13 @@ component OmniRow inherits Rectangle {
             root.came-selected();
         }
     }
+    // The window gives the list as a new model on each change, so the rows are made again: a row made selected says
+    // so too (review of PR 20, 6: else the list never scrolled to the selected row).
+    init => {
+        if (self.sel) {
+            root.came-selected();
+        }
+    }
     height: OmniLook.row-h;
     border-radius: 8px;
     background: root.item.selected ? Theme.accent.with-alpha(0.16) : ta.has-hover ? Theme.hover-hi : transparent;
@@ -216,6 +223,11 @@ export component OmniBar inherits Rectangle {
     // The list's foot and whether it scrolls, for the e2e's layout check.
     out property <length> list-bottom: panel.absolute-position.y + panel.height;
     out property <bool> list-scrolls: root.rows-h > root.rows-room;
+    // The shown part of the list (its top in the window, its height) and how far it is scrolled, for the e2e's check
+    // that the selected row is in view (review of PR 20, 5 and 6).
+    out property <length> view-top: rows-view.absolute-position.y;
+    out property <length> view-h: rows-view.height;
+    out property <length> view-scrolled: -rows-view.content-y;
     // Brings row `i` into the shown part of the list.
     function show-row(i: int) {
         if (i * OmniLook.row-h + rows-view.content-y < 0px) {
@@ -325,6 +337,9 @@ export component OmniBar inherits Rectangle {
                 accessible-role: text-input;
                 accessible-label: "Search or type an address";
                 edited => {
+                    // New text: the best matches at the list's top come into view, even when the row count stays
+                    // the same (review of PR 20, 5).
+                    rows-view.content-y = 0px;
                     if (root.open) {
                         root.typed(self.text);
                     }

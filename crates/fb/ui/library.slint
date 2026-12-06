@@ -202,6 +202,12 @@ export component HistoryPage inherits Rectangle {
         : inline.absolute-position.x + inline.width;
     out property <bool> head-scrolls: root.short;
     out property <length> list-h: root.short ? list.height : list.height - head.height;
+    // How far the visits are scrolled, the head's top (window coordinates) and the middle of the empty gap above the
+    // search field (a click there must reach no visit under the head; review of PR 20, 1 and 4).
+    out property <length> scrolled: -list.content-y;
+    out property <length> head-top: head-ground.absolute-position.y;
+    out property <length> gap-x: head-gap.absolute-position.x + head-gap.width / 2;
+    out property <length> gap-y: head-gap.absolute-position.y + head-gap.height / 2;
 
     list := Flickable {
         y: 0px;
@@ -306,6 +312,9 @@ export component HistoryPage inherits Rectangle {
             width: root.width;
             height: head.height;
             background: Theme.ground;
+            // The head takes the pointer itself: a click or hover on its empty parts never reaches a visit under it
+            // (review of PR 20, 1).
+            TouchArea { }
             head := VerticalLayout {
                 x: root.col-x;
                 y: 0px;
@@ -343,7 +352,7 @@ export component HistoryPage inherits Rectangle {
                         clear => { root.clear(); }
                     }
                 }
-                Rectangle { height: 20px; }
+                head-gap := Rectangle { height: 20px; }
                 input := Field {
                     placeholder: "Search the history";
                     text <=> root.query;

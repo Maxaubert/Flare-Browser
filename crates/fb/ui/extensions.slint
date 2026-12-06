@@ -98,6 +98,10 @@ export component ExtensionsPage inherits Rectangle {
     property <bool> rows-narrow: body.width < 440px;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
+    // The first extension's text and buttons' right end and its switch's right end (window coordinates), set by its
+    // row; 0 with no rows.
+    out property <length> first-info-right;
+    out property <length> first-switch-right;
 
     list := Flickable {
         width: parent.width;
@@ -194,6 +198,18 @@ export component ExtensionsPage inherits Rectangle {
                 border-color: Theme.divider;
                 VerticalLayout {
                     for row[i] in root.rows: Rectangle {
+                        // The first row's text and buttons' column and its switch: their right ends, for the e2e (review
+                        // of PR 20, 9).
+                        property <length> info-end: info.absolute-position.x + info.width;
+                        property <length> switch-end: sw.absolute-position.x + sw.width;
+                        init => {
+                            if (i == 0) {
+                                root.first-info-right = self.info-end;
+                                root.first-switch-right = self.switch-end;
+                            }
+                        }
+                        changed info-end => { if (i == 0) { root.first-info-right = self.info-end; } }
+                        changed switch-end => { if (i == 0) { root.first-switch-right = self.switch-end; } }
                         background: rta.has-hover ? Ink.row-hover : transparent;
                         animate background { duration: Motion.d(90ms); }
                         rta := TouchArea { }
@@ -216,7 +232,7 @@ export component ExtensionsPage inherits Rectangle {
                                     dim: !row.enabled;
                                 }
                             }
-                            VerticalLayout {
+                            info := VerticalLayout {
                                 horizontal-stretch: 1;
                                 spacing: 3px;
                                 alignment: center;
@@ -323,7 +339,7 @@ export component ExtensionsPage inherits Rectangle {
                             VerticalLayout {
                                 alignment: start;
                                 padding-top: 2px;
-                                Switch {
+                                sw := Switch {
                                     checked: row.enabled;
                                     label: row.enabled ? "Turn " + row.name + " off" : "Turn " + row.name + " on";
                                     toggled => { root.toggle(i); }

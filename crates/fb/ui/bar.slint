@@ -156,6 +156,7 @@ export component WebBar inherits Rectangle {
     property <bool> show-fwd: root.width - Px.snap(96px) - Px.snap(8px) >= root.field-min;
     property <bool> show-reload: root.width - Px.snap(68px) - Px.snap(8px) >= root.field-min;
     out property <bool> folded: !root.show-fwd;
+    out property <bool> reload-shown: root.show-reload;
 
     back-btn := WebButton {
         x: Px.snap(6px);

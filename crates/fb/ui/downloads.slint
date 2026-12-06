@@ -50,6 +50,8 @@ export component DownloadsPage inherits Rectangle {
     out property <bool> list-has-focus: keys.has-focus;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
+    // The first download's buttons' right end (window coordinates), set by its row; 0 with no rows.
+    out property <length> first-acts-right;
 
     list := Flickable {
         width: parent.width;
@@ -90,6 +92,10 @@ export component DownloadsPage inherits Rectangle {
                         property <bool> stacked: self.width - 66px - acts.preferred-width - 34px < 120px;
                         property <length> text-w: max(0px, self.width - 66px - (self.stacked ? 20px : acts.width + 20px));
                         height: self.stacked ? 100px : 64px;
+                        // The first row's buttons' right end, for the e2e (review of PR 20, 9).
+                        property <length> acts-end: acts.absolute-position.x + acts.width;
+                        init => { if (i == 0) { root.first-acts-right = self.acts-end; } }
+                        changed acts-end => { if (i == 0) { root.first-acts-right = self.acts-end; } }
                         background: rta.has-hover ? Ink.row-hover : transparent;
                         animate background { duration: Motion.d(90ms); }
                         rta := TouchArea { }
