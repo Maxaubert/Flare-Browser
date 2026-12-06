@@ -251,12 +251,6 @@ pub fn legible_palette(ansi: &PartialAnsi, bg: &str) -> PartialAnsi {
         .map(|e| e.map(|c| ensure_contrast(&plain(&c, "#888888"), &ground, ANSI_CONTRAST_FLOOR)))
 }
 
-/// `legible_palette` for a full sixteen.
-pub fn legible_ansi(ansi: &Ansi16, bg: &str) -> Ansi16 {
-    let partial: PartialAnsi = ansi.clone().map(Some);
-    legible_palette(&partial, bg).map(|e| e.unwrap_or_default())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

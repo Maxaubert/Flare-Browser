@@ -49,11 +49,6 @@ pub fn font_px_for(base_px: f32, scale: f32) -> f32 {
     base_px * scale
 }
 
-/// Font size in physical pixels at `scale`, at the default base size.
-pub fn font_px(scale: f32) -> f32 {
-    font_px_for(BASE_FONT_PX, scale)
-}
-
 /// The cell advance in device pixels for a base size (logical px) at `scale`, in `mode`.
 /// `Whole` rounds to a whole pixel; `Fractional` returns the exact advance.
 pub fn cell_advance_px(u: &FontUnits, base_px: f32, scale: f32, mode: CellRounding) -> f32 {
@@ -303,8 +298,8 @@ mod tests {
 
     #[test]
     fn font_px_scales_base() {
-        assert_eq!(font_px(1.0), 13.0);
-        assert_eq!(font_px(2.0), 26.0);
+        assert_eq!(font_px_for(BASE_FONT_PX, 1.0), 13.0);
+        assert_eq!(font_px_for(BASE_FONT_PX, 2.0), 26.0);
         assert_eq!(font_px_for(16.0, 1.5), 24.0);
     }
 }
