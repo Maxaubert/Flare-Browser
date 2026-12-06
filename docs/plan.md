@@ -56,6 +56,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 16 | `fix/popup-and-pages-nav` | The internal pages act as pages of the tab; the toolbar popup's window above the page's. |
 | 17 | `fix/popup-size-look` | The toolbar popup sized from its page as in Chrome, anchored under its button, with a frame. |
 | 18 | `feat/browser-helper-term` | Claude in the terminal panel as a browsing helper; xterm mouse reporting; a close button in the panel header. |
+| 19 | `fix/audit-bugs-core` | Audit bugs (issue #19): apps opened or started from a terminal outlive the app; the resize band; history, terminal, find, settings, launch and window fixes. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -848,6 +849,55 @@ Acceptance checks:
 - The gates of build rule 11 pass; `term-helper`, `term-mouse`, `term-close` and the other `term-*` scenarios pass.
 - Max: `claude` in the panel, "what is this page about?"; a TUI with mouse support (for example `htop` in WSL or
   Claude Code's own UI) takes clicks and the wheel; the X hides the panel and Ctrl+` brings it back as it was.
+
+### PR 19: `fix/audit-bugs-core`
+
+Base: `feat/browser-helper-term`. Issue #19 (part of #18): the non-layout bugs of the audit of 2026-12-06
+(`research/audit/2026-12-06-Flare-Browser.md`, findings 2, 3, 4, 11, 12, 18, 19, 26, 27, 28, 29, 39, 45 and 46).
+Each finding was checked again against the code first; all 14 were still there.
+
+Scope:
+- 2: the app's job allows a breakaway on request. Download Open and Show in folder go through a copy of the app
+  (`--open-detached`, `fb_win::detached`) started outside the job, so the app Windows starts outlives the browser and
+  the quit does not wait for it. A terminal's console host and shell start under a short silent-breakaway window of
+  the app's job (`fb_win::job::with_silent_breakaway`, `fb_term::pty::set_around_spawn`), so they live only in the
+  shell's own job, and a window app started from a shell leaves that one.
+- 3: a step inside the page (`SameDocument`) to a new address is a visit.
+- 4: the page's view is inset by the window's resize band where the page area reaches the window's edge, so the right
+  and bottom edges resize again.
+- 11: closing a terminal tab left of the front one keeps the front one.
+- 12: `settings_file.rs` reads `settings.json` with a size cap and a UTF-8 or UTF-16 BOM, and never writes over a file
+  it could not read; the terminal, the helper and the sleep settings use it.
+- 18, 19: a new body size, a new scale and a fallback font that arrives ask the terminal for a frame.
+- 26: a find match past a narrower grid's edge is wrapped, and a column change counts the matches again.
+- 27: small wheel steps add up to lines.
+- 28: a launch while the first instance quits retries the hand-off and the lock for 20 s, then runs as the first.
+- 29: a saved place is kept only when its title row is on a screen by at least the grab width and half the row.
+- 39: Enter on a picked long suggestion opens the suggestion.
+- 45: `wsl -l -q` is read as UTF-16 or UTF-8 by its BOM and NUL bytes.
+- 46: a tab that opens or closes during a tab carry cancels the carry.
+
+Tests:
+- Unit, one per finding: `detached` (the copy's arguments; a child started outside the job outlives a crashed app, one
+  in the job ends with it), `pty` (a window app started from a shell in the app's job outlives the app, and without the
+  hook it does not), `shell` (3, 39, 46), `term` (11, 18, 19, 27), `find`/`emulator` (26), `settings_file` (12, also a
+  70 KiB file for the helper), `single_instance` (28), `window_state` (29), `detect` (45).
+- E2E `term-job` (new): the app's job holds the engine but not the shell, the console host or a window app started
+  from the shell; that app outlives the quit, and the quit did not wait. `tabs-layout` checks the page's view stops at
+  the band and no child window covers the band's pixels.
+
+Known gaps:
+- While a shell starts, an engine process that starts in the same moment also leaves the app's job; it still ends
+  with the browser process.
+- The e2e cannot open a file for real (no app may take the screen), so the opener copy's call is checked by unit tests
+  and the e2e only notes the launch. External links and app URIs are not wired in the app yet.
+- The 5 px band strip at the right and bottom edges shows the window's background, not the page.
+- `replaceState` and `#fragment` steps count as visits too.
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite with `term-job`.
+- Max: open a download, quit the browser, the app stays; start `notepad` from the terminal, quit, notepad stays; the
+  right and bottom window edges resize.
 
 ## Open decisions for Max
 
