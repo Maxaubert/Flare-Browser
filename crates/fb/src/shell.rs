@@ -8200,4 +8200,28 @@ mod tests {
         assert!(log[0].starts_with("open chrome-extension://"), "{log:?}");
         assert_eq!(log[1], "close: an overlay opened (history)");
     }
+
+    /// Max's path (PR 16): the pointer rests on the button, its tooltip covers the page with its still, then the
+    /// click hides the tooltip and opens the popup, which stays.
+    #[test]
+    fn a_click_after_the_tooltip_opens_the_popup_and_it_stays() {
+        let (mut s, _, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.set_tip(true, Instant::now());
+        drain(&mut s, &seen);
+        assert!(s.tip_shown());
+        // `Ctl::ext_action`: the tooltip goes first, then the button acts.
+        s.set_tip(false, Instant::now());
+        let anchor = PhysRect {
+            x: 700,
+            y: 5,
+            w: 26,
+            h: 26,
+        };
+        assert!(s.ext_action(0, anchor).is_empty());
+        drain(&mut s, &seen);
+        assert!(s.ext_popup_open(), "{:?}", s.popup_log());
+        assert_eq!(s.popup_log().len(), 1, "{:?}", s.popup_log());
+    }
 }

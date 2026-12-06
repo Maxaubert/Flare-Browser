@@ -999,14 +999,32 @@ fn popup_drawn(run: &mut Run) -> Result<(), String> {
 /// the popup opens and stays.
 fn hover_then_click(run: &mut Run) -> Result<(), String> {
     run.cmd(json!({"do": "ext-hover", "index": 0}))?;
-    std::thread::sleep(Duration::from_millis(900));
-    let s = run.state().unwrap_or_default();
-    println!(
-        "  the pointer rested on the button: its tooltip over the page: {}",
-        s["extensions"]["tip_over_page"]
-    );
+    run.wait_for(
+        "the button's tooltip over the page",
+        Duration::from_secs(5),
+        |s| s["extensions"]["tip_over_page"] == true,
+    )?;
+    println!("  the pointer rested on the button: its tooltip shows over the page");
     popup_stays(run, "after the tooltip")?;
-    popup_drawn(run)
+    popup_drawn(run)?;
+    // The pointer stays on the button after the click, past the tooltip's wait, as a person's does.
+    run.cmd(json!({"do": "ext-hover", "index": 0}))?;
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = run.state().unwrap_or_default();
+    let p = &s["extensions"]["popup"];
+    if p.is_null() || s["extensions"]["popup_probe"]["visible"] != true {
+        return Err(format!(
+            "the popup closed while the pointer rested on its button; log: {}",
+            s["extensions"]["popup_log"]
+        ));
+    }
+    if s["extensions"]["tip_over_page"] == true {
+        return Err("a tooltip showed over the open popup".into());
+    }
+    println!(
+        "  the pointer rests on the button after the click: the popup stays, no tooltip over it"
+    );
+    Ok(())
 }
 
 /// `ext-options-reinstall`.

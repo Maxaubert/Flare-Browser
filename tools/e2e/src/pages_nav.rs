@@ -2,12 +2,14 @@
 //! get away from it ... it's just a normal page like any other"). For each of the history, downloads, shield and
 //! extensions pages, every way out leaves it and shows what was asked, live:
 //!
-//! - Back (the key, and the button): the page under it, with no navigation of the tab.
+//! - Back (the key, and the button's code, not a click): the page under it, with no navigation of the tab.
 //! - Ctrl+L, an address and Enter; the toolbar field, an address and Enter; a suggestion of the toolbar field; a
 //!   bookmark: the tab goes there. Back from there shows the internal page again, and Back once more the page under.
 //! - Forward (the key, and the button): the tab's next page.
 //! - A new tab, and "Switch to tab" in the centered bar: the other tab, with no internal page over it, and none over
 //!   the first tab when it comes back.
+//!
+//! On a hidden desktop (`tools/e2e/hidden.ps1`) it runs with `--e2e-focus`, the focus calls included.
 //!
 //! While the page is up the address field shows its name, and Back is on. After a plain Back or Forward the field
 //! shows the new address at once (it showed the one before until the next frame).
@@ -86,7 +88,13 @@ fn submit_in_bar(run: &mut Run, text: &str) -> Result<(), String> {
 pub fn leave(ctx: &Ctx) -> Result<(), String> {
     let (nav1, nav2) = (format!("{}/nav-1", ctx.base), format!("{}/nav-2", ctx.base));
     for label in PAGES {
-        let mut run = Run::start(ctx, &nav2)?;
+        // On a hidden desktop the window takes the keys for real, as on Max's screen (the focus calls run).
+        let flags: Vec<std::ffi::OsString> = if ctx.hidden_desktop {
+            vec!["--e2e-focus".into()]
+        } else {
+            Vec::new()
+        };
+        let mut run = Run::start_with(ctx, &nav2, &flags, |_| Ok(()))?;
         let s = run.wait_for("the first page", Duration::from_secs(45), |s| {
             front_title(s, NAV2)
         })?;

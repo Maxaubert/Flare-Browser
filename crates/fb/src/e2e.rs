@@ -174,7 +174,8 @@ pub enum Cmd {
     ExtAction(usize),
     /// The pointer moved onto the extension button at `index`, resting there (its tooltip comes), no click (PR 16).
     ExtHover(usize),
-    /// The toolbar's Back (`"which": "back"`) or Forward button, through its own callback (PR 16).
+    /// The toolbar's Back (`"which": "back"`) or Forward button: the code its callback runs (`Shell::go`, then the
+    /// window's acts), not a click (a Slint callback cannot be called from inside a command) (PR 16).
     NavButton(bool),
     /// A key in the extension popup's view (`"key": "esc"`), through the engine's key path.
     PopupKey(Key),
@@ -612,6 +613,8 @@ pub struct UiFacts {
     /// The address row's right end, and the "Get extensions" button's box (PR 11).
     pub bar_right: f32,
     pub ext_get_btn: [f32; 4],
+    /// The toolbar's tooltip: shown, and the text asked for (none: no rest under way) (PR 16).
+    pub tip: (bool, Option<String>),
     /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
     /// (1: fully shown), its box and its first row's top (logical pixels, window coordinates).
     pub omni_drawn: bool,
@@ -887,6 +890,7 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         // Each open and close of the toolbar popup with its reason (PR 16).
         "popup_log": shell.popup_log(),
         "tip_over_page": shell.tip_shown(),
+        "tip": {"shown": ui.tip.0, "want": ui.tip.1},
     })
 }
 

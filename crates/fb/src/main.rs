@@ -1505,6 +1505,10 @@ impl Ctl {
             ],
             bubble_drawn: !app.get_ext_bubble().is_empty(),
             bar_right: app.get_bar_right(),
+            tip: (
+                app.get_tip_shown(),
+                self.tip_want.as_ref().map(|w| w.0.clone()),
+            ),
             ext_get_btn: [
                 app.get_ext_get_x(),
                 app.get_ext_get_y(),
@@ -2047,8 +2051,22 @@ impl Ctl {
                 let x = app.get_ext_row_x() + 28.0 * i as f32 + 13.0;
                 let y = app.get_ext_row_y() + 13.0;
                 let position = slint::LogicalPosition::new(x, y);
+                // The pointer leaves the window first and comes onto the button a moment later, so the button sees it
+                // come (a click may have left it there). Its `changed over` (the tooltip) runs at a frame: ask for one
+                // each time, as a person's pointer does by drawing the hover.
                 app.window()
-                    .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+                    .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                app.window().request_redraw();
+                let weak = app.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(150), move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.window()
+                            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                                position,
+                            });
+                        app.window().request_redraw();
+                    }
+                });
             }
             // A key in the popup view, through the same handler as the engine's key hook (the view is a child
             // window the e2e never types into).
