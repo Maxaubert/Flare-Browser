@@ -20,6 +20,9 @@ mod downloads;
 mod e2e;
 mod ext_worker;
 mod extensions;
+mod helper;
+mod helper_cli;
+mod helper_host;
 mod library;
 mod page_look;
 mod png_image;
@@ -72,6 +75,13 @@ use crate::shell::{ExtPlan, MenuItem, RowView, Security, Shell, ShellView, UiAct
 slint::include_modules!();
 
 fn main() -> ExitCode {
+    // The browsing helper's two small programs (PR 18), started by Claude Code in a terminal panel's shell: they
+    // only talk to the running app over its pipe, so nothing else of the app starts (no log, no lock, no window).
+    match std::env::args().nth(1).as_deref() {
+        Some("--helper-hook") => return ExitCode::from(helper_cli::hook()),
+        Some("--helper-mcp") => return ExitCode::from(helper_cli::mcp()),
+        _ => {}
+    }
     // The WebView2 loader would let these replace the profile's engine folder and the browser's flags.
     let overrides: Vec<&str> = fb_web::host::OVERRIDE_ENV_VARS
         .into_iter()
@@ -433,6 +443,7 @@ impl Ctl {
             self.hide_tip();
         }
         let acts = self.shell.on_event(e);
+        self.helper_drain();
         self.apply(acts);
     }
 

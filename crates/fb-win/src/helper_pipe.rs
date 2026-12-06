@@ -34,7 +34,7 @@ use windows_sys::Win32::System::Pipes::{
 };
 
 use crate::single_instance::{
-    Identity, IdentitySource, WindowsIdentity, current_identity, descriptor_from_sddl, dacl_sddl,
+    Identity, IdentitySource, WindowsIdentity, current_identity, dacl_sddl, descriptor_from_sddl,
     profile_hash, verify_peer,
 };
 
@@ -89,7 +89,12 @@ fn create_instance(
         lpSecurityDescriptor: sd,
         bInheritHandle: 0,
     };
-    let open_mode = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+    let open_mode = PIPE_ACCESS_DUPLEX
+        | if first {
+            FILE_FLAG_FIRST_PIPE_INSTANCE
+        } else {
+            0
+        };
     // SAFETY: `name` is NUL-terminated and `attrs` points at a live descriptor; both outlive the call.
     let h = unsafe {
         CreateNamedPipeW(
@@ -253,9 +258,7 @@ fn serve(conn: usize, handler: &Handler) {
 /// None on a too-long line, a read error, the time running out, or bytes that are not UTF-8.
 fn read_line_within(file: &mut std::fs::File, max: usize, deadline: Duration) -> Option<String> {
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThreadId, OpenThread, THREAD_TERMINATE,
-    };
+    use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
     // SAFETY: plain call; the id names this thread.
     let tid = unsafe { GetCurrentThreadId() };
     let (done, wait) = std::sync::mpsc::channel::<()>();
@@ -371,7 +374,9 @@ pub fn call_with(
     let mut server: u32 = 0;
     // SAFETY: the open pipe handle; `server` outlives the call.
     if unsafe { GetNamedPipeServerProcessId(file.as_raw_handle() as _, &mut server) } == 0 {
-        return Err(CallError::Untrusted("could not tell who serves the pipe".into()));
+        return Err(CallError::Untrusted(
+            "could not tell who serves the pipe".into(),
+        ));
     }
     if server != pid {
         return Err(CallError::Untrusted(

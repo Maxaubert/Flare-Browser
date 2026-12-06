@@ -111,8 +111,11 @@ fn pick_shell(e2e: bool) -> Option<(String, String, Vec<String>)> {
 /// variables dropped, the terminal's own TERM and COLORTERM), with the tab's id as `FB_TERM_ID`.
 fn shell_env(id: u64, shell_id: &str) -> Vec<(String, String)> {
     let from: Vec<(String, String)> = std::env::vars().collect();
-    let mut env = fb_shells::env::pty_env(&from, Some(shell_id), &[fb_win::names::ENV_TERM_ID]);
+    let mut drop = vec![fb_win::names::ENV_TERM_ID];
+    drop.extend(crate::helper_host::ENV_NAMES);
+    let mut env = fb_shells::env::pty_env(&from, Some(shell_id), &drop);
     env.push((fb_win::names::ENV_TERM_ID.into(), id.to_string()));
+    crate::helper_host::add_env(&mut env);
     env
 }
 

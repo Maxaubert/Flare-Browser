@@ -48,6 +48,8 @@ pub struct TermUi {
     window_styled: bool,
     /// The frame painted last goes to the detached window (true) or the docked panel.
     painted_detached: Option<bool>,
+    /// The browsing helper (PR 18): started at the first open.
+    pub helper: crate::helper_host::Host,
 }
 
 impl TermUi {
@@ -67,6 +69,7 @@ impl TermUi {
             state_owed: false,
             window_styled: false,
             painted_detached: None,
+            helper: crate::helper_host::Host::new(profile),
         }
     }
 }
@@ -113,6 +116,8 @@ impl Ctl {
         };
         if self.term.panel.is_none() {
             let t0 = Instant::now();
+            // The helper first: the first shell gets its environment.
+            self.term.helper.start();
             let mut panel = Panel::new(app.window().scale_factor(), self.e2e);
             if let Err(e) = panel.new_tab() {
                 log::warn!("the terminal: {e}");
@@ -631,6 +636,7 @@ impl Ctl {
         if let Some(w) = self.term.window.take() {
             let _ = w.hide();
         }
+        self.term.helper.stop();
     }
 
     /// The window that shows the panel now (the detached one, else the main one), and the close button's centre in
@@ -737,6 +743,7 @@ impl Ctl {
         });
         serde_json::json!({
             "made": self.term.panel.is_some(),
+            "helper": self.term.helper.json(),
             "open": self.term.dock.open,
             "place": self.term.dock.place.word(),
             "docked": app.get_term_docked(),
