@@ -1,7 +1,5 @@
-// The tree walk, the kill set and the PE probe serve the Windows kill; macOS has its own (macos/pty.rs).
-#![cfg_attr(not(windows), allow(dead_code))]
-
-//! PtyProcess trait, SpawnSpec, PortablePty.
+//! PtyProcess trait, SpawnSpec, PortablePty. Windows only, like the app: the tree walk, the kill set and the
+//! PE probe serve the Windows kill.
 
 #[cfg(windows)]
 use portable_pty::ChildKiller;
@@ -33,11 +31,6 @@ pub trait PtyProcess: Send {
     fn exit_code(&mut self) -> Option<u32>;
     /// `cb` runs once on another thread when the process has exited (or at once, on this thread, if it already has).
     fn on_exit(&mut self, cb: Box<dyn FnOnce(Option<u32>) + Send>);
-    /// The leader of the process group in the terminal's foreground: the shell at its prompt, or the
-    /// job it runs (`tcgetpgrp`). None when unknown, and on Windows, where ConPTY has no such thing.
-    fn foreground_pid(&self) -> Option<u32> {
-        None
-    }
 }
 
 pub trait PtySpawner: Send + Sync {
@@ -71,9 +64,6 @@ pub struct PortablePty {
     master: Option<Box<dyn MasterPty + Send>>,
     #[cfg(windows)]
     killer: Box<dyn ChildKiller + Send + Sync>,
-    /// The shell's session, which the tab owns: what a kill ends (macOS).
-    #[cfg(not(windows))]
-    tab: macos::Tab,
     reader: Option<Box<dyn Read + Send>>,
     writer: Option<Box<dyn Write + Send>>,
     pid: u32,
@@ -84,32 +74,13 @@ pub struct PortablePty {
 /// How often a start that failed for a passing reason is tried again, and the pause before each try.
 const SPAWN_RETRY_MS: [u64; 3] = [20, 80, 250];
 
-/// Pure: whether a start that failed with this OS error may work a moment later. A loaded machine
-/// can refuse a fork (EAGAIN), a pty or a descriptor (EMFILE, ENFILE, ENXIO, EBUSY, EIO), or the new
-/// session its terminal (EPERM from setsid or TIOCSCTTY while a dying shell's session lets go of the
-/// pty). A missing program or folder (ENOENT, ENOTDIR, EACCES, ENOEXEC) never comes right by waiting.
+/// Pure: whether a start that failed with this error may work a moment later. A Windows error code
+/// (a missing program or folder, access denied) never comes right by waiting; only an error with no
+/// OS code that says "busy", "interrupted" or "out of memory" is tried again.
 pub fn spawn_error_is_transient(e: &std::io::Error) -> bool {
     use std::io::ErrorKind as K;
-    if let Some(code) = e.raw_os_error() {
-        // The POSIX numbers below 35 are the same on macOS and Linux.
-        const EPERM: i32 = 1;
-        const EINTR: i32 = 4;
-        const EIO: i32 = 5;
-        const ENXIO: i32 = 6;
-        const EAGAIN: i32 = 35;
-        const EAGAIN_LINUX: i32 = 11;
-        const ENOMEM: i32 = 12;
-        const EBUSY: i32 = 16;
-        const ENFILE: i32 = 23;
-        const EMFILE: i32 = 24;
-        if cfg!(windows) {
-            return false;
-        }
-        return matches!(
-            code,
-            EPERM | EINTR | EIO | ENXIO | ENOMEM | EBUSY | ENFILE | EMFILE
-        ) || (cfg!(target_os = "macos") && code == EAGAIN)
-            || (cfg!(target_os = "linux") && code == EAGAIN_LINUX);
+    if e.raw_os_error().is_some() {
+        return false;
     }
     matches!(e.kind(), K::WouldBlock | K::Interrupted | K::OutOfMemory)
 }
@@ -215,10 +186,6 @@ impl PortablePty {
         join_kill_on_close_job(pid);
         #[cfg(windows)]
         let killer = child.clone_killer();
-        // macOS: portable-pty made the shell a session and group leader (setsid, TIOCSCTTY) before exec;
-        // the tab records which session that is.
-        #[cfg(not(windows))]
-        let tab = macos::Tab::of(pid, pair.master.as_raw_fd());
         let reader = pair
             .master
             .try_clone_reader()
@@ -250,8 +217,6 @@ impl PortablePty {
             master: Some(pair.master),
             #[cfg(windows)]
             killer,
-            #[cfg(not(windows))]
-            tab,
             reader: Some(reader),
             writer: Some(writer),
             pid,
@@ -300,14 +265,6 @@ impl PtyProcess for PortablePty {
         let _ = self.killer.kill();
     }
 
-    /// macOS: the whole session the shell leads, its jobs, and what they started, get SIGHUP now,
-    /// then SIGTERM and SIGKILL after a short grace (on a reaper thread). Also after the shell has
-    /// exited on its own: a background job it left keeps the session. Never blocks.
-    #[cfg(not(windows))]
-    fn kill(&mut self) {
-        self.tab.end();
-    }
-
     fn exit_code(&mut self) -> Option<u32> {
         let st = self.exit.lock().unwrap_or_else(|p| p.into_inner());
         st.code
@@ -322,12 +279,6 @@ impl PtyProcess for PortablePty {
         } else {
             st.cb = Some(cb);
         }
-    }
-
-    #[cfg(not(windows))]
-    fn foreground_pid(&self) -> Option<u32> {
-        let leader = self.master.as_ref()?.process_group_leader()?;
-        u32::try_from(leader).ok().filter(|p| *p != 0)
     }
 }
 
@@ -687,28 +638,33 @@ mod tests {
     #[cfg(windows)]
     use std::time::{Duration, Instant};
 
-    #[cfg(not(windows))]
     #[test]
-    fn a_busy_machine_is_tried_again_a_missing_program_is_not() {
-        let os = std::io::Error::from_raw_os_error;
-        let eagain = if cfg!(target_os = "macos") { 35 } else { 11 };
-        for code in [1, 4, 5, 6, 12, 16, 23, 24, eagain] {
-            assert!(spawn_error_is_transient(&os(code)), "errno {code}");
+    fn an_os_error_is_final_and_a_busy_kind_is_tried_again() {
+        use std::io::{Error, ErrorKind};
+        // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_ACCESS_DENIED, ERROR_BAD_EXE_FORMAT.
+        for code in [2, 3, 5, 193] {
+            assert!(
+                !spawn_error_is_transient(&Error::from_raw_os_error(code)),
+                "code {code}"
+            );
         }
-        // ENOENT, EACCES, ENOTDIR, ENOEXEC.
-        for code in [2, 13, 20, 8] {
-            assert!(!spawn_error_is_transient(&os(code)), "errno {code}");
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::Interrupted,
+            ErrorKind::OutOfMemory,
+        ] {
+            assert!(spawn_error_is_transient(&Error::from(kind)), "{kind:?}");
         }
-        let wrapped = anyhow::Error::from(os(eagain)).context("spawn");
+        assert!(!spawn_error_is_transient(&Error::from(ErrorKind::NotFound)));
+        let wrapped = anyhow::Error::from(Error::from(ErrorKind::Interrupted)).context("spawn");
         assert!(anyhow_is_transient(&wrapped));
         assert!(!anyhow_is_transient(&anyhow::anyhow!("no such program")));
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn a_missing_program_fails_at_once_without_retries() {
         let spec = SpawnSpec {
-            exe: "/nonexistent/flare-no-such-shell".into(),
+            exe: "C:\\nonexistent\\fb-no-such-shell.exe".into(),
             args: vec![],
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             env: vec![],
