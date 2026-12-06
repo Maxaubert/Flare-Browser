@@ -15,6 +15,7 @@ pub mod mem;
 pub mod monitors;
 pub mod names;
 pub mod paths;
+pub mod popup_look;
 pub mod private_file;
 pub mod resize_edges;
 pub mod session_end;

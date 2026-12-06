@@ -279,7 +279,8 @@ pub const EXT_TIMEOUT_ERROR: &str = "the engine did not answer within 10 s";
 /// How many of the e2e's script answers are kept (the newest ids).
 const SCRIPTS_KEPT: usize = 8;
 
-/// The popup view's size in device pixels, and its gap to the page's top right corner.
+/// The popup's size before its page says its own: CSS pixels for a toolbar popup, device pixels for the probe's
+/// popup ([`popup_rect`]); and the probe popup's gap to the page's top right corner.
 pub const POPUP_W: i32 = 360;
 pub const POPUP_H: i32 = 480;
 const POPUP_GAP: i32 = 8;
@@ -305,31 +306,83 @@ pub fn popup_rect(page: PhysRect) -> PhysRect {
     }
 }
 
-/// Where a toolbar button's popup sits: under the button `anchor`, its right edge at the button's, kept inside
-/// the page area `page`.
-#[cfg(test)]
-pub fn popup_under(anchor: PhysRect, page: PhysRect) -> PhysRect {
-    popup_under_scaled(anchor, page, 1.0)
+/// The smallest zoom a toolbar popup is given to fit the page area (WebView2's own lower limit).
+pub const MIN_POPUP_ZOOM: f64 = 0.25;
+/// How long a popup's size must stay the same after its page loaded before the popup shows (PR 17).
+pub const POPUP_SETTLE: Duration = Duration::from_millis(120);
+/// The longest a popup whose page said a size waits for its load before it shows anyway.
+pub const POPUP_SIZED_WAIT: Duration = Duration::from_millis(1000);
+/// The longest a popup waits for its page to say any size: then it shows at the default size.
+pub const POPUP_WAIT: Duration = Duration::from_millis(2500);
+
+/// Where a toolbar popup sits and the zoom its page gets (PR 17).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopupPlace {
+    /// Device pixels, in the window's client area.
+    pub rect: PhysRect,
+    /// 1 unless the page area is too small for the page's size: then the page is zoomed out to fit, so nothing of
+    /// it is cut (Bitwarden's dialogs and menus sit at its right and bottom edges).
+    pub zoom: f64,
 }
 
-/// [popup_under] for a window at scale device pixels per logical pixel: the popup's size is in logical pixels,
-/// as Chrome's is in CSS pixels, so it is not cramped on a high-DPI screen (PR 14: Bitwarden's popup was 160 x 213
-/// logical pixels at 225 %).
-pub fn popup_under_scaled(anchor: PhysRect, page: PhysRect, scale: f32) -> PhysRect {
-    let scale = if scale.is_finite() {
-        scale.clamp(1.0, 4.0)
+/// Where the popup of the toolbar button `anchor` sits for a page that wants `css` (CSS pixels, already in Chrome's
+/// limits), in a window at `scale` device pixels per CSS pixel: under the button, its left edge at the button's when
+/// it fits in the page area that way, else its right edge at the button's, kept inside the page area `page`. Its
+/// box is the page's size in device pixels (rounded up, so the page's viewport is never smaller than its wish);
+/// when that does not fit in the page area below the button, the page is zoomed out until it does.
+pub fn popup_place(anchor: PhysRect, page: PhysRect, css: (u32, u32), scale: f32) -> PopupPlace {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        f64::from(scale.clamp(0.5, 4.0))
     } else {
         1.0
     };
-    let (pw, ph) = (
-        (POPUP_W as f32 * scale).round() as i32,
-        (POPUP_H as f32 * scale).round() as i32,
-    );
-    let w = pw.min(page.w.max(0));
-    let top = anchor.y.saturating_add(anchor.h).max(page.y);
-    let h = ph.min((page.bottom() - top).max(0));
-    let x = (anchor.right() - w).min(page.right() - w).max(page.x);
-    PhysRect { x, y: top, w, h }
+    let want_w = f64::from(css.0.max(1)) * scale;
+    let want_h = f64::from(css.1.max(1)) * scale;
+    let top = anchor.bottom().max(page.y);
+    let (room_w, room_h) = (page.w.max(0), (page.bottom() - top).max(0));
+    let zoom = (f64::from(room_w) / want_w)
+        .min(f64::from(room_h) / want_h)
+        .clamp(MIN_POPUP_ZOOM, 1.0);
+    let px = |v: f64| {
+        let v = (v * zoom - 1e-6).ceil();
+        if v.is_finite() { v as i32 } else { 0 }
+    };
+    let (w, h) = (px(want_w).min(room_w), px(want_h).min(room_h));
+    let x = if anchor.x.saturating_add(w) <= page.right() {
+        anchor.x
+    } else {
+        anchor.right() - w
+    };
+    let x = x.min(page.right() - w).max(page.x);
+    PopupPlace {
+        rect: PhysRect { x, y: top, w, h },
+        zoom,
+    }
+}
+
+/// The box a toolbar popup waits in until its size is known: one device pixel at its top left corner (see
+/// [`Shell::ext_action`]).
+pub fn waiting_box(r: PhysRect) -> PhysRect {
+    PhysRect {
+        x: r.x,
+        y: r.y,
+        w: 1.min(r.w),
+        h: 1.min(r.h),
+    }
+}
+
+/// How the open toolbar popup is sized and when it shows (PR 17): it opens one pixel big (it does not show), follows the
+/// size its page says ([`WebEvent::ContentSize`]), and shows once that size has settled after the page's load (or
+/// after [`POPUP_SIZED_WAIT`], or [`POPUP_WAIT`] with no size at all).
+#[derive(Clone, Debug)]
+pub struct PopupFit {
+    /// The page's wish: CSS pixels and its device pixels per CSS pixel (thousandths). None: not said yet.
+    pub wish: Option<(u32, u32, u32)>,
+    pub place: PopupPlace,
+    pub shown: bool,
+    pub loaded: bool,
+    opened: Instant,
+    changed: Instant,
 }
 
 /// The address of a page inside an extension.
@@ -637,6 +690,10 @@ pub struct Shell {
     settle_at: Option<Instant>,
     /// The toolbar popup: its tab, its entry and the button it hangs under.
     ext_popup: Option<(String, String, PhysRect)>,
+    /// The open toolbar popup's size, zoom and whether it shows yet (PR 17).
+    popup_fit: Option<PopupFit>,
+    /// The popup just showed and is to take the keys (the window hands them over, [`Shell::take_popup_focus`]).
+    popup_focus_due: bool,
     /// Tab sleeping: the idle clocks.
     sleeper: Sleeper,
     /// Tabs the engine says are suspended (level 1).
@@ -731,6 +788,8 @@ impl Shell {
             hold_next: false,
             settle_at: None,
             ext_popup: None,
+            popup_fit: None,
+            popup_focus_due: false,
             sleeper: Sleeper::new(SleepConfig::default()),
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
@@ -2373,13 +2432,48 @@ impl Shell {
             url: url.clone(),
             ..PageState::default()
         };
-        let rect = popup_under_scaled(anchor, self.bounds, self.ui_scale);
+        // It opens at the default size; it shows once its page has said its own size (PR 17).
+        let place = popup_place(
+            anchor,
+            self.bounds,
+            (POPUP_W as u32, POPUP_H as u32),
+            self.ui_scale,
+        );
+        let rect = place.rect;
         self.note_popup(format!(
-            "open {url} at {},{} {}x{}",
-            rect.x, rect.y, rect.w, rect.h
+            "open {url} at {},{} {}x{} (one pixel big until its size is known; button at {},{} {}x{}, page area {},{} {}x{}, \
+             scale {})",
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            anchor.x,
+            anchor.y,
+            anchor.w,
+            anchor.h,
+            self.bounds.x,
+            self.bounds.y,
+            self.bounds.w,
+            self.bounds.h,
+            self.ui_scale
         ));
         self.ext_popup = Some((tab.clone(), button.id, anchor));
-        self.web.open_view(&Slot::overlay(&tab), &url, rect, true);
+        let now = Instant::now();
+        self.popup_fit = Some(PopupFit {
+            wish: None,
+            place,
+            shown: false,
+            loaded: false,
+            opened: now,
+            changed: now,
+        });
+        // Shown but one pixel big until then, not hidden: a hidden page's timers are slowed to about once a second,
+        // so a page that sets its size from a timer (the e2e's probe) would say it late.
+        self.web
+            .open_view(&Slot::overlay(&tab), &url, waiting_box(rect), true);
+        if place.zoom < 1.0 {
+            self.web.set_view_zoom(&Slot::overlay(&tab), place.zoom);
+        }
         Vec::new()
     }
 
@@ -2390,6 +2484,98 @@ impl Shell {
             self.web.close_view(&Slot::overlay(&tab));
             self.popup = PageState::default();
         }
+        self.popup_fit = None;
+        self.popup_focus_due = false;
+    }
+
+    /// The open toolbar popup's size and place (PR 17), for the window's frame around it and the e2e.
+    pub fn popup_fit(&self) -> Option<&PopupFit> {
+        self.popup_fit.as_ref()
+    }
+
+    /// The open toolbar popup shows on screen now (its size is known): the window draws its frame.
+    pub fn popup_shown(&self) -> Option<PhysRect> {
+        self.popup_fit
+            .as_ref()
+            .filter(|f| f.shown && self.ext_popup.is_some())
+            .map(|f| f.place.rect)
+    }
+
+    /// True once after the popup showed: the window gives it the keys then.
+    pub fn take_popup_focus(&mut self) -> bool {
+        std::mem::take(&mut self.popup_focus_due)
+    }
+
+    /// The popup's page said its size (CSS pixels, in Chrome's limits): the popup takes it, under its button.
+    fn popup_sized(&mut self, w: u32, h: u32, dpr_milli: u32) {
+        let (Some((tab, _, anchor)), Some(fit)) = (self.ext_popup.clone(), self.popup_fit.as_mut())
+        else {
+            return;
+        };
+        if fit.wish == Some((w, h, dpr_milli)) {
+            return;
+        }
+        let place = popup_place(anchor, self.bounds, (w, h), self.ui_scale);
+        fit.wish = Some((w, h, dpr_milli));
+        fit.changed = Instant::now();
+        let old = std::mem::replace(&mut fit.place, place);
+        let slot = Slot::overlay(&tab);
+        if place.rect != old.rect && fit.shown {
+            self.web.set_view_bounds(&slot, place.rect);
+        }
+        if (place.zoom - old.zoom).abs() > 1e-9 {
+            self.web.set_view_zoom(&slot, place.zoom);
+        }
+        // The page lays out at its own scale: one unlike the window's (and the zoom) is worth a line.
+        let raster = f64::from(dpr_milli) / 1000.0 / old.zoom.max(MIN_POPUP_ZOOM);
+        let odd = (raster - f64::from(self.ui_scale)).abs() > 0.02;
+        self.note_popup(format!(
+            "size {w}x{h} css at {:.3} device px per css px{}: {},{} {}x{}, zoom {:.3}",
+            f64::from(dpr_milli) / 1000.0,
+            if odd {
+                format!(" (window scale {})", self.ui_scale)
+            } else {
+                String::new()
+            },
+            place.rect.x,
+            place.rect.y,
+            place.rect.w,
+            place.rect.h,
+            place.zoom
+        ));
+    }
+
+    /// Shows the popup once its size has settled (or it waited long enough). True when it showed now.
+    fn popup_tick(&mut self, now: Instant) -> bool {
+        let (Some((tab, _, _)), Some(fit)) = (self.ext_popup.clone(), self.popup_fit.as_mut())
+        else {
+            return false;
+        };
+        if fit.shown {
+            return false;
+        }
+        let waited = now.saturating_duration_since(fit.opened);
+        let why = match fit.wish {
+            Some(_) if fit.loaded && now.saturating_duration_since(fit.changed) >= POPUP_SETTLE => {
+                "its size settled"
+            }
+            Some(_) if waited >= POPUP_SIZED_WAIT => "its page is slow to load",
+            None if waited >= POPUP_WAIT => "its page said no size: the default",
+            _ => return false,
+        };
+        fit.shown = true;
+        let r = fit.place.rect;
+        self.web.set_view_bounds(&Slot::overlay(&tab), r);
+        self.popup_focus_due = self.popup.ready;
+        self.note_popup(format!(
+            "shown at {},{} {}x{} after {} ms ({why})",
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            waited.as_millis()
+        ));
+        true
     }
 
     /// Notes an open, a close or a refusal of the toolbar popup: in the log, and in [Shell::popup_log].
@@ -2577,6 +2763,9 @@ impl Shell {
     /// The window moved: the engine places its own popups (a select's list) again.
     pub fn parent_moved(&mut self) {
         self.web.parent_moved();
+        // The popup's frame is a window of its own that does not move with the window: the popup closes, as it
+        // does when the page area moves (PR 17).
+        self.close_ext_popup("the window moved");
     }
 
     /// Gives the page in front the keys.
@@ -2596,6 +2785,9 @@ impl Shell {
     /// True when something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         let mut changed = self.sleep_tick(now);
+        if self.popup_tick(now) {
+            changed = true;
+        }
         if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked)
             && now.saturating_duration_since(at) >= Duration::from_millis(CAPTURE_TIMEOUT_MS)
             && let Some(tab) = self.active().map(str::to_string)
@@ -2975,8 +3167,9 @@ impl Shell {
                 self.popup.ready = true;
                 self.popup.failed = None;
                 // A click on the button leaves the keys where they were (often the page): the popup takes them,
-                // so Escape reaches its key hook and it can be typed in at once.
-                if self.ext_popup.is_some() {
+                // so Escape reaches its key hook and it can be typed in at once. A popup that does not show yet (its
+                // size is not known) takes them when it shows.
+                if self.ext_popup.is_some() && self.popup_fit.as_ref().is_none_or(|f| f.shown) {
                     return vec![UiAct::FocusPopup];
                 }
             }
@@ -2991,7 +3184,14 @@ impl Shell {
                 if ok {
                     self.popup.loaded += 1;
                 }
+                // A failed load shows too (the page says why): the wait ends either way.
+                if let Some(fit) = self.popup_fit.as_mut() {
+                    fit.loaded = true;
+                }
             }
+            WebEvent::ContentSize {
+                w, h, dpr_milli, ..
+            } => self.popup_sized(w, h, dpr_milli),
             WebEvent::Refused { url, .. } => {
                 log::warn!("the popup's navigation was refused");
                 self.popup.failed = Some(format!("refused: {url}"));
@@ -5881,27 +6081,69 @@ mod tests {
     }
 
     #[test]
-    fn a_toolbar_popup_is_sized_in_logical_pixels_and_kept_inside_the_page() {
+    fn a_toolbar_popup_is_its_pages_size_in_device_pixels_under_its_button() {
+        // Max's screen (PR 17): 225 %, a tall page area. Bitwarden asks 480 x 600 CSS pixels.
         let page = PhysRect {
             x: 0,
             y: 80,
-            w: 2000,
-            h: 1600,
+            w: 3000,
+            h: 2000,
         };
         let anchor = PhysRect {
-            x: 1900,
+            x: 2900,
             y: 10,
             w: 60,
             h: 60,
         };
-        let r = popup_under_scaled(anchor, page, 2.25);
-        assert_eq!((r.w, r.h), (810, 1080));
-        assert_eq!(r.right(), 1960);
-        assert_eq!(
-            popup_under_scaled(anchor, page, 1.0),
-            popup_under(anchor, page)
+        let p = popup_place(anchor, page, (480, 600), 2.25);
+        assert_eq!((p.rect.w, p.rect.h, p.zoom), (1080, 1350, 1.0));
+        // Near the window's right edge: its right edge at the button's, right under the toolbar.
+        assert_eq!((p.rect.right(), p.rect.y), (2960, 80));
+        // Room to the right: its left edge at the button's.
+        let left = popup_place(
+            PhysRect {
+                x: 400,
+                y: 10,
+                w: 60,
+                h: 60,
+            },
+            page,
+            (480, 600),
+            2.25,
         );
-        let small = popup_under_scaled(
+        assert_eq!(left.rect.x, 400);
+        // A size that is not a whole device pixel is rounded up: the viewport is never below the wish.
+        let odd = popup_place(anchor, page, (361, 333), 1.25);
+        assert_eq!((odd.rect.w, odd.rect.h), (452, 417));
+        // At 100 % the CSS size is the device size.
+        let one = popup_place(anchor, page, (480, 600), 1.0);
+        assert_eq!((one.rect.w, one.rect.h), (480, 600));
+    }
+
+    #[test]
+    fn a_popup_taller_than_the_page_area_is_zoomed_out_to_fit_never_cut() {
+        let anchor = PhysRect {
+            x: 400,
+            y: 10,
+            w: 60,
+            h: 60,
+        };
+        // 600 CSS pixels at 225 % is 1350 device pixels; the page area under the button has 900.
+        let page = PhysRect {
+            x: 0,
+            y: 80,
+            w: 1600,
+            h: 900,
+        };
+        let p = popup_place(anchor, page, (480, 600), 2.25);
+        assert!(p.zoom < 1.0, "{p:?}");
+        assert!(p.rect.bottom() <= page.bottom() && p.rect.h >= 899, "{p:?}");
+        // The page's viewport (CSS pixels) is still its whole wish: box / (scale x zoom).
+        let css_h = f64::from(p.rect.h) / (2.25 * p.zoom);
+        let css_w = f64::from(p.rect.w) / (2.25 * p.zoom);
+        assert!(css_h >= 599.9 && css_w >= 479.9, "{css_w} x {css_h}");
+        // Too narrow too: the smaller of the two fits.
+        let narrow = popup_place(
             anchor,
             PhysRect {
                 x: 0,
@@ -5909,9 +6151,28 @@ mod tests {
                 w: 500,
                 h: 300,
             },
+            (480, 600),
             2.0,
         );
-        assert!(small.w <= 500 && small.bottom() <= 380);
+        assert!(
+            narrow.rect.w <= 500 && narrow.rect.bottom() <= 380,
+            "{narrow:?}"
+        );
+        assert!(narrow.zoom >= MIN_POPUP_ZOOM);
+        // Never below WebView2's lower limit.
+        let tiny = popup_place(
+            anchor,
+            PhysRect {
+                x: 0,
+                y: 80,
+                w: 20,
+                h: 20,
+            },
+            (800, 600),
+            2.0,
+        );
+        assert_eq!(tiny.zoom, MIN_POPUP_ZOOM);
+        assert!(tiny.rect.w <= 20 && tiny.rect.h <= 20);
     }
 
     #[test]
@@ -6864,9 +7125,11 @@ mod tests {
             v.url,
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html"
         );
-        assert_eq!(v.bounds, popup_under(anchor, rect(800)));
-        assert_eq!(v.bounds.right(), anchor.right());
-        assert_eq!(v.bounds.y, rect(800).y);
+        // It opens one pixel big at the default size's corner, under its button (PR 17).
+        let def = popup_place(anchor, rect(800), (POPUP_W as u32, POPUP_H as u32), 1.0).rect;
+        assert_eq!(v.bounds, waiting_box(def));
+        assert_eq!(def.right(), anchor.right());
+        assert_eq!(def.y, rect(800).y);
         // The engine's key hook gives the app Escape from the popup view.
         let esc = fb_web::KeyPress {
             vk: vk::ESCAPE,
@@ -6898,14 +7161,38 @@ mod tests {
         assert!(s.ext_popup().is_none());
         assert!(fake.view(&Slot::overlay("t1")).is_none());
         assert!(s.escape_popup().is_empty());
-        // Once its view is ready the popup takes the keys (the click left them in the page), so Escape reaches
-        // the popup's key hook.
+        // Once its view is ready and it shows, the popup takes the keys (the click left them in the page), so Escape
+        // reaches the popup's key hook. Before it shows it does not.
         s.ext_action(0, anchor);
         let acts = s.on_event(WebEvent::View {
             slot: Slot::overlay("t1"),
             event: Box::new(WebEvent::Ready { tab: "t1".into() }),
         });
-        assert_eq!(acts, vec![UiAct::FocusPopup]);
+        assert!(acts.is_empty());
+        assert!(!s.take_popup_focus());
+        s.on_event(WebEvent::View {
+            slot: Slot::overlay("t1"),
+            event: Box::new(WebEvent::ContentSize {
+                tab: "t1".into(),
+                w: 300,
+                h: 200,
+                dpr_milli: 1000,
+            }),
+        });
+        s.on_event(WebEvent::View {
+            slot: Slot::overlay("t1"),
+            event: Box::new(WebEvent::Loaded {
+                tab: "t1".into(),
+                url: String::new(),
+                ok: true,
+                status: "0".into(),
+                nav: 1,
+            }),
+        });
+        assert!(s.tick(Instant::now() + POPUP_SETTLE));
+        assert!(s.take_popup_focus());
+        assert!(!s.take_popup_focus());
+        assert_eq!(fake.view(&Slot::overlay("t1")).unwrap().bounds.w, 300);
         s.focus_popup();
         assert!(fake.calls().contains(&Call::FocusView(Slot::overlay("t1"))));
         // A resize moves the buttons: the popup closes rather than hang at the old place.
@@ -6914,10 +7201,145 @@ mod tests {
         assert!(fake.view(&Slot::overlay("t1")).is_none());
     }
 
+    fn popup_says(s: &mut Shell, e: WebEvent) {
+        s.on_event(WebEvent::View {
+            slot: Slot::overlay("t1"),
+            event: Box::new(e),
+        });
+    }
+
+    fn sized(w: u32, h: u32) -> WebEvent {
+        WebEvent::ContentSize {
+            tab: "t1".into(),
+            w,
+            h,
+            dpr_milli: 2250,
+        }
+    }
+
+    fn popup_loaded() -> WebEvent {
+        WebEvent::Loaded {
+            tab: "t1".into(),
+            url: String::new(),
+            ok: true,
+            status: "0".into(),
+            nav: 1,
+        }
+    }
+
+    #[test]
+    fn a_popup_takes_its_pages_size_follows_it_and_shows_once_it_settled() {
+        let (mut s, fake, seen) = installed_shell(true);
+        let page = PhysRect {
+            x: 0,
+            y: 80,
+            w: 3000,
+            h: 2000,
+        };
+        s.open("http://127.0.0.1:1/page", page);
+        drain(&mut s, &seen);
+        s.set_ui_scale(2.25);
+        let anchor = PhysRect {
+            x: 2900,
+            y: 10,
+            w: 60,
+            h: 60,
+        };
+        let slot = Slot::overlay("t1");
+        s.ext_action(0, anchor);
+        assert_eq!(fake.view(&slot).unwrap().bounds.w, 1);
+        assert!(s.popup_shown().is_none());
+        // Bitwarden's first measure (before its width is set), then its own size a moment later.
+        popup_says(&mut s, sized(120, 600));
+        popup_says(&mut s, popup_loaded());
+        popup_says(&mut s, sized(480, 600));
+        let want = popup_place(anchor, page, (480, 600), 2.25).rect;
+        // Not yet: it stays one pixel big until it shows.
+        let waiting = fake.view(&slot).unwrap().bounds;
+        assert_eq!((waiting.w, waiting.h), (1, 1));
+        assert_eq!((want.w, want.h), (1080, 1350));
+        // It shows only once the size stayed the same for a moment after the load.
+        let t0 = Instant::now();
+        assert!(!s.tick(t0));
+        assert!(s.tick(t0 + POPUP_SETTLE));
+        assert_eq!(fake.view(&slot).unwrap().bounds, want);
+        assert_eq!(s.popup_shown(), Some(want));
+        // A change of the page's size later moves the box at once (it shows already).
+        popup_says(&mut s, sized(480, 400));
+        let now = popup_place(anchor, page, (480, 400), 2.25).rect;
+        assert_eq!(fake.view(&slot).unwrap().bounds, now);
+        assert_eq!(s.popup_shown(), Some(now));
+        // The same size again changes nothing.
+        let calls = fake.calls().len();
+        popup_says(&mut s, sized(480, 400));
+        assert_eq!(fake.calls().len(), calls);
+        assert!(s.popup_log().iter().any(|l| l.starts_with("shown at ")));
+        // The window moved: the popup closes (its frame would stay behind).
+        s.parent_moved();
+        assert!(s.ext_popup().is_none() && s.popup_fit().is_none());
+    }
+
+    #[test]
+    fn a_popup_too_tall_for_the_page_area_is_zoomed_and_a_silent_one_shows_at_the_default() {
+        let (mut s, fake, seen) = installed_shell(true);
+        let page = PhysRect {
+            x: 0,
+            y: 80,
+            w: 1600,
+            h: 900,
+        };
+        s.open("http://127.0.0.1:1/page", page);
+        drain(&mut s, &seen);
+        s.set_ui_scale(2.25);
+        let anchor = PhysRect {
+            x: 400,
+            y: 10,
+            w: 60,
+            h: 60,
+        };
+        let slot = Slot::overlay("t1");
+        s.ext_action(0, anchor);
+        // The default (360 x 480 CSS) does not fit 900 device pixels at 225 % either: zoomed from the start.
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|c| matches!(c, Call::ViewZoom(v, z) if *v == slot && *z < 1.0))
+        );
+        popup_says(&mut s, sized(480, 600));
+        let p = popup_place(anchor, page, (480, 600), 2.25);
+        assert!(p.zoom < 1.0);
+        assert!(fake.calls().contains(&Call::ViewZoom(slot.clone(), p.zoom)));
+        assert!(p.rect.bottom() <= page.bottom());
+        // Sized but its load never told: it shows after the longer wait.
+        let t0 = Instant::now();
+        assert!(!s.tick(t0 + POPUP_SETTLE));
+        assert!(s.tick(t0 + POPUP_SIZED_WAIT));
+        assert_eq!(fake.view(&slot).unwrap().bounds, p.rect);
+        // A page that says no size at all shows at the default after its wait.
+        s.close_ext_popup("test");
+        s.ext_action(0, anchor);
+        let t0 = Instant::now();
+        popup_says(&mut s, popup_loaded());
+        assert!(!s.tick(t0 + POPUP_SIZED_WAIT));
+        assert!(s.tick(t0 + POPUP_WAIT));
+        assert!(fake.view(&slot).unwrap().bounds.w > 1);
+        assert!(
+            s.popup_log()
+                .last()
+                .is_some_and(|l| l.contains("said no size")),
+            "{:?}",
+            s.popup_log()
+        );
+        // A size for no open popup (the probe's, or late) is dropped.
+        s.close_ext_popup("test");
+        popup_says(&mut s, sized(200, 200));
+        assert!(s.popup_fit().is_none());
+    }
+
     #[test]
     fn a_popup_stays_inside_the_page_and_a_second_click_closes_it() {
         let page = rect(800);
-        let left = popup_under(
+        let left = popup_place(
             PhysRect {
                 x: 0,
                 y: 5,
@@ -6925,9 +7347,12 @@ mod tests {
                 h: 26,
             },
             page,
-        );
+            (360, 480),
+            1.0,
+        )
+        .rect;
         assert_eq!(left.x, page.x);
-        let small = popup_under(
+        let small = popup_place(
             PhysRect {
                 x: 50,
                 y: 5,
@@ -6940,8 +7365,14 @@ mod tests {
                 w: 100,
                 h: 80,
             },
+            (360, 480),
+            1.0,
+        )
+        .rect;
+        assert!(
+            small.x >= 0 && small.right() <= 100 && small.bottom() <= 116,
+            "{small:?}"
         );
-        assert_eq!((small.x, small.w, small.h), (0, 100, 80));
         let (mut s, fake, seen) = installed_shell(true);
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);

@@ -23,6 +23,7 @@ mod extensions;
 mod library;
 mod page_look;
 mod png_image;
+mod popup_frame;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod rc_text;
@@ -345,6 +346,8 @@ struct Ctl {
     cover: Option<still_cover::Cover>,
     cover_timer: Rc<slint::Timer>,
     cover_log: Vec<serde_json::Value>,
+    /// The frame around the shown toolbar popup (PR 17, [`popup_frame`]): rounded corners, border, shadow.
+    popup_frame: Option<popup_frame::Frame>,
     /// The ad blocker's thread (None until it started, or when it could not).
     adblock: Option<fb_adblock::Worker>,
     /// The shield page's lists line as last handed to the window.
@@ -846,6 +849,36 @@ impl Ctl {
         }
     }
 
+    /// The frame around the toolbar popup follows it (PR 17): it shows with the popup, follows its box (its size
+    /// follows the page) and goes with it. The view's rounded corners are tried again until its window has the box.
+    fn sync_popup_frame(&mut self, scale: f32) {
+        let want = self.shell.popup_shown().map(|r| (r.x, r.y, r.w, r.h));
+        match (want, self.popup_frame.as_mut()) {
+            (None, _) => {
+                if let Some(f) = self.popup_frame.take() {
+                    f.close();
+                }
+            }
+            (Some(r), Some(f)) => {
+                if (f.rect != r || (f.scale - scale).abs() > f32::EPSILON || !f.rounded)
+                    && let Err(why) = f.update(self.hwnd, r, scale)
+                {
+                    log::warn!("extensions: the toolbar popup's frame: {why}");
+                }
+            }
+            (Some(r), None) => match popup_frame::Frame::show(self.hwnd, r, scale) {
+                Ok(f) => {
+                    log::info!(
+                        "extensions: the toolbar popup's frame shows (view's corners rounded: {})",
+                        f.rounded
+                    );
+                    self.popup_frame = Some(f);
+                }
+                Err(why) => log::warn!("extensions: the toolbar popup's frame: {why}"),
+            },
+        }
+    }
+
     /// Hands what the shell wants of the ad blocker to its thread.
     fn dispatch_adblock(&mut self) {
         for op in self.shell.take_adblock_ops() {
@@ -1082,6 +1115,7 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        self.sync_popup_frame(app.window().scale_factor());
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
         let rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
@@ -1484,6 +1518,10 @@ impl Ctl {
         };
         let size = app.window().size();
         let ui = e2e::UiFacts {
+            popup_frame: self
+                .popup_frame
+                .as_ref()
+                .map_or(serde_json::Value::Null, |f| f.facts(self.hwnd)),
             address: app.get_draft().to_string(),
             address_focused: app.get_address_focused(),
             page_rect: (
@@ -3464,6 +3502,7 @@ fn start(
         cover: None,
         cover_timer: Rc::new(slint::Timer::default()),
         cover_log: Vec::new(),
+        popup_frame: None,
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
@@ -3513,6 +3552,10 @@ fn start(
             with_ctl(move |c| {
                 if c.shell.tick(Instant::now()) {
                     c.sync();
+                }
+                // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
+                if c.shell.take_popup_focus() {
+                    c.apply(vec![UiAct::FocusPopup]);
                 }
                 if !e2e && c.shell.walking() && !ctrl_held() {
                     c.shell.ctrl_released();
