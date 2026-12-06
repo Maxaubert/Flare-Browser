@@ -52,6 +52,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 12 | `feat/page-design` | The pages' design: history, downloads, shield, extensions, the sidebar's bookmarks. |
 | 13 | `feat/centered-urlbar` | Ctrl+L opens a centered address bar over the dimmed page, with "Switch to tab". |
 | 14 | `fix/store-button-and-popups` | The store's own button installs through a Chrome-like dialog; no flash on Get extensions; popups stay open. |
+| 15 | `fix/omni-position-flash` | The centered bar's top at 35 %; no flash when the bar first opens. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -512,6 +513,50 @@ Tests:
 
 Acceptance checks:
 - The gates of build rule 11 pass; the shots looked at by eye.
+
+### PR 15: `fix/omni-position-flash`
+
+Asked for by Max on 2026-12-06: the centered bar sits too high, and "the first time i open the search it flashes the
+screen". Based on PR 14 (`fix/store-button-and-popups`).
+
+Root cause of the flash (measured 2026-12-06, headless, a frame recorder on the window's real pixels): the page's view
+is a child window, and the main window has WS_CLIPCHILDREN, so it never paints under a shown view. The old code hid
+the view as soon as the still arrived, and the still was decoded and drawn only after that (about 200 ms decode and
+180 ms first frame in a debug build). In that gap the page area showed what the main window last painted there:
+nothing (black) on the first open after the start, the previous still on later opens, the old page after a navigation.
+The PR 14 release exe shows one black sample on every first open (5 of 5 runs). Drawing the still right after the hide
+was not enough: the view hides in its browser process a moment later, and a frame drawn before that can be lost, which
+left the area black for up to a second in about 4 of 10 headless runs.
+
+Scope:
+- The bar's top sits at 35 % of the window's height, raised on a short window so the bar with a full list (11 rows)
+  stays on screen, never above the top row plus 32 px (`ui/omni.slint`, `rest-y`).
+- The still is decoded before the view hides (`Phase::Covering` in `fb_web::url`; `Shell::still_painted`, with a
+  120 ms time-out in `tick`). Then the still's cover (`still_cover.rs`) shows: a layered, owned, no-activate pop-up
+  filled with the still over the page area. Only then does the view hide and the window draw the still. The cover goes
+  once the window's own pixels show the still at six points near the page area's edges, or after 1 s. The shell logs
+  each hide and how (`Shell::hide_log`); the cover log is in the e2e state.
+
+Tests:
+- Unit: the Covering phase (a still with no picture hides at once, late stills and frames are dropped, leaving the tab
+  from Covering); the shell hides the view only on the still's frame, a bar closed before it leaves the page live, a
+  frame that never comes hides after the time-out, another tab in front starts over; the cover's colour check and
+  points.
+- E2E `omni-bar`: the bar's top at 35 % (within 2 px), the fullest list fits, and a 720 px tall window raises it
+  (`omni-bar-short.png`). New `omni-first-open`: a recorder samples the window's real pixels (`PrintWindow`, the view
+  included) every few ms around Ctrl+L on the first open after the start, a later open, and an open after a
+  navigation; no sample outside the cover's time may show the page area in another colour, the view hides once with
+  its still ready, the cover goes because the still landed, and samples come close around its end. The PR 14 exe fails
+  it.
+
+Known gaps:
+- The recorder sees the main window only, not the cover over it; samples taken while the cover shows are trusted to
+  the cover (it is shown before the hide and goes only once the window shows the still).
+- Checked headless only (the window parked off screen). Not yet looked at by eye on a real screen.
+
+Acceptance checks:
+- The gates of build rule 11 pass; `omni-first-open` passed 8 of 8 runs in a row.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
