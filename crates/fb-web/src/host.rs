@@ -68,9 +68,10 @@ use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
     ControllerProbe, DownloadControl, DownloadState, ExtChange, FindAsk, FindMatches, KeyFilter,
-    KeyPress, LoadedExtension, Nav, NoteKind, PageScripts, RequestFilter, Sink, Slot, ViewSink,
-    WebBackend, WebEvent, WebNote,
+    KeyPress, LoadedExtension, Nav, NoteKind, PageBridge, PageScripts, RequestFilter, Sink, Slot,
+    ViewSink, WebBackend, WebEvent, WebNote,
 };
+use crate::bridge::DocBridge;
 use crate::filter::{DocScripts, filter_requests};
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
@@ -359,6 +360,8 @@ pub struct WebHost {
     /// The ad blocker's request filter and page scripts (a tab's page only, [`crate::filter`]).
     requests: crate::filter::Cell<RequestFilter>,
     page_scripts: crate::filter::Cell<PageScripts>,
+    /// The page bridge (a tab's page only, [`crate::bridge`], PR 14).
+    bridge: crate::filter::Cell<PageBridge>,
 }
 
 fn to_rect(r: PhysRect) -> RECT {
@@ -583,6 +586,7 @@ impl WebHost {
             app_sent: Rc::default(),
             requests: Rc::default(),
             page_scripts: Rc::default(),
+            bridge: Rc::default(),
         }
     }
 
@@ -1076,12 +1080,19 @@ impl WebHost {
         let scripts = slot
             .is_page()
             .then(|| DocScripts::new(Rc::clone(&self.page_scripts)));
+        // And the page bridge's script for the addresses it names (PR 14).
+        let bridge = (slot.is_page() && self.bridge.borrow().is_some())
+            .then(|| DocBridge::new(Rc::clone(&self.bridge)));
+        if let Some(b) = &bridge {
+            b.hear(&webview, ViewSink::new(&self.sink, slot));
+        }
 
         // ---- navigation ----
         {
             let sink = ViewSink::new(&self.sink, slot);
             let started = Rc::clone(&started);
             let scripts = scripts.clone();
+            let bridge = bridge.clone();
             let links = app_links.clone();
             // An overlay may open the pages of the enabled extensions (an extension popup); a tab only when the
             // app sent it there (an options page).
@@ -1126,6 +1137,9 @@ impl WebHost {
                     *started.borrow_mut() = Some((nav, uri.clone(), from));
                     if let (Some(scripts), Some(w)) = (&scripts, &w) {
                         scripts.navigating(w, &uri);
+                    }
+                    if let (Some(bridge), Some(w)) = (&bridge, &w) {
+                        bridge.navigating(w, &uri);
                     }
                     sink.send(|tab| WebEvent::Loading { tab, url: uri, nav });
                 } else {
@@ -2268,6 +2282,16 @@ impl WebBackend for WebHost {
 
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>) {
         *self.page_scripts.borrow_mut() = scripts;
+    }
+
+    fn set_page_bridge(&mut self, bridge: Option<PageBridge>) {
+        *self.bridge.borrow_mut() = bridge;
+    }
+
+    fn bridge_reply(&mut self, tab: &str, context: i64, js: &str) {
+        if let Some(l) = self.awake(&Slot::page(tab)) {
+            crate::bridge::reply(&l.webview, context, js);
+        }
     }
 
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
