@@ -822,7 +822,7 @@ Tests:
   gets its release when the pointer comes back.
 - E2E `term-close`: the X hides the panel docked right, bottom, left and detached, with its tooltip; the shells keep
   their pids and the screen comes back; detached, the pointer stays on the X through the click (no exit sent) and the
-  tooltip is still not on at the reopen (Slint drops the hidden window's hover itself).
+  tooltip is still not on at the reopen (seen with Slint events in the e2e; not checked with a real pointer).
 - By hand (`FB_E2E_LIVE_CLAUDE=<claude.exe>` with `term-helper`; a short model call): the real Claude Code through the
   shim, with only the helper's settings and server (`--setting-sources local --strict-mcp-config`,
   `--no-session-persistence`). Run 2026-12-06 with Claude Code 2.1.337: the server connected, the three tools named

@@ -1257,7 +1257,10 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
             .to_string()
     };
     let page = text_of(3);
+    // The address and title come from the browser's tab state (PR 18 review), and they are the boot page's.
     if !page.contains("Flare Browser e2e boot page.")
+        || !page.contains(&want_addr)
+        || !page.contains("Title: \"fb-e2e boot\"")
         || !page.starts_with("BEGIN PAGE CONTENT")
         || !page.ends_with("END PAGE CONTENT")
     {
@@ -1303,15 +1306,16 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     // The sh shim (Git Bash), run with Git's sh against the same fake claude: cygpath, then exec of a .cmd.
     if std::path::Path::new(GIT_SH).is_file() {
         let sh = got(&dir, "sh-shim.out");
-        let want = format!(
-            "--mcp-config \"{}\"",
-            hdir.join("mcp.json")
-                .display()
-                .to_string()
-                .replace('\\', "/")
-        );
+        // MSYS quotes an argument for cmd only when it holds a space.
+        let cfg = hdir
+            .join("mcp.json")
+            .display()
+            .to_string()
+            .replace('\\', "/");
+        let want = format!("--mcp-config {cfg}");
+        let want_q = format!("--mcp-config \"{cfg}\"");
         if !sh.starts_with("ARGS: ")
-            || !sh.contains(&want)
+            || !(sh.contains(&want) || sh.contains(&want_q))
             || !sh.contains("--append-system-prompt-file")
             || !sh.trim_end().ends_with("hello \"two words\"")
         {
