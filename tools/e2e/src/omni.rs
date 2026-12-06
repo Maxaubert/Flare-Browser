@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::frames::{Area, Frame, Recorder};
 use crate::tabs::{
     WAIT, active, check, front_title, open_tab, start, tabs, typed, views_follow_front,
 };
@@ -347,5 +348,162 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         "the bar rises on a short window",
         &s,
     )?;
+    run.quit()
+}
+
+/// The page's colours of the fixture pages `/green` and `/magenta`.
+const GREEN: [u8; 3] = [0x1f, 0xa0, 0x40];
+const MAGENTA: [u8; 3] = [0xc0, 0x20, 0x8c];
+
+/// One recorded open of the bar (PR 15): what the window really showed (`PrintWindow`, the page's view included)
+/// from just before Ctrl+L until the bar has settled. Every sample's page area (outside the bar's column) must keep
+/// the page's colour: the live page, then its still, dimmed. A bare area (black) or another page's picture is a
+/// flash. The still's cover (a window of its own over the page area, which `PrintWindow` of the main window does not
+/// see) stands over the hand-over: samples taken while it shows are covered by it. It must go because the main
+/// window showed the still ("landed"), and samples must come close enough around its end that a flash cannot fall
+/// between them.
+fn recorded_open(run: &mut Run, area: Area, want: [u8; 3], what: &str) -> Result<(), String> {
+    let before = run.state().ok_or("no state")?;
+    let count = |s: &Value, k: &str| s[k].as_array().map_or(0, Vec::len);
+    let (hides_before, covers_before) = (
+        before["overlay"]["hides"].as_array().map_or(0, Vec::len),
+        count(&before, "covers"),
+    );
+    let rec = Recorder::start(run.hwnd()?, area, want);
+    std::thread::sleep(Duration::from_millis(150));
+    run.key("ctrl+l")?;
+    run.wait_for(&format!("the bar shown ({what})"), WAIT, shown)?;
+    let s = run.wait_for(&format!("the still's cover gone ({what})"), WAIT, |s| {
+        s["cover_up"] == false && count(s, "covers") > covers_before
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    let frames = rec.finish()?;
+    let hides: Vec<Value> = s["overlay"]["hides"]
+        .as_array()
+        .map(|h| h.iter().skip(hides_before).cloned().collect())
+        .unwrap_or_default();
+    let covers: Vec<Value> = s["covers"]
+        .as_array()
+        .map(|h| h.iter().skip(covers_before).cloned().collect())
+        .unwrap_or_default();
+    check(
+        hides.len() == 1 && hides[0][1] == "frame",
+        &format!("{what}: the view hid once, with its still ready ({hides:?})"),
+        &s,
+    )?;
+    check(
+        covers.len() == 1 && covers[0][2] == "landed",
+        &format!("{what}: one cover, gone once the window showed the still ({covers:?})"),
+        &s,
+    )?;
+    let (up, down) = (
+        covers[0][0].as_u64().unwrap_or(0),
+        covers[0][1].as_u64().unwrap_or(0),
+    );
+    let hid = hides[0][0].as_u64().unwrap_or(0);
+    let covered = |ms: u64| ms >= up && ms <= down;
+    println!(
+        "    {what}: {}",
+        frames
+            .iter()
+            .map(|f| if covered(f.ms) {
+                'c'
+            } else if f.page_share < 0.9 {
+                'X'
+            } else {
+                '.'
+            })
+            .collect::<String>()
+    );
+    let bad: Vec<&Frame> = frames
+        .iter()
+        .filter(|f| !covered(f.ms) && f.page_share < 0.9)
+        .collect();
+    let near: Vec<u64> = frames
+        .iter()
+        .map(|f| f.ms)
+        .filter(|&ms| ms + 150 >= down && ms <= down + 300)
+        .collect();
+    let gap = near
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .max()
+        .unwrap_or(u64::MAX);
+    let after = frames.iter().find(|f| f.ms > down).map(|f| f.ms - down);
+    println!(
+        "    {what}: {} samples, {} off colour, cover up {} ms (from {} ms before the hide), largest gap around its end {gap} ms, first after it +{after:?} ms",
+        frames.len(),
+        bad.len(),
+        down.saturating_sub(up),
+        hid.saturating_sub(up),
+    );
+    check(
+        frames.len() >= 20 && up <= hid + 3,
+        &format!(
+            "{what}: the window recorded ({} samples), the cover up before the hide",
+            frames.len()
+        ),
+        &s,
+    )?;
+    check(
+        bad.is_empty(),
+        &format!(
+            "{what}: no sample shows the page area bare or in another colour (ms after the hide: {:?})",
+            bad.iter()
+                .map(|f| (f.ms.saturating_sub(hid), f.mean))
+                .collect::<Vec<_>>()
+        ),
+        &s,
+    )?;
+    check(
+        after.is_some_and(|a| a <= 80) && gap <= 120,
+        &format!(
+            "{what}: samples close around the cover's end (first after it {after:?} ms, largest gap {gap} ms)"
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for(&format!("the page live again ({what})"), WAIT, live_again)?;
+    std::thread::sleep(Duration::from_millis(400));
+    Ok(())
+}
+/// `omni-first-open` (PR 15, Max on 2026-12-06: "the first time i open the search it flashes the screen"): the
+/// very first Ctrl+L after the start (no overlay before it) shows no flash, nor does a later one, nor one after a
+/// navigation to a page of another colour (where the window's leftover would be the old page).
+pub fn first_open(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/green", "fb-e2e green")?;
+    std::thread::sleep(Duration::from_millis(800));
+    let s = run.state().ok_or("no state")?;
+    let shows_only = s["shown_log"]
+        .as_array()
+        .is_some_and(|l| l.iter().all(|e| e[2] == true));
+    let no_hides = s["overlay"]["hides"].as_array().is_none_or(Vec::is_empty);
+    check(
+        shows_only && no_hides && s["overlay"]["phase"] == "live",
+        "Ctrl+L comes first: no view hid since the start",
+        &s,
+    )?;
+    let p = &s["ui"]["page_rect"];
+    let px = |v: &Value| v.as_i64().and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+    let scale = f(&s["ui"]["scale"]).max(0.5);
+    let win_w = px(&s["ui"]["window"][0]);
+    // The bar's column (at most 640 px and its shadow) is left out of the samples.
+    let half = ((640.0 / 2.0 + 30.0) * scale).round() as i32;
+    let area = Area {
+        x: px(&p[0]),
+        y: px(&p[1]),
+        w: px(&p[2]),
+        h: px(&p[3]),
+        skip: (win_w / 2 - half, win_w / 2 + half),
+    };
+    recorded_open(&mut run, area, GREEN, "the first open")?;
+    recorded_open(&mut run, area, GREEN, "a later open")?;
+    let magenta = format!("{}/magenta", ctx.base);
+    run.cmd(json!({"do": "address", "text": magenta}))?;
+    run.wait_for("the magenta page live", WAIT, |s| {
+        front_title(s, "fb-e2e magenta") && live_again(s)
+    })?;
+    std::thread::sleep(Duration::from_millis(800));
+    recorded_open(&mut run, area, MAGENTA, "an open after a navigation")?;
     run.quit()
 }

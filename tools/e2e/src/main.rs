@@ -12,6 +12,7 @@ mod adblock;
 mod downloads;
 mod ext;
 mod ext_install;
+mod frames;
 mod omni;
 mod pages;
 mod server;
@@ -141,6 +142,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ),
     ("tabs-nav", tabs::navigate, Needs::Nothing),
     ("omni-bar", omni::bar, Needs::Nothing),
+    ("omni-first-open", omni::first_open, Needs::Nothing),
     ("tabs-popup", tabs::popup, Needs::Nothing),
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
     ("tabs-layout", tabs::layout, Needs::Nothing),
@@ -412,6 +414,16 @@ impl Run {
 
     fn profile(&self) -> &Path {
         self.profile.as_ref().map_or(Path::new(""), |p| p.path())
+    }
+
+    /// The app's window, from its state (PR 15's recorder).
+    fn hwnd(&self) -> Result<isize, String> {
+        let s = self.state().ok_or("no state")?;
+        s["hwnd"]
+            .as_i64()
+            .and_then(|h| isize::try_from(h).ok())
+            .filter(|&h| h != 0)
+            .ok_or_else(|| "no window handle in the state".to_string())
     }
 
     fn hook(&self) -> PathBuf {
