@@ -27,6 +27,20 @@ struct TitleWrites {
     pending: Option<String>,
 }
 
+/// A tab's steps inside its page (`history.pushState`) count as visits at most once in this time (ms): a page that
+/// moves its address as you pan or scroll (a map, a feed) must not flood the history (review of PR 19, 4). The newest
+/// step waits and is written after.
+pub const STEP_GAP_MS: i64 = 1_000;
+
+/// The step visits of one tab.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct StepVisits {
+    /// When the last one was written (ms since the Unix epoch).
+    written: i64,
+    /// The newest step not written yet: its address, title and time.
+    pending: Option<(String, String, i64)>,
+}
+
 /// One thing for the store.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreOp {
@@ -178,6 +192,8 @@ pub struct Library {
     error: Option<String>,
     /// The title writes per address, kept for [`TITLE_GAP_MS`] after the last.
     titles: HashMap<String, TitleWrites>,
+    /// The step visits per tab id, kept for [`STEP_GAP_MS`] after the last.
+    steps: HashMap<String, StepVisits>,
     /// Counts the changes to what the window shows of the records (the bookmarks, the suggestions, the
     /// history page), so the glue copies them only when they changed.
     generation: u64,
@@ -204,6 +220,24 @@ impl Library {
     /// What the store is to do now (taken, so each is sent once). A waiting title whose gap has passed at
     /// `now` goes with them.
     pub fn take_ops(&mut self, now: i64) -> Vec<StoreOp> {
+        let mut steps = Vec::new();
+        self.steps.retain(|_, s| {
+            if now.saturating_sub(s.written) < STEP_GAP_MS {
+                return true;
+            }
+            match s.pending.take() {
+                Some(step) => {
+                    steps.push(step);
+                    s.written = now;
+                    true
+                }
+                None => false,
+            }
+        });
+        steps.sort();
+        for (url, title, time) in steps {
+            self.visit(&url, &title, time);
+        }
         let mut due = Vec::new();
         self.titles.retain(|url, t| {
             if now.saturating_sub(t.written) < TITLE_GAP_MS {
@@ -227,6 +261,12 @@ impl Library {
 
     /// The app is ending: every waiting title is queued now.
     pub fn flush_titles(&mut self) {
+        let mut steps: Vec<(String, String, i64)> =
+            self.steps.drain().filter_map(|(_, s)| s.pending).collect();
+        steps.sort();
+        for (url, title, time) in steps {
+            self.visit(&url, &title, time);
+        }
         let mut due: Vec<(String, String)> = self
             .titles
             .drain()
@@ -308,9 +348,37 @@ impl Library {
         }]);
     }
 
+    /// A step inside the page of tab `tab` to `url` at `now` is a visit. The first is written at once; later ones of
+    /// the tab at most once per [`STEP_GAP_MS`] (the newest waits, see [`Library::take_ops`]).
+    pub fn step_visit(&mut self, tab: &str, url: &str, title: &str, now: i64) {
+        match self.steps.get_mut(tab) {
+            Some(s) if now.saturating_sub(s.written) < STEP_GAP_MS => {
+                s.pending = Some((url.to_string(), title.to_string(), now));
+            }
+            _ => {
+                self.steps.insert(
+                    tab.to_string(),
+                    StepVisits {
+                        written: now,
+                        pending: None,
+                    },
+                );
+                self.visit(url, title, now);
+            }
+        }
+    }
+
     /// A visited page changed its title at `now`. The first change is written at once; later ones at most
     /// once per [`TITLE_GAP_MS`] (the newest waits, see [`Library::take_ops`]).
     pub fn title(&mut self, url: &str, title: &str, now: i64) {
+        // A step visit of that address still waiting is written with the new title.
+        for s in self.steps.values_mut() {
+            if let Some((u, t, _)) = &mut s.pending
+                && u == url
+            {
+                title.clone_into(t);
+            }
+        }
         match self.titles.get_mut(url) {
             Some(t) if now.saturating_sub(t.written) < TITLE_GAP_MS => {
                 t.pending = Some(title.to_string());

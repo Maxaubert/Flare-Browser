@@ -116,6 +116,9 @@ Toolchain, copied from Flare: Rust 1.99 (`rust-toolchain.toml`), Slint 1.18.1, `
   What the app opens for the person is the exception (PR 19): a downloaded file's app and Show in folder start through
   a copy of the app (`--open-detached`) created outside the job, and a terminal's console host and shell start outside
   it, in the shell's own kill-on-close job that lets window apps leave. So an app the person opens outlives the browser.
+  The shell leaves through a short window in which the app's job lets every new process go. The engine's browser process
+  never starts in that window (the two starts wait for each other), and once it runs it sits in its own job inside the
+  app's, which lets nothing go: what the engine starts stays in the app's job.
 - Single instance: a second launch hands its URL to the first instance through a named pipe, then exits. A launch while
   the first instance quits tries the hand-off and the lock again for 20 s, then runs as the first.
 - There is no control pipe for other apps. Since PR 18 there is one narrow, local channel: the browsing helper (below).

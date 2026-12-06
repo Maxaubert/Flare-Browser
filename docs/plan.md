@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Eighteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14, PR 15, PR 16, PR 17 and PR 18 on 2026-12-06). Each one is a branch stacked on the one before it.
+Nineteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 19 on 2026-12-06). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -861,8 +861,12 @@ Scope:
   (`--open-detached`, `fb_win::detached`) started outside the job, so the app Windows starts outlives the browser and
   the quit does not wait for it. A terminal's console host and shell start under a short silent-breakaway window of
   the app's job (`fb_win::job::with_silent_breakaway`, `fb_term::pty::set_around_spawn`), so they live only in the
-  shell's own job, and a window app started from a shell leaves that one.
-- 3: a step inside the page (`SameDocument`) to a new address is a visit.
+  shell's own job, and a window app started from a shell leaves that one. Review fixes: the window never opens while
+  the engine's browser starts (`fb_win::job::engine_starting`, held until the first view's controller came), the
+  browser process then sits in its own no-breakaway job inside the app's (`keep_engine_in_job`), and the job's limits
+  are set back by a drop guard. The opener copy calls `ShellExecuteExW` with `SEE_MASK_NOASYNC`.
+- 3: a step inside the page (`SameDocument`) to a new address is a visit. Review fix: a step that only changes the
+  `#fragment` is not, and a tab's steps count at most once a second (`STEP_GAP_MS`), the newest written after.
 - 4: the page's view is inset by the window's resize band where the page area reaches the window's edge, so the right
   and bottom edges resize again.
 - 11: closing a terminal tab left of the front one keeps the front one.
@@ -887,13 +891,17 @@ Tests:
   the band and no child window covers the band's pixels.
 
 Known gaps:
-- While a shell starts, an engine process that starts in the same moment also leaves the app's job; it still ends
-  with the browser process.
+- While a shell starts, a process the app itself starts in the same moment (not the engine: it waits, and its
+  browser's children stay in the engine's job) also leaves the app's job. A shell that waited 10 s for the engine's
+  start starts in the app's job after all, and a window app started from it then ends with the browser.
+- The e2e runner starts the app suspended and puts it in its job first, so the app's own job is always the inner one.
 - The e2e cannot open a file for real (no app may take the screen), so the opener copy's call is checked by unit tests
   and the e2e only notes the launch. External links and app URIs are not wired in the app yet.
 - The band strip at the window's edges (a few device pixels) shows the page box's ground color (`Theme.ground`), not the
   page.
-- `replaceState` and `#fragment` steps count as visits too.
+- `replaceState` steps still count as visits (at most one a second a tab). Sites that route by `#fragment` (`/#/inbox`)
+  get no visit for their steps: Max to say (open question 2).
+- A maximised window (band 0) is not checked by the e2e: maximising would put the window on a monitor (build rule 3).
 
 Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite with `term-job`.

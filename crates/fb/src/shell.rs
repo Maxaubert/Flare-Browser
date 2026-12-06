@@ -4265,20 +4265,23 @@ impl Shell {
                 p.committed.clone_from(&url);
                 // A step inside the page is a visit: the engine says no `Loaded` for `history.pushState` (single-page
                 // sites such as YouTube or GitHub), and the page's next title is then the new address's (audit
-                // 2026-12-06, 3). A `replaceState` or a `#fragment` step counts too: the engine does not tell them
-                // apart.
-                if recordable(&url) && p.visited != url {
+                // 2026-12-06, 3). A step that only changes the `#fragment` is not (an anchor, a scroll-spy), and a
+                // tab's steps count at most once a second, the newest after (review of PR 19, 4): a page that moves
+                // its address as you pan or scroll must not flood the history.
+                if recordable(&url) && without_fragment(&p.visited) != without_fragment(&url) {
                     p.visited.clone_from(&url);
                     let title = p.title.clone();
                     let now = (self.clock)();
-                    self.lib.visit(&url, &title, now);
+                    self.lib.step_visit(&tab, &url, &title, now);
                 }
                 p.url = url;
             }
             WebEvent::Title { title, .. } => {
                 p.title = title;
                 // The page already recorded changed its title: the history gets the new one.
-                if !p.visited.is_empty() && p.visited == p.committed {
+                if !p.visited.is_empty()
+                    && without_fragment(&p.visited) == without_fragment(&p.committed)
+                {
                     let (url, title) = (p.visited.clone(), p.title.clone());
                     let now = (self.clock)();
                     self.lib.title(&url, &title, now);
@@ -4327,7 +4330,8 @@ impl Shell {
                     } else {
                         p.committed.clone()
                     };
-                    if recordable(&at) && p.visited != at {
+                    // A `#fragment` step's `Loaded` is no new page (review of PR 19, 4).
+                    if recordable(&at) && without_fragment(&p.visited) != without_fragment(&at) {
                         p.visited.clone_from(&at);
                         let title = p.title.clone();
                         let now = (self.clock)();
@@ -4381,6 +4385,11 @@ fn scroll_of(json: &str) -> Option<(f64, f64)> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let (x, y) = (v.get(0)?.as_f64()?, v.get(1)?.as_f64()?);
     (x.is_finite() && y.is_finite() && (x != 0.0 || y != 0.0)).then_some((x, y))
+}
+
+/// The address without its `#fragment`: two that differ only there are the same page.
+fn without_fragment(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(page, _)| page)
 }
 
 /// An address the history and the bookmarks keep: an `http` or `https` page.
@@ -7849,6 +7858,70 @@ mod tests {
             url: "about:blank#x".into(),
         });
         assert!(writes(&mut s).is_empty());
+    }
+
+    /// Review of PR 19, 4: a step that only changes the `#fragment` is no visit, and a tab's steps count at most once
+    /// a second, the newest written after (a map that moves its address as you pan).
+    #[test]
+    fn fragment_steps_are_no_visits_and_quick_steps_are_held_back() {
+        static NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1_000_000);
+        fn now() -> i64 {
+            NOW.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        let set = |ms: i64| NOW.store(ms, std::sync::atomic::Ordering::Relaxed);
+        let (mut s, _, seen) = records();
+        s.set_clock(now);
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        visit_in(&mut s, "t1", "http://127.0.0.1:1/a", "A");
+        writes(&mut s);
+        let step = |s: &mut Shell, url: &str| {
+            s.on_event(WebEvent::SameDocument {
+                tab: "t1".into(),
+                url: url.into(),
+            });
+        };
+        // An anchor, then its `Loaded`: no visit.
+        step(&mut s, "http://127.0.0.1:1/a#part");
+        s.on_event(loaded("http://127.0.0.1:1/a#part"));
+        assert!(writes(&mut s).is_empty());
+        // The first step is written at once; the next ones in the same second wait, and only the newest is written.
+        step(&mut s, "http://127.0.0.1:1/map@1");
+        assert_eq!(
+            writes(&mut s),
+            [Write::Visit {
+                url: "http://127.0.0.1:1/map@1".into(),
+                title: "A".into(),
+                time: 1_000_000
+            }]
+        );
+        set(1_000_200);
+        step(&mut s, "http://127.0.0.1:1/map@2");
+        set(1_000_400);
+        step(&mut s, "http://127.0.0.1:1/map@3");
+        s.on_event(WebEvent::Title {
+            tab: "t1".into(),
+            title: "Map 3".into(),
+        });
+        let held: Vec<Write> = writes(&mut s)
+            .into_iter()
+            .filter(|w| matches!(w, Write::Visit { .. }))
+            .collect();
+        assert!(held.is_empty(), "held back: {held:?}");
+        set(1_001_000);
+        assert_eq!(
+            writes(&mut s),
+            [Write::Visit {
+                url: "http://127.0.0.1:1/map@3".into(),
+                title: "Map 3".into(),
+                time: 1_000_400
+            }]
+        );
+        // A quiet tab's next step is written at once again.
+        set(1_005_000);
+        writes(&mut s);
+        step(&mut s, "http://127.0.0.1:1/map@4");
+        assert_eq!(writes(&mut s).len(), 1);
     }
 
     /// Audit 2026-12-06, 39: the arrows and Enter on a suggested address longer than the field takes (2048) open it,

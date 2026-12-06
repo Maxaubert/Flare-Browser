@@ -352,6 +352,15 @@ fn check_band_clear(s: &Value) -> Result<(), String> {
         "the page's view leaves the resize band clear",
         s,
     )?;
+    let left_top = e["covered_left_top"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    check(
+        left_top.len() == 5 && left_top.iter().all(|c| c == false),
+        "no child window covers the left or top band",
+        s,
+    )?;
     check(
         e["page_center"] == true,
         "the probe finds the page's view in the page's middle",

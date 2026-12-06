@@ -615,17 +615,54 @@ pub fn second_launch<G>(
 ) -> SecondLaunch<G> {
     let t0 = Instant::now();
     loop {
+        let round = Instant::now();
         match send(step) {
             Ok(()) => return SecondLaunch::HandedOff,
             Err(HandoffError::Untrusted(m)) => return SecondLaunch::Failed(m),
             Err(HandoffError::Failed(m)) => match acquire() {
                 Ok(Some(guard)) => return SecondLaunch::First(guard),
-                Ok(None) if t0.elapsed() < total => {}
+                Ok(None) if t0.elapsed() < total => {
+                    // A failure that came at once (no user, a write error) must not spin on the lock for the whole
+                    // wait (review of PR 19, 8).
+                    if round.elapsed() < step {
+                        std::thread::sleep(RETRY_PAUSE); // sync-ok: a second launch, before its window exists
+                    }
+                }
                 Ok(None) => return SecondLaunch::Failed(m),
                 Err(e) => return SecondLaunch::Failed(e),
             },
         }
     }
+}
+
+/// The pause between two rounds of [`second_launch`] when a round failed at once.
+const RETRY_PAUSE: Duration = Duration::from_millis(50);
+
+/// Sends the hand-off's parts ([`split_handoff`]) from `sent` on, counting each one that went through in `sent`: a
+/// retry after a failure part-way sends only the parts not yet sent, so no address opens twice (review of PR 19, 8).
+#[cfg(windows)]
+pub fn send_parts(
+    names: &InstanceNames,
+    parts: &[Handoff],
+    sent: &mut usize,
+    total_wait: Duration,
+) -> Result<(), HandoffError> {
+    send_parts_with(parts, sent, |part| {
+        send_one(names, part, total_wait, &WindowsIdentity)
+    })
+}
+
+/// [`send_parts`] with the sending of one part given.
+pub fn send_parts_with(
+    parts: &[Handoff],
+    sent: &mut usize,
+    mut one: impl FnMut(&Handoff) -> Result<(), HandoffError>,
+) -> Result<(), HandoffError> {
+    while let Some(part) = parts.get(*sent) {
+        one(part)?;
+        *sent += 1;
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -816,6 +853,49 @@ mod tests {
             Duration::from_secs(30),
         );
         assert_eq!(r, SecondLaunch::Failed("CreateMutexW failed".into()));
+    }
+
+    /// Review of PR 19, 8: a send that fails at once does not spin on the lock; it pauses between rounds.
+    #[test]
+    fn a_send_that_fails_at_once_pauses_between_rounds() {
+        let mut rounds = 0;
+        let r = second_launch(
+            |_| {
+                rounds += 1;
+                Err(HandoffError::Failed("no user".into()))
+            },
+            || Ok(None::<()>),
+            Duration::from_secs(1),
+            Duration::from_millis(300),
+        );
+        assert_eq!(r, SecondLaunch::Failed("no user".into()));
+        assert!(rounds <= 10, "{rounds} rounds in 300 ms");
+    }
+
+    /// Review of PR 19, 8: a hand-off in parts that fails part-way sends only the parts not yet sent on the retry.
+    #[test]
+    fn a_retry_sends_only_the_parts_not_yet_sent() {
+        let part = |a: &str| Handoff {
+            cwd: "C:\\".into(),
+            args: vec!["FlareBrowser.exe".into(), a.into()],
+        };
+        let parts = [part("a"), part("b"), part("c")];
+        let mut sent = 0;
+        let mut seen = Vec::new();
+        let mut fail_at_b = true;
+        let mut one = |p: &Handoff| {
+            if p.args[1] == "b" && fail_at_b {
+                fail_at_b = false;
+                return Err(HandoffError::Failed("the write failed".into()));
+            }
+            seen.push(p.args[1].clone());
+            Ok(())
+        };
+        assert!(send_parts_with(&parts, &mut sent, &mut one).is_err());
+        assert_eq!(sent, 1);
+        send_parts_with(&parts, &mut sent, &mut one).expect("the retry");
+        assert_eq!(sent, 3);
+        assert_eq!(seen, ["a", "b", "c"]);
     }
 
     #[test]

@@ -6,8 +6,10 @@
 //! app starts a copy of itself with `CREATE_BREAKAWAY_FROM_JOB` (outside the job) that makes the one call and ends:
 //! what it opens is outside the job too. The copy checks the request again, as the app does ([`crate::shell_open`]).
 //!
-//! When the copy cannot leave the job (a job around the app that allows no breakaway, such as the e2e runner's), the
-//! call runs in the app as before: it still opens, and ends with the app.
+//! When the copy cannot leave the job (the start is refused), the call runs in the app as before: it still opens, and
+//! ends with the app. A breakaway leaves only the jobs that allow it, from the app's own outwards: when the app's job
+//! sits inside one that allows none (the e2e runner's), the copy leaves the app's job and stays in the outer one. The
+//! copy calls `ShellExecuteExW` with `SEE_MASK_NOASYNC`, so the launch is done before it ends.
 
 use std::io;
 use std::path::Path;
@@ -84,11 +86,24 @@ pub fn open(exe: &Path, what: Open, path: &Path, wait: Duration) -> Result<(), S
             return what.run_here(path);
         }
     };
+    // The copy has no window of its own: it may bring what it opens to the front, as the app could.
+    // SAFETY: a plain call with a process id.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id());
+    }
     match wait_exit(&mut child, wait) {
         Some(0) => Ok(()),
         Some(code) => Err(format!("the opener could not open it (code {code})")),
-        // Still waiting on the app it starts: it goes on alone.
-        None => Ok(()),
+        // Still waiting on the app it starts: it goes on alone, and what it then finds is not heard (review of
+        // PR 19, 10).
+        None => {
+            log::warn!(
+                "the opener copy {} still runs after {} s: its answer is not waited for",
+                child.id(),
+                wait.as_secs()
+            );
+            Ok(())
+        }
     }
 }
 

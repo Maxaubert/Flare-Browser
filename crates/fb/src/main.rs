@@ -197,8 +197,11 @@ fn hand_off(
             .unwrap_or_default(),
         args: std::env::args().collect(),
     };
+    // Split once: a retry sends only the parts not yet sent (review of PR 19, 8).
+    let parts = single_instance::split_handoff(&h);
+    let mut sent = 0;
     let r = single_instance::second_launch(
-        |wait| single_instance::send_handoff(instance, &h, wait),
+        |wait| single_instance::send_parts(instance, &parts, &mut sent, wait),
         || {
             single_instance::acquire(instance).map(|a| match a {
                 Acquired::First(guard) => Some(guard),
@@ -315,9 +318,22 @@ fn edges_facts(hwnd: isize, page: &fb_web::url::PhysRect, w: u32, h: u32) -> ser
     .into_iter()
     .map(|(x, y)| at(x, y))
     .collect();
+    // The left and top edges too (review of PR 19, 9): the sidebar and the toolbar sit there today, but a view placed
+    // at the window's edge would cover them the same way.
+    let left_top: Vec<bool> = [
+        (0, h / 2),
+        ((band - 1).max(0), h / 2),
+        (w / 2, 0),
+        (w / 2, (band - 1).max(0)),
+        (0, 0),
+    ]
+    .into_iter()
+    .map(|(x, y)| at(x, y))
+    .collect();
     serde_json::json!({
         "band": band,
         "covered": covered,
+        "covered_left_top": left_top,
         "page_center": at(page.x + page.w / 2, page.y + page.h / 2),
     })
 }

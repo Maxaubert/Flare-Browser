@@ -520,9 +520,22 @@ pub fn job(ctx: &Ctx) -> Result<(), String> {
         .unwrap_or_default();
     let consoles = job_named(&run, "openconsole.exe")?;
     let result = (|| {
-        if app_job.len() < 2 {
+        // Review of PR 19, 7: the console host must be seen, or the check below proves nothing of it; and the engine
+        // is a `msedgewebview2.exe` in the app's job, not just any second process.
+        if consoles.is_empty() {
+            return Err("no OpenConsole.exe in the runner's job while the shell runs".into());
+        }
+        let engine_in_job = app_job.iter().any(|p| {
+            image_name(u32::try_from(*p).unwrap_or(0))
+                .is_some_and(|n| n.eq_ignore_ascii_case("msedgewebview2.exe"))
+        });
+        if !engine_in_job {
+            let named: Vec<_> = app_job
+                .iter()
+                .map(|p| (*p, image_name(u32::try_from(*p).unwrap_or(0))))
+                .collect();
             return Err(format!(
-                "the app's job holds {app_job:?}: the engine is not in it"
+                "the app's job holds {named:?}: the engine is not in it"
             ));
         }
         let outside = [shell, u64::from(gui)]

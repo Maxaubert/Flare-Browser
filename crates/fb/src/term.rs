@@ -169,6 +169,30 @@ impl TermTab {
         })
     }
 
+    /// A tab with no shell and nothing new to paint (tests: the panel's frame logic).
+    #[cfg(test)]
+    fn idle(id: u64) -> Self {
+        let (tx, _rx) = channel::<Vec<u8>>();
+        Self {
+            id,
+            shared: Arc::new(Shared {
+                emu: Mutex::new(Emulator::new(20, 5)),
+                input: Mutex::new(Some(tx)),
+                pty: Mutex::new(None),
+                pid: AtomicU32::new(0),
+                dirty: AtomicBool::new(false),
+                output: AtomicU64::new(0),
+                ended: AtomicBool::new(false),
+                closing: AtomicBool::new(false),
+                error: Mutex::new(None),
+                title: Mutex::new(String::new()),
+                size: Mutex::new((20, 5)),
+            }),
+            worker: None,
+            writer: None,
+        }
+    }
+
     pub fn pid(&self) -> u32 {
         self.shared.pid.load(Ordering::SeqCst)
     }
@@ -1449,6 +1473,17 @@ mod tests {
         p.set_scale(1.5);
         assert!(p.repaint, "a new scale");
         assert!(p.wants_frame());
+        // Review of PR 19, 9: with a tab that printed nothing new, the asked frame is painted without `force`, and
+        // only once.
+        p.tabs.push(TermTab::idle(1));
+        p.active = 0;
+        assert!(
+            p.frame(false, false).is_some(),
+            "the asked frame is painted"
+        );
+        assert!(p.frame(false, false).is_none(), "and then nothing is new");
+        p.set_body(900, 400);
+        assert!(p.frame(false, false).is_some(), "a new body is painted");
     }
 
     /// Audit 2026-12-06, 19: a cell only a lazily found fallback font covers is drawn blank at first; when the font
