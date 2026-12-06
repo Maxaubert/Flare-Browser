@@ -300,6 +300,39 @@ fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
     }
 }
 
+/// The e2e's view of where the window's parts sit (logical pixels, window coordinates), for the small-window layout
+/// check (audit 2026-12-06, findings 20, 31, 32, 40, 41, 42 and 47 to 50).
+fn layout_json(f: &LayoutFacts) -> serde_json::Value {
+    serde_json::json!({
+        "side_right": f.side_right,
+        "tab_list_h": f.tab_list_h,
+        "field_x": f.field_x,
+        "field_w": f.field_w,
+        "bar_folded": f.bar_folded,
+        "tools_x": f.tools_x,
+        "tools_in_side": f.tools_in_side,
+        "tools_right": f.tools_right,
+        "buttons_x": f.buttons_x,
+        "pinned_shown": f.pinned_shown,
+        "pinned": f.pinned,
+        "find_next_right": f.find_next_right,
+        "find_close_left": f.find_close_left,
+        "page": [f.page_x, f.page_y, f.page_w, f.page_h],
+        "head_close_right": f.head_close_right,
+        "history_actions_right": f.history_actions_right,
+        "history_list_h": f.history_list_h,
+        "history_head_scrolls": f.history_head_scrolls,
+        "omni_bottom": f.omni_bottom,
+        "omni_scrolls": f.omni_scrolls,
+        "card_y": f.card_y,
+        "card_h": f.card_h,
+        "card_scrolls": f.card_scrolls,
+        "term_chips_right": f.term_chips_right,
+        "term_close_x": f.term_close_x,
+        "term_folded": f.term_folded,
+    })
+}
+
 /// The e2e's view of the resize band (audit 2026-12-06, 4): its width, and whether a child window (the page's view)
 /// covers the band's outer and inner pixel at the right edge, the bottom edge and the bottom-right corner. Windows asks
 /// the window under the pointer, so a covered band does not resize. `page_center` says a child is found where the view
@@ -1722,6 +1755,7 @@ impl Ctl {
                 app.get_omni_h(),
             ],
             omni_rows_y: app.get_omni_rows_y(),
+            layout: layout_json(&app.get_layout_facts()),
             cmd_done: self.cmd_done,
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
@@ -2232,6 +2266,11 @@ impl Ctl {
                         app.get_ext_get_x() + w / 2.0,
                         app.get_ext_get_y() + h / 2.0,
                     );
+                }
+            }
+            Cmd::DialogDetails => {
+                if app.get_ext_dialog_open() {
+                    app.invoke_ext_dialog_toggle_details();
                 }
             }
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),

@@ -60,6 +60,13 @@ export component TermPanel inherits Rectangle {
     out property <length> close-h: close-btn.height;
     out property <length> header-right: header.absolute-position.x + header.width;
     out property <bool> close-hover: close-btn.over;
+    // The dock chips folded into one "Dock" chip (a narrow panel), its menu open, and the chips' right end in the
+    // window's logical pixels, for the e2e's layout check.
+    out property <bool> chips-folded: header.folded;
+    in-out property <bool> menu-open;
+    out property <length> chips-right: header.absolute-position.x + header.chips-x
+        + (header.folded ? small-chips.width : full-chips.width);
+    changed chips-folded => { root.menu-open = false; }
     // The body's corner in the window's logical pixels, for the e2e's pointer events on the body.
     out property <length> body-x: body.absolute-position.x;
     out property <length> body-y: body.absolute-position.y;
@@ -90,81 +97,120 @@ export component TermPanel inherits Rectangle {
     background: Theme.ground;
 
     VerticalLayout {
+        // The header (audit 2026-12-06, 32): the terminal tabs at the left, then New and the dock chips, and the close
+        // button's own slot at the right end. Nothing goes past the panel: the tabs share what is left (each at least
+        // 64 px, the strip scrolls past that), and when the dock chips do not fit they fold into one "Dock" chip with a
+        // menu inside the panel.
         header := Rectangle {
             height: 30px;
             background: Theme.side;
-            // The row leaves the close button's slot free at the right end, so no chip can cover it.
-            HorizontalLayout {
+            clip: true;
+            // The chips' row at full width, measured whether it shows or not.
+            property <length> slot-x: self.width - 32px;
+            property <length> min-tabs: root.tabs.length > 0 ? min(root.tabs.length, 3) * 68px + 10px : 0px;
+            property <bool> folded: self.slot-x - full-chips.preferred-width - self.min-tabs < 0px;
+            property <length> chips-x: max(0px, self.slot-x - (self.folded ? small-chips.preferred-width : full-chips.preferred-width));
+            strip := Flickable {
                 x: 0px;
-                width: parent.width - 32px;
-                padding-left: 6px;
-                padding-right: 2px;
-                spacing: 4px;
-                alignment: start;
-                for t[i] in root.tabs: Rectangle {
-                    width: min(tt.preferred-width + 34px, 180px);
-                    height: 22px;
-                    y: (30px - 22px) / 2;
-                    border-radius: Theme.radius-button;
-                    background: t.active ? Theme.hover-hi : (tab-ta.has-hover ? Theme.hover : transparent);
-                    accessible-role: tab;
-                    accessible-label: t.title;
-                    tab-ta := TouchArea {
-                        clicked => { root.pick-tab(i); }
-                    }
-                    tt := Text {
-                        x: 8px;
-                        width: parent.width - 30px;
-                        text: t.title;
-                        color: t.active ? Theme.text : Theme.dim;
-                        font-size: 12px;
-                        font-family: Theme.font-ui;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    Chip {
-                        x: parent.width - self.width - 2px;
-                        y: 0px;
-                        label: "x";
-                        clicked => { root.close-tab(i); }
+                // A sliver too thin for a tab shows none.
+                visible: self.width >= 40px;
+                width: header.chips-x;
+                height: parent.height;
+                content-width: max(self.width, tabs-row.preferred-width);
+                interactive: self.content-width > self.width;
+                property <length> share: root.tabs.length > 0
+                    ? max(64px, (self.width - 10px - 4px * root.tabs.length) / root.tabs.length)
+                    : 0px;
+                tabs-row := HorizontalLayout {
+                    height: 30px;
+                    padding-left: 6px;
+                    padding-right: 4px;
+                    spacing: 4px;
+                    alignment: start;
+                    for t[i] in root.tabs: Rectangle {
+                        width: min(tt.preferred-width + 34px, 180px, strip.share);
+                        height: 22px;
+                        y: (30px - 22px) / 2;
+                        border-radius: Theme.radius-button;
+                        background: t.active ? Theme.hover-hi : (tab-ta.has-hover ? Theme.hover : transparent);
+                        accessible-role: tab;
+                        accessible-label: t.title;
+                        tab-ta := TouchArea {
+                            clicked => { root.pick-tab(i); }
+                        }
+                        tt := Text {
+                            x: 8px;
+                            width: max(0px, parent.width - 30px);
+                            text: t.title;
+                            color: t.active ? Theme.text : Theme.dim;
+                            font-size: 12px;
+                            font-family: Theme.font-ui;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Chip {
+                            x: parent.width - self.width - 2px;
+                            y: 0px;
+                            label: "x";
+                            clicked => { root.close-tab(i); }
+                        }
                     }
                 }
+            }
+            full-chips := HorizontalLayout {
+                x: header.chips-x;
+                y: 4px;
+                width: self.preferred-width;
+                height: 22px;
+                visible: !header.folded;
+                spacing: 4px;
+                padding-right: 2px;
                 Chip {
-                    y: 4px;
                     label: "+ New";
                     clicked => { root.new-tab(); }
                 }
-                Rectangle {
-                    horizontal-stretch: 1;
-                }
                 Chip {
-                    y: 4px;
                     label: "Right";
                     on: root.place == 0;
                     clicked => { root.dock(0); }
                 }
                 Chip {
-                    y: 4px;
                     label: "Bottom";
                     on: root.place == 1;
                     clicked => { root.dock(1); }
                 }
                 Chip {
-                    y: 4px;
                     label: "Left";
                     on: root.place == 2;
                     clicked => { root.dock(2); }
                 }
                 Chip {
-                    y: 4px;
                     label: root.place == 3 ? "Dock" : "Detach";
                     on: root.place == 3;
                     clicked => { root.dock(3); }
                 }
                 Chip {
-                    y: 4px;
                     label: "Hide";
                     clicked => { root.hide-panel(); }
+                }
+            }
+            small-chips := HorizontalLayout {
+                x: header.chips-x;
+                y: 4px;
+                width: self.preferred-width;
+                height: 22px;
+                visible: header.folded;
+                spacing: 4px;
+                padding-right: 2px;
+                // A panel squeezed below its least width keeps only the Dock chip (New tab is in its menu).
+                if header.slot-x >= 100px: Chip {
+                    label: "+";
+                    clicked => { root.new-tab(); }
+                }
+                dock-chip := Chip {
+                    label: "Dock";
+                    on: root.menu-open;
+                    clicked => { root.menu-open = !root.menu-open; }
                 }
             }
             // The close button (PR 18): it only hides the panel, as Hide does. The terminal tabs and their shells
@@ -294,6 +340,66 @@ export component TermPanel inherits Rectangle {
                             self.mouse-y / 1phx,
                             (e.modifiers.shift ? 1 : 0) + (e.modifiers.alt ? 2 : 0) + (e.modifiers.control ? 4 : 0));
                         accept
+                    }
+                }
+            }
+        }
+    }
+
+    // The folded dock chips' menu: under the Dock chip, kept inside the panel (the page's view beside it would hide
+    // anything drawn past the panel). A press outside it closes it.
+    if root.menu-open: TouchArea {
+        width: root.width;
+        height: root.height;
+        clicked => { root.menu-open = false; }
+    }
+    if root.menu-open: Rectangle {
+        width: min(130px, root.width - 8px);
+        height: menu-col.preferred-height;
+        x: max(4px, min(header.chips-x + small-chips.width - self.width, root.width - self.width - 4px));
+        y: header.height + 2px;
+        background: Theme.side-flat;
+        border-radius: 7px;
+        border-width: Px.hair();
+        border-color: Theme.divider;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #0000008c;
+        TouchArea { }
+        menu-col := VerticalLayout {
+            padding: 4px;
+            for item[k] in [
+                { label: "New tab", on: false, place: -2 },
+                { label: "Right", on: root.place == 0, place: 0 },
+                { label: "Bottom", on: root.place == 1, place: 1 },
+                { label: "Left", on: root.place == 2, place: 2 },
+                { label: root.place == 3 ? "Dock" : "Detach", on: root.place == 3, place: 3 },
+                { label: "Hide", on: false, place: -1 },
+            ]: Rectangle {
+                height: 26px;
+                border-radius: Theme.radius-button;
+                background: item.on ? Theme.hover-hi : (item-ta.has-hover ? Theme.hover : transparent);
+                accessible-role: button;
+                accessible-label: item.label;
+                Text {
+                    x: 10px;
+                    height: parent.height;
+                    text: item.label;
+                    color: item.on ? Theme.text : Theme.text-soft;
+                    font-size: 12px;
+                    font-family: Theme.font-ui;
+                    vertical-alignment: center;
+                }
+                item-ta := TouchArea {
+                    clicked => {
+                        root.menu-open = false;
+                        if (item.place == -2) {
+                            root.new-tab();
+                        } else if (item.place < 0) {
+                            root.hide-panel();
+                        } else {
+                            root.dock(item.place);
+                        }
                     }
                 }
             }

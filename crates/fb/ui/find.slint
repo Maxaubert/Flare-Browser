@@ -53,6 +53,9 @@ export component FindBar inherits Rectangle {
     // False: previous and next are dimmed and do nothing.
     in property <bool> can-step;
     out property <bool> input-has-focus: input.has-focus;
+    // Next's right end and Close's left end (window coordinates), for the e2e's layout check.
+    out property <length> next-right: next.absolute-position.x + next.width;
+    out property <length> close-left: close-btn.absolute-position.x;
     callback query-edited(string);
     callback next();
     callback previous();
@@ -126,9 +129,10 @@ export component FindBar inherits Rectangle {
         }
     }
 
+    // The readout gives way on a narrow bar (audit 2026-12-06, 42): previous, next and close always fit after it.
     readout := Text {
         x: field.x + field.width + Px.snap(10px);
-        width: Px.snap(110px);
+        width: Px.snap(min(110px, max(40px, root.width - self.x - 88px)));
         height: parent.height;
         text: root.readout;
         font-family: Theme.font-ui;
@@ -156,8 +160,9 @@ export component FindBar inherits Rectangle {
         activated => { root.next(); }
         hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
-    FindButton {
-        x: parent.width - self.width - Px.snap(8px);
+    // Close: at the bar's right end, but never over Next.
+    close-btn := FindButton {
+        x: max(next.x + next.width + Px.snap(6px), parent.width - self.width - Px.snap(8px));
         y: (parent.height - self.height) / 2;
         path: Glyphs.close;
         label: "Close find";

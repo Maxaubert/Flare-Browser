@@ -21,6 +21,49 @@ export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, TermTabItem, E
 export { TermWindow } from "term.slint";
 export { Motion } from "theme.slint";
 
+// Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
+// 2026-12-06, findings 20, 31, 32, 40, 41, 42 and 47 to 50).
+export struct LayoutFacts {
+    // The sidebar's right end, its tab list's height; the address field and the bar folded (Forward hidden); the
+    // tools' left and right ends (in the sidebar's top on a narrow row), the window buttons' left end, the pinned buttons shown and pinned.
+    side-right: length,
+    tab-list-h: length,
+    field-x: length,
+    field-w: length,
+    bar-folded: bool,
+    tools-x: length,
+    tools-in-side: bool,
+    tools-right: length,
+    buttons-x: length,
+    pinned-shown: int,
+    pinned: int,
+    // The find bar's Next right end and Close's left end.
+    find-next-right: length,
+    find-close-left: length,
+    // The page area.
+    page-x: length,
+    page-y: length,
+    page-w: length,
+    page-h: length,
+    // The open page's head close button's right end (0: no page open); the history page's ranges' right end, its
+    // list's height and whether its head scrolls.
+    head-close-right: length,
+    history-actions-right: length,
+    history-list-h: length,
+    history-head-scrolls: bool,
+    // The centered bar's list foot and whether it scrolls.
+    omni-bottom: length,
+    omni-scrolls: bool,
+    // The extensions' dialog card's top, height and whether its text scrolls.
+    card-y: length,
+    card-h: length,
+    card-scrolls: bool,
+    // The docked terminal: its header's chips' right end, the close button's left end, the chips folded.
+    term-chips-right: length,
+    term-close-x: length,
+    term-folded: bool,
+}
+
 // One window button: an icon drawn as a path, a hover fill, red for Close.
 component TitleButton inherits Rectangle {
     in property <string> commands;
@@ -154,6 +197,7 @@ export component AppWindow inherits Window {
     in property <string> ext-dialog-error;
     callback ext-dialog-answer(bool);
     public function focus-ext-dialog() { ext-dialog.focus-dialog(); }
+    public function ext-dialog-toggle-details() { ext-dialog.toggle-details(); }
     out property <bool> ext-dialog-has-focus: ext-dialog.dialog-has-focus;
     out property <length> ext-dialog-yes-x: ext-dialog.yes-x;
     out property <length> ext-dialog-yes-y: ext-dialog.yes-y;
@@ -177,6 +221,40 @@ export component AppWindow inherits Window {
     out property <length> tools-ext-x: tools.ext-btn-x;
     out property <length> tools-right: tools.term-btn-right;
     out property <length> window-buttons-x: buttons.absolute-position.x;
+    out property <LayoutFacts> layout-facts: {
+        side-right: side.width,
+        tab-list-h: side.list-h,
+        field-x: bar.field-x,
+        field-w: bar.field-w,
+        bar-folded: bar.folded,
+        tools-x: tools.absolute-position.x,
+        tools-in-side: top-row.tools-in-side,
+        tools-right: tools.absolute-position.x + tools.width,
+        buttons-x: buttons.absolute-position.x,
+        pinned-shown: tools.pinned-shown,
+        pinned: root.ext-buttons.length,
+        find-next-right: find-row.next-right,
+        find-close-left: find-row.close-left,
+        page-x: page.absolute-position.x,
+        page-y: page.absolute-position.y,
+        page-w: page.width,
+        page-h: page.height,
+        head-close-right: root.history-open ? history.close-right
+            : root.downloads-open ? downloads.close-right
+            : root.shield-open ? shield.close-right
+            : root.extensions-open ? extensions.close-right : 0px,
+        history-actions-right: history.actions-right,
+        history-list-h: history.list-h,
+        history-head-scrolls: history.head-scrolls,
+        omni-bottom: omni.list-bottom,
+        omni-scrolls: omni.list-scrolls,
+        card-y: ext-dialog.card-y,
+        card-h: ext-dialog.card-h,
+        card-scrolls: ext-dialog.card-scrolls,
+        term-chips-right: term.chips-right,
+        term-close-x: term.close-x,
+        term-folded: term.chips-folded,
+    };
     // The address row's right end (logical, window coordinates), for the e2e.
     out property <length> bar-right: bar.bar-right;
     // Install by store id is on: the extensions page offers "Get extensions" (the store in a tab).
@@ -457,15 +535,20 @@ export component AppWindow inherits Window {
                 top-row := Rectangle {
                     height: Theme.bar-height;
                     background: Theme.title;
+                    // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
+                    // audit 2026-12-06, 31): the tools move to the sidebar's top, left of its collapse button.
+                    property <bool> tools-in-side: side.width >= Px.snap(166px)
+                        && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(48px) < Px.snap(120px);
+                    property <length> row-tools-w: self.tools-in-side ? 0px : tools.width;
                     WindowMoveArea {
                         x: 0px;
                         y: 0px;
-                        width: parent.width - buttons.width - tools.width;
+                        width: max(0px, parent.width - buttons.width - parent.row-tools-w);
                         height: parent.height;
                     }
                     bar := WebBar {
                         x: 0px;
-                        width: max(0px, min(parent.width - buttons.width - tools.width - 8px, 1100px));
+                        width: max(0px, min(parent.width - buttons.width - parent.row-tools-w - 8px, 1100px));
                         height: parent.height;
                         url: root.url;
                         loading: root.loading;
@@ -487,8 +570,14 @@ export component AppWindow inherits Window {
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                     // The tools sit at the row's right end, just left of the window buttons (PR 11).
+                    // Never over the sidebar's controls: in the row, the pinned buttons that do not fit beside the bar
+                    // with all its buttons and a 120 px field are left out; in the sidebar's top, those that do not fit
+                    // left of its collapse button.
                     tools := ToolRow {
-                        x: parent.width - buttons.width - self.width;
+                        x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
+                        max-pinned: parent.tools-in-side
+                            ? Math.floor((side.width - Px.snap(48px) - self.base-w) / Px.snap(28px))
+                            : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px)) / Px.snap(28px));
                         height: parent.height;
                         dl-active: root.dl-active;
                         dl-fraction: root.dl-fraction;

@@ -236,6 +236,9 @@ pub enum Cmd {
     /// A left click through the window on the extensions' dialog's yes button ("yes": true) or its Cancel, at the
     /// middle of the box it is drawn in, so its TouchArea and callback run (PR 14). No click while it is closed.
     DialogClick(bool),
+    /// Shows or hides the extensions' dialog's details, as its Details button does (audit 2026-12-06, 20: the long
+    /// list on a short page).
+    DialogDetails,
     /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
     ExtGet,
     /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
@@ -485,6 +488,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "sidebar-at" => Cmd::SidebarAt(u32::try_from(v["ms"].as_u64()?).ok()?),
         "dialog-click" => Cmd::DialogClick(v["yes"].as_bool()?),
         "ext-get" => Cmd::ExtGet,
+        "dialog-details" => Cmd::DialogDetails,
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
         _ => return None,
     };
@@ -732,6 +736,9 @@ pub struct UiFacts {
     pub omni_shown: f32,
     pub omni_box: [f32; 4],
     pub omni_rows_y: f32,
+    /// Where the window's parts sit (logical pixels), for the small-window layout check (audit 2026-12-06):
+    /// `LayoutFacts` as a JSON object, or null.
+    pub layout: Value,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -1124,6 +1131,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["downloads"] = downloads_json(shell, ui);
     v["adblock"] = adblock_json(shell, ui);
     v["extensions"] = extensions_json(shell, ui);
+    v["layout"] = ui.layout.clone();
     v["cmd_done"] = json!(ui.cmd_done);
     v
 }
@@ -1394,6 +1402,7 @@ mod tests {
             ("shield-site", Cmd::ShieldSite),
             ("shield-all", Cmd::ShieldAll),
             ("shield-close", Cmd::ShieldClose),
+            ("dialog-details", Cmd::DialogDetails),
         ] {
             let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((7, cmd)));

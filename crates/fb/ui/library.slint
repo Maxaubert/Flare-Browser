@@ -99,8 +99,74 @@ export component SuggestList inherits Rectangle {
     }
 }
 
+// The history page's ranges to delete. `short`: the short labels; `stacked`: one under the other (a very narrow page).
+component HistoryActions inherits Rectangle {
+    in property <bool> short;
+    in property <bool> stacked;
+    callback last-hour();
+    callback last-day();
+    callback clear();
+    width: self.stacked ? col.preferred-width : row.preferred-width;
+    height: self.stacked ? col.preferred-height : row.preferred-height;
+    row := HorizontalLayout {
+        visible: !root.stacked;
+        spacing: 6px;
+        alignment: start;
+        if !root.stacked: TextButton {
+            kind: 2;
+            label: root.short ? "Last hour" : "Delete the last hour";
+            clicked => { root.last-hour(); }
+        }
+        if !root.stacked: TextButton {
+            kind: 2;
+            label: root.short ? "Last day" : "Delete the last day";
+            clicked => { root.last-day(); }
+        }
+        if !root.stacked: TextButton {
+            kind: 2;
+            danger: true;
+            label: "Clear all";
+            clicked => { root.clear(); }
+        }
+    }
+    col := VerticalLayout {
+        visible: root.stacked;
+        spacing: 4px;
+        alignment: start;
+        if root.stacked: HorizontalLayout {
+            alignment: start;
+            TextButton {
+                kind: 2;
+                label: "Delete the last hour";
+                clicked => { root.last-hour(); }
+            }
+        }
+        if root.stacked: HorizontalLayout {
+            alignment: start;
+            TextButton {
+                kind: 2;
+                label: "Delete the last day";
+                clicked => { root.last-day(); }
+            }
+        }
+        if root.stacked: HorizontalLayout {
+            alignment: start;
+            TextButton {
+                kind: 2;
+                danger: true;
+                label: "Clear all";
+                clicked => { root.clear(); }
+            }
+        }
+    }
+}
+
 // The history page (Ctrl+H), over the page area: a search, the ranges to delete, and the visits newest first under
 // the heading of their day. A click opens a row in the tab in front; its cross deletes it.
+//
+// The head (title, ranges, search) stays put while the visits scroll under it; on a short page it scrolls with them,
+// so the list is never squeezed to a sliver (audit 2026-12-06, 50). On a narrow page the ranges go on their own row
+// under the title (47).
 export component HistoryPage inherits Rectangle {
     in property <[HistRow]> rows;
     in property <bool> loaded;
@@ -122,65 +188,29 @@ export component HistoryPage inherits Rectangle {
     opacity: self.visible ? 1 : 0;
     animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
-    property <length> col-w: min(root.width - 48px, PageColumn.max);
+    property <length> col-w: PageColumn.width(root.width);
     property <length> col-x: (root.width - self.col-w) / 2;
+    // The ranges beside the title need about 570 px; below that they get their own row, short, then one per line.
+    property <bool> narrow: root.col-w < 570px;
+    // A short page: the head scrolls with the visits (less than about four rows would be left under it).
+    property <bool> short: root.height - head.height < 160px;
+    // For the e2e's layout check: the head's close button's right end, the ranges' right end (window coordinates),
+    // the head scrolls with the list, and the list's own height.
+    out property <length> close-right: page-head.close-right;
+    out property <length> actions-right: root.narrow
+        ? below.absolute-position.x + below.width
+        : inline.absolute-position.x + inline.width;
+    out property <bool> head-scrolls: root.short;
+    out property <length> list-h: root.short ? list.height : list.height - head.height;
 
-    head := VerticalLayout {
-        x: root.col-x;
-        y: 0px;
-        width: root.col-w;
-        height: self.preferred-height;
-        padding-top: 24px;
-        padding-bottom: 12px;
-        spacing: 0px;
-        PageHead {
-            title: "History";
-            subtitle: "Pages you visited, newest first.";
-            glyph: Glyphs.clock;
-            close => { root.close(); }
-            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-            TextButton {
-                kind: 2;
-                label: "Delete the last hour";
-                clicked => { root.last-hour(); }
-            }
-            TextButton {
-                kind: 2;
-                label: "Delete the last day";
-                clicked => { root.last-day(); }
-            }
-            TextButton {
-                kind: 2;
-                danger: true;
-                label: "Clear all";
-                clicked => { root.clear(); }
-            }
-        }
-        Rectangle { height: 20px; }
-        input := Field {
-            placeholder: "Search the history";
-            text <=> root.query;
-            edited(t) => { root.search(t); }
-            escape => { root.close(); }
-        }
-    }
-    // A hairline under the head once the list has moved under it.
-    Rectangle {
-        x: 0px;
-        y: head.height - Px.hair();
-        width: root.width;
-        height: Px.hair();
-        background: Theme.divider;
-        opacity: list.content-y < 0 ? 1 : 0;
-        animate opacity { duration: Motion.d(120ms); }
-    }
     list := Flickable {
-        y: head.height;
-        height: root.height - head.height;
+        y: 0px;
+        height: root.height;
         width: root.width;
-        content-height: rows-box.preferred-height + 32px;
+        content-height: head.height + rows-box.preferred-height + 32px;
         rows-box := VerticalLayout {
             x: root.col-x;
+            y: head.height;
             width: root.col-w;
             alignment: start;
             if root.loaded && root.rows.length == 0: EmptyState {
@@ -214,9 +244,10 @@ export component HistoryPage inherits Rectangle {
                         letter: row.letter;
                         tint: row.tint;
                     }
+                    // The time and the cross take 104 px; on a narrow page the host gives way first.
                     HorizontalLayout {
                         x: 36px;
-                        width: parent.width - 36px - 104px;
+                        width: max(0px, parent.width - 36px - 104px);
                         height: parent.height;
                         spacing: 10px;
                         Text {
@@ -227,9 +258,9 @@ export component HistoryPage inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                             horizontal-stretch: 1;
-                            min-width: 40px;
+                            min-width: 0px;
                         }
-                        Text {
+                        if !root.narrow: Text {
                             text: row.host;
                             font-family: Theme.font-ui;
                             font-size: 12px;
@@ -268,12 +299,75 @@ export component HistoryPage inherits Rectangle {
                 }
             }
         }
+        // Drawn over the visits that scroll under it. Held in place (against the scroll) unless the page is short.
+        head-ground := Rectangle {
+            x: 0px;
+            y: root.short ? 0px : -list.content-y;
+            width: root.width;
+            height: head.height;
+            background: Theme.ground;
+            head := VerticalLayout {
+                x: root.col-x;
+                y: 0px;
+                width: root.col-w;
+                height: self.preferred-height;
+                padding-top: 24px;
+                padding-bottom: 12px;
+                spacing: 0px;
+                page-head := PageHead {
+                    title: "History";
+                    subtitle: "Pages you visited, newest first.";
+                    glyph: Glyphs.clock;
+                    compact: root.col-w < 300px;
+                    close => { root.close(); }
+                    tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    inline := HistoryActions {
+                        visible: !root.narrow;
+                        width: root.narrow ? 0px : self.preferred-width;
+                        last-hour => { root.last-hour(); }
+                        last-day => { root.last-day(); }
+                        clear => { root.clear(); }
+                    }
+                }
+                below-row := HorizontalLayout {
+                    visible: root.narrow;
+                    height: root.narrow ? self.preferred-height : 0px;
+                    padding-top: root.narrow ? 10px : 0px;
+                    alignment: start;
+                    below := HistoryActions {
+                        short: root.col-w < 360px;
+                        stacked: root.col-w < 250px;
+                        width: root.narrow ? self.preferred-width : 0px;
+                        last-hour => { root.last-hour(); }
+                        last-day => { root.last-day(); }
+                        clear => { root.clear(); }
+                    }
+                }
+                Rectangle { height: 20px; }
+                input := Field {
+                    placeholder: "Search the history";
+                    text <=> root.query;
+                    edited(t) => { root.search(t); }
+                    escape => { root.close(); }
+                }
+            }
+            // A hairline under the head once the visits have moved under it.
+            Rectangle {
+                x: 0px;
+                y: parent.height - Px.hair();
+                width: parent.width;
+                height: Px.hair();
+                background: Theme.divider;
+                opacity: !root.short && list.content-y < 0 ? 1 : 0;
+                animate opacity { duration: Motion.d(120ms); }
+            }
+        }
     }
     ViewThumb {
         x: root.width - self.width - 3px;
-        y: list.y;
-        view-h: list.height;
-        content-h: list.content-height;
+        y: root.short ? 0px : head.height;
+        view-h: root.short ? list.height : list.height - head.height;
+        content-h: root.short ? list.content-height : list.content-height - head.height;
         scrolled: list.content-y;
     }
 }

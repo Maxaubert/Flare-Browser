@@ -22,6 +22,11 @@ export global Ink {
 // to page.
 export global PageColumn {
     out property <length> max: 760px;
+    // The column's width on a page `w` wide: 24 px each side, 12 on a narrow page (a docked terminal can leave the
+    // page 240 px wide), at most `max`.
+    public pure function width(w: length) -> length {
+        min(w - (w < 420px ? 24px : 48px), self.max)
+    }
 }
 
 // A drawn icon: one path on the 24-unit viewbox, stroked (and filled when asked).
@@ -213,10 +218,14 @@ export component PageHead inherits HorizontalLayout {
     in property <string> title;
     in property <string> subtitle;
     in property <string> glyph;
+    // A narrow column: no icon tile, so the title keeps some room.
+    in property <bool> compact;
+    // The close button's right end (window coordinates), for the e2e's layout check.
+    out property <length> close-right: close-btn.absolute-position.x + close-btn.width;
     callback close();
     callback tip(string, length, length, length, length);
     spacing: 12px;
-    VerticalLayout {
+    if !root.compact: VerticalLayout {
         alignment: center;
         Rectangle {
             width: 38px;
@@ -261,7 +270,7 @@ export component PageHead inherits HorizontalLayout {
     }
     VerticalLayout {
         alignment: center;
-        IconButton {
+        close-btn := IconButton {
             path: Glyphs.close;
             label: "Close";
             glyph: 12px;
