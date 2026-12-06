@@ -53,6 +53,12 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - PR 14: the store's own button installs (`store_page.rs` script in an isolated world via `fb_web::bridge`) through the
   install dialog (`ui/ext_dialog.slint`); names from `_locales` (`fb_ext::locales`), Chrome's warnings (`fb_ext::warnings`).
   Popups: no tooltip while one is open (a tooltip's still closes it). e2e `ext-store-button`.
+- PR 17: the toolbar popup takes its page's size (`fb_web::sizer`: isolated-world measure, `WebEvent::ContentSize`,
+  Chrome's 25..800 x 25..600 CSS px), waits out of sight at 800 x 600 CSS px (Bitwarden reads `innerHeight` at its start) until it settles, zooms out when the page area is too short,
+  and gets a frame (`popup_frame.rs`, look in `fb_win::popup_look`; the view's rounded corners are `fb-web`'s,
+  `WebBackend::set_view_corners`, rule 13). In the popup `chrome.tabs.getCurrent()` answers
+  `undefined` (CDP `Page.addScriptToEvaluateOnNewDocument` before the first navigation; WebView2's
+  `AddScriptToExecuteOnDocumentCreated` did not run in the extension's page in our checks). e2e `ext-popup-size` (`--store-id` for Bitwarden).
 - PR 13: Ctrl+L opens the centered address bar (`ui/omni.slint`, `Shell::open_omni`); a click on the toolbar field
   types inline. It is an overlay (still, view hidden), fades out over the still and goes live at `finish_omni`.
   `Motion.reduce` follows Windows' "Animation effects" (not under `--e2e`). The parked e2e window draws only on a

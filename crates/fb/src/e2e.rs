@@ -558,6 +558,8 @@ fn page_json(page: &PageState) -> Value {
 /// the sidebar's width and the last command done.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiFacts {
+    /// The toolbar popup's frame window as the system has it (PR 17), or null when none shows.
+    pub popup_frame: Value,
     /// The address field's text and whether it holds the keys.
     pub address: String,
     pub address_focused: bool,
@@ -885,7 +887,18 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
             "id": id,
             "anchor": [a.x, a.y, a.w, a.h],
             "page": page_json(shell.popup()),
+            // PR 17: the size its page said (CSS pixels, device pixels per CSS pixel), its box, zoom, and whether it
+            // shows yet.
+            "fit": shell.popup_fit().map(|f| json!({
+                "wish": f.wish.map(|(w, h, d)| json!([w, h, f64::from(d) / 1000.0])),
+                "rect": [f.place.rect.x, f.place.rect.y, f.place.rect.w, f.place.rect.h],
+                "zoom": f.place.zoom,
+                "shown": f.shown,
+                "loaded": f.loaded,
+            })),
         })),
+        // PR 17: the frame the window draws around the shown popup (rounded corners, border, shadow).
+        "popup_frame": ui.popup_frame,
         "popup_probe": probe_json(popup_probe.as_ref()),
         // Each open and close of the toolbar popup with its reason (PR 16).
         "popup_log": shell.popup_log(),
