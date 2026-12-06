@@ -44,6 +44,14 @@ pub const REQUEST_MAX: usize = 64 * 1024;
 pub const ANSWER_MAX: usize = 24 * 1024 * 1024;
 /// How long a client that connected may take to write its request.
 const READ_DEADLINE: Duration = Duration::from_secs(2);
+/// How long a client may take to read its answer (a screenshot of some megabytes is read in far less).
+const WRITE_DEADLINE: Duration = if cfg!(test) {
+    Duration::from_millis(1500)
+} else {
+    Duration::from_secs(10)
+};
+/// After a deadline, how often the watchdog cancels again until the I/O has ended.
+const CANCEL_AGAIN: Duration = Duration::from_millis(50);
 /// How long `HelperServer::stop` tries to reach its own pipe.
 const STOP_WAIT: Duration = Duration::from_secs(1);
 /// Connections served at once; more are refused (closed) until one ends.
@@ -142,7 +150,15 @@ impl HelperServer {
                 // SAFETY: the descriptor came from the SDDL conversion; this thread was its last user.
                 unsafe { LocalFree(sd_raw as _) };
             })
-            .map_err(|e| format!("could not start the helper's thread: {e}"))?;
+            .map_err(|e| {
+                // SAFETY: the thread did not start, so the first instance and the descriptor are still ours; each
+                // is freed once.
+                unsafe {
+                    CloseHandle(first as _);
+                    LocalFree(sd_raw as _);
+                }
+                format!("could not start the helper's thread: {e}")
+            })?;
         Ok(Self {
             stop,
             thread: Some(thread),
@@ -237,26 +253,32 @@ fn accept_loop(first: usize, name: &[u16], sd: usize, stop: &AtomicBool, handler
     }
 }
 
-/// One connection: its request line, the handler's answer, then the pipe is closed.
+/// One connection: its request line, the handler's answer, then the pipe is closed. Reading the request and
+/// writing the answer each have a deadline, so a client that never writes or never reads frees its slot.
 fn serve(conn: usize, handler: &Handler) {
     // SAFETY: `conn` is a connected pipe instance this thread now owns; the File closes it once.
     let mut file = unsafe { std::fs::File::from_raw_handle(conn as _) };
     let request = read_line_within(&mut file, REQUEST_MAX, READ_DEADLINE);
     if let Some(line) = request {
+        // The handler is not under the deadline: it waits for the app with its own limit.
         let mut answer = handler(&line);
         answer.retain(|c| c != '\n' && c != '\r');
         answer.push('\n');
-        let _ = file.write_all(answer.as_bytes());
-        // SAFETY: the open pipe handle; waits until the client read what was written (or left).
-        unsafe { FlushFileBuffers(file.as_raw_handle() as _) };
+        within(WRITE_DEADLINE, || {
+            if file.write_all(answer.as_bytes()).is_ok() {
+                // SAFETY: the open pipe handle; waits until the client read what was written (or left, or the
+                // deadline cancelled the wait).
+                unsafe { FlushFileBuffers(file.as_raw_handle() as _) };
+            }
+        });
     }
     // SAFETY: the open pipe handle; ends the connection before the handle closes.
     unsafe { DisconnectNamedPipe(file.as_raw_handle() as _) };
 }
 
-/// Reads up to the first `\n` (not kept), at most `max` bytes, cancelling a read that takes past `deadline`.
-/// None on a too-long line, a read error, the time running out, or bytes that are not UTF-8.
-fn read_line_within(file: &mut std::fs::File, max: usize, deadline: Duration) -> Option<String> {
+/// Runs `io` on this thread and cancels its blocking I/O once `deadline` has passed, and again every
+/// [`CANCEL_AGAIN`] until `io` returns: a cancel that lands between two reads or writes is not the last.
+fn within<T>(deadline: Duration, io: impl FnOnce() -> T) -> T {
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
     use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
     // SAFETY: plain call; the id names this thread.
@@ -265,8 +287,9 @@ fn read_line_within(file: &mut std::fs::File, max: usize, deadline: Duration) ->
     let dog = std::thread::Builder::new()
         .name("fb-helper-watch".into())
         .spawn(move || {
-            if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(deadline) {
-                // sync-ok: the watchdog thread, bounded by the deadline
+            let mut next = deadline;
+            // sync-ok: the watchdog thread, ends when told (or when `io`'s thread drops the sender)
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(next) {
                 // SAFETY: a handle opened here and closed here; a null handle is checked.
                 let h = unsafe { OpenThread(THREAD_TERMINATE, 0, tid) };
                 if !h.is_null() {
@@ -276,17 +299,24 @@ fn read_line_within(file: &mut std::fs::File, max: usize, deadline: Duration) ->
                         CloseHandle(h);
                     }
                 }
+                next = CANCEL_AGAIN;
             }
         })
         .ok();
-    let got = read_line(file, max);
+    let got = io();
     let _ = done.send(());
     if let Some(d) = dog {
+        // Joined before any other I/O on this thread, so a late cancel cannot reach it.
         let _ = d.join(); // sync-ok: the watchdog ends at once once told
     }
     got
 }
 
+/// Reads up to the first `\n` (not kept), at most `max` bytes, cancelling reads past `deadline`.
+/// None on a too-long line, a read error, the time running out, or bytes that are not UTF-8.
+fn read_line_within(file: &mut std::fs::File, max: usize, deadline: Duration) -> Option<String> {
+    within(deadline, || read_line(file, max))
+}
 fn read_line(r: &mut impl Read, max: usize) -> Option<String> {
     let mut data: Vec<u8> = Vec::new();
     let mut buf = [0u8; 8192];
@@ -487,6 +517,163 @@ mod tests {
     fn no_pipe_is_not_running() {
         let r = call(&unique_name(), me(), "{}", Duration::from_secs(1));
         assert_eq!(r, Err(CallError::NotRunning));
+    }
+
+    /// A raw client of the pipe: connected, nothing checked, nothing read.
+    fn raw_client(name: &str) -> std::fs::File {
+        let t0 = Instant::now();
+        loop {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(name)
+            {
+                Ok(f) => return f,
+                Err(e)
+                    if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
+                        && t0.elapsed() < Duration::from_secs(5) =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("connect: {e}"),
+            }
+        }
+    }
+
+    /// Waits up to `limit` for a call to get the echo answer.
+    fn served_within(name: &str, limit: Duration) -> bool {
+        let t0 = Instant::now();
+        while t0.elapsed() < limit {
+            if call(name, me(), "ping", Duration::from_secs(1)).as_deref() == Ok("pong") {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
+    fn pong_server(name: &str, answer: String) -> HelperServer {
+        HelperServer::start(
+            name,
+            Arc::new(move |req: &str| {
+                if req == "ping" {
+                    "pong".into()
+                } else {
+                    answer.clone()
+                }
+            }),
+        )
+        .expect("server")
+    }
+
+    #[test]
+    fn clients_that_never_write_free_their_slots_after_the_read_deadline() {
+        let name = unique_name();
+        let server = pong_server(&name, "{}".into());
+        // MAX_CLIENTS clients connect and write nothing: every slot is taken.
+        let idle: Vec<_> = (0..MAX_CLIENTS).map(|_| raw_client(&name)).collect();
+        std::thread::sleep(Duration::from_millis(300));
+        let r = call(&name, me(), "ping", Duration::from_millis(500));
+        assert_ne!(r.as_deref(), Ok("pong"), "a call past the cap was served");
+        // The read deadline frees them, though the clients keep their handles open.
+        let t0 = Instant::now();
+        assert!(
+            served_within(&name, READ_DEADLINE + Duration::from_secs(3)),
+            "no slot came free"
+        );
+        assert!(t0.elapsed() < READ_DEADLINE + Duration::from_secs(3));
+        drop(idle);
+        server.stop();
+    }
+
+    #[test]
+    fn clients_that_never_read_free_their_slots_after_the_write_deadline() {
+        // A small answer (the client never reads, so the flush waits) and one larger than the pipe's buffer (the
+        // write itself waits): both are cancelled at the write deadline.
+        for answer in ["{}".to_string(), "z".repeat(300 * 1024)] {
+            let name = unique_name();
+            let len = answer.len();
+            let server = pong_server(&name, answer);
+            let stuck: Vec<_> = (0..MAX_CLIENTS)
+                .map(|_| {
+                    let mut f = raw_client(&name);
+                    f.write_all(b"hold\n").expect("write");
+                    f
+                })
+                .collect();
+            std::thread::sleep(Duration::from_millis(300));
+            let r = call(&name, me(), "ping", Duration::from_millis(500));
+            assert_ne!(r.as_deref(), Ok("pong"), "a call past the cap was served");
+            assert!(
+                served_within(&name, WRITE_DEADLINE + Duration::from_secs(3)),
+                "no slot came free (answer of {len} bytes)"
+            );
+            drop(stuck);
+            server.stop();
+        }
+    }
+
+    #[test]
+    fn clients_at_the_same_time_are_all_served() {
+        let name = unique_name();
+        let server = HelperServer::start(
+            &name,
+            Arc::new(|req: &str| {
+                // Long enough that the calls overlap.
+                std::thread::sleep(Duration::from_millis(300));
+                format!("re:{req}")
+            }),
+        )
+        .expect("server");
+        let t0 = Instant::now();
+        let calls: Vec<_> = (0..6)
+            .map(|i| {
+                let name = name.clone();
+                std::thread::spawn(move || {
+                    call(&name, me(), &format!("c{i}"), Duration::from_secs(5))
+                })
+            })
+            .collect();
+        for (i, c) in calls.into_iter().enumerate() {
+            assert_eq!(
+                c.join().unwrap().as_deref(),
+                Ok(format!("re:c{i}").as_str())
+            );
+        }
+        // Served side by side, not one after another (6 x 300 ms).
+        assert!(
+            t0.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            t0.elapsed()
+        );
+        server.stop();
+    }
+
+    #[test]
+    fn a_request_over_the_limit_is_never_handled() {
+        let name = unique_name();
+        let hit = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&hit);
+        let server = HelperServer::start(
+            &name,
+            Arc::new(move |_: &str| {
+                seen.store(true, Ordering::SeqCst);
+                "handled".into()
+            }),
+        )
+        .expect("server");
+        let r = call(
+            &name,
+            me(),
+            &"q".repeat(REQUEST_MAX + 10),
+            Duration::from_secs(3),
+        );
+        assert_ne!(r.as_deref(), Ok("handled"));
+        assert!(!hit.load(Ordering::SeqCst));
+        // The server goes on.
+        let r = call(&name, me(), "small", Duration::from_secs(3));
+        assert_eq!(r.as_deref(), Ok("handled"));
+        server.stop();
     }
 
     #[test]
