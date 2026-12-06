@@ -34,11 +34,11 @@ const SETTLE: Duration = Duration::from_secs(3);
 
 /// What a shot found: the page area's ink (per thousand), its colours and its hash, and the app's state then.
 #[derive(Clone, Debug, Default)]
-struct Shot {
+pub(crate) struct Shot {
     ink: u64,
     colours: u64,
     hash: u64,
-    state: Value,
+    pub(crate) state: Value,
 }
 
 /// Where the shots go: `--shots`, or the run's profile.
@@ -55,7 +55,7 @@ pub(crate) fn shots_dir(ctx: &Ctx, run: &Run) -> Result<PathBuf, String> {
 /// Writes the window as `<name>.png` once the page's entrance has settled (the shot is taken again until the page
 /// in front is fully opaque; `whole` shots, of the sidebar, need no page) and checks it: `area` names the count to
 /// hold to [`MIN_COLOURS`] (`page_colours`: the page area alone; `colours`: the whole window).
-fn shot(
+pub(crate) fn shot(
     run: &mut Run,
     dir: &std::path::Path,
     name: &str,
