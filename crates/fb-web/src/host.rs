@@ -62,7 +62,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetClassNameW, GetParent, GetWindowRect,
+    EnumChildWindows, GetClassNameW, GetParent, GetWindowRect, HWND_TOP, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
 };
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
@@ -999,6 +1000,7 @@ impl WebHost {
                 };
                 view.creating = false;
                 Self::go_live(view, live, self.low_memory_hidden && slot.is_page());
+                self.raise_overlays();
                 ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
             }
             Err(why) => {
@@ -1525,9 +1527,17 @@ impl WebHost {
     }
 
     fn child_windows(&self) -> Vec<(String, PhysRect)> {
+        self.child_window_handles()
+            .into_iter()
+            .map(|(_, class, r)| (class, r))
+            .collect()
+    }
+
+    /// The parent's own child windows (the views' windows): handle, class name and box in the parent's client pixels.
+    fn child_window_handles(&self) -> Vec<(HWND, String, PhysRect)> {
         struct Acc {
             parent: HWND,
-            out: Vec<(String, PhysRect)>,
+            out: Vec<(HWND, String, PhysRect)>,
         }
         unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
             // SAFETY: `lparam` is the `&mut Acc` passed below, alive for the whole enumeration on
@@ -1552,6 +1562,7 @@ impl WebHost {
                         let _ = ScreenToClient(acc.parent, &mut tl);
                         let _ = ScreenToClient(acc.parent, &mut br);
                         acc.out.push((
+                            hwnd,
                             class,
                             from_rect(RECT {
                                 left: tl.x,
@@ -1580,6 +1591,39 @@ impl WebHost {
         acc.out
     }
 
+    /// Every shown overlay view's window goes to the top of the parent's child windows (PR 16). A view's window
+    /// is placed where Windows puts it when it is made or shown, which can be under the page's: the page then
+    /// covers the toolbar popup wherever the compositor draws windows in their order (measured on the CI's
+    /// software renderer: the popup open, its box 100 % the page). The view's window is the child window with
+    /// the view's box.
+    fn raise_overlays(&self) {
+        let shown: Vec<PhysRect> = self
+            .state
+            .views
+            .iter()
+            .filter(|(slot, v)| !slot.is_page() && v.visible && v.live.is_some())
+            .map(|(_, v)| v.bounds)
+            .collect();
+        if shown.is_empty() {
+            return;
+        }
+        for (hwnd, _, r) in self.child_window_handles() {
+            if shown.contains(&r) {
+                // SAFETY: a child window of our own parent, just enumerated; only its z-order changes.
+                let _ = unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOP),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    )
+                };
+            }
+        }
+    }
     /// Closes the slot's view and frees its controller; the browser environment stays.
     fn drop_view(&mut self, slot: &Slot) {
         self.cancel_downloads(Some(slot));
@@ -1971,6 +2015,7 @@ impl WebBackend for WebHost {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetBounds(to_rect(bounds)) };
         }
+        self.raise_overlays();
     }
 
     fn parent_moved(&mut self) {
@@ -1990,6 +2035,7 @@ impl WebBackend for WebHost {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetIsVisible(visible) };
         }
+        self.raise_overlays();
     }
 
     fn set_background(&mut self, tab: &str, background: bool) {

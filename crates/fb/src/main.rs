@@ -812,6 +812,20 @@ impl Ctl {
         self.shell.set_ui_scale(scale);
         let acts = self.shell.ext_action(index, anchor);
         self.apply(acts);
+        // Which view is drawn over which, a moment after the popup opened (PR 16): the popup's view must be above
+        // the page's. Logged for a popup that "does not open" on a person's PC.
+        if self.shell.ext_popup_open() {
+            let hwnd = self.hwnd;
+            slint::Timer::single_shot(Duration::from_millis(600), move || {
+                with_ctl(move |c| {
+                    if c.shell.ext_popup_open() {
+                        let line =
+                            fb_win::child_order::describe(&fb_win::child_order::children(hwnd));
+                        log::info!("extensions: the toolbar popup: windows, top first: {line}");
+                    }
+                });
+            });
+        }
     }
 
     /// Hands what the shell wants of the ad blocker to its thread.

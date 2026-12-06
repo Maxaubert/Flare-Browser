@@ -985,9 +985,40 @@ fn popup_drawn(run: &mut Run) -> Result<(), String> {
         frames.len(),
         worst * 100.0
     );
+    let children = fb_win::child_order::children(run.hwnd()?);
+    let order = fb_win::child_order::describe(&children);
+    println!("  the window's child windows, top first: {order}");
+    // The popup's window is above the page's in the z-order (PR 16): a compositor that draws child windows in
+    // their order (the CI's software renderer) shows the page over a popup that is under it.
+    // The runner is not DPI-aware, so the window boxes may come scaled: the page's window is the widest shown
+    // child, and its width against the page's box gives the scale.
+    let page = &s["probe"]["bounds"];
+    let page_at = children
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.visible)
+        .max_by_key(|(_, c)| c.rect.2)
+        .map(|(i, _)| i);
+    let scale = page_at.map_or(1.0, |i| {
+        f64::from(n(&page[2])) / f64::from(children[i].rect.2.max(1))
+    });
+    let near = |a: i32, want: i32| (f64::from(a) * scale - f64::from(want)).abs() <= 3.0 * scale;
+    let popup_at = children.iter().enumerate().position(|(i, c)| {
+        Some(i) != page_at && c.visible && near(c.rect.2, n(&b[2])) && near(c.rect.3, n(&b[3]))
+    });
+    match (popup_at, page_at) {
+        (Some(p), Some(g)) if p < g => {}
+        _ => {
+            return Err(format!(
+                "the popup's window is not above the page's (popup at {popup_at:?}, page at {page_at:?}); child \
+                 windows, top first: {order}"
+            ));
+        }
+    }
     if worst > 0.5 {
         return Err(format!(
-            "the popup is open but the page shows in its box ({:.0} % green, mean {:?})",
+            "the popup is open but the page shows in its box ({:.0} % green, mean {:?}); child windows, top first: \
+             {order}",
             worst * 100.0,
             frames.last().map(|f| f.mean)
         ));
