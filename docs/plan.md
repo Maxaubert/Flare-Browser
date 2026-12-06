@@ -878,7 +878,7 @@ Scope:
 - 46: a tab that opens or closes during a tab carry cancels the carry.
 
 Tests:
-- Unit, one per finding: `detached` (the copy's arguments; a child started outside the job outlives a crashed app, one
+- Unit, one per finding except 4 (its regression test is the e2e `tabs-layout` check below): `detached` (the copy's arguments; a child started outside the job outlives a crashed app, one
   in the job ends with it), `pty` (a window app started from a shell in the app's job outlives the app, and without the
   hook it does not), `shell` (3, 39, 46), `term` (11, 18, 19, 27), `find`/`emulator` (26), `settings_file` (12, also a
   70 KiB file for the helper), `single_instance` (28), `window_state` (29), `detect` (45).
@@ -891,7 +891,8 @@ Known gaps:
   with the browser process.
 - The e2e cannot open a file for real (no app may take the screen), so the opener copy's call is checked by unit tests
   and the e2e only notes the launch. External links and app URIs are not wired in the app yet.
-- The 5 px band strip at the right and bottom edges shows the window's background, not the page.
+- The band strip at the window's edges (a few device pixels) shows the page box's ground color (`Theme.ground`), not the
+  page.
 - `replaceState` and `#fragment` steps count as visits too.
 
 Acceptance checks:
