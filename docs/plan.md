@@ -691,7 +691,7 @@ Scope:
   document (a DevTools binding, `fbPopupSize`, is its only way to the app; web messages stay off). It measures the
   root's min-content width and its height at that width (the root's `width`/`height` set for one synchronous layout and
   put back), at once, at `load`, a few times in the first second and after any DOM or box change (`MutationObserver`,
-  `ResizeObserver`, at most every 40 ms), and says it only when it changes (`WebEvent::ContentSize`, clamped to Chrome's
+  `ResizeObserver`, at most every 40 ms), and says it only when it changes (the scroll of each box the person scrolled is put back after the measure) (`WebEvent::ContentSize`, clamped to Chrome's
   25..800 x 25..600). The box is that times the window's scale, rounded up, so the viewport is exactly the box and holds
   the whole wish.
 - The popup is not a tab: before the popup's first navigation a script for each new document
@@ -705,7 +705,7 @@ Scope:
   nothing is cut.
 - Anchor: right under its button, its left edge at the button's when it fits in the page area, else its right edge at
   the button's (near the window's right edge), kept inside the page area. It closes when the window moves (its frame
-  does not follow) or the page area moves.
+  does not follow, and goes at once) or the page area moves.
 - Frame (`crates/fb/src/popup_frame.rs`, its look in `fb_win::popup_look`): the view is a child window, and DWM's
   corner preference and shadow exist for top-level windows only, so: the view's window gets a rounded region (radius
   8 logical px), and an owned, layered, click-through, no-activate window around it draws a 1 px border (the theme's
@@ -722,13 +722,14 @@ Tests:
 - E2E `ext-popup-size` (a probe sized like Bitwarden, `tools/e2e/fixtures/ext-size`): 480 x 600 CSS px, box = wish x scale
   x zoom, viewport x `devicePixelRatio` = box, first shown at its final box; the menu at the right edge and the dialog at
   the bottom right with its X fully inside and hit at their centres; root min-height 300 gives a 300 px box at once; no
-  width of its own gives its min-content (narrow, as Chrome); the frame window owned, layered, click-through,
+  width of its own gives its min-content (narrow, as Chrome) and its width back gives 480 x 600 again, the frame and the
+  view's rounded region following each box; a list scrolled to 300 keeps its scroll across a change; the frame window owned, layered, click-through,
   no-activate, around the box with its margin, the view's region rounded; a 480 px tall window zooms the popup (0.74)
   with the menu and dialog still inside. Shots `popup-size-*.png` (the window read with `PrintWindow`, the frame drawn
   over it from `popup_look`, since a layered window's pixels cannot be read back).
 - By hand, headless, network: `fb-e2e --store-id nngceckbapebfimnlniiiahkandclblb ext-popup-size` with the real
   Bitwarden: asks 480 x 600, box 1080 x 1350 at 225 %, body and overlays inside, frame and rounded region (the shot
-  `popup-size-real.png`). `ext-action-popup` takes the new anchor rule.
+  `popup-size-real.png`). `ext-action-popup` takes the new anchor rule and waits for the popup to show at its size.
 
 Known gaps:
 - Bitwarden's item menus need an unlocked vault: not checked (no account on a test profile). Its logged-out screen opened
@@ -737,6 +738,7 @@ Known gaps:
   steps meet the frame's smooth border.
 - The frame window is above the main window, so for the moment a popup is open it is also above a detached terminal
   window over that spot.
+- The frame's shadow can reach past the main window's edge when the popup sits at it (the frame is its own window).
 - `chrome.extension.getViews({type: 'popup'})` still does not list our popup (Edge's extension system sees a tab).
 
 Acceptance checks:
