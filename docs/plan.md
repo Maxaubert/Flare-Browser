@@ -755,6 +755,10 @@ Known gaps:
 - The frame window's drawn pixels and the view's real clipping are not read back: the e2e checks the frame's styles,
   its box and the region's box, and the shots draw the frame again from `popup_look`.
 - A root with an `!important` inline `width` or `height` wins over the measure's sheet (its own size is then measured).
+- The frame hiding at a move of the main window is not exercised by any e2e (the runner has no move command; the
+  parked window stays put).
+- The view's own window is looked for before each new box; one not found as the popup shows leaves square corners
+  until its next box change (no timed retry).
 - `chrome.extension.getViews({type: 'popup'})` still does not list our popup (Edge's extension system sees a tab).
 
 Acceptance checks:
