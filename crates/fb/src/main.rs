@@ -341,7 +341,7 @@ struct Ctl {
     /// shown and went (wall clock ms, and why), for the e2e.
     cover: Option<still_cover::Cover>,
     cover_timer: Rc<slint::Timer>,
-    cover_log: Vec<(u64, u64, &'static str)>,
+    cover_log: Vec<serde_json::Value>,
     /// The ad blocker's thread (None until it started, or when it could not).
     adblock: Option<fb_adblock::Worker>,
     /// The shield page's lists line as last handed to the window.
@@ -986,34 +986,52 @@ impl Ctl {
         if let Some(c) = self.cover.take() {
             let shown = wall_ms()
                 .saturating_sub(u64::try_from(c.shown_at.elapsed().as_millis()).unwrap_or(0));
+            let facts = (c.hidden_after, Some(c.view_at_show));
             c.close();
-            if self.cover_log.len() >= 16 {
-                self.cover_log.remove(0);
-            }
-            self.cover_log.push((shown, wall_ms(), why));
+            self.note_cover(shown, why, facts);
             self.cover_timer.stop();
         }
     }
 
-    /// Looks every frame whether the window shows the still under its cover: then (or after
-    /// [`still_cover::COVER_MAX`]) the cover goes. Until then the page area is drawn again each time, as a frame drawn
-    /// before the view was really gone may have been lost.
+    /// Adds a line to the covers' log (the e2e reads it): when the cover showed and went (wall clock ms), why it
+    /// went, the ms from its show until the view was seen hidden, and whether the view was seen shown at the show.
+    fn note_cover(
+        &mut self,
+        shown: u64,
+        why: &str,
+        (hidden_after, view_at_show): (Option<u64>, Option<bool>),
+    ) {
+        if self.cover_log.len() >= 16 {
+            self.cover_log.remove(0);
+        }
+        self.cover_log.push(serde_json::json!([
+            shown,
+            wall_ms(),
+            why,
+            hidden_after,
+            view_at_show
+        ]));
+    }
+
+    /// Looks each tick whether the view's window is really hidden and the window has begun frames since
+    /// ([`still_cover::Cover::look`]): then, or after [`still_cover::COVER_MAX`], the cover goes. Until then the
+    /// page area is drawn again each tick, as a frame drawn before the view was really gone may have been lost.
     fn watch_cover(&mut self) {
         self.cover_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
             || {
                 with_ctl(|c| {
-                    let Some(cover) = &c.cover else {
+                    let hwnd = c.hwnd;
+                    let Some(cover) = &mut c.cover else {
                         c.cover_timer.stop();
                         return;
                     };
-                    if cover.landed(c.hwnd) {
-                        c.end_cover("landed");
-                        c.write_state();
-                    } else if cover.shown_at.elapsed() >= still_cover::COVER_MAX {
-                        log::info!("the still's cover went by its time-out");
-                        c.end_cover("timeout");
+                    if let Some(why) = cover.look(hwnd) {
+                        if why == "timeout" {
+                            log::info!("the still's cover went by its time-out");
+                        }
+                        c.end_cover(why);
                         c.write_state();
                     } else if let Some(app) = c.app.upgrade() {
                         app.set_still_repaint(app.get_still_repaint().wrapping_add(1));
@@ -1092,31 +1110,54 @@ impl Ctl {
         if let Some(img) = self.still.1.clone().filter(|_| picture) {
             app.set_still(img);
         }
-        // The still arrived and is decoded (PR 15): its cover goes over the page area first, then the view hides
-        // and the window draws the still in its place; the cover goes once that drawing is on screen
-        // (`still_cover`).
+        // The still arrived and is decoded (PR 15): its cover goes over the page area first, then the view is told
+        // to hide and the window draws the still in its place, in the frames that follow; the cover goes once the
+        // view's window is really hidden and the window has drawn since (`still_cover`).
         let mut show_still = v.show_still;
         if let Some(token) = self.shell.covering() {
             let r = page_rect(&app);
+            let tab = self.shell.active().unwrap_or_default().to_string();
             let cover = self
                 .still
                 .1
                 .as_ref()
                 .filter(|_| picture)
                 .and_then(still_cover::StillPixels::of)
-                .and_then(|px| still_cover::Cover::show(self.hwnd, r.x, r.y, r.w, r.h, &px));
+                .ok_or("no-picture")
+                .and_then(|px| {
+                    still_cover::Cover::show(self.hwnd, &tab, (r.x, r.y, r.w, r.h), &px)
+                });
             self.end_cover("replaced");
-            self.cover = cover;
-            if self.shell.still_painted(token) {
+            let covered = match cover {
+                Ok(c) => {
+                    self.cover = Some(c);
+                    true
+                }
+                Err(why) => {
+                    log::info!("no cover for the still: {why}");
+                    self.note_cover(wall_ms(), &format!("no-cover: {why}"), (None, None));
+                    false
+                }
+            };
+            if self.shell.hide_behind_still(token, covered) {
                 show_still = true;
                 repaint_page_area(&app);
                 if self.cover.is_some() {
                     self.watch_cover();
                 }
             }
-        } else if self.cover.is_some() && self.shell.phase() != fb_web::url::Phase::Still {
-            // The overlay closed (or another tab came) before the cover went.
-            self.end_cover("closed");
+        } else if let Some(c) = &self.cover {
+            if self.shell.phase() != fb_web::url::Phase::Still {
+                // The overlay closed before the cover went.
+                self.end_cover("closed");
+            } else if self.shell.active() != Some(c.tab.as_str()) {
+                // Another tab came to the front: the cover shows the old one's still.
+                self.end_cover("tab");
+            }
+        }
+        if self.shell.take_uncovered_hide() {
+            // The view hid by the shell's time-out, with no cover: the page area is drawn again as after any hide.
+            repaint_page_area(&app);
         }
         app.set_show_still(show_still);
         app.set_omni_open(v.omni);
@@ -1468,13 +1509,10 @@ impl Ctl {
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
         state["snapshot"] = self.snapshot.clone();
-        // The still's covers (PR 15): when each showed and went (wall clock ms) and why it went.
-        state["covers"] = serde_json::json!(
-            self.cover_log
-                .iter()
-                .map(|(a, b, why)| serde_json::json!([a, b, why]))
-                .collect::<Vec<_>>()
-        );
+        // The still's covers (PR 15): when each showed and went (wall clock ms), why it went, ms from its show until
+        // the view was seen hidden, and whether the view was seen shown at the show; a still with no cover is a
+        // line "no-cover: <why>".
+        state["covers"] = serde_json::json!(self.cover_log);
         state["cover_up"] = serde_json::json!(self.cover.is_some());
         // The marks the pages draw (PR 12): how many rows show a site's or an extension's own icon.
         let with_icon = |n: usize, has: &dyn Fn(usize) -> bool| (0..n).filter(|&i| has(i)).count();
@@ -2431,12 +2469,22 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
     app.window().on_winit_window_event(move |w, ev| {
         match ev {
             WindowEvent::RedrawRequested => {
+                still_cover::frame_began();
                 if step_slide(false) {
                     w.with_winit_window(|ww| ww.request_redraw());
                 }
             }
             WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } => {
                 reapply.user_acted();
+            }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                // An owned pop-up does not move with its owner: the still's cover (PR 15) would stay behind.
+                with_ctl(|c| {
+                    if c.cover.is_some() {
+                        c.end_cover("moved");
+                        c.write_state();
+                    }
+                });
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 if let Some(st) = reapply.take(Instant::now())
@@ -2463,6 +2511,8 @@ fn wire_window(app: &AppWindow) {
                 let r = page_rect(&app);
                 with_ctl(move |c| {
                     c.shell.place(r);
+                    // The still's cover (PR 15) covers the old page area.
+                    c.end_cover("moved");
                     c.write_state();
                 });
             }

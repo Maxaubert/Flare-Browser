@@ -143,6 +143,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tabs-nav", tabs::navigate, Needs::Nothing),
     ("omni-bar", omni::bar, Needs::Nothing),
     ("omni-first-open", omni::first_open, Needs::Nothing),
+    ("omni-cover", omni::cover, Needs::Nothing),
     ("tabs-popup", tabs::popup, Needs::Nothing),
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
     ("tabs-layout", tabs::layout, Needs::Nothing),

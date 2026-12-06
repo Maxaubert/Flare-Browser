@@ -459,8 +459,8 @@ pub enum Phase {
     Live,
     /// A still was asked for (this token); the window is still shown until it arrives.
     Capturing(u64),
-    /// The still arrived (this token) and is drawn in the slot, under the view, which is still shown: the view
-    /// hides only once a frame with the still is on screen under it (PR 15). Hidden at once, the slot showed what
+    /// The still arrived (this token) and the window decodes it, the view still shown: the view hides only once the
+    /// window has the still decoded and has covered the slot with it (PR 15). Hidden at once, the slot showed what
     /// was last painted there until the still's first frame: nothing (black) on the first overlay after the start,
     /// the page of the overlay before later.
     Covering(u64),
@@ -492,7 +492,7 @@ pub fn step(phase: Phase, want: WebShow, token: u64) -> (Phase, Vec<Act>) {
     }
 }
 
-/// The still (or the failure to take one) arrived. With a picture it is drawn first and the view stays shown
+/// The still (or the failure to take one) arrived. With a picture it is decoded first and the view stays shown
 /// ([`Phase::Covering`], see [`painted`]); with none there is nothing to wait for and the view is hidden now. None
 /// when it answers a capture the window has since moved on from (the overlay closed, the tab changed).
 pub fn captured(phase: Phase, token: u64, picture: bool) -> Option<(Phase, Vec<Act>)> {
@@ -503,8 +503,8 @@ pub fn captured(phase: Phase, token: u64, picture: bool) -> Option<(Phase, Vec<A
     }
 }
 
-/// A frame with the still drawn in the slot is on screen (or it did not come in time, [`COVER_TIMEOUT_MS`]): the
-/// view hides now, over its own picture. None when the window has moved on (another token, or not covering).
+/// The window has the still decoded and has covered the slot with it (or did not in time, [`COVER_TIMEOUT_MS`]):
+/// the view hides now. None when the window has moved on (another token, or not covering).
 pub fn painted(phase: Phase, token: u64) -> Option<(Phase, Vec<Act>)> {
     match phase {
         Phase::Covering(t) if t == token => Some((Phase::Still, vec![Act::Hide])),
@@ -512,8 +512,8 @@ pub fn painted(phase: Phase, token: u64) -> Option<(Phase, Vec<Act>)> {
     }
 }
 
-/// How long the view waits for the still's first frame before it hides anyway (ms): a window that draws no frame
-/// (minimised, or busy) must not keep the page over every menu, dialog and bar.
+/// How long the view waits for the window to take the decoded still before it hides anyway (ms): a window that
+/// does not get to it (busy) must not keep the page over every menu, dialog and bar.
 pub const COVER_TIMEOUT_MS: u64 = 120;
 
 /// How long a still may take before the window gives up on it and hides the page anyway (ms). A
@@ -1028,12 +1028,12 @@ mod tests {
         assert_eq!((p, acts), (Phase::Capturing(7), vec![Act::Capture(7)]));
         // Asking again while it is on its way changes nothing.
         assert_eq!(step(p, WebShow::Still, 8), (Phase::Capturing(7), vec![]));
-        // The still arrived: it is drawn under the view first, the view still shown.
+        // The still arrived: the window decodes it first, the view still shown.
         let (p, acts) = captured(p, 7, true).expect("the same token");
         assert_eq!((p, acts), (Phase::Covering(7), vec![]));
-        // Asking again while it is drawn changes nothing.
+        // Asking again while it is decoded changes nothing.
         assert_eq!(step(p, WebShow::Still, 8), (Phase::Covering(7), vec![]));
-        // Its frame is on screen: hide, over the picture.
+        // The window has it decoded and covered: hide.
         assert_eq!(painted(p, 7), Some((Phase::Still, vec![Act::Hide])));
         // The overlay closes: show again and let go of the picture.
         assert_eq!(
@@ -1049,7 +1049,7 @@ mod tests {
     }
 
     #[test]
-    fn a_late_still_or_frame_is_dropped() {
+    fn a_late_still_or_cover_is_dropped() {
         // The overlay closed while the still was on its way.
         let (p, _) = step(Phase::Capturing(3), WebShow::Live, 4);
         assert_eq!(p, Phase::Live);
@@ -1057,11 +1057,11 @@ mod tests {
         // A still for an older capture.
         assert_eq!(captured(Phase::Capturing(5), 4, true), None);
         assert_eq!(captured(Phase::Hidden, 1, true), None);
-        // The overlay closed while the still was drawn: the view stays live, a late frame changes nothing.
+        // The overlay closed while the still was decoded: the view stays live, a late cover changes nothing.
         let (p, acts) = step(Phase::Covering(6), WebShow::Live, 7);
         assert_eq!((p, acts), (Phase::Live, vec![Act::Show, Act::DropStill]));
         assert_eq!(painted(p, 6), None);
-        // A frame for an older still, or with nothing being drawn.
+        // A cover for an older still, or with nothing being decoded.
         assert_eq!(painted(Phase::Covering(8), 7), None);
         assert_eq!(painted(Phase::Still, 8), None);
         assert_eq!(painted(Phase::Capturing(8), 8), None);

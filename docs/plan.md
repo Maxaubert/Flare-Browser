@@ -531,32 +531,51 @@ left the area black for up to a second in about 4 of 10 headless runs.
 Scope:
 - The bar's top sits at 35 % of the window's height, raised on a short window so the bar with a full list (11 rows)
   stays on screen, never above the top row plus 32 px (`ui/omni.slint`, `rest-y`).
-- The still is decoded before the view hides (`Phase::Covering` in `fb_web::url`; `Shell::still_painted`, with a
-  120 ms time-out in `tick`). Then the still's cover (`still_cover.rs`) shows: a layered, owned, no-activate pop-up
-  filled with the still over the page area. Only then does the view hide and the window draw the still. The cover goes
-  once the window's own pixels show the still at six points near the page area's edges, or after 1 s. The shell logs
-  each hide and how (`Shell::hide_log`); the cover log is in the e2e state.
+- The still is decoded before the view hides (`Phase::Covering` in `fb_web::url`; `Shell::hide_behind_still`, with a
+  120 ms time-out in `tick` that also draws the page area again). Then the still's cover (`still_cover.rs`) shows: a
+  layered, owned, no-activate pop-up filled with the still over the page area (stretched if the area changed size).
+  Only then is the view told to hide, and the window draws the still in the frames that follow.
+- The cover goes on facts the app owns, never on pixels read back: the view's own child window is seen hidden
+  (`IsWindowVisible`), and the main window has begun 2 frames since (`RedrawRequested`, counted in the winit hook).
+  A view that does not hide, or a window that draws no frames, ends it after 150 ms (it hides the overlay while it
+  shows, so it must stay short). It also goes at once on a window move or resize, a page-area move, or another tab in
+  front. The shell logs each hide and how (`Shell::hide_log`: covered, uncovered, timeout, no-picture); the cover log
+  in the e2e state has when it showed and went, why, when the view was seen hidden, and whether the view was seen shown
+  as it came. A still that gets no cover is logged as "no-cover: <why>".
+- Review of 2026-12-06 (PR 15 review, findings 1 to 10): the first version ended the cover when `GetPixel` on the main
+  window's DC matched the still. Headless with no recorder that never matched (the parked window's DC has an empty clip
+  box and `GetPixel` gives CLR_INVALID, measured), so every cover stayed its full 1 s over the bar. It "landed" only
+  while the test's `PrintWindow` loop ran. Replaced by the signal above.
 
 Tests:
-- Unit: the Covering phase (a still with no picture hides at once, late stills and frames are dropped, leaving the tab
-  from Covering); the shell hides the view only on the still's frame, a bar closed before it leaves the page live, a
-  frame that never comes hides after the time-out, another tab in front starts over; the cover's colour check and
-  points.
+- Unit: the Covering phase (a still with no picture hides at once, late stills and covers are dropped, leaving the tab
+  from Covering); the shell hides the view only once the window has the still covered, a bar closed before that leaves
+  the page live, a window that does not take the still hides it after the time-out (and draws the area again), another
+  tab in front starts over; the cover's verdict (landed only 2 frames after the view is seen hidden, else the 150 ms
+  time-out), which child window counts as the view, and the still stretched to another size.
 - E2E `omni-bar`: the bar's top at 35 % (within 2 px), the fullest list fits, and a 720 px tall window raises it
-  (`omni-bar-short.png`). New `omni-first-open`: a recorder samples the window's real pixels (`PrintWindow`, the view
-  included) every few ms around Ctrl+L on the first open after the start, a later open, and an open after a
-  navigation; no sample outside the cover's time may show the page area in another colour, the view hides once with
-  its still ready, the cover goes because the still landed, and samples come close around its end. The PR 14 exe fails
-  it.
+  (`omni-bar-short.png`); no cover in the run may go by its time-out or be missing. `omni-first-open`: a recorder
+  samples the window's real pixels (`PrintWindow`, the view included) every few ms around Ctrl+L on the first open
+  after the start, a later open, and an open after a navigation; no sample outside the cover's time may show the page
+  area in another colour, the view hides once with its still covered, the cover goes because the view hid and the
+  window drew, and samples come close around its end. The PR 14 exe fails it. New `omni-cover`: the same with NO
+  recorder (first open, an open after a navigation, Ctrl+H with the opaque history page): each cover was made while the
+  view's window was seen shown, and went as "landed" within 120 ms (measured 45 to 76 ms), never by its time-out.
 
 Known gaps:
 - The recorder sees the main window only, not the cover over it; samples taken while the cover shows are trusted to
-  the cover (it is shown before the hide and goes only once the window shows the still).
-- Checked headless only (the window parked off screen). Not yet looked at by eye on a real screen.
+  the cover.
+- Headless, the window's pixels can be read only while a `PrintWindow` loop runs (the parked window's own DC clips
+  everything, and its paints reach `PrintWindow` only during one). So `omni-cover` proves the app's signal, and
+  `omni-first-open` (with its recorder) the pixels; no headless test can prove the pixels with nothing watching.
+- While the cover shows (2 to 5 frames) it hides what the window draws over the page area: the start of the bar's
+  140 ms entrance, a menu or a page. A detached terminal window over the page area is under it for that time too.
+- Not yet looked at by eye on a real screen.
 
 Acceptance checks:
-- The gates of build rule 11 pass; `omni-first-open` passed 8 of 8 runs in a row.
-
+- The gates of build rule 11 pass; `omni-first-open` and `omni-cover` pass.
+- Before the merge, with Max's yes to put a window on screen: Ctrl+L, Ctrl+H and the tab menu on a real screen, first
+  open after the start and after a navigation, looked at by eye for a flash or a bar hidden behind the cover.
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
