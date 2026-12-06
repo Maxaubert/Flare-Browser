@@ -536,9 +536,9 @@ Scope:
   layered, owned, no-activate pop-up filled with the still over the page area (stretched if the area changed size).
   Only then is the view told to hide, and the window draws the still in the frames that follow.
 - The cover goes on facts the app owns, never on pixels read back: the view's own child window is seen hidden
-  (`IsWindowVisible`), and the main window has begun 2 frames since (`RedrawRequested`, counted in the winit hook).
-  A view that does not hide, or a window that draws no frames, ends it after 150 ms (it hides the overlay while it
-  shows, so it must stay short). It also goes at once on a window move or resize, a page-area move, or another tab in
+  (`IsWindowVisible`), and the main window has drawn a frame asked for after that (`RedrawRequested`, counted in the
+  winit hook). A view that does not hide, or a window that draws no frames, ends it after 150 ms (it hides the
+  overlay while it shows, so it must stay short). It also goes at once on a window move or resize, a page-area move, or another tab in
   front. The shell logs each hide and how (`Shell::hide_log`: covered, uncovered, timeout, no-picture); the cover log
   in the e2e state has when it showed and went, why, when the view was seen hidden, and whether the view was seen shown
   as it came. A still that gets no cover is logged as "no-cover: <why>".
@@ -551,8 +551,8 @@ Tests:
 - Unit: the Covering phase (a still with no picture hides at once, late stills and covers are dropped, leaving the tab
   from Covering); the shell hides the view only once the window has the still covered, a bar closed before that leaves
   the page live, a window that does not take the still hides it after the time-out (and draws the area again), another
-  tab in front starts over; the cover's verdict (landed only 2 frames after the view is seen hidden, else the 150 ms
-  time-out), which child window counts as the view, and the still stretched to another size.
+  tab in front starts over; the cover's verdict (landed only once a frame began after the view was seen hidden, else
+  the 150 ms time-out), which child window counts as the view, and the still stretched to another size.
 - E2E `omni-bar`: the bar's top at 35 % (within 2 px), the fullest list fits, and a 720 px tall window raises it
   (`omni-bar-short.png`); no cover in the run may go by its time-out or be missing. `omni-first-open`: a recorder
   samples the window's real pixels (`PrintWindow`, the view included) every few ms around Ctrl+L on the first open
@@ -568,7 +568,7 @@ Known gaps:
 - Headless, the window's pixels can be read only while a `PrintWindow` loop runs (the parked window's own DC clips
   everything, and its paints reach `PrintWindow` only during one). So `omni-cover` proves the app's signal, and
   `omni-first-open` (with its recorder) the pixels; no headless test can prove the pixels with nothing watching.
-- While the cover shows (2 to 5 frames) it hides what the window draws over the page area: the start of the bar's
+- While the cover shows (a few frames) it hides what the window draws over the page area: the start of the bar's
   140 ms entrance, a menu or a page. A detached terminal window over the page area is under it for that time too.
 - Not yet looked at by eye on a real screen.
 

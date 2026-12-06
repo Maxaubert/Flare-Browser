@@ -11,7 +11,7 @@
 //!
 //! When it goes is decided by facts the app owns, never by reading pixels back (that only worked while a test's
 //! recorder made the window's surface readable): the view's own window is really hidden (`IsWindowVisible`), and
-//! after that the main window has begun [`HOLD_FRAMES`] frames, each of which draws the page area again. A view
+//! after that the main window has drawn [`HOLD_FRAMES`] frame that draws the page area again. A view
 //! that does not hide, or a window that draws no frames, ends it after [`COVER_MAX`]. It also goes at once when the
 //! window moves or resizes, the page area moves, or another tab comes to the front ([`Cover::tab`]).
 
@@ -35,10 +35,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// page), so a cover that cannot tell when to go must go soon.
 pub const COVER_MAX: Duration = Duration::from_millis(150);
 
-/// How many frames the main window must begin after the view is seen hidden before the cover goes. The hook that
-/// counts them runs as a frame begins, so the first count is the frame being drawn now: two counts mean one frame
-/// fully drawn and presented after the hide, and the next one under way.
-pub const HOLD_FRAMES: u64 = 2;
+/// How many frames the main window must begin after the view is seen hidden before the cover goes. The tick that
+/// sees the view hidden marks the page area to be drawn again and asks for a frame right after it noted the count,
+/// so every frame that begins after that draws the still there. The hook counts a frame as it begins, and the frame
+/// is drawn and presented in that same turn of the event loop, so by the next tick that sees the count grown, the
+/// frame is on the window. One is enough; more only keep the cover over the overlay for longer.
+pub const HOLD_FRAMES: u64 = 1;
 
 /// The frames the main window began since the start (the window's event hook counts them, see [`frame_began`]).
 static FRAMES: AtomicU64 = AtomicU64::new(0);
