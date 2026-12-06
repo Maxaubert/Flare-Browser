@@ -264,14 +264,46 @@ fn window_attributes(
     }
 }
 
-/// The page area in device pixels, as the window lays it out now.
+/// The page's view in device pixels, as the window lays it out now: the page area less the window's resize band
+/// where the area reaches the window's edge (none while the window is maximised or full screen).
 fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
+    let band = hwnd_of(app)
+        .and_then(resize_edges::window_band)
+        .map_or(0, |b| b.x);
+    if app.get_resize_band() != band {
+        app.set_resize_band(band);
+    }
     fb_web::url::PhysRect {
         x: app.get_page_x(),
         y: app.get_page_y(),
         w: app.get_page_w().max(0),
         h: app.get_page_h().max(0),
     }
+}
+
+/// The e2e's view of the resize band (audit 2026-12-06, 4): its width, and whether a child window (the page's view)
+/// covers the band's outer and inner pixel at the right edge, the bottom edge and the bottom-right corner. Windows asks
+/// the window under the pointer, so a covered band does not resize. `page_center` says a child is found where the view
+/// is, so a clear band is not a probe that finds nothing.
+fn edges_facts(hwnd: isize, page: &fb_web::url::PhysRect, w: u32, h: u32) -> serde_json::Value {
+    let (w, h) = (i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0));
+    let band = resize_edges::window_band(hwnd).map_or(0, |b| b.x);
+    let at = |x: i32, y: i32| resize_edges::child_at(hwnd, x, y);
+    let covered: Vec<bool> = [
+        (w - 1, h / 2),
+        (w - band, h / 2),
+        (w / 2, h - 1),
+        (w / 2, h - band),
+        (w - 1, h - 1),
+    ]
+    .into_iter()
+    .map(|(x, y)| at(x, y))
+    .collect();
+    serde_json::json!({
+        "band": band,
+        "covered": covered,
+        "page_center": at(page.x + page.w / 2, page.y + page.h / 2),
+    })
 }
 
 /// A Slint image of a PNG of at most `max_pixels` pixels.
@@ -1570,6 +1602,7 @@ impl Ctl {
                 app.get_page_w(),
                 app.get_page_h(),
             ),
+            edges: edges_facts(self.hwnd, &page_rect(&app), size.width, size.height),
             sidebar_w: app.get_sidebar_w(),
             window: (
                 i32::try_from(size.width).unwrap_or(-1),

@@ -341,6 +341,24 @@ fn placed_right(s: &Value) -> bool {
     !probe.is_null() && probe == area && &s["bounds"] == area && area[2].as_i64().unwrap_or(0) > 0
 }
 
+/// Audit 2026-12-06, 4: no child window (the page's view) covers the resize band at the right edge, the bottom edge
+/// or the bottom-right corner, read with `ChildWindowFromPointEx` on the real window (Windows asks the window under
+/// the pointer, so a view over the band hid the edge). A child is found at the page's middle, so the probe sees views.
+fn check_band_clear(s: &Value) -> Result<(), String> {
+    let e = &s["ui"]["edges"];
+    let covered = e["covered"].as_array().cloned().unwrap_or_default();
+    check(
+        covered.len() == 5 && covered.iter().all(|c| c == false),
+        "the page's view leaves the resize band clear",
+        s,
+    )?;
+    check(
+        e["page_center"] == true,
+        "the probe finds the page's view in the page's middle",
+        s,
+    )
+}
+
 /// `tabs-layout`.
 pub fn layout(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
@@ -377,12 +395,15 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
         s["ui"]["window"] == json!([940, 640]) && placed_right(s)
     })?;
     let area = s["ui"]["page_rect"].clone();
+    let band = s["ui"]["edges"]["band"].as_i64().unwrap_or(0);
     check(
-        area[0].as_i64().unwrap_or(0) + area[2].as_i64().unwrap_or(0) == 940
-            && area[1].as_i64().unwrap_or(0) + area[3].as_i64().unwrap_or(0) == 640,
-        "the page area reaches the window's right and bottom edges",
+        band > 0
+            && area[0].as_i64().unwrap_or(0) + area[2].as_i64().unwrap_or(0) == 940 - band
+            && area[1].as_i64().unwrap_or(0) + area[3].as_i64().unwrap_or(0) == 640 - band,
+        "the page's view reaches the window's resize band at the right and bottom edges",
         &s,
     )?;
+    check_band_clear(&s)?;
     check(
         tabs(&s)[0]["probe"]["visible"] == false,
         "the hidden tab stays hidden",

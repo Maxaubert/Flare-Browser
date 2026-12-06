@@ -241,11 +241,21 @@ export component AppWindow inherits Window {
 
     // The window's scale (device pixels per logical pixel).
     out property <float> scale: 1px / 1phx;
-    // The page area in device pixels, read by Rust to place the web view (`SetBounds`).
-    out property <int> page-x: round(page.absolute-position.x / 1phx);
-    out property <int> page-y: round(page.absolute-position.y / 1phx);
-    out property <int> page-w: round((page.absolute-position.x + page.width) / 1phx) - self.page-x;
-    out property <int> page-h: round((page.absolute-position.y + page.height) / 1phx) - self.page-y;
+    // The window's resize band in device pixels (`resize_edges`), 0 while it is maximised or full screen. The page's
+    // view keeps clear of it where the page area reaches the window's edge: the view is a window of its own, and
+    // Windows asks the window under the pointer where its edges are, so a view over the band hid the resize edge.
+    in property <int> resize-band: 0;
+    property <int> page-l: round(page.absolute-position.x / 1phx);
+    property <int> page-t: round(page.absolute-position.y / 1phx);
+    property <int> page-r: round((page.absolute-position.x + page.width) / 1phx);
+    property <int> page-b: round((page.absolute-position.y + page.height) / 1phx);
+    property <int> win-w: round(root.width / 1phx);
+    property <int> win-h: round(root.height / 1phx);
+    // The page's view in device pixels, read by Rust to place it (`SetBounds`): the page area less the band.
+    out property <int> page-x: max(self.page-l, root.resize-band);
+    out property <int> page-y: max(self.page-t, root.resize-band);
+    out property <int> page-w: max(0, min(self.page-r, self.win-w - root.resize-band) - self.page-x);
+    out property <int> page-h: max(0, min(self.page-b, self.win-h - root.resize-band) - self.page-y);
     out property <int> sidebar-w: round(side.width / 1phx);
     // The area under the address row (and the find bar) that the page and a docked terminal share (logical).
     out property <length> content-w: content.width;
@@ -552,9 +562,12 @@ export component AppWindow inherits Window {
                     width: root.term-docked ? root.page-box-w : parent.width;
                     height: root.term-docked ? root.page-box-h : parent.height;
                     background: Theme.ground;
+                    // Where the view was: the page area less the resize band (`page-x` and the rest).
                     if root.show-still && root.has-still: Image {
-                        width: parent.width;
-                        height: parent.height;
+                        x: (root.page-x - root.page-l) * 1phx;
+                        y: (root.page-y - root.page-t) * 1phx;
+                        width: root.page-w * 1phx;
+                        height: root.page-h * 1phx;
                         source: root.still;
                         image-fit: fill;
                     }
