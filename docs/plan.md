@@ -1035,6 +1035,8 @@ Scope:
 - 23: fb-term's `cfg(not(windows))` arms (they named a `macos` module never copied), the POSIX errno table in
   `spawn_error_is_transient`, the unused `PtyProcess::foreground_pid`, the macOS comments and `path_open.rs`'s
   POSIX test twins are gone. The errno test became a Windows one; the missing-program test runs on Windows now.
+  fb-render's arms of the same kind (PR 21 left them for this finding) are gone too: `font_catalog.rs`'s
+  `macos::installed_faces` call, `raster.rs`'s macOS `DEFAULT_FAMILIES` and its Apple Color Emoji test.
 - 24: one rule-34 scan, `tools/rules/sync_calls.rs`. fb-term's and fb-shells' `tests/sync_calls.rs` pull it in
   with a `#[path]` module, so each still scans its own `src`.
 - 21, 22: a new small crate, `fb-guard`, with `read_capped` / `read_capped_string` (a read that stops one byte past
@@ -1061,6 +1063,10 @@ Known gaps:
 - `Ctl`'s fields are not grouped into sub-structs (finding 10's second half): it changes code, not only places;
   it is an optional step in the split plan.
 - `on_page_event` keeps its one match; only the copied rules moved out.
+- Left on purpose: `fb-term/tests/flood.rs`'s off-Windows measure (its sampler reads CPU clocks for that arm; taking it
+  out means reworking the sampler), the `path_grammar` seam's notes, and comments that only name macOS behaviour
+  (`emulator.rs`, `wheel.rs`). The `cfg(not(windows))` stubs in fb-ext, fb-win and `build.rs` name no missing module
+  and are kept.
 
 Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite.
