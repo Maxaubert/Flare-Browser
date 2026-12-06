@@ -14,6 +14,7 @@ use slint::{ComponentHandle, Model};
 use crate::dock::{self, Dock, Place, Side};
 use crate::term::{Panel, PointerKind};
 use crate::{AppWindow, Ctl, TermTabItem, TermWindow, with_ctl};
+use fb_term::mouse_report::{MouseButton, MouseMods};
 
 /// How often the panel looks for output while it is open.
 const TICK: Duration = Duration::from_millis(16);
@@ -469,13 +470,16 @@ impl Ctl {
         };
         let readout = panel.find_readout();
         let find_open = panel.find_open;
+        let owned = panel.mouse_owned();
         match self.term.window.as_ref() {
             Some(win) => {
+                win.set_mouse_owned(owned);
                 win.set_status(status.into());
                 win.set_find_open(find_open);
                 win.set_find_readout(readout.into());
             }
             None => {
+                app.set_term_mouse_owned(owned);
                 app.set_term_status(status.into());
                 app.set_term_find_open(find_open);
                 app.set_term_find_readout(readout.into());
@@ -534,11 +538,24 @@ impl Ctl {
         taken
     }
 
-    pub(crate) fn term_pointer(&mut self, kind: i32, x: f32, y: f32, ctrl: bool) {
+    /// A pointer event on the panel's body: `kind` 0 down, 1 move, 2 up (3, a cancel, ends a press); `button` 0
+    /// left, 1 middle, 2 right, -1 none; (x, y) device pixels from the body's corner; `mods` 1 Shift, 2 Alt, 4 Ctrl.
+    pub(crate) fn term_pointer(&mut self, kind: i32, button: i32, x: f32, y: f32, mods: i32) {
         let kind = match kind {
             0 => PointerKind::Down,
             1 => PointerKind::Move,
             _ => PointerKind::Up,
+        };
+        let button = match button {
+            0 => Some(MouseButton::Left),
+            1 => Some(MouseButton::Middle),
+            2 => Some(MouseButton::Right),
+            _ => None,
+        };
+        let mods = MouseMods {
+            shift: mods & 1 != 0,
+            alt: mods & 2 != 0,
+            ctrl: mods & 4 != 0,
         };
         if kind == PointerKind::Down {
             // A click on the body takes the keys from the page too: Slint's focus alone leaves Win32's focus in the
@@ -549,19 +566,16 @@ impl Ctl {
             return;
         };
         // A Ctrl+click on a web address opens it as a browser tab.
-        if let Some(url) = panel.pointer(kind, f64::from(x), f64::from(y), ctrl) {
+        if let Some(url) = panel.pointer(kind, button, f64::from(x), f64::from(y), mods) {
             let acts = self.shell.open_handed(&url);
             self.apply(acts);
         }
     }
 
-    pub(crate) fn term_wheel(&mut self, dy: f32) {
+    /// The wheel on the panel's body: `dy` logical pixels (up positive) at (x, y) device pixels, `mods` as above.
+    pub(crate) fn term_wheel(&mut self, dy: f32, x: f32, y: f32, mods: i32) {
         if let Some(panel) = self.term.panel.as_mut() {
-            // About three lines per wheel notch (120 units of 40 logical pixels).
-            let lines = (dy / 40.0 * 3.0).round() as i32;
-            if lines != 0 {
-                panel.wheel(lines);
-            }
+            panel.wheel(dy, f64::from(x), f64::from(y), mods & 1 != 0);
         }
     }
 
@@ -619,6 +633,85 @@ impl Ctl {
         }
     }
 
+    /// The window that shows the panel now (the detached one, else the main one), and the close button's centre in
+    /// its logical pixels.
+    fn close_button_at(&self) -> Option<(PanelWindow, slint::LogicalPosition)> {
+        if let Some(w) = self.term.window.as_ref() {
+            let p = slint::LogicalPosition::new(
+                w.get_close_x() + w.get_close_w() / 2.0,
+                w.get_close_y() + w.get_close_h() / 2.0,
+            );
+            return Some((PanelWindow::Detached(w.as_weak()), p));
+        }
+        let app = self.app.upgrade()?;
+        let p = slint::LogicalPosition::new(
+            app.get_term_close_x() + app.get_term_close_w() / 2.0,
+            app.get_term_close_y() + app.get_term_close_h() / 2.0,
+        );
+        Some((PanelWindow::Main(app.as_weak()), p))
+    }
+
+    /// The e2e: a real click on the panel's close button, through the window as the person's pointer.
+    pub(crate) fn term_close_click(&mut self) {
+        let Some((win, position)) = self.close_button_at() else {
+            return;
+        };
+        let button = slint::platform::PointerEventButton::Left;
+        // The events run the button's own `clicked`, which calls back into the controller: they go after this
+        // command, on the event loop.
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            use slint::platform::WindowEvent;
+            win.with(|w| {
+                w.dispatch_event(WindowEvent::PointerMoved { position });
+                w.dispatch_event(WindowEvent::PointerPressed { position, button });
+                w.dispatch_event(WindowEvent::PointerReleased { position, button });
+                w.dispatch_event(WindowEvent::PointerExited);
+                w.request_redraw();
+            });
+        });
+    }
+
+    /// The e2e: the pointer comes onto the close button (`on`), so its tooltip shows, or leaves the window.
+    pub(crate) fn term_close_hover(&mut self, on: bool) {
+        let Some((win, position)) = self.close_button_at() else {
+            return;
+        };
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            use slint::platform::WindowEvent;
+            win.with(|w| {
+                w.dispatch_event(WindowEvent::PointerExited);
+                if on {
+                    w.dispatch_event(WindowEvent::PointerMoved { position });
+                }
+                w.request_redraw();
+            });
+            // The state shows the hover (the detached window's bubble changes nothing else that writes it).
+            with_ctl(|c| c.write_state());
+        });
+    }
+
+    /// The close button's box and the header's right end (logical pixels) in the window that shows the panel, and
+    /// its tooltip there (the detached window's own bubble, or the main window's).
+    fn close_json(&self, app: &AppWindow) -> serde_json::Value {
+        match self.term.window.as_ref() {
+            Some(w) => serde_json::json!({
+                "box": [w.get_close_x(), w.get_close_y(), w.get_close_w(), w.get_close_h()],
+                "header_right": w.get_header_right(),
+                "tip": w.get_tip_text().to_string(),
+            }),
+            None => serde_json::json!({
+                "box": [
+                    app.get_term_close_x(),
+                    app.get_term_close_y(),
+                    app.get_term_close_w(),
+                    app.get_term_close_h()
+                ],
+                "header_right": app.get_term_header_right(),
+                "tip": if app.get_tip_shown() { app.get_tip_text().to_string() } else { String::new() },
+            }),
+        }
+    }
+
     /// The e2e's view of the terminal: the dock, the panel's box, the detached window's park check, the tabs.
     pub(crate) fn term_json(&self, app: &AppWindow) -> serde_json::Value {
         let window = self.term.window.as_ref().map(|w| {
@@ -655,12 +748,36 @@ impl Ctl {
                 "left": self.term.dock.left,
             },
             "window": window,
+            "close": self.close_json(app),
             // The panel timer's period in ms (16 while it shows, 500 while hidden and idle), none before the first open.
             "tick_ms": self.term.timer.as_ref().map(|t| t.interval().as_millis()),
             // Which ConPTY this process has loaded (none before the first open).
             "conpty": fb_term::conpty::loaded_module_path().map(|p| p.to_string_lossy().into_owned()),
             "panel": self.term.panel.as_ref().map(Panel::state_json),
         })
+    }
+}
+
+/// The window the panel shows in, held weakly (the e2e's pointer events go to it a moment later).
+enum PanelWindow {
+    Main(slint::Weak<AppWindow>),
+    Detached(slint::Weak<TermWindow>),
+}
+
+impl PanelWindow {
+    fn with(&self, f: impl FnOnce(&slint::Window)) {
+        match self {
+            Self::Main(w) => {
+                if let Some(a) = w.upgrade() {
+                    f(a.window());
+                }
+            }
+            Self::Detached(w) => {
+                if let Some(t) = w.upgrade() {
+                    f(t.window());
+                }
+            }
+        }
     }
 }
 
@@ -693,8 +810,8 @@ pub fn wire_term(app: &AppWindow) {
     app.on_term_new_tab(|| with_ctl(Ctl::term_new_tab));
     app.on_term_dock(|i| with_ctl(move |c| c.term_dock(i)));
     app.on_term_hide(|| with_ctl(Ctl::toggle_terminal));
-    app.on_term_pointer(|k, x, y, ctrl| with_ctl(move |c| c.term_pointer(k, x, y, ctrl)));
-    app.on_term_wheel(|d| with_ctl(move |c| c.term_wheel(d)));
+    app.on_term_pointer(|k, b, x, y, m| with_ctl(move |c| c.term_pointer(k, b, x, y, m)));
+    app.on_term_wheel(|d, x, y, m| with_ctl(move |c| c.term_wheel(d, x, y, m)));
     app.on_term_body_resized(|| {});
     app.on_term_find_edited(|t| {
         let t = t.to_string();
@@ -772,8 +889,8 @@ fn wire_term_window(w: &TermWindow) {
     w.on_new_tab(|| with_ctl(Ctl::term_new_tab));
     w.on_dock(|i| with_ctl(move |c| c.term_dock(i)));
     w.on_hide_panel(|| with_ctl(Ctl::toggle_terminal));
-    w.on_pointer(|k, x, y, ctrl| with_ctl(move |c| c.term_pointer(k, x, y, ctrl)));
-    w.on_wheel(|d| with_ctl(move |c| c.term_wheel(d)));
+    w.on_pointer(|k, b, x, y, m| with_ctl(move |c| c.term_pointer(k, b, x, y, m)));
+    w.on_wheel(|d, x, y, m| with_ctl(move |c| c.term_wheel(d, x, y, m)));
     w.on_body_resized(|| {});
     w.on_find_edited(|t| {
         let t = t.to_string();

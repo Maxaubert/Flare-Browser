@@ -663,3 +663,295 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
     }
     run.quit()
 }
+
+// ---- PR 18: xterm mouse reporting and the panel's close button ----
+
+/// The mouse reports written to the shell so far (ESC as `\e`).
+fn mouse_log(s: &Value) -> Vec<String> {
+    panel(s)["mouse"]["log"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|r| r.as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A pointer event with its button and modifiers (`button` 0 left, 1 middle, 2 right, -1 none).
+fn press(run: &mut Run, kind: i32, button: i32, at: (i64, i64), shift: bool) -> Result<(), String> {
+    run.cmd(json!({
+        "do": "term-pointer", "kind": kind, "button": button, "x": at.0, "y": at.1, "shift": shift
+    }))
+    .map(|_| ())
+}
+
+/// Waits until the log holds `want` after its first `from` entries; gives the state.
+fn wait_report(run: &mut Run, from: usize, want: &[&str]) -> Result<Value, String> {
+    let want: Vec<String> = want.iter().map(|w| (*w).to_string()).collect();
+    run.wait_for(&format!("the reports {want:?}"), WAIT, |s| {
+        let log = mouse_log(s);
+        log.len() >= from + want.len() && log[from..from + want.len()] == want[..]
+    })
+    .map_err(|e| {
+        let log = run.state().map(|s| mouse_log(&s)).unwrap_or_default();
+        format!("{e}\n  log: {log:?}")
+    })
+}
+
+/// Escape clears what the reports may have left on the prompt line, then a line runs.
+fn clean_line(run: &mut Run, line: &str, want: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "term-focus"}))?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run_line(run, line, want)
+}
+
+/// `term-mouse` (PR 18): a program that asks for the mouse (DECSET 1000/1002/1003 with 1006) gets SGR reports
+/// of clicks, drags, hover moves and the wheel at the right cells; Shift gives the selection back; once the program
+/// lets the mouse go, a drag selects and the wheel scrolls again.
+pub fn mouse(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    open(&mut run)?;
+    let s = clean_line(
+        &mut run,
+        "[Console]::Write(\"$([char]27)[?1000h$([char]27)[?1006h\"); echo fb-mouse-on",
+        "fb-mouse-on",
+    )?;
+    let s = if panel(&s)["mouse"]["tracking"] == "click" && panel(&s)["mouse"]["sgr"] == true {
+        s
+    } else {
+        run.wait_for("mouse mode 1000 with SGR", WAIT, |s| {
+            panel(s)["mouse"]["tracking"] == "click" && panel(s)["mouse"]["sgr"] == true
+        })?
+    };
+    let row = view_row(&s, "fb-mouse-on").ok_or("no fb-mouse-on row")?;
+    // A left click at (row, 4): a press and a release at that cell, 1-based in SGR.
+    let at = cell_point(&s, row, 4)?;
+    let from = mouse_log(&s).len();
+    press(&mut run, 0, 0, at, false)?;
+    press(&mut run, 2, 0, at, false)?;
+    let r = row + 1;
+    let s = wait_report(
+        &mut run,
+        from,
+        &[&format!("\\e[<0;5;{r}M"), &format!("\\e[<0;5;{r}m")],
+    )?;
+    println!("  click at row {row}, col 4: {:?}", &mouse_log(&s)[from..]);
+    // The right button, and the wheel up and down at another cell.
+    let at2 = cell_point(&s, row, 9)?;
+    let from = mouse_log(&s).len();
+    press(&mut run, 0, 2, at2, false)?;
+    press(&mut run, 2, 2, at2, false)?;
+    run.cmd(json!({"do": "term-wheel", "dy": 60, "x": at2.0, "y": at2.1}))?;
+    run.cmd(json!({"do": "term-wheel", "dy": -60, "x": at2.0, "y": at2.1}))?;
+    let s = wait_report(
+        &mut run,
+        from,
+        &[
+            &format!("\\e[<2;10;{r}M"),
+            &format!("\\e[<2;10;{r}m"),
+            &format!("\\e[<64;10;{r}M"),
+            &format!("\\e[<65;10;{r}M"),
+        ],
+    )?;
+    if panel(&s)["scrolled"] != 0 {
+        return Err("the wheel scrolled the view while the program owns the mouse".into());
+    }
+    // Shift: a drag selects and nothing is reported; Ctrl+Shift+C copies the selection.
+    let from = mouse_log(&s).len();
+    press(&mut run, 0, 0, cell_point(&s, row, 0)?, true)?;
+    press(&mut run, 1, 0, cell_point(&s, row, 5)?, true)?;
+    press(&mut run, 2, 0, cell_point(&s, row, 5)?, true)?;
+    run.cmd(json!({"do": "term-key", "key": "C", "ctrl": true, "shift": true}))?;
+    let s = run.wait_for("the Shift selection copied", WAIT, |s| {
+        panel(s)["clip"] == "fb-mou"
+    })?;
+    if mouse_log(&s).len() != from {
+        return Err(format!(
+            "a Shift drag was reported: {:?}",
+            &mouse_log(&s)[from..]
+        ));
+    }
+    // 1002: a drag reports each new cell with the button held (32 + 0).
+    let s = clean_line(
+        &mut run,
+        "[Console]::Write(\"$([char]27)[?1002h\"); echo fb-drag-on",
+        "fb-drag-on",
+    )?;
+    let s = if panel(&s)["mouse"]["tracking"] == "drag" {
+        s
+    } else {
+        run.wait_for("mouse mode 1002", WAIT, |s| {
+            panel(s)["mouse"]["tracking"] == "drag"
+        })?
+    };
+    let row = view_row(&s, "fb-drag-on").ok_or("no fb-drag-on row")?;
+    let r = row + 1;
+    let from = mouse_log(&s).len();
+    press(&mut run, 0, 0, cell_point(&s, row, 1)?, false)?;
+    press(&mut run, 1, -1, cell_point(&s, row, 2)?, false)?;
+    press(&mut run, 1, -1, cell_point(&s, row, 2)?, false)?;
+    press(&mut run, 1, -1, cell_point(&s, row, 3)?, false)?;
+    press(&mut run, 2, 0, cell_point(&s, row, 3)?, false)?;
+    wait_report(
+        &mut run,
+        from,
+        &[
+            &format!("\\e[<0;2;{r}M"),
+            &format!("\\e[<32;3;{r}M"),
+            &format!("\\e[<32;4;{r}M"),
+            &format!("\\e[<0;4;{r}m"),
+        ],
+    )?;
+    // 1003: a move with no button is reported (3 + 32).
+    clean_line(
+        &mut run,
+        "[Console]::Write(\"$([char]27)[?1003h\"); echo fb-any-on",
+        "fb-any-on",
+    )?;
+    let s = run.wait_for("mouse mode 1003", WAIT, |s| {
+        panel(s)["mouse"]["tracking"] == "any"
+    })?;
+    let row = view_row(&s, "fb-any-on").ok_or("no fb-any-on row")?;
+    let from = mouse_log(&s).len();
+    press(&mut run, 1, -1, cell_point(&s, row, 6)?, false)?;
+    let s = wait_report(&mut run, from, &[&format!("\\e[<35;7;{}M", row + 1)])?;
+    let _ = s;
+    // The program lets the mouse go: a drag selects again, the wheel scrolls the view, nothing is reported.
+    let s = clean_line(
+        &mut run,
+        "[Console]::Write(\"$([char]27)[?1003l$([char]27)[?1002l$([char]27)[?1000l$([char]27)[?1006l\"); echo fb-mouse-off",
+        "fb-mouse-off",
+    )?;
+    let s = if panel(&s)["mouse"]["tracking"] == "none" {
+        s
+    } else {
+        run.wait_for("no mouse mode", WAIT, |s| {
+            panel(s)["mouse"]["tracking"] == "none"
+        })?
+    };
+    let from = mouse_log(&s).len();
+    let row = view_row(&s, "fb-mouse-off").ok_or("no fb-mouse-off row")?;
+    press(&mut run, 0, 0, cell_point(&s, row, 0)?, false)?;
+    press(&mut run, 1, 0, cell_point(&s, row, 8)?, false)?;
+    press(&mut run, 2, 0, cell_point(&s, row, 8)?, false)?;
+    run.cmd(json!({"do": "term-key", "key": "C", "ctrl": true, "shift": true}))?;
+    let s = run.wait_for("a plain drag copied", WAIT, |s| {
+        panel(s)["clip"] == "fb-mouse-"
+    })?;
+    if mouse_log(&s).len() != from {
+        return Err(format!(
+            "a drag was reported after the mode was off: {:?}",
+            &mouse_log(&s)[from..]
+        ));
+    }
+    println!(
+        "  modes 1000, 1002, 1003 with 1006 reported; Shift and mode off select: {:?}",
+        panel(&s)["clip"]
+    );
+    run.quit()
+}
+
+/// The close button's box [x, y, w, h] and the header's right end, in logical pixels of the window it is in.
+fn close_box(s: &Value) -> Result<(f64, f64, f64, f64, f64), String> {
+    let c = &term(s)["close"];
+    let n = |v: &Value| v.as_f64().ok_or_else(|| format!("no close box: {c}"));
+    Ok((
+        n(&c["box"][0])?,
+        n(&c["box"][1])?,
+        n(&c["box"][2])?,
+        n(&c["box"][3])?,
+        n(&c["header_right"])?,
+    ))
+}
+
+/// The tabs' shells: their PIDs in order.
+fn shell_pids(s: &Value) -> Vec<u64> {
+    panel(s)["tabs"]
+        .as_array()
+        .map(|t| t.iter().map(|t| t["pid"].as_u64().unwrap_or(0)).collect())
+        .unwrap_or_default()
+}
+
+/// The close button sits at the header's right end, shows its tooltip, and a real click on it hides the panel
+/// with every tab and shell kept.
+fn close_round(run: &mut Run, where_: &str, pids: &[u64], keep_row: &str) -> Result<(), String> {
+    let s = run.state().ok_or("no state")?;
+    let (x, _, w, h, right) = close_box(&s)?;
+    if w < 20.0 || h < 20.0 || (x + w) > right + 0.5 || (x + w) < right - 8.0 {
+        return Err(format!(
+            "{where_}: the close button is not at the header's right end: x {x} w {w} h {h}, header ends at {right}"
+        ));
+    }
+    run.cmd(json!({"do": "term-close-hover"}))?;
+    run.wait_for(
+        &format!("{where_}: the close button's tooltip"),
+        WAIT,
+        |s| term(s)["close"]["tip"] == "Close panel",
+    )?;
+    run.cmd(json!({"do": "term-close-hover", "off": true}))?;
+    run.cmd(json!({"do": "term-close-click"}))?;
+    let s = run.wait_for(&format!("{where_}: the panel hidden"), WAIT, |s| {
+        term(s)["open"] == false
+    })?;
+    if term(&s)["made"] != true || shell_pids(&s) != pids {
+        return Err(format!(
+            "{where_}: the close button changed the tabs: {:?} -> {:?}",
+            pids,
+            shell_pids(&s)
+        ));
+    }
+    for p in pids {
+        if !pid_alive(u32::try_from(*p).unwrap_or(0)) {
+            return Err(format!("{where_}: the shell {p} ended"));
+        }
+    }
+    // Reopened, it is as it was: the same tabs, shells and screen.
+    run.cmd(json!({"do": "term-button"}))?;
+    let s = run.wait_for(&format!("{where_}: the panel open again"), WAIT, |s| {
+        term(s)["open"] == true && has_row(s, keep_row)
+    })?;
+    if shell_pids(&s) != pids {
+        return Err(format!(
+            "{where_}: reopened with other shells: {:?} -> {:?}",
+            pids,
+            shell_pids(&s)
+        ));
+    }
+    Ok(())
+}
+
+/// `term-close` (PR 18): the header's close (X) button only hides the panel, docked and detached; its tooltip says
+/// so; the terminal tabs and their shells stay and come back as they were.
+pub fn close(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    open(&mut run)?;
+    run.cmd(json!({"do": "term-new-tab"}))?;
+    run.wait_for("a second terminal tab", SHELL_WAIT, |s| {
+        panel(s)["tabs"].as_array().map_or(0, Vec::len) == 2 && shell_ready(s)
+    })?;
+    let s = run_line(&mut run, "echo fb-keep", "fb-keep")?;
+    let pids = shell_pids(&s);
+    if pids.len() != 2 || pids.contains(&0) {
+        return Err(format!("the shells: {pids:?}"));
+    }
+    for side in ["right", "bottom", "left"] {
+        run.cmd(json!({"do": "term-dock", "place": side}))?;
+        run.wait_for(&format!("docked {side}"), WAIT, |s| {
+            term(s)["place"] == side && term(s)["docked"] == true
+        })?;
+        close_round(&mut run, side, &pids, "fb-keep")?;
+    }
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the detached window", WAIT, |s| {
+        let w = &term(s)["window"];
+        w["styled"] == true && w["hwnd"].as_i64().unwrap_or(0) != 0
+    })?;
+    close_round(&mut run, "detached", &pids, "fb-keep")?;
+    let s = run.state().ok_or("no state")?;
+    if term(&s)["place"] != "detached" || term(&s)["window"].is_null() {
+        return Err(format!("reopened, the panel is not detached: {}", term(&s)));
+    }
+    println!("  the X hid the panel docked right, bottom, left and detached; shells {pids:?} kept");
+    run.quit()
+}

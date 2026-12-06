@@ -36,6 +36,7 @@ mod still_cover;
 mod store_page;
 mod term;
 mod term_glue;
+mod term_mouse;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -2021,13 +2022,23 @@ impl Ctl {
             Cmd::TermCloseTab(i) => self.term_close_tab(i),
             Cmd::TermHide => self.toggle_terminal(),
             Cmd::TermFocus => self.focus_terminal(),
-            Cmd::TermPointer { kind, x, y, ctrl } => {
-                self.term_pointer(kind, x as f32, y as f32, ctrl);
+            Cmd::TermPointer {
+                kind,
+                button,
+                x,
+                y,
+                mods,
+            } => {
+                self.term_pointer(kind, button, x as f32, y as f32, mods);
             }
+            Cmd::TermCloseClick => self.term_close_click(),
+            Cmd::TermCloseHover(on) => self.term_close_hover(on),
             Cmd::TermFind(text) => {
                 self.term_find(&text, None);
             }
-            Cmd::TermWheel(dy) => self.term_wheel(dy as f32),
+            Cmd::TermWheel { dy, x, y, mods } => {
+                self.term_wheel(dy as f32, x as f32, y as f32, mods)
+            }
             Cmd::TermKey {
                 text,
                 ctrl,

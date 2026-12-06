@@ -8,6 +8,7 @@
 //! once, at the end. The first open loads the font database on the UI thread (one time, logged with its
 //! duration).
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -23,11 +24,16 @@ use fb_render::grid::Grid;
 use fb_render::hit::hit_cell;
 use fb_render::metrics::{BASE_FONT_PX, CellMetrics, cell_metrics_at, grid_dims};
 use fb_render::raster::{DEFAULT_FAMILIES, Rasterizer};
+use fb_term::click_caret::MouseTracking;
 use fb_term::emulator::{DecorReq, Emulator, TermEvent};
 use fb_term::keys::KeyEvent;
 use fb_term::link_scan::LinkTarget;
 use fb_term::link_target::LinkAction;
+use fb_term::mouse_report::{MouseButton, MouseKind, MouseMods};
 use fb_term::pty::{PortableSpawner, PtyProcess, PtySpawner, SpawnSpec};
+use fb_term::wheel::{WheelAction, WheelContext};
+
+use crate::term_mouse::{MouseModes, MouseRouter, PtrIn, Route, take_notches, wheel_route};
 
 /// The longest paste written to a shell, in UTF-16 units (a bigger clipboard text is refused).
 pub const PASTE_MAX: usize = 1 << 20;
@@ -614,7 +620,16 @@ pub struct Panel {
     pub e2e_clip: Option<String>,
     /// Frames painted, for the e2e.
     pub frames: u64,
+    /// Where pointer events go: the program's mouse reports or the selection (PR 18).
+    mouse: MouseRouter,
+    /// Wheel movement not yet a whole notch (logical pixels), for reports and arrows.
+    wheel_acc: f32,
+    /// The e2e only: the last mouse reports and wheel bytes written to the shell, as text with ESC as `\e`.
+    mouse_log: VecDeque<String>,
 }
+
+/// The mouse reports the e2e state keeps.
+const MOUSE_LOG_MAX: usize = 32;
 
 impl Panel {
     /// The panel at its first open: the painter is made here (the font database loads now, never before).
@@ -633,6 +648,33 @@ impl Panel {
             find_refresh_at: None,
             e2e_clip: None,
             frames: 0,
+            mouse: MouseRouter::default(),
+            wheel_acc: 0.0,
+            mouse_log: VecDeque::new(),
+        }
+    }
+
+    /// The program in the tab in front asked for mouse reports.
+    pub fn mouse_owned(&self) -> bool {
+        self.tabs
+            .get(self.active)
+            .is_some_and(|t| t.emu().mode().mouse != MouseTracking::None)
+    }
+
+    /// Bytes for the program from the mouse or the wheel (kept for the e2e).
+    fn send_report(&mut self, bytes: Vec<u8>) {
+        if bytes.is_empty() {
+            return;
+        }
+        if self.e2e {
+            let text = String::from_utf8_lossy(&bytes).replace('\u{1b}', "\\e");
+            self.mouse_log.push_back(text);
+            while self.mouse_log.len() > MOUSE_LOG_MAX {
+                self.mouse_log.pop_front();
+            }
+        }
+        if let Some(tab) = self.tabs.get(self.active) {
+            tab.write(bytes);
         }
     }
 
@@ -667,6 +709,7 @@ impl Panel {
         if index < self.tabs.len() {
             self.active = index;
             self.anchor = None;
+            self.mouse.reset();
             self.tabs[index].mark_dirty();
         }
     }
@@ -679,6 +722,8 @@ impl Panel {
         let mut tab = self.tabs.remove(index);
         tab.close();
         self.graveyard(tab);
+        self.mouse.reset();
+        self.anchor = None;
         if self.active >= self.tabs.len() {
             self.active = self.tabs.len().saturating_sub(1);
         }
@@ -814,47 +859,136 @@ impl Panel {
         tab.write(paste_bytes(&text, bracketed));
     }
 
-    /// A pointer press, move or release on the body at (x, y) device pixels. A press starts a selection, a move
-    /// grows it; a Ctrl+press on a link gives the link's web address (the caller opens it as a browser tab).
-    pub fn pointer(&mut self, kind: PointerKind, x: f64, y: f64, ctrl: bool) -> Option<String> {
+    /// A pointer event on the body at (x, y) device pixels: a press, move or release of `button` (None: a move with
+    /// no button, or a button the terminal does not know) with the modifiers. When the program asked for the mouse
+    /// (and Shift is not held) it goes to the program as a report ([`crate::term_mouse`]); else the left button
+    /// makes the selection: a press starts it, a move grows it. A Ctrl+press on a link gives the link's web address
+    /// (the caller opens it as a browser tab); that press is never the program's.
+    pub fn pointer(
+        &mut self,
+        kind: PointerKind,
+        button: Option<MouseButton>,
+        x: f64,
+        y: f64,
+        mods: MouseMods,
+    ) -> Option<String> {
         let tab = self.tabs.get(self.active)?;
-        let mut emu = tab.emu();
-        let (cols, rows) = (emu.cols(), emu.view_rows());
-        let (row, col) = self.view.cell_at(x, y, cols, rows);
-        let abs = emu.viewport_top() + row;
-        let mut open = None;
-        match kind {
-            PointerKind::Down => {
-                if ctrl {
-                    open = emu
-                        .link_at_view(row, col)
-                        .and_then(|m| link_to_open(&m.target, emu.shown_for(&m).as_deref()));
-                }
-                emu.sel_clear();
-                self.anchor = Some((abs, col));
-            }
-            PointerKind::Move => {
-                if let Some(a) = self.anchor
-                    && a != (abs, col)
-                {
-                    let (s, e) = if (abs, col) < a {
-                        ((abs, col), (a.0, a.1 + 1))
-                    } else {
-                        (a, (abs, col + 1))
-                    };
-                    emu.sel_cells(s, e);
-                }
-            }
-            PointerKind::Up => self.anchor = None,
+        let (row, col, abs, modes, link) = {
+            let emu = tab.emu();
+            let (cols, rows) = (emu.cols(), emu.view_rows());
+            let (row, col) = self.view.cell_at(x, y, cols, rows);
+            let col = col.min(cols.saturating_sub(1));
+            let mode = emu.mode();
+            let link =
+                (kind == PointerKind::Down && button == Some(MouseButton::Left) && mods.ctrl)
+                    .then(|| {
+                        emu.link_at_view(row, col)
+                            .and_then(|m| link_to_open(&m.target, emu.shown_for(&m).as_deref()))
+                    })
+                    .flatten();
+            (
+                row,
+                col,
+                emu.viewport_top() + row,
+                MouseModes {
+                    tracking: mode.mouse,
+                    sgr: mode.sgr_mouse,
+                },
+                link,
+            )
+        };
+        if link.is_some() {
+            // The link opens; neither the program nor the selection gets this press.
+            return link;
         }
-        drop(emu);
-        tab.mark_dirty();
-        open
+        let input = PtrIn {
+            kind: match kind {
+                PointerKind::Down => MouseKind::Press,
+                PointerKind::Move => MouseKind::Move,
+                PointerKind::Up => MouseKind::Release,
+            },
+            button,
+            col,
+            row,
+            mods,
+        };
+        match self.mouse.event(&input, modes) {
+            Route::Report(bytes) => {
+                self.anchor = None;
+                self.send_report(bytes);
+            }
+            Route::Select => {
+                let tab = self.tabs.get(self.active)?;
+                let mut emu = tab.emu();
+                match kind {
+                    PointerKind::Down => {
+                        emu.sel_clear();
+                        self.anchor = Some((abs, col));
+                    }
+                    PointerKind::Move => {
+                        if let Some(a) = self.anchor
+                            && a != (abs, col)
+                        {
+                            let (s, e) = if (abs, col) < a {
+                                ((abs, col), (a.0, a.1 + 1))
+                            } else {
+                                (a, (abs, col + 1))
+                            };
+                            emu.sel_cells(s, e);
+                        }
+                    }
+                    PointerKind::Up => self.anchor = None,
+                }
+                drop(emu);
+                tab.mark_dirty();
+            }
+            Route::Nothing => {}
+        }
+        None
     }
 
-    /// The wheel: `lines` up (positive) or down.
-    pub fn wheel(&mut self, lines: i32) {
-        if let Some(tab) = self.tabs.get(self.active) {
+    /// The wheel: `dy` logical pixels (up positive, 60 a notch) at (x, y) device pixels. A program that owns the
+    /// mouse gets wheel reports at that cell and the alternate screen gets arrows (whole notches only; the rest
+    /// waits for the next turn); else the view scrolls about three lines a notch. Shift always scrolls the view.
+    pub fn wheel(&mut self, dy: f32, x: f64, y: f64, shift: bool) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let (ctx, row, col) = {
+            let emu = tab.emu();
+            let m = emu.mode();
+            let (cols, rows) = (emu.cols(), emu.view_rows());
+            let (row, col) = self.view.cell_at(x, y, cols, rows);
+            (
+                WheelContext {
+                    mouse: m.mouse,
+                    sgr_mouse: m.sgr_mouse,
+                    alt_screen: m.alt_screen,
+                    alternate_scroll: m.alternate_scroll,
+                    app_cursor: m.app_cursor,
+                },
+                row,
+                col.min(cols.saturating_sub(1)),
+            )
+        };
+        // Probe with one notch: does the program take the wheel at all?
+        if wheel_route(1, &ctx, shift, col, row).is_some() {
+            let (notches, rest) = take_notches(self.wheel_acc + dy);
+            self.wheel_acc = rest;
+            match wheel_route(notches, &ctx, shift, col, row) {
+                Some(WheelAction::Bytes(b)) => self.send_report(b),
+                Some(WheelAction::ScrollView(n)) => {
+                    tab.emu().scroll_view(n);
+                    tab.mark_dirty();
+                }
+                Some(WheelAction::None) | None => {}
+            }
+            return;
+        }
+        self.wheel_acc = 0.0;
+        // About three lines per wheel notch (120 units of 40 logical pixels).
+        let lines = (dy / 40.0 * 3.0).round() as i32;
+        if lines != 0 {
             tab.emu().scroll_view(lines);
             tab.mark_dirty();
         }
@@ -986,6 +1120,32 @@ impl Panel {
         all
     }
 
+    /// The mouse part of the e2e state: the modes of the program in front and the last reports written.
+    fn mouse_json(&self) -> serde_json::Value {
+        let (tracking, sgr) = match self.tabs.get(self.active) {
+            Some(t) => {
+                let m = t.emu().mode();
+                (
+                    match m.mouse {
+                        MouseTracking::None => "none",
+                        MouseTracking::X10 => "x10",
+                        MouseTracking::Vt200 => "click",
+                        MouseTracking::Drag => "drag",
+                        MouseTracking::Any => "any",
+                    },
+                    m.sgr_mouse,
+                )
+            }
+            None => ("none", false),
+        };
+        serde_json::json!({
+            "tracking": tracking,
+            "sgr": sgr,
+            "reporting": self.mouse.reporting(),
+            "log": self.mouse_log,
+        })
+    }
+
     /// The e2e's view of the panel: each tab's shell, and the screen of the one in front as text.
     pub fn state_json(&self) -> serde_json::Value {
         let tabs: Vec<serde_json::Value> = self
@@ -1038,6 +1198,8 @@ impl Panel {
             // Device pixels: the cell's width and height and the body's padding (the e2e points at cells).
             "cell": cell,
             "conpty": conpty_state(),
+            // The program's mouse modes and the reports written to it (PR 18).
+            "mouse": self.mouse_json(),
         })
     }
 }
