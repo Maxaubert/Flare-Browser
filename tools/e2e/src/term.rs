@@ -686,6 +686,12 @@ fn press(run: &mut Run, kind: i32, button: i32, at: (i64, i64), shift: bool) -> 
     .map(|_| ())
 }
 
+/// Pointer events on the body through the window, as the person's pointer (the body's Slint wiring runs).
+fn body(run: &mut Run, events: Value) -> Result<(), String> {
+    run.cmd(json!({"do": "term-body", "events": events}))
+        .map(|_| ())
+}
+
 /// Waits until the log holds `want` after its first `from` entries; gives the state.
 fn wait_report(run: &mut Run, from: usize, want: &[&str]) -> Result<Value, String> {
     let want: Vec<String> = want.iter().map(|w| (*w).to_string()).collect();
@@ -757,6 +763,35 @@ pub fn mouse(ctx: &Ctx) -> Result<(), String> {
     if panel(&s)["scrolled"] != 0 {
         return Err("the wheel scrolled the view while the program owns the mouse".into());
     }
+    // The same through the window, as the person's pointer: the body's TouchArea maps the kind, the button and the
+    // wheel (term.slint), a left click, a right click and a wheel turn.
+    let from = mouse_log(&s).len();
+    let (a, b) = (at, at2);
+    body(
+        &mut run,
+        json!([
+            {"ev": "move", "x": a.0, "y": a.1},
+            {"ev": "press", "x": a.0, "y": a.1, "button": 0},
+            {"ev": "release", "x": a.0, "y": a.1, "button": 0},
+            {"ev": "move", "x": b.0, "y": b.1},
+            {"ev": "press", "x": b.0, "y": b.1, "button": 2},
+            {"ev": "release", "x": b.0, "y": b.1, "button": 2},
+            {"ev": "wheel", "x": b.0, "y": b.1, "dy": 60},
+            {"ev": "exit"}
+        ]),
+    )?;
+    let s = wait_report(
+        &mut run,
+        from,
+        &[
+            &format!("\\e[<0;5;{r}M"),
+            &format!("\\e[<0;5;{r}m"),
+            &format!("\\e[<2;10;{r}M"),
+            &format!("\\e[<2;10;{r}m"),
+            &format!("\\e[<64;10;{r}M"),
+        ],
+    )?;
+    println!("  through the window: {:?}", &mouse_log(&s)[from..]);
     // Shift: a drag selects and nothing is reported; Ctrl+Shift+C copies the selection.
     let from = mouse_log(&s).len();
     press(&mut run, 0, 0, cell_point(&s, row, 0)?, true)?;
@@ -793,7 +828,7 @@ pub fn mouse(ctx: &Ctx) -> Result<(), String> {
     press(&mut run, 1, -1, cell_point(&s, row, 2)?, false)?;
     press(&mut run, 1, -1, cell_point(&s, row, 3)?, false)?;
     press(&mut run, 2, 0, cell_point(&s, row, 3)?, false)?;
-    wait_report(
+    let s = wait_report(
         &mut run,
         from,
         &[
@@ -803,6 +838,82 @@ pub fn mouse(ctx: &Ctx) -> Result<(), String> {
             &format!("\\e[<0;4;{r}m"),
         ],
     )?;
+    // A drag that loses the window (Slint's cancel): the program gets the release at the last cell, and moves after
+    // it are no drag (PR 18 review).
+    let (c1, c2, c4) = (
+        cell_point(&s, row, 1)?,
+        cell_point(&s, row, 2)?,
+        cell_point(&s, row, 4)?,
+    );
+    let from = mouse_log(&s).len();
+    body(
+        &mut run,
+        json!([
+            {"ev": "move", "x": c1.0, "y": c1.1},
+            {"ev": "press", "x": c1.0, "y": c1.1, "button": 0},
+            {"ev": "move", "x": c2.0, "y": c2.1},
+            {"ev": "exit"}
+        ]),
+    )?;
+    // The release comes with the exit itself, before the pointer is back.
+    let s = wait_report(
+        &mut run,
+        from,
+        &[
+            &format!("\\e[<0;2;{r}M"),
+            &format!("\\e[<32;3;{r}M"),
+            &format!("\\e[<0;3;{r}m"),
+        ],
+    )?;
+    body(
+        &mut run,
+        json!([{"ev": "move", "x": c4.0, "y": c4.1}, {"ev": "exit"}]),
+    )?;
+    std::thread::sleep(Duration::from_millis(300));
+    let s = run.state().unwrap_or(s);
+    if mouse_log(&s).len() != from + 3 || panel(&s)["mouse"]["reporting"] == true {
+        return Err(format!(
+            "after the cancel: {:?}, reporting {}",
+            &mouse_log(&s)[from..],
+            panel(&s)["mouse"]["reporting"]
+        ));
+    }
+    // The grab lost the other way: a right release during a left drag ends Slint's grab, the left release comes
+    // outside the body (over the header), and the pointer comes back: the left press ends there.
+    let from = mouse_log(&s).len();
+    let above = (c1.0, -6);
+    body(
+        &mut run,
+        json!([
+            {"ev": "move", "x": c1.0, "y": c1.1},
+            {"ev": "press", "x": c1.0, "y": c1.1, "button": 0},
+            {"ev": "press", "x": c1.0, "y": c1.1, "button": 2},
+            {"ev": "release", "x": c1.0, "y": c1.1, "button": 2},
+            {"ev": "move", "x": above.0, "y": above.1},
+            {"ev": "release", "x": above.0, "y": above.1, "button": 0},
+            {"ev": "move", "x": c4.0, "y": c4.1},
+            {"ev": "exit"}
+        ]),
+    )?;
+    let s = wait_report(
+        &mut run,
+        from,
+        &[
+            &format!("\\e[<0;2;{r}M"),
+            &format!("\\e[<2;2;{r}M"),
+            &format!("\\e[<2;2;{r}m"),
+            &format!("\\e[<0;2;{r}m"),
+        ],
+    )?;
+    std::thread::sleep(Duration::from_millis(300));
+    let s = run.state().unwrap_or(s);
+    if mouse_log(&s).len() != from + 4 || panel(&s)["mouse"]["reporting"] == true {
+        return Err(format!(
+            "after the lost grab: {:?}, reporting {}",
+            &mouse_log(&s)[from..],
+            panel(&s)["mouse"]["reporting"]
+        ));
+    }
     // 1003: a move with no button is reported (3 + 32).
     clean_line(
         &mut run,
@@ -816,7 +927,14 @@ pub fn mouse(ctx: &Ctx) -> Result<(), String> {
     let from = mouse_log(&s).len();
     press(&mut run, 1, -1, cell_point(&s, row, 6)?, false)?;
     let s = wait_report(&mut run, from, &[&format!("\\e[<35;7;{}M", row + 1)])?;
-    let _ = s;
+    // A hover move through the window too.
+    let h = cell_point(&s, row, 9)?;
+    let from = mouse_log(&s).len();
+    body(
+        &mut run,
+        json!([{"ev": "move", "x": h.0, "y": h.1}, {"ev": "exit"}]),
+    )?;
+    wait_report(&mut run, from, &[&format!("\\e[<35;10;{}M", row + 1)])?;
     // The program lets the mouse go: a drag selects again, the wheel scrolls the view, nothing is reported.
     let s = clean_line(
         &mut run,
@@ -889,8 +1007,13 @@ fn close_round(run: &mut Run, where_: &str, pids: &[u64], keep_row: &str) -> Res
         WAIT,
         |s| term(s)["close"]["tip"] == "Close panel",
     )?;
-    run.cmd(json!({"do": "term-close-hover", "off": true}))?;
-    run.cmd(json!({"do": "term-close-click"}))?;
+    // Docked, the pointer leaves the button first (the main window goes on getting the person's moves). Detached,
+    // it stays on the button through the click, as a person's does: the window hides under it.
+    let detached = where_ == "detached";
+    if !detached {
+        run.cmd(json!({"do": "term-close-hover", "off": true}))?;
+    }
+    run.cmd(json!({"do": "term-close-click", "stay": detached}))?;
     let s = run.wait_for(&format!("{where_}: the panel hidden"), WAIT, |s| {
         term(s)["open"] == false
     })?;
@@ -916,6 +1039,15 @@ fn close_round(run: &mut Run, where_: &str, pids: &[u64], keep_row: &str) -> Res
             "{where_}: reopened with other shells: {:?} -> {:?}",
             pids,
             shell_pids(&s)
+        ));
+    }
+    // The close button's tooltip went with the panel: it is not on at the reopen.
+    std::thread::sleep(Duration::from_millis(300));
+    let s = run.state().ok_or("no state")?;
+    if term(&s)["close"]["tip"] != "" {
+        return Err(format!(
+            "{where_}: the close button's tooltip shows at the reopen: {}",
+            term(&s)["close"]
         ));
     }
     Ok(())
@@ -990,11 +1122,15 @@ fn helper_batch(dir: &std::path::Path, exe: &str) -> String {
         "@echo off\r\n\
 setlocal\r\n\
 echo %FB_HELPER_TOKEN%> \"{d}\\token.out\"\r\n\
+for %%P in (claude) do set \"FB_SHIM_SH=%%~dp$PATH:P\"\r\n\
+set \"FB_SHIM_SH=%FB_SHIM_SH%claude\"\r\n\
 \"{exe}\" --helper-hook < nul > \"{d}\\hook.out\"\r\n\
 \"{exe}\" --helper-mcp < \"{d}\\mcp.in\" > \"{d}\\mcp.out\"\r\n\
 set \"FB_HELPER_CLAUDE={d}\\fake\\claude.cmd\"\r\n\
 call claude hello world > \"{d}\\shim.out\"\r\n\
 call claude mcp list > \"{d}\\plain.out\"\r\n\
+if exist \"{sh}\" \"{sh}\" \"%FB_SHIM_SH%\" hello \"two words\" > \"{d}\\sh-shim.out\"\r\n\
+if exist \"{sh}\" \"{sh}\" \"%FB_SHIM_SH%\" mcp list > \"{d}\\sh-plain.out\"\r\n\
 set \"FB_HELPER_TOKEN=00{token_pad}\"\r\n\
 \"{exe}\" --helper-hook < nul > \"{d}\\bad-token.out\"\r\n\
 endlocal\r\n\
@@ -1002,9 +1138,13 @@ setlocal\r\n\
 set \"FB_HELPER_PID=4\"\r\n\
 \"{exe}\" --helper-hook < nul > \"{d}\\bad-pid.out\"\r\n\
 endlocal\r\n",
-        token_pad = "0".repeat(62)
+        token_pad = "0".repeat(62),
+        sh = GIT_SH,
     )
 }
+
+/// Git's `sh`, which runs the `claude` shim for Git Bash (the e2e runs it when it is there).
+const GIT_SH: &str = r"C:\Program Files\Git\bin\sh.exe";
 
 /// `term-helper` (PR 18): the browsing helper. Every shell gets the pipe, the pid and the token; the hook tells the
 /// front tab's title and address; the MCP server reads the page's text, the tabs and a picture; a wrong token or
@@ -1160,6 +1300,31 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     if plain.trim() != "ARGS: mcp list" {
         return Err(format!("the shim passed `mcp list` as {plain:?}"));
     }
+    // The sh shim (Git Bash), run with Git's sh against the same fake claude: cygpath, then exec of a .cmd.
+    if std::path::Path::new(GIT_SH).is_file() {
+        let sh = got(&dir, "sh-shim.out");
+        let want = format!(
+            "--mcp-config \"{}\"",
+            hdir.join("mcp.json")
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        );
+        if !sh.starts_with("ARGS: ")
+            || !sh.contains(&want)
+            || !sh.contains("--append-system-prompt-file")
+            || !sh.trim_end().ends_with("hello \"two words\"")
+        {
+            return Err(format!("the sh shim: {sh:?} (want {want})"));
+        }
+        let plain = got(&dir, "sh-plain.out");
+        if plain.trim() != "ARGS: mcp list" {
+            return Err(format!("the sh shim passed `mcp list` as {plain:?}"));
+        }
+        println!("  the sh shim runs under Git's sh");
+    } else {
+        println!("  no Git sh at {GIT_SH}: the sh shim not run");
+    }
     // The token is in no file of the profile but the test's own.
     let token = got(&dir, "token.out").trim().to_string();
     if token.len() != 64 {
@@ -1296,7 +1461,7 @@ cd /d \"{d}\"\r\n\
 set ANTHROPIC_API_KEY=\r\n\
 set \"FB_HELPER_CLAUDE={}\"\r\n\
 call claude -p \"Call the current_page tool, then answer in one line: the page title from the prompt note, a bar, then the first sentence of the page text.\" --setting-sources local --strict-mcp-config --no-session-persistence --output-format stream-json --verbose < nul > \"{d}\\live.out\" 2> \"{d}\\live.err\"\r\n\
-call claude -p \"Do not call any tool. Reply with only the page title that the Flare Browser note in this prompt gives.\" --setting-sources local --strict-mcp-config --no-session-persistence --output-format json < nul > \"{d}\\live2.out\" 2>> \"{d}\\live.err\"\r\n\
+call claude -p \"Do not call any tool. Reply with only the page title that the Flare Browser note in this prompt gives.\" --setting-sources local --strict-mcp-config --no-session-persistence --output-format stream-json --verbose < nul > \"{d}\\live2.out\" 2>> \"{d}\\live.err\"\r\n\
 endlocal\r\n",
         claude.display()
     );
@@ -1349,12 +1514,34 @@ endlocal\r\n",
     if !result.contains("fb-e2e boot") || !result.contains("Flare Browser e2e boot page") {
         return Err(format!("the live answer: {result:?}"));
     }
-    // The second run calls no tool: the title can only come from the prompt hook's note.
-    let two: Value = serde_json::from_str(got(dir, "live2.out").trim()).unwrap_or_default();
-    let title = two["result"].as_str().unwrap_or_default();
-    println!("  live: the hook's title alone: {title:?}");
+    // The second run calls no tool: the title can only come from the prompt hook's note. Any tool call fails it.
+    let two: Vec<Value> = got(dir, "live2.out")
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let calls: Vec<String> = two
+        .iter()
+        .filter(|e| e["type"] == "assistant")
+        .filter_map(|e| e["message"]["content"].as_array())
+        .flatten()
+        .filter(|b| b["type"] == "tool_use")
+        .map(|b| b["name"].as_str().unwrap_or_default().to_string())
+        .collect();
+    let title = two
+        .iter()
+        .rev()
+        .find(|e| e["type"] == "result")
+        .and_then(|e| e["result"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    println!("  live: the hook's title alone: {title:?}; tool calls {calls:?}");
+    if !calls.is_empty() {
+        return Err(format!(
+            "the second run called tools, so the title may not be the hook's: {calls:?}"
+        ));
+    }
     if !title.contains("fb-e2e boot") {
-        return Err(format!("the hook's note did not reach Claude: {two}"));
+        return Err(format!("the hook's note did not reach Claude: {title:?}"));
     }
     Ok(())
 }

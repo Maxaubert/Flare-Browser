@@ -789,7 +789,10 @@ Scope:
     cleaned, fenced, 20000 characters by default, up to 100000), `list_tabs`, `screenshot` (PNG up to 1600 px), and
     `open_tab` and `navigate` only with `settings.json` `"helper": {"allow_navigation": true}` (off by default,
     http and https only, never pre-allowed).
-  - The page's text comes from one fixed script of the app; nothing a caller sends is ever run in a page.
+  - The page's text comes from one fixed script of the app; nothing a caller sends is ever run in a page. The script
+    gives only the text, its length and the selection: the address and title come from the browser's own tab state
+    (a page can change what a script in its world returns). The fence's words are taken out of every field a page
+    writes (text, title, selection, address, tab titles).
 - (2) xterm mouse reporting in the panel, as Flare does it: modes 1000, 1002, 1003 and 1006 (SGR); clicks, drags, motion
   and the wheel go to the app at the cell under the pointer at any scale; Shift held keeps the selection; Ctrl+click on a
   link still opens it. The routing is `crates/fb/src/term_mouse.rs`; the encoders are `fb_term`'s.
@@ -800,22 +803,31 @@ Tests:
 - Unit: `helper.rs` (cleaning, the fence a page cannot close, the cut flag, the token check, the wire format, the hook's
   note, the files, the shims' pass-through, finding the real `claude` past the shims, MCP `initialize`, `tools/list`
   by the navigation setting, `tools/call`); `helper_host.rs` (navigation off unless set, random tokens, the picture
-  shrunk); `fb_win::helper_pipe` (round trip, wrong pid and identity refused, size caps, timeouts, concurrent clients,
-  the pipe name); `term_mouse.rs` (12 tests of the routing: report or select by mode and Shift, drags and motion by
-  mode, the wheel's reports, arrows on the alternate screen, notches); the e2e command parsing.
+  shrunk); `fb_win::helper_pipe` (round trip, wrong pid and identity refused, a request over the size cap never
+  handled, clients that never write freed at the read deadline, clients that never read freed at the write deadline
+  with a small and a large answer, concurrent clients, the pipe name); `helper_cli.rs` (the MCP reader: a line one
+  byte over the cap and a much longer one answered -32600 without eating the next message); `term_mouse.rs` (the
+  routing: report or select by mode and Shift, drags and motion by mode, a cancel releasing every reported button,
+  the wheel's reports, arrows on the alternate screen, notches); the e2e command parsing.
 - E2E `term-helper`: from a batch run in the panel's own shell, the hook names the boot page's title and address; a wrong
   token and a wrong pid get nothing; the MCP server lists three tools, reads the page's text, the tabs and a PNG, and
   refuses `navigate`; the panel's PowerShell resolves `claude` to the shim; the shim adds its flags to a fake `claude`
-  and passes `claude mcp list` through; the token is in no file of the profile. A second run with navigation on lists
+  and passes `claude mcp list` through, and so does the sh shim under Git's `sh` (when Git is there); the token is in
+  no file of the profile. A second run with navigation on lists
   five tools, refuses a `file:` address, navigates the front tab and opens a tab.
 - E2E `term-mouse`: the modes reach the emulator through ConPTY; SGR reports for left and right clicks, wheel, drag and
-  motion; Shift selects; with the modes off a drag selects again.
+  motion; Shift selects; with the modes off a drag selects again. Through the window (`term-body`, real Slint pointer
+  events, so the body's TouchArea wiring runs): a left click, a right click, a wheel turn and a hover move; a drag that
+  loses the window gets its release at the last cell and no drag after it; a left drag whose grab a right release ended
+  gets its release when the pointer comes back.
 - E2E `term-close`: the X hides the panel docked right, bottom, left and detached, with its tooltip; the shells keep
-  their pids and the screen comes back.
+  their pids and the screen comes back; detached, the pointer stays on the X through the click (no exit sent) and the
+  tooltip is still not on at the reopen (Slint drops the hidden window's hover itself).
 - By hand (`FB_E2E_LIVE_CLAUDE=<claude.exe>` with `term-helper`; a short model call): the real Claude Code through the
   shim, with only the helper's settings and server (`--setting-sources local --strict-mcp-config`,
   `--no-session-persistence`). Run 2026-12-06 with Claude Code 2.1.337: the server connected, the three tools named
-  and allowed, `current_page` called, and a run that called no tool named the title from the hook's note.
+  and allowed, `current_page` called, and a run that called no tool named the title from the hook's note. The second
+  run now reads `stream-json` and fails on any `tool_use` (not run again after that change).
 
 Known gaps:
 - Mode 1015 (urxvt) is not done: Flare has no encoder for it either.
@@ -827,6 +839,10 @@ Known gaps:
 - Flare's own `browser_*` tools can load in the same session when Flare's plugin is on; the note and the names tell
   them apart.
 - The close button's tooltip in the detached window shows at once, with no delay.
+- An interactive `claude` start through the shim (no `-p`) was not run: only print mode was. `claude --help` (2.1.337)
+  names `--append-system-prompt-file` only in the `--bare` text; Max's first `claude` in the panel is that check.
+- A right or middle press whose release Slint loses (a left release ends the grab first) is ended only by the next
+  press or a cancel: Slint's `pressed` follows the left button alone.
 
 Acceptance checks:
 - The gates of build rule 11 pass; `term-helper`, `term-mouse`, `term-close` and the other `term-*` scenarios pass.
