@@ -812,7 +812,7 @@ mod tests {
 
     #[test]
     fn the_files_point_at_the_exe() {
-        let exe = Path::new(r"C:\Program Files\Flare Browser\FlareBrowser.exe");
+        let exe = Path::new(r"C:\Apps\FB Test\FlareBrowser.exe");
         let m: Value = serde_json::from_str(&mcp_json(exe)).unwrap();
         assert_eq!(
             m["mcpServers"]["flare-browser"]["command"],

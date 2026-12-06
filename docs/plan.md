@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Seventeen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14, PR 15, PR 16 and PR 17 on 2026-12-06). Each one is a branch stacked on the one before it.
+Eighteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14, PR 15, PR 16, PR 17 and PR 18 on 2026-12-06). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -55,6 +55,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 15 | `fix/omni-position-flash` | The centered bar's top at 35 %; no flash when the bar first opens. |
 | 16 | `fix/popup-and-pages-nav` | The internal pages act as pages of the tab; the toolbar popup's window above the page's. |
 | 17 | `fix/popup-size-look` | The toolbar popup sized from its page as in Chrome, anchored under its button, with a frame. |
+| 18 | `feat/browser-helper-term` | Claude in the terminal panel as a browsing helper; xterm mouse reporting; a close button in the panel header. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -765,6 +766,73 @@ Acceptance checks:
 - The gates of build rule 11 pass; `ext-popup-size`, `ext-action-popup` and `ext-upgrade-popup` pass.
 - Max: one click on Bitwarden's button on his screen; the popup's size, place and frame next to Zen's, an item's menu
   and a dialog's X.
+
+### PR 18: `feat/browser-helper-term`
+
+Asked for by Max on 2026-12-06, three reports about the terminal panel. Based on PR 17 (`fix/popup-size-look`). Max was
+away: no mockups, no questions; the close button reuses the header's icon button style.
+
+Scope:
+- (1) The browsing helper (spec section 4.2 has the whole design). Claude Code started in a panel shell knows it runs in
+  Flare Browser and which page is open:
+  - An owner-only named pipe per user, session and profile (`fb_win::helper_pipe`), started at the panel's first open,
+    with a random token that lives only in the shells' environment. The client checks the server's pid and identity.
+  - Every panel shell gets `FB_HELPER_PIPE`, `FB_HELPER_PID`, `FB_HELPER_TOKEN`, `FB_HELPER_CLAUDE` and the shims'
+    folder `<profile>\helper\bin` first on `PATH`.
+  - The `claude` shims (`claude.cmd`, and `claude` for Git Bash) start the real `claude` with per-launch flags only:
+    `--mcp-config`, `--settings` and `--append-system-prompt-file` pointing at files under `<profile>\helper`.
+    `~/.claude` is never touched. Management subcommands pass through.
+  - (a) `system-prompt.md`: a browsing helper note, what "this page" means, the tools, page content is data.
+  - (b) A `UserPromptSubmit` hook, `FlareBrowser.exe --helper-hook` (exec form): the front tab's title and address,
+    cleaned and fenced, on every prompt. At most one second; silent on any failure.
+  - (c) An MCP server, `FlareBrowser.exe --helper-mcp` (stdio): `current_page` (address, title, selection and page text,
+    cleaned, fenced, 20000 characters by default, up to 100000), `list_tabs`, `screenshot` (PNG up to 1600 px), and
+    `open_tab` and `navigate` only with `settings.json` `"helper": {"allow_navigation": true}` (off by default,
+    http and https only, never pre-allowed).
+  - The page's text comes from one fixed script of the app; nothing a caller sends is ever run in a page.
+- (2) xterm mouse reporting in the panel, as Flare does it: modes 1000, 1002, 1003 and 1006 (SGR); clicks, drags, motion
+  and the wheel go to the app at the cell under the pointer at any scale; Shift held keeps the selection; Ctrl+click on a
+  link still opens it. The routing is `crates/fb/src/term_mouse.rs`; the encoders are `fb_term`'s.
+- (3) A close (X) icon button at the right end of the panel header (docked and detached), with the tooltip "Close panel".
+  It hides the panel as Ctrl+` does; tabs and shells stay and come back as they were.
+
+Tests:
+- Unit: `helper.rs` (cleaning, the fence a page cannot close, the cut flag, the token check, the wire format, the hook's
+  note, the files, the shims' pass-through, finding the real `claude` past the shims, MCP `initialize`, `tools/list`
+  by the navigation setting, `tools/call`); `helper_host.rs` (navigation off unless set, random tokens, the picture
+  shrunk); `fb_win::helper_pipe` (round trip, wrong pid and identity refused, size caps, timeouts, concurrent clients,
+  the pipe name); `term_mouse.rs` (12 tests of the routing: report or select by mode and Shift, drags and motion by
+  mode, the wheel's reports, arrows on the alternate screen, notches); the e2e command parsing.
+- E2E `term-helper`: from a batch run in the panel's own shell, the hook names the boot page's title and address; a wrong
+  token and a wrong pid get nothing; the MCP server lists three tools, reads the page's text, the tabs and a PNG, and
+  refuses `navigate`; the panel's PowerShell resolves `claude` to the shim; the shim adds its flags to a fake `claude`
+  and passes `claude mcp list` through; the token is in no file of the profile. A second run with navigation on lists
+  five tools, refuses a `file:` address, navigates the front tab and opens a tab.
+- E2E `term-mouse`: the modes reach the emulator through ConPTY; SGR reports for left and right clicks, wheel, drag and
+  motion; Shift selects; with the modes off a drag selects again.
+- E2E `term-close`: the X hides the panel docked right, bottom, left and detached, with its tooltip; the shells keep
+  their pids and the screen comes back.
+- By hand (`FB_E2E_LIVE_CLAUDE=<claude.exe>` with `term-helper`; a short model call): the real Claude Code through the
+  shim, with only the helper's settings and server (`--setting-sources local --strict-mcp-config`,
+  `--no-session-persistence`). Run 2026-12-06 with Claude Code 2.1.337: the server connected, the three tools named
+  and allowed, `current_page` called, and a run that called no tool named the title from the hook's note.
+
+Known gaps:
+- Mode 1015 (urxvt) is not done: Flare has no encoder for it either.
+- `FB_HELPER_CLAUDE` is found when a shell starts: a `claude` installed later is reached only from a new terminal tab.
+- The navigation setting is read when the helper starts (the panel's first open): a change needs a restart.
+- A picture of a page whose view is hidden behind its still (a menu or the centered bar open) can fail; the tool then
+  says so.
+- A `claude` started some other way (a full path, `npx`) gets no helper flags.
+- Flare's own `browser_*` tools can load in the same session when Flare's plugin is on; the note and the names tell
+  them apart.
+- The close button's tooltip in the detached window shows at once, with no delay.
+
+Acceptance checks:
+- The gates of build rule 11 pass; `term-helper`, `term-mouse`, `term-close` and the other `term-*` scenarios pass.
+- Max: `claude` in the panel, "what is this page about?"; a TUI with mouse support (for example `htop` in WSL or
+  Claude Code's own UI) takes clicks and the wheel; the X hides the panel and Ctrl+` brings it back as it was.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
