@@ -210,9 +210,9 @@ pub enum Cmd {
     /// The sidebar's collapse button, its slide held at once `ms` into its time (a slide is shorter than a
     /// command's round trip) (PR 11).
     SidebarAt(u32),
-    /// A left click through the window on the address row's "Add to Flare Browser" button, at the middle of the
-    /// box the bar draws it in, so its TouchArea and callback run (PR 11). No click while it is hidden or 0 wide.
-    StoreAdd,
+    /// A left click through the window on the extensions' dialog's yes button ("yes": true) or its Cancel, at the
+    /// middle of the box it is drawn in, so its TouchArea and callback run (PR 14). No click while it is closed.
+    DialogClick(bool),
     /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
     ExtGet,
     /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
@@ -375,7 +375,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             ms => Some(u32::try_from(ms.as_u64()?).ok()?),
         }),
         "sidebar-at" => Cmd::SidebarAt(u32::try_from(v["ms"].as_u64()?).ok()?),
-        "store-add" => Cmd::StoreAdd,
+        "dialog-click" => Cmd::DialogClick(v["yes"].as_bool()?),
         "ext-get" => Cmd::ExtGet,
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
         _ => return None,
@@ -438,8 +438,19 @@ impl Hook {
     pub fn write(&self, state: &Value) {
         let tmp = self.dir.join("state.json.tmp");
         let text = serde_json::to_string_pretty(state).unwrap_or_default();
-        let done = std::fs::write(&tmp, text)
-            .and_then(|()| std::fs::rename(&tmp, self.dir.join(STATE_FILE)));
+        // The runner may hold the file open for a moment as it reads it: the swap is tried again a few times, or
+        // the last state would stay unwritten until something else changes.
+        let mut done = Ok(());
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            done = std::fs::write(&tmp, &text)
+                .and_then(|()| std::fs::rename(&tmp, self.dir.join(STATE_FILE)));
+            if done.is_ok() {
+                break;
+            }
+        }
         if let Err(e) = done {
             log::warn!("e2e: the state could not be written: {e}");
         }
@@ -484,6 +495,27 @@ pub struct Park {
     pub ex_style: u32,
     pub foreground: bool,
     pub problems: Vec<String>,
+}
+
+/// The extensions' dialog as the e2e reads it (PR 14).
+fn dialog_json(d: Option<&crate::extensions::DialogView>) -> Value {
+    use crate::extensions::DialogView;
+    match d {
+        None => Value::Null,
+        Some(DialogView::Getting) => json!({"mode": "getting"}),
+        Some(DialogView::Prompt(p)) => json!({
+            "mode": "prompt",
+            "id": p.id,
+            "name": p.name,
+            "version": p.version,
+            "warnings": p.warnings,
+            "replaces": p.replaces,
+        }),
+        Some(DialogView::Remove { id, name, .. }) => {
+            json!({"mode": "remove", "id": id, "name": name})
+        }
+        Some(DialogView::Failed(why)) => json!({"mode": "failed", "error": why}),
+    }
 }
 
 fn probe_json(probe: Option<&ControllerProbe>) -> Value {
@@ -560,11 +592,14 @@ pub struct UiFacts {
     /// The tools' left end (the extensions button), their right end (the terminal button) and where the window
     /// buttons start (logical pixels, window coordinates) (PR 11).
     pub tools: (f32, f32, f32),
-    /// The address row shows "Add to Flare Browser" (PR 11).
-    pub store_add: bool,
-    /// The Add button's box and the address row's right end, and the "Get extensions" button's box (logical
-    /// pixels, window coordinates; x, y, width, height) (PR 11).
-    pub store_btn: [f32; 4],
+    /// The extensions' dialog (PR 14): drawn, it holds the keys, its yes and Cancel buttons' boxes, and the added
+    /// bubble is drawn (logical pixels, window coordinates; x, y, width, height).
+    pub dialog_drawn: bool,
+    pub dialog_focused: bool,
+    pub dialog_yes: [f32; 4],
+    pub dialog_no: [f32; 4],
+    pub bubble_drawn: bool,
+    /// The address row's right end, and the "Get extensions" button's box (PR 11).
     pub bar_right: f32,
     pub ext_get_btn: [f32; 4],
     /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
@@ -801,12 +836,23 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         "busy": x.busy(),
         "message": x.message().map(|(err, text)| json!({"error": err, "text": text})),
         "prompt": x.prompt().map(|p| json!({
+            "id": p.id,
             "name": p.name,
             "version": p.version,
+            "warnings": p.warnings,
             "permissions": p.permissions,
             "signed": p.signed,
             "replaces": p.replaces,
+            "icon": p.icon.as_ref().map(|i| i.to_string_lossy().into_owned()),
         })),
+        "dialog": dialog_json(x.dialog().as_ref()),
+        "dialog_drawn": ui.dialog_drawn,
+        "dialog_focused": ui.dialog_focused,
+        "dialog_yes": ui.dialog_yes,
+        "dialog_no": ui.dialog_no,
+        "bubble": shell.view().ext_bubble,
+        "bubble_drawn": ui.bubble_drawn,
+        "stages": x.stages(),
         "buttons": x.buttons().iter().map(|b| json!({
             "id": b.id,
             "title": b.title,
@@ -817,8 +863,7 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         "scale": ui.scale,
         "store_on": shell.store().is_some(),
         "store_page": shell.store_page(),
-        "store_add_shown": ui.store_add,
-        "store_btn": ui.store_btn,
+        "store_bridged": shell.store_bridged(),
         "bar_right": ui.bar_right,
         "get_btn": ui.ext_get_btn,
         "popup": popup.map(|(tab, id, a)| json!({
@@ -850,6 +895,14 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["active"] = json!(shell.active());
     v["active_index"] = json!(shell.active().and_then(|a| shell.tabs().index_of(a)));
     v["mru"] = json!(shell.tabs().mru());
+    // The shows and hides of the tabs' views, in order (PR 14: no other tab shows on the way to a new one).
+    v["shown_log"] = json!(
+        shell
+            .shown_log()
+            .iter()
+            .map(|(n, tab, on)| json!([n, tab, on]))
+            .collect::<Vec<_>>()
+    );
     v["walking"] = json!(shell.walking());
     v["controllers"] = json!(web.controllers());
     let sc = shell.sleep_config();

@@ -1,7 +1,7 @@
 // The address row (copied from the `WebBar` of Flare's `panel.slint`, adapted): back, forward, reload (stop
 // while a page loads), the address field with the page's security mark, merged with the window's title bar
 // (spec section 13). Enter opens what is typed; Escape puts the page's address back and hands the keys to
-// the page. On a Chrome Web Store detail page, an "Add to Flare Browser" button follows the field (PR 11).
+// the page. The store's own Add button installs (PR 14), so the row has no button of its own for it.
 // The tools (`ToolRow`, PR 11) sit apart at the row's right end, next to the window buttons: the pinned
 // extensions' buttons and the extensions button (PR 9), the shield button (PR 7) with the page's blocked count,
 // the downloads button (PR 6) with a small mark while downloads run, and the terminal button (PR 8).
@@ -112,19 +112,12 @@ export component WebBar inherits Rectangle {
     // The page may be bookmarked, and is (the star at the field's end).
     in property <bool> can-star;
     in property <bool> starred;
-    // The page in front is a Chrome Web Store detail page: the "Add to Flare Browser" button shows (PR 11).
-    in property <bool> store-add;
     in-out property <string> draft;
     out property <bool> input-has-focus: input.has-focus;
     // The field's place in the window and its width, for the suggestion list under it.
     out property <length> field-x: field.absolute-position.x;
     out property <length> field-w: field.width;
-    // The "Add to Flare Browser" button's box in the window and the bar's right end, for the e2e's click and its
-    // place check.
-    out property <length> store-btn-x: store-btn.absolute-position.x;
-    out property <length> store-btn-y: store-btn.absolute-position.y;
-    out property <length> store-btn-w: store-btn.width;
-    out property <length> store-btn-h: store-btn.height;
+    // The bar's right end, for the e2e's place check.
     out property <length> bar-right: root.absolute-position.x + root.width;
     callback back();
     callback forward();
@@ -139,11 +132,8 @@ export component WebBar inherits Rectangle {
     callback suggest-move(int);
     callback blurred();
     callback star-clicked();
-    callback store-add-clicked();
     // Nothing draws past the bar's end, under the tools (a narrow window).
     clip: true;
-    // The store button says only "Add" when its full label would leave the field less than 160 px.
-    property <bool> store-short: root.width - (reload-btn.x + reload-btn.width) - Px.snap(8px) * 3 - store-full.preferred-width - Px.snap(20px) < Px.snap(160px);
     public function focus-address() { input.focus(); input.select-all(); }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
@@ -189,7 +179,7 @@ export component WebBar inherits Rectangle {
     field := Rectangle {
         x: reload-btn.x + reload-btn.width + Px.snap(8px);
         y: (parent.height - self.height) / 2;
-        width: max(0px, parent.width - self.x - Px.snap(8px) - (root.store-add ? store-btn.width + Px.snap(8px) : 0px));
+        width: max(0px, parent.width - self.x - Px.snap(8px));
         height: Px.snap(26px);
         background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
         border-radius: Theme.radius-row;
@@ -307,41 +297,6 @@ export component WebBar inherits Rectangle {
             y: parent.height - Px.hair() * 2;
             height: Px.hair() * 2;
             background: Theme.accent.with-alpha(0.6);
-        }
-    }
-    // On a Chrome Web Store detail page (PR 11): installs the page's extension through the usual prompt. It is the
-    // browser's own button, so it works whatever the store's page says ("Switch to Chrome"). Labelled: no tooltip.
-    store-btn := Rectangle {
-        x: field.x + field.width + Px.snap(8px);
-        y: (parent.height - self.height) / 2;
-        width: store-label.preferred-width + Px.snap(20px);
-        height: Px.snap(26px);
-        visible: root.store-add;
-        border-radius: Theme.radius-row;
-        background: store-ta.pressed ? Theme.accent.darker(0.2) : store-ta.has-hover ? Theme.accent.brighter(0.12) : Theme.accent;
-        accessible-role: button;
-        accessible-label: "Add to Flare Browser";
-        accessible-action-default => { root.store-add-clicked(); }
-        // The full label's width, measured even while the short one shows.
-        store-full := Text {
-            visible: false;
-            text: "Add to Flare Browser";
-            font-family: Theme.font-ui;
-            font-size: 12px;
-            font-weight: 600;
-        }
-        store-label := Text {
-            text: root.store-short ? "Add" : "Add to Flare Browser";
-            font-family: Theme.font-ui;
-            font-size: 12px;
-            font-weight: 600;
-            color: #ffffff;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        store-ta := TouchArea {
-            enabled: root.store-add;
-            clicked => { root.store-add-clicked(); }
         }
     }
 }

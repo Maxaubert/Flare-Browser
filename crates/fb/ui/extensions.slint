@@ -1,7 +1,7 @@
 // The extensions page (PR 9; its design PR 12): over the page area, as the shield page is, so the page is covered
-// by its still while it shows (spec section 3). "Get extensions" opens the Chrome Web Store in a tab (PR 11; its
-// pages then offer "Add to Flare Browser" in the address row). A field takes a store link or id, or the full path
-// of a folder, .crx or .zip file. The install prompt lists what the extension asks for before anything is installed.
+// by its still while it shows (spec section 3). "Get extensions" opens the Chrome Web Store in a tab (PR 11; the
+// store's own Add to Chrome button installs, PR 14). A field takes a store link or id, or the full path of a folder,
+// .crx or .zip file. The install prompt is the dialog over the page (ext_dialog.slint).
 // Each row: the extension's icon, name and version, where it came from, its permissions, labelled buttons (no
 // tooltips) to pin its button, open its options and remove it, and a switch to turn it on or off.
 import { Theme, Px, Motion } from "theme.slint";
@@ -57,18 +57,12 @@ export component ExtensionsPage inherits Rectangle {
     in property <string> message;
     in property <bool> message-error;
     in property <bool> busy;
-    // The install prompt: shown with its extension's name, version, source and permissions.
-    in property <bool> prompt-shown;
-    in property <string> prompt-title;
-    in property <string> prompt-source;
-    in property <[string]> prompt-permissions;
     in-out property <string> field;
     // Install by store id is on (a normal run; an e2e run only with its local store).
     in property <bool> store-on;
     callback get-extensions();
     property <string> placeholder: root.store-on ? "A Chrome Web Store link, or the full path of a folder, .crx or .zip file" : "The full path of a folder, .crx or .zip file";
     callback install(string);
-    callback confirm(bool);
     callback toggle(int);
     callback pin(int);
     callback options(int);
@@ -153,88 +147,14 @@ export component ExtensionsPage inherits Rectangle {
             Rectangle { height: 8px; }
             Text {
                 text: root.message != "" ? root.message
-                    : root.store-on ? "Find an extension in the Chrome Web Store, then press \"Add to Flare Browser\" next to the address."
+                    : root.store-on ? "Press Get extensions, then Add to Chrome on an extension's page in the store."
                     : "Extensions load from a folder with a manifest.json, or from a packed .crx or .zip file.";
                 font-family: Theme.font-ui;
                 font-size: 12px;
                 color: root.message-error ? Ink.danger : Theme.dim;
                 wrap: word-wrap;
             }
-            if root.prompt-shown: VerticalLayout {
-                padding-top: 16px;
-                Rectangle {
-                    background: Theme.side-flat;
-                    border-radius: 10px;
-                    border-width: Px.hair();
-                    border-color: Theme.accent.with-alpha(0.45);
-                    drop-shadow-offset-y: 8px;
-                    drop-shadow-blur: 24px;
-                    drop-shadow-color: #00000070;
-                    VerticalLayout {
-                        padding: 18px;
-                        spacing: 6px;
-                        Text {
-                            text: "Add " + root.prompt-title + "?";
-                            font-family: Theme.font-ui;
-                            font-size: 15px;
-                            font-weight: 600;
-                            color: Theme.text;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: root.prompt-source;
-                            font-family: Theme.font-ui;
-                            font-size: 12px;
-                            color: Theme.dim;
-                            wrap: word-wrap;
-                        }
-                        Rectangle { height: 6px; }
-                        Text {
-                            text: root.prompt-permissions.length == 0 ? "It asks for no permissions." : "It will be able to:";
-                            font-family: Theme.font-ui;
-                            font-size: 12.5px;
-                            font-weight: 600;
-                            color: Theme.text-soft;
-                        }
-                        for p in root.prompt-permissions: HorizontalLayout {
-                            spacing: 8px;
-                            VerticalLayout {
-                                padding-top: 2px;
-                                Icon {
-                                    size: 13px;
-                                    path: Glyphs.check;
-                                    ink: Theme.accent;
-                                    stroke-units: 2.2;
-                                }
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: p;
-                                font-family: Theme.font-ui;
-                                font-size: 12.5px;
-                                color: Theme.text-soft;
-                                wrap: word-wrap;
-                            }
-                        }
-                        Rectangle { height: 8px; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            TextButton {
-                                kind: 1;
-                                label: "Add extension";
-                                clicked => { root.confirm(true); }
-                            }
-                            TextButton {
-                                kind: 2;
-                                label: "Cancel";
-                                clicked => { root.confirm(false); }
-                            }
-                        }
-                    }
-                }
-            }
-            if root.rows.length == 0 && !root.prompt-shown: EmptyState {
+            if root.rows.length == 0: EmptyState {
                 glyph: Glyphs.puzzle;
                 title: "No extensions yet";
                 line: root.store-on ? "Press Get extensions to browse the Chrome Web Store, or install one from a file above." : "Paste the full path of an extension's folder, .crx or .zip file above.";

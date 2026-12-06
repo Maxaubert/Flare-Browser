@@ -31,6 +31,7 @@ mod shield;
 mod side_slide;
 mod site_icons;
 mod sleep_settings;
+mod store_page;
 mod term;
 mod term_glue;
 
@@ -298,6 +299,9 @@ struct Ctl {
     /// motion) lives through an update: changed rows are set in place ([`set_rows`]).
     download_model: Rc<slint::VecModel<DownloadItem>>,
     ext_model: Rc<slint::VecModel<ExtRowItem>>,
+    /// The toolbar's extension buttons: set in place, so a popup opening does not make new buttons under the
+    /// pointer (their hover would start a tooltip, whose still closed the popup again, PR 14).
+    ext_button_model: Rc<slint::VecModel<ExtButtonItem>>,
     history_model: Rc<slint::VecModel<HistRow>>,
     bookmark_model: Rc<slint::VecModel<BookmarkItem>>,
     /// The decoded still, by its count.
@@ -551,6 +555,21 @@ impl Ctl {
                         self.shell.focus_popup();
                     }
                 }
+                UiAct::FocusDialog => {
+                    if let Some(app) = self.app.upgrade() {
+                        if !self.e2e {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The dialog shows first, so it can take the keys.
+                        app.set_ext_dialog_open(true);
+                        app.invoke_focus_ext_dialog();
+                    }
+                }
             }
         }
         self.sync();
@@ -672,20 +691,6 @@ impl Ctl {
         app.set_ext_message(text.as_str().into());
         app.set_ext_message_error(error);
         app.set_ext_busy(x.busy());
-        let prompt = x.prompt();
-        app.set_ext_prompt_shown(prompt.is_some());
-        if let Some(p) = prompt {
-            let title = match &p.replaces {
-                Some(old) => format!("{} {} (replaces {old})", p.name, p.version),
-                None => format!("{} {}", p.name, p.version),
-            };
-            app.set_ext_prompt_title(title.as_str().into());
-            let source = format!("From {}, {}", p.source, p.signing);
-            app.set_ext_prompt_source(source.as_str().into());
-            let perms: Vec<slint::SharedString> =
-                p.permissions.iter().map(|p| p.as_str().into()).collect();
-            app.set_ext_prompt_permissions(slint::ModelRc::new(slint::VecModel::from(perms)));
-        }
         let buttons = x.buttons();
         let open = v.ext_popup.clone();
         let items: Vec<ExtButtonItem> = buttons
@@ -703,7 +708,53 @@ impl Ctl {
                 }
             })
             .collect();
-        app.set_ext_buttons(slint::ModelRc::new(slint::VecModel::from(items)));
+        set_rows(&self.ext_button_model, items, |a, b| a.title == b.title);
+        self.show_ext_dialog(app, v.ext_dialog.as_ref());
+    }
+
+    /// Shows the extensions' dialog over the page (PR 14), or hides it.
+    fn show_ext_dialog(&mut self, app: &AppWindow, d: Option<&extensions::DialogView>) {
+        use extensions::DialogView;
+        app.set_ext_dialog_open(d.is_some());
+        let Some(d) = d else { return };
+        let strings = |v: &[String]| {
+            let items: Vec<slint::SharedString> = v.iter().map(|s| s.as_str().into()).collect();
+            slint::ModelRc::new(slint::VecModel::from(items))
+        };
+        let mut icon_path = None;
+        match d {
+            DialogView::Getting => app.set_ext_dialog_mode(0),
+            DialogView::Prompt(p) => {
+                app.set_ext_dialog_mode(1);
+                app.set_ext_dialog_name(p.name.as_str().into());
+                let version = match &p.replaces {
+                    Some(old) if *old != p.version => {
+                        format!("Updates version {old} to {}", p.version)
+                    }
+                    _ => format!("Version {}", p.version),
+                };
+                app.set_ext_dialog_version(version.as_str().into());
+                app.set_ext_dialog_warnings(strings(&p.warnings));
+                app.set_ext_dialog_details(strings(&p.permissions));
+                let source = format!("From {}, {}", p.source, p.signing);
+                app.set_ext_dialog_source(source.as_str().into());
+                icon_path = p.icon.clone();
+            }
+            DialogView::Remove { name, icon, .. } => {
+                app.set_ext_dialog_mode(2);
+                app.set_ext_dialog_name(name.as_str().into());
+                icon_path = icon.clone();
+            }
+            DialogView::Failed(why) => {
+                app.set_ext_dialog_mode(3);
+                app.set_ext_dialog_error(why.as_str().into());
+            }
+        }
+        let icon = icon_path
+            .as_ref()
+            .and_then(|p| Self::ext_icon(&mut self.ext_icons, p));
+        app.set_ext_dialog_has_icon(icon.is_some());
+        app.set_ext_dialog_icon(icon.unwrap_or_default());
     }
 
     /// An extension's icon file, decoded once into `cache` (a file over [`EXT_ICON_MAX`] bytes, or not a PNG, gives
@@ -749,6 +800,7 @@ impl Ctl {
             w: px(w),
             h: px(h),
         };
+        self.shell.set_ui_scale(scale);
         let acts = self.shell.ext_action(index, anchor);
         self.apply(acts);
     }
@@ -993,7 +1045,7 @@ impl Ctl {
         }
         app.set_show_still(v.show_still);
         app.set_omni_open(v.omni);
-        app.set_store_add(v.store_add);
+        app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
         self.show_extensions(&app, &v);
@@ -1303,13 +1355,21 @@ impl Ctl {
                 app.get_tools_right(),
                 app.get_window_buttons_x(),
             ),
-            store_add: app.get_store_add(),
-            store_btn: [
-                app.get_store_btn_x(),
-                app.get_store_btn_y(),
-                app.get_store_btn_w(),
-                app.get_store_btn_h(),
+            dialog_drawn: app.get_ext_dialog_open(),
+            dialog_focused: app.get_ext_dialog_has_focus(),
+            dialog_yes: [
+                app.get_ext_dialog_yes_x(),
+                app.get_ext_dialog_yes_y(),
+                app.get_ext_dialog_yes_w(),
+                app.get_ext_dialog_yes_h(),
             ],
+            dialog_no: [
+                app.get_ext_dialog_no_x(),
+                app.get_ext_dialog_no_y(),
+                app.get_ext_dialog_no_w(),
+                app.get_ext_dialog_no_h(),
+            ],
+            bubble_drawn: !app.get_ext_bubble().is_empty(),
             bar_right: app.get_bar_right(),
             ext_get_btn: [
                 app.get_ext_get_x(),
@@ -1465,7 +1525,8 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        if self.shell.dragging() || app.get_menu_open() {
+        // No tooltip over an open toolbar popup: its still would close the popup (PR 14).
+        if self.shell.dragging() || app.get_menu_open() || self.shell.ext_popup_open() {
             return;
         }
         let scale = app.window().scale_factor();
@@ -1776,7 +1837,10 @@ impl Ctl {
                 app.set_ext_field(text.as_str().into());
                 self.shell.ext_install(&text);
             }
-            Cmd::ExtConfirm(yes) => self.shell.ext_confirm(yes),
+            Cmd::ExtConfirm(yes) => {
+                let acts = self.shell.ext_dialog(yes);
+                self.apply(acts);
+            }
             Cmd::ExtToggle(i) => self.shell.ext_toggle(i),
             Cmd::ExtPin(i) => self.shell.ext_pin(i),
             Cmd::ExtRemove(i) => self.shell.ext_remove(i),
@@ -1787,14 +1851,24 @@ impl Ctl {
             // A left click through the window at the middle of the button's box, where the bar or the page draws
             // it, so its TouchArea and callback run as for the person's click. A button that is hidden or has no
             // width gets no click (the runner then sees nothing happen).
-            Cmd::StoreAdd => {
-                let (w, h) = (app.get_store_btn_w(), app.get_store_btn_h());
-                if app.get_store_add() && w > 0.0 {
-                    click_at(
-                        &app,
-                        app.get_store_btn_x() + w / 2.0,
-                        app.get_store_btn_y() + h / 2.0,
-                    );
+            Cmd::DialogClick(yes) => {
+                let (x, y, w, h) = if yes {
+                    (
+                        app.get_ext_dialog_yes_x(),
+                        app.get_ext_dialog_yes_y(),
+                        app.get_ext_dialog_yes_w(),
+                        app.get_ext_dialog_yes_h(),
+                    )
+                } else {
+                    (
+                        app.get_ext_dialog_no_x(),
+                        app.get_ext_dialog_no_y(),
+                        app.get_ext_dialog_no_w(),
+                        app.get_ext_dialog_no_h(),
+                    )
+                };
+                if app.get_ext_dialog_open() && w > 0.0 {
+                    click_at(&app, x + w / 2.0, y + h / 2.0);
                 }
             }
             Cmd::ExtGet => {
@@ -2735,17 +2809,11 @@ fn wire_extensions(app: &AppWindow) {
             c.apply(acts);
         })
     });
-    app.on_store_add_clicked(|| {
-        with_ctl(|c| {
-            c.hide_tip();
-            let acts = c.shell.store_add();
-            c.apply(acts);
-        })
-    });
-    app.on_ext_confirm(|yes| {
+    app.on_ext_dialog_answer(|yes| {
         with_ctl(move |c| {
-            c.shell.ext_confirm(yes);
-            c.sync();
+            c.hide_tip();
+            let acts = c.shell.ext_dialog(yes);
+            c.apply(acts);
         })
     });
     app.on_ext_toggle(|i| {
@@ -3089,6 +3157,8 @@ fn start(
     app.set_download_rows(slint::ModelRc::from(Rc::clone(&download_model)));
     let ext_model = Rc::new(slint::VecModel::<ExtRowItem>::default());
     app.set_ext_rows(slint::ModelRc::from(Rc::clone(&ext_model)));
+    let ext_button_model = Rc::new(slint::VecModel::<ExtButtonItem>::default());
+    app.set_ext_buttons(slint::ModelRc::from(Rc::clone(&ext_button_model)));
     let history_model = Rc::new(slint::VecModel::<HistRow>::default());
     app.set_history_rows(slint::ModelRc::from(Rc::clone(&history_model)));
     let bookmark_model = Rc::new(slint::VecModel::<BookmarkItem>::default());
@@ -3105,6 +3175,7 @@ fn start(
         site_icons_gen: 0,
         download_model,
         ext_model,
+        ext_button_model,
         history_model,
         bookmark_model,
         still: (0, None),
