@@ -207,8 +207,15 @@ pub enum Cmd {
         y: i32,
         mods: i32,
     },
+    /// Pointer events on the terminal panel's body through its window, as the person's pointer (so the body's
+    /// TouchArea and its Slint wiring run): `"events": [{"ev": "move"|"press"|"release"|"wheel"|"exit", "x", "y",
+    /// "button", "dy"}]`, (x, y) device pixels from the body's corner.
+    TermBody(Vec<BodyEv>),
     /// A real click (through the window, as the person's pointer) on the terminal panel's close button (PR 18).
-    TermCloseClick,
+    /// The pointer then leaves the window, unless `"stay": true` (it stays where it clicked, as a person's does).
+    TermCloseClick {
+        stay: bool,
+    },
     /// The pointer onto the close button (its tooltip shows), or off it with `"off": true`.
     TermCloseHover(bool),
     /// The detached window's own close (its title bar's X).
@@ -270,6 +277,63 @@ pub fn parse_key(text: &str) -> Option<Key> {
         }
     }
     (k.vk != 0).then_some(k)
+}
+
+/// One pointer event of [`Cmd::TermBody`]: (x, y) device pixels from the body's corner; `button` 0 left, 1 middle,
+/// 2 right; `dy` logical pixels of wheel (up positive).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyEv {
+    Move {
+        x: i32,
+        y: i32,
+    },
+    Press {
+        x: i32,
+        y: i32,
+        button: i32,
+    },
+    Release {
+        x: i32,
+        y: i32,
+        button: i32,
+    },
+    Wheel {
+        x: i32,
+        y: i32,
+        dy: i32,
+    },
+    /// The pointer leaves the window (Slint ends a grab with a cancel).
+    Exit,
+}
+
+fn body_ev(v: &serde_json::Value) -> Option<BodyEv> {
+    let x = v["x"].as_f64().unwrap_or(0.0) as i32;
+    let y = v["y"].as_f64().unwrap_or(0.0) as i32;
+    let button = || {
+        i32::try_from(v["button"].as_i64().unwrap_or(0))
+            .ok()
+            .filter(|b| (0..=2).contains(b))
+    };
+    Some(match v["ev"].as_str()? {
+        "move" => BodyEv::Move { x, y },
+        "press" => BodyEv::Press {
+            x,
+            y,
+            button: button()?,
+        },
+        "release" => BodyEv::Release {
+            x,
+            y,
+            button: button()?,
+        },
+        "wheel" => BodyEv::Wheel {
+            x,
+            y,
+            dy: i32::try_from(v["dy"].as_i64()?).ok()?,
+        },
+        "exit" => BodyEv::Exit,
+        _ => return None,
+    })
 }
 
 /// Reads a `cmd.json` request: its id and what to do.
@@ -393,7 +457,16 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             y: v["y"].as_f64().unwrap_or(0.0) as i32,
             mods: mods_of(&v),
         },
-        "term-close-click" => Cmd::TermCloseClick,
+        "term-body" => Cmd::TermBody(
+            v["events"]
+                .as_array()?
+                .iter()
+                .map(body_ev)
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        "term-close-click" => Cmd::TermCloseClick {
+            stay: v["stay"].as_bool().unwrap_or(false),
+        },
         "term-close-hover" => Cmd::TermCloseHover(!v["off"].as_bool().unwrap_or(false)),
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {
@@ -1249,6 +1322,31 @@ mod tests {
             ))
         );
         assert_eq!(
+            parse_cmd(
+                r#"{"id":5,"do":"term-body","events":[{"ev":"press","x":3,"y":4,"button":2},{"ev":"exit"},{"ev":"wheel","dy":-60}]}"#
+            ),
+            Some((
+                5,
+                Cmd::TermBody(vec![
+                    BodyEv::Press {
+                        x: 3,
+                        y: 4,
+                        button: 2
+                    },
+                    BodyEv::Exit,
+                    BodyEv::Wheel {
+                        x: 0,
+                        y: 0,
+                        dy: -60
+                    },
+                ])
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-body","events":[{"ev":"jump"}]}"#),
+            None
+        );
+        assert_eq!(
             parse_cmd(r#"{"id":5,"do":"term-close-hover","off":true}"#),
             Some((5, Cmd::TermCloseHover(false)))
         );
@@ -1266,7 +1364,7 @@ mod tests {
             ("term-hide", Cmd::TermHide),
             ("term-focus", Cmd::TermFocus),
             ("term-close-window", Cmd::TermCloseWindow),
-            ("term-close-click", Cmd::TermCloseClick),
+            ("term-close-click", Cmd::TermCloseClick { stay: false }),
             ("term-close-hover", Cmd::TermCloseHover(true)),
         ] {
             let text = format!(r#"{{"id":8,"do":"{word}"}}"#);

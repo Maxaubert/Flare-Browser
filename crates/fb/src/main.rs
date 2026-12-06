@@ -2042,7 +2042,8 @@ impl Ctl {
             } => {
                 self.term_pointer(kind, button, x as f32, y as f32, mods);
             }
-            Cmd::TermCloseClick => self.term_close_click(),
+            Cmd::TermBody(events) => self.term_body_events(events),
+            Cmd::TermCloseClick { stay } => self.term_close_click(stay),
             Cmd::TermCloseHover(on) => self.term_close_hover(on),
             Cmd::TermFind(text) => {
                 self.term_find(&text, None);
@@ -2187,6 +2188,8 @@ impl Ctl {
                         &fb_web::Slot::overlay(&tab),
                         WebEvent::Key { tab, key: k },
                     ));
+                    // As in `on_event`: an engine answer the event brought reaches the helper's waiting request.
+                    self.helper_drain();
                     self.apply(acts);
                 }
             }

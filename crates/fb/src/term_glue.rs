@@ -543,14 +543,32 @@ impl Ctl {
         taken
     }
 
-    /// A pointer event on the panel's body: `kind` 0 down, 1 move, 2 up (3, a cancel, ends a press); `button` 0
-    /// left, 1 middle, 2 right, -1 none; (x, y) device pixels from the body's corner; `mods` 1 Shift, 2 Alt, 4 Ctrl.
+    /// A pointer event on the panel's body: `kind` 0 down, 1 move, 2 up, 3 a cancel (the press ended with no
+    /// release: Slint lost the pointer during a grab); `button` 0 left, 1 middle, 2 right, -1 none; (x, y) device
+    /// pixels from the body's corner; `mods` 1 Shift, 2 Alt, 4 Ctrl, and 8 on a move when the body's TouchArea has
+    /// no left press (its `pressed` is false).
     pub(crate) fn term_pointer(&mut self, kind: i32, button: i32, x: f32, y: f32, mods: i32) {
         let kind = match kind {
             0 => PointerKind::Down,
             1 => PointerKind::Move,
-            _ => PointerKind::Up,
+            2 => PointerKind::Up,
+            _ => PointerKind::Cancel,
         };
+        // A move with the left button held for the panel, while Slint says it is up: its release went elsewhere
+        // (another button's release ended the grab, then the left one came up outside the body). The press ends.
+        if kind == PointerKind::Move
+            && mods & 8 != 0
+            && let Some(panel) = self.term.panel.as_mut()
+            && panel.mouse_holds(MouseButton::Left)
+        {
+            panel.pointer(
+                PointerKind::Cancel,
+                None,
+                f64::from(x),
+                f64::from(y),
+                MouseMods::default(),
+            );
+        }
         let button = match button {
             0 => Some(MouseButton::Left),
             1 => Some(MouseButton::Middle),
@@ -657,8 +675,71 @@ impl Ctl {
         Some((PanelWindow::Main(app.as_weak()), p))
     }
 
-    /// The e2e: a real click on the panel's close button, through the window as the person's pointer.
-    pub(crate) fn term_close_click(&mut self) {
+    /// The window that shows the panel now and the body's corner in its logical pixels.
+    fn body_at(&self) -> Option<(PanelWindow, slint::LogicalPosition)> {
+        if let Some(w) = self.term.window.as_ref() {
+            let p = slint::LogicalPosition::new(w.get_body_x(), w.get_body_y());
+            return Some((PanelWindow::Detached(w.as_weak()), p));
+        }
+        let app = self.app.upgrade()?;
+        let p = slint::LogicalPosition::new(app.get_term_body_x(), app.get_term_body_y());
+        Some((PanelWindow::Main(app.as_weak()), p))
+    }
+
+    /// The e2e: pointer events on the panel's body through the window, as the person's pointer, so the body's
+    /// TouchArea and its kind, button and modifier wiring run (`term.slint`). (x, y) are device pixels from the
+    /// body's corner.
+    pub(crate) fn term_body_events(&mut self, events: Vec<crate::e2e::BodyEv>) {
+        use crate::e2e::BodyEv;
+        let Some((win, origin)) = self.body_at() else {
+            return;
+        };
+        // The events call back into the controller: they go after this command, on the event loop.
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            use slint::platform::{PointerEventButton, WindowEvent};
+            win.with(|w| {
+                let scale = w.scale_factor();
+                let at = |x: i32, y: i32| {
+                    slint::LogicalPosition::new(
+                        origin.x + x as f32 / scale,
+                        origin.y + y as f32 / scale,
+                    )
+                };
+                let button = |b: i32| match b {
+                    1 => PointerEventButton::Middle,
+                    2 => PointerEventButton::Right,
+                    _ => PointerEventButton::Left,
+                };
+                for e in &events {
+                    let ev = match *e {
+                        BodyEv::Move { x, y } => WindowEvent::PointerMoved { position: at(x, y) },
+                        BodyEv::Press { x, y, button: b } => WindowEvent::PointerPressed {
+                            position: at(x, y),
+                            button: button(b),
+                        },
+                        BodyEv::Release { x, y, button: b } => WindowEvent::PointerReleased {
+                            position: at(x, y),
+                            button: button(b),
+                        },
+                        BodyEv::Wheel { x, y, dy } => WindowEvent::PointerScrolled {
+                            position: at(x, y),
+                            delta_x: 0.0,
+                            delta_y: dy as f32,
+                        },
+                        BodyEv::Exit => WindowEvent::PointerExited,
+                    };
+                    w.dispatch_event(ev);
+                }
+                w.request_redraw();
+            });
+            // The state shows the reports (nothing else writes it after events that came from no command).
+            with_ctl(|c| c.write_state());
+        });
+    }
+
+    /// The e2e: a real click on the panel's close button, through the window as the person's pointer. The pointer
+    /// leaves the window after it unless it `stay`s.
+    pub(crate) fn term_close_click(&mut self, stay: bool) {
         let Some((win, position)) = self.close_button_at() else {
             return;
         };
@@ -671,7 +752,9 @@ impl Ctl {
                 w.dispatch_event(WindowEvent::PointerMoved { position });
                 w.dispatch_event(WindowEvent::PointerPressed { position, button });
                 w.dispatch_event(WindowEvent::PointerReleased { position, button });
-                w.dispatch_event(WindowEvent::PointerExited);
+                if !stay {
+                    w.dispatch_event(WindowEvent::PointerExited);
+                }
                 w.request_redraw();
             });
         });

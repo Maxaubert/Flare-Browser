@@ -60,6 +60,9 @@ export component TermPanel inherits Rectangle {
     out property <length> close-h: close-btn.height;
     out property <length> header-right: header.absolute-position.x + header.width;
     out property <bool> close-hover: close-btn.over;
+    // The body's corner in the window's logical pixels, for the e2e's pointer events on the body.
+    out property <length> body-x: body.absolute-position.x;
+    out property <length> body-y: body.absolute-position.y;
 
     // A key on the body: true when the panel took it.
     callback key(string, bool, bool, bool) -> bool;
@@ -69,8 +72,8 @@ export component TermPanel inherits Rectangle {
     // 0 right, 1 bottom, 2 left, 3 detach (or dock again when detached).
     callback dock(int);
     callback hide-panel();
-    // A pointer on the body: kind (0 down, 1 move, 2 up), button (0 left, 1 middle, 2 right, -1 none), device
-    // pixels from the body's corner, and the modifiers (1 Shift, 2 Alt, 4 Ctrl).
+    // A pointer on the body: kind (0 down, 1 move, 2 up, 3 cancel), button (0 left, 1 middle, 2 right, -1 none),
+    // device pixels from the body's corner, and the modifiers (1 Shift, 2 Alt, 4 Ctrl; 8 a move with no left press).
     callback pointer(int, int, float, float, int);
     // The wheel: logical pixels (60 a notch, up positive), where the pointer is (device pixels) and the modifiers.
     callback wheel(float, float, float, int);
@@ -281,7 +284,8 @@ export component TermPanel inherits Rectangle {
                             e.button == PointerEventButton.left ? 0 : (e.button == PointerEventButton.middle ? 1 : (e.button == PointerEventButton.right ? 2 : -1)),
                             self.mouse-x / 1phx,
                             self.mouse-y / 1phx,
-                            (e.modifiers.shift ? 1 : 0) + (e.modifiers.alt ? 2 : 0) + (e.modifiers.control ? 4 : 0));
+                            (e.modifiers.shift ? 1 : 0) + (e.modifiers.alt ? 2 : 0) + (e.modifiers.control ? 4 : 0)
+                                + (e.kind == PointerEventKind.move && !self.pressed ? 8 : 0));
                     }
                     scroll-event(e) => {
                         root.wheel(
@@ -324,6 +328,8 @@ export component TermWindow inherits Window {
     out property <length> close-w: panel.close-w;
     out property <length> close-h: panel.close-h;
     out property <length> header-right: panel.header-right;
+    out property <length> body-x: panel.body-x;
+    out property <length> body-y: panel.body-y;
     // The close button's tooltip, drawn by this window's own bubble (it has no timer: it shows while the pointer is
     // on the button, under it, kept inside the window).
     out property <string> tip-text: panel.close-hover ? "Close panel" : "";

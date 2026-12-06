@@ -267,6 +267,9 @@ export component AppWindow inherits Window {
     out property <length> term-close-w: term.close-w;
     out property <length> term-close-h: term.close-h;
     out property <length> term-header-right: term.header-right;
+    // The docked panel's body corner (logical pixels, window coordinates), for the e2e's pointer events.
+    out property <length> term-body-x: term.body-x;
+    out property <length> term-body-y: term.body-y;
     // Where the first tab row starts (logical pixels, window coordinates), for the drag's lanes.
     out property <length> list-top: side.list-top;
     out property <bool> address-focused: bar.input-has-focus;

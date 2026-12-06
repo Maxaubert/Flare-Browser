@@ -632,7 +632,7 @@ pub struct Panel {
 }
 
 /// The mouse reports the e2e state keeps.
-const MOUSE_LOG_MAX: usize = 32;
+const MOUSE_LOG_MAX: usize = 64;
 
 impl Panel {
     /// The panel at its first open: the painter is made here (the font database loads now, never before).
@@ -662,6 +662,11 @@ impl Panel {
         self.tabs
             .get(self.active)
             .is_some_and(|t| t.emu().mode().mouse != MouseTracking::None)
+    }
+
+    /// Whether `b` is down on the body, as the mouse router knows it.
+    pub fn mouse_holds(&self, b: MouseButton) -> bool {
+        self.mouse.holds(b)
     }
 
     /// Bytes for the program from the mouse or the wheel (kept for the e2e).
@@ -876,6 +881,22 @@ impl Panel {
         mods: MouseMods,
     ) -> Option<String> {
         let tab = self.tabs.get(self.active)?;
+        if kind == PointerKind::Cancel {
+            // The press ended with no release: the program gets its releases, the selection stops growing.
+            let modes = {
+                let emu = tab.emu();
+                let mode = emu.mode();
+                MouseModes {
+                    tracking: mode.mouse,
+                    sgr: mode.sgr_mouse,
+                }
+            };
+            for bytes in self.mouse.cancel(modes) {
+                self.send_report(bytes);
+            }
+            self.anchor = None;
+            return None;
+        }
         let (row, col, abs, modes, link) = {
             let emu = tab.emu();
             let (cols, rows) = (emu.cols(), emu.view_rows());
@@ -909,6 +930,7 @@ impl Panel {
                 PointerKind::Down => MouseKind::Press,
                 PointerKind::Move => MouseKind::Move,
                 PointerKind::Up => MouseKind::Release,
+                PointerKind::Cancel => return None,
             },
             button,
             col,
@@ -940,7 +962,7 @@ impl Panel {
                             emu.sel_cells(s, e);
                         }
                     }
-                    PointerKind::Up => self.anchor = None,
+                    PointerKind::Up | PointerKind::Cancel => self.anchor = None,
                 }
                 drop(emu);
                 tab.mark_dirty();
@@ -1233,6 +1255,8 @@ pub enum PointerKind {
     Down,
     Move,
     Up,
+    /// The press ended without a release reaching the body (Slint's `PointerEventKind::Cancel`, or the grab lost).
+    Cancel,
 }
 
 #[cfg(test)]

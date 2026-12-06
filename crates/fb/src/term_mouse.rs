@@ -70,6 +70,36 @@ impl MouseRouter {
         self.reporting.iter().any(|r| *r)
     }
 
+    /// Whether `b` is down as far as the router knows: the last button pressed, or one whose press went to the
+    /// program and whose release has not come.
+    pub fn holds(&self, b: MouseButton) -> bool {
+        self.held == Some(b) || self.reporting[index(b)]
+    }
+
+    /// The press ended without its release reaching the panel (the window lost the pointer, or the grab went
+    /// with another button's release): every button whose press went to the program gets its release, at the last
+    /// cell reported, and nothing is held any more. The bytes to write, in order (none when the mode is off now).
+    pub fn cancel(&mut self, m: MouseModes) -> Vec<Vec<u8>> {
+        let (col, row) = self.last_cell.unwrap_or((0, 0));
+        let mut out = Vec::new();
+        for b in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            if std::mem::take(&mut self.reporting[index(b)]) {
+                let e = PtrIn {
+                    kind: MouseKind::Release,
+                    button: Some(b),
+                    col,
+                    row,
+                    mods: MouseMods::default(),
+                };
+                if let Route::Report(bytes) = Self::report(&e, MouseKind::Release, Some(b), m) {
+                    out.push(bytes);
+                }
+            }
+        }
+        self.held = None;
+        out
+    }
+
     fn report(e: &PtrIn, kind: MouseKind, button: Option<MouseButton>, m: MouseModes) -> Route {
         let evt = MouseEvt {
             kind,
@@ -391,6 +421,77 @@ mod tests {
             r.event(&ev(MouseKind::Move, None, 1, 0), SGR_1002),
             Route::Nothing
         );
+    }
+
+    #[test]
+    fn a_cancel_releases_every_reported_button_at_the_last_cell() {
+        let mut r = MouseRouter::default();
+        r.event(
+            &ev(MouseKind::Press, Some(MouseButton::Left), 1, 1),
+            SGR_1002,
+        );
+        r.event(&ev(MouseKind::Move, None, 4, 2), SGR_1002);
+        r.event(
+            &ev(MouseKind::Press, Some(MouseButton::Right), 4, 2),
+            SGR_1002,
+        );
+        let out = r.cancel(SGR_1002);
+        assert_eq!(
+            out,
+            vec![b"\x1b[<0;5;3m".to_vec(), b"\x1b[<2;5;3m".to_vec()]
+        );
+        assert!(!r.reporting());
+        assert!(!r.holds(MouseButton::Left) && !r.holds(MouseButton::Right));
+        // After it, a move with no button is no drag report.
+        assert_eq!(
+            r.event(&ev(MouseKind::Move, None, 6, 2), SGR_1002),
+            Route::Nothing
+        );
+        // A cancel with nothing pressed sends nothing.
+        assert!(r.cancel(SGR_1002).is_empty());
+    }
+
+    #[test]
+    fn a_left_press_still_reported_after_a_right_release_is_held() {
+        // Left pressed, right pressed and released: the left press is still the program's.
+        let mut r = MouseRouter::default();
+        r.event(
+            &ev(MouseKind::Press, Some(MouseButton::Left), 1, 0),
+            SGR_1002,
+        );
+        r.event(
+            &ev(MouseKind::Press, Some(MouseButton::Right), 1, 0),
+            SGR_1002,
+        );
+        r.event(
+            &ev(MouseKind::Release, Some(MouseButton::Right), 1, 0),
+            SGR_1002,
+        );
+        assert!(r.holds(MouseButton::Left));
+        assert!(!r.holds(MouseButton::Right));
+        assert_eq!(r.cancel(SGR_1002), vec![b"\x1b[<0;2;1m".to_vec()]);
+        assert!(!r.holds(MouseButton::Left));
+    }
+
+    #[test]
+    fn a_cancel_clears_a_selection_press_and_a_press_whose_mode_went_away() {
+        let mut r = MouseRouter::default();
+        r.event(&ev(MouseKind::Press, Some(MouseButton::Left), 1, 1), NONE);
+        assert!(r.holds(MouseButton::Left));
+        assert!(r.cancel(NONE).is_empty());
+        assert_eq!(
+            r.event(&ev(MouseKind::Move, None, 3, 1), NONE),
+            Route::Nothing,
+            "no selection grows after the cancel"
+        );
+        // Pressed for the program, which then turned the mouse off: nothing to encode, still cleared.
+        r.event(
+            &ev(MouseKind::Press, Some(MouseButton::Left), 1, 1),
+            SGR_1002,
+        );
+        assert!(r.cancel(NONE).is_empty());
+        assert!(!r.reporting());
+        assert!(!r.holds(MouseButton::Left) && !r.holds(MouseButton::Right));
     }
 
     fn ctx(mouse: MouseTracking, alt_screen: bool) -> WheelContext {
