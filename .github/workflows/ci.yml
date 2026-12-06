@@ -101,5 +101,7 @@ jobs:
             target/release/FlareBrowser.exe
             target/release/conpty.dll
             target/release/OpenConsole.exe
+            target/release/THIRD-PARTY-NOTICES.md
+            target/release/THIRD-PARTY-CRATES.md
           if-no-files-found: ignore
           retention-days: 7

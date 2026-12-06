@@ -28,3 +28,9 @@ Tests: `cargo nextest run --workspace`, and the headless end-to-end suite:
 
 ## Licence
 Proprietary. See [LICENSE](LICENSE).
+
+Flare Browser ships code by others: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) (Slint, ConPTY, the WebView2
+loader, SQLite, adblock-rust) and [THIRD-PARTY-CRATES.md](THIRD-PARTY-CRATES.md) (the Rust crates, made by
+`tools/notices/gen-notices.ps1`). Both ship next to the exe.
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)

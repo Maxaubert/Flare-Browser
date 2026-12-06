@@ -1,8 +1,153 @@
 # Third-party notices
 
-Flare Browser ships code by others. This file holds the notices their licences ask for.
-The app's About section for ad blocking (the shield page) points here.
+Flare Browser ships code by others. This file holds the notices their licences ask for. The shield page's About section
+(the toolbar's shield button) names Flare Browser's version, shows Slint's "Made with Slint" badge and points here.
 
+What ships, and where its notice is:
+
+- The Rust crates built into `FlareBrowser.exe`: their licence texts are in
+  [THIRD-PARTY-CRATES.md](THIRD-PARTY-CRATES.md), made from `Cargo.lock` by `tools/notices/gen-notices.ps1`
+  (cargo-about). Slint's crates are the one exception: their licence is below.
+- Slint: below.
+- ConPTY (`conpty.dll` and `OpenConsole.exe` beside the exe): below.
+- The WebView2 loader, linked into the exe: below.
+- SQLite, built into the exe: below.
+- adblock-rust: below, with the full MPL-2.0 text at the end.
+- The filter lists: not shipped; fetched at run time, credited below.
+
+The WebView2 Runtime itself (the browser engine) is not shipped: it is part of Windows and Microsoft updates it.
+
+## Slint 1.18.1 (crates `slint`, `i-slint-*`)
+
+- Made by SixtyFPS GmbH and the Slint contributors (https://slint.dev, https://github.com/slint-ui/slint).
+- Slint is offered under GPL-3.0-only, the Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0, or the
+  Slint Software License 3.0. Flare Browser uses it under the **Royalty-free License 2.0** (`deny.toml` allows only
+  that term for Slint's crates). The full text is below, as shipped in the `slint` crate's
+  `LICENSES/LicenseRef-Slint-Royalty-free-2.0.md`.
+- Attribution (section 2 of that licence): the `AboutSlint` widget is shown in the shield page's About section, and
+  the README shows the "Made with Slint" badge.
+
+```text
+# Slint Royalty-free Desktop, Mobile, and Web Applications License
+
+Version 2.0
+
+## Preamble
+
+Slint is a toolkit that can be used to build user interfaces for applications. Slint (hereafter referred to as **Software**) is made available under different licenses by SixtyFPS GmbH incorporated at Oranienburger Str. 44, 16540 Hohen Neuendorf, Germany (**SixtyFPS**). The **Slint Royalty-free Desktop, Mobile, and Web Applications License** is suitable for those who develop desktop, mobile, or web applications and do not want to use open source components under copyleft licenses.
+
+## 1. Grant of Rights
+
+SixtyFPS hereby grants You a world-wide, royalty-free, non-exclusive license to use, reproduce, make available, modify, display, perform, distribute the Software as part of a Desktop, Mobile, or Web Application.
+
+A **Desktop Application** is a computer program that is designed to run on a general-purpose computer (PC or notebook), typically installed and executed locally on the computer's operating system.
+
+A **Mobile Application** is a computer program that is designed to run on a general-purpose mobile computer (mobile phone or tablet), typically installed and executed locally on the computer's operating system.
+
+A **Web Application** is a computer program that is designed to run in the sandbox environment provided by a web browser.
+
+Desktop Application, Mobile Application, and Web Application are hereafter referred to as **Application**.
+
+## 2. License Conditions - Attribution
+
+You may distribute the Software as part of an Application, modified or unmodified, provided that You do either of the following:
+
+(a) Display the [`AboutSlint`](https://docs.slint.dev/latest/docs/slint/reference/std-widgets/misc/aboutslint/) widget in an "About" screen or dialog that is accessible from the top level menu of the Application. In the absence of such a screen or dialog, display the widget in the "Splash Screen" of the Application.
+
+(b) Display the [Slint attribution badge](https://github.com/slint-ui/slint/tree/master/logo/MadeWithSlint-logo-whitebg.png) on a public webpage, preferably where the binaries of your Application can be downloaded from, in such a way that it can be easily found by any visitor to that page.
+
+## 3. Limitations
+
+The License does not permit to distribute or make the Software publicly available alone and without integration into an Application. For this purpose you may use the Software under the GNU General Public License, version 3.
+
+The License does not permit the use of the Software within Embedded Systems. An **Embedded System** is a computer system designed to perform a specific task within a larger mechanical or electrical system.
+
+The License does not permit the distribution of Application that exposes the APIs, in part or in total, of the Software.
+
+You may not remove or alter any license notices (including copyright notices, disclaimers of warranty, or limitations of liability) contained within the source code form of the Software.
+
+## 4. Warranty and Liability
+
+SixtyFPS is only liable for conflicting rights of third parties if SixtyFPS was aware of these rights without informing you. Unless required by applicable law or agreed to in writing, SixtyFPS provides the Software on an "as is" basis, without warranties or conditions of any kind, either express or implied, including, without limitation, any warranties or conditions of merchantability, or fitness for a particular purpose.
+
+Unless required by law, SixtyFPS won't be liable for any direct, indirect, incidental, or consequential damages arising in any way out of the use of the Software.
+```
+
+## ConPTY 1.25.260303002-preview (`conpty.dll`, `OpenConsole.exe`)
+
+- Made by Microsoft, from the Windows Terminal project (https://github.com/microsoft/terminal).
+- Taken unmodified from the NuGet package `Microsoft.Windows.Console.ConPTY` 1.25.260303002-preview (licence
+  expression `MIT`), fetched and hash-checked by `tools/fetch-conpty.ps1`. The licence text, from the Windows
+  Terminal repository's `LICENSE`:
+
+```text
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED *AS IS*, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## WebView2 loader (Microsoft.Web.WebView2 1.0.3800.47)
+
+- Made by Microsoft. `WebView2LoaderStatic.lib` from the NuGet package `Microsoft.Web.WebView2` 1.0.3800.47 is
+  linked into the exe through the `webview2-com-sys` 0.39.1 crate (its x64 file is byte for byte the package's:
+  SHA-256 `89c6b872783b8f6c3cedbff618adb42082d455c615453ae10cfc753f1e8f25d8`). No `WebView2Loader.dll` ships.
+- Licence, the package's `LICENSE.txt`:
+
+```text
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+The package's `NOTICE.txt` names Antlr3.Runtime and StringTemplate4 (BSD 3-Clause). They belong to the SDK's build
+tools, not to the loader, and nothing of them ships.
+
+## SQLite 3.54.1 (through the `libsqlite3-sys` 0.40.0 crate, `bundled`)
+
+- SQLite's C source is compiled into the exe. Its authors put it in the public domain
+  (https://sqlite.org/copyright.html). Its header says: "The author disclaims copyright to this source code."
 ## adblock-rust 0.13.6 (crate `adblock`)
 
 - Made by Brave Software, Inc. and the adblock-rust contributors.
