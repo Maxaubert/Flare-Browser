@@ -39,17 +39,12 @@ pub fn read_capped(reader: impl Read, max: u64) -> Result<Vec<u8>, Capped> {
     Ok(bytes)
 }
 
-/// [`read_capped`] for UTF-8 text. Text that is not UTF-8 is a [`Capped::Io`] (`InvalidData`).
+/// [`read_capped`] for UTF-8 text. Text that is not UTF-8 is a [`Capped::Io`] (`InvalidData`). The size is
+/// checked first, so an over-limit text whose cut falls inside a character is still [`Capped::TooLarge`].
 pub fn read_capped_string(reader: impl Read, max: u64) -> Result<String, Capped> {
-    let mut text = String::new();
-    reader
-        .take(max.saturating_add(1))
-        .read_to_string(&mut text)
-        .map_err(Capped::Io)?;
-    if text.len() as u64 > max {
-        return Err(Capped::TooLarge);
-    }
-    Ok(text)
+    let bytes = read_capped(reader, max)?;
+    String::from_utf8(bytes)
+        .map_err(|e| Capped::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
 }
 
 /// Windows' device names, in upper case. A file may not be called this, with any extension or several
@@ -131,11 +126,20 @@ mod tests {
         assert_eq!(read_capped_string(&b"h\xc3\xa9"[..], 3).unwrap(), "h\u{e9}");
         assert!(matches!(
             read_capped_string(&b"h\xc3\xa9"[..], 2),
-            Err(Capped::TooLarge) | Err(Capped::Io(_))
+            Err(Capped::TooLarge)
         ));
         assert!(matches!(
             read_capped_string(&b"\xff\xfe"[..], 10),
             Err(Capped::Io(_))
+        ));
+    }
+
+    #[test]
+    fn an_over_limit_string_cut_inside_a_character_is_too_large() {
+        // "a\u{e9}b": the cut at max + 1 = 2 bytes splits the two-byte character.
+        assert!(matches!(
+            read_capped_string(&b"a\xc3\xa9b"[..], 1),
+            Err(Capped::TooLarge)
         ));
     }
 

@@ -26,8 +26,11 @@ two files in `fb`, so reviews and merges are harder than they need to be.
    follow-up fix (imports, `pub(super)`), never both, so `git blame -C -C` and a review can follow each line.
 2. **No visibility widening when it can be avoided.** In Rust a child module sees the private items of its
    parents. So `shell/sleep.rs` can hold an `impl Shell` block that uses `Shell`'s private fields, with no change
-   to them. The same holds for child modules of `main.rs` and `Ctl`. Only items that a sibling module calls get
-   `pub(super)` or `pub(crate)`.
+   to them. The same holds for child modules of `main.rs` and `Ctl`. The other direction does not work: a private
+   item written in `shell/air.rs` is seen only in `shell::air` and its children. So a moved method or function that
+   the parent (`shell/mod.rs`), a sibling (`shell/events.rs`) or the split tests (`shell/tests/*.rs`) call gets
+   `pub(super)` (or `pub(crate)` for a call from outside `shell`). Most cross-area `impl Shell` methods are of this
+   kind, so the "fix visibilities" commit of each step is larger than a few lines, and the efforts below count it.
 3. **Tests move with their code.** A test module goes into the new file of the code it tests, or into
    `shell/tests/<area>.rs`.
 4. **The gates of build rule 11 pass on every PR**, plus the whole e2e suite against the release exe (headless),
@@ -91,7 +94,8 @@ not exist yet) are corrected in the same PR.
 
 ## 4. Implementation plan
 
-Each PR is stacked on the one before, as the v1 stack was. Effort: S is under an hour of work, M a few hours.
+Each PR is stacked on the one before, as the v1 stack was. Effort: S is under an hour of work, M a few hours. The M steps include a visibility commit that marks most moved
+cross-area methods `pub(super)` (rule 2); count an extra hour each for it.
 
 | # | Branch | Scope | Effort |
 |---|---|---|---|
@@ -129,9 +133,11 @@ Steps inside each move PR:
   nothing else touching these files is open, and merge each one soon.
 - **History.** Plain `git blame` loses the lines' history across a move. `git blame -C -C` and
   `git log -L` still find it, because the move commits change nothing else.
-- **Hidden coupling.** Some `impl Shell` methods call each other across the areas above. They stay `fn` (private)
-  where both sides are in `shell`'s tree; only a call from outside `shell` needs a wider visibility, which the
-  compiler names.
+- **Hidden coupling.** Some `impl Shell` methods call each other across the areas above. A private method in
+  `shell/air.rs` is seen only in `shell::air` and its children, so a method that `shell/mod.rs`, a sibling area or
+  the split tests call needs `pub(super)` (E0624 names each one); a call from outside `shell` needs `pub(crate)`.
+  Only a call from a child to its parent's private items needs no change. This makes each step's visibility commit
+  larger, which the efforts count.
 
 ## 7. Decisions for Max
 

@@ -1042,7 +1042,9 @@ Scope:
 - 21, 22: a new small crate, `fb-guard`, with `read_capped` / `read_capped_string` (a read that stops one byte past
   its limit) and `is_device_name` (Windows' device names, one table). Its callers: fb-ext's store download,
   package read, manifest read and registry read, fb-adblock's list fetch and its cache (which now also caps while it
-  reads, not only before), fb's download names and fb-ext's CRX entry names.
+  reads, not only before, and warns when it refuses), fb's `settings.json` read, fb's download names and fb-ext's
+  CRX entry names. `read_capped_string` checks the size before the UTF-8, so a cut inside a character is still
+  "too large".
 - 14: `PageState::restore_blocked` and `PageState::back_to_committed` replace the copies in `on_page_event` and the
   tab's sleep.
 - 15: `WebHost::configure`'s handlers are helpers of their own (`hear_nav_starting`, `hear_nav_completed`,
@@ -1063,8 +1065,15 @@ Known gaps:
 - `Ctl`'s fields are not grouped into sub-structs (finding 10's second half): it changes code, not only places;
   it is an optional step in the split plan.
 - `on_page_event` keeps its one match; only the copied rules moved out.
-- Left on purpose: `fb-term/tests/flood.rs`'s off-Windows measure (its sampler reads CPU clocks for that arm; taking it
-  out means reworking the sampler), the `path_grammar` seam's notes, and comments that only name macOS behaviour
+- A pre-existing e2e flake, not from this PR: `layout-small`'s `install()` (`tools/e2e/src/layout.rs`) sends one
+  `dialog-click` as soon as the dialog is drawn in "prompt" mode. A click that comes before the Add button's box is
+  laid out is lost, and the test waits 30 s. CI run 47715279935 passed on its second attempt only. Follow-up: wait
+  for `dialog_yes[2] > 0` and `dialog_focused`, and click again while the mode is still "prompt".
+- Left on purpose: `fb-term/tests/flood.rs`'s off-Windows measure and the `#[cfg(unix)]` CPU-clock arms of its
+  sampler in `fb-term/tests/common/mod.rs` (taking them out means reworking the sampler), the "Windows-only until
+  macOS phase 2" notes at the top of `fb-term/tests/o3_resize.rs` and `tests/real_shells.rs`, the
+  `#[cfg(windows)]` gates in `fb-term/src/pty.rs` (now always true; for the follow-up that reworks the sampler),
+  the `path_grammar` seam's notes, and comments that only name macOS behaviour
   (`emulator.rs`, `wheel.rs`). The `cfg(not(windows))` stubs in fb-ext, fb-win and `build.rs` name no missing module
   and are kept.
 
