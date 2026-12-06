@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Sixteen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14, PR 15 and PR 16 on 2026-12-06). Each one is a branch stacked on the one before it.
+Seventeen PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14, PR 15, PR 16 and PR 17 on 2026-12-06). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -54,6 +54,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 14 | `fix/store-button-and-popups` | The store's own button installs through a Chrome-like dialog; no flash on Get extensions; popups stay open. |
 | 15 | `fix/omni-position-flash` | The centered bar's top at 35 %; no flash when the bar first opens. |
 | 16 | `fix/popup-and-pages-nav` | The internal pages act as pages of the tab; the toolbar popup's window above the page's. |
+| 17 | `fix/popup-size-look` | The toolbar popup sized from its page as in Chrome, anchored under its button, with a frame. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -669,6 +670,79 @@ Acceptance checks:
 - The gates of build rule 11 pass; `pages-leave` and `ext-upgrade-popup` pass.
 - Max: one click on Bitwarden's button, then the `toolbar popup` lines of `%APPDATA%\FlareBrowser\logs\fb.log`.
 
+### PR 17: `fix/popup-size-look`
+
+Asked for by Max on 2026-12-06, about PR 16's build: the Bitwarden popup opens now, but "it doesn't look right" next to
+Zen (there about 1070 x 1335 device pixels with rounded corners, a border and a shadow, under its icon; here 810 x 1080,
+flat, oddly placed), and "things go outside the panel, like popups and their close button outside the panel so I
+couldn't click them". Based on PR 16 (`fix/popup-and-pages-nav`). Max said: no mockups, just build.
+
+Root causes (checked 2026-12-06 with Bitwarden 2026.11.0 from the store, headless, throwaway profile):
+- The box was a fixed 360 x 480 CSS px. Bitwarden's page is 480 x 600 (its body width from a script, its root's
+  `min-height: 600px`, `overflow: hidden`), so its right 120 and bottom 120 CSS px were cut: where its item menus and
+  its dialogs' close buttons sit. Zen's 1070 x 1335 at 225 % is about 475 x 593 CSS px: the same 480 x 600 with a frame.
+- In WebView2 every view is a tab to the extension system, so `chrome.tabs.getCurrent()` in our popup answered with a
+  tab. Bitwarden then takes itself to be in a tab, never sets its 480 px width and fills the box (`body-full`); measured
+  as Chrome does it, that page is 48 px wide.
+- Not a DPI mismatch: the page lays out at the window's scale (`devicePixelRatio` 2.25 at 225 %).
+
+Scope:
+- Size from content, as Chrome sizes an action popup: `fb_web::sizer` runs a script in an isolated world of the popup's
+  document (a DevTools binding, `fbPopupSize`, is its only way to the app; web messages stay off). It measures the
+  root's min-content width and its height at that width (the root's `width`/`height` set for one synchronous layout and
+  put back), at once, at `load`, a few times in the first second and after any DOM or box change (`MutationObserver`,
+  `ResizeObserver`, at most every 40 ms), and says it only when it changes (`WebEvent::ContentSize`, clamped to Chrome's
+  25..800 x 25..600). The box is that times the window's scale, rounded up, so the viewport is exactly the box and holds
+  the whole wish.
+- The popup is not a tab: before the popup's first navigation a script for each new document
+  (`Page.addScriptToEvaluateOnNewDocument`, with the Page domain on) makes `chrome.tabs.getCurrent()` answer `undefined`,
+  as Chrome does in a popup. `AddScriptToExecuteOnDocumentCreated` did not run in the extension's page in our checks,
+  and a script added after the navigation started missed the first document.
+- It opens one device pixel big (not hidden: a hidden page's timers slow to about once a second) and shows once its size
+  has stayed the same for 120 ms after the load (or 1 s after a size with no load, or 2.5 s with no size, at the default
+  360 x 480). Then it takes the keys. Later changes move the box at once.
+- A page area too short (or narrow) for the box zooms the popup's page out to fit (`set_view_zoom`, at least 0.25):
+  nothing is cut.
+- Anchor: right under its button, its left edge at the button's when it fits in the page area, else its right edge at
+  the button's (near the window's right edge), kept inside the page area. It closes when the window moves (its frame
+  does not follow) or the page area moves.
+- Frame (`crates/fb/src/popup_frame.rs`, its look in `fb_win::popup_look`): the view is a child window, and DWM's
+  corner preference and shadow exist for top-level windows only, so: the view's window gets a rounded region (radius
+  8 logical px), and an owned, layered, click-through, no-activate window around it draws a 1 px border (the theme's
+  divider over its menu fill) and a soft shadow (20 logical px margin). It follows the box and goes with the popup.
+- The popup log says each size, its box and zoom, and when and why it showed.
+
+Tests:
+- Unit (`shell.rs`): the box is the wish times the scale rounded up, under the button (left or right edge), 480 x 600 at
+  225 % is 1080 x 1350; a too-short page area zooms and never cuts, down to 0.25; the popup waits one pixel big, follows
+  each size, shows once settled (or after its waits) and then takes the keys; the same size changes nothing; the window
+  moving closes it; a size for no popup is dropped. `fb_web::sizer`: the payload clamped to Chrome's limits, only our
+  binding heard, the script puts the root back. `fb_win::popup_look`: clear over the box, the border at its edge, the
+  shadow outside and lower. `popup_frame`: the view's window found within 2 px.
+- E2E `ext-popup-size` (a probe sized like Bitwarden, `tools/e2e/fixtures/ext-size`): 480 x 600 CSS px, box = wish x scale
+  x zoom, viewport x `devicePixelRatio` = box, first shown at its final box; the menu at the right edge and the dialog at
+  the bottom right with its X fully inside and hit at their centres; root min-height 300 gives a 300 px box at once; no
+  width of its own gives its min-content (narrow, as Chrome); the frame window owned, layered, click-through,
+  no-activate, around the box with its margin, the view's region rounded; a 480 px tall window zooms the popup (0.74)
+  with the menu and dialog still inside. Shots `popup-size-*.png` (the window read with `PrintWindow`, the frame drawn
+  over it from `popup_look`, since a layered window's pixels cannot be read back).
+- By hand, headless, network: `fb-e2e --store-id nngceckbapebfimnlniiiahkandclblb ext-popup-size` with the real
+  Bitwarden: asks 480 x 600, box 1080 x 1350 at 225 %, body and overlays inside, frame and rounded region (the shot
+  `popup-size-real.png`). `ext-action-popup` takes the new anchor rule.
+
+Known gaps:
+- Bitwarden's item menus need an unlocked vault: not checked (no account on a test profile). Its logged-out screen opened
+  no overlay to check; the probe's menu and dialog stand in for them.
+- Not looked at on a real screen: the frame's look over light and dark pages, and the corner where the rounded region's
+  steps meet the frame's smooth border.
+- The frame window is above the main window, so for the moment a popup is open it is also above a detached terminal
+  window over that spot.
+- `chrome.extension.getViews({type: 'popup'})` still does not list our popup (Edge's extension system sees a tab).
+
+Acceptance checks:
+- The gates of build rule 11 pass; `ext-popup-size`, `ext-action-popup` and `ext-upgrade-popup` pass.
+- Max: one click on Bitwarden's button on his screen; the popup's size, place and frame next to Zen's, an item's menu
+  and a dialog's X.
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
