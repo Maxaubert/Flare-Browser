@@ -31,6 +31,7 @@ mod shield;
 mod side_slide;
 mod site_icons;
 mod sleep_settings;
+mod still_cover;
 mod store_page;
 mod term;
 mod term_glue;
@@ -336,6 +337,11 @@ struct Ctl {
     launched: Vec<String>,
     /// The e2e's last snapshot: its file, size and colours, or its error (PR 12).
     snapshot: serde_json::Value,
+    /// The still's cover while the page's view hides (PR 15, [`still_cover`]), its timer, and when covers were
+    /// shown and went (wall clock ms, and why), for the e2e.
+    cover: Option<still_cover::Cover>,
+    cover_timer: Rc<slint::Timer>,
+    cover_log: Vec<(u64, u64, &'static str)>,
     /// The ad blocker's thread (None until it started, or when it could not).
     adblock: Option<fb_adblock::Worker>,
     /// The shield page's lists line as last handed to the window.
@@ -975,6 +981,49 @@ impl Ctl {
         }
     }
 
+    /// Takes the still's cover away, if one shows, and notes why (PR 15).
+    fn end_cover(&mut self, why: &'static str) {
+        if let Some(c) = self.cover.take() {
+            let shown = wall_ms()
+                .saturating_sub(u64::try_from(c.shown_at.elapsed().as_millis()).unwrap_or(0));
+            c.close();
+            if self.cover_log.len() >= 16 {
+                self.cover_log.remove(0);
+            }
+            self.cover_log.push((shown, wall_ms(), why));
+            self.cover_timer.stop();
+        }
+    }
+
+    /// Looks every frame whether the window shows the still under its cover: then (or after
+    /// [`still_cover::COVER_MAX`]) the cover goes. Until then the page area is drawn again each time, as a frame drawn
+    /// before the view was really gone may have been lost.
+    fn watch_cover(&mut self) {
+        self.cover_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(16),
+            || {
+                with_ctl(|c| {
+                    let Some(cover) = &c.cover else {
+                        c.cover_timer.stop();
+                        return;
+                    };
+                    if cover.landed(c.hwnd) {
+                        c.end_cover("landed");
+                        c.write_state();
+                    } else if cover.shown_at.elapsed() >= still_cover::COVER_MAX {
+                        log::info!("the still's cover went by its time-out");
+                        c.end_cover("timeout");
+                        c.write_state();
+                    } else if let Some(app) = c.app.upgrade() {
+                        app.set_still_repaint(app.get_still_repaint().wrapping_add(1));
+                        ask_frame(&app);
+                    }
+                });
+            },
+        );
+    }
+
     /// Shows the shell's state in the window and writes the e2e state.
     fn sync(&mut self) {
         let Some(app) = self.app.upgrade() else {
@@ -1043,7 +1092,33 @@ impl Ctl {
         if let Some(img) = self.still.1.clone().filter(|_| picture) {
             app.set_still(img);
         }
-        app.set_show_still(v.show_still);
+        // The still arrived and is decoded (PR 15): its cover goes over the page area first, then the view hides
+        // and the window draws the still in its place; the cover goes once that drawing is on screen
+        // (`still_cover`).
+        let mut show_still = v.show_still;
+        if let Some(token) = self.shell.covering() {
+            let r = page_rect(&app);
+            let cover = self
+                .still
+                .1
+                .as_ref()
+                .filter(|_| picture)
+                .and_then(still_cover::StillPixels::of)
+                .and_then(|px| still_cover::Cover::show(self.hwnd, r.x, r.y, r.w, r.h, &px));
+            self.end_cover("replaced");
+            self.cover = cover;
+            if self.shell.still_painted(token) {
+                show_still = true;
+                repaint_page_area(&app);
+                if self.cover.is_some() {
+                    self.watch_cover();
+                }
+            }
+        } else if self.cover.is_some() && self.shell.phase() != fb_web::url::Phase::Still {
+            // The overlay closed (or another tab came) before the cover went.
+            self.end_cover("closed");
+        }
+        app.set_show_still(show_still);
         app.set_omni_open(v.omni);
         app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
         self.show_find_and_downloads(&app, &v);
@@ -1393,6 +1468,14 @@ impl Ctl {
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
         state["snapshot"] = self.snapshot.clone();
+        // The still's covers (PR 15): when each showed and went (wall clock ms) and why it went.
+        state["covers"] = serde_json::json!(
+            self.cover_log
+                .iter()
+                .map(|(a, b, why)| serde_json::json!([a, b, why]))
+                .collect::<Vec<_>>()
+        );
+        state["cover_up"] = serde_json::json!(self.cover.is_some());
         // The marks the pages draw (PR 12): how many rows show a site's or an extension's own icon.
         let with_icon = |n: usize, has: &dyn Fn(usize) -> bool| (0..n).filter(|&i| has(i)).count();
         state["marks"] = serde_json::json!({
@@ -2103,6 +2186,34 @@ fn step_slide(tick: bool) -> bool {
             .and_then(|c| c.try_borrow_mut().ok().map(|mut c| c.on_frame(tick)))
             .unwrap_or(false)
     })
+}
+
+/// Wall clock, ms since 1970 (the e2e's recorder uses the same clock).
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// When the page area is drawn again after the view hid behind its still (ms after the hide, PR 15).
+const REPAINT_AFTER_HIDE_MS: [u64; 4] = [0, 16, 40, 100];
+
+/// The view just hid behind its still (PR 15): the page area is drawn again a few times in the next moments, each
+/// asked for straight from the OS window. The view hides in its browser process, a moment after it is told to, and
+/// the window draws nothing under a view that still shows (WS_CLIPCHILDREN), and Slint draws only what changed: a
+/// frame drawn too early left the area with what was painted there last (black on the first overlay after the
+/// start, as nothing was ever painted under the view; the page of the overlay before, later). A window that is not
+/// on screen (the parked e2e window) gets frames only when asked.
+fn repaint_page_area(app: &AppWindow) {
+    for ms in REPAINT_AFTER_HIDE_MS {
+        let app = app.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(ms), move || {
+            if let Some(app) = app.upgrade() {
+                app.set_still_repaint(app.get_still_repaint().wrapping_add(1));
+                ask_frame(&app);
+            }
+        });
+    }
 }
 
 /// Asks for a frame at once, straight from the OS window: Slint's own request waits for its frame timer.
@@ -3203,6 +3314,9 @@ fn start(
         downloads_shown: None,
         launched: Vec::new(),
         snapshot: serde_json::Value::Null,
+        cover: None,
+        cover_timer: Rc::new(slint::Timer::default()),
+        cover_log: Vec::new(),
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
