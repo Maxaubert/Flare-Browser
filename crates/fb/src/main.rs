@@ -81,6 +81,12 @@ fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some("--helper-hook") => return ExitCode::from(helper_cli::hook()),
         Some("--helper-mcp") => return ExitCode::from(helper_cli::mcp()),
+        // The opener copy (audit 2026-12-06, 2): started outside the app's job to open a downloaded file, so the app
+        // it opens outlives the browser. One call, then it ends.
+        Some(fb_win::detached::OPEN_FLAG) => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            return ExitCode::from(fb_win::detached::run_copy(&args));
+        }
         _ => {}
     }
     // The WebView2 loader would let these replace the profile's engine folder and the browser's flags.
@@ -115,18 +121,25 @@ fn main() -> ExitCode {
     for flag in &args.unknown {
         log::info!("an unknown flag was ignored: {flag}");
     }
-    // Every child goes into one job with kill-on-close, so nothing outlives the app (spec section 4.2).
+    // Every child goes into one job with kill-on-close, so nothing outlives the app (spec section 4.2), but what the
+    // app opens for the person: started with CREATE_BREAKAWAY_FROM_JOB (`fb_win::detached`), it leaves the job.
     // The handle is left open for Windows to close at exit: closing it here would end the app at once
     // with exit code 0, whatever `main` returns.
     // `ManuallyDrop` keeps it open on every path out of `main`; `run` waits on it at the quit
     // (`wait_for_engine`).
-    let job = match Job::kill_on_close().and_then(|j| j.assign_self().map(|()| j)) {
+    let job = match Job::kill_on_close_breakaway_ok().and_then(|j| j.assign_self().map(|()| j)) {
         Ok(j) => Some(std::mem::ManuallyDrop::new(j)),
         Err(e) => {
             log::warn!("the job object could not be set up: {e}");
             None
         }
     };
+    // A terminal's console host and shell start out of the app's job, into the shell's own kill-on-close job, so a
+    // window app the person starts from a shell can leave that one and outlive the browser (audit 2026-12-06, 2).
+    if let Some(raw) = job.as_deref().map(Job::raw) {
+        APP_JOB.store(raw, std::sync::atomic::Ordering::Relaxed);
+        fb_term::pty::set_around_spawn(move |start| fb_win::job::with_silent_breakaway(raw, start));
+    }
     let instance = single_instance::instance_names(&profile);
     let _guard = match single_instance::acquire(&instance) {
         Ok(Acquired::First(guard)) => Some(guard),
@@ -236,6 +249,9 @@ pub(crate) fn slint_vk(text: &str, ctrl: bool) -> Option<u32> {
     }
     keymap::vk_of_slint(text)
 }
+
+/// The app's own job's handle (0: none), for the e2e's look at what is in it.
+static APP_JOB: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 /// The main window's HWND once it exists: every later window (the detached terminal) is made owned by it, so it
 /// has no taskbar button of its own, stays above the main window and is hidden with it (spec section 11).
@@ -668,11 +684,23 @@ impl Ctl {
         let spawned = std::thread::Builder::new()
             .name("fb-open".into())
             .spawn(move || {
-                let r = if what == "open" {
-                    fb_win::shell_open::open_file_on_worker(&path)
+                let what_open = if what == "open" {
+                    fb_win::detached::Open::File
                 } else {
-                    fb_win::shell_open::show_in_folder_on_worker(&path)
+                    fb_win::detached::Open::Folder
                 };
+                // Through a copy of the app outside its job: the app it opens outlives the browser, and the quit
+                // does not wait for it (audit 2026-12-06, 2).
+                let r = std::env::current_exe()
+                    .map_err(|e| format!("the app's own path: {e}"))
+                    .and_then(|exe| {
+                        fb_win::detached::open(
+                            &exe,
+                            what_open,
+                            &path,
+                            fb_win::detached::ANSWER_WAIT,
+                        )
+                    });
                 if let Err(e) = r {
                     log::warn!("a download's {what}: {e}");
                 }
@@ -1603,6 +1631,10 @@ impl Ctl {
                 app.get_page_h(),
             ),
             edges: edges_facts(self.hwnd, &page_rect(&app), size.width, size.height),
+            app_job: match APP_JOB.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => serde_json::Value::Null,
+                raw => serde_json::json!(fb_win::job::pids_of(raw).unwrap_or_default()),
+            },
             sidebar_w: app.get_sidebar_w(),
             window: (
                 i32::try_from(size.width).unwrap_or(-1),

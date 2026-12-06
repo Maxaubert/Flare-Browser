@@ -202,6 +202,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-dock", term::dock, Needs::Nothing),
     ("term-detach", term::detach, Needs::Nothing),
     ("term-quit", term::quit, Needs::Nothing),
+    ("term-job", term::job, Needs::Nothing),
     ("term-settings", term::settings, Needs::Nothing),
     ("term-features", term::features, Needs::Nothing),
     ("term-sidebar-slide", term::sidebar_slide, Needs::Nothing),

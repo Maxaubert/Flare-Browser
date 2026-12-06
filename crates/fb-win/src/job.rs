@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
     JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
     SetInformationJobObject,
@@ -30,17 +31,30 @@ pub struct Job {
 }
 
 impl Job {
-    /// Makes a new unnamed job with kill-on-close.
+    /// Makes a new unnamed job with kill-on-close. No process may leave it (the e2e runner's job).
     pub fn kill_on_close() -> io::Result<Self> {
+        Self::with_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+    }
+
+    /// The app's own job: kill-on-close, and a child started with `CREATE_BREAKAWAY_FROM_JOB` is not in it (audit
+    /// 2026-12-06, 2). Only the app asks for that, for what it opens for the person (a downloaded file, a link in
+    /// the default browser, an app link: see [`crate::detached`]), and a terminal's shell job lets a window app the
+    /// person starts from a shell leave too (`fb_term::pty`). The engine's processes are started without the flag
+    /// and stay in the job: they end with the app.
+    pub fn kill_on_close_breakaway_ok() -> io::Result<Self> {
+        Self::with_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+    }
+
+    fn with_limits(flags: u32) -> io::Result<Self> {
         // SAFETY: null attributes and a null name make an unnamed job with the default security.
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
         }
         let job = Self { handle };
-        // SAFETY: a zeroed limit record is valid (every limit off); only the one flag is set.
+        // SAFETY: a zeroed limit record is valid (every limit off); only the flags given are set.
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        info.BasicLimitInformation.LimitFlags = flags;
         // SAFETY: `info` is a live record of the size passed, for the class named.
         let ok = unsafe {
             SetInformationJobObject(
@@ -86,32 +100,7 @@ impl Job {
 
     /// The ids of the processes alive in the job now (at most 1024).
     pub fn pids(&self) -> io::Result<Vec<u32>> {
-        #[repr(C)]
-        struct List {
-            head: JOBOBJECT_BASIC_PROCESS_ID_LIST,
-            rest: [usize; MAX_IDS],
-        }
-        // SAFETY: a zeroed list is valid; the buffer is as large as the size passed.
-        let mut list: List = unsafe { std::mem::zeroed() };
-        // SAFETY: `list` is a live, writable buffer of the size passed, for the class named.
-        let ok = unsafe {
-            QueryInformationJobObject(
-                self.handle,
-                JobObjectBasicProcessIdList,
-                (&raw mut list).cast(),
-                size_of::<List>() as u32,
-                std::ptr::null_mut(),
-            )
-        };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let n = (list.head.NumberOfProcessIdsInList as usize).min(MAX_IDS + 1);
-        let base = (&raw const list.head.ProcessIdList).cast::<usize>();
-        // SAFETY: the ids are laid out one after another from `ProcessIdList`, inside `list`, and `n` is held to
-        // the room the buffer has (1 in the head plus MAX_IDS after it).
-        let ids = (0..n).map(|i| unsafe { *base.add(i) } as u32).collect();
-        Ok(ids)
+        pids_of(self.handle as isize)
     }
 
     /// Waits up to `limit` for every process in the job but the caller to end, looking every 20 ms and
@@ -139,6 +128,103 @@ impl Job {
     pub fn raw(&self) -> isize {
         self.handle as isize
     }
+}
+
+/// The ids of the processes alive in the job `raw` now (at most 1024): the e2e reads the app's own job (audit
+/// 2026-12-06, 2: what the app opens and its terminals' shells are not in it, the engine is).
+pub fn pids_of(raw: isize) -> io::Result<Vec<u32>> {
+    #[repr(C)]
+    struct List {
+        head: JOBOBJECT_BASIC_PROCESS_ID_LIST,
+        rest: [usize; MAX_IDS],
+    }
+    // SAFETY: a zeroed list is valid; the buffer is as large as the size passed.
+    let mut list: List = unsafe { std::mem::zeroed() };
+    // SAFETY: `list` is a live, writable buffer of the size passed, for the class named.
+    let ok = unsafe {
+        QueryInformationJobObject(
+            raw as HANDLE,
+            JobObjectBasicProcessIdList,
+            (&raw mut list).cast(),
+            size_of::<List>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let n = (list.head.NumberOfProcessIdsInList as usize).min(MAX_IDS + 1);
+    let base = (&raw const list.head.ProcessIdList).cast::<usize>();
+    // SAFETY: the ids are laid out one after another from `ProcessIdList`, inside `list`, and `n` is held to
+    // the room the buffer has (1 in the head plus MAX_IDS after it).
+    let ids = (0..n).map(|i| unsafe { *base.add(i) } as u32).collect();
+    Ok(ids)
+}
+
+/// Runs `start` with every process started meanwhile let out of the job `raw` ([`Job::raw`] of a job that stays
+/// open), then the job as it was. The app starts a terminal's shell this way (`fb_term::pty::set_around_spawn`): the
+/// shell's own job lets a window app the person starts from it leave, but a silent breakaway stops at a job that
+/// allows one only on request, as the app's does, so the shell itself must not be in the app's job. The shell still
+/// ends with the app: its own job is kill-on-close too. Calls are one at a time. A process the engine starts in the
+/// same moment leaves the job too; it still ends with the engine's browser process.
+pub fn with_silent_breakaway(raw: isize, start: &mut dyn FnMut()) {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let handle = raw as HANDLE;
+    let before = match limits(handle) {
+        Ok(info) => info,
+        Err(e) => {
+            log::warn!("the job's limits could not be read: {e}");
+            start();
+            return;
+        }
+    };
+    let mut open = before;
+    open.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+    if let Err(e) = set_limits(handle, &open) {
+        log::warn!("the job's breakaway could not be opened: {e}");
+    }
+    start();
+    if let Err(e) = set_limits(handle, &before) {
+        log::error!("the job's limits could not be set back: {e}");
+    }
+}
+
+fn limits(handle: HANDLE) -> io::Result<JOBOBJECT_EXTENDED_LIMIT_INFORMATION> {
+    // SAFETY: a zeroed record is valid; it is filled by the call, which is given its size.
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a live, writable record of the size passed, for the class named.
+    let ok = unsafe {
+        QueryInformationJobObject(
+            handle,
+            JobObjectExtendedLimitInformation,
+            (&raw mut info).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info)
+}
+
+fn set_limits(handle: HANDLE, info: &JOBOBJECT_EXTENDED_LIMIT_INFORMATION) -> io::Result<()> {
+    // SAFETY: `info` is a live record of the size passed, for the class named.
+    let ok = unsafe {
+        SetInformationJobObject(
+            handle,
+            JobObjectExtendedLimitInformation,
+            (&raw const *info).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 impl Drop for Job {
