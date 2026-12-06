@@ -598,12 +598,21 @@ act as pages of the tab (`Shell::go`, `go_to`, `front_changed`, `InternalPage`, 
 - The toolbar field showed the address before after a Back or Forward (also on `main`): Slint's `changed url` runs only
   at the field's next frame. `Ctl::sync` now sets the field when it does not hold the keys.
 
-Toolbar popup (Bitwarden). Not reproduced headless: an extension installed and pinned by the `main` build (929465c),
-then clicked with this build, opens its popup, which stays open with content. Checked with the fixture and with the
-real Bitwarden 2026.11.0 from the store, on the hidden desktop with real focus: the popup holds the keys
-(`document.hasFocus()`) and is drawn (pixels, 0 % of its box showing the page under it). The registry entry after the
-upgrade is sound (engine id, pinned, enabled, popup page). Max's log has no popup lines, because the old code logged
-none. Shipped to find it on his PC:
+Toolbar popup (Bitwarden). Likely cause, found on CI (2026-12-06): the popup's view window was UNDER the page's view
+window in the main window's z-order. The app's state said the popup was open and visible, but on the CI's software
+renderer the popup's box showed 100 % of the page (pixels). On this PC's GPU compositor the popup still showed, which
+is why it did not reproduce here. The child-window list confirms it: page first, then popup, in both cases. Fix:
+`raise_overlays` in `fb_web::host` puts every shown overlay view's window at the top of the z-order whenever a view
+is made, shown, hidden or moved. With the fix disabled, the new z-order check in `ext-upgrade-popup` fails; with it,
+the check passes. Not confirmed on Max's PC yet.
+
+Also checked: an extension installed and pinned by the `main` build (929465c), then clicked with this build, opens
+its popup, which stays open with content. This holds for the fixture and for the real Bitwarden 2026.11.0 from the
+store, on the hidden desktop with real focus: the popup holds the keys (`document.hasFocus()`) and is drawn (0 % of
+its box shows the page). The registry entry after the upgrade is sound (engine id, pinned, enabled, popup page). Max's
+log has no popup lines, because the old code logged none. Shipped to confirm it on his PC:
+- After a popup opens, the app logs the main window's child windows, top first
+  (`toolbar popup: windows, top first: ...`).
 - A popup log with a reason for each open, refusal and close (`Shell::popup_log`, in `fb.log` at info level as
   "toolbar popup: ..." and in the e2e state).
 - `--e2e-focus` (with `--e2e`): the window takes the keys for real, refused on the person's own desktop.
@@ -622,13 +631,14 @@ Tests:
   Forward "button" runs the code the button's callback runs, not a click. On the hidden desktop it runs with
   `--e2e-focus` (the focus calls included).
 - E2E `ext-upgrade-popup`: the fixture installed by `--old-exe` (else this build), clicked by this one: the popup stays
-  open 1.5 s with content and is drawn; Escape closes it. Then the pointer comes onto the button, its tooltip shows
+  open 1.5 s with content, is drawn, and its window is above the page's (z-order); Escape closes it. Then the pointer comes onto the button, its tooltip shows
   over the page (required), and a click opens the popup, which stays and is drawn; the pointer resting on the button
   after the click shows no tooltip and leaves the popup open. `ext-popup-focus` (hidden desktop only): the same with
   real focus, and the popup holds the keys. Unit: a click after the tooltip opens the popup and it stays.
 
 Known gaps:
-- The Bitwarden cause on Max's PC is not found. Needs his `fb.log` "toolbar popup" lines after one click.
+- The Bitwarden fix (the popup's window above the page's) is not confirmed on Max's PC. If it still fails, his `fb.log`
+  "toolbar popup" lines after one click say what happened.
 - Not covered headless: a physical mouse click (the e2e sends Slint pointer events), placement on a real screen,
   and Bitwarden's own state (account, lock).
 - The internal pages are still overlays over the tab's view, not documents in the tab's history. Back from a page shows
