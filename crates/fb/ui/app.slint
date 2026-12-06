@@ -13,6 +13,7 @@ import { FindBar } from "find.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
+import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel, TermTabItem } from "term.slint";
 import { OmniBar } from "omni.slint";
 
@@ -140,10 +141,32 @@ export component AppWindow inherits Window {
     in property <string> ext-message;
     in property <bool> ext-message-error;
     in property <bool> ext-busy;
-    in property <bool> ext-prompt-shown;
-    in property <string> ext-prompt-title;
-    in property <string> ext-prompt-source;
-    in property <[string]> ext-prompt-permissions;
+    // The extensions' dialog over the page (PR 14): see ExtDialog.
+    in property <bool> ext-dialog-open;
+    in property <int> ext-dialog-mode;
+    in property <string> ext-dialog-name;
+    in property <string> ext-dialog-version;
+    in property <bool> ext-dialog-has-icon;
+    in property <image> ext-dialog-icon;
+    in property <[string]> ext-dialog-warnings;
+    in property <[string]> ext-dialog-details;
+    in property <string> ext-dialog-source;
+    in property <string> ext-dialog-error;
+    callback ext-dialog-answer(bool);
+    public function focus-ext-dialog() { ext-dialog.focus-dialog(); }
+    out property <bool> ext-dialog-has-focus: ext-dialog.dialog-has-focus;
+    out property <length> ext-dialog-yes-x: ext-dialog.yes-x;
+    out property <length> ext-dialog-yes-y: ext-dialog.yes-y;
+    out property <length> ext-dialog-yes-w: ext-dialog.yes-w;
+    out property <length> ext-dialog-yes-h: ext-dialog.yes-h;
+    out property <length> ext-dialog-no-x: ext-dialog.no-x;
+    out property <length> ext-dialog-no-y: ext-dialog.no-y;
+    out property <length> ext-dialog-no-w: ext-dialog.no-w;
+    out property <length> ext-dialog-no-h: ext-dialog.no-h;
+    // The bubble for an extension just added ("" : none).
+    in property <string> ext-bubble;
+    // A click on the bubble or on the page's still under it ends the bubble.
+    callback ext-bubble-dismissed();
     in-out property <string> ext-field;
     // A toolbar popup is open: Escape in the window closes it.
     in property <bool> ext-popup-open;
@@ -154,14 +177,7 @@ export component AppWindow inherits Window {
     out property <length> tools-ext-x: tools.ext-btn-x;
     out property <length> tools-right: tools.term-btn-right;
     out property <length> window-buttons-x: buttons.absolute-position.x;
-    // The front tab is a Chrome Web Store detail page: the address row offers "Add to Flare Browser" (PR 11).
-    in property <bool> store-add;
-    callback store-add-clicked();
-    // The Add button's box and the address row's right end (logical, window coordinates), for the e2e.
-    out property <length> store-btn-x: bar.store-btn-x;
-    out property <length> store-btn-y: bar.store-btn-y;
-    out property <length> store-btn-w: bar.store-btn-w;
-    out property <length> store-btn-h: bar.store-btn-h;
+    // The address row's right end (logical, window coordinates), for the e2e.
     out property <length> bar-right: bar.bar-right;
     // Install by store id is on: the extensions page offers "Get extensions" (the store in a tab).
     in property <bool> ext-store-on;
@@ -326,7 +342,6 @@ export component AppWindow inherits Window {
     callback extensions-clicked();
     callback extensions-close();
     callback ext-install(string);
-    callback ext-confirm(bool);
     callback ext-toggle(int);
     callback ext-pin(int);
     callback ext-options(int);
@@ -436,12 +451,10 @@ export component AppWindow inherits Window {
                         security: root.security;
                         can-star: root.can-star;
                         starred: root.starred;
-                        store-add: root.store-add;
                         typed(t) => { root.typed(t); }
                         suggest-move(d) => { root.suggest-move(d); }
                         blurred => { root.address-blurred(); }
                         star-clicked => { root.star-clicked(); }
-                        store-add-clicked => { root.store-add-clicked(); }
                         back => { root.back(); }
                         forward => { root.forward(); }
                         reload => { root.reload(); }
@@ -588,15 +601,10 @@ export component AppWindow inherits Window {
                         message: root.ext-message;
                         message-error: root.ext-message-error;
                         busy: root.ext-busy;
-                        prompt-shown: root.ext-prompt-shown;
-                        prompt-title: root.ext-prompt-title;
-                        prompt-source: root.ext-prompt-source;
-                        prompt-permissions: root.ext-prompt-permissions;
                         field <=> root.ext-field;
                         store-on: root.ext-store-on;
                         get-extensions => { root.ext-get(); }
                         install(t) => { root.ext-install(t); }
-                        confirm(yes) => { root.ext-confirm(yes); }
                         toggle(i) => { root.ext-toggle(i); }
                         pin(i) => { root.ext-pin(i); }
                         options(i) => { root.ext-options(i); }
@@ -716,6 +724,42 @@ export component AppWindow inherits Window {
         keep-awake: root.menu-keep-awake;
         picked(i) => { root.menu-picked(i); }
         dismissed => { root.menu-dismissed(); }
+    }
+
+    // The extensions' dialog and the added bubble, over the page's still (PR 14).
+    ext-dialog := ExtDialog {
+        width: root.width;
+        height: root.height;
+        visible: root.ext-dialog-open;
+        mode: root.ext-dialog-mode;
+        name: root.ext-dialog-name;
+        version-line: root.ext-dialog-version;
+        has-icon: root.ext-dialog-has-icon;
+        icon: root.ext-dialog-icon;
+        warnings: root.ext-dialog-warnings;
+        details: root.ext-dialog-details;
+        source: root.ext-dialog-source;
+        error: root.ext-dialog-error;
+        area-x: page.absolute-position.x;
+        area-y: page.absolute-position.y;
+        area-w: page.width;
+        area-h: page.height;
+        confirm => { root.ext-dialog-answer(true); }
+        cancel => { root.ext-dialog-answer(false); }
+    }
+
+    if root.ext-bubble != "": ExtAddedBubble {
+        width: root.width;
+        height: root.height;
+        name: root.ext-bubble;
+        anchor-x: tools.ext-btn-x;
+        anchor-y: page.absolute-position.y + 6px;
+        limit-w: root.width;
+        area-x: page.absolute-position.x;
+        area-y: page.absolute-position.y;
+        area-w: page.width;
+        area-h: page.height;
+        dismissed => { root.ext-bubble-dismissed(); }
     }
 
     tip := Tip {

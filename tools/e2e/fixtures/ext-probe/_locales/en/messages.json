@@ -1,0 +1,6 @@
+{
+  "extName": {
+    "message": "fb ext probe",
+    "description": "The probe's name (PR 14: the install prompt fills it in from here)."
+  }
+}

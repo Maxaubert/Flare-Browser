@@ -113,7 +113,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         ext_install::install_store,
         Needs::Nothing,
     ),
-    ("ext-store-add", ext_install::store_add, Needs::Nothing),
+    (
+        "ext-store-button",
+        ext_install::store_button,
+        Needs::Nothing,
+    ),
     (
         "ext-disable-restart",
         ext_install::disable_restart,

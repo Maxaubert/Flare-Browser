@@ -116,6 +116,25 @@ pub trait PageScripter {
 /// The window's [`PageScripter`].
 pub type PageScripts = Rc<dyn PageScripter>;
 
+/// The name of the isolated world the bridge's scripts run in (PR 14). The page's own scripts never see it.
+pub const BRIDGE_WORLD: &str = "fb-bridge";
+/// The function the bridge's world has to talk to the app: `fbBridge(text)` (a CDP binding in that world only, so a
+/// page's own scripts cannot call it).
+pub const BRIDGE_BINDING: &str = "fbBridge";
+
+/// A script the app puts into the documents of tabs' pages at some addresses, in an isolated world of its own
+/// ([`BRIDGE_WORLD`]), with [`BRIDGE_BINDING`] as its way to the app (PR 14: the Chrome Web Store's own button). Its
+/// calls come back as `WebEvent::Bridge`; the app answers with `WebBackend::bridge_reply`. Asked on the UI thread.
+pub trait PageBridger {
+    /// The script for the documents of a tab's page at `url`, or None. Asked at each navigation of the page's main
+    /// frame (to turn the binding on or off) and when a main-frame document's DOM is loaded, where it then runs once,
+    /// in the main frame only. It should still check `location` and `window.top` itself.
+    fn script(&self, url: &str) -> Option<String>;
+}
+
+/// The window's [`PageBridger`].
+pub type PageBridge = Rc<dyn PageBridger>;
+
 /// A move through the page's history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nav {
@@ -285,6 +304,13 @@ pub enum WebEvent {
     Script {
         id: u64,
         result: Result<String, String>,
+    },
+    /// The bridge's script in the tab's page called the app ([`PageBridger`]): its text, and the script's world
+    /// (the DevTools execution context) an answer goes to.
+    Bridge {
+        tab: String,
+        context: i64,
+        payload: String,
     },
     /// A DevTools Protocol call answered: the result's JSON, or why not. `id` is the caller's.
     Cdp {
@@ -492,6 +518,7 @@ impl WebEvent {
             WebEvent::Gone { .. } => "Gone",
             WebEvent::Script { .. } => "Script",
             WebEvent::Cdp { .. } => "Cdp",
+            WebEvent::Bridge { .. } => "Bridge",
             WebEvent::Note { .. } => "Note",
             WebEvent::Extension { .. } => "Extension",
             WebEvent::Extensions(_) => "Extensions",
@@ -671,6 +698,11 @@ pub trait WebBackend {
     fn set_request_filter(&mut self, filter: Option<RequestFilter>);
     /// Where a tab's page asks for the script of each address it goes to (set before the first view).
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>);
+    /// Where a tab's page asks for the bridge's script of each address it goes to (set before the first view).
+    fn set_page_bridge(&mut self, bridge: Option<PageBridge>);
+    /// Runs `js` in the bridge's world of the tab's page, in the context a `WebEvent::Bridge` named (never the
+    /// person's gesture). A context that has gone (the page moved on) is let go quietly.
+    fn bridge_reply(&mut self, tab: &str, context: i64, js: &str);
     /// Calls a DevTools Protocol method of the tab's page (no debugging port is opened: the call goes
     /// through the controller). `params` is a JSON object; the answer is a `WebEvent::Cdp` with the
     /// caller's `id`, posted from the browser's completion and never waited for. A tab with no view

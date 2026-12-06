@@ -286,6 +286,10 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             .collect();
             ("200 OK", String::new(), html("fb-e2e many", &imgs))
         }
+        // The fake Chrome Web Store (PR 14): a detail page has the item's title and a store-like "Add to Chrome"
+        // button near it, whose own click handler counts the clicks that reach it (the app's script must stop
+        // them); the home has no button.
+        b if b == "/store" || b.starts_with("/store/") => ("200 OK", String::new(), store_page(b)),
         _ => match page(path) {
             Some(b) if bare == "/ad-page-csp" => {
                 ("200 OK", format!("Content-Security-Policy: {CSP}\r\n"), b)
@@ -298,6 +302,24 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             ),
         },
     }
+}
+
+/// The fake store's title.
+pub const STORE_TITLE: &str = "fb-e2e store";
+
+/// A page of the fake store at `path`: a detail page (`/store/detail/<name>/<id>`) has the store-like button.
+fn store_page(path: &str) -> String {
+    let detail = path.contains("/detail/");
+    let body = if detail {
+        "<main><section><div class=\"head\"><h1>FB Probe</h1><p>An extension.</p></div>\
+<div class=\"act\"><button id=\"store-btn\" class=\"UywwFc-LgbsSe\"><span class=\"UywwFc-vQzf8d\">Add to Chrome</span></button></div>\
+</section></main>\
+<script>document.getElementById('store-btn').addEventListener('click', () => { \
+document.body.dataset.ownClicks = String((+document.body.dataset.ownClicks || 0) + 1); });</script>"
+    } else {
+        "<main><h2>Discover extensions</h2></main>"
+    };
+    html(STORE_TITLE, body)
 }
 
 /// The value of `key` in the query of `path` (no percent-decoding: the tests' values need none).
