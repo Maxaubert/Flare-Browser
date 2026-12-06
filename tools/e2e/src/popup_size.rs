@@ -78,6 +78,17 @@ fn shown_at(w: u64, h: u64) -> impl Fn(&Value) -> bool {
     }
 }
 
+/// The popup's last log line now (its log keeps only the last lines, so a count would not do).
+fn last_line(run: &Run) -> Option<String> {
+    run.state().and_then(|s| {
+        s["extensions"]["popup_log"]
+            .as_array()
+            .and_then(|l| l.last())
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+}
+
 /// Two `[x, y, w, h]` boxes within `slack` pixels per number.
 fn same(a: &Value, b: &Value, slack: i64) -> bool {
     (0..4).all(|i| a[i].is_i64() && b[i].is_i64() && (n(&a[i]) - n(&b[i])).abs() <= slack)
@@ -419,6 +430,44 @@ pub fn popup_size(ctx: &Ctx) -> Result<(), String> {
     check_box(&mut run, &s, (480.0, 600.0))?;
     check_frame(&s)?;
     println!("  back to 480 x 600");
+    // A root with a size of its own (not a body width): the wish is that size and stays put (no flapping between
+    // the root's size and the viewport's), up to Chrome's largest.
+    for (w, h) in [(700u64, 500u64), (800, 600)] {
+        let before = last_line(&run);
+        run.script(
+            true,
+            &format!(
+                "document.documentElement.style.cssText = 'width:{w}px;height:{h}px;min-height:0'; 1"
+            ),
+        )?;
+        run.wait_for("the popup at the root's own size", WAIT, shown_at(w, h))?;
+        std::thread::sleep(Duration::from_millis(1200));
+        let s = run.state().ok_or("no state")?;
+        let log = s["extensions"]["popup_log"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let from = before
+            .as_deref()
+            .and_then(|b| log.iter().rposition(|l| l.as_str() == Some(b)))
+            .map_or(0, |i| i + 1);
+        let sizes: Vec<&str> = log
+            .iter()
+            .skip(from)
+            .filter_map(Value::as_str)
+            .filter(|l| l.starts_with("size "))
+            .collect();
+        if !shown_at(w, h)(&s) || sizes.len() != 1 {
+            return Err(format!(
+                "a root of {w} x {h} did not settle at that size: {sizes:?} ({})",
+                fit(&s)
+            ));
+        }
+        check_box(&mut run, &s, (w as f64, h as f64))?;
+    }
+    run.script(true, "document.documentElement.style.cssText = ''; 1")?;
+    run.wait_for("the popup back at 480 x 600", WAIT, shown_at(480, 600))?;
+    println!("  a root of its own size (700 x 500, 800 x 600) settles at it");
     run.cmd(json!({"do": "press", "key": "escape"}))?;
     run.wait_for("the popup closed", WAIT, |s| {
         s["extensions"]["popup"].is_null() && s["extensions"]["popup_frame"].is_null()

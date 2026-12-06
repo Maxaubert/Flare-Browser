@@ -725,7 +725,8 @@ Tests:
 - E2E `ext-popup-size` (a probe sized like Bitwarden, `tools/e2e/fixtures/ext-size`): 480 x 600 CSS px, box = wish x scale
   x zoom, viewport x `devicePixelRatio` = box, first shown at its final box, its page saw 600 CSS px of height at its start; the menu at the right edge and the dialog at
   the bottom right with its X fully inside and hit at their centres; root min-height 300 gives a 300 px box at once; no
-  width of its own gives its min-content (narrow, as Chrome) and its width back gives 480 x 600 again, the frame and the
+  width of its own gives its min-content (narrow, as Chrome) and its width back gives 480 x 600 again; a root with its own size (700 x 500, 800 x 600) settles at it with one size, no
+  flapping; the frame and the
   view's rounded region following each box; a list scrolled to 300 keeps its scroll across a change; the frame window owned, layered, click-through,
   no-activate, around the box with its margin, the view's region rounded; a 480 px tall window zooms the popup (0.74)
   with the menu and dialog still inside. Shots `popup-size-*.png` (the window read with `PrintWindow`, the frame drawn
