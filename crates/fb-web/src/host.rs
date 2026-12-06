@@ -76,7 +76,7 @@ use crate::backend::{
     ViewSink, WebBackend, WebEvent, WebNote,
 };
 use crate::bridge::DocBridge;
-use crate::filter::{DocScripts, filter_requests};
+use crate::filter::{DocScripts, MainDocument, filter_requests};
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
     failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob,
@@ -1183,10 +1183,9 @@ impl WebHost {
                 }
             }
         }
-        let mut token = 0i64;
         // The navigation that began last (its number, its address and the page it left): a failed load names
         // where it was going and where it came from.
-        let started: Rc<RefCell<Option<(u64, String, String)>>> = Rc::default();
+        let started: MainDocument = Rc::default();
         // The view's app links: its navigations, its new-window requests and the browser's launch share one
         // memory, so a link the browser tells twice is asked about once.
         let app_links = AppLinks::new(ViewSink::new(&self.sink, slot));
@@ -1205,177 +1204,22 @@ impl WebHost {
             crate::sizer::hear(&webview, ViewSink::new(&self.sink, slot));
         }
 
-        // ---- navigation ----
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let started = Rc::clone(&started);
-            let scripts = scripts.clone();
-            let bridge = bridge.clone();
-            let links = app_links.clone();
-            // An overlay may open the pages of the enabled extensions (an extension popup); a tab only when the
-            // app sent it there (an options page).
-            let (extensions, overlay) = (Rc::clone(&self.extensions), !slot.is_page());
-            let (app_sent, own_slot) = (Rc::clone(&self.app_sent), slot.clone());
-            let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
-                let Some(args) = args else { return Ok(()) };
-                // SAFETY: `args` is the live event argument of this callback.
-                let uri = get_string(|p| unsafe { args.Uri(p) });
-                // One shot: the app's mark goes with this navigation, whether or not it is the one the app sent
-                // (a redirect after it starts a navigation of its own, with no mark).
-                let sent = app_sent.borrow_mut().remove(&own_slot);
-                // The page the navigation leaves (the address only changes once the new one commits).
-                // SAFETY: `w` is the live sender of this callback.
-                let from = w
-                    .as_ref()
-                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
-                    .unwrap_or_default();
-                let allowed = walls::nav_allowed(&uri, &from, true) || {
-                    let ids = extensions.borrow();
-                    if overlay {
-                        walls::extension_page_allowed(&uri, &ids)
-                    } else {
-                        walls::extension_tab_allowed(&uri, &from, sent.as_deref(), &ids)
-                    }
-                };
-                // A link to an app is stopped here and the window may ask the person; the browser never
-                // launches it.
-                if !allowed && links.offer(&uri, &from) {
-                    // SAFETY: as above.
-                    let _ = unsafe { args.SetCancel(true) };
-                    return Ok(());
-                }
-                if allowed {
-                    let mut nav = 0u64;
-                    // SAFETY: as above.
-                    let _ = unsafe { args.NavigationId(&mut nav) };
-                    sink.send(|tab| WebEvent::Note {
-                        tab,
-                        note: WebNote::new(NoteKind::Nav, &uri, &from),
-                    });
-                    *started.borrow_mut() = Some((nav, uri.clone(), from));
-                    if let (Some(scripts), Some(w)) = (&scripts, &w) {
-                        scripts.navigating(w, &uri);
-                    }
-                    if let (Some(bridge), Some(w)) = (&bridge, &w) {
-                        bridge.navigating(w, &uri);
-                    }
-                    sink.send(|tab| WebEvent::Loading { tab, url: uri, nav });
-                } else {
-                    // SAFETY: as above.
-                    let _ = unsafe { args.SetCancel(true) };
-                    sink.send(|tab| WebEvent::Note {
-                        tab,
-                        note: WebNote::new(NoteKind::NavRefused, &uri, &from).detail("scheme"),
-                    });
-                    sink.send(|tab| WebEvent::Refused { tab, url: uri });
-                }
-                Ok(())
-            }));
-            // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
-            let _ = unsafe { webview.add_NavigationStarting(&h, &mut token) };
-        }
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let started = Rc::clone(&started);
-            let h = NavigationCompletedEventHandler::create(Box::new(move |w, args| {
-                let (Some(w), Some(args)) = (w, args) else {
-                    return Ok(());
-                };
-                let mut st = COREWEBVIEW2_WEB_ERROR_STATUS(0);
-                let mut nav = 0u64;
-                // SAFETY: both are the live arguments of this callback.
-                let (url, ok) = unsafe {
-                    let _ = args.WebErrorStatus(&mut st);
-                    let _ = args.NavigationId(&mut nav);
-                    (get_string(|p| w.Source(p)), get_bool(|b| args.IsSuccess(b)))
-                };
-                if load_failure_logged(ok, st.0) {
-                    let (to, from) = match started.borrow().as_ref() {
-                        Some((n, to, from)) if *n == nav => (to.clone(), from.clone()),
-                        _ => (url.clone(), String::new()),
-                    };
-                    let note =
-                        WebNote::new(NoteKind::LoadFailed, &to, &from).detail(web_error_name(st.0));
-                    sink.send(|tab| WebEvent::Note { tab, note });
-                }
-                // A new document clears the title (`WebEvent::Url`); one whose title is the same as the last page's
-                // raises no change, so the title is read again once a load has succeeded.
-                if ok {
-                    // SAFETY: `w` is the live sender of this callback.
-                    let title = get_string(|p| unsafe { w.DocumentTitle(p) });
-                    sink.send(|tab| WebEvent::Title { tab, title });
-                }
-                sink.send(|tab| WebEvent::Loaded {
-                    tab,
-                    url,
-                    ok,
-                    status: st.0.to_string(),
-                    nav,
-                });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_NavigationCompleted(&h, &mut token) };
-        }
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let bridge = bridge.clone();
-            let h = SourceChangedEventHandler::create(Box::new(move |w, args| {
-                let Some(w) = w else { return Ok(()) };
-                // SAFETY: `w` and `args` are the live arguments of this callback.
-                let url = get_string(|p| unsafe { w.Source(p) });
-                // A change inside the same document raises no navigation: a waiting call hears of it here.
-                // SAFETY: as above, `args` is live for the whole callback.
-                let new_document = args
-                    .as_ref()
-                    .is_none_or(|a| get_bool(|b| unsafe { a.IsNewDocument(b) }));
-                if new_document {
-                    // The bridge's Runtime goes off only now that another document is in place (PR 14).
-                    if let Some(bridge) = &bridge {
-                        bridge.committed(&w, &url);
-                    }
-                    sink.send(|tab| WebEvent::Url { tab, url });
-                } else {
-                    sink.send(|tab| WebEvent::SameDocument { tab, url });
-                }
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_SourceChanged(&h, &mut token) };
-        }
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = HistoryChangedEventHandler::create(Box::new(move |w, _args| {
-                let Some(w) = w else { return Ok(()) };
-                // SAFETY: `w` is the live sender of this callback.
-                let (can_back, can_forward) = unsafe {
-                    (
-                        get_bool(|b| w.CanGoBack(b)),
-                        get_bool(|b| w.CanGoForward(b)),
-                    )
-                };
-                sink.send(|tab| WebEvent::History {
-                    tab,
-                    can_back,
-                    can_forward,
-                });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_HistoryChanged(&h, &mut token) };
-        }
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = DocumentTitleChangedEventHandler::create(Box::new(move |w, _args| {
-                let Some(w) = w else { return Ok(()) };
-                // SAFETY: `w` is the live sender of this callback.
-                let title = get_string(|p| unsafe { w.DocumentTitle(p) });
-                sink.send(|tab| WebEvent::Title { tab, title });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_DocumentTitleChanged(&h, &mut token) };
-        }
+        self.hear_nav_starting(
+            &webview,
+            slot,
+            &started,
+            scripts.clone(),
+            bridge.clone(),
+            app_links.clone(),
+        );
+        hear_nav_completed(
+            &webview,
+            ViewSink::new(&self.sink, slot),
+            Rc::clone(&started),
+        );
+        hear_source_changed(&webview, ViewSink::new(&self.sink, slot), bridge.clone());
+        hear_history(&webview, ViewSink::new(&self.sink, slot));
+        hear_title(&webview, ViewSink::new(&self.sink, slot));
         if let Some(scripts) = &scripts {
             scripts.hear_dom_loaded(&webview);
         }
@@ -1396,105 +1240,97 @@ impl WebHost {
         ask_external_uris(&webview, app_links);
         deny_permissions(&webview, ViewSink::new(&self.sink, slot));
         log_cert_errors(&webview, ViewSink::new(&self.sink, slot));
-        {
-            let (sink, inbox) = (Arc::clone(&self.sink), Rc::clone(&self.inbox));
-            let events = ViewSink::new(&self.sink, slot);
-            let h = ProcessFailedEventHandler::create(Box::new(move |w, args| {
-                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(-1);
-                let mut failure = None;
-                if let Some(args) = &args {
-                    // SAFETY: `args` is the live argument of this callback.
-                    let _ = unsafe { args.ProcessFailedKind(&mut kind) };
-                    // The reason and exit code are a newer interface's: an older Runtime says the kind only.
-                    if let Ok(a2) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
-                        let mut reason = COREWEBVIEW2_PROCESS_FAILED_REASON(-1);
-                        let mut exit = 0i32;
-                        // SAFETY: as above.
-                        unsafe {
-                            let _ = a2.Reason(&mut reason);
-                            let _ = a2.ExitCode(&mut exit);
-                        }
-                        failure = Some((process_reason_word(reason.0), exit));
-                    }
-                }
-                // SAFETY: `w` is the live sender of this callback.
-                let site = w
-                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
-                    .unwrap_or_default();
-                let mut note =
-                    WebNote::new(NoteKind::Process, &site, "").detail(process_word(kind.0));
-                if let Some((reason, exit)) = failure {
-                    note = note.failure(reason, exit);
-                }
-                events.send(|tab| WebEvent::Note { tab, note });
-                match failure_of_kind(kind.0) {
-                    // The browser restarts it and the page keeps working.
-                    Failure::Recovers => {
-                        log::info!("a browser process restarted (kind {})", kind.0)
-                    }
-                    Failure::Page => events.send(|tab| WebEvent::Gone {
-                        tab,
-                        why: "the page's process ended".to_string(),
-                    }),
-                    Failure::Browser => {
-                        inbox.borrow_mut().push_back(Inbound::BrowserExited);
-                        sink(WebEvent::Pump);
-                    }
-                }
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_ProcessFailed(&h, &mut token) };
-        }
-        // `window.close()` does nothing here. A page that puts an element in full screen (a video's button) is
-        // told to the app, which makes the page cover the window until the page leaves it.
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = WindowCloseRequestedEventHandler::create(Box::new(move |w, _a| {
-                // SAFETY: `w` is the live sender of this callback.
-                let site = w
-                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
-                    .unwrap_or_default();
-                sink.send(|tab| WebEvent::Note {
-                    tab,
-                    note: WebNote::new(NoteKind::CloseIgnored, &site, ""),
-                });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_WindowCloseRequested(&h, &mut token) };
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _a| {
-                let Some(w) = w else { return Ok(()) };
-                // SAFETY: `w` is the live sender of this callback.
-                let on = unsafe { get_bool(|b| w.ContainsFullScreenElement(b)) };
-                sink.send(|tab| WebEvent::FullScreen { tab, on });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_ContainsFullScreenElementChanged(&h, &mut token) };
-        }
-        // A page that plays sound is told, so its tab never sleeps (spec section 10.1). An older Runtime without
-        // `ICoreWebView2_8` tells nothing.
-        if slot.is_page()
-            && let Ok(w8) = webview.cast::<ICoreWebView2_8>()
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |w, _a| {
-                let Some(w8) = w.and_then(|w| w.cast::<ICoreWebView2_8>().ok()) else {
-                    return Ok(());
-                };
-                // SAFETY: `w8` is the live sender of this callback.
-                let playing = get_bool(|b| unsafe { w8.IsDocumentPlayingAudio(b) });
-                sink.send(|tab| WebEvent::Audio { tab, playing });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { w8.add_IsDocumentPlayingAudioChanged(&h, &mut token) };
+        hear_process_failed(
+            &webview,
+            Arc::clone(&self.sink),
+            Rc::clone(&self.inbox),
+            ViewSink::new(&self.sink, slot),
+        );
+        note_close_requests(&webview, ViewSink::new(&self.sink, slot));
+        hear_full_screen(&webview, ViewSink::new(&self.sink, slot));
+        if slot.is_page() {
+            hear_audio(&webview, ViewSink::new(&self.sink, slot));
         }
         self.hold_downloads(&webview, slot)?;
         self.hear_keys(controller, slot);
         Ok(webview)
+    }
+
+    /// The start of a navigation: the walls decide, a link to an app is offered to the window, and the page's
+    /// scripts and bridge hear where it goes.
+    fn hear_nav_starting(
+        &self,
+        webview: &ICoreWebView2,
+        slot: &Slot,
+        started: &MainDocument,
+        scripts: Option<DocScripts>,
+        bridge: Option<DocBridge>,
+        links: AppLinks,
+    ) {
+        let mut token = 0i64;
+        let sink = ViewSink::new(&self.sink, slot);
+        let started = Rc::clone(started);
+        // An overlay may open the pages of the enabled extensions (an extension popup); a tab only when the
+        // app sent it there (an options page).
+        let (extensions, overlay) = (Rc::clone(&self.extensions), !slot.is_page());
+        let (app_sent, own_slot) = (Rc::clone(&self.app_sent), slot.clone());
+        let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
+            let Some(args) = args else { return Ok(()) };
+            // SAFETY: `args` is the live event argument of this callback.
+            let uri = get_string(|p| unsafe { args.Uri(p) });
+            // One shot: the app's mark goes with this navigation, whether or not it is the one the app sent
+            // (a redirect after it starts a navigation of its own, with no mark).
+            let sent = app_sent.borrow_mut().remove(&own_slot);
+            // The page the navigation leaves (the address only changes once the new one commits).
+            // SAFETY: `w` is the live sender of this callback.
+            let from = w
+                .as_ref()
+                .map(|w| get_string(|p| unsafe { w.Source(p) }))
+                .unwrap_or_default();
+            let allowed = walls::nav_allowed(&uri, &from, true) || {
+                let ids = extensions.borrow();
+                if overlay {
+                    walls::extension_page_allowed(&uri, &ids)
+                } else {
+                    walls::extension_tab_allowed(&uri, &from, sent.as_deref(), &ids)
+                }
+            };
+            // A link to an app is stopped here and the window may ask the person; the browser never
+            // launches it.
+            if !allowed && links.offer(&uri, &from) {
+                // SAFETY: as above.
+                let _ = unsafe { args.SetCancel(true) };
+                return Ok(());
+            }
+            if allowed {
+                let mut nav = 0u64;
+                // SAFETY: as above.
+                let _ = unsafe { args.NavigationId(&mut nav) };
+                sink.send(|tab| WebEvent::Note {
+                    tab,
+                    note: WebNote::new(NoteKind::Nav, &uri, &from),
+                });
+                *started.borrow_mut() = Some((nav, uri.clone(), from));
+                if let (Some(scripts), Some(w)) = (&scripts, &w) {
+                    scripts.navigating(w, &uri);
+                }
+                if let (Some(bridge), Some(w)) = (&bridge, &w) {
+                    bridge.navigating(w, &uri);
+                }
+                sink.send(|tab| WebEvent::Loading { tab, url: uri, nav });
+            } else {
+                // SAFETY: as above.
+                let _ = unsafe { args.SetCancel(true) };
+                sink.send(|tab| WebEvent::Note {
+                    tab,
+                    note: WebNote::new(NoteKind::NavRefused, &uri, &from).detail("scheme"),
+                });
+                sink.send(|tab| WebEvent::Refused { tab, url: uri });
+            }
+            Ok(())
+        }));
+        // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
+        let _ = unsafe { webview.add_NavigationStarting(&h, &mut token) };
     }
 
     /// The keys the app takes from the page (a chord) and the page taking or losing the keyboard.
@@ -1899,6 +1735,222 @@ impl WebHost {
             let _ = unsafe { l.webview.Navigate(PCWSTR(u.as_ptr())) };
         }
     }
+}
+
+/// A load that ended: a failure noted with where it was going and where from, the title read again, `Loaded`.
+fn hear_nav_completed(webview: &ICoreWebView2, sink: ViewSink, started: MainDocument) {
+    let mut token = 0i64;
+    let h = NavigationCompletedEventHandler::create(Box::new(move |w, args| {
+        let (Some(w), Some(args)) = (w, args) else {
+            return Ok(());
+        };
+        let mut st = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+        let mut nav = 0u64;
+        // SAFETY: both are the live arguments of this callback.
+        let (url, ok) = unsafe {
+            let _ = args.WebErrorStatus(&mut st);
+            let _ = args.NavigationId(&mut nav);
+            (get_string(|p| w.Source(p)), get_bool(|b| args.IsSuccess(b)))
+        };
+        if load_failure_logged(ok, st.0) {
+            let (to, from) = match started.borrow().as_ref() {
+                Some((n, to, from)) if *n == nav => (to.clone(), from.clone()),
+                _ => (url.clone(), String::new()),
+            };
+            let note = WebNote::new(NoteKind::LoadFailed, &to, &from).detail(web_error_name(st.0));
+            sink.send(|tab| WebEvent::Note { tab, note });
+        }
+        // A new document clears the title (`WebEvent::Url`); one whose title is the same as the last page's
+        // raises no change, so the title is read again once a load has succeeded.
+        if ok {
+            // SAFETY: `w` is the live sender of this callback.
+            let title = get_string(|p| unsafe { w.DocumentTitle(p) });
+            sink.send(|tab| WebEvent::Title { tab, title });
+        }
+        sink.send(|tab| WebEvent::Loaded {
+            tab,
+            url,
+            ok,
+            status: st.0.to_string(),
+            nav,
+        });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_NavigationCompleted(&h, &mut token) };
+}
+
+/// The address changed: a new document (`Url`, the bridge told) or a step inside the same one (`SameDocument`).
+fn hear_source_changed(webview: &ICoreWebView2, sink: ViewSink, bridge: Option<DocBridge>) {
+    let mut token = 0i64;
+    let h = SourceChangedEventHandler::create(Box::new(move |w, args| {
+        let Some(w) = w else { return Ok(()) };
+        // SAFETY: `w` and `args` are the live arguments of this callback.
+        let url = get_string(|p| unsafe { w.Source(p) });
+        // A change inside the same document raises no navigation: a waiting call hears of it here.
+        // SAFETY: as above, `args` is live for the whole callback.
+        let new_document = args
+            .as_ref()
+            .is_none_or(|a| get_bool(|b| unsafe { a.IsNewDocument(b) }));
+        if new_document {
+            // The bridge's Runtime goes off only now that another document is in place (PR 14).
+            if let Some(bridge) = &bridge {
+                bridge.committed(&w, &url);
+            }
+            sink.send(|tab| WebEvent::Url { tab, url });
+        } else {
+            sink.send(|tab| WebEvent::SameDocument { tab, url });
+        }
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_SourceChanged(&h, &mut token) };
+}
+
+/// Back and forward became possible or not.
+fn hear_history(webview: &ICoreWebView2, sink: ViewSink) {
+    let mut token = 0i64;
+    let h = HistoryChangedEventHandler::create(Box::new(move |w, _args| {
+        let Some(w) = w else { return Ok(()) };
+        // SAFETY: `w` is the live sender of this callback.
+        let (can_back, can_forward) = unsafe {
+            (
+                get_bool(|b| w.CanGoBack(b)),
+                get_bool(|b| w.CanGoForward(b)),
+            )
+        };
+        sink.send(|tab| WebEvent::History {
+            tab,
+            can_back,
+            can_forward,
+        });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_HistoryChanged(&h, &mut token) };
+}
+
+/// The page's title changed.
+fn hear_title(webview: &ICoreWebView2, sink: ViewSink) {
+    let mut token = 0i64;
+    let h = DocumentTitleChangedEventHandler::create(Box::new(move |w, _args| {
+        let Some(w) = w else { return Ok(()) };
+        // SAFETY: `w` is the live sender of this callback.
+        let title = get_string(|p| unsafe { w.DocumentTitle(p) });
+        sink.send(|tab| WebEvent::Title { tab, title });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_DocumentTitleChanged(&h, &mut token) };
+}
+
+/// A browser process ended: it is noted, then the page is gone, the whole browser is (told through the
+/// host's inbox), or it recovers.
+fn hear_process_failed(
+    webview: &ICoreWebView2,
+    sink: Sink,
+    inbox: Rc<RefCell<VecDeque<Inbound>>>,
+    events: ViewSink,
+) {
+    let mut token = 0i64;
+    let h = ProcessFailedEventHandler::create(Box::new(move |w, args| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(-1);
+        let mut failure = None;
+        if let Some(args) = &args {
+            // SAFETY: `args` is the live argument of this callback.
+            let _ = unsafe { args.ProcessFailedKind(&mut kind) };
+            // The reason and exit code are a newer interface's: an older Runtime says the kind only.
+            if let Ok(a2) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                let mut reason = COREWEBVIEW2_PROCESS_FAILED_REASON(-1);
+                let mut exit = 0i32;
+                // SAFETY: as above.
+                unsafe {
+                    let _ = a2.Reason(&mut reason);
+                    let _ = a2.ExitCode(&mut exit);
+                }
+                failure = Some((process_reason_word(reason.0), exit));
+            }
+        }
+        // SAFETY: `w` is the live sender of this callback.
+        let site = w
+            .map(|w| get_string(|p| unsafe { w.Source(p) }))
+            .unwrap_or_default();
+        let mut note = WebNote::new(NoteKind::Process, &site, "").detail(process_word(kind.0));
+        if let Some((reason, exit)) = failure {
+            note = note.failure(reason, exit);
+        }
+        events.send(|tab| WebEvent::Note { tab, note });
+        match failure_of_kind(kind.0) {
+            // The browser restarts it and the page keeps working.
+            Failure::Recovers => {
+                log::info!("a browser process restarted (kind {})", kind.0)
+            }
+            Failure::Page => events.send(|tab| WebEvent::Gone {
+                tab,
+                why: "the page's process ended".to_string(),
+            }),
+            Failure::Browser => {
+                inbox.borrow_mut().push_back(Inbound::BrowserExited);
+                sink(WebEvent::Pump);
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_ProcessFailed(&h, &mut token) };
+}
+
+/// `window.close()` does nothing here; it is only noted.
+fn note_close_requests(webview: &ICoreWebView2, sink: ViewSink) {
+    let mut token = 0i64;
+    let h = WindowCloseRequestedEventHandler::create(Box::new(move |w, _a| {
+        // SAFETY: `w` is the live sender of this callback.
+        let site = w
+            .map(|w| get_string(|p| unsafe { w.Source(p) }))
+            .unwrap_or_default();
+        sink.send(|tab| WebEvent::Note {
+            tab,
+            note: WebNote::new(NoteKind::CloseIgnored, &site, ""),
+        });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_WindowCloseRequested(&h, &mut token) };
+}
+
+/// A page that puts an element in full screen (a video's button) is told to the app, which makes the
+/// page cover the window until the page leaves it.
+fn hear_full_screen(webview: &ICoreWebView2, sink: ViewSink) {
+    let mut token = 0i64;
+    let h = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _a| {
+        let Some(w) = w else { return Ok(()) };
+        // SAFETY: `w` is the live sender of this callback.
+        let on = unsafe { get_bool(|b| w.ContainsFullScreenElement(b)) };
+        sink.send(|tab| WebEvent::FullScreen { tab, on });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_ContainsFullScreenElementChanged(&h, &mut token) };
+}
+
+/// A page that plays sound is told, so its tab never sleeps (spec section 10.1). An older Runtime
+/// without `ICoreWebView2_8` tells nothing.
+fn hear_audio(webview: &ICoreWebView2, sink: ViewSink) {
+    let Ok(w8) = webview.cast::<ICoreWebView2_8>() else {
+        return;
+    };
+    let mut token = 0i64;
+    let h = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |w, _a| {
+        let Some(w8) = w.and_then(|w| w.cast::<ICoreWebView2_8>().ok()) else {
+            return Ok(());
+        };
+        // SAFETY: `w8` is the live sender of this callback.
+        let playing = get_bool(|b| unsafe { w8.IsDocumentPlayingAudio(b) });
+        sink.send(|tab| WebEvent::Audio { tab, playing });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { w8.add_IsDocumentPlayingAudioChanged(&h, &mut token) };
 }
 
 /// A page's answer to a request for a window ([`popup_plan`]): one after the person's click opens as a new

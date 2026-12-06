@@ -70,6 +70,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `snapshot`, so the e2e takes shots until an animation ends.
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
+- `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
+  for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
+  into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan for `shell.rs`, `main.rs`, `url.rs`:
+  `docs/arch-split-plan.md` (waits for Max).
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
 - Terminal (PR 8): `crates/fb-term` (emulator on alacritty_terminal, pty over the bundled ConPTY, links, paths),

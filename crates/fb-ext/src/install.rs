@@ -50,14 +50,11 @@ pub fn read_package(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     if meta.len() > max {
         return Err(format!("the file is over {} MB", max / (1024 * 1024)));
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    std::fs::File::open(path)
-        .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if bytes.len() as u64 > max {
-        return Err(format!("the file is over {} MB", max / (1024 * 1024)));
-    }
-    Ok(bytes)
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    fb_guard::read_capped(file, max).map_err(|e| match e {
+        fb_guard::Capped::TooLarge => format!("the file is over {} MB", max / (1024 * 1024)),
+        fb_guard::Capped::Io(e) => format!("{}: {e}", path.display()),
+    })
 }
 
 /// A new, empty staging folder under `root`.

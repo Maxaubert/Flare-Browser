@@ -30,9 +30,6 @@ const LOCALE: &str = "en-US";
 /// PT's `TERM_FONTS` 'cascadia' stack, in order of preference.
 #[cfg(windows)]
 pub const DEFAULT_FAMILIES: &[&str] = &["Cascadia Mono", "JetBrainsMono NF", "Consolas"];
-/// macOS: the same stack with the system monospace faces in Consolas' place (`macos/font_catalog.rs`).
-#[cfg(not(windows))]
-pub use crate::font_catalog::DEFAULT_FAMILIES;
 
 pub struct Rasterizer {
     fs: FontSystem,
@@ -809,33 +806,6 @@ mod tests {
         fs.db()
             .faces()
             .any(|f| f.families.iter().any(|(n, _)| n == name))
-    }
-
-    /// Rule 1131: U+23FA (Claude Code's bullet) and other text-presentation characters draw from a
-    /// text face on macOS, and turn into the colour emoji only with VS16 or when they are emoji by
-    /// default.
-    #[cfg(not(windows))]
-    #[test]
-    fn a_text_presentation_symbol_draws_from_a_text_face_and_vs16_makes_it_an_emoji() {
-        if !installed("Apple Color Emoji") {
-            eprintln!("skipped: no Apple Color Emoji on this machine");
-            return;
-        }
-        let mut r = Rasterizer::new(DEFAULT_FAMILIES, 1.0);
-        for text in ["\u{23FA}", "\u{2764}", "\u{25B6}", "\u{23FA}\u{FE0E}"] {
-            let g = glyph_settled(&mut r, &key(text)).expect(text);
-            assert_eq!(g.kind, GlyphKind::Mask, "{text:?} came from a colour face");
-            assert!(g.data.iter().any(|&a| a > 0), "{text:?} drew nothing");
-        }
-        for text in [
-            "\u{23FA}\u{FE0F}",
-            "\u{2764}\u{FE0F}",
-            "\u{1F600}",
-            "\u{2B50}",
-        ] {
-            let g = glyph_settled(&mut r, &key(text)).expect(text);
-            assert_eq!(g.kind, GlyphKind::Color, "{text:?} is an emoji");
-        }
     }
 
     /// Rule 1301: on Windows, U+23FA (the bullet Claude Code prints on macOS, seen in a Mac tab on

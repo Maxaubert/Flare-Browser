@@ -1401,6 +1401,7 @@ dependencies = [
  "env_logger",
  "fb-adblock",
  "fb-ext",
+ "fb-guard",
  "fb-render",
  "fb-shells",
  "fb-store",
@@ -1423,6 +1424,7 @@ name = "fb-adblock"
 version = "0.1.0"
 dependencies = [
  "adblock",
+ "fb-guard",
  "log",
  "serde",
  "serde_json",
@@ -1447,6 +1449,7 @@ dependencies = [
 name = "fb-ext"
 version = "0.1.0"
 dependencies = [
+ "fb-guard",
  "serde",
  "serde_json",
  "sha2",
@@ -1455,6 +1458,10 @@ dependencies = [
  "windows-sys 0.61.2",
  "zip",
 ]
+
+[[package]]
+name = "fb-guard"
+version = "0.1.0"
 
 [[package]]
 name = "fb-ram"

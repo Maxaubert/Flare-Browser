@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 fb-adblock = { path = "../fb-adblock" }
 fb-ext = { path = "../fb-ext" }
+fb-guard = { path = "../fb-guard" }
 fb-store = { path = "../fb-store" }
 fb-tabs = { path = "../fb-tabs" }
 fb-render = { path = "../fb-render" }
