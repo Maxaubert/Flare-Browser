@@ -2317,13 +2317,15 @@ fn glow_hidden_and_back(run: &mut Run, dir: &std::path::Path, ctx: &Ctx) -> Resu
     })?;
     glow_windows_ok(&s, false)?;
 
+    // The cog's way in (Ctrl+,): the settings page at the section shown last (here Extensions, from the install
+    // above; PR 28), and the same way out.
     run.cmd(json!({"do": "settings"}))?;
     glow_shown(run, "the glow hidden on the settings page", false, |s| {
-        s["settings"]["shown"] == true
+        s["settings"]["any"] == true && !s["internal_page"].is_null()
     })?;
-    run.cmd(json!({"do": "settings-close"}))?;
+    run.cmd(json!({"do": "settings"}))?;
     glow_shown(run, "the glow back after the settings page", true, |s| {
-        s["settings"]["open"] == false
+        s["settings"]["any"] == false && s["internal_page"].is_null()
     })?;
 
     run.cmd(json!({"do": "ext-action", "index": 0}))?;
