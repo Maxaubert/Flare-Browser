@@ -28,6 +28,7 @@ mod page_look;
 mod png_image;
 mod popup_frame;
 // The version resource text is built by `build.rs`; its tests run here.
+mod click_guard;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
@@ -41,6 +42,7 @@ mod store_page;
 mod term;
 mod term_glue;
 mod term_mouse;
+mod tip_window;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -436,6 +438,27 @@ const TIP_MARGIN: f32 = 12.0;
 /// How long the centered bar's fade-out takes before the live page comes back (its `Motion.d(140ms)`, and a frame).
 const OMNI_FADE: Duration = Duration::from_millis(160);
 
+/// Where a tooltip's bubble `(bw, bh)` goes for the box it belongs to `(x, y, w, h)` in a window `(ww, wh)` (all
+/// logical px): centred below the box, kept inside the window, above the box when there is no room below.
+fn tip_place(
+    (x, y, w, h): (f32, f32, f32, f32),
+    (bw, bh): (f32, f32),
+    (ww, wh): (f32, f32),
+) -> (f32, f32) {
+    let tx = (x + w / 2.0 - bw / 2.0).clamp(4.0, (ww - bw - 4.0).max(4.0));
+    let ty = if y + h + bh + 6.0 < wh {
+        y + h + 6.0
+    } else {
+        (y - bh - 6.0).max(0.0)
+    };
+    (tx, ty)
+}
+
+/// A Slint colour as RGB (its alpha dropped).
+fn rgb_of(c: slint::Color) -> [u8; 3] {
+    [c.red(), c.green(), c.blue()]
+}
+
 /// Two boxes (x, y, width, height) share some area.
 fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
@@ -472,6 +495,10 @@ struct Ctl {
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
+    /// The tooltip's own window while one shows (PR 23, [`tip_window`]): above the page's view, so the page stays live.
+    tip_window: Option<tip_window::TipWindow>,
+    /// The page area's click guard while the shown view waits for its still ([`click_guard`]).
+    click_guard: Option<click_guard::ClickGuard>,
     /// The centered bar's fade-out (PR 13): its end brings the live page back.
     omni_timer: slint::Timer,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
@@ -1050,6 +1077,33 @@ impl Ctl {
         }
     }
 
+    /// The click guard follows the shell's phase (PR 23 review): up over the page area while the shown view waits
+    /// for its still, gone at once otherwise. A guard left behind would leave the page dead to clicks, so it is
+    /// looked at on every sync and every 50 ms.
+    fn sync_click_guard(&mut self, app: &AppWindow) {
+        if !click_guard::wanted(self.shell.phase()) {
+            if self.click_guard.take().is_some() {
+                self.write_state();
+            }
+            return;
+        }
+        let p = page_rect(app);
+        let area = (p.x, p.y, p.w, p.h);
+        if let Some(g) = self.click_guard.as_mut() {
+            if !g.follow(self.hwnd, area) {
+                self.click_guard = None;
+            }
+            return;
+        }
+        match click_guard::ClickGuard::show(self.hwnd, area) {
+            Ok(g) => {
+                self.click_guard = Some(g);
+                self.write_state();
+            }
+            Err(why) => log::warn!("the page area's click guard could not show: {why}"),
+        }
+    }
+
     /// Hands what the shell wants of the ad blocker to its thread.
     fn dispatch_adblock(&mut self) {
         for op in self.shell.take_adblock_ops() {
@@ -1287,6 +1341,7 @@ impl Ctl {
             return;
         };
         self.sync_popup_frame(app.window().scale_factor());
+        self.sync_click_guard(&app);
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
         let rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
@@ -1312,9 +1367,10 @@ impl Ctl {
         if front != self.front {
             self.front = front;
             app.invoke_show_address();
-            // The shell ended the tooltip with the old front tab: its bubble and any wait for one go too.
+            // A tooltip belongs to where the pointer was: a new front tab ends it, its window and any wait for one.
             self.tip_want = None;
             self.tip_timer.stop();
+            self.close_tip_window();
             app.set_tip_shown(false);
         } else if !app.get_address_focused() && app.get_draft().as_str() != v.address {
             // The field shows the page's address now (PR 16): the field's own `changed url` runs only at its next
@@ -1743,6 +1799,8 @@ impl Ctl {
                 app.get_tools_right(),
                 app.get_window_buttons_x(),
             ),
+            tool_row: (app.get_ext_row_x(), app.get_ext_row_y(), app.get_field_x()),
+            tip_box: self.tip_want.as_ref().map(|w| [w.1, w.2, w.3, w.4]),
             dialog_drawn: app.get_ext_dialog_open(),
             dialog_focused: app.get_ext_dialog_has_focus(),
             dialog_yes: [
@@ -1760,9 +1818,26 @@ impl Ctl {
             bubble_drawn: !app.get_ext_bubble().is_empty(),
             bar_right: app.get_bar_right(),
             tip: (
-                app.get_tip_shown(),
+                self.tip_text_shown(&app).is_some(),
                 self.tip_want.as_ref().map(|w| w.0.clone()),
             ),
+            tip_window: self
+                .tip_window
+                .as_ref()
+                .map_or(serde_json::Value::Null, |t| t.facts(self.hwnd)),
+            tip_over_page: self.tip_window.as_ref().is_some_and(|t| {
+                let p = page_rect(&app);
+                let r = t.rect;
+                let f = |v: i32| v as f32;
+                overlaps(
+                    (f(r.0), f(r.1), f(r.2), f(r.3)),
+                    (f(p.x), f(p.y), f(p.w), f(p.h)),
+                )
+            }),
+            click_guard: self
+                .click_guard
+                .as_ref()
+                .map_or(serde_json::Value::Null, |g| g.facts(self.hwnd)),
             ext_get_btn: [
                 app.get_ext_get_x(),
                 app.get_ext_get_y(),
@@ -1904,8 +1979,8 @@ impl Ctl {
         self.sync();
     }
 
-    /// A tooltip is asked for (`text` empty: the pointer left). It shows after a short rest, once the page
-    /// is covered by its still (a tooltip may reach over the page).
+    /// A tooltip is asked for (`text` empty: the pointer left). It shows after a short rest, in its own window above
+    /// the page (PR 23): the page is never hidden or stilled for a tooltip.
     fn tip(&mut self, text: String, b: (f32, f32, f32, f32)) {
         if text.is_empty() {
             self.hide_tip();
@@ -1925,50 +2000,101 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        // No tooltip over an open toolbar popup: its still would close the popup (PR 14).
+        // No tooltip over an open toolbar popup: the pointer is on its way into the popup (PR 14), and the popup's
+        // view would sit over the bubble.
         if self.shell.dragging() || app.get_menu_open() || self.shell.ext_popup_open() {
             return;
         }
+        // No tooltip while another app is in front (its rest may end after an Alt+Tab).
+        if !tip_window::may_show(self.e2e, self.hwnd, tip_window::foreground_root()) {
+            return;
+        }
+        self.close_tip_window();
         let scale = app.window().scale_factor();
         let size = app.window().size().to_logical(scale);
-        // The bubble's size as Slint measures the text.
-        app.set_tip_text(text.into());
-        let (bw, bh) = (app.get_tip_w(), app.get_tip_h());
-        // Below its box, kept inside the window.
-        let tx = (x + w / 2.0 - bw / 2.0).clamp(4.0, (size.width - bw - 4.0).max(4.0));
-        let ty = if y + h + bh + 6.0 < size.height {
-            y + h + 6.0
-        } else {
-            (y - bh - 6.0).max(0.0)
-        };
-        app.set_tip_x(tx);
-        app.set_tip_y(ty);
-        app.set_tip_shown(true);
-        // Only a bubble that reaches over the page covers it with its still (its shadow and entrance count).
+        let window = (size.width, size.height);
         let page = page_rect(&app);
-        let m = TIP_MARGIN;
-        let bubble = (tx - m, ty - m, bw + 2.0 * m, bh + 2.0 * m);
         let area = (
             page.x as f32 / scale,
             page.y as f32 / scale,
             page.w as f32 / scale,
             page.h as f32 / scale,
         );
-        if overlaps(bubble, area) {
-            self.shell.set_tip(true, Instant::now());
+        // The bubble in its own window (PR 23): drawn at the window's scale, above the page's view.
+        let theme = app.global::<Theme>();
+        let divider = theme.get_divider();
+        let look = tip_window::Look {
+            fill: rgb_of(theme.get_side_flat()),
+            ink: rgb_of(theme.get_text()),
+            divider: [
+                divider.red(),
+                divider.green(),
+                divider.blue(),
+                divider.alpha(),
+            ],
+            font: theme.get_font_ui().to_string(),
+        };
+        let shown = tip_window::Bubble::draw(&text, &look, scale).and_then(|b| {
+            let (bw, bh) = (b.w as f32 / scale, b.h as f32 / scale);
+            let (tx, ty) = tip_place((x, y, w, h), (bw, bh), window);
+            let at = ((tx * scale).round() as i32, (ty * scale).round() as i32);
+            tip_window::TipWindow::show(self.hwnd, &text, &b, at)
+                .map_err(|e| log::warn!("the tooltip's window could not show: {e}"))
+                .ok()
+        });
+        if let Some(tw) = shown {
+            self.tip_window = Some(tw);
+            app.set_tip_shown(false);
+            self.write_state();
+            return;
         }
-        self.sync();
+        // No window (GDI or the system said no): Slint draws the bubble, but only where it does not reach over the
+        // page (it would be under the page's view, and a tooltip never hides the page).
+        app.set_tip_text(text.into());
+        let (bw, bh) = (app.get_tip_w(), app.get_tip_h());
+        let (tx, ty) = tip_place((x, y, w, h), (bw, bh), window);
+        let m = TIP_MARGIN;
+        if overlaps((tx - m, ty - m, bw + 2.0 * m, bh + 2.0 * m), area) {
+            // A bubble already shown would keep its old place with the new text.
+            if app.get_tip_shown() {
+                app.set_tip_shown(false);
+                self.write_state();
+            }
+            return;
+        }
+        app.set_tip_x(tx);
+        app.set_tip_y(ty);
+        app.set_tip_shown(true);
+        self.write_state();
+    }
+
+    fn close_tip_window(&mut self) {
+        if let Some(tw) = self.tip_window.take() {
+            tw.close();
+        }
     }
 
     pub(crate) fn hide_tip(&mut self) {
         self.tip_want = None;
         self.tip_timer.stop();
+        let had_window = self.tip_window.is_some();
+        self.close_tip_window();
         if let Some(app) = self.app.upgrade()
-            && app.get_tip_shown()
+            && (app.get_tip_shown() || had_window)
         {
             app.set_tip_shown(false);
-            self.shell.set_tip(false, Instant::now());
-            self.sync();
+            self.write_state();
+        }
+    }
+
+    /// The tooltip shows now: its text, in its own window or Slint's bubble (for the e2e and the terminal's facts).
+    pub(crate) fn tip_text_shown(&self, app: &AppWindow) -> Option<String> {
+        if let Some(tw) = &self.tip_window {
+            Some(tw.text.clone())
+        } else if app.get_tip_shown() {
+            Some(app.get_tip_text().to_string())
+        } else {
+            None
         }
     }
 
@@ -2335,24 +2461,10 @@ impl Ctl {
             Cmd::ExtHover(i) => {
                 let x = app.get_ext_row_x() + 28.0 * i as f32 + 13.0;
                 let y = app.get_ext_row_y() + 13.0;
-                let position = slint::LogicalPosition::new(x, y);
-                // The pointer leaves the window first and comes onto the button a moment later, so the button sees it
-                // come (a click may have left it there). Its `changed over` (the tooltip) runs at a frame: ask for one
-                // each time, as a person's pointer does by drawing the hover.
-                app.window()
-                    .dispatch_event(slint::platform::WindowEvent::PointerExited);
-                app.window().request_redraw();
-                let weak = app.as_weak();
-                slint::Timer::single_shot(Duration::from_millis(150), move || {
-                    if let Some(app) = weak.upgrade() {
-                        app.window()
-                            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
-                                position,
-                            });
-                        app.window().request_redraw();
-                    }
-                });
+                hover_at(&app, x, y);
             }
+            Cmd::HoverAt { x, y } => hover_at(&app, x as f32, y as f32),
+            Cmd::StillHold(ms) => self.shell.hold_stills(ms),
             // A key in the popup view, through the same handler as the engine's key hook (the view is a child
             // window the e2e never types into).
             Cmd::PopupKey(key) => {
@@ -2482,6 +2594,25 @@ fn key_event_in(w: &slint::Window, text: slint::SharedString) {
     use slint::platform::WindowEvent;
     w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
     w.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// The pointer onto the window's point (x, y), logical pixels, resting there (e2e): it leaves the window first and
+/// comes onto the point a moment later, so what is there sees it come (a click may have left it there). A hover's
+/// `changed over` (a tooltip) runs at a frame: one is asked for each time, as a person's pointer does by drawing the
+/// hover.
+fn hover_at(app: &AppWindow, x: f32, y: f32) {
+    let position = slint::LogicalPosition::new(x, y);
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+    app.window().request_redraw();
+    let weak = app.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(150), move || {
+        if let Some(app) = weak.upgrade() {
+            app.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+            app.window().request_redraw();
+        }
+    });
 }
 
 /// A left click at a logical point of the window, through the window (e2e).
@@ -2836,15 +2967,32 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                 reapply.user_acted();
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-                // An owned pop-up does not move with its owner: the still's cover (PR 15) would stay behind.
+                // An owned pop-up does not move with its owner: the still's cover (PR 15) and the tooltip's window
+                // (PR 23) would stay behind.
                 with_ctl(|c| {
                     if c.cover.is_some() {
                         c.end_cover("moved");
                         c.write_state();
                     }
+                    if c.tip_window.is_some() {
+                        c.hide_tip();
+                    }
+                });
+            }
+            WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
+                // The window went behind another or out of sight: its tooltip's window must not stay on top.
+                with_ctl(|c| {
+                    if c.tip_window.is_some() {
+                        c.hide_tip();
+                    }
                 });
             }
             WindowEvent::ScaleFactorChanged { .. } => {
+                with_ctl(|c| {
+                    if c.tip_window.is_some() {
+                        c.hide_tip();
+                    }
+                });
                 if let Some(st) = reapply.take(Instant::now())
                     && !w.is_maximized()
                 {
@@ -3675,6 +3823,8 @@ fn start(
         still: (0, None),
         tip_want: None,
         tip_timer: slint::Timer::default(),
+        tip_window: None,
+        click_guard: None,
         omni_timer: slint::Timer::default(),
         front: None,
         cmd_done: 0,
@@ -3842,10 +3992,22 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
             with_ctl(move |c| {
                 if c.shell.tick(Instant::now()) {
                     c.sync();
+                } else if let Some(app) = c.app.upgrade() {
+                    // The click guard follows the phase, and the page area as the window moves.
+                    c.sync_click_guard(&app);
                 }
                 // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
                 if c.shell.take_popup_focus() {
                     c.apply(vec![UiAct::FocusPopup]);
+                }
+                // The tooltip's window does not follow the main window: a move the window's events did not tell
+                // (PR 23) ends it too. So does another app in front: while the page holds the keys, the window's
+                // own `Focused(false)` came long before, so an Alt+Tab tells it nothing.
+                if c.tip_window.as_ref().is_some_and(|t| {
+                    t.owner_moved(c.hwnd)
+                        || !tip_window::may_show(e2e, c.hwnd, tip_window::foreground_root())
+                }) {
+                    c.hide_tip();
                 }
                 if !e2e && c.shell.walking() && !ctrl_held() {
                     c.shell.ctrl_released();
@@ -3891,6 +4053,26 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tooltip_sits_under_its_box_inside_the_window() {
+        let win = (1000.0, 700.0);
+        // Centred under the box, 6 px below.
+        assert_eq!(
+            tip_place((500.0, 10.0, 26.0, 26.0), (80.0, 24.0), win),
+            (473.0, 42.0)
+        );
+        // At the right edge: kept 4 px inside.
+        assert_eq!(
+            tip_place((980.0, 10.0, 20.0, 26.0), (80.0, 24.0), win),
+            (916.0, 42.0)
+        );
+        // No room below: above the box.
+        assert_eq!(
+            tip_place((10.0, 680.0, 20.0, 18.0), (80.0, 24.0), win),
+            (4.0, 650.0)
+        );
+    }
 
     #[test]
     fn the_saved_bounds_are_reapplied_only_at_startup() {

@@ -95,7 +95,7 @@ export component WebButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.live;
         clicked => { root.activated(); }
-        // A press ends the tooltip (and its wait): the page must not stay covered after a click.
+        // A press ends the tooltip (and its wait): no bubble stays over what the click opens.
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) { root.hovered(false); }
         }

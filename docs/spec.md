@@ -75,7 +75,8 @@ Slint cannot draw a menu or a dropdown over the page. Each kind of UI has a fixe
 | UI | Rule |
 |---|---|
 | Sidebar, address bar, find bar, downloads bar, terminal dock | They take layout space. The page rectangle shrinks (`SetBounds`). Nothing overlaps. |
-| Address suggestions, menus, dialogs, tooltips over the page | Flare's proven pattern: capture a still image of the page, hide the web view, show the still in Slint, draw the overlay on top. Restore the web view on close. |
+| Address suggestions, menus, dialogs over the page | Flare's proven pattern: capture a still image of the page, hide the web view, show the still in Slint, draw the overlay on top. Restore the web view on close. A still later than 250 ms is waited for (the page stays shown) up to 1.5 s, then given up on (PR 23). For that wait an unseen owned window over the page area drops clicks, so none reaches a page the person cannot see is still live. |
+| Tooltips | A small layered window of their own, owned by the main window, above the page's view: no clicks, no keys, never the focus, drawn at the window's scale (PR 23). The page is never hidden or stilled for a tooltip. None shows while another app is in front; a long text is cut at 280 characters and 6 lines. |
 | Extension popups, permission prompts with web content | A second small WebView2 view. It is also a child window, placed above the page in z-order. |
 | Detached terminal | Its own top-level Slint window. |
 

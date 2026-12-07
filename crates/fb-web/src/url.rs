@@ -516,11 +516,16 @@ pub fn painted(phase: Phase, token: u64) -> Option<(Phase, Vec<Act>)> {
 /// does not get to it (busy) must not keep the page over every menu, dialog and bar.
 pub const COVER_TIMEOUT_MS: u64 = 120;
 
+/// How long a still may take before the log calls it late (ms). Until [`CAPTURE_TIMEOUT_MS`] the page's view stays
+/// shown and the still is still taken when it comes (PR 23): a page area of a large window on a 4K screen takes
+/// longer than this to capture, and giving up here left the page area flat grey under every menu and bar.
+pub const CAPTURE_LATE_MS: u64 = 250;
+
 /// How long a still may take before the window gives up on it and hides the page anyway (ms). A
 /// page that is busy or hung never answers a capture, and its window would stay on top of every
-/// menu, dialog and bar for as long as it is stuck. The answer that comes late is dropped by the
+/// menu, dialog and bar for as long as it is stuck. The answer that comes later is dropped by the
 /// token check in [`captured`].
-pub const CAPTURE_TIMEOUT_MS: u64 = 250;
+pub const CAPTURE_TIMEOUT_MS: u64 = 1500;
 
 /// What a browser process failure means for a web panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -854,7 +859,13 @@ mod tests {
         assert_eq!(acts, vec![Act::Hide]);
         // The real answer, if it ever comes, finds the window moved on.
         assert!(captured(phase, 7, true).is_none());
-        const { assert!(CAPTURE_TIMEOUT_MS <= 500, "short enough to be unseen") };
+        // PR 23: late is not lost (a 4K page area takes longer than 250 ms), but a hung page is given up on soon.
+        const {
+            assert!(
+                CAPTURE_LATE_MS <= 300 && CAPTURE_TIMEOUT_MS <= 2000,
+                "a hung page is given up on soon"
+            )
+        };
     }
 
     #[test]
