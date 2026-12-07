@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+/* Max's glow CSS, verbatim (max-glow.css), plus a size knob --k (1 = verbatim) for the bigger target. */
+@property --a { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
+@property --r { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
+
+.glow { position: absolute; inset: 0; border-radius: inherit; opacity: 0;
+  mask: conic-gradient(from 270deg, transparent calc(180deg - var(--r) / 2 - 22deg), #000 calc(180deg - var(--r) / 2),
+    #000 calc(180deg + var(--r) / 2), transparent calc(180deg + var(--r) / 2 + 22deg));
+  transition: opacity .38s, --r 0s .4s; }
+.on .glow { opacity: 1; --r: 400deg; transition: opacity .18s, --r .62s cubic-bezier(.25, .8, .3, 1); }
+
+.ring { position: absolute; inset: 0; border-radius: inherit; padding: var(--w);
+  background: conic-gradient(from var(--a), #bc82f3, #f5b9ea, #8d9fff, #ff6778, #ffba71, #c686ff, #bc82f3);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: spin var(--d) linear infinite; }
+
+.l1 .ring { --w: calc((3px + var(--v) * 2px) * var(--k)); --d: 5s; }
+.l2 { filter: blur(calc(5px * var(--k))); }  .l2 .ring { --w: calc((7px + var(--v) * 5px) * var(--k)); --d: 3.6s; animation-direction: reverse; }
+.l3 { filter: blur(calc(16px * var(--k))); } .l3 .ring { --w: calc((16px + var(--v) * 12px) * var(--k)); --d: 6.5s; }
+@keyframes spin { to { --a: 360deg; } }
+
+html, body { margin: 0; height: 100%; overflow: hidden; }
+.screen { position: absolute; inset: 0; overflow: hidden; --v: 0; --k: 1; }
+.screen.still .ring { animation: none; }
+.content { position: absolute; inset: 0; background-size: 100% 100%; }
+</style></head>
+<body>
+<div class="screen" id="s">
+  <div class="content" id="c"></div>
+  <div class="glow l1" id="g1"><div class="ring"></div></div>
+  <div class="glow l2"><div class="ring" id="r2"></div></div>
+  <div class="glow l3"><div class="ring" id="r3"></div></div>
+</div>
+<script>
+// Params in the hash: v, k, bg (a CSS colour or an image URL), l1 (0/1), a2, a3 (fixed angles, deg; none = spinning),
+// radius (px).
+const p = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+const s = document.getElementById('s');
+s.style.setProperty('--v', p.v || 0);
+s.style.setProperty('--k', p.k || 1);
+if (p.radius) s.style.borderRadius = p.radius + 'px';
+const bg = p.bg || 'white';
+if (bg.endsWith('.png')) document.getElementById('c').style.backgroundImage = `url(${bg})`;
+else document.getElementById('c').style.background = bg;
+if (p.l1 === '0') document.getElementById('g1').style.display = 'none';
+if (p.a2 !== undefined) {
+  s.classList.add('still');
+  document.getElementById('r2').style.setProperty('--a', p.a2 + 'deg');
+  document.getElementById('r3').style.setProperty('--a', p.a3 + 'deg');
+}
+// The content stays under the glow (the CSS stacks .content last in Max's markup, but it is the page; the glow draws
+// over it here as the native windows do).
+requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add('on')));
+</script>
+</body></html>

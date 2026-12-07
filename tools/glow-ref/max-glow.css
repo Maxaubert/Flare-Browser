@@ -1,0 +1,29 @@
+/* Max's glow, given 2026-12-07 ("Feedback and status / Badges and alerts"). Use as the design source. */
+@property --a { syntax: "<angle>"; inherits: true; initial-value: 0deg; }   /* animatable angles */
+@property --r { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
+
+.glow { position: absolute; inset: 0; border-radius: inherit; opacity: 0;
+  /* the light enters from the right edge: a conic mask that opens to 400deg */
+  mask: conic-gradient(from 270deg, transparent calc(180deg - var(--r) / 2 - 22deg), #000 calc(180deg - var(--r) / 2),
+    #000 calc(180deg + var(--r) / 2), transparent calc(180deg + var(--r) / 2 + 22deg));
+  transition: opacity .38s, --r 0s .4s; }
+.on .glow { opacity: 1; --r: 400deg; transition: opacity .18s, --r .62s cubic-bezier(.25, .8, .3, 1); }
+
+.ring { position: absolute; inset: 0; border-radius: inherit; padding: var(--w);  /* only the padding shows */
+  background: conic-gradient(from var(--a), #bc82f3, #f5b9ea, #8d9fff, #ff6778, #ffba71, #c686ff, #bc82f3);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: spin var(--d) linear infinite; }
+
+.l1 .ring { --w: calc(3px + var(--v) * 2px); --d: 5s; }                             /* thin and sharp */
+.l2 { filter: blur(5px); }  .l2 .ring { --w: calc(7px + var(--v) * 5px); --d: 3.6s; animation-direction: reverse; }
+.l3 { filter: blur(16px); } .l3 .ring { --w: calc(16px + var(--v) * 12px); --d: 6.5s; } /* wide haze */
+@keyframes spin { to { --a: 360deg; } }
+
+.content.squish { transform: scale(.975); transition: transform .11s; }   /* the wake squeeze */
+
+/* JS: --v is the voice level 0 to 1, fast attack, slow release:
+   level += (target - level) * (1 - Math.exp(-dt * (target > level ? 22 : 9)));
+   screen.style.setProperty("--v", level);
+   Structure implied: <div class="screen on"><div class="glow l1"><div class="ring"></div></div>
+   <div class="glow l2"><div class="ring"></div></div><div class="glow l3"><div class="ring"></div></div>
+   <div class="content">...</div></div> */
