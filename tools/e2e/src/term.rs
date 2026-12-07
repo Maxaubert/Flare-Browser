@@ -1949,15 +1949,15 @@ fn glow(s: &Value) -> &Value {
     &s["glow"]
 }
 
-/// How deep the glow's windows are at `scale` (the app's `glow::band`: the haze's width grown and three of its blur's
-/// standard deviations, 76 logical px), cut to half the area.
+/// How deep the glow's windows are at `scale` (the app's `glow::band`: the wide haze's width grown and three of its
+/// blur's standard deviations, at the app's sizes, 164 logical px since PR 29), cut to half the area.
 fn glow_band(scale: f64, w: i64, h: i64) -> i64 {
     let s = if scale.is_finite() && scale > 0.0 {
         (scale as f32).min(4.0)
     } else {
         1.0
     };
-    let b = ((16.0f32 + 12.0 + 3.0 * 16.0) * s).ceil() as i64;
+    let b = ((16.0f32 * 2.0 + 12.0 * 3.0 + 3.0 * 16.0 * 2.0) * s).ceil() as i64;
     b.min(w / 2).min(h / 2).max(0)
 }
 
@@ -2014,21 +2014,26 @@ fn glow_windows_ok(s: &Value, lit: bool) -> Result<(), String> {
         return Err(format!("a glow window on the screen: {}", edges[0]));
     }
     if lit {
-        // PR 27: lit, but a haze, never a solid bar (at most half opaque), fading inward from the edge.
+        // PR 27 and 29: lit as Max's CSS is (about 0.6 at rest, 0.75 grown), never a solid bar (under 0.85), and
+        // from its brightest point a few px in it only fades inward.
         let alpha = &g["windows"]["edge_alpha"];
-        if (0..4).any(|i| !(60..=GLOW_MAX_ALPHA).contains(&alpha[i].as_u64().unwrap_or(0))) {
+        if (0..4).any(|i| !(110..=GLOW_MAX_ALPHA).contains(&alpha[i].as_u64().unwrap_or(0))) {
             return Err(format!(
-                "the glow windows' outer edges are not a see-through haze (60 to {GLOW_MAX_ALPHA}): {alpha}"
+                "the glow windows' outer edges are not a see-through haze (110 to {GLOW_MAX_ALPHA}): {alpha}"
             ));
         }
         let fade: Vec<u64> = g["windows"]["fade"]
             .as_array()
             .map(|a| a.iter().map(|v| v.as_u64().unwrap_or(u64::MAX)).collect())
             .unwrap_or_default();
-        let falls = fade.windows(2).all(|p| p[1] <= p[0]);
+        let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0);
+        let top = fade.iter().copied().max().unwrap_or(0);
+        let k = fade.iter().position(|&a| a == top).unwrap_or(0);
+        let falls = fade[k..].windows(2).all(|p| p[1] <= p[0]);
         if fade.is_empty()
             || !falls
-            || fade.iter().any(|&a| a > GLOW_MAX_ALPHA)
+            || (k as f64) >= 24.0 * scale
+            || top > GLOW_MAX_ALPHA
             || fade.last() != Some(&0)
         {
             return Err(format!(
@@ -2039,8 +2044,8 @@ fn glow_windows_ok(s: &Value, lit: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The most any glow pixel may cover (the app's `glow::MAX_EDGE_ALPHA`, 0.5, as a byte, and one for rounding).
-const GLOW_MAX_ALPHA: u64 = 129;
+/// The most any glow pixel may cover (the app's `glow::PEAK`, 0.85, as a byte).
+const GLOW_MAX_ALPHA: u64 = 217;
 
 /// The search box's box on the shop page (CSS px of the page, scrolled to the top).
 const SEARCH_BOX_JS: &str = "(() => { const r = document.querySelector('input[aria-label=\"Search products\"]').getBoundingClientRect(); \
