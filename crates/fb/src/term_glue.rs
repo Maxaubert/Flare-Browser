@@ -102,6 +102,15 @@ impl Ctl {
         self.sync();
     }
 
+    /// The settings page's "Show when Claude works in a page" switch (PR 25): flipped, saved, in force at once (off
+    /// takes a glow that shows away now).
+    pub(crate) fn toggle_helper_glow(&mut self) {
+        let on = !self.term.helper.show_glow;
+        self.term.helper.set_show_glow(on);
+        self.glow_kick();
+        self.sync();
+    }
+
     /// Ctrl+`: the panel opens (made at the first open, with one tab), or hides.
     pub(crate) fn toggle_terminal(&mut self) {
         if self.term.panel.is_some() && self.term.dock.open {

@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty-four PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 24 on 2026-12-07). Each one is a branch stacked on the one before it.
+Twenty-five PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 25 on 2026-12-07). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -62,6 +62,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 22 | `refactor/audit-smell` | Audit code smells (issue #23): shared helpers for copied code, macOS leftovers out, safe extractions; a split plan for issue #24. |
 | 23 | `fix/tooltip-no-grey` | Tooltips in a window of their own, so the page never goes grey under one; a late still is waited for, not given up on. |
 | 24 | `feat/helper-acts` | Claude in the terminal acts in pages (snapshot, click, type, press, scroll, wait, navigate, tabs), with a settings page switch. |
+| 25 | `feat/helper-visible` | Browsing requests are done now, no skills unless asked; Max's glow around the page for Claude's whole turn, growing while an action runs; Claude's pointer with a label. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1253,6 +1254,101 @@ Acceptance checks:
 - Max: `claude` in the panel, "search the shop for X and open the cheapest"; Claude asks before a click or typing;
   Ctrl+, shows the switch, and with it off Claude says it cannot act.
 
+### PR 25: `feat/helper-visible`
+
+Base: `feat/helper-acts`. Max tested PR 24 on 2026-12-07: in the terminal panel, with komplett.no open, he asked "find me a
+cheap charger thats usb c". Claude loaded his global `shopping` skill (it researches the whole market and interviews
+first), asked what he charges and which site, then recommended komplett. His global CLAUDE.md (ask first) loads too;
+the helper's note was there but lost. Max, verbatim: "say that the user has to explicitly ask to use a skill like
+shopping skill". And on showing Claude at work: "yes a glow, and cursor with label. but change the glow, I have a new
+one" (his glow from UI Lexicon), then "i want the thing to go out when its working and shrink when its in between
+working". No mockups (Max said build straight in code). His `~/.claude` and skills are not touched.
+
+Scope:
+- The system prompt note starts with a key rule (`helper::KEY_RULE`): in Flare Browser "find me X" or "search for X"
+  means do it now in the front tab's site with the flare-browser tools; no skill (a shopping or research skill) unless
+  the person names or explicitly asks for one; no "which site?" when a site is open; a question only when the task
+  truly cannot start (a plain browsing request is itself the go-ahead); the rule to ask before buying, paying,
+  sending, logging in or deleting still holds. Every
+  prompt's hook note repeats it in one line after the tab's title and address (`KEY_REMINDER`). With actions off,
+  neither.
+- A `Stop` hook (`FlareBrowser.exe --helper-hook stop`) beside the prompt hook, and a wire method `turn` (`start`,
+  `stop`): the stop hook ends Claude's turn. The prompt hook starts it with its one request (`page` with
+  `turn: "start"`), so a prompt waits at most one second (review of PR 25).
+- The glow (`crates/fb/src/glow.rs`, the model and the pixels; `glow_window.rs`, the windows): Max's CSS kept exactly
+  (three conic rings of his seven colours: `l1` 3 + 2v px sharp, a turn in 5 s; `l2` 7 + 5v px, blur 5, 3.6 s
+  backwards; `l3` 16 + 12v px, blur 16, 6.5 s; the mask from 270 deg opening `--r` to 400 deg in 0.62 s on
+  `cubic-bezier(.25, .8, .3, 1)` with a 22 deg edge; opacity in 0.18 s, out 0.38 s; `--v` with attack 22, release 9).
+  It shows for the whole turn: while an action, a page read or a still runs the target is 1 and the rings grow
+  outward; between actions 0, and they shrink back to the band at rest, still shown. A request answered at once
+  (navigate, a tab) grows them 0.7 s, any other request and an action 0.35 s past its end. A turn's end clears
+  `busy`. A page's text or still waited for counts as work only while its request can be answered (16 s); lost waits
+  and pointer asks are dropped after 60 s, at each request and each glow frame. It goes (fades out) on the stop hook, after 60 s
+  with no request, or by the switch. A request with no turn on starts one.
+- Drawn in four layered windows over the page area's edges (only as deep as the glow reaches, 76 logical px), owned by
+  the main window, click-through, never activated, off the taskbar, painted in parallel into kept DIBs at about 60
+  frames a second, only while shown. Nothing goes into the page. Hidden while the front page is not live (a menu's
+  still, an internal page), while an extension's toolbar popup is open, or the area is empty. Each ring at a corner is
+  the exact blur of the inset frame (separable: `outer(dx) * outer(dy) - inner(dx) * inner(dy)`). An unchanged frame is
+  not painted again, pixels past the rings' reach at the level are cleared without the ring math, a new size waits
+  120 ms to settle before its angle maps are made (in parallel), and the pointer's picture is drawn again only when the
+  scale or the ripple's step changes. The windows, their DIBs and the maps are let go when the glow ends.
+- Claude's pointer: an arrow (the glow's purple to blue, a white edge) with a "Claude" label (a tooltip-style bubble,
+  dark with a purple hairline) in a fifth small window above the rings. It glides 0.32 s (the opening curve) to each
+  point Claude presses (`Input.dispatchMouseEvent` `mousePressed`), wheels, or types into (a `DOM.focus` node's box,
+  asked by a `DOM.getContentQuads` of the helper's own), ripples on a press when it arrives, stays parked while the
+  glow is on and hides with it. A typed-into field's box moves it only if its tab is still in front. A first point comes in from the right edge's middle. Only the helper's requests move
+  it, never the person's clicks.
+- Windows' "Animation effects" off (`SPI_GETCLIENTAREAANIMATION`, read at each glow's start): no spin, no sweep, no
+  glide, no ripple; plain fades (the level still moves the width).
+- The settings page's second switch "Show when Claude works in a page" (`settings.json` `helper.show_work`, on by
+  default): off takes a glow away at once.
+- E2E hooks: the glow's state (`glow`: switch, on, visible, level, target, peak, turns, ended, busy, the pointer, the
+  windows' facts and paint time), `settings-glow`, and `glow-shot` (the front page's still with the glow at a level
+  and the pointer drawn over it by the same code, written as a PNG: the e2e's window is off the screen).
+
+Tests:
+- Unit: `helper.rs` (the key rule first and its words, the reminder after the fence and not with actions off, the stop
+  hook in `settings.json`), `glow.rs` (CSS curves, attack and release, the gradient and the mask, a turn that grows and
+  rests and leaves, the idle end, a start while leaving, reduced motion, grown rings reach further, the strips cover the
+  edges once, colour by angle, the pointer's glide and ripple and picture), `glow_window.rs` (the label drawn by GDI, a
+  composed picture), `glow.rs` again after the review (a new turn starts at rest, every request shows, rounded corners
+  with no crease, the reach follows the level), `helper_host.rs` (a lost wait does not keep the glow grown, the
+  switch, which requests count, the pointer from presses, wheels and focus,
+  the quad's middle), the e2e commands' parse.
+- E2E `term-glow` (new): on the test shop, the prompt hook (its note has the reminder) starts the turn and the glow
+  shows in four owned, click-through, never activated windows as wide as the page area; during a 1.5 s action the level
+  passes 0.8 with target 1; after a click by text and a scroll it rests (target 0, level under 0.2) and still shows; the
+  pointer pressed once and moved twice and is on the page; a page script finds no element, shadow root, conic style or
+  word "Claude"; three pictures (rest, grown with the pointer, rest with the pointer); all four windows' boxes match the
+  page area and the band, none is the foreground window, and each DIB's outer middle pixel is lit; the press is inside
+  the search box; a frame paints in at most 16 ms (printed, also in a window as big as the screen allows); a second
+  prompt keeps the one turn; hidden under a menu's still, on the settings page and under the toolbar popup, back after
+  each, on through a navigation; the stop hook ends it (hidden, ended "stop", the windows let go, the window still
+  parked); the switch off is saved and a prompt then shows nothing.
+
+Known gaps:
+- Max's "wake squeeze" (the page scaled to 0.975 at the start) is not done: the page is the engine's window, so it
+  would have to be resized (it lays itself out again) or hidden behind a still.
+- The pointer's place uses the window's scale, not a page zoom (Ctrl and the wheel): on a zoomed page it is off by the
+  zoom.
+- The glow follows the page area, not a tab: if the person brings another tab to the front during a turn, the glow
+  shows around that one.
+- One turn for the app: two `claude` sessions in two terminal tabs share it (the first stop ends it).
+- An interrupt (Esc in Claude Code) sends no stop: the glow goes after 60 s without a request.
+- The rings are painted on the UI thread (four scoped worker threads a frame). Measured 2026-12-07 on Max's PC: about
+  3 ms a frame at 2140 by 988 device px, about 5 ms at 3325 by 1393; the first frame of a new size (its angle maps)
+  about 20 ms. Not moved off the UI thread, as it is in budget.
+- Reduced motion and the 60 s idle end are checked by unit tests only (the e2e cannot change the system's animation
+  setting, and a 60 s wait is too long for the suite).
+- The live behaviour with a real `claude` (the rule's effect, the hook's timing) is not checked by a test.
+
+Acceptance checks:
+- The gates of build rule 11 pass, `term-glow` with the rest of the suite.
+- Max: with komplett.no open, "find me a cheap charger thats usb c": Claude searches the site at once, no skill, no
+  "which site?". The glow comes in from the right when he sends the prompt, swells while Claude clicks or loads and
+  settles between steps, and fades when Claude's answer is done; the pointer glides to each click with its label.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1268,6 +1364,8 @@ Acceptance checks:
 - The settings page (PR 24, Ctrl+,) holds one switch so far, "Let Claude act in pages"; the shield and extension
   switches stay on their pages. It has no button: Max to say where one goes, and if `navigate` and `open_tab` should
   ask before they run (spec section 14, point 6).
+- The glow and the pointer (PR 25) were built straight in code: Max to say if the pointer's look (arrow colours, the
+  label's dark bubble) stands, and if the wake squeeze is wanted at the cost of a still.
 
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)

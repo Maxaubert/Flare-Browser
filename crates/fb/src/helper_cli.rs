@@ -42,14 +42,27 @@ impl Link {
     }
 }
 
-/// The prompt hook: prints the front tab's note as Claude Code's added context. Silent on any failure (the
-/// prompt goes on without it). Always exit code 0.
-pub fn hook() -> u8 {
+/// The hooks. `kind` is the argument after `--helper-hook`: none for the prompt hook, [`helper::HOOK_STOP`] for
+/// the stop hook (PR 25).
+///
+/// The prompt hook tells the app that Claude's turn began (its glow shows) and prints the front tab's note as
+/// Claude Code's added context. The stop hook tells the app the turn ended and prints nothing. Silent on any failure
+/// (the prompt goes on without it). Always exit code 0.
+pub fn hook(kind: Option<&str>) -> u8 {
     // Claude Code sends the hook's input on stdin; it is not needed. Not read, so nothing can block on it.
     let Some(link) = Link::from_env() else {
         return 0;
     };
-    if let Ok(page) = link.ask("page", json!({}), HOOK_WAIT) {
+    if kind == Some(helper::HOOK_STOP) {
+        let _ = link.ask("turn", json!({"phase": "stop"}), HOOK_WAIT);
+        return 0;
+    }
+    if kind.is_some() {
+        // A kind this exe does not know (a newer settings file): nothing.
+        return 0;
+    }
+    // One request, so the prompt waits at most `HOOK_WAIT` (spec 4.2): the front tab's note, and the turn's start.
+    if let Ok(page) = link.ask("page", json!({"turn": "start"}), HOOK_WAIT) {
         let mut out = std::io::stdout().lock();
         let _ = writeln!(out, "{}", helper::hook_output(&helper::hook_note(&page)));
         let _ = out.flush();

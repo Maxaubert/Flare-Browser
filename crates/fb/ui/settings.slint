@@ -12,6 +12,9 @@ export component SettingsPage inherits Rectangle {
     // Claude in the terminal panel may act in pages (`settings.json` `helper.allow_actions`).
     in property <bool> helper-actions: true;
     callback helper-actions-toggled();
+    // The glow and Claude's pointer while Claude works in a page (PR 25, `settings.json` `helper.show_work`).
+    in property <bool> helper-glow: true;
+    callback helper-glow-toggled();
     callback close();
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
@@ -71,6 +74,16 @@ export component SettingsPage inherits Rectangle {
                             : "Claude can only read pages. Turn this on to let it browse for you.";
                         checked: root.helper-actions;
                         toggled => { root.helper-actions-toggled(); }
+                    }
+                    // PR 25: the glow around the page and Claude's pointer while Claude works.
+                    SwitchRow {
+                        divider: true;
+                        title: "Show when Claude works in a page";
+                        line: root.helper-glow
+                            ? "A glow around the page while Claude works, and a pointer named Claude where it clicks and types."
+                            : "No glow and no pointer: Claude works in pages without a mark.";
+                        checked: root.helper-glow;
+                        toggled => { root.helper-glow-toggled(); }
                     }
                 }
             }

@@ -22,6 +22,8 @@ mod downloads;
 mod e2e;
 mod ext_worker;
 mod extensions;
+mod glow;
+mod glow_window;
 mod helper;
 mod helper_cli;
 mod helper_host;
@@ -83,7 +85,10 @@ fn main() -> ExitCode {
     // The browsing helper's two small programs (PR 18), started by Claude Code in a terminal panel's shell: they
     // only talk to the running app over its pipe, so nothing else of the app starts (no log, no lock, no window).
     match std::env::args().nth(1).as_deref() {
-        Some("--helper-hook") => return ExitCode::from(helper_cli::hook()),
+        Some("--helper-hook") => {
+            let kind = std::env::args().nth(2);
+            return ExitCode::from(helper_cli::hook(kind.as_deref()));
+        }
         Some("--helper-mcp") => return ExitCode::from(helper_cli::mcp()),
         // The opener copy (audit 2026-12-06, 2): started outside the app's job to open a downloaded file, so the app
         // it opens outlives the browser. One call, then it ends.
@@ -501,6 +506,13 @@ struct Ctl {
     tip_window: Option<tip_window::TipWindow>,
     /// The page area's click guard while the shown view waits for its still ([`click_guard`]).
     click_guard: Option<click_guard::ClickGuard>,
+    /// The glow around the page while Claude works and Claude's pointer (PR 25, [`glow_window`]), made at the first
+    /// glow; its frames (about 60 a second, only while it shows); whether the windows could not be made.
+    glow_win: Option<glow_window::GlowWindows>,
+    glow_timer: slint::Timer,
+    glow_failed: bool,
+    /// The glow's model frames (shown or not).
+    glow_frames: u64,
     /// The centered bar's fade-out (PR 13): its end brings the live page back.
     omni_timer: slint::Timer,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
@@ -1121,6 +1133,116 @@ impl Ctl {
         }
     }
 
+    /// The glow's frames run while it shows (PR 25): started by a turn or a request, stopped by the frame that finds
+    /// it gone.
+    pub(crate) fn glow_kick(&mut self) {
+        if self.glow_timer.running() || !self.term.helper.glow.visible() {
+            return;
+        }
+        // Windows' animation setting, read again at each glow (it can change while the app runs).
+        self.term.helper.glow.set_reduced(glow::reduced_motion());
+        self.glow_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(16),
+            || with_ctl(Ctl::glow_frame),
+        );
+        self.write_state();
+    }
+
+    /// One frame of the glow and Claude's pointer: the model moves on, and the windows draw it over the page area
+    /// while the page in front is shown live (not under a menu's still, not an internal page). Gone: the windows
+    /// hide and the frames stop.
+    fn glow_frame(&mut self) {
+        self.glow_frames += 1;
+        let host = &mut self.term.helper;
+        // Waits and pointer asks whose answer never came (a tab closed, a view gone) end here too, so a lost one
+        // cannot keep the rings grown (and the frames running) for good.
+        host.prune(Instant::now());
+        let now = host.glow_now();
+        let busy = host.busy();
+        let was_on = host.glow.on();
+        let Some(look) = host.glow.frame(now, busy) else {
+            host.pointer.hide();
+            host.take_pointer_goes();
+            // The windows, their pictures and the angle maps go with the glow (made again at the next turn).
+            self.glow_win = None;
+            self.glow_timer.stop();
+            self.write_state();
+            return;
+        };
+        let ended = was_on && !host.glow.on();
+        let reduced = host.glow.reduced();
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let p = page_rect(&app);
+        let scale = app.window().scale_factor();
+        let s = f64::from(scale);
+        let host = &mut self.term.helper;
+        for (x, y, press) in host.take_pointer_goes() {
+            // A first point comes in from the right edge's middle, where the glow comes in.
+            let enter = (f64::from(p.w) - 1.0, f64::from(p.h) / 2.0);
+            host.pointer.go(now, (x * s, y * s), press, enter, reduced);
+        }
+        if !host.glow.on() {
+            host.pointer.hide();
+        }
+        // An extension's toolbar popup is a view above the page, not an overlay (the phase stays live), and the
+        // glow's windows would sit above it: hidden while one is open.
+        let show = p.w > 0
+            && p.h > 0
+            && self.shell.phase() == fb_web::url::Phase::Live
+            && self.shell.internal_page().is_none()
+            && !self.shell.ext_popup_open();
+        if !show {
+            if let Some(w) = self.glow_win.as_mut() {
+                w.hide();
+            }
+        } else {
+            if self.glow_win.is_none() && !self.glow_failed {
+                match glow_window::GlowWindows::new(self.hwnd) {
+                    Ok(w) => self.glow_win = Some(w),
+                    Err(why) => {
+                        self.glow_failed = true;
+                        log::warn!("the glow's windows could not be made: {why}");
+                    }
+                }
+            }
+            let host = &mut self.term.helper;
+            if let Some(w) = self.glow_win.as_mut() {
+                let area = (p.x, p.y, p.w, p.h);
+                let pointer = if host.pointer.shown() {
+                    let k = host.pointer.ripple(now);
+                    Some((host.pointer.at(now), k))
+                } else {
+                    None
+                };
+                w.frame(area, scale, &look, pointer);
+            }
+        }
+        // The e2e reads the glow a few times a second (counted in the model's frames, so also while it is hidden),
+        // and at once when the turn ends.
+        if self.hook.is_some() && (ended || self.glow_frames.is_multiple_of(8)) {
+            self.write_state();
+        }
+    }
+
+    /// The glow's facts for the e2e: the model and the windows.
+    fn glow_facts(&self) -> serde_json::Value {
+        let mut v = self.term.helper.glow_json();
+        v["windows"] = self
+            .glow_win
+            .as_ref()
+            .map_or(serde_json::Value::Null, glow_window::GlowWindows::facts);
+        v["shown"] = serde_json::json!(
+            self.glow_win
+                .as_ref()
+                .is_some_and(glow_window::GlowWindows::shown)
+        );
+        v["failed"] = serde_json::json!(self.glow_failed);
+        v
+    }
+
     /// Hands what the shell wants of the ad blocker to its thread.
     fn dispatch_adblock(&mut self) {
         for op in self.shell.take_adblock_ops() {
@@ -1489,6 +1611,7 @@ impl Ctl {
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
         app.set_helper_actions(self.term.helper.actions());
+        app.set_helper_glow(self.term.helper.show_glow);
         self.show_records(&app, &v);
         self.dispatch_ext();
         self.dispatch_store();
@@ -1859,6 +1982,7 @@ impl Ctl {
                 .click_guard
                 .as_ref()
                 .map_or(serde_json::Value::Null, |g| g.facts(self.hwnd)),
+            glow: self.glow_facts(),
             ext_get_btn: [
                 app.get_ext_get_x(),
                 app.get_ext_get_y(),
@@ -2347,6 +2471,16 @@ impl Ctl {
                 self.apply(acts);
             }
             Cmd::SettingsActions => self.toggle_helper_actions(),
+            Cmd::SettingsGlow => self.toggle_helper_glow(),
+            Cmd::GlowShot {
+                path,
+                level,
+                pointer,
+            } => {
+                let scale = app.window().scale_factor();
+                let pointer = pointer.map(|(x, y)| (f64::from(x), f64::from(y)));
+                self.helper_glow_shot(&path, f64::from(level) / 100.0, pointer, scale);
+            }
             Cmd::SettingsClose => {
                 self.shell.close_settings();
                 self.apply(vec![UiAct::FocusPage]);
@@ -3497,6 +3631,7 @@ fn wire_settings(app: &AppWindow) {
         })
     });
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
+    app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
 }
 
 /// The extensions button's, page's and buttons' callbacks.
@@ -3871,6 +4006,10 @@ fn start(
         tip_timer: slint::Timer::default(),
         tip_window: None,
         click_guard: None,
+        glow_win: None,
+        glow_timer: slint::Timer::default(),
+        glow_failed: false,
+        glow_frames: 0,
         omni_timer: slint::Timer::default(),
         front: None,
         cmd_done: 0,

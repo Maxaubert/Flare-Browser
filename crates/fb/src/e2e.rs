@@ -271,6 +271,17 @@ pub enum Cmd {
     /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
     /// these). The answer's state has `snapshot` with the size and how many colours the shot has.
     Snapshot(String),
+    /// The settings page's switch "Show when Claude works in a page", as its click does (PR 25).
+    SettingsGlow,
+    /// A picture of the front page with the glow at `level` percent and, when `pointer` is given (CSS px of the
+    /// page), Claude's pointer there with its label, written as a PNG to `path` (PR 25: the look is checked by eye
+    /// from these; the e2e window is off the screen, so the app draws the picture itself from the page's still and
+    /// the same pixels its windows show).
+    GlowShot {
+        path: String,
+        level: u8,
+        pointer: Option<(i32, i32)>,
+    },
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -536,6 +547,20 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             dy: i32::try_from(v["dy"].as_i64()?).ok()?,
         },
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
+        "settings-glow" => Cmd::SettingsGlow,
+        "glow-shot" => Cmd::GlowShot {
+            path: v["path"].as_str()?.to_string(),
+            level: u8::try_from(v["level"].as_u64()?)
+                .ok()
+                .filter(|l| *l <= 100)?,
+            pointer: match &v["pointer"] {
+                Value::Null => None,
+                p => Some((
+                    i32::try_from(p[0].as_i64()?).ok()?,
+                    i32::try_from(p[1].as_i64()?).ok()?,
+                )),
+            },
+        },
         _ => return None,
     };
     Some((id, cmd))
@@ -790,6 +815,9 @@ pub struct UiFacts {
     pub tip_over_page: bool,
     /// The page area's click guard (`click_guard.rs`) as the system has it, or null when none shows.
     pub click_guard: Value,
+    /// The glow around the page while Claude works and Claude's pointer (PR 25, `glow.rs`): the model and the
+    /// windows.
+    pub glow: Value,
     /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
     /// (1: fully shown), its box and its first row's top (logical pixels, window coordinates).
     pub omni_drawn: bool,
@@ -1165,6 +1193,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         // The click guard over the page area while the view waits for its still (null when none).
         "click_guard": ui.click_guard,
     });
+    v["glow"] = ui.glow.clone();
     v["ui"] = json!({
         "address": ui.address,
         "address_focused": ui.address_focused,
@@ -1501,6 +1530,41 @@ mod tests {
             Some((3, Cmd::Snapshot(r"C:\shots\a.png".into())))
         );
         assert_eq!(parse_cmd(r#"{"id":4,"do":"snapshot"}"#), None);
+    }
+
+    #[test]
+    fn the_glow_commands_are_read() {
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"glow-shot","path":"a.png","level":100,"pointer":[40,60]}"#),
+            Some((
+                3,
+                Cmd::GlowShot {
+                    path: "a.png".into(),
+                    level: 100,
+                    pointer: Some((40, 60))
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"glow-shot","path":"a.png","level":0}"#),
+            Some((
+                3,
+                Cmd::GlowShot {
+                    path: "a.png".into(),
+                    level: 0,
+                    pointer: None
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"glow-shot","path":"a.png","level":101}"#),
+            None
+        );
+        assert_eq!(parse_cmd(r#"{"id":3,"do":"glow-shot","level":1}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"settings-glow"}"#),
+            Some((7, Cmd::SettingsGlow))
+        );
     }
 
     #[test]
