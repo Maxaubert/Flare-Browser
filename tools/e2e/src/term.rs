@@ -2676,11 +2676,49 @@ pub fn overlay(ctx: &Ctx) -> Result<(), String> {
         WAIT,
         floating_ready,
     )?;
-    // An internal page fills the page area as a page does: the panel stays over it. Ctrl+, from the panel.
+    // An internal page fills the page area as a page does: the panel stays over it. Ctrl+, from the panel. Its still
+    // is held back 700 ms, so the page area's click guard is up for a while: the panel stays above the guard (the
+    // pointer reaches it) and above the still's cover.
+    run.cmd(json!({"do": "still-hold", "ms": 700}))?;
     run.cmd(json!({"do": "term-key", "key": ",", "ctrl": true}))?;
-    run.wait_for("the settings page under the floating panel", WAIT, |s| {
-        s["settings"]["shown"] == true && floating_ready(s)
-    })?;
+    let t0 = std::time::Instant::now();
+    let (mut guarded, mut covered) = (0u32, 0u32);
+    loop {
+        let s = run.state().ok_or("no state")?;
+        let o = floating(&s);
+        if s["overlay"]["click_guard"]["visible"] == true && o["above_guard"].is_boolean() {
+            if o["above_guard"] != true || o["hit"] != true {
+                return Err(format!(
+                    "the click guard is over the floating panel (above it: {}, pointer reaches it: {})",
+                    o["above_guard"], o["hit"]
+                ));
+            }
+            guarded += 1;
+        }
+        if o["above_cover"].is_boolean() {
+            if o["above_cover"] != true {
+                return Err("the still's cover is over the floating panel".into());
+            }
+            covered += 1;
+        }
+        if s["settings"]["shown"] == true && floating_ready(&s) {
+            break;
+        }
+        if t0.elapsed() > WAIT {
+            return Err(format!(
+                "the settings page under the floating panel: {}",
+                s["overlay"]
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run.cmd(json!({"do": "still-hold", "ms": 0}))?;
+    if guarded == 0 {
+        return Err("the click guard was never seen while the still was held back".into());
+    }
+    println!(
+        "  over the settings page: above the click guard ({guarded} looks, the pointer reaches it), above the cover ({covered} looks)"
+    );
     run.cmd(json!({"do": "settings-close"}))?;
     run.wait_for("the settings page closed", WAIT, |s| {
         s["settings"]["open"] == false && floating_ready(s)
@@ -2752,28 +2790,8 @@ pub fn overlay(ctx: &Ctx) -> Result<(), String> {
         term(&s)["sizes"]["right"]
     );
 
-    // It follows the page area: the sidebar collapsed (the page grows to the left) and back, and a smaller window.
+    // It follows the page area: a smaller window and back (the sidebar's slide is checked at the left side below).
     let before_page = rect(&s["ui"]["page_rect"])?;
-    let sidebar_was = s["sidebar"]["mode"].clone();
-    run.cmd(json!({"do": "sidebar"}))?;
-    let s = run.wait_for("the floating panel after the sidebar's slide", WAIT, |s| {
-        s["sidebar"]["mode"] != sidebar_was
-            && s["sidebar"]["sliding"] == false
-            && rect(&s["ui"]["page_rect"]).is_ok_and(|p| p != before_page)
-            && floating_ready(s)
-    })?;
-    let slid = check_floating(&s, "right")?;
-    run.cmd(json!({"do": "sidebar"}))?;
-    run.wait_for(
-        "the floating panel after the sidebar's slide back",
-        WAIT,
-        |s| {
-            s["sidebar"]["mode"] == sidebar_was
-                && s["sidebar"]["sliding"] == false
-                && rect(&s["ui"]["page_rect"]).is_ok_and(|p| p == before_page)
-                && floating_ready(s)
-        },
-    )?;
     let win = s["ui"]["window"].clone();
     let (ww, wh) = (win[0].as_u64().unwrap_or(0), win[1].as_u64().unwrap_or(0));
     if ww == 0 || wh == 0 {
@@ -2794,7 +2812,7 @@ pub fn overlay(ctx: &Ctx) -> Result<(), String> {
     })?;
     check_floating(&s, "right")?;
     println!(
-        "  follows the page area: sidebar slid {slid:?}, smaller window {small:?}, back {}",
+        "  follows the page area: smaller window {small:?}, back {}",
         floating(&s)["box"]
     );
 
@@ -2832,6 +2850,38 @@ pub fn overlay(ctx: &Ctx) -> Result<(), String> {
         if side == "bottom" {
             std::thread::sleep(Duration::from_millis(300));
             floating_shot(&mut run, &dir, "term-overlay-bottom")?;
+        }
+        if side == "left" {
+            // The sidebar's slide moves the page's left edge, and the panel with it; back again after.
+            let page0 = rect(&s["ui"]["page_rect"])?;
+            let mode0 = s["sidebar"]["mode"].clone();
+            run.cmd(json!({"do": "sidebar"}))?;
+            let s = run.wait_for("the floating panel after the sidebar's slide", WAIT, |s| {
+                s["sidebar"]["mode"] != mode0
+                    && s["sidebar"]["sliding"] == false
+                    && rect(&s["ui"]["page_rect"]).is_ok_and(|p| p.0 != page0.0)
+                    && floating_ready(s)
+            })?;
+            let slid = check_floating(&s, "left")?;
+            if slid.0 == b.0 {
+                return Err(format!(
+                    "the floating panel {slid:?} did not move with the page's left edge (was {b:?})"
+                ));
+            }
+            run.cmd(json!({"do": "sidebar"}))?;
+            let s = run.wait_for("the floating panel after the slide back", WAIT, |s| {
+                s["sidebar"]["mode"] == mode0
+                    && s["sidebar"]["sliding"] == false
+                    && rect(&s["ui"]["page_rect"]).is_ok_and(|p| p == page0)
+                    && floating_ready(s)
+            })?;
+            let back = check_floating(&s, "left")?;
+            if back != b {
+                return Err(format!(
+                    "the floating panel {back:?} is not where it was ({b:?}) after the slide back"
+                ));
+            }
+            println!("  left: the sidebar's slide moves it to {slid:?} and back");
         }
         println!("  {side}: floating {b:?}, page {}", s["ui"]["page_rect"]);
     }

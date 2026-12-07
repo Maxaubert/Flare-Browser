@@ -175,6 +175,11 @@ impl ClickGuard {
         ok
     }
 
+    /// The guard's window (for the e2e's z-order check).
+    pub fn hwnd(&self) -> isize {
+        self.hwnd as isize
+    }
+
     /// What the e2e reads: the area (client px), the window's box, its owner, whether it shows, and whether the
     /// pointer at its middle would reach it (`hit`: the system's own hit test, so an alpha that lets clicks through
     /// would show here).

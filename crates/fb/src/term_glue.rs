@@ -219,6 +219,41 @@ pub fn overlay_style(style: u32) -> u32 {
     style & !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
 }
 
+/// For the e2e: the system's hit test at the middle of `hwnd`'s box lands in `hwnd` (no window of ours over it).
+fn hits_middle(hwnd: isize) -> bool {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+    let Some((l, t, r, b)) = window_rect(hwnd) else {
+        return false;
+    };
+    let mid = POINT {
+        x: l + (r - l) / 2,
+        y: t + (b - t) / 2,
+    };
+    // SAFETY: plain queries; no handle is kept.
+    unsafe {
+        let at = WindowFromPoint(mid);
+        !at.is_null() && GetAncestor(at, GA_ROOT) as isize == hwnd
+    }
+}
+
+/// For the e2e: `top` comes before `other` in the z-order (walked down from `top`).
+fn is_above(top: isize, other: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow};
+    let mut h = top as *mut core::ffi::c_void;
+    for _ in 0..100_000 {
+        // SAFETY: a plain z-order walk; no handle is kept.
+        h = unsafe { GetWindow(h, GW_HWNDNEXT) };
+        if h.is_null() {
+            return false;
+        }
+        if h as isize == other {
+            return true;
+        }
+    }
+    false
+}
+
 /// A window's box on the screen (device px: left, top, right, bottom).
 fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     use windows_sys::Win32::Foundation::RECT;
@@ -376,6 +411,10 @@ impl Ctl {
     /// mode is kept for its next dock).
     pub(crate) fn term_set_layout(&mut self, mode: Mode) {
         if self.term.dock.mode == mode {
+            // Fit chosen while the panel only fits for a failed floating window: the choice is saved now.
+            if std::mem::take(&mut self.term.float_failed) {
+                self.settings_changed();
+            }
             return;
         }
         self.term.dock.mode = mode;
@@ -1292,6 +1331,11 @@ impl Ctl {
             "want": self.overlay_client(app).map(|b| [b.0, b.1, b.2, b.3]),
             // The toolbar popup's box it steps aside for (client px, with the popup's frame), null with none.
             "popup_box": self.overlay_popup(app).flatten(),
+            // The pointer at its middle reaches it (the system's own hit test: no click guard over it).
+            "hit": hits_middle(hwnd),
+            // It is above the page area's click guard and the still's cover (PR 26 review), null with none.
+            "above_guard": self.click_guard.as_ref().map(|g| is_above(hwnd, g.hwnd())),
+            "above_cover": self.cover.as_ref().map(|c| is_above(hwnd, c.hwnd())),
             "shown": self.term.overlay_shown,
             "visible": visible,
             "caption": style & WS_CAPTION != 0,

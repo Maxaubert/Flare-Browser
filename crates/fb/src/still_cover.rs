@@ -281,6 +281,11 @@ impl Cover {
         verdict(self.shown_at.elapsed(), self.hidden_from, frames())
     }
 
+    /// The cover's window (for the e2e's z-order check).
+    pub fn hwnd(&self) -> isize {
+        self.hwnd as isize
+    }
+
     pub fn close(self) {
         // SAFETY: our own window, made in `show`.
         unsafe {
