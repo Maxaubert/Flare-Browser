@@ -42,6 +42,8 @@ export component TermPanel inherits Rectangle {
     in property <[TermTabItem]> tabs;
     // 0 right, 1 bottom, 2 left, 3 detached.
     in property <int> place;
+    // PR 26: the docked panel floats over the page (overlay) instead of taking layout space (fit).
+    in property <bool> overlay;
     in property <bool> find-open;
     in-out property <string> find-query;
     in property <string> find-readout;
@@ -75,7 +77,7 @@ export component TermPanel inherits Rectangle {
     }
     // The folded chips' menu's box inside the panel: under the Dock chip, no taller than the panel leaves under the
     // header (a low bottom panel: its items scroll; review of PR 20, 7).
-    property <length> menu-full-h: 6 * 26px + 8px;
+    property <length> menu-full-h: (root.place == 3 ? 6 : 7) * 26px + 8px;
     property <length> menu-w: min(130px, root.width - 8px);
     property <length> menu-h: max(0px, min(root.menu-full-h, root.height - header.height - 6px));
     property <length> menu-x: max(4px, min(header.chips-x + small-chips.width - root.menu-w, root.width - root.menu-w - 4px));
@@ -101,6 +103,8 @@ export component TermPanel inherits Rectangle {
     callback new-tab();
     // 0 right, 1 bottom, 2 left, 3 detach (or dock again when detached).
     callback dock(int);
+    // PR 26: Fit or Overlay, flipped (a docked panel only).
+    callback toggle-overlay();
     callback hide-panel();
     // A pointer on the body: kind (0 down, 1 move, 2 up, 3 cancel), button (0 left, 1 middle, 2 right, -1 none),
     // device pixels from the body's corner, and the modifiers (1 Shift, 2 Alt, 4 Ctrl; 8 a move with no left press).
@@ -206,6 +210,13 @@ export component TermPanel inherits Rectangle {
                     label: "Left";
                     on: root.place == 2;
                     clicked => { root.dock(2); }
+                }
+                // PR 26: the page fits beside the panel, or the panel floats over the page's edge. Labelled: no
+                // tooltip. A detached panel has no layout to choose.
+                if root.place != 3: Chip {
+                    label: "Overlay";
+                    on: root.overlay;
+                    clicked => { root.toggle-overlay(); }
                 }
                 Chip {
                     label: root.place == 3 ? "Dock" : "Detach";
@@ -403,10 +414,13 @@ export component TermPanel inherits Rectangle {
                     { label: "Right", on: root.place == 0, place: 0 },
                     { label: "Bottom", on: root.place == 1, place: 1 },
                     { label: "Left", on: root.place == 2, place: 2 },
+                    { label: "Overlay", on: root.overlay, place: -3 },
                     { label: root.place == 3 ? "Dock" : "Detach", on: root.place == 3, place: 3 },
                     { label: "Hide", on: false, place: -1 },
                 ]: Rectangle {
-                    height: 26px;
+                    // The Overlay row only for a docked panel.
+                    height: item.place == -3 && root.place == 3 ? 0px : 26px;
+                    visible: item.place != -3 || root.place != 3;
                     border-radius: Theme.radius-button;
                     background: item.on ? Theme.hover-hi : (item-ta.has-hover ? Theme.hover : transparent);
                     accessible-role: button;
@@ -425,6 +439,8 @@ export component TermPanel inherits Rectangle {
                             root.menu-open = false;
                             if (item.place == -2) {
                                 root.new-tab();
+                            } else if (item.place == -3) {
+                                root.toggle-overlay();
                             } else if (item.place < 0) {
                                 root.hide-panel();
                             } else {
@@ -440,13 +456,29 @@ export component TermPanel inherits Rectangle {
 
 // The detached terminal: its own top-level window that the browser window owns (spec section 3). Closing it docks
 // the panel again, hidden.
+//
+// The same window, borderless, is the floating panel of overlay mode (PR 26): owned by the browser window, placed by
+// Rust over the page area's edge on the dock's side, with the splitter at its inner edge (the browser window's own
+// splitter would sit under the page's view).
 export component TermWindow inherits Window {
     title: "Terminal - Flare Browser";
     background: Theme.ground-solid;
     preferred-width: 820px;
     preferred-height: 520px;
-    min-width: 320px;
-    min-height: 200px;
+    // Set before the show: a borderless floating panel, no title bar, no frame, as small as the dock allows.
+    in property <bool> overlay;
+    // 0 right, 1 bottom, 2 left (the floating panel's side), 3 detached.
+    in property <int> place: 3;
+    no-frame: root.overlay;
+    min-width: root.overlay ? 0px : 320px;
+    min-height: root.overlay ? 0px : 200px;
+    // The splitter's strip: at the side that faces the page (left for a right panel, top for a bottom one).
+    property <length> strip: root.overlay ? 5px : 0px;
+    out property <length> strip-x: root.place == 2 ? root.width - root.strip : 0px;
+    out property <length> strip-y: 0px;
+    out property <length> strip-w: root.place == 1 ? root.width : root.strip;
+    out property <length> strip-h: root.place == 1 ? root.strip : root.height;
+    out property <bool> strip-held: split-ta.pressed;
 
     in property <image> frame;
     in property <[TermTabItem]> tabs;
@@ -478,6 +510,7 @@ export component TermWindow inherits Window {
     callback close-tab(int);
     callback new-tab();
     callback dock(int);
+    callback toggle-overlay();
     callback hide-panel();
     callback pointer(int, int, float, float, int);
     callback wheel(float, float, float, int);
@@ -485,16 +518,23 @@ export component TermWindow inherits Window {
     callback find-edited(string);
     callback find-step(bool);
     callback find-close();
+    // The floating panel's splitter: pressed and dragged, at the pointer's place in this window (logical).
+    callback split-press(length, length);
+    callback split-drag(length, length);
 
     public function focus-term() { panel.focus-term(); }
     public function focus-find() { panel.focus-find(); }
 
     panel := TermPanel {
-        width: root.width;
-        height: root.height;
+        x: root.place == 0 ? root.strip : 0px;
+        y: root.place == 1 ? root.strip : 0px;
+        width: root.width - (root.place == 1 ? 0px : root.strip);
+        height: root.height - (root.place == 1 ? root.strip : 0px);
         frame: root.frame;
         tabs: root.tabs;
-        place: 3;
+        place: root.place;
+        overlay: root.overlay;
+        toggle-overlay => { root.toggle-overlay(); }
         find-open: root.find-open;
         find-query <=> root.find-query;
         find-readout: root.find-readout;
@@ -512,6 +552,41 @@ export component TermWindow inherits Window {
         find-edited(t) => { root.find-edited(t); }
         find-step(f) => { root.find-step(f); }
         find-close => { root.find-close(); }
+    }
+
+    // The floating panel's splitter, as the docked one looks, with a dark 1 px line on its page side so the panel
+    // reads as floating over the page.
+    if root.overlay: Rectangle {
+        x: root.strip-x;
+        y: root.strip-y;
+        width: root.strip-w;
+        height: root.strip-h;
+        background: split-ta.has-hover || split-ta.pressed ? Theme.accent : Theme.divider;
+        Rectangle {
+            x: root.place == 2 ? parent.width - 1px : 0px;
+            y: 0px;
+            width: root.place == 1 ? parent.width : 1px;
+            height: root.place == 1 ? 1px : parent.height;
+            background: #000000b0;
+        }
+    }
+    split-ta := TouchArea {
+        x: root.strip-x;
+        y: root.strip-y;
+        width: root.strip-w;
+        height: root.strip-h;
+        enabled: root.overlay;
+        mouse-cursor: root.place == 1 ? row-resize : col-resize;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.split-press(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.split-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 
     tipper := Tip {

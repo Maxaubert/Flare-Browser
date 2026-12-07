@@ -187,6 +187,14 @@ pub enum Cmd {
     PopupKey(Key),
     /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
     TermDock(i32),
+    /// The docked panel's layout (PR 26): `"mode": "fit" | "overlay"` set it, `"toggle"` runs the Overlay chip's
+    /// callback through the window that shows the panel.
+    TermLayout(Option<crate::dock::Mode>),
+    /// A drag of the floating panel's splitter by `"dx"`, `"dy"` device px, through its window (PR 26).
+    TermOverlayDrag {
+        dx: i32,
+        dy: i32,
+    },
     /// The panel's New, a tab's close button, and Hide.
     TermNewTab,
     /// The bar's terminal button, through its Slint callback.
@@ -477,6 +485,14 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             "detach" => 3,
             _ => return None,
         }),
+        "term-layout" => Cmd::TermLayout(match v["mode"].as_str()? {
+            "toggle" => None,
+            w => Some(crate::dock::Mode::from_word(w)?),
+        }),
+        "term-overlay-drag" => Cmd::TermOverlayDrag {
+            dx: i32::try_from(v["dx"].as_i64().unwrap_or(0)).ok()?,
+            dy: i32::try_from(v["dy"].as_i64().unwrap_or(0)).ok()?,
+        },
         "term-new-tab" => Cmd::TermNewTab,
         "term-button" => Cmd::TermButton,
         "term-close-tab" => Cmd::TermCloseTab(index("index")?),
@@ -1397,6 +1413,22 @@ mod tests {
             Some((3, Cmd::TermDock(3)))
         );
         assert_eq!(parse_cmd(r#"{"id":4,"do":"term-dock","place":"up"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"term-layout","mode":"overlay"}"#),
+            Some((4, Cmd::TermLayout(Some(crate::dock::Mode::Overlay))))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"term-layout","mode":"toggle"}"#),
+            Some((4, Cmd::TermLayout(None)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"term-layout","mode":"float"}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"term-overlay-drag","dx":-80}"#),
+            Some((4, Cmd::TermOverlayDrag { dx: -80, dy: 0 }))
+        );
         assert_eq!(
             parse_cmd(r#"{"id":5,"do":"term-pointer","kind":1,"x":10,"y":4}"#),
             Some((

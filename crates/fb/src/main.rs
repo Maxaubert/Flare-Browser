@@ -294,7 +294,7 @@ fn window_attributes(
 
 /// The page's view in device pixels, as the window lays it out now: the page area less the window's resize band
 /// where the area reaches the window's edge (none while the window is maximised or full screen).
-fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
+pub(crate) fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
     let band = hwnd_of(app)
         .and_then(resize_edges::window_band)
         .map_or(0, |b| b.x);
@@ -1175,13 +1175,21 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let p = page_rect(&app);
+        let page = page_rect(&app);
+        // The glow rings the part of the page in sight (PR 26): a floating terminal covers the page's edge on its
+        // side, so the rings go round the rest. Claude's pointer stays in the page's own coordinates (`shift`: the
+        // seen part's corner from the page's).
+        let p = self.glow_area(&app, page);
+        let shift = (f64::from(p.x - page.x), f64::from(p.y - page.y));
         let scale = app.window().scale_factor();
         let s = f64::from(scale);
         let host = &mut self.term.helper;
         for (x, y, press) in host.take_pointer_goes() {
-            // A first point comes in from the right edge's middle, where the glow comes in.
-            let enter = (f64::from(p.w) - 1.0, f64::from(p.h) / 2.0);
+            // A first point comes in from the right edge's middle (of the part in sight), where the glow comes in.
+            let enter = (
+                shift.0 + f64::from(p.w) - 1.0,
+                shift.1 + f64::from(p.h) / 2.0,
+            );
             host.pointer.go(now, (x * s, y * s), press, enter, reduced);
         }
         if !host.glow.on() {
@@ -1213,7 +1221,8 @@ impl Ctl {
                 let area = (p.x, p.y, p.w, p.h);
                 let pointer = if host.pointer.shown() {
                     let k = host.pointer.ripple(now);
-                    Some((host.pointer.at(now), k))
+                    let at = host.pointer.at(now);
+                    Some(((at.0 - shift.0, at.1 - shift.1), k))
                 } else {
                     None
                 };
@@ -1224,6 +1233,30 @@ impl Ctl {
         // and at once when the turn ends.
         if self.hook.is_some() && (ended || self.glow_frames.is_multiple_of(8)) {
             self.write_state();
+        }
+    }
+
+    /// The page's view as the glow rings it (device px in the client area): the whole view, less a floating
+    /// terminal's box at its edge while that shows (PR 26).
+    fn glow_area(&self, app: &AppWindow, page: fb_web::url::PhysRect) -> fb_web::url::PhysRect {
+        let (Some(side), true, Some(cover)) = (
+            self.term.dock.overlay_side(),
+            self.term.overlay_shown,
+            self.overlay_client(app),
+        ) else {
+            return page;
+        };
+        let f = |v: i32| v as f32;
+        let seen = dock::uncovered(
+            dock::Rect::new(f(page.x), f(page.y), f(page.w), f(page.h)),
+            side,
+            dock::Rect::new(f(cover.0), f(cover.1), f(cover.2), f(cover.3)),
+        );
+        fb_web::url::PhysRect {
+            x: seen.x.round() as i32,
+            y: seen.y.round() as i32,
+            w: seen.w.round().max(0.0) as i32,
+            h: seen.h.round().max(0.0) as i32,
         }
     }
 
@@ -1481,6 +1514,8 @@ impl Ctl {
         };
         self.sync_popup_frame(app.window().scale_factor());
         self.sync_click_guard(&app);
+        // The floating terminal (PR 26) steps aside for a menu and comes back after it.
+        self.place_overlay();
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
         let rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
@@ -2486,6 +2521,9 @@ impl Ctl {
                 self.apply(vec![UiAct::FocusPage]);
             }
             Cmd::TermDock(i) => self.term_dock(i),
+            Cmd::TermLayout(Some(mode)) => self.term_set_layout(mode),
+            Cmd::TermLayout(None) => self.overlay_chip(),
+            Cmd::TermOverlayDrag { dx, dy } => self.overlay_split_events(dx, dy),
             Cmd::TermNewTab => self.term_new_tab(),
             Cmd::TermButton => app.invoke_terminal_clicked(),
             Cmd::TermCloseTab(i) => self.term_close_tab(i),
@@ -2607,7 +2645,16 @@ impl Ctl {
                 });
                 w.dispatch_event(WindowEvent::PointerExited);
             }
-            Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
+            Cmd::Snapshot(path) => {
+                let over = self
+                    .term
+                    .window
+                    .as_ref()
+                    .filter(|_| self.term.floating() && self.term.overlay_shown)
+                    .zip(self.overlay_client(&app))
+                    .map(|(w, b)| (w.window(), (b.0, b.1)));
+                self.snapshot = snapshot(&app, Path::new(&path), over);
+            }
             Cmd::SlideHold(ms) => self.hold_slide(ms.map(f64::from)),
             Cmd::SidebarAt(ms) => {
                 self.shell.toggle_sidebar();
@@ -2799,8 +2846,12 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
 /// The window as Slint draws it, written as a PNG to `path` (an e2e command, PR 12). The answer: the file, the
 /// size, how many colours the shot and its page area have (up to 4096), the page area's ink and hash, and the open
 /// page's opacity when it was taken; or the error.
-fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
-    let shot = match app.window().take_snapshot() {
+fn snapshot(
+    app: &AppWindow,
+    path: &Path,
+    over: Option<(&slint::Window, (i32, i32))>,
+) -> serde_json::Value {
+    let mut shot = match app.window().take_snapshot() {
         Ok(buf) => png_image::Rgba {
             width: buf.width(),
             height: buf.height(),
@@ -2808,6 +2859,42 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
         },
         Err(e) => return serde_json::json!({ "error": format!("no snapshot: {e}") }),
     };
+    // The floating terminal (PR 26) is a window of its own: its picture goes over the main one where it sits. A path
+    // ending in `.raw.png` also gets the picture raw (`<path>.rgba`: width and height as u32 LE, then RGBA), for the
+    // e2e to put the page's view under it (the engine's pixels are not in Slint's picture).
+    if let Some((w, (ox, oy))) = over
+        && let Ok(buf) = w.take_snapshot()
+    {
+        let (tw, th) = (buf.width() as i32, buf.height() as i32);
+        let (sw, sh) = (shot.width as i32, shot.height as i32);
+        let src = buf.as_bytes();
+        for y in 0..th {
+            let dy = oy + y;
+            if !(0..sh).contains(&dy) {
+                continue;
+            }
+            for x in 0..tw {
+                let dx = ox + x;
+                if !(0..sw).contains(&dx) {
+                    continue;
+                }
+                let s = ((y * tw + x) * 4) as usize;
+                let d = ((dy * sw + dx) * 4) as usize;
+                shot.pixels[d..d + 4].copy_from_slice(&src[s..s + 4]);
+            }
+        }
+    }
+    if path.to_string_lossy().ends_with(".raw.png") {
+        let mut raw = Vec::with_capacity(8 + shot.pixels.len());
+        raw.extend_from_slice(&shot.width.to_le_bytes());
+        raw.extend_from_slice(&shot.height.to_le_bytes());
+        raw.extend_from_slice(&shot.pixels);
+        let mut p = path.as_os_str().to_owned();
+        p.push(".rgba");
+        if let Err(e) = std::fs::write(&p, raw) {
+            return serde_json::json!({ "error": format!("{}: {e}", Path::new(&p).display()) });
+        }
+    }
     let Some(bytes) = png_image::encode_png(&shot) else {
         return serde_json::json!({ "error": "the snapshot did not encode" });
     };
@@ -3142,6 +3229,8 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
+                    // The floating terminal (PR 26) does follow: it is placed over the page area again.
+                    c.place_overlay();
                 });
             }
             WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
@@ -3157,6 +3246,7 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
+                    c.place_overlay();
                 });
                 if let Some(st) = reapply.take(Instant::now())
                     && !w.is_maximized()
@@ -3182,6 +3272,8 @@ fn wire_window(app: &AppWindow) {
                 let r = page_rect(&app);
                 with_ctl(move |c| {
                     c.shell.place(r);
+                    // The floating terminal (PR 26) follows the page area (a find bar, the sidebar's slide).
+                    c.place_overlay();
                     // The still's cover (PR 15) covers the old page area.
                     c.end_cover("moved");
                     c.write_state();
@@ -4182,6 +4274,8 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 } else if let Some(app) = c.app.upgrade() {
                     // The click guard follows the phase, and the page area as the window moves.
                     c.sync_click_guard(&app);
+                    // So does the floating terminal (PR 26), for a move the window's events did not tell.
+                    c.place_overlay();
                 }
                 // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
                 if c.shell.take_popup_focus() {

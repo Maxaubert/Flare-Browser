@@ -3,8 +3,11 @@
 //! `settings.json` keeps it.
 //!
 //! The panel docks right, bottom or left, with a splitter between it and the page, or it is detached into its own
-//! window (the page then keeps the whole area). The page never gets a negative size, and the panel never covers
-//! the page: the two rectangles and the splitter tile the area.
+//! window (the page then keeps the whole area). The page never gets a negative size.
+//!
+//! A docked panel has a layout mode (PR 26, Max on 2026-12-07): `Fit` (the panel takes layout space, the two
+//! rectangles and the splitter tile the area, nothing overlaps) or `Overlay` (the page keeps the whole area and the
+//! panel, with its splitter, floats over the page's edge at the same side and size, in a window of its own).
 
 use serde_json::{Value, json};
 
@@ -66,6 +69,33 @@ impl Place {
             return Some(Place::Detached);
         }
         Side::from_word(w).map(Place::Docked)
+    }
+}
+
+/// How a docked panel shares the area with the page (PR 26). A detached panel ignores it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// The page fits between the panel and the window's edge: nothing overlaps.
+    #[default]
+    Fit,
+    /// The page keeps the whole area; the panel floats over its edge.
+    Overlay,
+}
+
+impl Mode {
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Fit => "fit",
+            Mode::Overlay => "overlay",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Self> {
+        match w {
+            "fit" => Some(Mode::Fit),
+            "overlay" => Some(Mode::Overlay),
+            _ => None,
+        }
     }
 }
 
@@ -189,6 +219,26 @@ pub fn dragged_size(side: Side, area: Rect, start: f32, delta: f32) -> f32 {
     clamp_size(side, area, wanted)
 }
 
+/// The part of `page` a panel floating over its `side` edge in `cover` leaves in sight (PR 26: the glow rings that
+/// part). Never negative; `cover` outside the page leaves it whole.
+pub fn uncovered(page: Rect, side: Side, cover: Rect) -> Rect {
+    let (r, b) = (page.x + page.w, page.y + page.h);
+    match side {
+        Side::Right => {
+            let right = cover.x.clamp(page.x, r);
+            Rect::new(page.x, page.y, right - page.x, page.h)
+        }
+        Side::Left => {
+            let left = (cover.x + cover.w).clamp(page.x, r);
+            Rect::new(left, page.y, r - left, page.h)
+        }
+        Side::Bottom => {
+            let bottom = cover.y.clamp(page.y, b);
+            Rect::new(page.x, page.y, page.w, bottom - page.y)
+        }
+    }
+}
+
 /// The dock's state: open or not, where, and the size per side (kept apart, so a move to the bottom and back finds
 /// the width it had). Saved in `settings.json`.
 #[derive(Clone, Debug, PartialEq)]
@@ -201,12 +251,15 @@ pub struct Dock {
     pub bottom: f32,
     pub left: f32,
     pub detached: (f32, f32),
+    /// Fit or overlay, for every side (PR 26).
+    pub mode: Mode,
 }
 
 impl Default for Dock {
     fn default() -> Self {
         Self {
             open: false,
+            mode: Mode::Fit,
             place: Place::Docked(Side::Bottom),
             last_side: Side::Bottom,
             right: DEFAULT_SIDE,
@@ -235,18 +288,49 @@ impl Dock {
         }
     }
 
-    /// The side the panel takes space on now: None while closed or detached.
-    pub fn docked_side(&self) -> Option<Side> {
+    /// The side the panel shows at now, in either mode: None while closed or detached.
+    pub fn edge_side(&self) -> Option<Side> {
         match (self.open, self.place) {
             (true, Place::Docked(s)) => Some(s),
             _ => None,
         }
     }
 
-    /// The page area shared out as the dock stands now.
+    /// The side the panel takes layout space on now: None while closed, detached or floating over the page.
+    pub fn docked_side(&self) -> Option<Side> {
+        self.edge_side().filter(|_| self.mode == Mode::Fit)
+    }
+
+    /// The side the panel floats over the page at now (overlay mode): None while closed, detached or fitted.
+    pub fn overlay_side(&self) -> Option<Side> {
+        self.edge_side().filter(|_| self.mode == Mode::Overlay)
+    }
+
+    /// The page area shared out as the dock stands now. In overlay mode the page keeps `area` whole, and the panel
+    /// and the splitter are the boxes fit mode would give them (so a switch keeps the size), over the page.
     pub fn layout(&self, area: Rect) -> Layout {
-        let side = self.docked_side();
-        layout(area, side, side.map_or(0.0, |s| self.size(s)))
+        let side = self.edge_side();
+        let l = layout(area, side, side.map_or(0.0, |s| self.size(s)));
+        if self.overlay_side().is_some() {
+            return Layout {
+                page: Rect::new(area.x, area.y, area.w.max(0.0), area.h.max(0.0)),
+                ..l
+            };
+        }
+        l
+    }
+
+    /// The floating panel's window box over `area` (the page's area): the panel and its splitter together, the
+    /// splitter at the side that faces the page. None unless the panel floats now.
+    pub fn overlay_box(&self, area: Rect) -> Option<Rect> {
+        self.overlay_side()?;
+        let l = self.layout(area);
+        let (p, s) = (l.panel?, l.splitter?);
+        let x = p.x.min(s.x);
+        let y = p.y.min(s.y);
+        let r = (p.x + p.w).max(s.x + s.w);
+        let b = (p.y + p.h).max(s.y + s.h);
+        Some(Rect::new(x, y, r - x, b - y))
     }
 
     /// Moves the panel (it opens too). Docking remembers the side for a later re-dock.
@@ -274,6 +358,7 @@ impl Dock {
             "bottom": self.bottom,
             "left": self.left,
             "detached": [self.detached.0, self.detached.1],
+            "layout": self.mode.word(),
         })
     }
 
@@ -291,6 +376,9 @@ impl Dock {
         d.right = size("right", d.right);
         d.bottom = size("bottom", d.bottom);
         d.left = size("left", d.left);
+        if let Some(m) = v["layout"].as_str().and_then(Mode::from_word) {
+            d.mode = m;
+        }
         if let Some(s) = v["last_side"].as_str().and_then(Side::from_word) {
             d.last_side = s;
         }
@@ -464,6 +552,90 @@ mod tests {
         assert_eq!(d.size(Side::Bottom), 222.0);
         d.set_size(Side::Left, 1e12);
         assert_eq!(d.size(Side::Left), MAX_SIZE);
+    }
+
+    #[test]
+    fn overlay_keeps_the_page_whole_and_floats_the_panel_at_the_same_size() {
+        for side in Side::ALL {
+            let mut d = Dock::default();
+            d.move_to(Place::Docked(side));
+            d.set_size(side, 400.0);
+            let fit = d.layout(AREA);
+            tiles(&fit, AREA);
+            assert_eq!(d.docked_side(), Some(side));
+            assert_eq!(d.overlay_box(AREA), None, "fit mode floats nothing");
+
+            d.mode = Mode::Overlay;
+            assert_eq!(
+                d.docked_side(),
+                None,
+                "{side:?}: a floating panel takes no space"
+            );
+            assert_eq!(d.overlay_side(), Some(side));
+            assert_eq!(d.edge_side(), Some(side));
+            let over = d.layout(AREA);
+            assert_eq!(over.page, AREA, "{side:?}: the page keeps the whole area");
+            assert_eq!(over.panel, fit.panel, "{side:?}: the same panel box");
+            let b = d.overlay_box(AREA).expect("a floating box");
+            let p = fit.panel.unwrap();
+            let s = fit.splitter.unwrap();
+            // The box is the panel and its splitter, inside the page, at the page's edge on that side.
+            assert!((b.w * b.h - (p.w * p.h + s.w * s.h)).abs() < 0.5, "{b:?}");
+            assert!(b.x >= AREA.x && b.y >= AREA.y);
+            assert!(b.x + b.w <= AREA.x + AREA.w + 0.01 && b.y + b.h <= AREA.y + AREA.h + 0.01);
+            match side {
+                Side::Right => {
+                    assert_eq!(b.x + b.w, AREA.x + AREA.w);
+                    assert_eq!((b.w, b.h), (400.0 + SPLITTER, AREA.h));
+                }
+                Side::Left => {
+                    assert_eq!(b.x, AREA.x);
+                    assert_eq!((b.w, b.h), (400.0 + SPLITTER, AREA.h));
+                }
+                Side::Bottom => {
+                    assert_eq!(b.y + b.h, AREA.y + AREA.h);
+                    assert_eq!((b.w, b.h), (AREA.w, 400.0 + SPLITTER));
+                }
+            }
+            // The page left in sight is the rest, on the other side.
+            let seen = uncovered(AREA, side, b);
+            assert!(!seen.overlaps(&b), "{side:?}: {seen:?} {b:?}");
+            assert!((seen.w * seen.h + b.w * b.h - AREA.w * AREA.h).abs() < 1.0);
+
+            // Detached and closed panels float nothing.
+            d.move_to(Place::Detached);
+            assert_eq!(d.overlay_box(AREA), None);
+            assert_eq!(d.layout(AREA).page, AREA);
+            d.move_to(Place::Docked(side));
+            d.open = false;
+            assert_eq!(d.overlay_box(AREA), None);
+        }
+    }
+
+    #[test]
+    fn uncovered_never_goes_negative() {
+        let page = Rect::new(10.0, 10.0, 100.0, 50.0);
+        let far = Rect::new(500.0, 500.0, 10.0, 10.0);
+        assert_eq!(uncovered(page, Side::Right, far), page);
+        assert_eq!(uncovered(page, Side::Bottom, far), page);
+        let all = Rect::new(-100.0, -100.0, 1000.0, 1000.0);
+        let r = uncovered(page, Side::Left, all);
+        assert!(r.w >= 0.0 && r.h >= 0.0, "{r:?}");
+        assert_eq!(uncovered(page, Side::Right, all).w, 0.0);
+    }
+
+    #[test]
+    fn the_layout_mode_is_saved_and_a_broken_one_is_fit() {
+        let d = Dock {
+            mode: Mode::Overlay,
+            ..Dock::default()
+        };
+        let v = d.to_json();
+        assert_eq!(v["layout"], "overlay");
+        assert_eq!(Dock::from_json(&v).mode, Mode::Overlay);
+        assert_eq!(Dock::from_json(&json!({"layout": "float"})).mode, Mode::Fit);
+        assert_eq!(Dock::from_json(&json!({})).mode, Mode::Fit);
+        assert_eq!(Mode::from_word("fit"), Some(Mode::Fit));
     }
 
     #[test]

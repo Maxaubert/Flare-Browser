@@ -1681,6 +1681,19 @@ impl Shell {
         .collect()
     }
 
+    /// An overlay that floats over part of the page is open: the centered bar, a menu, the suggestions, a dialog, the
+    /// bookmark menu or the added bubble. They are drawn in the main window, so the floating terminal (PR 26, a window
+    /// the main one owns, above it) steps aside for them. The internal pages are not among them: they fill the page
+    /// area as a page does, and the floating terminal stays over them.
+    pub fn floating_overlay_open(&self) -> bool {
+        self.omni != Omni::Closed
+            || self.menu.is_some()
+            || self.lib.suggesting()
+            || self.exts.dialog_open()
+            || self.bookmark_menu.is_some()
+            || self.bubble.is_some()
+    }
+
     /// An overlay other than the added bubble is open.
     fn other_overlay_open(&self) -> bool {
         self.omni != Omni::Closed
