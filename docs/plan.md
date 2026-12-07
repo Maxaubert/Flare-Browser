@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty-five PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 25 on 2026-12-07). Each one is a branch stacked on the one before it.
+Twenty-six PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 27 on 2026-12-07; PR 26 was dropped the same day). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -63,6 +63,8 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 23 | `fix/tooltip-no-grey` | Tooltips in a window of their own, so the page never goes grey under one; a late still is waited for, not given up on. |
 | 24 | `feat/helper-acts` | Claude in the terminal acts in pages (snapshot, click, type, press, scroll, wait, navigate, tabs), with a settings page switch. |
 | 25 | `feat/helper-visible` | Browsing requests are done now, no skills unless asked; Max's glow around the page for Claude's whole turn, growing while an action runs; Claude's pointer with a label. |
+| 26 | `feat/term-overlay` | Dropped (Max, 2026-12-07: no Overlay option; the docked terminal always shrinks the page). Closed as GitHub #34, not built on. |
+| 27 | `fix/glow-pointer-caret` | The glow a fade with no opaque bar; Claude's pointer three times bigger; a hidden system caret in the terminal so magnifiers follow typing. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1349,6 +1351,82 @@ Acceptance checks:
   "which site?". The glow comes in from the right when he sends the prompt, swells while Claude clicks or loads and
   settles between steps, and fades when Claude's answer is done; the pointer glides to each click with its label.
 
+### PR 26: `feat/term-overlay` (dropped)
+
+Base: `feat/helper-visible`. An Overlay mode for the docked terminal (the panel over the page, the page not shrunk).
+Max tested it on 2026-12-07 and said, verbatim: "dont have an overlay option it should shrink the page always". The PR
+(GitHub #34) was closed and nothing builds on it. The docked panel always takes layout space (spec section 11).
+
+### PR 27: `fix/glow-pointer-caret`
+
+Base: `feat/helper-visible` (PR 26 dropped). Max tested PRs 24 to 26 live on 2026-12-07, verbatim: "the working
+gradient effect looks good but theres a very obvious opaque purple bar around the window, i just want the gradients
+fade. also dont have an overlay option it should shrink the page always. give claude a bigger cursor the current one
+is too small, make it at least 3x bigger. also when you type to claude theres no caret for magnifiers to follow, normal
+people wont notice the issue, but magnifiers cant follow as you type, we had this issue in flare before as well but
+weve fixed it there". No mockups (the task said skip them).
+
+Scope:
+- The glow (`glow.rs`): the CSS's `l1` (a thin sharp ring, fully opaque, 3 + 2v px) is gone. The two blurred hazes
+  (`l2`, `l3`, their widths, blurs, spins and colours kept) are drawn as if their band went on past the page's edge:
+  only the inner side is blurred, `1 - inner(dx) * inner(dy)` (exact and rounded at a corner), at a strength of 0.28
+  each. So the glow is strongest at the very edge, fades inward with no band and no peak inside, and is never over
+  half opaque (about 0.43 at rest and 0.47 grown at the edge). Growing while an action runs and shrinking between is
+  kept: the level widens the hazes, so the fade reaches further in.
+- Claude's pointer: the arrow, the "Claude" label and the press ripple drawn at three times the window's scale
+  (`glow::POINTER_SIZE`, applied after the rings' DPI clamp, so it is three times at every DPI). The label is drawn by
+  GDI at that size, so it stays sharp. The arrow is made once per scale; the ripple only touches its own box.
+- The terminal's caret for magnifiers, Flare's fix (its issue #70, commit `fb61cba1`) copied:
+  `fb-win/src/system_caret.rs` (`CaretPlan`, `apply`, `has_focus`, `read_own`) and `fb/src/term_caret.rs` (the cell's
+  place, the view row under scrollback, Flare's `CaretFollower` on `fb_term::caret_hold`). A hidden Win32 caret, 2 px
+  wide and one cell tall, sits on the cursor's cell in the window that shows the panel (the main one or the detached
+  one) while its body has the keys (Slint's focus, and Windows' focus where the window takes keys for real). Windows
+  reports it (`GetGUIThreadInfo` `rcCaret`) and fires the `OBJID_CARET` location events itself; as in Flare, no
+  `NotifyWinEvent` call is made. The cursor is read whether shown or not (Claude Code hides it); after a key the caret
+  hold keeps it on the typed line while output parks the cursor higher up, and each tab keeps where the cursor stopped
+  after each read of output (at most 64), so an echo no tick saw still holds it (Flare's rule 1206). Synced each panel
+  tick (16 ms), on a dock change and at quit: it follows a move, a scroll, a resize and a DPI change, moves to the
+  detached window and back, and is destroyed when the page, the address bar or the find row takes the keys or the
+  panel hides.
+- Under `--e2e-focus` (a hidden desktop) the detached terminal window takes the keys for real too (it is no longer
+  made unfocusable there, and gets `SetFocus`), as the main window does; `focus_terminal` follows `real_focus`.
+
+Tests:
+- Unit: `glow.rs` (no pixel over 0.5 alpha at rest, half and grown, at scales 1, 1.5 and 2, corners included; the
+  edge lit; alpha never rises inward along each edge and the diagonal; the page's middle untouched; the corners
+  rounded with no crease; the pointer three times bigger at every scale and its ripple too; the old pointer, colour,
+  reach and reduced motion tests on two hazes), `glow_window.rs` (the label three times the tooltip's, a composed
+  picture as a see-through tint; `glow_pictures`, ignored, writes rest and grown pictures on light and dark pages for a
+  person), `term_caret.rs` (the caret is the painter's cell at eight scales, the body's corner, the view row under
+  scrollback, the hold's cases from Flare's `ime.rs`), `fb-win` `system_caret.rs` (Flare's plan tests, and a real
+  hidden window whose caret `GetGUIThreadInfo` reports and follows), `term.rs` (the cursor stops kept in order and
+  capped).
+- E2E `term-caret` (new): the caret on the cursor's cell in the main window, inside the panel; it moves one cell per
+  key typed at the prompt; a program that hides the cursor (`ESC[?25l`) and echoes keys itself (Claude Code's kind of
+  input) still moves it one cell per key; it goes while the address bar has the keys and comes back; it moves to the
+  detached window and back; it goes when the panel hides. On the e2e's hidden desktop (`tools/e2e/hidden.ps1`, the app
+  with `--e2e-focus`) each step also reads the caret from the e2e's own process with `GetGUIThreadInfo` (what
+  Magnifier reads): its window and rectangle match, and it is gone when it should be.
+- E2E `term-glow` (changed): the outer edge pixel of each DIB is lit but a haze (60 to 129 of 255, not 200 and up);
+  the top window's middle column falls inward to 0 and is never over 129; the pointer's window is at least 150 by 120
+  device px per unit of scale.
+
+Known gaps:
+- A plain e2e run cannot see Windows' caret: its parked window never has the keys, and Windows refuses the caret then
+  (`SetCaretPos` gives access denied; the app's state shows it as `error` 5). Only the hidden-desktop run checks the
+  caret as Windows reports it; CI runs the plain suite.
+- Not checked with a real Windows Magnifier, nor with a real `claude` (its own drawn cursor): the e2e's hidden-cursor
+  program stands in for it.
+- The caret hold is for the tab in front; switching tabs starts a new hold.
+- The glow on a light page is a soft pastel tint; Max to say if he wants it stronger (the strength is one constant).
+
+Acceptance checks:
+- The gates of build rule 11 pass, `term-caret` and `term-glow` with the rest of the suite, and `term-caret` on the
+  hidden desktop.
+- Max: the glow fades in from the edge with no solid band at rest or while Claude acts; Claude's pointer is three times
+  bigger; with Windows Magnifier on (follow the text cursor), typing in the terminal panel and in Claude Code's input
+  keeps the magnifier on the typed text, docked and detached.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1366,6 +1444,8 @@ Acceptance checks:
   ask before they run (spec section 14, point 6).
 - The glow and the pointer (PR 25) were built straight in code: Max to say if the pointer's look (arrow colours, the
   label's dark bubble) stands, and if the wake squeeze is wanted at the cost of a still.
+- PR 27: the glow is now a see-through haze (at most half opaque at the edge). Max to say if it should be stronger or
+  weaker on light pages, and if three times is the right pointer size (one constant each).
 
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
