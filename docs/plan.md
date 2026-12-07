@@ -1387,7 +1387,16 @@ Scope:
   after each read of output (at most 64), so an echo no tick saw still holds it (Flare's rule 1206). Synced each panel
   tick (16 ms), on a dock change and at quit: it follows a move, a scroll, a resize and a DPI change, moves to the
   detached window and back, and is destroyed when the page, the address bar or the find row takes the keys or the
-  panel hides.
+  panel hides. At quit it is destroyed directly (no sync, which would make one in the main window).
+- Windows can take the caret away with none of our calls failing: in a plain e2e run the caret was made at start-up,
+  then gone a few ticks later (seen 2026-12-07 with each call's own error logged: `CreateCaret` and `SetCaretPos` ran
+  on the window's own thread, then `GetGUIThreadInfo` had no caret, and the next `SetCaretPos` gave error 5, access
+  denied, because there was no caret to move). So a failed call is not taken as done: `apply` names the call that
+  failed, the plan forgets the caret (`CaretPlan::failed`) and makes it again after 200 ms, and every 4 panel ticks the
+  caret Windows has is compared with the plan and made again if it is gone. One cause is logged once. The e2e state's
+  `error` is the last calls' (0 once they run), with the last failed call, the failures and the carets lost.
+- Claude's pointer is cut to the page area (`glow::clip_to_area`): near the right or bottom edge its 3x label and
+  ripple do not show over the terminal panel or outside the window.
 - Under `--e2e-focus` (a hidden desktop) the detached terminal window takes the keys for real too (it is no longer
   made unfocusable there, and gets `SetFocus`), as the main window does; `focus_terminal` follows `real_focus`.
 
@@ -1399,25 +1408,32 @@ Tests:
   picture as a see-through tint; `glow_pictures`, ignored, writes rest and grown pictures on light and dark pages for a
   person), `term_caret.rs` (the caret is the painter's cell at eight scales, the body's corner, the view row under
   scrollback, the hold's cases from Flare's `ime.rs`), `fb-win` `system_caret.rs` (Flare's plan tests, and a real
-  hidden window whose caret `GetGUIThreadInfo` reports and follows), `term.rs` (the cursor stops kept in order and
-  capped).
+  hidden window whose caret `GetGUIThreadInfo` reports and follows, made again after Windows lost it), `term.rs` (the
+  cursor stops kept in order and capped), `glow.rs` again (the pointer clamped past scale 4, cut to the page at the
+  bottom right and top left corners, the ripple drawn in its own box).
 - E2E `term-caret` (new): the caret on the cursor's cell in the main window, inside the panel; it moves one cell per
   key typed at the prompt; a program that hides the cursor (`ESC[?25l`) and echoes keys itself (Claude Code's kind of
-  input) still moves it one cell per key; it goes while the address bar has the keys and comes back; it moves to the
-  detached window and back; it goes when the panel hides. On the e2e's hidden desktop (`tools/e2e/hidden.ps1`, the app
-  with `--e2e-focus`) each step also reads the caret from the e2e's own process with `GetGUIThreadInfo` (what
-  Magnifier reads): its window and rectangle match, and it is gone when it should be.
+  input) still moves it one cell per key; a program that, after each echo, parks the cursor on the screen's first line
+  and writes a status there (two writes 60 ms apart) leaves the caret on the typed cell while the cursor is reported
+  parked, one cell on per key, and still there past the hold's 250 ms; it goes while the address bar has the keys and
+  comes back; it moves to the detached window and back; it goes when the panel hides. Every run (CI's plain one too)
+  reads the caret from the e2e's own process with `GetGUIThreadInfo` (what Magnifier reads) at each step: its window
+  and rectangle match, no call failed, and it is gone when it should be. On the e2e's hidden desktop
+  (`tools/e2e/hidden.ps1`) the app runs with `--e2e-focus`, so Windows' focus is checked too.
 - E2E `term-glow` (changed): the outer edge pixel of each DIB is lit but a haze (60 to 129 of 255, not 200 and up);
-  the top window's middle column falls inward to 0 and is never over 129; the pointer's window is at least 150 by 120
-  device px per unit of scale.
+  the top window's middle column falls inward to 0 and is never over 129 (read once the entrance sweep is over, the
+  state's `opened`); the pointer's picture is at least 150 by 120 device px per unit of scale.
 
 Known gaps:
-- A plain e2e run cannot see Windows' caret: its parked window never has the keys, and Windows refuses the caret then
-  (`SetCaretPos` gives access denied; the app's state shows it as `error` 5). Only the hidden-desktop run checks the
-  caret as Windows reports it; CI runs the plain suite.
-- Not checked with a real Windows Magnifier, nor with a real `claude` (its own drawn cursor): the e2e's hidden-cursor
-  program stands in for it.
-- The caret hold is for the tab in front; switching tabs starts a new hold.
+- What takes the caret away at start-up is not known (likely a focus change in the input queue the page's WebView2
+  shares). The app makes it again, so it does not matter to a magnifier for more than a few ticks.
+- Not checked with a real Windows Magnifier, nor with a real `claude` (its own drawn cursor): the e2e's programs stand
+  in for it. If a program writes its echo and the park in one write that reaches the terminal as one read, the hold
+  never sees the typed cell and the caret goes to the parked one (the same as Flare).
+- The caret hold is for the tab in front; switching tabs starts a new hold. Any key the panel takes (a shortcut too)
+  opens the hold's 250 ms window; harmless, it only waits for the next cursor stop.
+- Not done from Flare: its frame also gives winit's `set_ime_cursor_area` the same cell, so an IME's candidate window
+  follows the terminal cursor. Here an IME window does not follow it yet (out of this PR's scope).
 - The glow on a light page is a soft pastel tint; Max to say if he wants it stronger (the strength is one constant).
 
 Acceptance checks:

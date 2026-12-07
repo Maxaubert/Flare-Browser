@@ -1453,7 +1453,6 @@ mod tests {
         assert_eq!((active, len), (0, 1));
     }
 
-    /// Audit 2026-12-06, 27: small wheel steps (a touchpad) add up to lines instead of each rounding to none.
     /// PR 27: a tab keeps where the cursor stopped after each read of output, oldest first, capped, and a take
     /// empties it.
     #[test]
@@ -1472,6 +1471,8 @@ mod tests {
         );
         assert!(tab.take_cursor_stops().is_empty());
     }
+
+    /// Audit 2026-12-06, 27: small wheel steps (a touchpad) add up to lines instead of each rounding to none.
     #[test]
     fn small_wheel_steps_add_up_to_lines() {
         let mut acc = 0.0;

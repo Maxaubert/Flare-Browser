@@ -258,6 +258,11 @@ impl Glow {
         self.ended
     }
 
+    /// The entrance sweep is over at `now` (the mask is all the way open), for the e2e's fade check.
+    pub fn opened(&self, now: f64) -> bool {
+        self.fade(now).1 >= R_OPEN - 1e-6
+    }
+
     /// The opacity and the opening at `now`, without moving anything.
     fn fade(&self, now: f64) -> (f64, f64) {
         match self.phase {
@@ -781,6 +786,18 @@ impl Pic {
             }
         }
     }
+
+    /// The part `w` by `h` with its corner at (`x`, `y`), which lies inside the picture (as [`clip_to_area`] gives).
+    pub fn crop(&self, x: i32, y: i32, w: i32, h: i32) -> Pic {
+        let mut out = Pic::new(w, h);
+        let row = usize::try_from(w.max(0)).unwrap_or(0) * 4;
+        for r in 0..h.max(0) {
+            let from = (((y + r) * self.w + x) * 4) as usize;
+            let to = (r * w * 4) as usize;
+            out.px[to..to + row].copy_from_slice(&self.px[from..from + row]);
+        }
+        out
+    }
 }
 
 /// The arrow at the window's `scale` (drawn at [`pointer_scale`]), its tip at `(pad, pad)` of the picture: filled with
@@ -850,8 +867,7 @@ pub fn ripple(pic: &mut Pic, cx: f32, cy: f32, k: f64, scale: f32) {
     let line = 2.0 * s;
     let fade = 0.85 * (1.0 - k);
     let c = COLORS[0];
-    let mut ring = Pic::new(pic.w, pic.h);
-    // Only the ring's box is looked at (the picture is mostly the label and empty space).
+    // Only the ring's box is drawn and blended (the picture is mostly the label and empty space).
     let reach = r + line + 1.0;
     let span = |c: f32, n: i32| {
         (
@@ -860,6 +876,7 @@ pub fn ripple(pic: &mut Pic, cx: f32, cy: f32, k: f64, scale: f32) {
         )
     };
     let ((x0, x1), (y0, y1)) = (span(cx, pic.w), span(cy, pic.h));
+    let mut ring = Pic::new(x1 - x0, y1 - y0);
     for y in y0..y1 {
         for x in x0..x1 {
             let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
@@ -867,7 +884,7 @@ pub fn ripple(pic: &mut Pic, cx: f32, cy: f32, k: f64, scale: f32) {
             if a <= 0.0 {
                 continue;
             }
-            let i = ((y * pic.w + x) * 4) as usize;
+            let i = (((y - y0) * ring.w + (x - x0)) * 4) as usize;
             let q = |v: f32| (v * 255.0 + 0.5) as u8;
             ring.px[i] = q(f32::from(c[2]) / 255.0 * a);
             ring.px[i + 1] = q(f32::from(c[1]) / 255.0 * a);
@@ -875,7 +892,23 @@ pub fn ripple(pic: &mut Pic, cx: f32, cy: f32, k: f64, scale: f32) {
             ring.px[i + 3] = q(a);
         }
     }
-    pic.over(&ring, 0, 0);
+    pic.over(&ring, x0, y0);
+}
+
+/// The part of a picture `size` big, its corner at `at` (device px from the page area's corner), that lies inside the
+/// page area `area` (its width and height): the part's corner in the picture and its size. None when nothing of it
+/// is inside. Claude's pointer is cut to the page this way, so a click near an edge does not draw over the terminal
+/// panel or outside the window.
+pub fn clip_to_area(
+    at: (i32, i32),
+    size: (i32, i32),
+    area: (i32, i32),
+) -> Option<(i32, i32, i32, i32)> {
+    let x0 = at.0.max(0);
+    let y0 = at.1.max(0);
+    let x1 = (at.0 + size.0).min(area.0);
+    let y1 = (at.1 + size.1).min(area.1);
+    (x1 > x0 && y1 > y0).then(|| (x0 - at.0, y0 - at.1, x1 - x0, y1 - y0))
 }
 
 /// The pointer's whole picture at the window's `scale`: the ripple (at `k`, if one shows), the label `chip` (framed,
@@ -1338,8 +1371,8 @@ mod tests {
         assert_eq!(&pic.px[i..i + 4], &[40, 30, 20, 255]);
     }
 
-    /// PR 27 (Max: "make it at least 3x bigger"): the arrow is three times its old size at every scale, past the
-    /// rings' DPI clamp too, and the ripple grows with it.
+    /// PR 27 (Max: "make it at least 3x bigger"): the arrow is three times its old size at every scale, and past the
+    /// rings' DPI clamp (4) it stays the clamp's size; the ripple grows with it.
     #[test]
     fn the_pointer_is_three_times_bigger_at_every_scale() {
         for scale in [1.0f32, 1.25, 1.5, 2.0, 3.0, 4.0] {
@@ -1353,8 +1386,9 @@ mod tests {
                 "scale {scale}: {body_w} x {body_h}"
             );
         }
+        let (at4, at5) = (arrow(4.0).0, arrow(5.0).0);
+        assert_eq!((at5.w, at5.h), (at4.w, at4.h), "clamped at 4");
         // The ripple's widest ring is three times as far out.
-        let (a, _) = arrow(1.0);
         let mut big = Pic::new(400, 400);
         ripple(&mut big, 200.0, 200.0, 0.9, 1.0);
         let lit = (0..400)
@@ -1362,6 +1396,60 @@ mod tests {
             .min();
         let r = 200 - lit.expect("a ring");
         assert!(r as f32 >= 0.9 * RIPPLE_R * 3.0 - 2.0, "ripple radius {r}");
-        assert!(a.w > 0);
+    }
+
+    /// PR 27 review: the 3x pointer near the page's bottom right corner is cut to the page, so its label and ripple
+    /// do not show over the terminal panel or outside the window.
+    #[test]
+    fn the_pointer_is_cut_to_the_page_area() {
+        let scale = 1.5;
+        let (pic, tip) = pointer_pic(scale, &arrow(scale), None, Some(0.5));
+        let area = (1200, 800);
+        // The tip 3 px inside the bottom right corner.
+        let at = (area.0 - 3 - tip.0, area.1 - 3 - tip.1);
+        let (x, y, w, h) = clip_to_area(at, (pic.w, pic.h), area).expect("a part shows");
+        assert_eq!((x, y), (0, 0), "cut on the right and the bottom only");
+        assert_eq!((at.0 + x + w, at.1 + y + h), area, "it ends at the corner");
+        assert!(w < pic.w && h < pic.h);
+        let part = pic.crop(x, y, w, h);
+        assert_eq!((part.w, part.h), (w, h));
+        // The tip's pixel is the same in the part.
+        let i = |p: &Pic, px: i32, py: i32| ((py * p.w + px) * 4) as usize;
+        let (tx, ty) = (tip.0 + 1, tip.1 + 2);
+        assert_eq!(
+            &part.px[i(&part, tx - x, ty - y)..i(&part, tx - x, ty - y) + 4],
+            &pic.px[i(&pic, tx, ty)..i(&pic, tx, ty) + 4]
+        );
+        // The top left corner cuts the other two sides; all inside is not cut; all outside is nothing.
+        let (x, y, w, h) = clip_to_area((-10, -20), (pic.w, pic.h), area).expect("a part");
+        assert_eq!((x, y, w, h), (10, 20, pic.w - 10, pic.h - 20));
+        assert_eq!(
+            clip_to_area((5, 5), (pic.w, pic.h), area),
+            Some((0, 0, pic.w, pic.h))
+        );
+        assert_eq!(clip_to_area((area.0, 0), (pic.w, pic.h), area), None);
+        assert_eq!(clip_to_area((0, -pic.h), (pic.w, pic.h), area), None);
+    }
+
+    /// The ripple drawn only in its box gives the same pixels as one drawn over the whole picture.
+    #[test]
+    fn the_ripple_lands_where_its_middle_is() {
+        let mut pic = Pic::new(300, 200);
+        ripple(&mut pic, 120.0, 90.0, 0.5, 1.0);
+        let lit: Vec<(i32, i32)> = (0..200)
+            .flat_map(|y| (0..300).map(move |x| (x, y)))
+            .filter(|&(x, y)| pic.px[((y * 300 + x) * 4 + 3) as usize] > 0)
+            .collect();
+        assert!(!lit.is_empty());
+        let (sx, sy) = lit.iter().fold((0i64, 0i64), |a, &(x, y)| {
+            (a.0 + i64::from(x), a.1 + i64::from(y))
+        });
+        let n = lit.len() as i64;
+        assert!(
+            (sx / n - 120).abs() <= 1 && (sy / n - 90).abs() <= 1,
+            "{} {}",
+            sx / n,
+            sy / n
+        );
     }
 }

@@ -474,6 +474,7 @@ impl Host {
             "peak": self.glow.peak(),
             "turns": self.glow.turns(),
             "ended": self.glow.ended(),
+            "opened": self.glow.opened(now),
             "reduced": self.glow.reduced(),
             "busy": self.busy(),
             "shot": self.glow_shot,

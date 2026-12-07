@@ -72,6 +72,13 @@ impl CaretPlan {
         self.made.is_some()
     }
 
+    /// A planned call failed (or Windows lost the caret: another window of the thread's input queue made its own):
+    /// the plan forgets the caret, so the next sync makes it again and moves it.
+    pub fn failed(&mut self) {
+        self.made = None;
+        self.at = None;
+    }
+
     fn sync(&mut self) -> Vec<CaretOp> {
         let Some((x, y, h)) = self.want else {
             return Vec::new();
@@ -100,16 +107,38 @@ pub fn has_focus(hwnd: isize) -> bool {
     unsafe { GetFocus() as isize == hwnd }
 }
 
-/// Makes the planned calls for `hwnd`. Call on the thread that owns the window. Gives the last error of a call that
-/// failed, if one did (0 when all ran).
+/// The thread that made `hwnd`, and the calling thread (a caret can be made only in a window of the caller's own
+/// thread; logged with a failed call).
 #[cfg(windows)]
-pub fn apply(hwnd: isize, ops: &[CaretOp]) -> u32 {
+pub fn threads_of(hwnd: isize) -> (u32, u32) {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    // SAFETY: plain queries; a stale handle gives 0.
+    unsafe {
+        (
+            GetWindowThreadProcessId(hwnd as HWND, std::ptr::null_mut()),
+            GetCurrentThreadId(),
+        )
+    }
+}
+
+/// A planned call that failed, and the last error Windows gave for it (at least 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaretFail {
+    pub op: CaretOp,
+    pub code: u32,
+}
+
+/// Makes the planned calls for `hwnd`. Call on the thread that owns the window. Gives the first call that failed, if
+/// one did (the rest still run). A `Destroy` never fails: no caret left to destroy is what it is for.
+#[cfg(windows)]
+pub fn apply(hwnd: isize, ops: &[CaretOp]) -> Option<CaretFail> {
     use windows_sys::Win32::Foundation::GetLastError;
-    let mut failed = 0;
-    for op in ops {
+    let mut failed = None;
+    for &op in ops {
         // SAFETY: plain calls on the caller's own window and thread; a stale handle or a missing caret just fails.
         unsafe {
-            let ok = match *op {
+            let ok = match op {
                 CaretOp::Create { h } => {
                     let ok = CreateCaret(hwnd as HWND, std::ptr::null_mut(), CARET_W, h) != 0;
                     if ok {
@@ -118,10 +147,16 @@ pub fn apply(hwnd: isize, ops: &[CaretOp]) -> u32 {
                     ok
                 }
                 CaretOp::Move { x, y } => SetCaretPos(x, y) != 0,
-                CaretOp::Destroy => DestroyCaret() != 0 || matches!(*op, CaretOp::Destroy),
+                CaretOp::Destroy => {
+                    DestroyCaret();
+                    true
+                }
             };
-            if !ok {
-                failed = GetLastError().max(1);
+            if !ok && failed.is_none() {
+                failed = Some(CaretFail {
+                    op,
+                    code: GetLastError().max(1),
+                });
             }
         }
     }
@@ -221,6 +256,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_call_is_made_again_at_the_next_sync() {
+        let mut p = CaretPlan::default();
+        p.focus(true);
+        p.place(10, 20, 18);
+        p.failed();
+        assert!(!p.made());
+        assert_eq!(
+            p.place(10, 20, 18),
+            vec![CaretOp::Create { h: 18 }, CaretOp::Move { x: 10, y: 20 }],
+            "the same cell is planned again"
+        );
+        assert!(p.place(10, 20, 18).is_empty());
+    }
+
+    #[test]
     fn a_zero_height_is_one_pixel() {
         let mut p = CaretPlan::default();
         p.focus(true);
@@ -270,15 +320,24 @@ mod tests {
         let hwnd = hwnd as isize;
         let mut p = CaretPlan::default();
         p.focus(true);
-        apply(hwnd, &p.place(5, 7, 18));
+        assert_eq!(apply(hwnd, &p.place(5, 7, 18)), None);
         assert_eq!(read_caret(), (hwnd, (5, 7, 5 + CARET_W, 25)));
-        apply(hwnd, &p.place(22, 7, 18));
+        assert_eq!(apply(hwnd, &p.place(22, 7, 18)), None);
         assert_eq!(
             read_caret().1,
             (22, 7, 22 + CARET_W, 25),
             "it follows the cursor"
         );
-        apply(hwnd, &p.focus(false));
+        // Windows loses the caret (another window of the queue destroys it): the plan, told, makes it again.
+        // SAFETY: this thread's caret.
+        unsafe {
+            DestroyCaret();
+        }
+        assert_eq!(read_caret().0, 0);
+        p.failed();
+        assert_eq!(apply(hwnd, &p.place(22, 7, 18)), None);
+        assert_eq!(read_caret(), (hwnd, (22, 7, 22 + CARET_W, 25)));
+        assert_eq!(apply(hwnd, &p.focus(false)), None);
         assert_eq!(read_caret().0, 0, "no caret once the focus is gone");
         // SAFETY: the window made above, on this thread.
         unsafe {

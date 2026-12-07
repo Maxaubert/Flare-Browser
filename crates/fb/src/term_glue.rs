@@ -69,9 +69,24 @@ struct CaretGlue {
     rect: Option<(i32, i32, i32)>,
     /// The place given at the last sync.
     last: Option<(i32, i32, i32)>,
-    /// The last error of a caret call that failed (0: none), for the e2e.
+    /// The error of the last calls made (0: they all ran), for the e2e.
     error: u32,
+    /// The last call that failed, how many batches failed, and how often Windows took the caret away (for the e2e).
+    fail: Option<fb_win::system_caret::CaretFail>,
+    fails: u32,
+    lost: u32,
+    /// No call before this, after a failure (a failing call is not made again every tick).
+    retry_at: Option<Instant>,
+    /// The failure last logged (the call's kind and the error), so one cause logs once.
+    logged: Option<(std::mem::Discriminant<fb_win::system_caret::CaretOp>, u32)>,
+    /// Ticks counted, for the check that the caret is still there.
+    ticks: u32,
 }
+
+/// The pause after a failed caret call before it is tried again.
+const CARET_RETRY: Duration = Duration::from_millis(200);
+/// Every this many ticks the caret Windows has is compared with the plan.
+const CARET_CHECK_TICKS: u32 = 4;
 
 impl TermUi {
     pub fn new(profile: &Path) -> Self {
@@ -715,15 +730,25 @@ impl Ctl {
         if let Some(w) = self.term.window.take() {
             let _ = w.hide();
         }
-        self.sync_caret();
+        // The caret goes (not synced: with the detached window gone a sync would make one in the main window).
+        let c = &mut self.term.caret;
+        if let Some(old) = c.hwnd.take() {
+            fb_win::system_caret::apply(old, &c.plan.focus(false));
+        }
+        c.cell = None;
+        c.rect = None;
         self.term.helper.stop();
     }
 
     /// The hidden system caret at the cursor's cell, in the window that shows the panel, while the terminal has the
     /// keys there (Slint's focus on the body, and Windows' focus on that window: never while the page, the address
     /// bar or the find row has them). Destroyed otherwise. A plain e2e run's window is never focused (it is parked
-    /// and unfocusable), so there Slint's focus alone counts; Windows then refuses the caret (`SetCaretPos` is
-    /// denied to a thread whose window does not have the keys), which `error` in the e2e state shows.
+    /// and unfocusable), so there Slint's focus alone counts, and Windows still keeps and reports the caret.
+    ///
+    /// Windows can take the caret away with no call of ours (seen at start-up in a plain e2e run: the caret made,
+    /// then gone a few ticks later, so the next `SetCaretPos` failed with error 5, access denied, as there was no
+    /// caret to move). So a failed call is not taken as done: the plan forgets the caret and it is made again after
+    /// [`CARET_RETRY`], and every [`CARET_CHECK_TICKS`] ticks the caret Windows has is compared with the plan.
     pub(crate) fn sync_caret(&mut self) {
         let want = self.caret_want();
         // The e2e state is written again when the caret moved or went (a focus change prints nothing).
@@ -746,12 +771,49 @@ impl Ctl {
             return;
         };
         c.hwnd = Some(hwnd);
+        let now = Instant::now();
+        if c.retry_at.is_some_and(|t| now < t) {
+            return;
+        }
+        // Windows can take the caret away with no call of ours failing (a focus change in the input queue the page's
+        // WebView2 shares): checked every few ticks, and made again when it is gone.
+        c.ticks = c.ticks.wrapping_add(1);
+        if c.plan.made()
+            && c.ticks.is_multiple_of(CARET_CHECK_TICKS)
+            && fb_win::system_caret::read_own().map(|o| o.0) != Some(hwnd)
+        {
+            c.lost += 1;
+            c.plan.failed();
+        }
         let mut ops = c.plan.focus(true);
         ops.extend(c.plan.place(x, y, h));
-        let err = fb_win::system_caret::apply(hwnd, &ops);
-        if err != 0 {
-            c.error = err;
-            log::warn!("the terminal's caret: a call failed ({err})");
+        if ops.is_empty() {
+            return;
+        }
+        match fb_win::system_caret::apply(hwnd, &ops) {
+            None => {
+                c.error = 0;
+                c.retry_at = None;
+            }
+            Some(f) => {
+                // Not done: the plan forgets the caret, and the next try (after a pause) makes it again.
+                c.plan.failed();
+                c.retry_at = Some(now + CARET_RETRY);
+                c.fails += 1;
+                let what = (std::mem::discriminant(&f.op), f.code);
+                if c.logged != Some(what) {
+                    c.logged = Some(what);
+                    let (owner, me) = fb_win::system_caret::threads_of(hwnd);
+                    log::warn!(
+                        "the terminal's caret: {:?} failed ({}); window thread {owner}, this thread {me}, keys here {}",
+                        f.op,
+                        f.code,
+                        fb_win::system_caret::has_focus(hwnd)
+                    );
+                }
+                c.error = f.code;
+                c.fail = Some(f);
+            }
         }
     }
 
@@ -845,6 +907,9 @@ impl Ctl {
             "rect": c.rect.map(|(x, y, h)| [x, y, h]),
             "cursor": cursor,
             "error": c.error,
+            "fail": c.fail.map(|f| serde_json::json!({"op": format!("{:?}", f.op), "code": f.code})),
+            "fails": c.fails,
+            "lost": c.lost,
 
             // What Windows has for this thread's caret (its window and rectangle), read in the app.
             "system": fb_win::system_caret::read_own().map(|(h, r)| serde_json::json!({"hwnd": h, "rect": r})),

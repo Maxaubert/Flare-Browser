@@ -285,6 +285,8 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
   it (`GetGUIThreadInfo`'s `rcCaret`, the `OBJID_CARET` location events). The cell is read whether the cursor is shown
   or not (Claude Code hides it), held on the typed line after a key by the caret hold, and goes to the detached window
   with the panel. It is destroyed when the page, the address bar or the find row takes the keys, or the panel hides.
+  When Windows takes it away or a caret call fails, the app makes it again a moment later. An IME's candidate window
+  does not follow the terminal cursor yet (Flare's `set_ime_cursor_area`).
 - The docked panel always takes layout space (Max, 2026-12-07: "dont have an overlay option it should shrink the page
   always"). An Overlay mode (PR 26) was dropped.
 - Mouse reporting (PR 18): xterm modes 1000 (clicks), 1002 (drags), 1003 (any motion) and 1006 (SGR) go to the app in the terminal, wheel included, at the cell under the pointer at any scale. Shift held keeps the selection for the person. Mode 1015 (urxvt) is not done, as in Flare.
