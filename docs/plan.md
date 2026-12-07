@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty-five PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 25 on 2026-12-07). Each one is a branch stacked on the one before it.
+Twenty-six PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 26 on 2026-12-07). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -63,6 +63,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 23 | `fix/tooltip-no-grey` | Tooltips in a window of their own, so the page never goes grey under one; a late still is waited for, not given up on. |
 | 24 | `feat/helper-acts` | Claude in the terminal acts in pages (snapshot, click, type, press, scroll, wait, navigate, tabs), with a settings page switch. |
 | 25 | `feat/helper-visible` | Browsing requests are done now, no skills unless asked; Max's glow around the page for Claude's whole turn, growing while an action runs; Claude's pointer with a label. |
+| 26 | `feat/term-overlay` | The docked terminal's layout: Fit (the page beside it) or Overlay (the page keeps the whole area, the terminal floats over its edge in an owned borderless window). |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1349,6 +1350,73 @@ Acceptance checks:
   "which site?". The glow comes in from the right when he sends the prompt, swells while Claude clicks or loads and
   settles between steps, and fades when Claude's answer is done; the pointer glides to each click with its label.
 
+### PR 26: `feat/term-overlay`
+
+Base: `feat/helper-visible`. Max on 2026-12-07, verbatim: "i also want an option in the terminal to fit the browser
+page within the edge of the terminal and the browser window, or have the terminal to overlay the browser page". No
+mockups (Max said build straight in code).
+
+Scope:
+- A layout mode for the docked panel (`dock::Mode`, `settings.json` `terminal.layout`: `"fit"` or `"overlay"`, fit by
+  default, a wrong value is fit). It applies to right, bottom and left; a detached panel ignores it and keeps it for
+  its next dock. Fit is the layout of PR 8. In overlay the page keeps the whole content area, and the panel floats
+  over the page's edge on its side at the same size (`Dock::layout` gives the page the area and the panel and splitter
+  the boxes fit gives them, so a switch keeps the size; `Dock::overlay_box` is the floating window's box).
+- The switch: a labelled "Overlay" chip in the panel header after Left (no tooltip; on while overlay), and an
+  "Overlay" row in the folded Dock menu. Neither shows while detached.
+- The floating panel is the detached window's `TermWindow`, made with `overlay: true`: `no-frame`, no least size, its
+  `place` the side. Owned by the main window (above it, minimised with it, never on the taskbar); its styles are set
+  again at each placement (no caption, no sizing frame, a tool window, square corners). It has the splitter at its
+  inner edge (the main window's splitter would sit under the page's view): a 5 px strip as the docked one looks, with
+  a dark 1 px line on its page side so the panel reads as floating. A drag is measured on the screen (the window
+  moves as it grows) and sets the dock's size as the docked splitter does. No window icon (a tool window with no title
+  bar shows none; there is no `window_icon` code in this repo).
+- Placed over the page's view (device px from the main window's client origin, kept inside the view, so it never
+  covers the address row, the sidebar, the find bar or the window's resize band) with a no-activate, no-z-order
+  `SetWindowPos`: at each layout, page move (the find bar, the sidebar's slide), window move, resize and scale change,
+  each sync and every 50 ms. A minimised main window hides it itself. Under the e2e it is unfocusable and follows the
+  parked window, so it is off every monitor too.
+- Focus as docked: Ctrl+`, a pick of a terminal tab and the Overlay chip give it the keys (its window becomes the
+  active one through `SetFocus`); a click on the page activates the main window and the page takes the keys. While it
+  holds the keys only Ctrl+` and Ctrl+, are the app's, as docked. Its system close (Alt+F4) only hides the panel.
+- Other windows: a Slint overlay that floats over the page (a menu, the centered bar, the suggestions, a dialog, the
+  bookmark menu, the added bubble; `Shell::floating_overlay_open`) is drawn in the main window, under any window it
+  owns, so the floating panel steps aside (hides) while one is open and comes back after. The internal pages fill the
+  page area as a page does: it stays over them. An extension's toolbar popup that reaches into its box hides it too.
+  Tooltips (PR 23) are new windows, so they show above it. The glow (PR 25) rings the part of the page in sight (the
+  view less the floating box, `dock::uncovered`); Claude's pointer stays in the page's own coordinates, so a point
+  under the floating panel is under it.
+
+Tests:
+- Unit: `dock.rs` (overlay keeps the page whole and the panel's box, the floating box at each side, `uncovered`, the
+  mode saved and a wrong one fit), `term_glue.rs` (the box in device px at each side and scale, inside the page; the
+  step-aside rule; the window style; the window wanted by place, mode and open), the e2e commands' parse.
+- E2E `term-overlay` (new): fit at the right, then the Overlay chip's callback: the page's box (as laid out and the
+  engine's bounds) is the fitted page plus the panel, the floating window is owned, has no caption or sizing frame, is
+  a tool window, not the foreground, headless, as wide as the fitted panel and its splitter and at the page's right
+  edge; typed keys reach its shell; a menu hides it and it comes back; it stays over the settings page (Ctrl+, from
+  the panel); its splitter drag of 80 px widens it by 80; the glow's top strip ends at its left edge; at the bottom
+  and the left it sits at that edge; Ctrl+` from the app and from the panel hide it and the window goes; detached
+  ignores the mode; fit again shrinks the page; `settings.json` says `"layout": "overlay"`, and after a restart the
+  panel opens floating. Three pictures (fit, overlay at the right, overlay at the bottom): the app's Slint picture with
+  the floating window's own picture put over it and the page's view under it.
+
+Known gaps:
+- Real Win32 focus (a click on the page taking the keys back from the floating panel) is not reached by the e2e:
+  its windows never take the focus. The e2e proves the keys' routing inside the app only.
+- The floating panel hides under every menu, even one that does not reach it (a tab's menu in the sidebar).
+- The splitter is 5 px inside the floating window; the shadow is a 1 px dark line, not a soft drop shadow (an opaque
+  window cannot draw outside itself; a layered shadow window was not made).
+- Claude's pointer under the floating panel is hidden by it.
+- A DPI change of the floating window alone (it crosses to another monitor before the main window) is put right by the
+  next 50 ms placement.
+
+Acceptance checks:
+- The gates of build rule 11 pass, `term-overlay` with the rest of the suite.
+- Max: Ctrl+`, the Overlay chip: the page keeps its full width and the terminal floats over its right edge; drag its
+  splitter, move, resize, maximise and minimise the window, open the tab menu and Ctrl+L, open a popup; click the page
+  and the terminal in turn and type.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1366,6 +1434,8 @@ Acceptance checks:
   ask before they run (spec section 14, point 6).
 - The glow and the pointer (PR 25) were built straight in code: Max to say if the pointer's look (arrow colours, the
   label's dark bubble) stands, and if the wake squeeze is wanted at the cost of a still.
+- The terminal's Overlay mode (PR 26) was built straight in code: Max to say if the "Overlay" chip in the header and
+  the 1 px edge stand, and if the floating terminal should stay shown under menus that do not reach it.
 
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)

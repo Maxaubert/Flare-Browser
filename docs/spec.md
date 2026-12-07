@@ -74,7 +74,8 @@ Slint cannot draw a menu or a dropdown over the page. Each kind of UI has a fixe
 
 | UI | Rule |
 |---|---|
-| Sidebar, address bar, find bar, downloads bar, terminal dock | They take layout space. The page rectangle shrinks (`SetBounds`). Nothing overlaps. |
+| Sidebar, address bar, find bar, downloads bar, terminal dock (Fit) | They take layout space. The page rectangle shrinks (`SetBounds`). Nothing overlaps. |
+| Terminal dock in Overlay mode (PR 26) | The page keeps the whole area. The terminal is a borderless window the main window owns, placed over the page's edge on the dock's side (never over the address row, the sidebar or the find bar). It hides while a Slint overlay floats over the page (a menu, the centered bar, a dialog) or an extension popup reaches into it; it stays over the internal pages. The glow rings the part of the page in sight. |
 | Address suggestions, menus, dialogs over the page | Flare's proven pattern: capture a still image of the page, hide the web view, show the still in Slint, draw the overlay on top. Restore the web view on close. A still later than 250 ms is waited for (the page stays shown) up to 1.5 s, then given up on (PR 23). For that wait an unseen owned window over the page area drops clicks, so none reaches a page the person cannot see is still live. |
 | The glow while Claude works, Claude's pointer (PR 25) | Layered windows of their own over the page area's four edges (only as deep as the glow reaches) and a small one for the pointer, owned by the main window, click-through, never activated: nothing goes into the page. Shown only while the front page is live (not under a still, not an internal page, not under an extension's toolbar popup). |
 | Tooltips | A small layered window of their own, owned by the main window, above the page's view: no clicks, no keys, never the focus, drawn at the window's scale (PR 23). The page is never hidden or stilled for a tooltip. None shows while another app is in front; a long text is cut at 280 characters and 6 lines. |
@@ -274,6 +275,10 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
 - A toggle (Ctrl+`) opens a terminal panel, like devtools.
 - Dock positions: right, bottom, left, or detached in its own window. A small menu in the panel header switches position. The size per position is saved.
 - When docked, the panel takes layout space and the page rectangle shrinks. A splitter resizes it.
+- A docked panel has a layout mode (PR 26, `settings.json` `terminal.layout`): Fit (above) or Overlay, switched by the
+  header's "Overlay" chip (or the folded Dock menu). In Overlay the page keeps the whole area and the panel floats over
+  its edge at the same side and size in an owned, borderless window with the splitter at its inner edge; it follows
+  the window's moves, sizes, scale and minimise, and takes the keys as the docked panel does. Detached ignores it.
 - When detached, the panel is a second top-level Slint window that the main window owns. Closing it docks it again, hidden.
 - The terminal itself is Flare's: `alacritty_terminal` 0.26 for emulation, `portable-pty` 0.9 with the bundled `conpty.dll` and `OpenConsole.exe` (version 1.25.260303002-preview, SHA-256 pinned in `conpty.rs`), and the wgpu grid renderer from `flare-render`.
 - `tools/fetch-conpty.ps1` fetches the ConPTY files from NuGet and checks the hashes. `build.rs` copies them next to the exe. They are not committed.
