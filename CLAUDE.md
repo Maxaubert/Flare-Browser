@@ -56,6 +56,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `snapshot`, so the e2e takes shots until an animation ends.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
+- App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
+  `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`
+  embeds it as icon resource 1 and `fb_win::window_icon::set` puts it on each window (and again on a DPI change).
 - Terminal (PR 8): `crates/fb-term` (emulator on alacritty_terminal, pty over the bundled ConPTY, links, paths),
   `crates/fb-render` (CPU cell painter), `crates/fb-shells` (shell detection and the shell's
   environment), all copied from Flare with the agent, remote and macOS parts cut. App side: `crates/fb/src/term.rs` (tabs,

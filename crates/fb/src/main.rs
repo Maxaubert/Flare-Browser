@@ -2253,6 +2253,10 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                 reapply.user_acted();
             }
             WindowEvent::ScaleFactorChanged { .. } => {
+                // The icon sizes follow the monitor's DPI.
+                if let Some(hwnd) = term_glue::hwnd_of_window(w) {
+                    fb_win::window_icon::set(hwnd);
+                }
                 if let Some(st) = reapply.take(Instant::now())
                     && !w.is_maximized()
                 {
@@ -2943,6 +2947,8 @@ fn start(
     ) {
         log::warn!("the window's app id: {e}");
     }
+    // The app icon in the title bar, Alt+Tab and the taskbar (again on every DPI change, `wire_winit_events`).
+    fb_win::window_icon::set(hwnd);
 
     // The engine's events are queued to the UI thread; they never run inside a WebView2 callback.
     let sink: Sink = Arc::new(|e: WebEvent| {

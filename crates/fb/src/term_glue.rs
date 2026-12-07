@@ -86,7 +86,7 @@ fn read_settings(file: &Path) -> Dock {
 }
 
 /// The window's HWND, for a window that has one.
-fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
+pub(crate) fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use slint::winit_030::WinitWindowAccessor;
     w.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
@@ -344,6 +344,8 @@ impl Ctl {
         } else {
             fb_win::dwm::set_immersive_dark(hwnd, true);
         }
+        // The app icon, as the main window has (its title bar and Alt+Tab).
+        fb_win::window_icon::set(hwnd);
         self.term.window_styled = true;
         self.term.state_owed = self.hook.is_some();
     }

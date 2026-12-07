@@ -25,14 +25,25 @@ fn main() {
     }
 }
 
-/// The exe's version resource: the workspace version, written as resource text into OUT_DIR and
-/// compiled there. A missing RC.EXE fails the build here, loudly.
+/// The exe's icon and version resource: Max's app icon (`build/icon.ico`, made by `tools/make-icon.py`)
+/// and the workspace version, written as resource text into OUT_DIR and compiled there. A missing
+/// RC.EXE fails the build here, loudly.
 #[cfg(windows)]
 fn write_resource() {
+    let manifest =
+        PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets the manifest dir"));
+    // crates/fb -> the workspace root, two levels up, with no `..` left in the path.
+    let icon = manifest
+        .parent()
+        .and_then(Path::parent)
+        .expect("the fb crate sits two levels under the workspace root")
+        .join("build")
+        .join("icon.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-changed=src/rc_text.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
     let version = env::var("CARGO_PKG_VERSION").expect("cargo sets the package version");
-    let text = rc_text::rc_text(&version);
+    let text = rc_text::rc_text(&version, &icon.to_string_lossy());
     let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("fb.rc");
     fs::write(&out, text).expect("write the generated resource script");
     embed_resource::compile(&out, embed_resource::NONE)
