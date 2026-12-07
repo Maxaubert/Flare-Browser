@@ -1598,6 +1598,10 @@ Tests:
   window's middle column peaks within 24 px times the scale, falls from there to 0, and is never over 217.
 
 Known gaps:
+- The Chromium renders are over pages made for this check (a white page, a light and a dark shop page of our own),
+  not the e2e shop's still, and the `.screen` there has no border radius (the page area is square).
+- A short page area (a docked terminal panel: 1428 by 330 logical px) grown is tinted almost to its middle, still
+  readable, with no crease; the knobs are the four constants.
 - The page area has square corners; Max's `.screen` may be rounded in UI Lexicon. The blurred corners are rounded by
   the blur only.
 - Grown, the haze is wide (about 108 logical px at 10 % alpha) and dims text near the edges while Claude acts. The four

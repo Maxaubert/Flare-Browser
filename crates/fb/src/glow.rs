@@ -10,7 +10,7 @@
 //! - PR 29 (Max, 2026-12-07, verbatim: "make the gradient effect when claude is working bigger and more noticeable
 //!   its not very noticeable right now, and make sure it really matches the look from the reference"): each haze is
 //!   again the CSS's own ring, a band inside the page's edge blurred on both sides and cut at the edge (checked against
-//!   Chromium's render of the CSS: the same alpha to 0.01 along each edge), at full strength, not PR 27's pale tint.
+//!   Chromium's render of the CSS: the same alpha to 0.03 along each edge), at full strength, not PR 27's pale tint.
 //!   Then made bigger: [`SIZE`] times the CSS's widths and blurs, [`GROW_SIZE`] times what the level adds, and
 //!   the stacked hazes eased under [`PEAK`] past [`KNEE`] (the CSS reaches 0.9 grown), so no near-solid bar shows.
 //! - It comes in from the right edge: a conic mask from 270 deg opens `--r` from 0 to 400 deg in 0.62 s
@@ -77,6 +77,8 @@ pub const SIZE: f32 = 2.0;
 pub const GROW_SIZE: f32 = 3.0;
 /// The stacked hazes' alpha is kept as is up to [`KNEE`] and eased toward [`PEAK`] above it, so the glow grown is
 /// never a near-solid bar (the CSS's two hazes reach 0.9 grown; at rest they peak at 0.7, under the knee).
+/// Tuning these four: the e2e's `glow_band` (`tools/e2e/src/term.rs`) repeats [`SIZE`] and [`GROW_SIZE`], and the unit
+/// tests `the_strips_cover_the_edges_once` (164 px) and `the_glow_is_bigger_than_the_css` (90 to 130 px) hold their sizes.
 pub const KNEE: f32 = 0.70;
 pub const PEAK: f32 = 0.85;
 
