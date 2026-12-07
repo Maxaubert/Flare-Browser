@@ -1312,7 +1312,7 @@ fn glow_shot(
         r: glow::R_OPEN,
         level: level.clamp(0.0, 1.0),
         // A fixed moment of the spin, so the pictures compare.
-        angles: [30.0, 300.0, 60.0],
+        angles: [300.0, 60.0],
     };
     let s = f64::from(scale);
     crate::glow_window::compose(&mut img, scale, &look, pointer.map(|(x, y)| (x * s, y * s)));

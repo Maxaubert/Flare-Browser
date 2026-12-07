@@ -1,10 +1,14 @@
 //! The glow around the page while Claude works in it (plan PR 25), and Claude's pointer: the pure parts (no window).
 //! The windows that show them are `glow_window.rs`.
 //!
-//! Max's glow (2026-12-07, from UI Lexicon, "Feedback and status / Badges and alerts"), kept exactly:
-//! - Three stacked rings of one conic gradient (`#bc82f3, #f5b9ea, #8d9fff, #ff6778, #ffba71, #c686ff, #bc82f3`) along
-//!   the page area's edge, each spinning: `l1` thin and sharp (3 px + 2 px by the level, a turn in 5 s), `l2` blurred
-//!   5 px and turning the other way (7 px + 5 px, 3.6 s), `l3` a wide haze blurred 16 px (16 px + 12 px, 6.5 s).
+//! Max's glow (2026-12-07, from UI Lexicon, "Feedback and status / Badges and alerts"):
+//! - Two stacked hazes of one conic gradient (`#bc82f3, #f5b9ea, #8d9fff, #ff6778, #ffba71, #c686ff, #bc82f3`) along
+//!   the page area's edge, each spinning: `l2` blurred 5 px and turning backwards (7 px + 5 px by the level, 3.6 s),
+//!   `l3` a wide haze blurred 16 px (16 px + 12 px, 6.5 s).
+//! - PR 27 (Max, 2026-12-07, verbatim: "theres a very obvious opaque purple bar around the window, i just want the
+//!   gradients fade"): the CSS's `l1` (a thin sharp ring, 3 px + 2 px, fully opaque) is gone, and each haze is drawn
+//!   as if its band went on past the page's edge (only the inner side is blurred) at [`Layer::strength`]. So the glow
+//!   is strongest at the very edge, never near opaque (under half), and fades inward with no band and no peak inside.
 //! - It comes in from the right edge: a conic mask from 270 deg opens `--r` from 0 to 400 deg in 0.62 s
 //!   (`cubic-bezier(.25, .8, .3, 1)`), with a 22 deg soft edge, while its opacity fades in over 0.18 s. It leaves by
 //!   fading out over 0.38 s; `--r` drops back to 0 after 0.4 s.
@@ -31,30 +35,26 @@ pub const COLORS: [[u8; 3]; 7] = [
     [0xbc, 0x82, 0xf3],
 ];
 
-/// One ring: its width at rest and how much the level adds (logical px), its blur (the CSS `blur()`, a Gaussian's
-/// standard deviation, logical px), the time of one turn, and whether it turns backwards.
+/// One haze: its width at rest and how much the level adds (logical px), its blur (the CSS `blur()`, a Gaussian's
+/// standard deviation, logical px), its opacity at the edge, the time of one turn, and whether it turns backwards.
 #[derive(Clone, Copy, Debug)]
 pub struct Layer {
     pub width: f32,
     pub grow: f32,
     pub blur: f32,
+    pub strength: f32,
     pub turn_s: f64,
     pub reverse: bool,
 }
 
-/// `l1`, `l2`, `l3`, drawn in this order (each over the one before, as the CSS stacks them).
-pub const LAYERS: [Layer; 3] = [
-    Layer {
-        width: 3.0,
-        grow: 2.0,
-        blur: 0.0,
-        turn_s: 5.0,
-        reverse: false,
-    },
+/// `l2`, `l3`, drawn in this order (each over the one before, as the CSS stacks them). The strengths keep the two
+/// together under half opaque at the edge, grown ([`MAX_EDGE_ALPHA`]).
+pub const LAYERS: [Layer; 2] = [
     Layer {
         width: 7.0,
         grow: 5.0,
         blur: 5.0,
+        strength: 0.28,
         turn_s: 3.6,
         reverse: true,
     },
@@ -62,10 +62,15 @@ pub const LAYERS: [Layer; 3] = [
         width: 16.0,
         grow: 12.0,
         blur: 16.0,
+        strength: 0.28,
         turn_s: 6.5,
         reverse: false,
     },
 ];
+
+/// The most the glow covers any pixel (at the edge, grown, both hazes): never a solid bar.
+#[cfg(test)]
+pub const MAX_EDGE_ALPHA: f64 = 0.5;
 
 /// The level's attack and release rates (per second).
 pub const ATTACK: f64 = 22.0;
@@ -161,8 +166,8 @@ pub struct Look {
     pub r: f64,
     /// `--v`, 0 to 1.
     pub level: f64,
-    /// Each ring's `--a`, deg.
-    pub angles: [f64; 3],
+    /// Each haze's `--a`, deg.
+    pub angles: [f64; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -369,7 +374,7 @@ impl Glow {
         self.peak = self.peak.max(self.level);
         let (opacity, r) = self.fade(now);
         let angles = if self.reduced {
-            [0.0; 3]
+            [0.0; 2]
         } else {
             LAYERS.map(|l| {
                 let a = (now / l.turn_s * 360.0).rem_euclid(360.0);
@@ -387,10 +392,10 @@ impl Glow {
 
 // ---- the rings' pixels ----
 
-/// How far in from the page area's edge the glow can reach, device px: the widest ring grown, plus three of its
+/// How far in from the page area's edge the glow can reach, device px: the widest haze grown, plus three of its
 /// blur's standard deviations.
 pub fn band(scale: f32) -> i32 {
-    let l = LAYERS[2];
+    let l = LAYERS[1];
     ((l.width + l.grow + 3.0 * l.blur) * scale_of(scale)).ceil() as i32
 }
 
@@ -478,35 +483,30 @@ fn phi(x: f64) -> f64 {
     0.5 * (1.0 + s * y)
 }
 
-/// The two one-axis parts of a ring at `d` device px in from an edge (the pixel's near side), blurred by `sigma`
-/// (none: the pixel's cover): `outer`, the part of the pixel on the area's side of the edge (nothing lies outside
-/// it), and `inner`, the part past the ring's inner side at `width`. A blurred inset frame is separable, so a pixel
-/// `dx` and `dy` in from two edges has the ring's alpha `outer(dx) * outer(dy) - inner(dx) * inner(dy)`: exact at a
-/// corner too, with no mitre.
-pub fn ring_parts(d: f64, width: f64, sigma: f64) -> (f64, f64) {
+/// The part of a pixel `d` device px in from an edge that lies past a haze's inner side at `width`, its band blurred
+/// by `sigma` (none: the pixel's cover). The band is taken to go on past the area's edge (PR 27), so only its inner
+/// side is soft and the haze is strongest at the edge itself. Inset frames are separable, so a pixel `dx` and `dy`
+/// in from two edges has the haze's cover `1 - inner(dx) * inner(dy)`: exact at a corner too, rounded, with no mitre.
+pub fn inner_part(d: f64, width: f64, sigma: f64) -> f64 {
     if sigma <= 0.0 {
-        (1.0, (d + 1.0 - width).clamp(0.0, 1.0))
+        (d + 1.0 - width).clamp(0.0, 1.0)
     } else {
-        let c = d + 0.5;
-        (phi(c / sigma), phi((c - width) / sigma))
+        phi((d + 0.5 - width) / sigma)
     }
 }
 
-/// A ring's alpha at `d` device px in from one edge, far from a corner: the band `0..width` from the edge, blurred
-/// by `sigma` (none: its cover of the pixel).
+/// A haze's cover (before its strength) at `d` device px in from one edge, far from a corner.
 #[cfg(test)]
 pub fn ring_alpha(d: f64, width: f64, sigma: f64) -> f64 {
-    let (o, i) = ring_parts(d, width, sigma);
-    (o - i).clamp(0.0, 1.0)
+    (1.0 - inner_part(d, width, sigma)).clamp(0.0, 1.0)
 }
 
-/// One frame's tables: each ring's two parts by the distance from an edge ([`ring_parts`]), and its colour by the
-/// angle bucket (premultiplied RGBA 0 to 1, the mask and the opacity in).
+/// One frame's tables: each haze's inner part by the distance from an edge ([`inner_part`]), and its colour by the
+/// angle bucket (premultiplied RGBA 0 to 1, the strength, the mask and the opacity in).
 pub struct Tables {
-    outer: [Vec<f32>; 3],
-    inner: [Vec<f32>; 3],
-    color: [Vec<[f32; 4]>; 3],
-    /// How far in (device px) any ring is still visible at this level: pixels deeper than this are clear.
+    inner: [Vec<f32>; 2],
+    color: [Vec<[f32; 4]>; 2],
+    /// How far in (device px) any haze is still visible at this level: pixels deeper than this are clear.
     reach: usize,
 }
 
@@ -514,42 +514,40 @@ impl Tables {
     pub fn new(look: &Look, scale: f32) -> Self {
         let s = scale_of(scale);
         let b = usize::try_from(band(scale)).unwrap_or(0);
-        let parts = [0, 1, 2].map(|i| {
+        let inner = [0, 1].map(|i| {
             let l = LAYERS[i];
             let width = f64::from((l.width + l.grow * look.level as f32) * s);
             let sigma = f64::from(l.blur * s);
             (0..b)
-                .map(|d| ring_parts(d as f64, width, sigma))
-                .collect::<Vec<_>>()
+                .map(|d| inner_part(d as f64, width, sigma) as f32)
+                .collect::<Vec<f32>>()
         });
         let reach = (0..b)
             .rev()
-            .find(|&d| parts.iter().any(|p| p[d].0 - p[d].1 >= 0.5 / 255.0))
+            .find(|&d| {
+                inner
+                    .iter()
+                    .zip(LAYERS)
+                    .any(|(p, l)| (1.0 - p[d]) * l.strength >= 0.5 / 255.0)
+            })
             .map_or(0, |d| d + 1);
-        let outer = parts
-            .each_ref()
-            .map(|p| p.iter().map(|q| q.0 as f32).collect());
-        let inner = parts
-            .each_ref()
-            .map(|p| p.iter().map(|q| q.1 as f32).collect());
         let masks: Vec<f64> = (0..BUCKETS)
             .map(|k| {
                 let deg = (k as f64 + 0.5) * 360.0 / BUCKETS as f64;
                 mask((deg - 270.0).rem_euclid(360.0), look.r) * look.opacity.clamp(0.0, 1.0)
             })
             .collect();
-        let color = [0, 1, 2].map(|i| {
+        let color = [0, 1].map(|i| {
             (0..BUCKETS)
                 .map(|k| {
                     let deg = (k as f64 + 0.5) * 360.0 / BUCKETS as f64;
                     let c = conic(deg - look.angles[i]);
-                    let a = masks[k] as f32;
+                    let a = masks[k] as f32 * LAYERS[i].strength;
                     [c[0] / 255.0 * a, c[1] / 255.0 * a, c[2] / 255.0 * a, a]
                 })
                 .collect()
         });
         Tables {
-            outer,
             inner,
             color,
             reach,
@@ -570,7 +568,7 @@ pub fn paint(t: &Tables, w: i32, h: i32, s: Strip, angles: &[u16], out: &mut [u8
     if out.len() < n * 4 || angles.len() < n {
         return;
     }
-    // Past the tables' end a ring's parts are both 1 (fully inside the area, fully past the ring).
+    // Past the tables' end a pixel is fully past the haze.
     let part = |v: &[f32], d: usize| v.get(d).copied().unwrap_or(1.0);
     let mut i = 0;
     for y in s.y..s.y + s.h {
@@ -583,9 +581,9 @@ pub fn paint(t: &Tables, w: i32, h: i32, s: Strip, angles: &[u16], out: &mut [u8
             } else {
                 let k = usize::from(angles[i]);
                 let mut acc = [0f32; 4];
-                for l in 0..3 {
-                    let (o, n) = (&t.outer[l], &t.inner[l]);
-                    let a = (part(o, dx) * part(o, dy) - part(n, dx) * part(n, dy)).min(1.0);
+                for l in 0..2 {
+                    let n = &t.inner[l];
+                    let a = (1.0 - part(n, dx) * part(n, dy)).min(1.0);
                     if a <= 0.0 {
                         continue;
                     }
@@ -607,9 +605,18 @@ pub fn paint(t: &Tables, w: i32, h: i32, s: Strip, angles: &[u16], out: &mut [u8
 
 /// The pointer's glide to a new point (s), on [`open_ease`].
 pub const GLIDE_S: f64 = 0.32;
-/// The press ripple's time (s) and its widest radius (logical px).
+/// The press ripple's time (s) and its widest radius (logical px at [`POINTER_SIZE`] 1).
 pub const RIPPLE_S: f64 = 0.45;
 pub const RIPPLE_R: f32 = 18.0;
+/// How big Claude's pointer is drawn: the arrow, its label and the ripple, together (Max, 2026-12-07, verbatim: "give
+/// claude a bigger cursor the current one is too small, make it at least 3x bigger"). Applied on top of the window's
+/// scale, after its clamp, so it is 3 times at every DPI.
+pub const POINTER_SIZE: f32 = 3.0;
+
+/// The pointer's drawing scale: the window's scale (clamped as the rings' is) times [`POINTER_SIZE`].
+pub fn pointer_scale(scale: f32) -> f32 {
+    scale_of(scale) * POINTER_SIZE
+}
 
 /// Claude's pointer: where it is, where it glides to, and a press to show when it gets there. Points are device px
 /// from the page area's corner.
@@ -776,10 +783,11 @@ impl Pic {
     }
 }
 
-/// The arrow at `scale`, its tip at `(pad, pad)` of the picture: filled with the glow's first and third colours from
-/// top to bottom, a white edge, a soft dark shadow. 4 by 4 samples a pixel.
+/// The arrow at the window's `scale` (drawn at [`pointer_scale`]), its tip at `(pad, pad)` of the picture: filled with
+/// the glow's first and third colours from top to bottom, a white edge, a soft dark shadow. 4 by 4 samples a pixel.
+/// Made once per scale (the caller keeps it).
 pub fn arrow(scale: f32) -> (Pic, i32) {
-    let s = scale_of(scale);
+    let s = pointer_scale(scale);
     let pad = (3.0 * s).ceil() as i32;
     let poly: Vec<(f32, f32)> = ARROW.iter().map(|&(x, y)| (x * s, y * s)).collect();
     let (mw, mh) = (13.0 * s, 20.5 * s);
@@ -833,9 +841,9 @@ pub fn arrow(scale: f32) -> (Pic, i32) {
 }
 
 /// The press ripple at progress `k` (0 to 1): a ring of the glow's first colour, widening and fading, its middle at
-/// `(cx, cy)` of a picture `w` by `h`.
+/// `(cx, cy)` of a picture `w` by `h`, at the window's `scale` (drawn at [`pointer_scale`]).
 pub fn ripple(pic: &mut Pic, cx: f32, cy: f32, k: f64, scale: f32) {
-    let s = scale_of(scale);
+    let s = pointer_scale(scale);
     let k = k.clamp(0.0, 1.0) as f32;
     let e = 1.0 - (1.0 - k) * (1.0 - k);
     let r = (4.0 + (RIPPLE_R - 4.0) * e) * s;
@@ -843,8 +851,17 @@ pub fn ripple(pic: &mut Pic, cx: f32, cy: f32, k: f64, scale: f32) {
     let fade = 0.85 * (1.0 - k);
     let c = COLORS[0];
     let mut ring = Pic::new(pic.w, pic.h);
-    for y in 0..pic.h {
-        for x in 0..pic.w {
+    // Only the ring's box is looked at (the picture is mostly the label and empty space).
+    let reach = r + line + 1.0;
+    let span = |c: f32, n: i32| {
+        (
+            ((c - reach).floor() as i32).clamp(0, n),
+            ((c + reach).ceil() as i32).clamp(0, n),
+        )
+    };
+    let ((x0, x1), (y0, y1)) = (span(cx, pic.w), span(cy, pic.h));
+    for y in y0..y1 {
+        for x in x0..x1 {
             let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
             let a = (line / 2.0 + 0.5 - (d - r).abs()).clamp(0.0, 1.0) * fade;
             if a <= 0.0 {
@@ -861,11 +878,17 @@ pub fn ripple(pic: &mut Pic, cx: f32, cy: f32, k: f64, scale: f32) {
     pic.over(&ring, 0, 0);
 }
 
-/// The pointer's whole picture: the ripple (at `k`, if one shows), the label `chip` (framed, with its margin `m`),
-/// the arrow. Gives the picture and where the tip is in it.
-pub fn pointer_pic(scale: f32, chip: Option<&(Pic, i32)>, k: Option<f64>) -> (Pic, (i32, i32)) {
-    let s = scale_of(scale);
-    let (arrow, apad) = arrow(scale);
+/// The pointer's whole picture at the window's `scale`: the ripple (at `k`, if one shows), the label `chip` (framed,
+/// with its margin `m`, drawn at [`pointer_scale`]), the `arrow` from [`arrow`]. Gives the picture and where the tip
+/// is in it.
+pub fn pointer_pic(
+    scale: f32,
+    arrow: &(Pic, i32),
+    chip: Option<&(Pic, i32)>,
+    k: Option<f64>,
+) -> (Pic, (i32, i32)) {
+    let s = pointer_scale(scale);
+    let (arrow, apad) = (&arrow.0, arrow.1);
     let rr = ((RIPPLE_R + 2.0) * s).ceil() as i32;
     // Boxes relative to the tip.
     let mut lo = (-rr, -rr);
@@ -895,7 +918,7 @@ pub fn pointer_pic(scale: f32, chip: Option<&(Pic, i32)>, k: Option<f64>) -> (Pi
     if let Some((c, m)) = chip {
         pic.over(c, tip.0 + chip_at.0 - m, tip.1 + chip_at.1 - m);
     }
-    pic.over(&arrow, tip.0 - apad, tip.1 - apad);
+    pic.over(arrow, tip.0 - apad, tip.1 - apad);
     (pic, tip)
 }
 
@@ -1084,11 +1107,9 @@ mod tests {
     #[test]
     fn the_corners_are_rounded_without_a_crease() {
         let at = |dx: f64, dy: f64, width: f64, sigma: f64| {
-            let (ox, ix) = ring_parts(dx, width, sigma);
-            let (oy, iy) = ring_parts(dy, width, sigma);
-            ox * oy - ix * iy
+            1.0 - inner_part(dx, width, sigma) * inner_part(dy, width, sigma)
         };
-        for (width, sigma) in [(16.0, 16.0), (28.0, 16.0), (7.0, 5.0), (3.0, 0.0)] {
+        for (width, sigma) in [(16.0, 16.0), (28.0, 16.0), (7.0, 5.0), (12.0, 5.0)] {
             for d in [0.0, 2.0, 10.0, 30.0, 60.0] {
                 let far = at(d, 500.0, width, sigma);
                 assert!((far - ring_alpha(d, width, sigma)).abs() < 1e-6, "{d}");
@@ -1104,9 +1125,55 @@ mod tests {
         for w in row.windows(2) {
             assert!((w[0] - w[1]).abs() < 0.04, "{row:?}");
         }
-        // The sharp ring covers its corner pixels fully.
-        assert_eq!(at(0.0, 0.0, 3.0, 0.0), 1.0);
-        assert_eq!(at(5.0, 5.0, 3.0, 0.0), 0.0);
+    }
+
+    /// PR 27 (Max: "theres a very obvious opaque purple bar around the window, i just want the gradients fade"): no
+    /// pixel of the glow is near opaque, at rest or grown, at the corners too; the edge is the brightest, and it fades
+    /// inward with no band (never brighter a step further in), along an edge and across a corner.
+    #[test]
+    fn the_glow_is_a_fade_with_no_bar() {
+        let cap = (MAX_EDGE_ALPHA * 255.0).ceil() as u8 + 1;
+        for scale in [1.0f32, 1.5, 2.0] {
+            for level in [0.0, 0.5, 1.0] {
+                let (w, h) = (640, 480);
+                let t = Tables::new(&opaque_look(level), scale);
+                let mut full = vec![0u8; (w * h) as usize];
+                for s in strips(w, h, scale) {
+                    let angles = angle_map(w, h, s);
+                    let mut px = vec![0u8; (s.w * s.h * 4).max(0) as usize];
+                    paint(&t, w, h, s, &angles, &mut px);
+                    for y in 0..s.h {
+                        for x in 0..s.w {
+                            let a = px[((y * s.w + x) * 4 + 3) as usize];
+                            full[((s.y + y) * w + s.x + x) as usize] = a;
+                        }
+                    }
+                }
+                let max = *full.iter().max().unwrap();
+                assert!(max <= cap, "scale {scale} level {level}: max alpha {max}");
+                let a = |x: i32, y: i32| full[(y * w + x) as usize];
+                // The edge itself is lit, not faint.
+                assert!(
+                    a(w / 2, 0) >= 80,
+                    "scale {scale} level {level}: {}",
+                    a(w / 2, 0)
+                );
+                // Inward from each edge's middle and along the diagonal from a corner: never brighter further in.
+                let lines: [Vec<u8>; 5] = [
+                    (0..h / 2).map(|y| a(w / 2, y)).collect(),
+                    (0..h / 2).map(|y| a(w / 2, h - 1 - y)).collect(),
+                    (0..w / 2).map(|x| a(x, h / 2)).collect(),
+                    (0..w / 2).map(|x| a(w - 1 - x, h / 2)).collect(),
+                    (0..h / 2).map(|d| a(d, d)).collect(),
+                ];
+                for line in &lines {
+                    for p in line.windows(2) {
+                        assert!(p[1] <= p[0], "scale {scale} level {level}: {line:?}");
+                    }
+                    assert_eq!(*line.last().unwrap(), 0, "the page's middle is untouched");
+                }
+            }
+        }
     }
 
     /// The tables stop where no ring shows any more: less deep at rest than grown.
@@ -1126,14 +1193,13 @@ mod tests {
         assert!(near(a.opacity, 0.5, 1e-9));
         assert_eq!(a.r, R_OPEN);
         let b = g.frame(3.0, false).unwrap();
-        assert_eq!(b.angles, [0.0; 3]);
-        // With motion the rings turn, the middle one backwards.
+        assert_eq!(b.angles, [0.0; 2]);
+        // With motion the hazes turn, the first one backwards.
         let mut g = Glow::new(false);
         g.turn_start(0.0);
         let l = g.frame(1.0, false).unwrap();
-        assert!(near(l.angles[0], 72.0, 1e-9));
-        assert!(near(l.angles[1], 360.0 - 100.0, 1e-9));
-        assert!(near(l.angles[2], 360.0 / 6.5, 1e-9));
+        assert!(near(l.angles[0], 360.0 - 100.0, 1e-9));
+        assert!(near(l.angles[1], 360.0 / 6.5, 1e-9));
     }
 
     fn opaque_look(level: f64) -> Look {
@@ -1141,7 +1207,7 @@ mod tests {
             opacity: 1.0,
             r: R_OPEN,
             level,
-            angles: [0.0; 3],
+            angles: [0.0; 2],
         }
     }
 
@@ -1165,8 +1231,8 @@ mod tests {
         let (rest, rc) = reach(0.0);
         let (grown, gc) = reach(1.0);
         assert!(grown > rest + 8, "rest {rest}, grown {grown}");
-        // The edge itself is strongly lit both ways, the inside of the page untouched.
-        assert!(rc[0] > 200 && gc[0] > 200, "{} {}", rc[0], gc[0]);
+        // The edge itself is lit both ways (a haze, not a bar), the inside of the page untouched.
+        assert!(rc[0] > 80 && gc[0] >= rc[0], "{} {}", rc[0], gc[0]);
         assert!(gc[20] > rc[20]);
         assert_eq!(*rc.last().unwrap(), 0);
     }
@@ -1210,16 +1276,16 @@ mod tests {
             let i = (((y - s.y) * s.w + (x - s.x)) * 4) as usize;
             [px[i], px[i + 1], px[i + 2], px[i + 3]]
         };
-        // The top edge's middle is the gradient's start (#bc82f3), the ring there opaque.
+        // The top edge's middle is the gradient's start (#bc82f3), the haze there lit but see-through.
         let top = px_at(&opaque_look(0.0), st[0], 100, 0);
-        assert!(top[3] > 240, "{top:?}");
-        assert!(top[2] > 150 && top[0] > 200, "purple: {top:?}");
+        assert!(top[3] > 80 && top[3] < 140, "{top:?}");
+        assert!(top[0] > top[1] && top[2] > top[1], "purple: {top:?}");
         // Half open from the right: the right edge lit, the left edge dark.
         let half = Look {
             r: 180.0,
             ..opaque_look(0.0)
         };
-        assert!(px_at(&half, st[3], 199, 100)[3] > 200);
+        assert!(px_at(&half, st[3], 199, 100)[3] > 80);
         assert_eq!(px_at(&half, st[2], 0, 100)[3], 0);
     }
 
@@ -1249,22 +1315,53 @@ mod tests {
             h: 20,
             px: [40u8, 30, 20, 255].repeat(800),
         };
-        let (pic, tip) = pointer_pic(1.0, Some(&(chip, 4)), Some(0.5));
+        let k = POINTER_SIZE;
+        let (pic, tip) = pointer_pic(1.0, &arrow(1.0), Some(&(chip, 4)), Some(0.5));
         assert!(pic.w > 40 && pic.h > 30);
+        let at = |x: f32, y: f32| {
+            (((tip.1 + (y * k) as i32) * pic.w + tip.0 + (x * k) as i32) * 4) as usize
+        };
         // Just inside the tip: the arrow's white edge or fill, opaque.
-        let i = (((tip.1 + 3) * pic.w + tip.0 + 1) * 4) as usize;
+        let i = at(0.4, 3.0);
         assert!(pic.px[i + 3] > 200, "{:?}", &pic.px[i..i + 4]);
         // Inside the arrow lower down: the fill, purple to blue.
-        let i = (((tip.1 + 10) * pic.w + tip.0 + 3) * 4) as usize;
+        let i = at(3.0, 10.0);
         assert!(
             pic.px[i] > pic.px[i + 1],
             "blue over green: {:?}",
             &pic.px[i..i + 4]
         );
         // The label: below right of the tip.
-        let cx = tip.0 + CHIP_AT.0 as i32 + 10;
-        let cy = tip.1 + CHIP_AT.1 as i32 + 8;
+        let cx = tip.0 + (CHIP_AT.0 * k).round() as i32 + 10;
+        let cy = tip.1 + (CHIP_AT.1 * k).round() as i32 + 8;
         let i = ((cy * pic.w + cx) * 4) as usize;
         assert_eq!(&pic.px[i..i + 4], &[40, 30, 20, 255]);
+    }
+
+    /// PR 27 (Max: "make it at least 3x bigger"): the arrow is three times its old size at every scale, past the
+    /// rings' DPI clamp too, and the ripple grows with it.
+    #[test]
+    fn the_pointer_is_three_times_bigger_at_every_scale() {
+        for scale in [1.0f32, 1.25, 1.5, 2.0, 3.0, 4.0] {
+            let (a, pad) = arrow(scale);
+            // The arrow's outline is 13 by 20.5 logical px at size 1.
+            let body_w = a.w - 2 * pad;
+            let body_h = a.h - 2 * pad;
+            assert!(
+                body_w as f32 >= 13.0 * 3.0 * scale - 1.0
+                    && body_h as f32 >= 20.5 * 3.0 * scale - 1.0,
+                "scale {scale}: {body_w} x {body_h}"
+            );
+        }
+        // The ripple's widest ring is three times as far out.
+        let (a, _) = arrow(1.0);
+        let mut big = Pic::new(400, 400);
+        ripple(&mut big, 200.0, 200.0, 0.9, 1.0);
+        let lit = (0..400)
+            .filter(|&x| big.px[((200 * 400 + x) * 4 + 3) as usize] > 0)
+            .min();
+        let r = 200 - lit.expect("a ring");
+        assert!(r as f32 >= 0.9 * RIPPLE_R * 3.0 - 2.0, "ripple radius {r}");
+        assert!(a.w > 0);
     }
 }
