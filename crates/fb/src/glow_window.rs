@@ -540,6 +540,8 @@ impl GlowWindows {
             "pointer_size": self.pointer_pic.as_ref().map(|p| [p.3.w, p.3.h]),
             // The label's bubble with its frame (PR 30: the tooltip's size, not the arrow's 3x).
             "label_size": self.chip.as_ref().map(|c| [c.1.0.w, c.1.0.h]),
+            // The bubble's own box inside the picture (its shadow's margin off each side).
+            "label_box": self.chip.as_ref().map(|c| [c.1.0.w - 2 * c.1.1, c.1.0.h - 2 * c.1.1]),
             "pointer_shown_size": [self.pointer.w, self.pointer.h],
             "pointer": self.pointer.facts(self.owner),
             "frame_ms": (self.frame_ms * 100.0).round() / 100.0,

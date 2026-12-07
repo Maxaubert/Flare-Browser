@@ -2176,10 +2176,10 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
             "Claude's pointer is small: {psize} at scale {scale0}"
         ));
     }
-    let lsize = &g["windows"]["label_size"];
+    let lsize = &g["windows"]["label_box"];
     let label_h = lsize[1].as_f64().unwrap_or(0.0);
-    // With its frame's shadow margin; PR 27's 3x label was about twice this.
-    if !(10.0 * scale0..=64.0 * scale0).contains(&label_h) {
+    // The bubble without its shadow's margin: the tooltip's height (about 22 logical px); PR 27's 3x label was 66.
+    if !(14.0 * scale0..=34.0 * scale0).contains(&label_h) {
         return Err(format!(
             "Claude's label is not the tooltip's size: {lsize} at scale {scale0}"
         ));
