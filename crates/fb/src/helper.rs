@@ -1133,7 +1133,7 @@ pub fn action_report(name: &str, r: &Value) -> String {
             "Flare Browser: pressed {}.",
             clean_text(r["pressed"].as_str().unwrap_or("the key"), 24)
         ),
-        "scroll" => "Flare Browser: scrolled. Take a snapshot to see what shows now.".to_string(),
+        "scroll" => "Flare Browser: scrolled. The page may take a moment to move: wait about half a second (wait with ms 500), then take a snapshot to see what shows now.".to_string(),
         "wait" => {
             if r["met"] == true {
                 "Flare Browser: it came.".to_string()

@@ -251,8 +251,8 @@ fn candidate_of(node: &Value, covered: bool) -> Option<Candidate> {
     if role == "statictext" && covered {
         return None;
     }
-    // A password field's value never leaves the page. Chromium's tree gives it masked (bullets only), and has no
-    // property that names the field a password one; `protected` is kept for an engine that says it.
+    // A password field's value never leaves the page. `protected` may not be in Chromium's tree at all (not
+    // confirmed), so a value made only of masks is dropped too; the e2e's password field checks the real tree.
     let value = if interactive && !prop_true(node, "protected") {
         clean_text(
             &scalar_text(node.get("value").and_then(|n| n.get("value"))),
@@ -847,7 +847,7 @@ mod tests {
         );
         assert_eq!(c[1].value, "charger");
         assert_eq!(c[2].value, "", "a password's value never leaves the page");
-        // Chromium's own tree: no `protected`, the value masked. Not even its length is told.
+        // A tree with no `protected` and the value masked: not even its length is told.
         let mut real = node("2", "textbox", "Password", 22, &[]);
         real["value"] = json!({"value": "\u{2022}".repeat(7)});
         let ax = json!({"nodes": [node("1", "RootWebArea", "Shop", 21, &["2"]), real]});

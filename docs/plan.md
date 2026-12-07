@@ -1193,8 +1193,9 @@ Scope:
 - Review fixes (review of PR 24): each tab has a document number (`PageState::doc_gen`, moved by a navigation's
   start, a commit and a crashed page). Refs are kept with the document they were taken on and end with it, and the
   hidden snapshot of a click by text never replaces the model's refs. A `wait` for the load is held while the tab is
-  loading or a navigation the helper sent has not begun (the page being left is `complete` too); its first look is a
-  poll later. A pause's answer time is its `ms`. Back, forward and reload answer without naming a page (it is not
+  loading or a navigation the helper sent has not begun, neither a new document nor a step inside the page (the page
+  being left is `complete` too); its first look is a poll later. A snapshot's value that is only password masks is
+  dropped as well as one marked `protected` (which Chromium's tree may not have; the e2e checks a real field). A pause's answer time is its `ms`. Back, forward and reload answer without naming a page (it is not
   there yet). A click whose hit test could not say is marked "not checked"; a hit test cut short lets go of its
   element. A switch that could not be saved stays as the file says.
 - Safety: `settings.json` `"helper": {"allow_actions": false}` turns the actions off; the new settings page
@@ -1239,6 +1240,8 @@ Known gaps:
 - No file uploads, drags, hovers, selects by option, frames inside the page or a page's dialogs (`alert`).
 - The settings page opens only by Ctrl+,; there is no button for it.
 - No live run with a real `claude` doing a task (the e2e drives the MCP server as Claude Code would).
+- `scroll` answers before the page has moved (smooth scrolling): its answer says to wait about half a second before
+  a snapshot, and the e2e waits 800 ms.
 - A click that starts a page load has no mark: `wait` load relies on the tab's `loading` flag, and the poll's delay
   gives the navigation 250 ms to begin. A slower start can still end the wait on the page being left.
 - Not covered end to end: click by point, right, middle and double clicks, `scroll` by ref, a sleeping tab fronted by

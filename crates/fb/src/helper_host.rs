@@ -147,6 +147,30 @@ enum After {
     },
 }
 
+/// A navigation the helper sent: the tab's document number and committed address then, and when.
+struct NavMark {
+    doc: u64,
+    committed: String,
+    at: Instant,
+}
+
+/// Whether a load wait is held (review of PR 24, 1): the tab's page is loading, or a navigation the helper sent
+/// (`mark`) has not begun yet: neither a new document (a navigation began, a commit) nor a step inside the page
+/// (Back to a `history.pushState` entry raises no navigation) since. The page being left still says `complete`. A
+/// mark older than [`NAV_MARK_MAX`] holds nothing (a navigation that never began, such as a held tab's).
+fn load_held(
+    loading: bool,
+    doc: u64,
+    committed: &str,
+    mark: Option<&NavMark>,
+    now: Instant,
+) -> bool {
+    loading
+        || mark.is_some_and(|m| {
+            now.duration_since(m.at) < NAV_MARK_MAX && m.doc == doc && m.committed == committed
+        })
+}
+
 /// An action under way on a tab's page.
 struct Running {
     tx: Sender<String>,
@@ -173,7 +197,7 @@ pub struct Host {
     /// The refs of each tab's last snapshot the model saw, with its document.
     refs: RefStore,
     /// The navigations the helper sent: the tab's document number then, and when (see [`Ctl::helper_load_held`]).
-    navs: HashMap<String, (u64, Instant)>,
+    navs: HashMap<String, NavMark>,
     /// The actions' clock starts here.
     t0: Instant,
     /// Actions done (for the e2e).
@@ -498,7 +522,10 @@ impl Ctl {
                     self.shell.go_quiet(nav);
                     let now_internal = self.shell.internal_page().map(|p| p.label());
                     if let Some(tab) = &front {
-                        if internal.is_none() && now_internal.is_none() {
+                        // Forward from an internal page leaves it for the tab's next page: a navigation too.
+                        if now_internal.is_none()
+                            && (internal.is_none() || nav == fb_web::Nav::Forward)
+                        {
                             self.helper_went(tab);
                         } else {
                             // Only an internal page opened or closed over it: no navigation to wait for.
@@ -648,25 +675,35 @@ impl Ctl {
     /// The helper sent the tab `tab` somewhere: its refs end, and its load waits hold until the navigation begins
     /// and ends.
     fn helper_went(&mut self, tab: &str) {
-        let doc = self.helper_doc(tab);
+        let (doc, committed) = self
+            .shell
+            .page_of(tab)
+            .map(|p| (p.doc_gen, p.committed.clone()))
+            .unwrap_or_default();
         let host = &mut self.term.helper;
         host.refs.drop_tab(tab);
-        host.navs.insert(tab.to_string(), (doc, Instant::now()));
+        host.navs.insert(
+            tab.to_string(),
+            NavMark {
+                doc,
+                committed,
+                at: Instant::now(),
+            },
+        );
     }
 
-    /// Whether a load wait on the tab `tab` is held: its page is loading, or a navigation the helper sent has not
-    /// begun yet (the page being left still says `complete`; review of PR 24, 1).
+    /// Whether a load wait on the tab `tab` is held (see [`load_held`]).
     fn helper_load_held(&self, tab: &str) -> bool {
         let Some(p) = self.shell.page_of(tab) else {
             return false;
         };
-        if p.loading {
-            return true;
-        }
-        match self.term.helper.navs.get(tab) {
-            Some((doc, at)) if at.elapsed() < NAV_MARK_MAX => p.doc_gen == *doc,
-            _ => false,
-        }
+        load_held(
+            p.loading,
+            p.doc_gen,
+            &p.committed,
+            self.term.helper.navs.get(tab),
+            Instant::now(),
+        )
     }
 
     /// Tells every load wait whether the window holds it.
@@ -1063,6 +1100,38 @@ mod tests {
         };
         let err = helper::parse_answer(&job_error(&e)).unwrap_err();
         assert!(err.starts_with(helper::COVERED), "{err}");
+    }
+
+    #[test]
+    fn a_load_wait_holds_until_the_navigation_begins_and_ends() {
+        let t0 = Instant::now();
+        let mark = NavMark {
+            doc: 5,
+            committed: "https://a.example/".into(),
+            at: t0,
+        };
+        let m = Some(&mark);
+        // Sent, not begun: the page being left is complete, but the wait is held.
+        assert!(load_held(false, 5, "https://a.example/", m, t0));
+        // Begun, under way: held.
+        assert!(load_held(true, 6, "https://a.example/", m, t0));
+        // Ended in a new document: not held.
+        assert!(!load_held(false, 7, "https://b.example/", m, t0));
+        // A reload: the same address, a new document.
+        assert!(!load_held(false, 6, "https://a.example/", m, t0));
+        // Back to a `pushState` entry: no navigation, only a step inside the page.
+        assert!(!load_held(false, 5, "https://a.example/#2", m, t0));
+        // A navigation that never began holds no wait for ever.
+        assert!(!load_held(
+            false,
+            5,
+            "https://a.example/",
+            m,
+            t0 + NAV_MARK_MAX
+        ));
+        // No mark (a click that loads a page): only loading holds.
+        assert!(!load_held(false, 5, "https://a.example/", None, t0));
+        assert!(load_held(true, 5, "https://a.example/", None, t0));
     }
 
     #[test]
