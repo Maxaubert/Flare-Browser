@@ -14,6 +14,8 @@
 //! thread; under `--e2e` it fetches only the lists the test names (none by default).
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod act_job;
+mod act_web;
 mod args;
 mod dock;
 mod downloads;
@@ -745,6 +747,21 @@ impl Ctl {
                         app.invoke_focus_extensions();
                     }
                 }
+                UiAct::FocusSettings => {
+                    if let Some(app) = self.app.upgrade() {
+                        if self.real_focus {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The page shows first, so it can take the keys.
+                        app.set_settings_open(true);
+                        app.invoke_focus_settings();
+                    }
+                }
                 UiAct::OpenFile(path) => self.launch("open", path),
                 UiAct::ShowInFolder(path) => self.launch("show", path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
@@ -1470,6 +1487,8 @@ impl Ctl {
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
         self.show_extensions(&app, &v);
+        app.set_settings_open(v.settings_open);
+        app.set_helper_actions(self.term.helper.actions());
         self.show_records(&app, &v);
         self.dispatch_ext();
         self.dispatch_store();
@@ -1785,6 +1804,8 @@ impl Ctl {
             shield_about: app.get_shield_about().to_string(),
             extensions_shown: app.get_extensions_open(),
             extensions_focused: app.get_extensions_focused(),
+            settings_shown: app.get_settings_open(),
+            settings_focused: app.get_settings_focused(),
             ext_row: (app.get_ext_row_x(), app.get_ext_row_y()),
             sidebar_sliding: app.get_side_sliding(),
             sidebar_now: app.get_side_w_now(),
@@ -1939,6 +1960,7 @@ impl Ctl {
                 || app.get_downloads_focused()
                 || app.get_shield_focused()
                 || app.get_extensions_focused()
+                || app.get_settings_focused()
         });
         if taken {
             acts.clear();
@@ -2320,6 +2342,15 @@ impl Ctl {
                 self.apply(vec![UiAct::FocusPage]);
             }
             Cmd::ShieldScrollEnd => app.invoke_shield_scroll_to_end(),
+            Cmd::Settings => {
+                let acts = self.shell.toggle_settings();
+                self.apply(acts);
+            }
+            Cmd::SettingsActions => self.toggle_helper_actions(),
+            Cmd::SettingsClose => {
+                self.shell.close_settings();
+                self.apply(vec![UiAct::FocusPage]);
+            }
             Cmd::TermDock(i) => self.term_dock(i),
             Cmd::TermNewTab => self.term_new_tab(),
             Cmd::TermButton => app.invoke_terminal_clicked(),
@@ -3046,6 +3077,7 @@ fn wire_window(app: &AppWindow) {
     wire_find_downloads(app);
     wire_shield(app);
     wire_extensions(app);
+    wire_settings(app);
     term_glue::wire_term(app);
     app.on_close_clicked(|| {
         with_ctl(Ctl::shut_down);
@@ -3169,10 +3201,13 @@ fn wire_tabs(app: &AppWindow) {
             if !Shell::takes_key(&key) {
                 return false;
             }
-            // While the terminal holds the keys only Ctrl+` is the app's: Ctrl+L, Ctrl+R, Ctrl+W and the rest are the
-            // shell's (the panel's own key handler gets them).
+            // While the terminal holds the keys only Ctrl+` and Ctrl+, are the app's: Ctrl+L, Ctrl+R, Ctrl+W and the rest
+            // are the shell's (the panel's own key handler gets them).
             if weak.upgrade().is_some_and(|a| a.get_term_focused())
-                && keymap::chord_of(&key) != Some(keymap::Chord::Terminal)
+                && !matches!(
+                    keymap::chord_of(&key),
+                    Some(keymap::Chord::Terminal | keymap::Chord::Settings)
+                )
             {
                 return false;
             }
@@ -3451,6 +3486,17 @@ fn wire_shield(app: &AppWindow) {
             c.apply(acts);
         })
     });
+}
+
+/// The settings page's callbacks (PR 24).
+fn wire_settings(app: &AppWindow) {
+    app.on_settings_close(|| {
+        with_ctl(|c| {
+            c.shell.close_settings();
+            c.apply(vec![UiAct::FocusPage]);
+        })
+    });
+    app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
 }
 
 /// The extensions button's, page's and buttons' callbacks.
@@ -3990,6 +4036,8 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
         Duration::from_millis(50),
         move || {
             with_ctl(move |c| {
+                // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
+                c.helper_tick();
                 if c.shell.tick(Instant::now()) {
                     c.sync();
                 } else if let Some(app) = c.app.upgrade() {

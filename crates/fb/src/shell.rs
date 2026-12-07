@@ -82,11 +82,12 @@ use crate::shield::{AdblockOp, Shield, ShieldView};
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";
 
-/// An answer for the browsing helper: a script's result or a still, by its id.
+/// An answer for the browsing helper: a script's result, a still or a DevTools Protocol call's answer, by its id.
 #[derive(Debug)]
 pub enum HelperDone {
     Script(u64, Result<String, String>),
     Still(u64, Option<Vec<u8>>),
+    Cdp(u64, Result<String, String>),
 }
 
 /// The shell's own scripts (the scroll reads of tab sleeping) have ids from here up: the e2e's count from 1.
@@ -132,6 +133,8 @@ pub enum UiAct {
     FocusShield,
     /// The extensions page takes the keys (Escape closes it).
     FocusExtensions,
+    /// The settings page takes the keys (Escape closes it; PR 24).
+    FocusSettings,
     /// Opens a downloaded file with its app (never under the e2e).
     OpenFile(PathBuf),
     /// Shows a downloaded file in its folder (never under the e2e).
@@ -450,6 +453,7 @@ pub enum InternalPage {
     Downloads,
     Shield,
     Extensions,
+    Settings,
 }
 
 impl InternalPage {
@@ -460,6 +464,7 @@ impl InternalPage {
             InternalPage::Downloads => "Downloads",
             InternalPage::Shield => "Shield",
             InternalPage::Extensions => "Extensions",
+            InternalPage::Settings => "Settings",
         }
     }
 }
@@ -549,6 +554,8 @@ pub struct ShellView {
     pub shield: ShieldView,
     /// The extensions page is open.
     pub extensions_open: bool,
+    /// The settings page is open (PR 24).
+    pub settings_open: bool,
     /// The toolbar button whose popup is open (its entry id).
     pub ext_popup: Option<String>,
     /// The extensions' dialog over the page: an install's prompt, or a remove's question (PR 14).
@@ -733,6 +740,8 @@ pub struct Shell {
     shield: Shield,
     /// The installed extensions, their page and their buttons.
     exts: Extensions,
+    /// The settings page is open over the page area (PR 24).
+    settings_open: bool,
     /// The Chrome Web Store, when install by store id is on (PR 11).
     store: Option<StoreSite>,
     /// The tab that waits on `about:blank` (the probe's, or the first tab while the extensions settle).
@@ -843,6 +852,7 @@ impl Shell {
             bookmark_menu: None,
             shield: Shield::default(),
             exts: Extensions::none(),
+            settings_open: false,
             store: None,
             hold_tab: None,
             hold_next: false,
@@ -1229,6 +1239,7 @@ impl Shell {
             downloads_mark: self.downloads.mark(),
             shield: self.shield.view(&page.url, page.blocked),
             extensions_open: self.exts.is_open(),
+            settings_open: self.settings_open,
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
             ext_dialog: self.exts.dialog(),
             ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
@@ -1625,6 +1636,7 @@ impl Shell {
             (self.downloads.is_open(), "downloads"),
             (self.shield.is_open(), "shield"),
             (self.exts.is_open(), "extensions"),
+            (self.settings_open, "settings"),
             (self.exts.dialog_open(), "dialog"),
             (self.bookmark_menu.is_some(), "bookmark menu"),
             (self.bubble.is_some(), "bubble"),
@@ -1643,6 +1655,7 @@ impl Shell {
             || self.downloads.is_open()
             || self.shield.is_open()
             || self.exts.is_open()
+            || self.settings_open
             || self.exts.dialog_open()
             || self.bookmark_menu.is_some()
     }
@@ -1844,6 +1857,12 @@ impl Shell {
     /// view and the still's phases are not touched.
     pub fn helper_still(&mut self, tab: &str, token: u64) {
         self.web.capture_still(tab, token);
+    }
+
+    /// Calls a DevTools Protocol method of the page of the tab `tab` for the helper's actions (PR 24); the answer comes
+    /// back by `id` (from [`HELPER_IDS`] up) through [`Shell::take_helper`].
+    pub fn helper_cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
+        self.web.cdp(tab, id, method, params);
     }
 
     /// The helper's answers that came since the last call.
@@ -2111,6 +2130,8 @@ impl Shell {
             Some(InternalPage::Shield)
         } else if self.exts.is_open() {
             Some(InternalPage::Extensions)
+        } else if self.settings_open {
+            Some(InternalPage::Settings)
         } else {
             None
         }
@@ -2125,6 +2146,7 @@ impl Shell {
         self.downloads.set_open(false);
         self.shield.set_open(false);
         self.exts.set_open(false);
+        self.settings_open = false;
         was
     }
 
@@ -2148,6 +2170,7 @@ impl Shell {
             InternalPage::Downloads => self.toggle_downloads(),
             InternalPage::Shield => self.toggle_shield(),
             InternalPage::Extensions => self.toggle_extensions(),
+            InternalPage::Settings => self.toggle_settings(),
         }
     }
 
@@ -2213,6 +2236,29 @@ impl Shell {
     pub fn close_shield(&mut self) {
         if self.shield.is_open() {
             self.shield.set_open(false);
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// Ctrl+, (PR 24): the settings page opens over the page area, or closes.
+    pub fn toggle_settings(&mut self) -> Vec<UiAct> {
+        if self.settings_open {
+            self.close_settings();
+            return vec![UiAct::FocusPage];
+        }
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        self.close_pages_quiet();
+        self.settings_open = true;
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusSettings]
+    }
+
+    /// The settings page closes: the page comes back.
+    pub fn close_settings(&mut self) {
+        if self.settings_open {
+            self.settings_open = false;
             self.follow_overlay(Instant::now());
         }
     }
@@ -2895,6 +2941,7 @@ impl Shell {
             Chord::History => return self.toggle_history(),
             Chord::Downloads => return self.toggle_downloads(),
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
+            Chord::Settings => return self.toggle_settings(),
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.find.open || self.find.query.is_empty() {
@@ -3570,6 +3617,8 @@ impl Shell {
             UiAct::FocusShield
         } else if self.exts.is_open() {
             UiAct::FocusExtensions
+        } else if self.settings_open {
+            UiAct::FocusSettings
         } else if self.downloads.is_open() {
             UiAct::FocusDownloads
         } else {
@@ -4067,6 +4116,9 @@ impl Shell {
             } => return self.on_store_bridge(&tab, context, &payload),
             WebEvent::Script { id, result } if id >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Script(id, result));
+            }
+            WebEvent::Cdp { id, result, .. } if id >= HELPER_IDS => {
+                self.helper_done.push(HelperDone::Cdp(id, result));
             }
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
@@ -8991,11 +9043,12 @@ mod tests {
 
     // ---- PR 16: the internal pages act as pages of the tab ----
 
-    const PAGES: [InternalPage; 4] = [
+    const PAGES: [InternalPage; 5] = [
         InternalPage::History,
         InternalPage::Downloads,
         InternalPage::Shield,
         InternalPage::Extensions,
+        InternalPage::Settings,
     ];
 
     /// A shell with one tab at a page, the internal page `page` open over it.
@@ -9213,6 +9266,7 @@ mod tests {
                 assert!(!s.lib.history_open() || second == InternalPage::History);
                 assert!(!s.downloads.is_open() || second == InternalPage::Downloads);
                 assert!(!s.shield.is_open() || second == InternalPage::Shield);
+                assert!(!s.settings_open || second == InternalPage::Settings);
             }
         }
     }

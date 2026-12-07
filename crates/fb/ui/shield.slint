@@ -10,8 +10,9 @@ import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
 import { TextButton, Switch, PageHead, Section, Icon, Ink, PageColumn } from "page.slint";
 
-// One row of a group: a title, a line under it, and what it controls at its end.
-component SwitchRow inherits Rectangle {
+// One row of a group: a title, a line under it, and what it controls at its end. The settings page (PR 24) has them
+// too.
+export component SwitchRow inherits Rectangle {
     in property <string> title;
     in property <string> line;
     in property <bool> checked;
