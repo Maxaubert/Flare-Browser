@@ -747,6 +747,8 @@ pub struct Shell {
     exts: Extensions,
     /// The settings page is open over the page area (PR 24).
     settings_open: bool,
+    /// The settings section shown last (PR 28: Settings, Extensions or Shield), where the cog and Ctrl+, open it.
+    last_section: InternalPage,
     /// The Chrome Web Store, when install by store id is on (PR 11).
     store: Option<StoreSite>,
     /// The tab that waits on `about:blank` (the probe's, or the first tab while the extensions settle).
@@ -859,6 +861,7 @@ impl Shell {
             shield: Shield::default(),
             exts: Extensions::none(),
             settings_open: false,
+            last_section: InternalPage::Settings,
             store: None,
             hold_tab: None,
             hold_next: false,
@@ -2205,7 +2208,7 @@ impl Shell {
             InternalPage::Downloads => self.toggle_downloads(),
             InternalPage::Shield => self.toggle_shield(),
             InternalPage::Extensions => self.toggle_extensions(),
-            InternalPage::Settings => self.toggle_settings(),
+            InternalPage::Settings => self.show_settings(),
         }
     }
 
@@ -2263,6 +2266,7 @@ impl Shell {
         self.end_suggest();
         self.close_pages_quiet();
         self.shield.set_open(true);
+        self.last_section = InternalPage::Shield;
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusShield]
     }
@@ -2275,17 +2279,51 @@ impl Shell {
         }
     }
 
-    /// Ctrl+, (PR 24): the settings page opens over the page area, or closes.
+    /// Whether the settings page shows, at any of its sections (PR 28: the extensions and shield pages are two).
+    pub fn settings_shown(&self) -> bool {
+        matches!(
+            self.internal_page(),
+            Some(InternalPage::Settings | InternalPage::Extensions | InternalPage::Shield)
+        )
+    }
+
+    /// A section picked in the settings page's list (PR 28): its page opens in place of the one shown (the page's
+    /// still stays). The one shown already: the keys go to it.
+    pub fn open_section(&mut self, page: InternalPage) -> Vec<UiAct> {
+        if self.internal_page() == Some(page) {
+            return vec![match page {
+                InternalPage::Shield => UiAct::FocusShield,
+                InternalPage::Extensions => UiAct::FocusExtensions,
+                _ => UiAct::FocusSettings,
+            }];
+        }
+        self.open_page(page)
+    }
+
+    /// Ctrl+, (PR 24) and the title bar's cog (PR 28): the settings page opens over the page area at the section
+    /// shown last (the extensions and shield sections included), or closes at whichever of its sections shows.
     pub fn toggle_settings(&mut self) -> Vec<UiAct> {
-        if self.settings_open {
+        if self.settings_shown() {
             self.close_settings();
+            self.close_shield();
+            self.close_extensions();
             return vec![UiAct::FocusPage];
         }
+        match self.last_section {
+            InternalPage::Shield => self.toggle_shield(),
+            InternalPage::Extensions => self.toggle_extensions(),
+            _ => self.show_settings(),
+        }
+    }
+
+    /// The settings page opens at its own section (General or Terminal), in place of any internal page.
+    fn show_settings(&mut self) -> Vec<UiAct> {
         self.close_menu();
         self.close_bookmark_menu();
         self.end_suggest();
         self.close_pages_quiet();
         self.settings_open = true;
+        self.last_section = InternalPage::Settings;
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusSettings]
     }
@@ -2406,6 +2444,7 @@ impl Shell {
         self.end_suggest();
         self.close_pages_quiet();
         self.exts.set_open(true);
+        self.last_section = InternalPage::Extensions;
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusExtensions]
     }
@@ -4947,6 +4986,57 @@ mod tests {
         s.toggle_shield();
         assert_eq!(s.toggle_shield(), vec![UiAct::FocusPage]);
         assert!(!s.view().shield.open);
+    }
+
+    #[test]
+    fn the_settings_sections_share_one_page_and_the_cog_closes_any() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        assert!(!s.settings_shown());
+        // The cog (or Ctrl+,): the settings page.
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusSettings]);
+        assert_eq!(s.internal_page(), Some(InternalPage::Settings));
+        assert!(s.settings_shown());
+        // A section picked: its page in place of the one shown; the one shown again keeps it.
+        assert_eq!(
+            s.open_section(InternalPage::Shield),
+            vec![UiAct::FocusShield]
+        );
+        assert_eq!(s.internal_page(), Some(InternalPage::Shield));
+        assert!(!s.view().settings_open && s.settings_shown());
+        assert_eq!(
+            s.open_section(InternalPage::Shield),
+            vec![UiAct::FocusShield]
+        );
+        assert_eq!(
+            s.open_section(InternalPage::Extensions),
+            vec![UiAct::FocusExtensions]
+        );
+        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
+        // The cog from any section: all closed, the page back.
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusPage]);
+        assert_eq!(s.internal_page(), None);
+        assert!(!s.settings_shown());
+        // A deep link to a section (the shield's own way in), then the cog closes it.
+        s.toggle_shield();
+        assert!(s.settings_shown());
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusPage]);
+        assert_eq!(s.internal_page(), None);
+        // The cog opens on the section shown last: the shield's, then the extensions', then General's.
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusShield]);
+        assert_eq!(s.internal_page(), Some(InternalPage::Shield));
+        s.open_section(InternalPage::Extensions);
+        s.toggle_settings();
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusExtensions]);
+        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
+        s.open_section(InternalPage::Settings);
+        s.toggle_settings();
+        // The history page is not a section: the cog replaces it with the settings page.
+        s.toggle_history();
+        assert!(!s.settings_shown());
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusSettings]);
+        assert_eq!(s.internal_page(), Some(InternalPage::Settings));
     }
 
     /// A shell with three tabs open, the third in front.

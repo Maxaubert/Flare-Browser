@@ -6,6 +6,12 @@
 //! Ctrl+D (bookmark) and Ctrl+H (history) came with PR 5; Ctrl+F (find), F3 and Shift+F3 (the next and the
 //! previous match) and Ctrl+J (downloads) with PR 6, so the page never opens its own find for them. Ctrl+` (the
 //! terminal panel) came with PR 8, Ctrl+, (the settings page) with PR 24.
+//!
+//! The terminal's key can be changed on the settings page (PR 28): it is held here ([`set_terminal_key`]), so the
+//! page's key hook, the window's handler and the terminal read the same key at once. [`check_terminal_key`] refuses a
+//! key the fixed table already uses, a key with no Ctrl or Alt, Ctrl+Alt (AltGr) and the system's and editing keys.
+
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A key press: the Win32 virtual-key code and the modifiers held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +72,8 @@ pub enum Chord {
     FindPrevious,
     /// Ctrl+J: the downloads list opens, or closes.
     Downloads,
-    /// Ctrl+` (the key left of 1): the terminal panel opens, or hides.
+    /// Ctrl+` (the key left of 1) by default, or the key set on the settings page (PR 28): the terminal panel opens,
+    /// or hides.
     Terminal,
     /// Ctrl+, (PR 24): the settings page opens, or closes.
     Settings,
@@ -77,17 +84,29 @@ pub mod vk {
     pub const BACK: u32 = 0x08;
     pub const TAB: u32 = 0x09;
     pub const RETURN: u32 = 0x0D;
+    pub const SHIFT: u32 = 0x10;
+    pub const MENU: u32 = 0x12;
     pub const ESCAPE: u32 = 0x1B;
+    pub const SPACE: u32 = 0x20;
     pub const DELETE: u32 = 0x2E;
     pub const PRIOR: u32 = 0x21;
     pub const NEXT: u32 = 0x22;
+    pub const END: u32 = 0x23;
+    pub const HOME: u32 = 0x24;
     pub const LEFT: u32 = 0x25;
     pub const UP: u32 = 0x26;
     pub const RIGHT: u32 = 0x27;
     pub const DOWN: u32 = 0x28;
+    pub const INSERT: u32 = 0x2D;
     pub const KEY_0: u32 = 0x30;
     pub const KEY_1: u32 = 0x31;
     pub const KEY_9: u32 = 0x39;
+    pub const A: u32 = 0x41;
+    pub const C: u32 = 0x43;
+    pub const V: u32 = 0x56;
+    pub const X: u32 = 0x58;
+    pub const Y: u32 = 0x59;
+    pub const Z: u32 = 0x5A;
     pub const D: u32 = 0x44;
     pub const F: u32 = 0x46;
     pub const H: u32 = 0x48;
@@ -96,10 +115,12 @@ pub mod vk {
     pub const R: u32 = 0x52;
     pub const T: u32 = 0x54;
     pub const W: u32 = 0x57;
+    pub const F1: u32 = 0x70;
     pub const F3: u32 = 0x72;
     pub const F4: u32 = 0x73;
     pub const F5: u32 = 0x74;
     pub const F6: u32 = 0x75;
+    pub const F24: u32 = 0x87;
     pub const BROWSER_BACK: u32 = 0xA6;
     pub const BROWSER_FORWARD: u32 = 0xA7;
     pub const BROWSER_REFRESH: u32 = 0xA8;
@@ -109,6 +130,44 @@ pub mod vk {
     pub const OEM_3: u32 = 0xC0;
     /// The comma key (VK_OEM_COMMA), the settings page's chord.
     pub const OEM_COMMA: u32 = 0xBC;
+    /// The minus and the full stop keys (the same keys on the usual layouts).
+    pub const OEM_MINUS: u32 = 0xBD;
+    pub const OEM_PERIOD: u32 = 0xBE;
+}
+
+/// Ctrl+`, the terminal's key unless the person set another (PR 28).
+pub const DEFAULT_TERMINAL_KEY: Key = Key {
+    vk: vk::OEM_3,
+    ctrl: true,
+    shift: false,
+    alt: false,
+};
+
+/// The terminal's key now, packed ([`pack`]). One for the process: the page's key hook asks from a closure that holds
+/// no state, and every key arrives on the UI thread.
+static TERMINAL_KEY: AtomicU32 = AtomicU32::new(pack(DEFAULT_TERMINAL_KEY));
+
+const fn pack(k: Key) -> u32 {
+    (k.vk & 0xFFFF) | ((k.ctrl as u32) << 16) | ((k.shift as u32) << 17) | ((k.alt as u32) << 18)
+}
+
+const fn unpack(v: u32) -> Key {
+    Key {
+        vk: v & 0xFFFF,
+        ctrl: v & (1 << 16) != 0,
+        shift: v & (1 << 17) != 0,
+        alt: v & (1 << 18) != 0,
+    }
+}
+
+/// The key that opens and hides the terminal panel now.
+pub fn terminal_key() -> Key {
+    unpack(TERMINAL_KEY.load(Ordering::Relaxed))
+}
+
+/// Sets the terminal's key (checked by [`check_terminal_key`] first; this only stores it).
+pub fn set_terminal_key(k: Key) {
+    TERMINAL_KEY.store(pack(k), Ordering::Relaxed);
 }
 
 /// The scan code of the key left of 1 (`KeyCode::Backquote`), the same on every layout.
@@ -130,8 +189,21 @@ pub fn layout_free_vk(vk: u32, scan: u32, extended: bool) -> u32 {
     }
 }
 
-/// The chord a key press is, if it is one.
+/// The chord a key press is, if it is one (the terminal's key as it is set now).
 pub fn chord_of(k: &Key) -> Option<Chord> {
+    chord_with(k, terminal_key())
+}
+
+/// The chord a key press is, with `terminal` as the terminal's key.
+pub fn chord_with(k: &Key, terminal: Key) -> Option<Chord> {
+    if *k == terminal {
+        return Some(Chord::Terminal);
+    }
+    fixed_chord(k)
+}
+
+/// The chords that cannot be changed: every one but the terminal's.
+fn fixed_chord(k: &Key) -> Option<Chord> {
     let (c, s, a) = (k.ctrl, k.shift, k.alt);
     let chord = match k.vk {
         vk::T if c && !s && !a => Chord::NewTab,
@@ -153,7 +225,6 @@ pub fn chord_of(k: &Key) -> Option<Chord> {
         vk::H if c && !s && !a => Chord::History,
         vk::F if c && !s && !a => Chord::Find,
         vk::J if c && !s && !a => Chord::Downloads,
-        vk::OEM_3 if c && !s && !a => Chord::Terminal,
         vk::OEM_COMMA if c && !s && !a => Chord::Settings,
         vk::F3 if !c && !a => {
             if s {
@@ -193,6 +264,177 @@ pub fn repeats(chord: Chord) -> bool {
     )
 }
 
+impl Chord {
+    /// What the chord does, in a few words (the settings page names it when a key is refused).
+    pub fn what(self) -> &'static str {
+        match self {
+            Chord::NewTab => "a new tab",
+            Chord::CloseTab => "closing the tab",
+            Chord::ReopenTab => "reopening a closed tab",
+            Chord::NextTab | Chord::PrevTab | Chord::NextInOrder | Chord::PrevInOrder => {
+                "moving between tabs"
+            }
+            Chord::Jump(_) => "jumping to a tab",
+            Chord::Address => "the address bar",
+            Chord::Reload => "reloading the page",
+            Chord::Back => "going back",
+            Chord::Forward => "going forward",
+            Chord::Bookmark => "bookmarking the page",
+            Chord::History => "the history",
+            Chord::Find | Chord::FindNext | Chord::FindPrevious => "find in page",
+            Chord::Downloads => "the downloads",
+            Chord::Terminal => "the terminal",
+            Chord::Settings => "the settings",
+        }
+    }
+}
+
+/// Why a key cannot be the terminal's: what the settings page says under the key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyRefusal {
+    /// A key with no Ctrl or Alt (Shift alone included): it would be typed into pages and the terminal.
+    NoModifier,
+    /// Ctrl+Alt, which is AltGr on many layouts (it types characters).
+    AltGr,
+    /// A key the app has no name for (it cannot be saved or shown).
+    Unnamed,
+    /// The browser already uses it.
+    Browser(Chord),
+    /// Windows or the usual editing keys use it (copy, paste, word moves, Alt+F4 and the like).
+    Reserved,
+    /// The terminal panel's own find (Ctrl+Shift+F).
+    PanelFind,
+}
+
+impl KeyRefusal {
+    /// The line the settings page shows.
+    pub fn message(&self, k: &Key) -> String {
+        let name = key_name(k).unwrap_or_else(|| "That key".to_string());
+        match self {
+            KeyRefusal::NoModifier => "Hold Ctrl or Alt with the key.".to_string(),
+            KeyRefusal::AltGr => {
+                "Ctrl+Alt types characters on many keyboards (AltGr): pick another key.".to_string()
+            }
+            KeyRefusal::Unnamed => {
+                "That key cannot be used: pick a letter, a digit, an F key or a key like ` , . -"
+                    .to_string()
+            }
+            KeyRefusal::Browser(c) => format!("{name} is the browser's key for {}.", c.what()),
+            KeyRefusal::Reserved => {
+                format!(
+                    "{name} is kept for Windows and for editing (copy, paste, moving by words)."
+                )
+            }
+            KeyRefusal::PanelFind => format!("{name} is the terminal's key for find."),
+        }
+    }
+}
+
+/// Whether `k` may be the terminal's key: it needs Ctrl or Alt (not both), a key the app can name, and no use in the
+/// browser's fixed table, in Windows or in editing.
+pub fn check_terminal_key(k: &Key) -> Result<(), KeyRefusal> {
+    if !k.ctrl && !k.alt {
+        return Err(KeyRefusal::NoModifier);
+    }
+    if k.ctrl && k.alt {
+        return Err(KeyRefusal::AltGr);
+    }
+    if vk_name(k.vk).is_none() {
+        return Err(KeyRefusal::Unnamed);
+    }
+    if let Some(c) = fixed_chord(k) {
+        return Err(KeyRefusal::Browser(c));
+    }
+    // The terminal panel's find: the app's key handler runs first, so the panel would never see it.
+    if k.vk == vk::F && k.ctrl && k.shift {
+        return Err(KeyRefusal::PanelFind);
+    }
+    let reserved = match k.vk {
+        // Copy, cut, paste, select all, undo and redo, with Shift too (the terminal's copy and paste).
+        vk::A | vk::C | vk::V | vk::X | vk::Y | vk::Z => k.ctrl,
+        // Moving and selecting by words and to the ends, deleting a word, Ctrl+Insert's copy (the app takes its key
+        // everywhere, so these would stop working in every field and page).
+        vk::LEFT | vk::RIGHT | vk::UP | vk::DOWN | vk::HOME | vk::END | vk::DELETE | vk::INSERT => {
+            k.ctrl
+        }
+        // Alt+F4 closes the window, Alt+Tab, Alt+Esc and Ctrl+Esc are Windows', Alt+Space the window's menu.
+        vk::F4 | vk::TAB | vk::SPACE => k.alt,
+        vk::ESCAPE => true,
+        _ => false,
+    };
+    if reserved {
+        return Err(KeyRefusal::Reserved);
+    }
+    Ok(())
+}
+
+/// The name of a key the terminal's key can be: a letter, a digit, F1 to F24, the arrows and page keys, Space, and
+/// ` , . - (by what they type on a US layout). None for any other key.
+pub fn vk_name(v: u32) -> Option<String> {
+    let name = match v {
+        vk::A..=vk::Z | vk::KEY_0..=vk::KEY_9 => char::from_u32(v)?.to_string(),
+        vk::F1..=vk::F24 => format!("F{}", v - vk::F1 + 1),
+        vk::OEM_3 => "`".into(),
+        vk::OEM_COMMA => ",".into(),
+        vk::OEM_PERIOD => ".".into(),
+        vk::OEM_MINUS => "-".into(),
+        vk::SPACE => "Space".into(),
+        vk::TAB => "Tab".into(),
+        vk::ESCAPE => "Esc".into(),
+        vk::PRIOR => "PageUp".into(),
+        vk::NEXT => "PageDown".into(),
+        vk::HOME => "Home".into(),
+        vk::END => "End".into(),
+        vk::INSERT => "Insert".into(),
+        vk::DELETE => "Delete".into(),
+        vk::UP => "Up".into(),
+        vk::DOWN => "Down".into(),
+        vk::LEFT => "Left".into(),
+        vk::RIGHT => "Right".into(),
+        _ => return None,
+    };
+    Some(name)
+}
+
+/// A key as the settings file and the page show it: `Ctrl+Shift+K`, `Alt+F2`, `Ctrl+``. None for a key with no name.
+pub fn key_name(k: &Key) -> Option<String> {
+    let mut s = String::new();
+    if k.ctrl {
+        s.push_str("Ctrl+");
+    }
+    if k.alt {
+        s.push_str("Alt+");
+    }
+    if k.shift {
+        s.push_str("Shift+");
+    }
+    s.push_str(&vk_name(k.vk)?);
+    Some(s)
+}
+
+/// A key's name back to the key ([`key_name`]'s form; the modifiers in any order and any case). None when it does not
+/// read.
+pub fn parse_key_name(text: &str) -> Option<Key> {
+    let text = text.trim();
+    // The key itself may be "+" only as a name; split at the last '+' that has a name after it.
+    let (mods, last) = match text.rsplit_once('+') {
+        Some((m, l)) if !l.is_empty() => (m, l),
+        _ => ("", text),
+    };
+    let mut k = Key::new(0, false, false, false);
+    for m in mods.split('+').filter(|m| !m.is_empty()) {
+        match m.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => k.ctrl = true,
+            "shift" => k.shift = true,
+            "alt" => k.alt = true,
+            _ => return None,
+        }
+    }
+    let last = last.trim();
+    k.vk = (0..=0xFFu32).find(|&v| vk_name(v).is_some_and(|n| n.eq_ignore_ascii_case(last)))?;
+    Some(k)
+}
+
 /// The virtual-key code of a key as Slint names it (`KeyEvent.text`): a letter or a digit, Tab, the arrows,
 /// the page keys and F1 to F12. Slint's special keys are private-use characters (`Key.F1` is U+F704). A
 /// control character for a letter (Ctrl+T as U+0014) is read as the letter.
@@ -216,11 +458,17 @@ pub fn vk_of_slint(text: &str) -> Option<u32> {
         '\u{F701}' => Some(vk::DOWN),
         '\u{F702}' => Some(vk::LEFT),
         '\u{F703}' => Some(vk::RIGHT),
-        '\u{F704}'..='\u{F70F}' => Some(0x70 + (code - 0xF704)),
+        '\u{F704}'..='\u{F71B}' => Some(0x70 + (code - 0xF704)),
+        '\u{F727}' => Some(vk::INSERT),
+        '\u{F729}' => Some(vk::HOME),
+        '\u{F72B}' => Some(vk::END),
         '\u{F72C}' => Some(vk::PRIOR),
         '\u{F72D}' => Some(vk::NEXT),
+        ' ' => Some(vk::SPACE),
         '`' | '~' => Some(vk::OEM_3),
         ',' => Some(vk::OEM_COMMA),
+        '.' => Some(vk::OEM_PERIOD),
+        '-' => Some(vk::OEM_MINUS),
         // Ctrl+letter as a control character (U+0001 is A); Tab, Return and the like are matched above.
         '\u{1}'..='\u{1a}' => Some(code - 1 + 0x41),
         _ => None,
@@ -380,6 +628,149 @@ mod tests {
         assert_eq!(layout_free_vk(vk::OEM_3, 0, false), vk::OEM_3);
         assert_eq!(layout_free_vk(0xDC, BACKQUOTE_SCAN, true), 0xDC);
         assert_eq!(vk_of_slint("\u{F706}"), Some(vk::F3));
+    }
+
+    /// PR 28: the terminal's key can be another; the old one is then nobody's (it goes to the page).
+    #[test]
+    fn the_terminal_key_can_be_changed() {
+        let k = Key::new(vk::KEY_0 + 2, false, false, true);
+        assert_eq!(chord_with(&k, k), Some(Chord::Terminal));
+        assert_eq!(chord_with(&ctrl(vk::OEM_3), k), None);
+        // The fixed chords stay whatever the terminal's key is.
+        assert_eq!(chord_with(&ctrl(vk::T), k), Some(Chord::NewTab));
+        assert_eq!(
+            chord_with(&ctrl(vk::OEM_3), DEFAULT_TERMINAL_KEY),
+            Some(Chord::Terminal)
+        );
+        for key in [
+            DEFAULT_TERMINAL_KEY,
+            Key::new(vk::F24, true, true, false),
+            Key::new(vk::Z, false, true, true),
+        ] {
+            assert_eq!(unpack(pack(key)), key);
+        }
+        // Through the process-wide key, as the windows and the page hook read it (nextest runs each test in a
+        // process of its own, so the change is seen by no other test), and back.
+        set_terminal_key(k);
+        assert_eq!(terminal_key(), k);
+        assert_eq!(chord_of(&k), Some(Chord::Terminal));
+        assert_eq!(chord_of(&ctrl(vk::OEM_3)), None);
+        set_terminal_key(DEFAULT_TERMINAL_KEY);
+        assert_eq!(chord_of(&ctrl(vk::OEM_3)), Some(Chord::Terminal));
+        assert_eq!(chord_of(&k), None);
+    }
+
+    #[test]
+    fn key_names_round_trip() {
+        for (k, name) in [
+            (DEFAULT_TERMINAL_KEY, "Ctrl+`"),
+            (Key::new(vk::H + 3, true, true, false), "Ctrl+Shift+K"),
+            (Key::new(vk::F1 + 1, false, false, true), "Alt+F2"),
+            (Key::new(vk::OEM_MINUS, true, false, false), "Ctrl+-"),
+            (Key::new(vk::SPACE, true, false, false), "Ctrl+Space"),
+            (Key::new(vk::NEXT, false, true, true), "Alt+Shift+PageDown"),
+            (Key::new(vk::KEY_1 + 2, true, false, false), "Ctrl+3"),
+        ] {
+            assert_eq!(key_name(&k).as_deref(), Some(name));
+            assert_eq!(parse_key_name(name), Some(k), "{name}");
+        }
+        // Any case, any order, spaces around.
+        assert_eq!(
+            parse_key_name(" shift+CTRL+k "),
+            Some(Key::new(vk::H + 3, true, true, false))
+        );
+        assert_eq!(
+            parse_key_name("`"),
+            Some(Key::new(vk::OEM_3, false, false, false))
+        );
+        for bad in [
+            "",
+            "Ctrl+",
+            "Ctrl+Banana",
+            "Hyper+K",
+            "Ctrl+Shift+",
+            "Ctrl+é",
+        ] {
+            assert_eq!(parse_key_name(bad), None, "{bad}");
+        }
+        assert_eq!(key_name(&Key::new(0xDC, true, false, false)), None);
+    }
+
+    #[test]
+    fn a_terminal_key_needs_a_modifier_and_no_other_use() {
+        let ok = |k: Key| check_terminal_key(&k);
+        assert_eq!(ok(DEFAULT_TERMINAL_KEY), Ok(()));
+        assert_eq!(ok(Key::new(vk::H + 3, true, true, false)), Ok(()));
+        assert_eq!(ok(Key::new(vk::F1 + 1, false, false, true)), Ok(()));
+        assert_eq!(ok(Key::new(vk::OEM_MINUS, true, false, false)), Ok(()));
+        // Bare keys and Shift alone are typed.
+        assert_eq!(
+            ok(Key::new(vk::H + 3, false, false, false)),
+            Err(KeyRefusal::NoModifier)
+        );
+        assert_eq!(
+            ok(Key::new(vk::F1 + 1, false, true, false)),
+            Err(KeyRefusal::NoModifier)
+        );
+        assert_eq!(
+            ok(Key::new(vk::H + 3, true, false, true)),
+            Err(KeyRefusal::AltGr)
+        );
+        assert_eq!(
+            ok(Key::new(0xDC, true, false, false)),
+            Err(KeyRefusal::Unnamed)
+        );
+        // The browser's own keys, with the chord named.
+        assert_eq!(ok(ctrl(vk::T)), Err(KeyRefusal::Browser(Chord::NewTab)));
+        assert_eq!(
+            ok(Key::new(vk::R, true, true, false)),
+            Err(KeyRefusal::Browser(Chord::Reload))
+        );
+        assert_eq!(
+            ok(Key::new(vk::TAB, true, true, false)),
+            Err(KeyRefusal::Browser(Chord::PrevTab))
+        );
+        assert_eq!(
+            ok(ctrl(vk::OEM_COMMA)),
+            Err(KeyRefusal::Browser(Chord::Settings))
+        );
+        assert_eq!(
+            ok(Key::new(vk::LEFT, false, false, true)),
+            Err(KeyRefusal::Browser(Chord::Back))
+        );
+        // Windows' and editing keys.
+        for k in [
+            ctrl(vk::C),
+            Key::new(vk::V, true, true, false),
+            ctrl(vk::Z),
+            Key::new(vk::F4, false, false, true),
+            Key::new(vk::TAB, false, false, true),
+            Key::new(vk::SPACE, false, false, true),
+            ctrl(vk::ESCAPE),
+            // Word moves and selections, to the ends, delete a word, Ctrl+Insert (review of PR 28, 3).
+            ctrl(vk::LEFT),
+            Key::new(vk::RIGHT, true, true, false),
+            ctrl(vk::UP),
+            ctrl(vk::DOWN),
+            Key::new(vk::HOME, true, true, false),
+            ctrl(vk::END),
+            ctrl(vk::DELETE),
+            ctrl(vk::INSERT),
+        ] {
+            assert_eq!(ok(k), Err(KeyRefusal::Reserved), "{k:?}");
+        }
+        // The terminal panel's own find; Ctrl+F stays the browser's.
+        assert_eq!(
+            ok(Key::new(vk::F, true, true, false)),
+            Err(KeyRefusal::PanelFind)
+        );
+        assert_eq!(ok(ctrl(vk::F)), Err(KeyRefusal::Browser(Chord::Find)));
+        // The arrows with Alt alone stay free where the browser has no use for them.
+        assert_eq!(ok(Key::new(vk::UP, false, false, true)), Ok(()));
+        // Every refusal says something, the browser's names the key and what it does.
+        let m = KeyRefusal::Browser(Chord::NewTab).message(&ctrl(vk::T));
+        assert_eq!(m, "Ctrl+T is the browser's key for a new tab.");
+        assert!(!KeyRefusal::Unnamed.message(&ctrl(0xDC)).is_empty());
     }
 
     #[test]
