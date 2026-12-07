@@ -5,11 +5,14 @@
 //! - `tip-no-grey`: the pointer rests on every icon of the top row (the buttons left of the address field and the
 //!   tools at the row's right end). Each tooltip shows in its own window (owned, layered, click-through, never
 //!   activated), and the page's view never leaves its live phase: no still is asked for, no hide, no show. The
-//!   shield's tooltip reaches over the page area (Max's case) and the page stays live under it.
+//!   shield's tooltip reaches over the page area (Max's case) and the page stays live under it. Then the other ways
+//!   a tooltip ends: a resize, a press on its icon, a new tab in front.
 //! - `still-late`: each still is held back 700 ms (as on a slow screen) and the tab menu opens. While the still is
-//!   late the page stays shown (never the bare page area), then it hides behind the still, covered.
+//!   late the page stays shown (never the bare page area) under the click guard, then it hides behind the still,
+//!   covered.
 //! - `still-big`: the window at 3840 x 2160 device pixels (Max's page area is 3732 x 1971); the tab menu opens three
-//!   times. Each still is taken and the page never hides without one; the times are printed.
+//!   times on a plain page and three on noise. Each still is taken and the page never hides without one; the times
+//!   are printed. A noise still past the app's time-out (a slow runner) is reported, not failed.
 
 use std::time::{Duration, Instant};
 
@@ -26,12 +29,53 @@ fn count(v: &Value) -> usize {
     v.as_array().map_or(0, Vec::len)
 }
 
-/// The page's view as a tooltip must leave it: live, shown, and no hide or show since `hides0` / `shown0`.
-fn page_untouched(s: &Value, hides0: usize, shown0: usize) -> bool {
+/// Where the page's view was before the tooltips: its hides, its shows and the last still asked for.
+struct Before {
+    hides: usize,
+    shown: usize,
+    ask: Value,
+}
+
+impl Before {
+    fn of(s: &Value) -> Before {
+        Before {
+            hides: count(&s["overlay"]["hides"]),
+            shown: count(&s["shown_log"]),
+            ask: s["overlay"]["still_ask"].clone(),
+        }
+    }
+}
+
+/// The page's view as a tooltip must leave it: live, shown, no hide or show since `b`, and no still asked for.
+fn page_untouched(s: &Value, b: &Before) -> bool {
     s["overlay"]["phase"] == "live"
         && s["probe"]["visible"] == true
-        && count(&s["overlay"]["hides"]) == hides0
-        && count(&s["shown_log"]) == shown0
+        && count(&s["overlay"]["hides"]) == b.hides
+        && count(&s["shown_log"]) == b.shown
+        && s["overlay"]["still_ask"] == b.ask
+}
+
+/// The pointer onto the page, then onto the icon at (x, y) until its tooltip `text` shows in its own window.
+fn tip_up(run: &mut Run, page: (f64, f64), (x, y): (f64, f64), text: &str) -> Result<(), String> {
+    run.cmd(json!({"do": "hover-at", "x": page.0.round() as i64, "y": page.1.round() as i64}))?;
+    run.wait_for("no tooltip with the pointer on the page", WAIT, |s| {
+        s["extensions"]["tip"]["window"].is_null()
+    })?;
+    run.cmd(json!({"do": "hover-at", "x": x.round() as i64, "y": y.round() as i64}))?;
+    run.wait_for(&format!("\"{text}\"'s tooltip up"), WAIT, |s| {
+        let w = &s["extensions"]["tip"]["window"];
+        w["visible"] == true && w["text"] == text
+    })?;
+    Ok(())
+}
+
+/// The tooltip's window is gone after `what`.
+fn tip_gone(run: &mut Run, what: &str) -> Result<(), String> {
+    run.wait_for(&format!("the tooltip gone after {what}"), WAIT, |s| {
+        s["extensions"]["tip"]["window"].is_null() && s["extensions"]["tip"]["shown"] == false
+    })?;
+    println!("  {what}: the tooltip's window went");
+    Ok(())
 }
 
 /// `tip-no-grey`.
@@ -40,7 +84,7 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("the page shown and live", WAIT, |s| {
         s["probe"]["visible"] == true && s["overlay"]["phase"] == "live"
     })?;
-    let (hides0, shown0) = (count(&s["overlay"]["hides"]), count(&s["shown_log"]));
+    let before = Before::of(&s);
     let t = &s["toolbar"];
     let (row_x, row_y, field_x, right) = (
         num(&t["row_x"]),
@@ -61,6 +105,9 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
     ];
     let mut seen: Vec<String> = Vec::new();
     let mut over_page: Vec<String> = Vec::new();
+    // The reload button, for the other ways a tooltip ends: left of the field, it keeps its place when the window's
+    // height changes, and a press on it changes no layout (the sidebar's button beside it would fold the sidebar).
+    let mut spot: Option<(String, f64)> = None;
     for (from, to) in regions {
         let mut x = from;
         while x < to {
@@ -69,7 +116,7 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
             std::thread::sleep(Duration::from_millis(260));
             let s = run.state().ok_or("no state")?;
             check(
-                page_untouched(&s, hides0, shown0),
+                page_untouched(&s, &before),
                 &format!("at x {x:.0}: the page stays live"),
                 &s,
             )?;
@@ -85,7 +132,7 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
             let s = loop {
                 let s = run.state().ok_or("no state")?;
                 check(
-                    page_untouched(&s, hides0, shown0),
+                    page_untouched(&s, &before),
                     &format!("\"{text}\": the page stays live while its tooltip comes"),
                     &s,
                 )?;
@@ -118,7 +165,7 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(50));
                 let s = run.state().ok_or("no state")?;
                 check(
-                    page_untouched(&s, hides0, shown0),
+                    page_untouched(&s, &before),
                     &format!("\"{text}\": the page stays live under its tooltip"),
                     &s,
                 )?;
@@ -130,6 +177,9 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
                 "  \"{text}\": its own window at {} (bubble {}), over the page: {}",
                 w["screen_box"], w["box"], s["extensions"]["tip_over_page"]
             );
+            if spot.is_none() && text == "Reload" {
+                spot = Some((text.clone(), x));
+            }
             if !seen.contains(&text) {
                 seen.push(text);
             }
@@ -162,31 +212,85 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
         s["extensions"]["tip"]["window"].is_null() && s["extensions"]["tip"]["shown"] == false
     })?;
     check(
-        page_untouched(&s, hides0, shown0),
+        page_untouched(&s, &before),
         "the page stayed live through every tooltip",
         &s,
     )?;
     println!("  {} tooltips, none hid the page", seen.len());
+    // The other ways a tooltip ends (each with a fresh one up): the window resized, a press on its icon, a new tab
+    // in front. These may change the page, so they come after the checks above.
+    let (text, x) = spot.ok_or("the reload button had no tooltip")?;
+    let page = (px, py);
+    tip_up(&mut run, page, (x, y), &text)?;
+    let win = &s["ui"]["window"];
+    let (w, h) = (win[0].as_i64().unwrap_or(0), win[1].as_i64().unwrap_or(0));
+    run.cmd(json!({"do": "resize", "w": w, "h": h + 40}))?;
+    tip_gone(&mut run, "a resize")?;
+    tip_up(&mut run, page, (x, y), &text)?;
+    run.cmd(json!({"do": "click-at", "x": x.round() as i64, "y": y.round() as i64}))?;
+    tip_gone(&mut run, &format!("a press on \"{text}\""))?;
+    tip_up(&mut run, page, (x, y), &text)?;
+    run.key("ctrl+t")?;
+    tip_gone(&mut run, "a new tab in front")?;
     run.quit()
 }
 
+/// The app's own give-up on a still (`CAPTURE_TIMEOUT_MS`, 1500 ms), less a margin: a bare page area seen after this
+/// long can be the give-up, not a bug.
+const GIVE_UP: Duration = Duration::from_millis(1400);
+
+/// How a menu's open went: the state with the still drawn (None: the still passed the app's time-out and the open
+/// was only reported), and whether the click guard was seen over the shown view while it waited.
+struct Open {
+    s: Option<Value>,
+    guarded: bool,
+}
+
 /// Opens the tab menu and follows the page's view until it hid behind its still, checking at each look that the
-/// page area is never bare: while no still is drawn, the view shows. Returns the state with the still drawn.
-fn menu_never_bare(run: &mut Run, what: &str, within: Duration) -> Result<Value, String> {
+/// page area is never bare: while no still is drawn, the view shows. `report_only`: a still that passes the app's
+/// time-out (a slow machine) is reported, not failed. Each failure prints the stills' times.
+fn menu_never_bare(
+    run: &mut Run,
+    what: &str,
+    within: Duration,
+    report_only: bool,
+) -> Result<Open, String> {
     let hides0 = count(&run.state().ok_or("no state")?["overlay"]["hides"]);
     run.cmd(json!({"do": "menu", "index": 0}))?;
     let t0 = Instant::now();
     let mut phases: Vec<String> = Vec::new();
+    let mut guarded = false;
     loop {
         let s = run.state().ok_or("no state")?;
         let phase = s["overlay"]["phase"].as_str().unwrap_or("?").to_string();
         if phases.last() != Some(&phase) {
             phases.push(phase.clone());
         }
+        let g = &s["overlay"]["click_guard"];
+        if phase == "capturing"
+            && s["probe"]["visible"] == true
+            && g["visible"] == true
+            && g["owned"] == true
+            && g["hit"] == true
+        {
+            guarded = true;
+        }
         let bare = s["probe"]["visible"] == false && s["overlay"]["still_picture"] != true;
+        if bare && report_only && t0.elapsed() >= GIVE_UP {
+            println!(
+                "  {what}: REPORTED, not failed: the still passed the app's time-out on this machine \
+                 (phases {phases:?}, times {})",
+                s["overlay"]["still_times"]
+            );
+            return Ok(Open { s: None, guarded });
+        }
         check(
             !bare,
-            &format!("{what}: the page area is never bare (phases {phases:?})"),
+            &format!(
+                "{what}: the page area is never bare (phases {phases:?}, {:?} after the open, stills' times {})",
+                t0.elapsed(),
+                s["overlay"]["still_times"]
+            ),
             &s,
         )?;
         if phase == "still" && s["overlay"]["still_picture"] == true {
@@ -201,7 +305,10 @@ fn menu_never_bare(run: &mut Run, what: &str, within: Duration) -> Result<Value,
                 &s,
             )?;
             println!("  {what}: phases {phases:?}");
-            return Ok(s);
+            return Ok(Open {
+                s: Some(s),
+                guarded,
+            });
         }
         if t0.elapsed() > within {
             return Err(format!(
@@ -226,7 +333,18 @@ pub fn late(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     run.wait_for("the page shown", WAIT, |s| s["probe"]["visible"] == true)?;
     run.cmd(json!({"do": "still-hold", "ms": 700}))?;
-    let s = menu_never_bare(&mut run, "a still 700 ms late", Duration::from_secs(10))?;
+    let open = menu_never_bare(
+        &mut run,
+        "a still 700 ms late",
+        Duration::from_secs(10),
+        false,
+    )?;
+    check(
+        open.guarded,
+        "a still 700 ms late: the click guard covered the shown page while it waited (owned, hit by the pointer)",
+        &Value::Null,
+    )?;
+    let s = open.s.ok_or("a still 700 ms late: no still")?;
     let times = s["overlay"]["still_times"]
         .as_array()
         .cloned()
@@ -238,9 +356,15 @@ pub fn late(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     menu_closes(&mut run)?;
+    run.wait_for("the click guard gone with the menu", WAIT, |s| {
+        s["overlay"]["click_guard"].is_null()
+    })?;
     run.cmd(json!({"do": "still-hold", "ms": 0}))?;
-    menu_never_bare(&mut run, "a still on time", Duration::from_secs(10))?;
+    menu_never_bare(&mut run, "a still on time", Duration::from_secs(10), false)?;
     menu_closes(&mut run)?;
+    run.wait_for("the click guard gone with the menu", WAIT, |s| {
+        s["overlay"]["click_guard"].is_null()
+    })?;
     run.quit()
 }
 
@@ -259,11 +383,12 @@ pub fn big(ctx: &Ctx) -> Result<(), String> {
             &mut run,
             &format!("plain page, open {i}"),
             Duration::from_secs(10),
+            false,
         )?;
         menu_closes(&mut run)?;
     }
     // A page of photos packs badly: noise over the whole page area is the worst case for the still's PNG.
-    run.script(
+    let size = run.script(
         false,
         "(() => { const c = document.createElement('canvas'); c.width = innerWidth * devicePixelRatio; \
          c.height = innerHeight * devicePixelRatio; c.style = 'position:fixed;inset:0;width:100vw;height:100vh'; \
@@ -271,12 +396,29 @@ pub fn big(ctx: &Ctx) -> Result<(), String> {
          for (let i = 0; i < d.data.length; i++) d.data[i] = (Math.random() * 256) | 0; \
          x.putImageData(d, 0, 0); document.body.appendChild(c); return c.width + 'x' + c.height; })()",
     )?;
+    // `script` has waited for the answer: the canvas is in the page, at the page area's device size.
+    let dims: Vec<i64> = size
+        .as_str()
+        .unwrap_or("")
+        .split('x')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    check(
+        dims.len() == 2 && dims[0] > 1000 && dims[1] > 500,
+        &format!("the noise canvas is in the page ({size})"),
+        &Value::Null,
+    )?;
+    // Its first frame: the engine draws it at its next frame; the script's answer cannot wait for one (the
+    // engine's answer does not await a promise), so a fixed moment, many frames long.
     std::thread::sleep(Duration::from_millis(500));
+    // The noise opens are report-only past the app's time-out: the still's PNG of 3840 x 2160 noise took about
+    // 600 ms on the builder's PC, and a runner 2.5 times slower would pass the 1500 ms give-up.
     for i in 1..=3 {
         menu_never_bare(
             &mut run,
             &format!("noise page, open {i}"),
             Duration::from_secs(10),
+            true,
         )?;
         menu_closes(&mut run)?;
     }

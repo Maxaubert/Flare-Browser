@@ -777,6 +777,8 @@ pub struct UiFacts {
     pub tip_window: Value,
     /// The tooltip's window shows and its bubble reaches over the page area (PR 23: the page stays live under it).
     pub tip_over_page: bool,
+    /// The page area's click guard (`click_guard.rs`) as the system has it, or null when none shows.
+    pub click_guard: Value,
     /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
     /// (1: fully shown), its box and its first row's top (logical pixels, window coordinates).
     pub omni_drawn: bool,
@@ -1147,6 +1149,10 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "hides": shell.hide_log().iter().map(|(ms, how)| json!([ms, how])).collect::<Vec<_>>(),
         // PR 23: how long the last stills took (ms from the ask, bytes or null when the engine gave none).
         "still_times": shell.still_times().iter().map(|(ms, b)| json!([ms, b])).collect::<Vec<_>>(),
+        // The last still asked for (its token, null before the first): a tooltip asks for none.
+        "still_ask": shell.last_still_ask(),
+        // The click guard over the page area while the view waits for its still (null when none).
+        "click_guard": ui.click_guard,
     });
     v["ui"] = json!({
         "address": ui.address,

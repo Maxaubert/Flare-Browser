@@ -15,41 +15,78 @@
 //! alpha ([`fb_win::tip_look::pixels`]).
 //!
 //! It does not follow the main window: the app closes it when the window moves, resizes, changes scale or loses the
-//! focus, as for the pointer leaving the icon.
+//! focus, or another app comes to the front ([`may_show`]), as for the pointer leaving the icon. It is destroyed
+//! with its value ([`TipWindow`]'s `Drop`).
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, ClientToScreen,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET,
-    DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK, DeleteDC, DeleteObject,
-    DrawTextW, FW_NORMAL, FillRect, GdiFlush, GetDC, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
-    ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT, DT_EDITCONTROL, DT_NOPREFIX, DT_WORDBREAK,
+    DeleteDC, DeleteObject, DrawTextW, FW_NORMAL, FillRect, GdiFlush, GetDC, GetTextMetricsW, HDC,
+    HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
+    TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, IsWindowVisible, RegisterClassW, SW_SHOWNOACTIVATE,
-    ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE,
+    GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
+    RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use fb_win::tip_look::{self, PAD_X, PAD_Y, Rgb, TEXT_MAX_W};
+use fb_win::tip_look::{self, PAD_X, PAD_Y, Rgb, Rgba, TEXT_MAX_W};
 
-/// The bubble's colours and font, from the theme (`Theme.side-flat`, `Theme.text`, `Theme.font-ui`).
+/// A tooltip may show (or stay): the app is in front, its window `main` or one it owns (a popup's frame, a dialog)
+/// is the foreground window. `fg_root` is the foreground window's root owner. The e2e's window never takes the
+/// foreground (it is unfocusable), so there it always may.
+pub fn may_show(e2e: bool, main: isize, fg_root: isize) -> bool {
+    e2e || (fg_root != 0 && fg_root == main)
+}
+
+/// The foreground window's root owner (0 when there is none).
+pub fn foreground_root() -> isize {
+    // SAFETY: plain queries; a null window gives null.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() {
+            return 0;
+        }
+        GetAncestor(fg, GA_ROOTOWNER) as isize
+    }
+}
+
+/// The bubble's colours and font, from the theme (`Theme.side-flat`, `Theme.text`, `Theme.divider`,
+/// `Theme.font-ui`).
 #[derive(Clone, Debug)]
 pub struct Look {
     pub fill: Rgb,
     pub ink: Rgb,
+    pub divider: Rgba,
     pub font: String,
 }
+
+/// The longest text a bubble draws, in characters, and its most lines: a tab's or a bookmark's title is the page's
+/// own and can be any length (a long address with no space in it is the common case). The rest is cut, with an
+/// ellipsis.
+pub const MAX_CHARS: usize = 280;
+pub const MAX_LINES: i32 = 6;
 
 /// The bubble drawn: its size in device pixels and its box's pixels (BGRA, the fill and the text).
 pub struct Bubble {
     pub w: i32,
     pub h: i32,
     inner: Vec<u8>,
-    fill: Rgb,
+    border: Rgb,
     scale: f32,
+}
+
+/// `text` cut to [`MAX_CHARS`] characters, an ellipsis in place of the rest.
+fn cut(text: &str) -> std::borrow::Cow<'_, str> {
+    match text.char_indices().nth(MAX_CHARS) {
+        Some((i, _)) => format!("{}\u{2026}", &text[..i]).into(),
+        None => text.into(),
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -86,8 +123,9 @@ fn font(look: &Look, scale: f32) -> HFONT {
 }
 
 impl Bubble {
-    /// Draws the bubble for `text` at `scale`: the text wrapped at 312 logical pixels, padded 8 across and 4 down.
-    /// None when GDI could not draw it or the text is empty.
+    /// Draws the bubble for `text` at `scale`: the text wrapped at 312 logical pixels (a word longer than that is
+    /// broken), at most [`MAX_CHARS`] characters on [`MAX_LINES`] lines, padded 8 across and 4 down. None when GDI
+    /// could not draw it or the text is empty.
     pub fn draw(text: &str, look: &Look, scale: f32) -> Option<Bubble> {
         if text.is_empty() {
             return None;
@@ -97,9 +135,11 @@ impl Bubble {
         } else {
             1.0
         };
-        let mut chars: Vec<u16> = text.encode_utf16().collect();
+        let mut chars: Vec<u16> = cut(text).encode_utf16().collect();
         let n = i32::try_from(chars.len()).ok()?;
-        let flags = DT_WORDBREAK | DT_NOPREFIX;
+        // `DT_EDITCONTROL`: a word wider than the line breaks inside it (as an edit control does), and a last line
+        // that does not fit whole is left out.
+        let flags = DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX;
         // SAFETY: GDI objects made here and let go before the return; the read of the DIB stays inside its
         // `w * h * 4` bytes.
         unsafe {
@@ -122,9 +162,12 @@ impl Bubble {
                 bottom: 0,
             };
             DrawTextW(dc, chars.as_mut_ptr(), n, &raw mut r, flags | DT_CALCRECT);
+            let mut tm: TEXTMETRICW = std::mem::zeroed();
+            GetTextMetricsW(dc, &raw mut tm);
+            let max_h = (tm.tmHeight.max(1)) * MAX_LINES;
             let (tw, th) = (
                 (r.right - r.left).clamp(1, max_w),
-                (r.bottom - r.top).max(1),
+                (r.bottom - r.top).clamp(1, max_h),
             );
             let (px, py) = ((PAD_X * s).round() as i32, (PAD_Y * s).round() as i32);
             let (w, h) = (tw + 2 * px, th + 2 * py);
@@ -176,7 +219,7 @@ impl Bubble {
                     w,
                     h,
                     inner,
-                    fill: look.fill,
+                    border: tip_look::border_over(look.fill, look.divider),
                     scale: s,
                 });
             }
@@ -219,9 +262,14 @@ impl TipWindow {
         bubble: &Bubble,
         (x, y): (i32, i32),
     ) -> Result<TipWindow, &'static str> {
-        let (fw, fh, px) =
-            tip_look::pixels(bubble.w, bubble.h, bubble.scale, &bubble.inner, bubble.fill)
-                .ok_or("no-picture")?;
+        let (fw, fh, px) = tip_look::pixels(
+            bubble.w,
+            bubble.h,
+            bubble.scale,
+            &bubble.inner,
+            bubble.border,
+        )
+        .ok_or("no-picture")?;
         let m = tip_look::margin(bubble.scale);
         let owner_h = owner as HWND;
         // SAFETY: a plain window made here and owned by our own live window; GDI objects made and let go here; the
@@ -305,10 +353,88 @@ impl TipWindow {
         }
     }
 
+    /// Closes the window now (the same as dropping it).
     pub fn close(self) {
-        // SAFETY: our own window, made in `show`.
+        drop(self);
+    }
+}
+
+impl Drop for TipWindow {
+    /// The window goes with its value, so no path that lets a tooltip go leaves its window on the screen.
+    fn drop(&mut self) {
+        // SAFETY: our own window, made in `show`; only here is it destroyed.
         unsafe {
             DestroyWindow(self.hwnd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look() -> Look {
+        Look {
+            fill: [0x1f, 0x1f, 0x1e],
+            ink: [0xf0, 0xf0, 0xf0],
+            divider: [0xff, 0xff, 0xff, 0x12],
+            font: "Segoe UI".into(),
+        }
+    }
+
+    /// The bubble's box as GDI drew it: its fill, and the text's ink inside (headless: a memory DC, no window).
+    #[test]
+    fn the_bubble_draws_its_text_on_its_fill() {
+        let l = look();
+        let b = Bubble::draw("Ad blocking", &l, 1.0).expect("drawn");
+        assert!(b.w > 2 * 8 + 20 && b.w < 200, "width {}", b.w);
+        assert!(b.h > 2 * 4 + 8 && b.h < 40, "height {}", b.h);
+        assert_eq!(b.inner.len(), usize::try_from(b.w * b.h * 4).unwrap());
+        let fill = [l.fill[2], l.fill[1], l.fill[0]];
+        let px: Vec<[u8; 3]> = b
+            .inner
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
+        // The padding is the fill; some pixels inside are ink.
+        assert_eq!(px[0], fill);
+        let inked = px.iter().filter(|p| **p != fill).count();
+        assert!(inked > 20, "{inked} pixels of text");
+        // Bigger at a bigger scale.
+        let b2 = Bubble::draw("Ad blocking", &l, 2.0).expect("drawn");
+        assert!(b2.w > b.w * 3 / 2 && b2.h > b.h * 3 / 2);
+        assert!(Bubble::draw("", &l, 1.0).is_none());
+    }
+
+    /// A page's title with no space in it, of any length: the bubble stays inside its widest line and its most
+    /// lines.
+    #[test]
+    fn a_long_word_breaks_and_a_long_text_is_cut() {
+        let l = look();
+        let long = "x".repeat(5000);
+        let b = Bubble::draw(&long, &l, 1.0).expect("drawn");
+        let one = Bubble::draw("x", &l, 1.0).expect("drawn");
+        assert!(
+            b.w <= (TEXT_MAX_W + 2.0 * PAD_X).round() as i32,
+            "width {}",
+            b.w
+        );
+        let line = one.h - 2 * 4;
+        assert!(b.h <= line * MAX_LINES + 2 * 4 + 2, "height {}", b.h);
+        assert!(b.h >= line * 2, "broken over lines: height {}", b.h);
+        assert_eq!(cut(&long).chars().count(), MAX_CHARS + 1);
+        assert_eq!(cut("short"), "short");
+        assert!(cut(&"\u{e9}".repeat(400)).ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn a_tooltip_shows_only_while_the_app_is_in_front() {
+        assert!(may_show(false, 10, 10));
+        assert!(!may_show(false, 10, 11));
+        assert!(!may_show(false, 10, 0));
+        assert!(may_show(true, 10, 0));
+        assert!(may_show(true, 10, 11));
     }
 }

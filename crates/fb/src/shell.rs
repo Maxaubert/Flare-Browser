@@ -1729,6 +1729,11 @@ impl Shell {
         self.air.times.push((ms, bytes));
     }
 
+    /// The token of the last still asked for (None before the first): the e2e checks that a tooltip asks for none.
+    pub fn last_still_ask(&self) -> Option<u64> {
+        self.air.last_ask.map(|a| a.0)
+    }
+
     /// The e2e's late still (PR 23): each still the engine gives is held back `ms` before the shell takes it, as on
     /// a screen where the capture is slow (0: as it comes).
     pub fn hold_stills(&mut self, ms: u64) {
@@ -4101,7 +4106,15 @@ impl Shell {
             }
             WebEvent::Still { tab, token, png } => match self.air.hold {
                 // The e2e's late still (PR 23): kept back as a slow engine would.
-                Some(d) => self.air.held.push((Instant::now() + d, tab, token, png)),
+                // Due `d` after its ask, on the clock the shell was given (the tick's `now`, a test's too).
+                Some(d) => {
+                    let asked = self
+                        .air
+                        .last_ask
+                        .filter(|a| a.0 == token)
+                        .map_or_else(Instant::now, |a| a.1);
+                    self.air.held.push((asked + d, tab, token, png));
+                }
                 None => self.still_arrived(&tab, token, png),
             },
             WebEvent::Key { key, .. } => {

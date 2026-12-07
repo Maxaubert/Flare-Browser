@@ -24,11 +24,18 @@ pub const TEXT_MAX_W: f32 = 312.0;
 
 /// A colour, RGB.
 pub type Rgb = [u8; 3];
+/// A colour with its alpha, RGBA (not premultiplied).
+pub type Rgba = [u8; 4];
 
-/// The hairline border: `Theme.divider` (`#ffffff12`) over the bubble's fill.
-pub fn border_over(fill: Rgb) -> Rgb {
-    let a = 0x12_u32;
-    fill.map(|c| u8::try_from((u32::from(c) * (255 - a) + 255 * a + 127) / 255).unwrap_or(255))
+/// The hairline border: `divider` (`Theme.divider`, `#ffffff12` in the dark theme) over the bubble's fill.
+pub fn border_over(fill: Rgb, divider: Rgba) -> Rgb {
+    let a = u32::from(divider[3]);
+    let mut out = fill;
+    for (k, c) in out.iter_mut().enumerate() {
+        let (f, d) = (u32::from(fill[k]), u32::from(divider[k]));
+        *c = u8::try_from((f * (255 - a) + d * a + 127) / 255).unwrap_or(255);
+    }
+    out
 }
 
 fn scale_of(scale: f32) -> f32 {
@@ -68,10 +75,16 @@ fn shadow_at(d: f32, sigma: f32) -> f32 {
 }
 
 /// The tooltip window's pixels: premultiplied BGRA rows top down, `(w + 2m)` by `(h + 2m)` (`m` from [`margin`]).
-/// `inner` is the bubble's box `w` by `h` as drawn (BGRA, its fill and its text; its alpha is ignored), `fill` the
-/// fill it was drawn on (for the border). The rounded bubble is opaque, its border a hairline inside its edge, the
+/// `inner` is the bubble's box `w` by `h` as drawn (BGRA, its fill and its text; its alpha is ignored), `border` the
+/// hairline's colour ([`border_over`]). The rounded bubble is opaque, its border a hairline inside its edge, the
 /// shadow below and around it. None when `inner` is not `w * h * 4` long or the box is empty.
-pub fn pixels(w: i32, h: i32, scale: f32, inner: &[u8], fill: Rgb) -> Option<(i32, i32, Vec<u8>)> {
+pub fn pixels(
+    w: i32,
+    h: i32,
+    scale: f32,
+    inner: &[u8],
+    border: Rgb,
+) -> Option<(i32, i32, Vec<u8>)> {
     let (uw, uh) = (usize::try_from(w).ok()?, usize::try_from(h).ok()?);
     if uw == 0 || uh == 0 || inner.len() != uw * uh * 4 {
         return None;
@@ -82,7 +95,6 @@ pub fn pixels(w: i32, h: i32, scale: f32, inner: &[u8], fill: Rgb) -> Option<(i3
     let mut out = vec![0u8; usize::try_from(fw).ok()? * usize::try_from(fh).ok()? * 4];
     let (bw, bh, r) = (w as f32, h as f32, RADIUS * s);
     let (drop, sigma, line) = (SHADOW_DROP * s, SHADOW_BLUR * s / 2.0, hair(scale));
-    let border = border_over(fill);
     for y in 0..fh {
         for x in 0..fw {
             let (px, py) = (x as f32 + 0.5 - m as f32, y as f32 + 0.5 - m as f32);
@@ -123,6 +135,7 @@ mod tests {
     use super::*;
 
     const FILL: Rgb = [0x1f, 0x1f, 0x1e];
+    const DIVIDER: Rgba = [0xff, 0xff, 0xff, 0x12];
 
     fn at(px: &[u8], fw: i32, x: i32, y: i32) -> [u8; 4] {
         let i = usize::try_from((y * fw + x) * 4).unwrap();
@@ -140,7 +153,8 @@ mod tests {
     #[test]
     fn the_bubble_is_opaque_with_a_border_and_a_shadow_below() {
         let (w, h) = (80, 24);
-        let (fw, fh, px) = pixels(w, h, 1.0, &inner(w, h), FILL).expect("pixels");
+        let b = border_over(FILL, DIVIDER);
+        let (fw, fh, px) = pixels(w, h, 1.0, &inner(w, h), b).expect("pixels");
         let m = margin(1.0);
         assert_eq!((fw, fh), (w + 2 * m, h + 2 * m));
         // Inside: the fill, opaque (GDI's zero alpha is not kept).
@@ -149,7 +163,6 @@ mod tests {
             [FILL[2], FILL[1], FILL[0], 255]
         );
         // The border: the first row inside the top edge is the hairline's colour.
-        let b = border_over(FILL);
         assert_eq!(at(&px, fw, m + 40, m), [b[2], b[1], b[0], 255]);
         // The shadow: darker below than above, nothing at the window's edge.
         let below = at(&px, fw, m + 40, m + h + 6)[3];
@@ -172,13 +185,24 @@ mod tests {
     }
 
     #[test]
+    fn the_border_is_the_themes_divider_over_the_fill() {
+        assert_eq!(border_over([0, 0, 0], DIVIDER), [18, 18, 18]);
+        // A light theme's dark divider darkens the fill; no alpha leaves the fill.
+        assert_eq!(
+            border_over([255, 255, 255], [0, 0, 0, 0x12]),
+            [237, 237, 237]
+        );
+        assert_eq!(border_over(FILL, [255, 0, 0, 0]), FILL);
+        assert_eq!(border_over(FILL, [9, 8, 7, 255]), [9, 8, 7]);
+    }
+
+    #[test]
     fn the_margin_and_the_hairline_follow_the_scale() {
         assert_eq!(margin(1.0), 30);
         assert_eq!(margin(2.25), 68);
         assert_eq!(margin(f32::NAN), 30);
         assert!((hair(2.25) - 2.0).abs() < f32::EPSILON);
         assert!((hair(1.5) - 1.0).abs() < f32::EPSILON);
-        assert_eq!(border_over([0, 0, 0]), [18, 18, 18]);
     }
 
     #[test]

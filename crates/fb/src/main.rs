@@ -28,6 +28,7 @@ mod page_look;
 mod png_image;
 mod popup_frame;
 // The version resource text is built by `build.rs`; its tests run here.
+mod click_guard;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
@@ -496,6 +497,8 @@ struct Ctl {
     tip_timer: slint::Timer,
     /// The tooltip's own window while one shows (PR 23, [`tip_window`]): above the page's view, so the page stays live.
     tip_window: Option<tip_window::TipWindow>,
+    /// The page area's click guard while the shown view waits for its still ([`click_guard`]).
+    click_guard: Option<click_guard::ClickGuard>,
     /// The centered bar's fade-out (PR 13): its end brings the live page back.
     omni_timer: slint::Timer,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
@@ -1074,6 +1077,33 @@ impl Ctl {
         }
     }
 
+    /// The click guard follows the shell's phase (PR 23 review): up over the page area while the shown view waits
+    /// for its still, gone at once otherwise. A guard left behind would leave the page dead to clicks, so it is
+    /// looked at on every sync and every 50 ms.
+    fn sync_click_guard(&mut self, app: &AppWindow) {
+        if !click_guard::wanted(self.shell.phase()) {
+            if self.click_guard.take().is_some() {
+                self.write_state();
+            }
+            return;
+        }
+        let p = page_rect(app);
+        let area = (p.x, p.y, p.w, p.h);
+        if let Some(g) = self.click_guard.as_mut() {
+            if !g.follow(self.hwnd, area) {
+                self.click_guard = None;
+            }
+            return;
+        }
+        match click_guard::ClickGuard::show(self.hwnd, area) {
+            Ok(g) => {
+                self.click_guard = Some(g);
+                self.write_state();
+            }
+            Err(why) => log::warn!("the page area's click guard could not show: {why}"),
+        }
+    }
+
     /// Hands what the shell wants of the ad blocker to its thread.
     fn dispatch_adblock(&mut self) {
         for op in self.shell.take_adblock_ops() {
@@ -1311,6 +1341,7 @@ impl Ctl {
             return;
         };
         self.sync_popup_frame(app.window().scale_factor());
+        self.sync_click_guard(&app);
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
         let rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
@@ -1803,6 +1834,10 @@ impl Ctl {
                     (f(p.x), f(p.y), f(p.w), f(p.h)),
                 )
             }),
+            click_guard: self
+                .click_guard
+                .as_ref()
+                .map_or(serde_json::Value::Null, |g| g.facts(self.hwnd)),
             ext_get_btn: [
                 app.get_ext_get_x(),
                 app.get_ext_get_y(),
@@ -1970,6 +2005,10 @@ impl Ctl {
         if self.shell.dragging() || app.get_menu_open() || self.shell.ext_popup_open() {
             return;
         }
+        // No tooltip while another app is in front (its rest may end after an Alt+Tab).
+        if !tip_window::may_show(self.e2e, self.hwnd, tip_window::foreground_root()) {
+            return;
+        }
         self.close_tip_window();
         let scale = app.window().scale_factor();
         let size = app.window().size().to_logical(scale);
@@ -1983,9 +2022,16 @@ impl Ctl {
         );
         // The bubble in its own window (PR 23): drawn at the window's scale, above the page's view.
         let theme = app.global::<Theme>();
+        let divider = theme.get_divider();
         let look = tip_window::Look {
             fill: rgb_of(theme.get_side_flat()),
             ink: rgb_of(theme.get_text()),
+            divider: [
+                divider.red(),
+                divider.green(),
+                divider.blue(),
+                divider.alpha(),
+            ],
             font: theme.get_font_ui().to_string(),
         };
         let shown = tip_window::Bubble::draw(&text, &look, scale).and_then(|b| {
@@ -2009,6 +2055,11 @@ impl Ctl {
         let (tx, ty) = tip_place((x, y, w, h), (bw, bh), window);
         let m = TIP_MARGIN;
         if overlaps((tx - m, ty - m, bw + 2.0 * m, bh + 2.0 * m), area) {
+            // A bubble already shown would keep its old place with the new text.
+            if app.get_tip_shown() {
+                app.set_tip_shown(false);
+                self.write_state();
+            }
             return;
         }
         app.set_tip_x(tx);
@@ -2545,7 +2596,6 @@ fn key_event_in(w: &slint::Window, text: slint::SharedString) {
     w.dispatch_event(WindowEvent::KeyReleased { text });
 }
 
-/// A left click at a logical point of the window, through the window (e2e).
 /// The pointer onto the window's point (x, y), logical pixels, resting there (e2e): it leaves the window first and
 /// comes onto the point a moment later, so what is there sees it come (a click may have left it there). A hover's
 /// `changed over` (a tooltip) runs at a frame: one is asked for each time, as a person's pointer does by drawing the
@@ -2565,6 +2615,7 @@ fn hover_at(app: &AppWindow, x: f32, y: f32) {
     });
 }
 
+/// A left click at a logical point of the window, through the window (e2e).
 fn click_at(app: &AppWindow, x: f32, y: f32) {
     use slint::platform::{PointerEventButton, WindowEvent};
     let position = slint::LogicalPosition::new(x, y);
@@ -3773,6 +3824,7 @@ fn start(
         tip_want: None,
         tip_timer: slint::Timer::default(),
         tip_window: None,
+        click_guard: None,
         omni_timer: slint::Timer::default(),
         front: None,
         cmd_done: 0,
@@ -3940,14 +3992,21 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
             with_ctl(move |c| {
                 if c.shell.tick(Instant::now()) {
                     c.sync();
+                } else if let Some(app) = c.app.upgrade() {
+                    // The click guard follows the phase, and the page area as the window moves.
+                    c.sync_click_guard(&app);
                 }
                 // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
                 if c.shell.take_popup_focus() {
                     c.apply(vec![UiAct::FocusPopup]);
                 }
                 // The tooltip's window does not follow the main window: a move the window's events did not tell
-                // (PR 23) ends it too.
-                if c.tip_window.as_ref().is_some_and(|t| t.owner_moved(c.hwnd)) {
+                // (PR 23) ends it too. So does another app in front: while the page holds the keys, the window's
+                // own `Focused(false)` came long before, so an Alt+Tab tells it nothing.
+                if c.tip_window.as_ref().is_some_and(|t| {
+                    t.owner_moved(c.hwnd)
+                        || !tip_window::may_show(e2e, c.hwnd, tip_window::foreground_root())
+                }) {
                     c.hide_tip();
                 }
                 if !e2e && c.shell.walking() && !ctrl_held() {
