@@ -100,26 +100,49 @@ pub fn has_focus(hwnd: isize) -> bool {
     unsafe { GetFocus() as isize == hwnd }
 }
 
-/// Makes the planned calls for `hwnd`. Call on the thread that owns the window.
+/// Makes the planned calls for `hwnd`. Call on the thread that owns the window. Gives the last error of a call that
+/// failed, if one did (0 when all ran).
 #[cfg(windows)]
-pub fn apply(hwnd: isize, ops: &[CaretOp]) {
+pub fn apply(hwnd: isize, ops: &[CaretOp]) -> u32 {
+    use windows_sys::Win32::Foundation::GetLastError;
+    let mut failed = 0;
     for op in ops {
         // SAFETY: plain calls on the caller's own window and thread; a stale handle or a missing caret just fails.
         unsafe {
-            match *op {
+            let ok = match *op {
                 CaretOp::Create { h } => {
-                    if CreateCaret(hwnd as HWND, std::ptr::null_mut(), CARET_W, h) != 0 {
+                    let ok = CreateCaret(hwnd as HWND, std::ptr::null_mut(), CARET_W, h) != 0;
+                    if ok {
                         HideCaret(hwnd as HWND);
                     }
+                    ok
                 }
-                CaretOp::Move { x, y } => {
-                    SetCaretPos(x, y);
-                }
-                CaretOp::Destroy => {
-                    DestroyCaret();
-                }
+                CaretOp::Move { x, y } => SetCaretPos(x, y) != 0,
+                CaretOp::Destroy => DestroyCaret() != 0 || matches!(*op, CaretOp::Destroy),
+            };
+            if !ok {
+                failed = GetLastError().max(1);
             }
         }
+    }
+    failed
+}
+
+/// What this thread's caret is, as Windows has it (`GetGUIThreadInfo`, what a magnifier reads): its window and
+/// rectangle (left, top, right, bottom, client px). None when the call fails.
+#[cfg(windows)]
+pub fn read_own() -> Option<(isize, [i32; 4])> {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo};
+    // SAFETY: a zeroed GUITHREADINFO with its size set is what the call asks for.
+    unsafe {
+        let mut g: GUITHREADINFO = std::mem::zeroed();
+        g.cbSize = u32::try_from(size_of::<GUITHREADINFO>()).unwrap_or(0);
+        if GetGUIThreadInfo(GetCurrentThreadId(), &mut g) == 0 {
+            return None;
+        }
+        let r = g.rcCaret;
+        Some((g.hwndCaret as isize, [r.left, r.top, r.right, r.bottom]))
     }
 }
 

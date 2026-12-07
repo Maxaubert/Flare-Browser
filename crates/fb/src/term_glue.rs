@@ -69,6 +69,8 @@ struct CaretGlue {
     rect: Option<(i32, i32, i32)>,
     /// The place given at the last sync.
     last: Option<(i32, i32, i32)>,
+    /// The last error of a caret call that failed (0: none), for the e2e.
+    error: u32,
 }
 
 impl TermUi {
@@ -372,7 +374,10 @@ impl Ctl {
             return;
         };
         if self.e2e {
-            fb_win::window_park::make_unfocusable(hwnd);
+            // Under `--e2e-focus` (a hidden desktop) it takes the keys for real, as the main window does.
+            if !self.real_focus {
+                fb_win::window_park::make_unfocusable(hwnd);
+            }
             fb_win::window_park::park(hwnd);
         } else {
             fb_win::dwm::set_immersive_dark(hwnd, true);
@@ -387,11 +392,19 @@ impl Ctl {
             return;
         }
         if let Some(w) = self.term.window.as_ref() {
+            if self.real_focus
+                && let Some(h) = hwnd_of_window(w.window())
+            {
+                // SAFETY: SetFocus on our own live window, from its own thread.
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(h as *mut _);
+                }
+            }
             w.invoke_focus_term();
             return;
         }
         if let Some(app) = self.app.upgrade() {
-            if !self.e2e {
+            if self.real_focus {
                 // SAFETY: SetFocus on our own live window, from its own thread.
                 unsafe {
                     windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.hwnd as *mut _);
@@ -708,8 +721,9 @@ impl Ctl {
 
     /// The hidden system caret at the cursor's cell, in the window that shows the panel, while the terminal has the
     /// keys there (Slint's focus on the body, and Windows' focus on that window: never while the page, the address
-    /// bar or the find row has them). Destroyed otherwise. Under the e2e the window is never focused (it is parked
-    /// and unfocusable), so Slint's focus alone counts; Flare's own test shows the caret is made all the same.
+    /// bar or the find row has them). Destroyed otherwise. A plain e2e run's window is never focused (it is parked
+    /// and unfocusable), so there Slint's focus alone counts; Windows then refuses the caret (`SetCaretPos` is
+    /// denied to a thread whose window does not have the keys), which `error` in the e2e state shows.
     pub(crate) fn sync_caret(&mut self) {
         let want = self.caret_want();
         // The e2e state is written again when the caret moved or went (a focus change prints nothing).
@@ -734,7 +748,11 @@ impl Ctl {
         c.hwnd = Some(hwnd);
         let mut ops = c.plan.focus(true);
         ops.extend(c.plan.place(x, y, h));
-        fb_win::system_caret::apply(hwnd, &ops);
+        let err = fb_win::system_caret::apply(hwnd, &ops);
+        if err != 0 {
+            c.error = err;
+            log::warn!("the terminal's caret: a call failed ({err})");
+        }
     }
 
     /// Where the caret goes now: the window and the cell's place in its client area. The hold reads the tab's
@@ -789,7 +807,9 @@ impl Ctl {
                 )
             }
         };
-        if !focused || !(self.e2e || fb_win::system_caret::has_focus(hwnd)) {
+        // Windows' focus counts only where the window takes the keys for real (a normal run, or `--e2e-focus` on a
+        // hidden desktop): a plain e2e run's parked window never has it.
+        if !focused || (self.real_focus && !fb_win::system_caret::has_focus(hwnd)) {
             return None;
         }
         let row = view_row(held.line, offset, rows);
@@ -824,6 +844,10 @@ impl Ctl {
             "cell": c.cell.map(|(r, col)| [r, col]),
             "rect": c.rect.map(|(x, y, h)| [x, y, h]),
             "cursor": cursor,
+            "error": c.error,
+
+            // What Windows has for this thread's caret (its window and rectangle), read in the app.
+            "system": fb_win::system_caret::read_own().map(|(h, r)| serde_json::json!({"hwnd": h, "rect": r})),
         })
     }
 
