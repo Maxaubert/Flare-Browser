@@ -62,6 +62,8 @@ pub struct TermUi {
     /// at the quit (review of PR 28, 6: a write per keystroke on the UI thread).
     custom_unsaved: bool,
     custom_save: slint::Timer,
+    /// The panel was made at launch, hidden (PR 30), for the e2e.
+    pub prestarted: bool,
 }
 
 /// How long the command field rests before its text is written to `settings.json`.
@@ -129,6 +131,7 @@ impl TermUi {
             start_note: None,
             custom_unsaved: false,
             custom_save: slint::Timer::default(),
+            prestarted: false,
         }
     }
 }
@@ -305,35 +308,73 @@ impl Ctl {
         }
     }
 
+    /// The panel, its first tab, the helper and the timer, made once: at the first open, or at launch in the
+    /// background ([`Ctl::prestart_terminal`]). `body` is the body's size in device pixels the first tab's grid
+    /// takes (None: the open sizes it).
+    fn make_terminal(&mut self, app: &AppWindow, body: Option<(u32, u32)>) {
+        let t0 = Instant::now();
+        // The helper first: the first shell gets its environment.
+        self.term.helper.start();
+        let mut panel = Panel::new(app.window().scale_factor(), self.e2e);
+        if let Some((w, h)) = body {
+            panel.set_body(w, h);
+        }
+        if let Err(e) = panel.new_tab(self.term.prefs.start_cmd()) {
+            log::warn!("the terminal: {e}");
+        }
+        self.term.panel = Some(panel);
+        log::info!("the terminal panel was made in {:?}", t0.elapsed());
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::Repeated, TICK, || {
+            with_ctl(Ctl::term_tick);
+        });
+        self.term.timer = Some(timer);
+        app.set_term_tabs(slint::ModelRc::from(Rc::clone(&self.term.tabs_model)));
+    }
+
+    /// At launch (PR 30; Max, 2026-12-07: "maybe open it in the background immediately on browser launch"): when new
+    /// tabs start a tool (Claude, Codex, Antigravity or the person's command), the panel and its first tab are made
+    /// hidden, so the tool is up when the panel first opens. The shell only starts nothing (spec 10.1, lever 5). The
+    /// panel stays closed: nothing is placed, nothing takes the keys, no window is made.
+    pub(crate) fn prestart_terminal(&mut self) {
+        if self.term.panel.is_some() || self.term.prefs.start_cmd().is_none() || self.ending {
+            return;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+        let (lw, lh) = self.term.dock.body_when_open(area);
+        let scale = app.window().scale_factor().max(0.1);
+        let body = (
+            (lw * scale).round().max(0.0) as u32,
+            (lh * scale).round().max(0.0) as u32,
+        );
+        log::info!("the terminal starts in the background ({body:?} device px)");
+        self.make_terminal(&app, Some(body));
+        self.term.prestarted = true;
+        self.set_tick_rate();
+        self.write_state();
+    }
+
     fn show_terminal(&mut self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         if self.term.panel.is_none() {
-            let t0 = Instant::now();
-            // The helper first: the first shell gets its environment.
-            self.term.helper.start();
-            let mut panel = Panel::new(app.window().scale_factor(), self.e2e);
-            if let Err(e) = panel.new_tab(self.term.prefs.start_bytes()) {
-                log::warn!("the terminal: {e}");
-            }
-            self.term.panel = Some(panel);
-            log::info!("the terminal panel was made in {:?}", t0.elapsed());
-            let timer = slint::Timer::default();
-            timer.start(slint::TimerMode::Repeated, TICK, || {
-                with_ctl(Ctl::term_tick);
-            });
-            self.term.timer = Some(timer);
-            app.set_term_tabs(slint::ModelRc::from(Rc::clone(&self.term.tabs_model)));
+            self.make_terminal(&app, None);
         } else if self.term.panel.as_ref().is_some_and(|p| p.tabs.is_empty())
             && let Some(p) = self.term.panel.as_mut()
-            && let Err(e) = p.new_tab(self.term.prefs.start_bytes())
+            && let Err(e) = p.new_tab(self.term.prefs.start_cmd())
         {
             log::warn!("the terminal: {e}");
         }
         let place = self.term.dock.place;
         self.term.dock.move_to(place);
         self.place_terminal();
+        // The tab row and the loading cover as they are now, before the first frame (a cover that ended while the
+        // panel was hidden is not shown for a tick).
+        self.term_rows();
         self.focus_terminal();
         self.set_tick_rate();
     }
@@ -596,6 +637,10 @@ impl Ctl {
             return;
         };
         let mut changed = panel.drop_ended();
+        // A tab waiting for its tool (PR 30): its cover goes once the tool drew (looked at hidden too, at the slow rate).
+        if panel.any_loading() && panel.loading_tick(now) {
+            changed = true;
+        }
         if panel.tabs.is_empty() && self.term.dock.open {
             // The last shell was ended (`exit`): the panel hides; the next open starts a new one.
             self.term.dock.open = false;
@@ -684,15 +729,18 @@ impl Ctl {
         let readout = panel.find_readout();
         let find_open = panel.find_open;
         let owned = panel.mouse_owned();
+        let loading = panel.loading_label();
         match self.term.window.as_ref() {
             Some(win) => {
                 win.set_mouse_owned(owned);
+                win.set_loading(loading.into());
                 win.set_status(status.into());
                 win.set_find_open(find_open);
                 win.set_find_readout(readout.into());
             }
             None => {
                 app.set_term_mouse_owned(owned);
+                app.set_term_loading(loading.into());
                 app.set_term_status(status.into());
                 app.set_term_find_open(find_open);
                 app.set_term_find_readout(readout.into());
@@ -822,7 +870,7 @@ impl Ctl {
     }
 
     pub(crate) fn term_new_tab(&mut self) {
-        let start = self.term.prefs.start_bytes();
+        let start = self.term.prefs.start_cmd();
         if let Some(panel) = self.term.panel.as_mut()
             && let Err(e) = panel.new_tab(start)
         {
@@ -1237,6 +1285,12 @@ impl Ctl {
         });
         serde_json::json!({
             "made": self.term.panel.is_some(),
+            // Made at launch in the background (PR 30), and the loading cover's text as the window shows it.
+            "prestarted": self.term.prestarted,
+            "cover": match self.term.window.as_ref() {
+                Some(w) => w.get_loading().to_string(),
+                None => app.get_term_loading().to_string(),
+            },
             "helper": self.term.helper.json(),
             "open": self.term.dock.open,
             "place": self.term.dock.place.word(),

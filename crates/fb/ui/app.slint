@@ -422,6 +422,8 @@ export component AppWindow inherits Window {
     in-out property <string> term-find-query;
     in property <string> term-find-readout;
     in property <string> term-status;
+    // The terminal's loading cover (PR 30): "Starting <tool>...", "" for none.
+    in property <string> term-loading;
     in property <length> page-box-x;
     in property <length> page-box-y;
     in property <length> page-box-w: 100px;
@@ -991,6 +993,7 @@ export component AppWindow inherits Window {
                     find-query <=> root.term-find-query;
                     find-readout: root.term-find-readout;
                     status: root.term-status;
+        loading: root.term-loading;
                     key(t, c, s, a) => { return root.term-key(t, c, s, a); }
                     pick-tab(i) => { root.term-pick-tab(i); }
                     close-tab(i) => { root.term-close-tab(i); }

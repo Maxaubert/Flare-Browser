@@ -48,6 +48,7 @@ mod term_caret;
 mod term_glue;
 mod term_mouse;
 mod term_prefs;
+mod term_ready;
 mod tip_window;
 mod toolbar;
 mod toolbar_glue;
@@ -3151,6 +3152,9 @@ fn animations_off() -> bool {
     ok != 0 && on == 0
 }
 
+/// How long after the start the terminal's first tab starts in the background, when new tabs start a tool (PR 30).
+const PRESTART_AFTER: Duration = Duration::from_millis(1500);
+
 /// What lives as long as the event loop: the timers and the hand-off pipe.
 struct Live {
     _timers: Vec<slint::Timer>,
@@ -4296,6 +4300,9 @@ fn start(
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().sync();
 
+    // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
+    // so the window and the page come first.
+    slint::Timer::single_shot(PRESTART_AFTER, || with_ctl(Ctl::prestart_terminal));
     let timers = start_timers(app, e2e);
     let server = serve_hand_off(instance);
     Ok(Live {

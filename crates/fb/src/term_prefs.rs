@@ -130,6 +130,14 @@ impl TermPrefs {
         self.command().map(|c| format!("{c}\r").into_bytes())
     }
 
+    /// What a new tab starts with, with the tool's name for its loading cover (PR 30).
+    pub fn start_cmd(&self) -> Option<crate::term::StartCmd> {
+        self.start_bytes().map(|bytes| crate::term::StartCmd {
+            bytes,
+            name: self.start.tool_name().map(str::to_string),
+        })
+    }
+
     /// The key's name as the page shows it.
     pub fn key_label(&self) -> String {
         keymap::key_name(&self.key).unwrap_or_else(|| "Ctrl+`".to_string())
@@ -209,6 +217,23 @@ mod tests {
             Some(b"echo a echo b\r".to_vec()),
             "one line only: a line break cannot run a second command"
         );
+    }
+
+    #[test]
+    fn the_start_names_its_tool_for_the_loading_cover() {
+        let mut p = TermPrefs::default();
+        assert_eq!(p.start_cmd(), None, "the shell only: no start, no cover");
+        p.start = StartWith::Agy;
+        let s = p.start_cmd().expect("a start");
+        assert_eq!(
+            (s.bytes, s.name.as_deref()),
+            (b"agy\r".to_vec(), Some("Antigravity"))
+        );
+        p.start = StartWith::Claude;
+        assert_eq!(p.start_cmd().unwrap().name.as_deref(), Some("Claude"));
+        p.start = StartWith::Custom;
+        p.custom = "aider".into();
+        assert_eq!(p.start_cmd().unwrap().name.as_deref(), Some("your command"));
     }
 
     #[test]
