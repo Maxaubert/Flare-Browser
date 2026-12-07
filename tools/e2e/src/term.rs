@@ -34,7 +34,7 @@ const WAIT: Duration = Duration::from_secs(30);
 /// What `echo` prints.
 const MARK: &str = "fb-ok";
 
-fn term(s: &Value) -> &Value {
+pub(crate) fn term(s: &Value) -> &Value {
     &s["term"]
 }
 
@@ -50,7 +50,7 @@ fn shell_pid(s: &Value) -> u64 {
 }
 
 /// The screen's rows of the tab in front.
-fn screen(s: &Value) -> Vec<String> {
+pub(crate) fn screen(s: &Value) -> Vec<String> {
     panel(s)["screen"]
         .as_array()
         .map(|a| {
@@ -62,12 +62,12 @@ fn screen(s: &Value) -> Vec<String> {
 }
 
 /// A row of the screen reads exactly `text` (trimmed).
-fn has_row(s: &Value, text: &str) -> bool {
+pub(crate) fn has_row(s: &Value, text: &str) -> bool {
     screen(s).iter().any(|r| r.trim() == text)
 }
 
 /// The panel has a tab whose shell started and drew something.
-fn shell_ready(s: &Value) -> bool {
+pub(crate) fn shell_ready(s: &Value) -> bool {
     shell_pid(s) > 0 && screen(s).iter().any(|r| !r.trim().is_empty())
 }
 
@@ -111,7 +111,7 @@ fn job_named(run: &Run, name: &str) -> Result<Vec<u32>, String> {
 }
 
 /// Starts a run on the boot page and waits for it.
-fn start(ctx: &Ctx) -> Result<Run, String> {
+pub(crate) fn start(ctx: &Ctx) -> Result<Run, String> {
     let mut run = Run::start(ctx, &format!("{}/boot", ctx.base))?;
     let s = run.wait_for("the boot page", Duration::from_secs(45), |s| {
         s["loaded"].as_u64().unwrap_or(0) >= 1
@@ -121,7 +121,7 @@ fn start(ctx: &Ctx) -> Result<Run, String> {
 }
 
 /// Ctrl+` through the app's key handler, then the first prompt.
-fn open(run: &mut Run) -> Result<Value, String> {
+pub(crate) fn open(run: &mut Run) -> Result<Value, String> {
     run.key("ctrl+`")?;
     let s = run.wait_for("the terminal's first prompt", SHELL_WAIT, shell_ready)?;
     if term(&s)["open"] != true {
@@ -132,7 +132,7 @@ fn open(run: &mut Run) -> Result<Value, String> {
 
 /// Types `line` and Enter into the window that holds the keys (real Slint key events), and waits for a row that
 /// reads exactly `want`.
-fn run_line(run: &mut Run, line: &str, want: &str) -> Result<Value, String> {
+pub(crate) fn run_line(run: &mut Run, line: &str, want: &str) -> Result<Value, String> {
     run.cmd(json!({"do": "term-focus"}))?;
     run.cmd(json!({"do": "type-here", "text": line}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;

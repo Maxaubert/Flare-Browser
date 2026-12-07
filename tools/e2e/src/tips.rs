@@ -186,7 +186,7 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
             x = next.max(x + 8.0);
         }
     }
-    for want in ["Ad blocking", "Downloads", "Extensions"] {
+    for want in ["Settings (Ctrl+,)", "Downloads"] {
         check(
             seen.iter().any(|t| t == want),
             &format!("the \"{want}\" icon's tooltip showed ({seen:?})"),
@@ -194,9 +194,9 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
         )?;
     }
     check(
-        over_page.iter().any(|t| t == "Ad blocking"),
+        over_page.iter().any(|t| t == "Settings (Ctrl+,)"),
         &format!(
-            "the shield's tooltip reaches over the page area, as on Max's screen ({over_page:?})"
+            "the settings cog's tooltip reaches over the page area, as on Max's screen ({over_page:?})"
         ),
         &Value::Null,
     )?;

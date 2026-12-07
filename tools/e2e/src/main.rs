@@ -26,6 +26,7 @@ mod pages_nav;
 mod popup_size;
 mod server;
 mod session;
+mod settings_cog;
 mod shots;
 mod sleep;
 mod store;
@@ -214,6 +215,14 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-acts", term::acts, Needs::Nothing),
     ("term-glow", term::glow_turn, Needs::Nothing),
     ("term-caret", term::caret_follow, Needs::Nothing),
+    ("settings-cog", settings_cog::cog_page, Needs::Nothing),
+    ("settings-term-key", settings_cog::term_key, Needs::Nothing),
+    (
+        "settings-term-start",
+        settings_cog::term_start,
+        Needs::Nothing,
+    ),
+    ("term-dock-list", settings_cog::dock_list, Needs::Nothing),
     ("sleep-levels", sleep::levels, Needs::Nothing),
     ("sleep-download", sleep::download, Needs::Nothing),
     ("sleep-ram", sleep::ram, Needs::Nothing),

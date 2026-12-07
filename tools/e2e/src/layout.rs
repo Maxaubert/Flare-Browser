@@ -61,7 +61,7 @@ fn page_start(s: &Value) -> f64 {
 }
 
 /// Resizes the window to `lw` x `lh` logical pixels and waits for it.
-fn resize(run: &mut Run, lw: f64, lh: f64) -> Result<Value, String> {
+pub(crate) fn resize(run: &mut Run, lw: f64, lh: f64) -> Result<Value, String> {
     let scale = run
         .state()
         .and_then(|s| s["ui"]["scale"].as_f64())
@@ -521,54 +521,57 @@ fn box_inside(b: &Value, outer: &Value) -> bool {
         && y + h <= oy + oh + SLACK
 }
 
-/// Opens the folded "Dock" chip's menu with a click on the chip, and checks it lies inside the panel.
+/// Opens the dock button's list (PR 28) with a click on the button, and checks it lies inside the panel.
 fn open_dock_menu(run: &mut Run, name: &str) -> Result<Value, String> {
     let s = run.state().ok_or("no state")?;
     let c = &lay(&s)["dock_chip"];
     let (x, y) = (f(&c[0]) + f(&c[2]) / 2.0, f(&c[1]) + f(&c[3]) / 2.0);
     run.cmd(json!({"do": "click-at", "x": x.round() as i64, "y": y.round() as i64}))?;
-    let s = run.wait_for(&format!("{name}: the Dock menu"), WAIT, |s| {
+    let s = run.wait_for(&format!("{name}: the dock list"), WAIT, |s| {
         f(&lay(s)["term_menu"][2]) > 0.0
     })?;
     let l = lay(&s);
     check(
         box_inside(&l["term_menu"], &l["term"]),
         &format!(
-            "{name}: the Dock menu {} is inside the panel {} (its items scroll: {})",
-            l["term_menu"], l["term"], l["term_menu_scrolls"]
+            "{name}: the dock list {} is inside the panel {} (a row: {})",
+            l["term_menu"], l["term"], l["term_menu_across"]
         ),
         &s,
     )?;
     Ok(s)
 }
 
-/// The folded dock chips on the smallest window (review of PR 20, 7): they are folded, the Dock chip's menu opens
-/// inside the panel, its "Bottom" docks the panel at the bottom; there, folded again, the menu stays inside the lower
-/// panel; and a panel hidden with its menu open shows no menu when it comes back.
+/// The middle of item `k` of the dock list (Right, Bottom, Left, Detached), in window coordinates: a column of
+/// items, or a row of four in a low panel, 4 px in from the list's edge.
+pub fn dock_item(l: &Value, k: usize) -> (f64, f64) {
+    let m = &l["term_menu"];
+    let (mx, my, mw, mh) = (f(&m[0]), f(&m[1]), f(&m[2]), f(&m[3]));
+    let (iw, ih) = (f(&l["term_menu_item"][0]), f(&l["term_menu_item"][1]));
+    let k = k as f64;
+    if l["term_menu_across"] == true {
+        (mx + 4.0 + k * iw + iw / 2.0, my + mh / 2.0)
+    } else {
+        (mx + mw / 2.0, my + 4.0 + k * ih + ih / 2.0)
+    }
+}
+
+/// The dock button on the smallest window (review of PR 20, 7; one button since PR 28): its list opens inside the
+/// panel, its "Bottom" docks the panel at the bottom; there the list stays inside the lower panel (a row when the
+/// panel is too low for the column); and a panel hidden with its list open shows no list when it comes back.
 fn check_dock_menu(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
-    let s = run.state().ok_or("no state")?;
-    check(
-        lay(&s)["term_folded"] == true,
-        &format!("{name}: the terminal header's dock chips are folded"),
-        &s,
-    )?;
     let s = open_dock_menu(run, name)?;
     shot(run, dir, &format!("{name}-dock-menu"), "colours", true)?;
-    // "Bottom" is the third item: 4 px of padding, then 26 px a row.
+    let (x, y) = dock_item(lay(&s), 1);
     let m = &lay(&s)["term_menu"];
-    let (mx, my, mw, mh) = (f(&m[0]), f(&m[1]), f(&m[2]), f(&m[3]));
-    let y = my + 4.0 + 2.0 * 26.0 + 13.0;
     check(
-        y <= my + mh,
-        &format!(
-            "{name}: the menu's Bottom item ({y}) is in the menu ({my} to {})",
-            my + mh
-        ),
+        box_inside(&json!([x - 1.0, y - 1.0, 2.0, 2.0]), m),
+        &format!("{name}: the list's Bottom item ({x}, {y}) is in the list {m}"),
         &s,
     )?;
-    run.cmd(json!({"do": "click-at", "x": (mx + mw / 2.0).round() as i64, "y": y.round() as i64}))?;
+    run.cmd(json!({"do": "click-at", "x": x.round() as i64, "y": y.round() as i64}))?;
     let s = run.wait_for(
-        &format!("{name}: docked at the bottom from the menu"),
+        &format!("{name}: docked at the bottom from the list"),
         WAIT,
         |s| {
             s["term"]["place"] == "bottom"
@@ -577,23 +580,21 @@ fn check_dock_menu(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> 
         },
     )?;
     check_term_header(&s, &format!("{name}-bottom"))?;
-    if lay(&s)["term_folded"] == true {
-        let s = open_dock_menu(run, &format!("{name}-bottom"))?;
-        println!(
-            "  {name}-bottom: the Dock menu {} in a panel {} (its items scroll: {})",
-            lay(&s)["term_menu"],
-            lay(&s)["term"],
-            lay(&s)["term_menu_scrolls"]
-        );
-    } else {
-        // Open the menu where the chips fold: back to the right.
-        run.cmd(json!({"do": "term-dock", "place": "right"}))?;
-        run.wait_for(&format!("{name}: docked right again"), WAIT, |s| {
-            s["term"]["place"] == "right" && s["term"]["docked"] == true
-        })?;
-        open_dock_menu(run, name)?;
-    }
-    // Hidden with the menu open, then shown again: no menu.
+    let s = open_dock_menu(run, &format!("{name}-bottom"))?;
+    shot(
+        run,
+        dir,
+        &format!("{name}-bottom-dock-menu"),
+        "colours",
+        true,
+    )?;
+    println!(
+        "  {name}-bottom: the dock list {} in a panel {} (a row: {})",
+        lay(&s)["term_menu"],
+        lay(&s)["term"],
+        lay(&s)["term_menu_across"]
+    );
+    // Hidden with the list open, then shown again: no list.
     run.cmd(json!({"do": "term-hide"}))?;
     run.wait_for(&format!("{name}: the panel hidden"), WAIT, |s| {
         s["term"]["docked"] != true
@@ -605,14 +606,13 @@ fn check_dock_menu(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> 
     check(
         f(&lay(&s)["term_menu"][2]) <= 0.0,
         &format!(
-            "{name}: the panel came back without its menu ({})",
+            "{name}: the panel came back without its list ({})",
             lay(&s)["term_menu"]
         ),
         &s,
     )?;
     Ok(())
 }
-
 /// Installs the extension at `path` through the extensions page's field and its dialog's own Add button (the page is
 /// open), and waits until it is the `n`th, pinned to the toolbar.
 fn install(run: &mut Run, path: &str, n: usize) -> Result<(), String> {
@@ -807,40 +807,37 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
             )?;
         }
         if name == "min" {
-            // The sidebar's top holds fewer than three: the rest are left out, and the place of the first one left
-            // out opens no popup (the Extensions button sits there now).
+            // The sidebar's top holds what fits (PR 28: three tools since the cog took the shield's and the
+            // extensions' places, so three pinned buttons fit): at least two. One left out opens no popup from its
+            // place (another button sits there).
             check(
-                shown == 2,
+                shown >= 2,
                 &format!(
-                    "{name}: {shown} of {pinned} pinned buttons shown in the sidebar's top, want 2"
+                    "{name}: {shown} of {pinned} pinned buttons shown in the sidebar's top, want 2 or more"
                 ),
                 &s,
             )?;
-            let log = |s: &Value| s["extensions"]["popup_log"].as_array().map_or(0, Vec::len);
-            let logged = log(&s);
-            run.cmd(json!({"do": "ext-action", "index": shown}))?;
-            std::thread::sleep(Duration::from_millis(300));
-            run.cmd(
-                json!({"do": "snapshot", "path": dir.join("min-hidden-pin.png").to_string_lossy()}),
-            )?;
-            std::thread::sleep(Duration::from_millis(300));
-            // The click landed: it reached the Extensions button that sits there now (its page opens), not a popup.
-            let s = run.wait_for(
-                &format!("{name}: the extensions page from a click on the left-out button's place"),
-                WAIT,
-                |s| s["extensions"]["open"] == true,
-            )?;
-            check(
-                s["extensions"]["popup"].is_null() && log(&s) == logged,
-                &format!(
-                    "{name}: a click where the left-out button {shown} would be opened no popup"
-                ),
-                &s,
-            )?;
-            run.cmd(json!({"do": "ext-close"}))?;
-            run.wait_for(&format!("{name}: the extensions page closed"), WAIT, |s| {
-                s["extensions"]["open"] != true && s["overlay"]["phase"] == "live"
-            })?;
+            if shown < pinned {
+                let log = |s: &Value| s["extensions"]["popup_log"].as_array().map_or(0, Vec::len);
+                let logged = log(&s);
+                run.cmd(json!({"do": "ext-action", "index": shown}))?;
+                std::thread::sleep(Duration::from_millis(600));
+                let s = run.state().ok_or("no state")?;
+                check(
+                    s["extensions"]["popup"].is_null() && log(&s) == logged,
+                    &format!(
+                        "{name}: a click where the left-out button {shown} would be opened no popup"
+                    ),
+                    &s,
+                )?;
+                // Whatever sits there may have opened a page: back to the page.
+                if !s["internal_page"].is_null() {
+                    run.key("escape")?;
+                }
+                run.wait_for(&format!("{name}: the page live again"), WAIT, |s| {
+                    s["internal_page"].is_null() && s["overlay"]["phase"] == "live"
+                })?;
+            }
         }
         shot(&mut run, &dir, &format!("{name}-main"), "colours", true)?;
         check_find(&mut run, &dir, name)?;
