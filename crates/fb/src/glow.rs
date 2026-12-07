@@ -305,6 +305,8 @@ impl Glow {
         let (op, r) = self.fade(now);
         self.phase = Phase::Leaving { since: now, op, r };
         self.grown_until = f64::NEG_INFINITY;
+        // An action still running when the turn ended is not carried into the next turn (it would swell at once).
+        self.busy = false;
         self.ended = why;
     }
 
@@ -315,16 +317,18 @@ impl Glow {
         }
         self.phase = Phase::Off;
         self.level = 0.0;
+        self.busy = false;
+        self.grown_until = f64::NEG_INFINITY;
         self.last_frame = None;
     }
 
-    /// A request of the helper came (anything but `hello`, `page`, `turn`): the turn is on, and a request answered
-    /// at once grows the rings for [`PULSE_S`].
+    /// A request of the helper came (anything but `hello`, `page`, `turn`): the turn is on, and the rings grow for
+    /// at least [`HOLD_S`] (an action that starts and ends between two frames is still seen), a request answered at
+    /// once for [`PULSE_S`].
     pub fn request(&mut self, now: f64, instant: bool) {
         self.turn_start(now);
-        if instant {
-            self.grown_until = self.grown_until.max(now + PULSE_S);
-        }
+        let hold = if instant { PULSE_S } else { HOLD_S };
+        self.grown_until = self.grown_until.max(now + hold);
     }
 
     /// The target of the level at `now`: 1 while an action runs or just ran, else 0.
@@ -474,38 +478,60 @@ fn phi(x: f64) -> f64 {
     0.5 * (1.0 + s * y)
 }
 
-/// A ring's alpha at `d` device px in from the edge (the pixel's near side): the band `0..width` from the edge,
-/// blurred by `sigma` (none: its cover of the pixel). Nothing lies outside the edge.
-pub fn ring_alpha(d: f64, width: f64, sigma: f64) -> f64 {
+/// The two one-axis parts of a ring at `d` device px in from an edge (the pixel's near side), blurred by `sigma`
+/// (none: the pixel's cover): `outer`, the part of the pixel on the area's side of the edge (nothing lies outside
+/// it), and `inner`, the part past the ring's inner side at `width`. A blurred inset frame is separable, so a pixel
+/// `dx` and `dy` in from two edges has the ring's alpha `outer(dx) * outer(dy) - inner(dx) * inner(dy)`: exact at a
+/// corner too, with no mitre.
+pub fn ring_parts(d: f64, width: f64, sigma: f64) -> (f64, f64) {
     if sigma <= 0.0 {
-        (width - d).clamp(0.0, 1.0)
+        (1.0, (d + 1.0 - width).clamp(0.0, 1.0))
     } else {
         let c = d + 0.5;
-        (phi((width - c) / sigma) - phi(-c / sigma)).clamp(0.0, 1.0)
+        (phi(c / sigma), phi((c - width) / sigma))
     }
 }
 
-/// One frame's tables: each ring's alpha by the distance from the edge, and its colour by the angle bucket
-/// (premultiplied RGBA 0 to 1, the mask and the opacity in).
+/// A ring's alpha at `d` device px in from one edge, far from a corner: the band `0..width` from the edge, blurred
+/// by `sigma` (none: its cover of the pixel).
+#[cfg(test)]
+pub fn ring_alpha(d: f64, width: f64, sigma: f64) -> f64 {
+    let (o, i) = ring_parts(d, width, sigma);
+    (o - i).clamp(0.0, 1.0)
+}
+
+/// One frame's tables: each ring's two parts by the distance from an edge ([`ring_parts`]), and its colour by the
+/// angle bucket (premultiplied RGBA 0 to 1, the mask and the opacity in).
 pub struct Tables {
-    alpha: [Vec<f32>; 3],
+    outer: [Vec<f32>; 3],
+    inner: [Vec<f32>; 3],
     color: [Vec<[f32; 4]>; 3],
-    /// The radius (device px) the distance runs round a corner with: the haze's blur, as the CSS blur rounds it.
-    round: i32,
+    /// How far in (device px) any ring is still visible at this level: pixels deeper than this are clear.
+    reach: usize,
 }
 
 impl Tables {
     pub fn new(look: &Look, scale: f32) -> Self {
         let s = scale_of(scale);
         let b = usize::try_from(band(scale)).unwrap_or(0);
-        let alpha = [0, 1, 2].map(|i| {
+        let parts = [0, 1, 2].map(|i| {
             let l = LAYERS[i];
             let width = f64::from((l.width + l.grow * look.level as f32) * s);
             let sigma = f64::from(l.blur * s);
             (0..b)
-                .map(|d| ring_alpha(d as f64, width, sigma) as f32)
-                .collect()
+                .map(|d| ring_parts(d as f64, width, sigma))
+                .collect::<Vec<_>>()
         });
+        let reach = (0..b)
+            .rev()
+            .find(|&d| parts.iter().any(|p| p[d].0 - p[d].1 >= 0.5 / 255.0))
+            .map_or(0, |d| d + 1);
+        let outer = parts
+            .each_ref()
+            .map(|p| p.iter().map(|q| q.0 as f32).collect());
+        let inner = parts
+            .each_ref()
+            .map(|p| p.iter().map(|q| q.1 as f32).collect());
         let masks: Vec<f64> = (0..BUCKETS)
             .map(|k| {
                 let deg = (k as f64 + 0.5) * 360.0 / BUCKETS as f64;
@@ -522,12 +548,18 @@ impl Tables {
                 })
                 .collect()
         });
-        let round = (LAYERS[2].blur * s).round() as i32;
         Tables {
-            alpha,
+            outer,
+            inner,
             color,
-            round,
+            reach,
         }
+    }
+
+    /// How far in any ring is still visible, device px.
+    #[cfg(test)]
+    pub fn reach(&self) -> usize {
+        self.reach
     }
 }
 
@@ -538,29 +570,22 @@ pub fn paint(t: &Tables, w: i32, h: i32, s: Strip, angles: &[u16], out: &mut [u8
     if out.len() < n * 4 || angles.len() < n {
         return;
     }
-    let b = t.alpha[0].len();
+    // Past the tables' end a ring's parts are both 1 (fully inside the area, fully past the ring).
+    let part = |v: &[f32], d: usize| v.get(d).copied().unwrap_or(1.0);
     let mut i = 0;
     for y in s.y..s.y + s.h {
-        let dy = y.min(h - 1 - y);
+        let dy = usize::try_from(y.min(h - 1 - y)).unwrap_or(0);
         for x in s.x..s.x + s.w {
-            let dx = x.min(w - 1 - x);
-            // Near a corner the distance runs round it (as the CSS blur rounds the rings' inner side), not along
-            // a mitre: a plain minimum drew a diagonal seam there.
-            let d = if dx < t.round && dy < t.round {
-                let r = f64::from(t.round);
-                let round = r - (r - f64::from(dx)).hypot(r - f64::from(dy));
-                round.max(0.0) as usize
-            } else {
-                usize::try_from(dx.min(dy)).unwrap_or(0)
-            };
+            let dx = usize::try_from(x.min(w - 1 - x)).unwrap_or(0);
             let px = &mut out[i * 4..i * 4 + 4];
-            if d >= b {
+            if dx.min(dy) >= t.reach {
                 px.copy_from_slice(&[0, 0, 0, 0]);
             } else {
                 let k = usize::from(angles[i]);
                 let mut acc = [0f32; 4];
                 for l in 0..3 {
-                    let a = t.alpha[l][d];
+                    let (o, n) = (&t.outer[l], &t.inner[l]);
+                    let a = (part(o, dx) * part(o, dy) - part(n, dx) * part(n, dy)).min(1.0);
                     if a <= 0.0 {
                         continue;
                     }
@@ -1023,6 +1048,74 @@ mod tests {
         let o2 = g.frame(1.1, false).unwrap().opacity;
         assert!(near(o, o2, 1e-9));
         assert!(near(g.frame(1.5, false).unwrap().opacity, 1.0, 1e-9));
+    }
+
+    /// Review of PR 25: a turn that ends while an action runs does not carry `busy` into the next turn (no swell
+    /// with no action), and every request grows the rings at least a moment (a click between two frames).
+    #[test]
+    fn a_new_turn_starts_at_rest_and_every_request_shows() {
+        let mut g = Glow::new(false);
+        g.turn_start(0.0);
+        g.frame(0.5, true);
+        g.turn_stop(1.0, "stop");
+        g.frame(2.0, false);
+        assert!(!g.visible());
+        g.turn_start(3.0);
+        g.frame(3.0, false);
+        assert_eq!(g.target(3.01), 0.0, "no swell at a new turn's start");
+        // The same through `clear`.
+        let mut g = Glow::new(false);
+        g.turn_start(0.0);
+        g.frame(0.5, true);
+        g.clear("off");
+        g.turn_start(1.0);
+        g.frame(1.0, false);
+        assert_eq!(g.target(1.01), 0.0);
+        // A request that is not answered at once still grows the rings for the hold.
+        let mut g = Glow::new(false);
+        g.request(10.0, false);
+        assert_eq!(g.target(10.1), 1.0);
+        assert_eq!(g.target(10.0 + HOLD_S + 0.01), 0.0);
+    }
+
+    /// Review of PR 25: the corner is the exact blur of the inset frame. Far from a corner it is the one-edge
+    /// value; at a corner it is symmetric and rounded (brighter on the diagonal than one edge alone), so there is
+    /// no diagonal crease.
+    #[test]
+    fn the_corners_are_rounded_without_a_crease() {
+        let at = |dx: f64, dy: f64, width: f64, sigma: f64| {
+            let (ox, ix) = ring_parts(dx, width, sigma);
+            let (oy, iy) = ring_parts(dy, width, sigma);
+            ox * oy - ix * iy
+        };
+        for (width, sigma) in [(16.0, 16.0), (28.0, 16.0), (7.0, 5.0), (3.0, 0.0)] {
+            for d in [0.0, 2.0, 10.0, 30.0, 60.0] {
+                let far = at(d, 500.0, width, sigma);
+                assert!((far - ring_alpha(d, width, sigma)).abs() < 1e-6, "{d}");
+                assert!((at(d, 20.0, width, sigma) - at(20.0, d, width, sigma)).abs() < 1e-12);
+            }
+        }
+        // On the diagonal inside the haze, more of the frame is near: brighter than along one edge.
+        assert!(at(30.0, 30.0, 16.0, 16.0) > at(30.0, 500.0, 16.0, 16.0) + 0.01);
+        // Smooth along a line across the diagonal: no step where dx and dy swap.
+        let row: Vec<f64> = (20..=40)
+            .map(|x| at(f64::from(x), 30.0, 16.0, 16.0))
+            .collect();
+        for w in row.windows(2) {
+            assert!((w[0] - w[1]).abs() < 0.04, "{row:?}");
+        }
+        // The sharp ring covers its corner pixels fully.
+        assert_eq!(at(0.0, 0.0, 3.0, 0.0), 1.0);
+        assert_eq!(at(5.0, 5.0, 3.0, 0.0), 0.0);
+    }
+
+    /// The tables stop where no ring shows any more: less deep at rest than grown.
+    #[test]
+    fn the_reach_follows_the_level() {
+        let rest = Tables::new(&opaque_look(0.0), 1.0).reach();
+        let grown = Tables::new(&opaque_look(1.0), 1.0).reach();
+        assert!(rest < grown, "{rest} {grown}");
+        assert!(grown <= usize::try_from(band(1.0)).unwrap());
     }
 
     #[test]

@@ -832,8 +832,8 @@ export component AppWindow inherits Window {
                         visible: root.settings-open;
                         helper-actions: root.helper-actions;
                         helper-actions-toggled => { root.helper-actions-toggled(); }
-            helper-glow: root.helper-glow;
-            helper-glow-toggled => { root.helper-glow-toggled(); }
+                        helper-glow: root.helper-glow;
+                        helper-glow-toggled => { root.helper-glow-toggled(); }
                         close => { root.settings-close(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }

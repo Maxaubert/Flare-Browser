@@ -21,10 +21,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, IsWindowVisible, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-    ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible, RegisterClassW, SW_HIDE,
+    SW_SHOWNOACTIVATE, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::glow::{self, Look, Pic, Strip};
@@ -213,6 +213,16 @@ impl Surface {
         }
     }
 
+    /// The alpha of the pixel `(x, y)` of the DIB last handed to the system (the e2e's probe of the real buffer).
+    fn alpha_at(&self, x: i32, y: i32) -> Option<u8> {
+        if self.bits.is_null() || x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return None;
+        }
+        let i = usize::try_from((y * self.w + x) * 4 + 3).ok()?;
+        // SAFETY: inside the live DIB of `w * h * 4` bytes; only read.
+        Some(unsafe { *self.bits.add(i) })
+    }
+
     /// What the e2e reads: the window's box on the screen, its owner, styles, whether it shows.
     fn facts(&self, owner: isize) -> serde_json::Value {
         // SAFETY: plain queries on our own window.
@@ -228,6 +238,7 @@ impl Surface {
                 "click_through": ex & WS_EX_TRANSPARENT != 0,
                 "no_activate": ex & WS_EX_NOACTIVATE != 0,
                 "tool": ex & WS_EX_TOOLWINDOW != 0,
+                "foreground": GetForegroundWindow() == self.hwnd,
             })
         }
     }
@@ -257,6 +268,16 @@ fn area_origin(owner: isize, area: (i32, i32)) -> Option<POINT> {
 /// The strips of a page area and each one's angle map, with the area's size and the scale (its bits) they are for.
 type Maps = ((i32, i32, u32), [Strip; 4], Vec<Vec<u16>>);
 
+/// A new size waits this long without a change before its angle maps are made (a window being resized changes size
+/// every frame; the rings hide until it settles).
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// What the rings last drew: the area, the scale's bits, the look, the area's corner on the screen.
+type Drawn = ((i32, i32, i32, i32), u32, Look, (i32, i32));
+
+/// The pointer's last picture: the scale's bits and the ripple's step it was drawn for, and where its tip is in it.
+type PointerPic = (u32, Option<u32>, (i32, i32));
+
 /// The glow's windows.
 pub struct GlowWindows {
     owner: isize,
@@ -264,11 +285,21 @@ pub struct GlowWindows {
     pointer: Surface,
     /// The strips and their angle maps, for the area's size and the scale they were made for.
     maps: Option<Maps>,
+    /// A size not settled yet, and since when.
+    pending: Option<((i32, i32, u32), std::time::Instant)>,
+    /// The rings' last frame (an unchanged frame is not painted again).
+    drawn: Option<Drawn>,
     /// The pointer's label at a scale (the framed bubble and its margin).
     chip: Option<(u32, (Pic, i32))>,
-    /// The last frame's paint time (ms), smoothed.
+    /// The picture in the pointer's DIB, and the screen point it was last shown at.
+    pointer_pic: Option<PointerPic>,
+    pointer_at: Option<(i32, i32)>,
+    /// One frame's paint time (ms, the rings and the pointer), smoothed, and its worst.
     pub frame_ms: f64,
+    pub worst_ms: f64,
+    /// Frames painted, and frames found unchanged (not painted).
     pub frames: u64,
+    pub skipped: u64,
 }
 
 impl GlowWindows {
@@ -284,28 +315,94 @@ impl GlowWindows {
             edges,
             pointer,
             maps: None,
+            pending: None,
+            drawn: None,
             chip: None,
+            pointer_pic: None,
+            pointer_at: None,
             frame_ms: 0.0,
+            worst_ms: 0.0,
             frames: 0,
+            skipped: 0,
         })
     }
 
-    /// Draws the rings for `look` along the page area `area` (client px of the owner: x, y, w, h) at `scale`.
-    pub fn draw(&mut self, area: (i32, i32, i32, i32), scale: f32, look: &Look) {
+    /// One frame: the rings for `look` along the page area `area` (client px of the owner: x, y, w, h) at `scale`,
+    /// and Claude's pointer with its tip at `pointer`'s point (device px from the area's corner) and the ripple at
+    /// its progress, if it shows. Its time goes to [`GlowWindows::frame_ms`].
+    pub fn frame(
+        &mut self,
+        area: (i32, i32, i32, i32),
+        scale: f32,
+        look: &Look,
+        pointer: Option<((f64, f64), Option<f64>)>,
+    ) {
         let t0 = std::time::Instant::now();
+        let painted = self.draw(area, scale, look);
+        let moved = match pointer {
+            Some((tip, k)) => self.draw_pointer(area, scale, tip, k),
+            None => {
+                self.pointer.hide();
+                false
+            }
+        };
+        if !painted && !moved {
+            self.skipped += 1;
+            return;
+        }
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.frame_ms = if self.frames == 0 {
+            ms
+        } else {
+            self.frame_ms * 0.9 + ms * 0.1
+        };
+        self.worst_ms = self.worst_ms.max(ms);
+        self.frames += 1;
+    }
+
+    /// The rings. False when nothing was painted (the frame was the same as the last, or the size is not settled).
+    fn draw(&mut self, area: (i32, i32, i32, i32), scale: f32, look: &Look) -> bool {
         let (_, _, w, h) = area;
         let key = (w, h, scale.to_bits());
         if self.maps.as_ref().is_none_or(|m| m.0 != key) {
+            let now = std::time::Instant::now();
+            let settled = match self.pending {
+                Some((k, since)) if k == key => now.duration_since(since) >= SETTLE,
+                _ => {
+                    self.pending = Some((key, now));
+                    false
+                }
+            };
+            // The first size of a glow is made at once; a change waits until it settles.
+            if self.maps.is_some() && !settled {
+                for s in &mut self.edges {
+                    s.hide();
+                }
+                self.drawn = None;
+                return false;
+            }
+            self.pending = None;
             let st = glow::strips(w, h, scale);
-            let maps = st.iter().map(|s| glow::angle_map(w, h, *s)).collect();
+            let mut maps: Vec<Vec<u16>> = vec![Vec::new(); 4];
+            std::thread::scope(|sc| {
+                for (s, out) in st.iter().zip(maps.iter_mut()) {
+                    let s = *s;
+                    sc.spawn(move || *out = glow::angle_map(w, h, s));
+                }
+            });
             self.maps = Some((key, st, maps));
+            self.drawn = None;
         }
         let Some(origin) = area_origin(self.owner, (area.0, area.1)) else {
             self.hide();
-            return;
+            return false;
         };
+        let now_drawn = (area, scale.to_bits(), *look, (origin.x, origin.y));
+        if self.drawn == Some(now_drawn) && self.edges.iter().all(|s| s.shown) {
+            return false;
+        }
         let Some((_, st, maps)) = &self.maps else {
-            return;
+            return false;
         };
         let tables = glow::Tables::new(look, scale);
         let mut ready = [false; 4];
@@ -338,51 +435,59 @@ impl GlowWindows {
                 surf.hide();
             }
         }
-        let ms = t0.elapsed().as_secs_f64() * 1000.0;
-        self.frame_ms = if self.frames == 0 {
-            ms
-        } else {
-            self.frame_ms * 0.9 + ms * 0.1
-        };
-        self.frames += 1;
+        self.drawn = Some(now_drawn);
+        true
     }
 
-    /// The pointer's label at `scale`, drawn once per scale.
-    fn chip(&mut self, scale: f32) -> Option<&(Pic, i32)> {
-        if self.chip.as_ref().is_none_or(|c| c.0 != scale.to_bits()) {
-            self.chip = chip_pic(scale).map(|c| (scale.to_bits(), c));
-        }
-        self.chip.as_ref().map(|c| &c.1)
-    }
-
-    /// Draws Claude's pointer with its tip at `tip` (device px from the page area's corner), the ripple at `k` if one
-    /// shows. `area` and `scale` as for [`GlowWindows::draw`].
-    pub fn draw_pointer(
+    /// Claude's pointer with its tip at `tip` (device px from the page area's corner), the ripple at `k` if one
+    /// shows. The picture is drawn again only when the scale or the ripple's step changes, and handed to the system
+    /// only when it or its place changed. False when nothing changed.
+    fn draw_pointer(
         &mut self,
         area: (i32, i32, i32, i32),
         scale: f32,
         tip: (f64, f64),
         k: Option<f64>,
-    ) {
+    ) -> bool {
         let Some(origin) = area_origin(self.owner, (area.0, area.1)) else {
             self.pointer.hide();
-            return;
+            return false;
         };
-        let chip = self.chip(scale).cloned();
-        let (pic, at) = glow::pointer_pic(scale, chip.as_ref(), k);
-        if !self.pointer.size(pic.w, pic.h) {
-            self.pointer.hide();
-            return;
+        // The ripple in 60 steps: as smooth as the frames, and an unchanged step is not drawn again.
+        let step = k.map(|k| (k.clamp(0.0, 1.0) * 60.0).round() as u32);
+        let bits = scale.to_bits();
+        let at = match self.pointer_pic {
+            Some((b, s, at)) if b == bits && s == step => at,
+            _ => {
+                if self.chip.as_ref().is_none_or(|c| c.0 != bits) {
+                    self.chip = chip_pic(scale).map(|c| (bits, c));
+                }
+                let chip = self.chip.as_ref().map(|c| &c.1);
+                let (pic, at) = glow::pointer_pic(scale, chip, k);
+                if !self.pointer.size(pic.w, pic.h) {
+                    self.pointer_pic = None;
+                    self.pointer.hide();
+                    return false;
+                }
+                self.pointer.pixels().copy_from_slice(&pic.px);
+                self.pointer_pic = Some((bits, step, at));
+                self.pointer_at = None;
+                at
+            }
+        };
+        let place = (
+            origin.x + tip.0.round() as i32 - at.0,
+            origin.y + tip.1.round() as i32 - at.1,
+        );
+        if self.pointer_at == Some(place) && self.pointer.shown {
+            return false;
         }
-        self.pointer.pixels().copy_from_slice(&pic.px);
-        self.pointer.present(POINT {
-            x: origin.x + tip.0.round() as i32 - at.0,
-            y: origin.y + tip.1.round() as i32 - at.1,
+        let ok = self.pointer.present(POINT {
+            x: place.0,
+            y: place.1,
         });
-    }
-
-    pub fn hide_pointer(&mut self) {
-        self.pointer.hide();
+        self.pointer_at = ok.then_some(place);
+        ok
     }
 
     /// Hides every window (they stay made).
@@ -391,6 +496,8 @@ impl GlowWindows {
             s.hide();
         }
         self.pointer.hide();
+        self.drawn = None;
+        self.pointer_at = None;
     }
 
     /// Some window shows.
@@ -398,13 +505,23 @@ impl GlowWindows {
         self.edges.iter().any(|s| s.shown) || self.pointer.shown
     }
 
-    /// What the e2e reads: each edge's window and the pointer's.
+    /// What the e2e reads: each edge's window and the pointer's, the alpha of each edge's outer middle pixel in the
+    /// DIB last handed to the system (top, bottom, left, right), and the paint time.
     pub fn facts(&self) -> serde_json::Value {
+        let probe = |s: &Surface, i: usize| match i {
+            0 => s.alpha_at(s.w / 2, 0),
+            1 => s.alpha_at(s.w / 2, s.h - 1),
+            2 => s.alpha_at(0, s.h / 2),
+            _ => s.alpha_at(s.w - 1, s.h / 2),
+        };
         serde_json::json!({
             "edges": self.edges.iter().map(|s| s.facts(self.owner)).collect::<Vec<_>>(),
+            "edge_alpha": self.edges.iter().enumerate().map(|(i, s)| probe(s, i)).collect::<Vec<_>>(),
             "pointer": self.pointer.facts(self.owner),
             "frame_ms": (self.frame_ms * 100.0).round() / 100.0,
+            "worst_ms": (self.worst_ms * 100.0).round() / 100.0,
             "frames": self.frames,
+            "skipped": self.skipped,
         })
     }
 }

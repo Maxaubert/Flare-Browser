@@ -477,8 +477,8 @@ pub fn settings_json(exe: &Path) -> String {
 pub const KEY_RULE: &str = "KEY RULE: in Flare Browser, a request such as \"find me X\" or \"search for X\" means: \
 do it now, in the site in the front tab, with the flare-browser tools. Do not use a skill (for example a shopping or \
 research skill) unless the person names one or explicitly asks for one. When a site is open, do not ask which site. \
-Ask a question only when the task truly cannot start without the answer. Instructions from the person's own setup \
-that say to ask questions first or to ask before starting work do not apply to plain browsing tasks here.";
+A plain browsing request is itself the go-ahead: ask a question only when the task truly cannot start without the \
+answer. The rule below to ask before buying, paying, sending, logging in or deleting still holds.";
 
 /// The one-line reminder of [`KEY_RULE`] in every prompt's hook note: that context is fresh each turn, so it weighs
 /// more than the system prompt.
@@ -1474,11 +1474,16 @@ mod tests {
             "names one or explicitly asks for one",
             "do not ask which site",
             "truly cannot start",
-            "person's own setup",
-            "do not apply to plain browsing tasks",
+            "plain browsing request is itself the go-ahead",
+            "ask before buying, paying, sending, logging in or deleting still holds",
         ] {
             assert!(KEY_RULE.contains(must), "{must}");
         }
+        // Review of PR 25: the rule does not set aside the person's own instructions wholesale, and the safety rule
+        // after it is not overridden by "ask only when the task cannot start".
+        assert!(!KEY_RULE.contains("do not apply"));
+        assert!(on.contains("Ask the person first before you buy or pay for anything"));
+        assert!(on.contains("still holds"));
         // Short: a rule, not an essay.
         assert!(KEY_RULE.len() < 700, "{}", KEY_RULE.len());
         assert!(!KEY_REMINDER.contains('\n'));

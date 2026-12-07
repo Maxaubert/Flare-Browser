@@ -30,6 +30,10 @@ use fb_win::names;
 /// A request still waiting after this is dropped (its pipe thread gave up already).
 const WAIT_DROP: Duration = Duration::from_secs(60);
 
+/// A page's text or picture waited for counts as Claude at work this long at most: just past the time the pipe
+/// thread waits for its answer ([`helper::answer_wait`], 15 s), after which nobody reads it.
+const WAIT_BUSY: Duration = Duration::from_secs(16);
+
 /// A navigation the helper sent holds the tab's load waits until it begins, at most this long (one that never
 /// begins, such as a held tab's, does not hold later waits).
 const NAV_MARK_MAX: Duration = Duration::from_secs(35);
@@ -284,8 +288,8 @@ pub struct Host {
     /// Claude's pointer (device px of the page area) and where it is asked to go next (CSS px, a press).
     pub pointer: glow::Pointer,
     pointer_goes: Vec<(f64, f64, bool)>,
-    /// The `DOM.getContentQuads` calls asked for the pointer (a field typed into), by id.
-    pointer_asks: HashMap<u64, String>,
+    /// The `DOM.getContentQuads` calls asked for the pointer (a field typed into), by id: the tab, and when.
+    pointer_asks: HashMap<u64, (String, Instant)>,
     /// The glow's clock.
     glow_t0: Instant,
     /// The e2e's last picture of the glow: its path and whether it was written.
@@ -414,9 +418,25 @@ impl Host {
         self.glow_t0.elapsed().as_secs_f64()
     }
 
-    /// Claude is at work on the page: an action runs, or a page's text or picture is waited for.
+    /// Claude is at work on the page: an action runs, or a page's text or picture is waited for. A wait counts only
+    /// while its request can still be answered ([`WAIT_BUSY`]): one whose answer never comes does not keep the rings
+    /// grown.
     pub fn busy(&self) -> bool {
-        !self.jobs.is_empty() || !self.waits.is_empty()
+        let now = Instant::now();
+        !self.jobs.is_empty()
+            || self
+                .waits
+                .values()
+                .any(|w| now.duration_since(w.2) < WAIT_BUSY)
+    }
+
+    /// Drops the waits and the pointer's asks whose answer did not come in [`WAIT_DROP`] (a tab closed, a view
+    /// gone). Run at each request and each frame of the glow.
+    pub fn prune(&mut self, now: Instant) {
+        self.waits
+            .retain(|_, w| now.saturating_duration_since(w.2) < WAIT_DROP);
+        self.pointer_asks
+            .retain(|_, a| now.saturating_duration_since(a.1) < WAIT_DROP);
     }
 
     /// Where the pointer was asked to go since the last frame (CSS px, a press).
@@ -572,8 +592,7 @@ impl Ctl {
         let host = &mut self.term.helper;
         host.served += 1;
         let now = Instant::now();
-        host.waits
-            .retain(|_, w| now.duration_since(w.2) < WAIT_DROP);
+        host.prune(now);
         let actions = host.actions;
         let front = self.shell.active().map(str::to_string);
         let internal = self.shell.internal_page().map(|p| p.label());
@@ -618,6 +637,14 @@ impl Ctl {
                 helper::answer_ok(json!({ "glow": on }))
             }
             "page" => {
+                // The prompt hook's one request (review of PR 25): `turn: "start"` begins Claude's turn as the
+                // `turn` method does, so the hook waits for one answer, not two.
+                let host = &mut self.term.helper;
+                if params["turn"] == "start" && host.show_glow {
+                    let now = host.glow_now();
+                    host.glow.turn_start(now);
+                    self.glow_kick();
+                }
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
@@ -984,7 +1011,7 @@ impl Ctl {
                     for node in focus {
                         host.seq += 1;
                         let id = host.seq;
-                        host.pointer_asks.insert(id, tab.clone());
+                        host.pointer_asks.insert(id, (tab.clone(), Instant::now()));
                         let params = json!({ "backendNodeId": node }).to_string();
                         self.shell
                             .helper_cdp(&tab, id, "DOM.getContentQuads", &params);
@@ -1146,8 +1173,12 @@ impl Ctl {
             HelperDone::Script(id, _) | HelperDone::Still(id, _) => *id,
             HelperDone::Cdp(id, result) => {
                 // The box of a field typed into, asked for Claude's pointer: no job's call.
-                if self.term.helper.pointer_asks.remove(id).is_some() {
-                    if let Some((x, y)) = result.as_deref().ok().and_then(quad_middle) {
+                if let Some((tab, _)) = self.term.helper.pointer_asks.remove(id) {
+                    // Only for the tab still in front: the pointer is drawn over the front page.
+                    let front = self.shell.active() == Some(tab.as_str());
+                    if let Some((x, y)) = result.as_deref().ok().and_then(quad_middle)
+                        && front
+                    {
                         let host = &mut self.term.helper;
                         if host.glow.on() {
                             host.pointer_goes.push((x, y, false));
@@ -1370,6 +1401,33 @@ mod tests {
             "off takes the glow away at once"
         );
         assert_eq!(h.glow.ended(), "off");
+    }
+
+    /// Review of PR 25: a page's text or picture whose answer never comes keeps the glow grown only while its
+    /// request can still be answered, and is dropped (with the pointer's asks) after [`WAIT_DROP`].
+    #[test]
+    fn a_lost_wait_does_not_keep_the_glow_grown() {
+        let d = tempfile::tempdir().unwrap();
+        let mut h = Host::new(d.path());
+        assert!(!h.busy());
+        let now = Instant::now();
+        let (tx, _rx) = channel::<String>();
+        h.waits.insert(1, (tx, Want::Shot, now));
+        h.pointer_asks.insert(2, ("t1".into(), now));
+        assert!(h.busy());
+        // Past the pipe's wait it no longer counts as work, though it is still kept.
+        if let Some(old) = now.checked_sub(WAIT_BUSY + Duration::from_secs(1)) {
+            let (tx, _rx) = channel::<String>();
+            let mut h2 = Host::new(d.path());
+            h2.waits.insert(3, (tx, Want::Shot, old));
+            assert!(!h2.busy());
+            assert_eq!(h2.waits.len(), 1);
+        }
+        h.prune(now + Duration::from_secs(1));
+        assert_eq!((h.waits.len(), h.pointer_asks.len()), (1, 1));
+        h.prune(now + WAIT_DROP + Duration::from_secs(1));
+        assert!(h.waits.is_empty() && h.pointer_asks.is_empty());
+        assert!(!h.busy());
     }
 
     /// PR 25: the hook's own requests are not Claude at work; the requests answered at once grow the glow a moment.

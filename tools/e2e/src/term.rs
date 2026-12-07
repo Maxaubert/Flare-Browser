@@ -1949,9 +1949,23 @@ fn glow(s: &Value) -> &Value {
     &s["glow"]
 }
 
-/// The glow's four edge windows show, each owned by the window, layered, click-through, never activated, off the
-/// taskbar; the top one as wide as the page area.
-fn glow_windows_ok(s: &Value) -> Result<(), String> {
+/// How deep the glow's windows are at `scale` (the app's `glow::band`: the haze's width grown and three of its blur's
+/// standard deviations, 76 logical px), cut to half the area.
+fn glow_band(scale: f64, w: i64, h: i64) -> i64 {
+    let s = if scale.is_finite() && scale > 0.0 {
+        (scale as f32).min(4.0)
+    } else {
+        1.0
+    };
+    let b = ((16.0f32 + 12.0 + 3.0 * 16.0) * s).ceil() as i64;
+    b.min(w / 2).min(h / 2).max(0)
+}
+
+/// The glow's four edge windows show, each owned by the window, layered, click-through, never activated, never the
+/// foreground window, off the taskbar; each in its place along the page area's edges (top and bottom the whole
+/// width, left and right between them, each as deep as the band). With `lit`, the outer middle pixel of each
+/// window's DIB (the buffer last handed to the system, not a grab of the screen) is lit.
+fn glow_windows_ok(s: &Value, lit: bool) -> Result<(), String> {
     let g = glow(s);
     let edges = g["windows"]["edges"]
         .as_array()
@@ -1972,20 +1986,47 @@ fn glow_windows_ok(s: &Value) -> Result<(), String> {
                 return Err(format!("a glow window is not {k}: {e}"));
             }
         }
+        if e["foreground"] != false {
+            return Err(format!("a glow window is the foreground window: {e}"));
+        }
     }
-    let page_w = s["ui"]["page_rect"][2].as_i64().unwrap_or(-1);
-    if edges[0]["screen_box"][2].as_i64() != Some(page_w) {
-        return Err(format!(
-            "the top glow window is not the page area's width {page_w}: {}",
-            edges[0]
-        ));
+    let n = |v: &Value| v.as_i64().unwrap_or(i64::MIN);
+    let r = &s["ui"]["page_rect"];
+    let (pw, ph) = (n(&r[2]), n(&r[3]));
+    let b = glow_band(s["ui"]["scale"].as_f64().unwrap_or(1.0), pw, ph);
+    let (ox, oy) = (n(&edges[0]["screen_box"][0]), n(&edges[0]["screen_box"][1]));
+    let want = [
+        [ox, oy, pw, b],
+        [ox, oy + ph - b, pw, b],
+        [ox, oy + b, b, ph - 2 * b],
+        [ox + pw - b, oy + b, b, ph - 2 * b],
+    ];
+    for (i, (e, w)) in edges.iter().zip(want).enumerate() {
+        let got: Vec<i64> = (0..4).map(|k| n(&e["screen_box"][k])).collect();
+        if got != w {
+            return Err(format!(
+                "glow window {i} is at {got:?}, not {w:?} (page area {r}, band {b})"
+            ));
+        }
     }
     // Off the screen with the parked window: never on the person's screen.
-    if edges[0]["screen_box"][0].as_i64().unwrap_or(0) > -10000 {
+    if ox > -10000 {
         return Err(format!("a glow window on the screen: {}", edges[0]));
+    }
+    if lit {
+        let alpha = &g["windows"]["edge_alpha"];
+        if (0..4).any(|i| alpha[i].as_u64().unwrap_or(0) < 200) {
+            return Err(format!(
+                "the glow windows' outer edges are not lit: {alpha}"
+            ));
+        }
     }
     Ok(())
 }
+
+/// The search box's box on the shop page (CSS px of the page, scrolled to the top).
+const SEARCH_BOX_JS: &str = "(() => { const r = document.querySelector('input[aria-label=\"Search products\"]').getBoundingClientRect(); \
+return [r.left + scrollX, r.top + scrollY, r.width, r.height]; })()";
 
 /// What a script in the page sees of the glow: nothing. No element, shadow root or style of ours, no word "Claude".
 const PAGE_LOOKS_JS: &str = "(() => { const all = [...document.querySelectorAll('*')]; \
@@ -2004,7 +2045,14 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     let shop = format!("{}/shop", ctx.base);
     let mut run = Run::start(ctx, &shop)?;
     run.wait_for("the shop", Duration::from_secs(45), |s| {
-        s["loaded"].as_u64().unwrap_or(0) >= 1
+        s["loaded"].as_u64().unwrap_or(0) >= 1 && s["extensions"]["settle"] == "done"
+    })?;
+    // The probe extension, for its toolbar popup later (installed before the turn: a turn ends after 60 s with no
+    // request).
+    let ext = crate::ext::fixture()?;
+    crate::ext_install::install(&mut run, &ext.path().to_string_lossy())?;
+    run.wait_for("the shop again", WAIT, |s| {
+        s["extensions"]["open"] != true && s["title"] == "fb-e2e shop"
     })?;
     open(&mut run)?;
     let s = run.wait_for("the helper running", WAIT, |s| {
@@ -2014,6 +2062,8 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("a glow before any turn: {}", glow(&s)));
     }
     let before = run.script(false, PAGE_LOOKS_JS)?;
+    // Where the search box is before anything scrolls (the batch scrolls after its click).
+    let search = run.script(false, SEARCH_BOX_JS)?;
     let dir = run.profile().join("e2e-glow");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
@@ -2033,7 +2083,7 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
         let g = glow(s);
         g["on"] == true && g["shown"] == true && g["target"] == 0.0 && g["turns"] == 1
     })?;
-    glow_windows_ok(&s)?;
+    glow_windows_ok(&s, false)?;
     println!("  the prompt hook starts the turn: the glow shows in four click-through windows");
 
     // A pause of 1.5 s (a running action) then a click and a scroll: the rings grow while it runs.
@@ -2050,7 +2100,8 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
         let g = glow(s);
         g["busy"] == true && g["target"] == 1.0 && g["level"].as_f64().unwrap_or(0.0) > 0.8
     })?;
-    glow_windows_ok(&s)?;
+    glow_windows_ok(&s, true)?;
+    let grown_ms = glow(&s)["windows"]["frame_ms"].as_f64().unwrap_or(f64::MAX);
     run.wait_for("the actions", Duration::from_secs(60), |s| {
         has_row(s, &mark)
     })?;
@@ -2065,7 +2116,7 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
             && g["target"] == 0.0
             && g["level"].as_f64().unwrap_or(1.0) < 0.2
     })?;
-    glow_windows_ok(&s)?;
+    glow_windows_ok(&s, true)?;
     let g = glow(&s);
     if g["peak"].as_f64().unwrap_or(0.0) < 0.9 {
         return Err(format!("the glow never grew: {g}"));
@@ -2084,9 +2135,37 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     if !(0.0..page_w).contains(&to_x) {
         return Err(format!("the pointer is not on the page: {p}"));
     }
+    // The press is where the click went: inside the search box (CSS px times the scale).
+    let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0).max(0.1);
+    let (px, py) = (
+        p["pressed_at"][0].as_f64().unwrap_or(-1.0) / scale,
+        p["pressed_at"][1].as_f64().unwrap_or(-1.0) / scale,
+    );
+    let f = |i: usize| search[i].as_f64().unwrap_or(f64::NAN);
+    let (bx, by, bw, bh) = (f(0), f(1), f(2), f(3));
+    if !(px >= bx - 1.0 && px <= bx + bw + 1.0 && py >= by - 1.0 && py <= by + bh + 1.0) {
+        return Err(format!(
+            "the pointer pressed at ({px:.1}, {py:.1}), not in the search box {search}"
+        ));
+    }
+    // The paint time of one frame (the rings and the pointer, on the UI thread), held to one frame at 60 Hz.
+    let rest_ms = g["windows"]["frame_ms"].as_f64().unwrap_or(f64::MAX);
+    if grown_ms > FRAME_BUDGET_MS || rest_ms > FRAME_BUDGET_MS {
+        return Err(format!(
+            "a glow frame takes {grown_ms} ms grown, {rest_ms} ms at rest: over {FRAME_BUDGET_MS} ms"
+        ));
+    }
     println!(
-        "  an action grows the glow (peak {:.2}), between actions it rests and stays; the pointer clicked and scrolled",
+        "  an action grows the glow (peak {:.2}), between actions it rests and stays; the pointer pressed in the search box and scrolled",
         g["peak"].as_f64().unwrap_or(0.0)
+    );
+    println!(
+        "  a frame at {}x{} device px: {grown_ms} ms grown, {rest_ms} ms at rest (worst {} ms, {} painted, {} unchanged)",
+        s["ui"]["page_rect"][2],
+        s["ui"]["page_rect"][3],
+        g["windows"]["worst_ms"],
+        g["windows"]["frames"],
+        g["windows"]["skipped"]
     );
 
     // The page sees nothing of it.
@@ -2104,7 +2183,6 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     println!("  a page script finds no element, shadow root, style or word of the glow");
 
     // Pictures: at rest, grown with the pointer where Claude clicked (the search box), at rest with the pointer.
-    let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0).max(0.1);
     let at = |i: usize| (p["pressed_at"][i].as_f64().unwrap_or(0.0) / scale).round() as i64;
     let click = json!([at(0), at(1)]);
     let shots = crate::pages::shots_dir(ctx, &run)?;
@@ -2128,6 +2206,9 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     }
     println!("  pictures: {}", pics.join(", "));
 
+    glow_hidden_and_back(&mut run, &dir, ctx)?;
+    glow_big_frame(&mut run, &dir)?;
+
     // The stop hook ends the turn: the glow fades out and its windows hide.
     let out = hook_run(&mut run, &dir, "stop", "stop.out")?;
     if !out.trim().is_empty() {
@@ -2138,7 +2219,14 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
         g["visible"] == false && g["shown"] == false && g["ended"] == "stop"
     })?;
     check_park(&s)?;
-    println!("  the stop hook ends it: faded out, its windows hidden");
+    // Its windows, pictures and maps are let go with it.
+    if !glow(&s)["windows"].is_null() {
+        return Err(format!(
+            "the glow's windows kept after the turn: {}",
+            glow(&s)
+        ));
+    }
+    println!("  the stop hook ends it: faded out, its windows let go");
 
     // The settings page's switch: off, a prompt shows no glow; saved in settings.json.
     run.cmd(json!({"do": "settings-glow"}))?;
@@ -2158,6 +2246,106 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     }
     println!("  the settings switch turns it off (saved)");
     run.quit()
+}
+
+/// The longest one glow frame may take on the UI thread (smoothed): one frame at 60 Hz.
+const FRAME_BUDGET_MS: f64 = 16.0;
+
+/// Waits until the glow's turn is on (still the first turn) and its windows show (`shown`) or not, with `also`.
+fn glow_shown(
+    run: &mut Run,
+    what: &str,
+    shown: bool,
+    also: impl Fn(&Value) -> bool,
+) -> Result<Value, String> {
+    run.wait_for(what, WAIT, |s| {
+        let g = glow(s);
+        g["on"] == true && g["shown"] == shown && g["turns"] == 1 && also(s)
+    })
+}
+
+/// The glow hides while the front page is not shown live and comes back after, the turn on throughout: under a
+/// menu's still, on an internal page (the settings page), under an extension's toolbar popup (a view above the page,
+/// the phase still live); and it goes on through a navigation.
+fn glow_hidden_and_back(run: &mut Run, dir: &std::path::Path, ctx: &Ctx) -> Result<(), String> {
+    // A new prompt (one request now, the note and the turn's start) keeps the turn on: no new turn is counted.
+    let out = hook_run(run, dir, "", "hook-again.out")?;
+    if !out.contains("additionalContext") {
+        return Err(format!("the second prompt hook's output: {out:?}"));
+    }
+    glow_shown(run, "the glow after a second prompt", true, |_| true)?;
+
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    glow_shown(run, "the glow hidden under a menu", false, |s| {
+        s["overlay"]["phase"] == "still"
+    })?;
+    run.cmd(json!({"do": "menu-close"}))?;
+    let s = glow_shown(run, "the glow back after the menu", true, |s| {
+        s["overlay"]["phase"] == "live"
+    })?;
+    glow_windows_ok(&s, false)?;
+
+    run.cmd(json!({"do": "settings"}))?;
+    glow_shown(run, "the glow hidden on the settings page", false, |s| {
+        s["settings"]["shown"] == true
+    })?;
+    run.cmd(json!({"do": "settings-close"}))?;
+    glow_shown(run, "the glow back after the settings page", true, |s| {
+        s["settings"]["open"] == false
+    })?;
+
+    run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    glow_shown(run, "the glow hidden under the toolbar popup", false, |s| {
+        s["extensions"]["popup"]["fit"]["shown"] == true
+    })?;
+    run.cmd(json!({"do": "popup-key", "key": "esc"}))?;
+    glow_shown(run, "the glow back after the popup", true, |s| {
+        s["extensions"]["popup"].is_null()
+    })?;
+
+    let url = format!("{}/page-a", ctx.base);
+    run.script(false, &format!("location.href = {url:?}; 'going'"))?;
+    let s = glow_shown(run, "the glow through a navigation", true, |s| {
+        s["title"] == "fb-e2e page a" && s["loading"] != true
+    })?;
+    glow_windows_ok(&s, false)?;
+    println!(
+        "  hidden under a menu's still, on the settings page and under the toolbar popup, back after each; on through a navigation"
+    );
+    Ok(())
+}
+
+/// One frame's paint time on a large page area (a 3840 by 2160 window) while an action grows the rings.
+fn glow_big_frame(run: &mut Run, dir: &std::path::Path) -> Result<(), String> {
+    let (w, h) = (3840i64, 2160i64);
+    let old = run.state().ok_or("no state")?["ui"]["window"].clone();
+    run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
+    // The system may cap a window at about the screens' size: as big as it gets.
+    run.wait_for("the big window", WAIT, |s| {
+        s["ui"]["window"] == json!([w, h]) || s["ui"]["window"] != old
+    })?;
+    let mark = mcp_begin(run, dir, &[("wait", json!({"ms": 1500}))])?;
+    let s = run.wait_for("the glow grown in the big window", WAIT, |s| {
+        let g = glow(s);
+        g["shown"] == true
+            && g["busy"] == true
+            && g["level"].as_f64().unwrap_or(0.0) > 0.8
+            && g["windows"]["edges"][0]["screen_box"][2] == s["ui"]["page_rect"][2]
+    })?;
+    glow_windows_ok(&s, true)?;
+    let g = glow(&s);
+    let ms = g["windows"]["frame_ms"].as_f64().unwrap_or(f64::MAX);
+    println!(
+        "  a frame at {}x{} device px, grown: {ms} ms (worst {} ms, the maps' first build included)",
+        s["ui"]["page_rect"][2], s["ui"]["page_rect"][3], g["windows"]["worst_ms"]
+    );
+    if ms > FRAME_BUDGET_MS {
+        return Err(format!(
+            "a glow frame in the big window takes {ms} ms: over {FRAME_BUDGET_MS} ms"
+        ));
+    }
+    run.wait_for("the wait", Duration::from_secs(30), |s| has_row(s, &mark))?;
+    Ok(())
 }
 
 /// The exe the helper's files name.

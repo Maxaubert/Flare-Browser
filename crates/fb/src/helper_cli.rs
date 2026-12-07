@@ -61,8 +61,8 @@ pub fn hook(kind: Option<&str>) -> u8 {
         // A kind this exe does not know (a newer settings file): nothing.
         return 0;
     }
-    let _ = link.ask("turn", json!({"phase": "start"}), HOOK_WAIT);
-    if let Ok(page) = link.ask("page", json!({}), HOOK_WAIT) {
+    // One request, so the prompt waits at most `HOOK_WAIT` (spec 4.2): the front tab's note, and the turn's start.
+    if let Ok(page) = link.ask("page", json!({"turn": "start"}), HOOK_WAIT) {
         let mut out = std::io::stdout().lock();
         let _ = writeln!(out, "{}", helper::hook_output(&helper::hook_note(&page)));
         let _ = out.flush();

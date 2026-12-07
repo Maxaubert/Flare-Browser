@@ -511,6 +511,8 @@ struct Ctl {
     glow_win: Option<glow_window::GlowWindows>,
     glow_timer: slint::Timer,
     glow_failed: bool,
+    /// The glow's model frames (shown or not).
+    glow_frames: u64,
     /// The centered bar's fade-out (PR 13): its end brings the live page back.
     omni_timer: slint::Timer,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
@@ -1151,16 +1153,19 @@ impl Ctl {
     /// while the page in front is shown live (not under a menu's still, not an internal page). Gone: the windows
     /// hide and the frames stop.
     fn glow_frame(&mut self) {
+        self.glow_frames += 1;
         let host = &mut self.term.helper;
+        // Waits and pointer asks whose answer never came (a tab closed, a view gone) end here too, so a lost one
+        // cannot keep the rings grown (and the frames running) for good.
+        host.prune(Instant::now());
         let now = host.glow_now();
         let busy = host.busy();
         let was_on = host.glow.on();
         let Some(look) = host.glow.frame(now, busy) else {
             host.pointer.hide();
             host.take_pointer_goes();
-            if let Some(w) = self.glow_win.as_mut() {
-                w.hide();
-            }
+            // The windows, their pictures and the angle maps go with the glow (made again at the next turn).
+            self.glow_win = None;
             self.glow_timer.stop();
             self.write_state();
             return;
@@ -1182,10 +1187,13 @@ impl Ctl {
         if !host.glow.on() {
             host.pointer.hide();
         }
+        // An extension's toolbar popup is a view above the page, not an overlay (the phase stays live), and the
+        // glow's windows would sit above it: hidden while one is open.
         let show = p.w > 0
             && p.h > 0
             && self.shell.phase() == fb_web::url::Phase::Live
-            && self.shell.internal_page().is_none();
+            && self.shell.internal_page().is_none()
+            && !self.shell.ext_popup_open();
         if !show {
             if let Some(w) = self.glow_win.as_mut() {
                 w.hide();
@@ -1203,19 +1211,18 @@ impl Ctl {
             let host = &mut self.term.helper;
             if let Some(w) = self.glow_win.as_mut() {
                 let area = (p.x, p.y, p.w, p.h);
-                w.draw(area, scale, &look);
-                if host.pointer.shown() {
+                let pointer = if host.pointer.shown() {
                     let k = host.pointer.ripple(now);
-                    w.draw_pointer(area, scale, host.pointer.at(now), k);
+                    Some((host.pointer.at(now), k))
                 } else {
-                    w.hide_pointer();
-                }
+                    None
+                };
+                w.frame(area, scale, &look, pointer);
             }
         }
-        // The e2e reads the glow a few times a second, and at once when the turn ends.
-        if self.hook.is_some()
-            && (ended || self.glow_win.as_ref().is_some_and(|w| w.frames % 8 == 0))
-        {
+        // The e2e reads the glow a few times a second (counted in the model's frames, so also while it is hidden),
+        // and at once when the turn ends.
+        if self.hook.is_some() && (ended || self.glow_frames.is_multiple_of(8)) {
             self.write_state();
         }
     }
@@ -4002,6 +4009,7 @@ fn start(
         glow_win: None,
         glow_timer: slint::Timer::default(),
         glow_failed: false,
+        glow_frames: 0,
         omni_timer: slint::Timer::default(),
         front: None,
         cmd_done: 0,
