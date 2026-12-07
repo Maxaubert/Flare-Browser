@@ -1515,7 +1515,8 @@ Tests:
   Escape and a second click close the list and it stays closed 450 ms; once the pointer left, a hover opens it again;
   the shell lives through it all.
 - E2E changed: `layout-small` (the dock list, not chips; all three pinned buttons in the sidebar's top at the least
-  window size, pinned),
+  window size, pinned), `term-glow` (its settings step opens and closes the page with the cog's toggle, which now lands
+  on the Extensions section after the install before it),
   `tip-no-grey` (the toolbar's tooltips are Downloads, Terminal and Settings).
 
 Known gaps:
