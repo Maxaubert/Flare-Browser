@@ -1,0 +1,10 @@
+{
+  "name": "fb-glow-ref",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Headless Chromium renders of Max's glow CSS, the reference for crates/fb/src/glow.rs",
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "1.57.0"
+  }
+}

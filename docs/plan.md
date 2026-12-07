@@ -66,6 +66,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 26 | `feat/term-overlay` | Dropped (Max, 2026-12-07: no Overlay option; the docked terminal always shrinks the page). Closed as GitHub #34, not built on. |
 | 27 | `fix/glow-pointer-caret` | The glow a fade with no opaque bar; Claude's pointer three times bigger; a hidden system caret in the terminal so magnifiers follow typing. |
 | 28 | `feat/settings-cog` | A settings page with sections (General, Terminal, Extensions, Ad blocking) behind one cog in the title bar; the terminal's key remappable; new terminal tabs can start Claude, Codex or a command; one dock button with a list (Right, Bottom, Left, Detached) in place of the four chips. |
+| 29 | `fix/glow-match-ref` | The glow drawn as Max's CSS draws it (checked against Chromium), then twice as big, three times the growth, stronger, still a fade with no solid bar. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1535,6 +1536,103 @@ Acceptance checks:
   works everywhere; new terminal tabs start Claude when picked; the dock button's list opens on hover and moves the
   panel, detached included.
 
+### PR 29: `fix/glow-match-ref`
+
+Base: `feat/settings-cog` (PR 28). Max tried PR 27's glow live on 2026-12-07, verbatim: "make the gradient effect when
+claude is working bigger and more noticeable its not very noticeable right now, and make sure it really matches the
+look from the reference". Earlier (PR 27) he had said the PR 25 glow had "a very obvious opaque purple bar around the
+window, i just want the gradients fade". No mockups (the task said skip them).
+
+What the reference is, measured (2026-12-07): Max's CSS (`tools/glow-ref/max-glow.css`, UI Lexicon; the page, the
+render and measure scripts are next to it, see `tools/glow-ref/README.md`) put in a page as he gave it (a
+`.screen`, the three `.glow` layers with a `.ring` each, `--v` 0 and 1, class `on`) and drawn by headless Chromium
+(Playwright's headless shell, never on the screen) at 1428 by 660 CSS px times 1.5 (2142 by 990 device px, the e2e
+page area), over white, black, a light shop page and a dark one, with the spins held at fixed angles and also left
+running. The alpha read from the black and white renders, down each edge's middle (device px from the edge):
+
+| | edge | peak (at px) | 10 % at | 2 % at |
+|---|---|---|---|---|
+| CSS with `l1` | 1.00 | 1.00 (0) | 53 | 69 |
+| CSS without `l1`, at rest | 0.64 | 0.71 (5) | 53 | 69 |
+| CSS without `l1`, grown | 0.75 | 0.91 (9) | 72 | 87 |
+| PR 27, at rest | 0.43 | 0.43 (0) | 33 | 58 |
+| PR 27, grown | 0.47 | 0.47 (0) | 51 | 76 |
+| PR 29 at the CSS's size, at rest | 0.63 | 0.69 (5) | 53 | 72 |
+| PR 29 at the CSS's size, grown | 0.74 | 0.90 (8) | 73 | 90 |
+| PR 29, at rest | 0.62 | 0.69 (9) | 106 | 144 |
+| PR 29, grown | 0.75 | 0.84 (17) | 163 | 199 |
+
+So PR 27 was a weaker, narrower tint than the reference (0.43 against 0.71 at its strongest; the colour over white at
+the strongest point had 0.15 saturation against the reference's 0.26). The reference's `l1` is a solid 3 px line at
+full alpha: that is the bar Max did not want, so it stays out. Its two hazes alone peak a few px inside the edge, not
+at it.
+
+Scope:
+- The glow (`glow.rs`): each haze is the CSS's ring again: the page's box less the box inset by the ring's width,
+  blurred by the CSS's blur and cut at the page's edge (the mask clips the blur to the box), `box(dx, 0) * box(dy, 0) -
+  box(dx, w) * box(dy, w)` with `box(d, inset) = phi((d + 0.5 - inset) / sigma)`, at full strength (PR 27's 0.28 is
+  gone). Colours, spins (3.6 s backwards, 6.5 s), the mask, the fades and the level are unchanged. At the CSS's own
+  size it is Chromium's render to 0.03 alpha along each edge (a unit test holds the numbers above).
+- Bigger, as Max asked, in named constants he can tune: `glow::SIZE` 2 (the widths and blurs times the CSS's: `l2` 14
+  px blurred 10, `l3` 32 px blurred 32 at rest, so the fade reaches about 70 logical px in), `glow::GROW_SIZE` 3 (the
+  level adds three times the CSS's: `l3` 68 px wide grown, reaching about 108 px in). The two hazes stacked are kept as
+  they are up to `glow::KNEE` 0.70 alpha and eased toward `glow::PEAK` 0.85 above it (the CSS's own reach 0.9 grown):
+  at rest it is the CSS's strength, grown a broad, strong fade, never a near-solid line. `glow::Sizes` holds the four
+  (`Sizes::LOOK` drawn, `Sizes::CSS` for the check).
+- The band of the edge windows is 164 logical px (was 76).
+- Each axis's blurred box counts both of its sides (`box(near) + box(far) - 1`, exact for a box of any size), so in a
+  page area under twice the reach (a small window, a big docked terminal) the two sides add up as the CSS's blur
+  does, with no crease in the middle. In a large area the far side's part is 1 and nothing changes.
+- The two hazes are stacked and eased at full strength, then multiplied by the mask and the opacity, so the fade in,
+  the fade out and the mask's soft edge scale the same look instead of moving where the easing bites.
+- The paint: each strip is cut into runs of rows, dealt into at most `glow::PAINT_THREADS` (6) groups of about the
+  same number of pixels, one painted on the calling thread (the top and bottom strips are much bigger than the
+  sides). A thread the system refuses is painted on the calling thread, never a panic. Away from the corners a
+  pixel's cover is its rows' alone (the other axis's parts are within half a step of 1), so most pixels skip the
+  products. 4K grown, paint only, best of 40, 6 threads: 3.3 ms at scale 1, 5.1 ms at 1.5, 6.9 ms at 2 (4 threads:
+  4.3, 6.9 and 9.5 ms; up to 16 threads, as first built: 2.5, 3.3 and 4.4 ms).
+
+Tests:
+- Unit: `glow.rs` `at_the_css_size_it_is_the_browser_s_render` (new: the Chromium numbers at rest and grown, 0.03),
+  `the_glow_is_bigger_than_the_css` (new: at rest at least 1.8 times the CSS's reach, grown 30 px further and 90 to
+  130 logical px, as strong as the CSS at rest), `the_paint_is_the_exact_cover` (new: the short cut is the exact
+  two-sided cover within 1.5 of 255, at scales 1 and 1.5), `a_small_area_has_no_crease` (new: 400 by 200, 200 by 400
+  and 300 by 120 are the exact cover, symmetric, under the peak, flat across the middle), `a_fade_scales_the_same_look`
+  (new: at half the opacity every pixel is half, within a byte),
+  `the_easing_keeps_low_alpha_and_stays_under_the_peak` (new), `the_glow_is_a_fade_with_no_bar`
+  (changed: no pixel over 0.85 at scales 1, 1.5 and 2, rest, half and grown, corners included, so no row along an
+  edge is near opaque; the edge lit (at least 140 of 255); from the brightest point, within 24 px times the scale of
+  the edge, alpha only falls inward along each edge's middle and the diagonal, to 0 in the middle), the corner, reach,
+  colour and strip tests on the new sizes; `paint_cost_4k` (ignored, a timing to read). `glow_window.rs`
+  `glow_pictures` (ignored) also draws on page stills (`FB_GLOW_PAGES`) and at the CSS's size, for the side by side.
+- E2E `term-glow` (changed): the band is 164 logical px; each DIB's outer edge pixel is 140 to 217 of 255 (PR 27's
+  weak edge, 110, fails); the top
+  window's middle column peaks within 24 px times the scale, falls from there to 0, and is never over 217.
+
+Known gaps:
+- The Chromium renders are over pages made for this check (a white page, a light and a dark shop page of our own),
+  not the e2e shop's still, and the `.screen` there has no border radius (the page area is square).
+- A short page area (a docked terminal panel: 1428 by 330 logical px) grown is tinted almost to its middle, still
+  readable, with no crease; the knobs are the four constants. In an area under about 320 logical px high or wide the
+  two sides' hazes add up (as the CSS's blur does), so its middle is tinted more than one side alone would tint it.
+- The page area has square corners; Max's `.screen` may be rounded in UI Lexicon. The blurred corners are rounded by
+  the blur only.
+- Grown, the haze is wide (about 108 logical px at 10 % alpha) and dims text near the edges while Claude acts. The four
+  constants are the knobs.
+- The CSS's `l1` is not drawn (it is the solid line Max asked to lose). Not tried: a blurred `l1`; the two hazes peak
+  a few px inside the edge as in the reference.
+- Frame time in the e2e grew with the band. Four `term-glow` runs after the thread cap (three alone, one in the full
+  suite; 2026-12-07, this PC with the live Flare and other work running, so loaded): 5.6 ms grown at 2140 by 988
+  device px (5.6 to 6.6 ms at rest) and 7.7 to 9.3 ms grown at 3325 by 1393 (worst single frames 25 to 35 ms, the maps' first build included), against the
+  16 ms budget. PR 27 was about 3 and 5 ms. A 4K window could not be made on this screen; the paint alone at 4K
+  scale 2 is 6.9 ms. A CI runner with 2 to 4 cores has less margin: if `term-glow` fails there on frame time, the work
+  is cut, the budget is not raised.
+
+Acceptance checks:
+- The gates of build rule 11 pass, `term-glow` with the rest of the suite.
+- Max: the glow while Claude works is clearly bigger and easier to see, looks like his UI Lexicon glow (the same
+  colours, spins and soft rings), grows clearly while Claude acts and shrinks between, and shows no solid bar.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1554,6 +1652,8 @@ Acceptance checks:
   label's dark bubble) stands, and if the wake squeeze is wanted at the cost of a still.
 - PR 27: the glow is now a see-through haze (at most half opaque at the edge). Max to say if it should be stronger or
   weaker on light pages, and if three times is the right pointer size (one constant each).
+- PR 29: the glow is Max's CSS at twice its size, three times its growth, eased under 0.85 alpha. Max to say if it
+  is the right size and strength (`glow::SIZE`, `GROW_SIZE`, `KNEE`, `PEAK`), and if a softened `l1` edge line is wanted.
 - PR 28: the settings page's sections, the cog and the dock list were built in code, not through mockups: Max to say
   if the look stands. The refused keys for the terminal include Ctrl+A/C/V/X/Y/Z (copy and paste), Ctrl with the
   arrows, Home, End, Delete and Insert, Ctrl+Shift+F, Alt+F4, Alt+Tab and Alt+Space; Max to say if any should be

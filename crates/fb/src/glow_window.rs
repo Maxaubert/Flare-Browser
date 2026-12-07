@@ -416,22 +416,11 @@ impl GlowWindows {
         for (i, (surf, s)) in self.edges.iter_mut().zip(st.iter()).enumerate() {
             ready[i] = surf.size(s.w, s.h);
         }
-        std::thread::scope(|sc| {
-            for (i, (surf, (s, map))) in self
-                .edges
-                .iter_mut()
-                .zip(st.iter().zip(maps.iter()))
-                .enumerate()
-            {
-                if !ready[i] {
-                    continue;
-                }
-                let px = surf.pixels();
-                let tables = &tables;
-                let s = *s;
-                sc.spawn(move || glow::paint(tables, w, h, s, map, px));
-            }
-        });
+        let [a, b, c, d] = &mut self.edges[..] else {
+            return false;
+        };
+        let outs = [a.pixels(), b.pixels(), c.pixels(), d.pixels()];
+        glow::paint_all(&tables, w, h, st, maps, outs, ready);
         for (i, (surf, s)) in self.edges.iter_mut().zip(st.iter()).enumerate() {
             if ready[i] {
                 surf.present(POINT {
@@ -583,11 +572,22 @@ pub fn compose(
     look: &Look,
     pointer: Option<(f64, f64)>,
 ) {
+    compose_with(page, scale, look, pointer, glow::Sizes::LOOK);
+}
+
+/// [`compose`] at other sizes (Max's CSS as it is, for the check against a browser's render).
+pub fn compose_with(
+    page: &mut crate::png_image::Rgba,
+    scale: f32,
+    look: &Look,
+    pointer: Option<(f64, f64)>,
+    sizes: glow::Sizes,
+) {
     let (w, h) = (
         i32::try_from(page.width).unwrap_or(0),
         i32::try_from(page.height).unwrap_or(0),
     );
-    let tables = glow::Tables::new(look, scale);
+    let tables = glow::Tables::with(look, scale, sizes);
     for s in glow::strips(w, h, scale) {
         if s.w <= 0 || s.h <= 0 {
             continue;
@@ -664,21 +664,43 @@ mod tests {
             return;
         };
         let dir = std::path::PathBuf::from(dir);
-        let (w, h) = (900u32, 560u32);
-        for (bg, page) in [
-            ("light", [250u8, 250, 252, 255]),
-            ("dark", [24, 24, 28, 255]),
-        ] {
-            for (name, level, pointer) in
-                [("rest", 0.0, None), ("grown", 1.0, Some((420.0, 260.0)))]
-            {
+        // Optional page stills (`FB_GLOW_PAGES`: a folder of PNGs, each drawn at scale 1.5 as is) beside the plain
+        // pages, for side-by-side checks against a browser's render of Max's CSS.
+        let pages = std::env::var_os("FB_GLOW_PAGES").map(std::path::PathBuf::from);
+        let (w, h) = (1428u32, 660u32);
+        let mut backs: Vec<(String, Option<crate::png_image::Rgba>, [u8; 4])> = vec![
+            ("light".into(), None, [250, 250, 252, 255]),
+            ("dark".into(), None, [24, 24, 28, 255]),
+            ("white".into(), None, [255, 255, 255, 255]),
+            ("black".into(), None, [0, 0, 0, 255]),
+        ];
+        if let Some(p) = &pages {
+            for e in std::fs::read_dir(p).expect("the pages' folder").flatten() {
+                let path = e.path();
+                if path.extension().is_some_and(|x| x == "png") {
+                    let bytes = std::fs::read(&path).expect("read");
+                    let img = crate::png_image::decode_png(&bytes, 1 << 26).expect("a PNG");
+                    let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+                    backs.push((name, Some(img), [0; 4]));
+                }
+            }
+        }
+        for (bg, still, page) in &backs {
+            for (name, level, pointer) in [
+                ("rest", 0.0, None),
+                ("grown", 1.0, Some((420.0, 260.0))),
+                ("grown-bare", 1.0, None),
+            ] {
                 for scale in [1.0f32, 1.5] {
+                    if still.is_some() && scale != 1.5 {
+                        continue;
+                    }
                     let (sw, sh) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
-                    let mut img = crate::png_image::Rgba {
+                    let img = still.clone().unwrap_or_else(|| crate::png_image::Rgba {
                         width: sw,
                         height: sh,
                         pixels: page.repeat((sw * sh) as usize),
-                    };
+                    });
                     let look = Look {
                         opacity: 1.0,
                         r: glow::R_OPEN,
@@ -687,10 +709,14 @@ mod tests {
                     };
                     let p = pointer
                         .map(|(x, y): (f64, f64)| (x * f64::from(scale), y * f64::from(scale)));
-                    compose(&mut img, scale, &look, p);
-                    let png = crate::png_image::encode_png(&img).expect("encoded");
-                    std::fs::write(dir.join(format!("glow-{name}-{bg}-{scale}x.png")), png)
-                        .expect("written");
+                    // The app's look, and Max's CSS at its own size (as a browser draws it).
+                    for (tag, sizes) in [("", glow::Sizes::LOOK), ("css-", glow::Sizes::CSS)] {
+                        let mut img = img.clone();
+                        compose_with(&mut img, scale, &look, p, sizes);
+                        let png = crate::png_image::encode_png(&img).expect("encoded");
+                        let file = format!("glow-{tag}{name}-{bg}-{scale}x.png");
+                        std::fs::write(dir.join(file), png).expect("written");
+                    }
                 }
             }
         }
@@ -698,7 +724,7 @@ mod tests {
 
     #[test]
     fn a_picture_of_the_glow_lights_the_edges_only() {
-        let (w, h) = (300u32, 200u32);
+        let (w, h) = (700u32, 500u32);
         let mut page = crate::png_image::Rgba {
             width: w,
             height: h,
@@ -710,21 +736,21 @@ mod tests {
             level: 1.0,
             angles: [0.0; 2],
         };
-        compose(&mut page, 1.0, &look, Some((150.0, 100.0)));
+        compose(&mut page, 1.0, &look, Some((350.0, 250.0)));
         let at = |x: u32, y: u32| {
             let i = ((y * w + x) * 4) as usize;
             [page.pixels[i], page.pixels[i + 1], page.pixels[i + 2]]
         };
         // The top edge's middle: the gradient's start, a purple tint over the white page (a haze, not a bar).
-        let top = at(150, 0);
+        let top = at(350, 0);
         assert!(
             top[1] < 225 && top[1] < top[0] && top[1] < top[2],
             "{top:?}"
         );
         assert!(top[0] > 180, "see-through: {top:?}");
         // The page's middle beside the pointer stays white.
-        assert_eq!(at(100, 100), [255, 255, 255]);
+        assert_eq!(at(300, 250), [255, 255, 255]);
         // The pointer's arrow below its tip is drawn (its fill, past the white edge).
-        assert_ne!(at(156, 124), [255, 255, 255]);
+        assert_ne!(at(356, 274), [255, 255, 255]);
     }
 }
