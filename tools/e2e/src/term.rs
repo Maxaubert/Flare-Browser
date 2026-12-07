@@ -1273,7 +1273,8 @@ const GIT_SH: &str = r"C:\Program Files\Git\bin\sh.exe";
 /// `term-helper` (PR 18): the browsing helper. Every shell gets the pipe, the pid and the token; the hook tells the
 /// front tab's title and address; the MCP server reads the page's text, the tabs and a picture; a wrong token or
 /// pid gets nothing; the `claude` shim adds the helper's flags and passes management commands through; the token
-/// is in no file; navigation is refused until settings.json turns it on.
+/// is in no file. Actions are on by default (PR 24: 12 tools, a `file:` address refused); with
+/// `"allow_actions": false` in settings.json only the 4 read tools are listed and actions are refused.
 pub fn helper(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx)?;
     open(&mut run)?;
@@ -1287,8 +1288,8 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     if !pipe.starts_with(r"\\.\pipe\FlareBrowser.Helper.") {
         return Err(format!("the helper's pipe: {pipe}"));
     }
-    if term(&s)["helper"]["navigation"] != false {
-        return Err("navigation is on by default".to_string());
+    if term(&s)["helper"]["actions"] != true {
+        return Err("actions are off by default".to_string());
     }
     // The files Claude Code is pointed at.
     let hdir = run.profile().join("helper");
@@ -1308,8 +1309,9 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     if settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["args"][0] != "--helper-hook" {
         return Err(format!("settings.json: {settings}"));
     }
-    if !got(&hdir, "system-prompt.md").contains("browsing helper") {
-        return Err("system-prompt.md has no note".to_string());
+    let prompt = got(&hdir, "system-prompt.md");
+    if !prompt.contains("browsing assistant") || !prompt.contains("Ask the person first") {
+        return Err(format!("system-prompt.md: {prompt:?}"));
     }
     for shim in ["claude.cmd", "claude"] {
         if !hdir.join("bin").join(shim).is_file() {
@@ -1333,7 +1335,9 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "current_page", "arguments": {}}}),
         json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "list_tabs", "arguments": {}}}),
         json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "screenshot", "arguments": {}}}),
-        json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "navigate", "arguments": {"url": format!("{}/ext-page", ctx.base)}}}),
+        json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "navigate", "arguments": {"url": "file:///C:/Windows/win.ini"}}}),
+        json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "open_tab", "arguments": {"url": "file:///C:/Windows/win.ini"}}}),
+        json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "open_tab", "arguments": {"url": "javascript:alert(1)"}}}),
     ];
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     put(&dir, "mcp.in", &text)?;
@@ -1371,7 +1375,21 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         .and_then(|v| v["result"]["tools"].as_array().cloned())
         .unwrap_or_default();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    if names != ["current_page", "list_tabs", "screenshot"] {
+    if names.len() != 12
+        || names[..4] != ["current_page", "list_tabs", "screenshot", "snapshot"]
+        || ![
+            "navigate",
+            "open_tab",
+            "switch_tab",
+            "click",
+            "type",
+            "press",
+            "scroll",
+            "wait",
+        ]
+        .iter()
+        .all(|t| names.contains(t))
+    {
         return Err(format!("tools/list: {names:?}"));
     }
     let text_of = |id: i64| {
@@ -1410,8 +1428,14 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         ));
     }
     let nav = a.get(&6).cloned().unwrap_or_default();
-    if nav["result"]["isError"] != true || !text_of(6).contains("navigation is off") {
-        return Err(format!("navigate with navigation off: {nav}"));
+    if nav["result"]["isError"] != true || !text_of(6).contains("only http and https") {
+        return Err(format!("navigate to a file: address: {nav}"));
+    }
+    for id in [7, 8] {
+        let v = a.get(&id).cloned().unwrap_or_default();
+        if v["result"]["isError"] != true || !text_of(id).contains("only http and https") {
+            return Err(format!("open_tab to a file: or javascript: address: {v}"));
+        }
     }
     // The shim.
     let shim = got(&dir, "shim.out");
@@ -1477,67 +1501,405 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     }
     run.quit()?;
 
-    // Navigation turned on in settings.json.
+    // Actions turned off in settings.json.
     let mut run = Run::start_in(ctx, &format!("{}/boot", ctx.base), |p| {
         std::fs::write(
             p.join("settings.json"),
-            r#"{"helper": {"allow_navigation": true}}"#,
+            r#"{"helper": {"allow_actions": false}}"#,
         )
     })?;
     run.wait_for("the boot page", Duration::from_secs(45), |s| {
         s["loaded"].as_u64().unwrap_or(0) >= 1
     })?;
     open(&mut run)?;
-    run.wait_for("the helper with navigation", WAIT, |s| {
-        term(s)["helper"]["running"] == true && term(s)["helper"]["navigation"] == true
+    run.wait_for("the helper with actions off", WAIT, |s| {
+        term(s)["helper"]["running"] == true && term(s)["helper"]["actions"] == false
     })?;
+    if !got(&run.profile().join("helper"), "system-prompt.md").contains("turned off actions") {
+        return Err("the system prompt with actions off".to_string());
+    }
     let dir = run.profile().join("e2e-helper");
     std::fs::create_dir_all(dir.join("fake")).map_err(|e| e.to_string())?;
     put(&dir.join("fake"), "claude.cmd", "@echo ARGS: %*\r\n")?;
-    let target = format!("{}/ext-page", ctx.base);
     let lines = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "navigate", "arguments": {"url": "file:///C:/Windows/win.ini"}}}),
-        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "navigate", "arguments": {"url": target}}}),
-        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "open_tab", "arguments": {"url": format!("{}/boot", ctx.base)}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "navigate", "arguments": {"url": format!("{}/ext-page", ctx.base)}}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "click", "arguments": {"x": 10, "y": 10}}}),
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "snapshot", "arguments": {}}}),
     ];
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     put(&dir, "mcp.in", &text)?;
     let batch = put(&dir, "all.cmd", &helper_batch(&dir, &exe_of(&run)?))?;
     run_batch(&mut run, &batch)?;
     let a = mcp_answers(&got(&dir, "mcp.out"));
-    let n = a
+    let names: Vec<String> = a
         .get(&2)
+        .and_then(|v| v["result"]["tools"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_string))
+        .collect();
+    if names != ["current_page", "list_tabs", "screenshot", "snapshot"] {
+        return Err(format!("tools/list with actions off: {names:?}"));
+    }
+    for id in [3, 4] {
+        let v = a.get(&id).cloned().unwrap_or_default();
+        let text = v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        if v["result"]["isError"] != true || !text.contains("actions are off") {
+            return Err(format!("an action with actions off ({id}): {v}"));
+        }
+    }
+    let snap = a.get(&5).cloned().unwrap_or_default();
+    let snap_text = snap["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    if snap["result"]["isError"] != false || !snap_text.contains("Title: \"fb-e2e boot\"") {
+        return Err(format!("snapshot with actions off: {snap}"));
+    }
+    let s = run.state().ok_or("no state")?;
+    if s["tabs"].as_array().map(Vec::len) != Some(1) || s["url"] != format!("{}/boot", ctx.base) {
+        return Err(format!("a refused action moved the browser: {}", s["url"]));
+    }
+    println!(
+        "  actions: on by default (12 tools; file: and javascript: refused); off in settings.json: 4 tools, actions refused"
+    );
+    run.quit()
+}
+
+/// Runs `all.cmd` in the panel's shell and waits up to `wait` for it to end (the action scenario's batch is long).
+fn run_batch_for(run: &mut Run, cmd: &std::path::Path, wait: Duration) -> Result<(), String> {
+    run.cmd(json!({"do": "term-focus"}))?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    // A mark of its own per batch: the screen still shows the last batch's.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let line = format!("& '{}'; echo ('fb-act' + 's-{n}-done')", cmd.display());
+    run.cmd(json!({"do": "type-here", "text": line}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let mark = format!("fb-acts-{n}-done");
+    run.wait_for("the batch", wait, |s| has_row(s, &mark))
+        .map(|_| ())
+}
+
+/// The batch that runs only the MCP server with the lines of `mcp.in`.
+fn mcp_batch(dir: &std::path::Path, exe: &str) -> String {
+    let d = dir.display();
+    format!("@echo off\r\n\"{exe}\" --helper-mcp < \"{d}\\mcp.in\" > \"{d}\\mcp.out\"\r\n")
+}
+
+/// Writes the MCP lines (an initialize first; each call's id is its place in `calls`, from 2), runs them, and gives
+/// the answers by id.
+fn mcp_run(
+    run: &mut Run,
+    dir: &std::path::Path,
+    calls: &[(&str, Value)],
+) -> Result<std::collections::HashMap<i64, Value>, String> {
+    let mut text = format!(
+        "{}\n",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+    );
+    for (i, (name, args)) in calls.iter().enumerate() {
+        let id = i as i64 + 2;
+        let line = if *name == "tools/list" {
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/list"})
+        } else {
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}})
+        };
+        text.push_str(&format!("{line}\n"));
+    }
+    put(dir, "mcp.in", &text)?;
+    let _ = std::fs::remove_file(dir.join("mcp.out"));
+    let batch = put(dir, "mcp.cmd", &mcp_batch(dir, &exe_of(run)?))?;
+    run_batch_for(run, &batch, Duration::from_secs(240))?;
+    Ok(mcp_answers(&got(dir, "mcp.out")))
+}
+
+/// One tool answer: its first text, and whether it is an error.
+fn answer(a: &std::collections::HashMap<i64, Value>, id: i64) -> (String, Option<bool>) {
+    let v = a.get(&id).cloned().unwrap_or_default();
+    (
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        v["result"]["isError"].as_bool(),
+    )
+}
+
+/// The calls' answers must not be errors (by id), else the first one that is, with its text.
+fn all_ok(
+    a: &std::collections::HashMap<i64, Value>,
+    ids: &[i64],
+    names: &[&str],
+) -> Result<(), String> {
+    for &id in ids {
+        let (text, err) = answer(a, id);
+        if err != Some(false) {
+            let name = names.get(id as usize - 2).copied().unwrap_or("?");
+            return Err(format!("call {id} ({name}) failed: {text:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// `term-acts` (PR 24): the helper's MCP server, as Claude Code would drive it over stdio, browses the local test
+/// shop with real input: a snapshot, a click by text into the search box, typing and Enter, a click on a result,
+/// the result page read; Back, a new tab, a switch of tabs. A click on a covered button is refused (what covers it
+/// is fenced), a wait for text that never comes runs out (the page's lying `indexOf` does not fool it: the checks
+/// run in a world of their own), a type by ref with clear and submit searches again. Then the settings page's
+/// switch turns actions off: settings.json says so and an action is refused.
+pub fn acts(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    open(&mut run)?;
+    run.wait_for("the helper running", WAIT, |s| {
+        term(s)["helper"]["running"] == true && term(s)["helper"]["actions"] == true
+    })?;
+    let dir = run.profile().join("e2e-acts");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let shop = format!("{}/shop", ctx.base);
+    let calls: Vec<(&str, Value)> = vec![
+        ("navigate", json!({"url": shop})),                           // 2
+        ("wait", json!({"text": "Welcome to the test shop"})),        // 3
+        ("snapshot", json!({})),                                      // 4
+        ("click", json!({"text": "Search products"})),                // 5
+        ("type", json!({"text": "charger"})),                         // 6
+        ("press", json!({"key": "Enter"})),                           // 7
+        ("wait", json!({"text": "Results for charger"})),             // 8
+        ("click", json!({"text": "USB-C charger 65 W"})),             // 9
+        ("wait", json!({"text": "In stock"})),                        // 10
+        ("current_page", json!({})),                                  // 11
+        ("navigate", json!({"action": "back"})),                      // 12
+        ("wait", json!({"text": "Results for charger"})),             // 13
+        ("open_tab", json!({"url": format!("{}/page-a", ctx.base)})), // 14
+        ("wait", json!({"text": "Page A."})),                         // 15
+        ("list_tabs", json!({})),                                     // 16
+        ("switch_tab", json!({"number": 1})),                         // 17
+        ("navigate", json!({"url": shop})),                           // 18
+        ("wait", json!({"text": "Welcome to the test shop"})),        // 19
+        ("click", json!({"text": "Hidden deal"})),                    // 20
+        ("wait", json!({"text": "never-on-page", "timeout_ms": 1500})), // 21
+        ("scroll", json!({"dy": 200})),                               // 22
+        ("snapshot", json!({})),                                      // 23
+    ];
+    let names: Vec<&str> = calls.iter().map(|(n, _)| *n).collect();
+    let a = mcp_run(&mut run, &dir, &calls)?;
+    all_ok(
+        &a,
+        &[
+            2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 22, 23,
+        ],
+        &names,
+    )?;
+    let (snap, _) = answer(&a, 4);
+    if !snap.contains("Title: \"fb-e2e shop\"")
+        || !snap.contains("searchbox \"Search products\"")
+        || !snap.contains("button \"Hidden deal\"")
+        || !snap.contains("BEGIN PAGE CONTENT")
+        || !snap.trim_end().ends_with("END PAGE CONTENT")
+    {
+        return Err(format!("the shop's snapshot: {snap:?}"));
+    }
+    // The password field is listed, its value never (review of PR 24, 7).
+    let pw = snap
+        .lines()
+        .find(|l| l.contains("\"Password\""))
+        .ok_or_else(|| format!("no password field in the snapshot: {snap:?}"))?;
+    if snap.contains(crate::server::SHOP_SECRET) || pw.contains("value=") {
+        return Err(format!("the password's value left the page: {pw:?}"));
+    }
+    let (typed, _) = answer(&a, 6);
+    if !typed.contains("typed 7 characters") {
+        return Err(format!("type: {typed:?}"));
+    }
+    let (page, _) = answer(&a, 11);
+    if !page.contains("Price: 499 kr") || !page.contains("/shop/item/1") {
+        return Err(format!("the item page: {page:?}"));
+    }
+    let (tabs, _) = answer(&a, 16);
+    if !tabs.contains("(front) \"fb-e2e page a\"") || !tabs.contains("fb-e2e shop results charger")
+    {
+        return Err(format!("list_tabs: {tabs:?}"));
+    }
+    let (covered, err) = answer(&a, 20);
+    if err != Some(true)
+        || !covered.contains("nothing was clicked")
+        || !covered.contains("END PAGE CONTENT")
+        || !covered.contains("\nOn top: \"div: Cookie notice\"")
+    {
+        return Err(format!("the covered click: {covered:?}"));
+    }
+    let (late, _) = answer(&a, 21);
+    if !late.contains("did not come") {
+        return Err(format!("the wait for text that never comes: {late:?}"));
+    }
+    // The search box's ref from the last snapshot, then a type by ref that clears the box and submits.
+    let (snap2, _) = answer(&a, 23);
+    // The covered button was not pressed: its click would have changed the title.
+    if !snap2.contains("Title: \"fb-e2e shop\"\n") {
+        return Err(format!("the covered button was pressed: {snap2:?}"));
+    }
+    let r = snap2
+        .lines()
+        .find(|l| l.contains("searchbox \"Search products\""))
+        .and_then(|l| l.strip_prefix('['))
+        .and_then(|l| l.split(']').next())
+        .ok_or_else(|| format!("no search box in the snapshot: {snap2:?}"))?
+        .to_string();
+    let calls2: Vec<(&str, Value)> = vec![
+        (
+            "type",
+            json!({"ref": r, "text": "cable", "clear": true, "submit": true}),
+        ), // 2
+        ("wait", json!({"text": "Results for cable"})), // 3
+        ("tools/list", json!({})),                      // 4
+    ];
+    let names2: Vec<&str> = calls2.iter().map(|(n, _)| *n).collect();
+    let b = mcp_run(&mut run, &dir, &calls2)?;
+    all_ok(&b, &[2, 3], &names2)?;
+    let (typed, _) = answer(&b, 2);
+    if !typed.contains("(the old text replaced), then pressed Enter") {
+        return Err(format!("type by ref: {typed:?}"));
+    }
+    let s = run.wait_for("two tabs, the shop's results in front", WAIT, |s| {
+        s["tabs"].as_array().map(Vec::len) == Some(2)
+            && s["url"]
+                .as_str()
+                .is_some_and(|u| u.contains("/shop/search?q=cable"))
+    })?;
+    if s["term"]["helper"]["acted"].as_u64().unwrap_or(0) < 10 {
+        return Err(format!("acted: {}", s["term"]["helper"]));
+    }
+    println!(
+        "  snapshot, click by text, type, Enter, a result clicked and read, Back, open_tab, switch_tab; covered click refused, wait ran out, type by ref"
+    );
+
+    // Review of PR 24: switch_tab fronts the tab it names; a load wait waits for the new page, not the one being
+    // left (the slow page answers late); a page load ends the refs; a scroll moves the page; the terminal keeps the
+    // keys through all of it.
+    let base = &ctx.base;
+    let calls4: Vec<(&str, Value)> = vec![
+        ("switch_tab", json!({"number": 2})),                      // 2
+        ("list_tabs", json!({})),                                  // 3
+        ("navigate", json!({"url": format!("{base}/shop/slow")})), // 4
+        ("wait", json!({"load": true})),                           // 5
+        ("snapshot", json!({})),                                   // 6
+        ("navigate", json!({"url": format!("{base}/shop/tall")})), // 7
+        ("wait", json!({"load": true})),                           // 8
+        ("click", json!({"ref": "e1"})),                           // 9
+        ("snapshot", json!({})),                                   // 10
+        ("scroll", json!({"dy": 600})),                            // 11
+        ("wait", json!({"ms": 800})),                              // 12
+        ("snapshot", json!({})),                                   // 13
+        ("switch_tab", json!({"number": 1})),                      // 14
+        ("list_tabs", json!({})),                                  // 15
+    ];
+    let names4: Vec<&str> = calls4.iter().map(|(n, _)| *n).collect();
+    let d = mcp_run(&mut run, &dir, &calls4)?;
+    all_ok(&d, &[2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15], &names4)?;
+    let (tabs, _) = answer(&d, 3);
+    if !tabs.contains("2. (front) \"fb-e2e page a\"") {
+        return Err(format!("list_tabs after switch_tab 2: {tabs:?}"));
+    }
+    let (came, _) = answer(&d, 5);
+    if !came.contains("it came") {
+        return Err(format!("wait load: {came:?}"));
+    }
+    let (slow, _) = answer(&d, 6);
+    if !slow.contains("Title: \"fb-e2e shop slow\"") || !slow.contains("The slow page") {
+        return Err(format!("the snapshot after wait load: {slow:?}"));
+    }
+    let (stale, err) = answer(&d, 9);
+    if err != Some(true) || !stale.contains("there is no element") {
+        return Err(format!("a ref from before the page load: {stale:?}"));
+    }
+    let top = |t: &str| {
+        t.lines()
+            .find(|l| l.contains("Top of the tall page"))
+            .map(str::to_string)
+    };
+    let (before, _) = answer(&d, 10);
+    let (after, _) = answer(&d, 13);
+    match (top(&before), top(&after)) {
+        (Some(b), Some(a)) if !b.contains("off screen") && a.contains("off screen") => {}
+        _ => return Err(format!("the scroll: before {before:?}, after {after:?}")),
+    }
+    let (tabs, _) = answer(&d, 15);
+    if !tabs.contains("1. (front) \"fb-e2e shop results cable\"") {
+        return Err(format!("list_tabs after switch_tab 1: {tabs:?}"));
+    }
+    let s = run.state().ok_or("no state")?;
+    if term(&s)["focused"] != true {
+        return Err(format!(
+            "the terminal lost the keys to a page the helper fronted: {}",
+            term(&s)
+        ));
+    }
+    println!(
+        "  switch_tab fronts its tab, wait load waits for the slow page, a load ends the refs, scroll moves the page, the terminal keeps the keys"
+    );
+
+    // The settings page: Ctrl+, from the terminal opens it and again closes it; Ctrl+, from the page opens it, it
+    // holds the keys, and Escape closes it.
+    run.cmd(json!({"do": "term-key", "key": ",", "ctrl": true}))?;
+    run.wait_for("the settings page from the terminal", WAIT, |s| {
+        s["settings"]["open"] == true && s["settings"]["shown"] == true
+    })?;
+    run.cmd(json!({"do": "term-key", "key": ",", "ctrl": true}))?;
+    run.wait_for("the settings page closed from the terminal", WAIT, |s| {
+        s["settings"]["open"] == false
+    })?;
+    run.cmd(json!({"do": "key", "key": "ctrl+comma"}))?;
+    run.wait_for("the settings page by Ctrl+,", WAIT, |s| {
+        s["settings"]["open"] == true
+            && s["settings"]["shown"] == true
+            && s["settings"]["focused"] == true
+    })?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("Escape closed the settings page", WAIT, |s| {
+        s["settings"]["open"] == false && s["settings"]["shown"] == false
+    })?;
+    // Its switch.
+    run.cmd(json!({"do": "settings"}))?;
+    run.wait_for("the settings page", WAIT, |s| {
+        s["settings"]["open"] == true && s["settings"]["shown"] == true
+    })?;
+    run.cmd(json!({"do": "settings-actions"}))?;
+    run.wait_for("actions off", WAIT, |s| {
+        term(s)["helper"]["actions"] == false
+    })?;
+    let saved: Value = serde_json::from_str(&got(run.profile(), "settings.json"))
+        .map_err(|e| format!("settings.json: {e}"))?;
+    if saved["helper"]["allow_actions"] != false {
+        return Err(format!("settings.json: {saved}"));
+    }
+    if !got(&run.profile().join("helper"), "system-prompt.md").contains("turned off actions") {
+        return Err("the system prompt was not written again".to_string());
+    }
+    run.cmd(json!({"do": "settings-close"}))?;
+    run.wait_for("the settings page closed", WAIT, |s| {
+        s["settings"]["open"] == false
+    })?;
+    let calls3: Vec<(&str, Value)> = vec![
+        ("click", json!({"text": "Search products"})), // 2
+        ("tools/list", json!({})),                     // 3
+    ];
+    let c = mcp_run(&mut run, &dir, &calls3)?;
+    let (off, err) = answer(&c, 2);
+    if err != Some(true) || !off.contains("actions are off") {
+        return Err(format!("a click with actions off: {off:?}"));
+    }
+    let n = c
+        .get(&3)
         .and_then(|v| v["result"]["tools"].as_array().map(Vec::len))
         .unwrap_or(0);
-    if n != 5 {
-        return Err(format!("tools/list with navigation lists {n} tools"));
+    if n != 4 {
+        return Err(format!("tools/list after the switch: {n} tools"));
     }
-    if a.get(&3).map(|v| &v["result"]["isError"]) != Some(&json!(true)) {
-        return Err(format!("a file: address was not refused: {:?}", a.get(&3)));
-    }
-    if a.get(&4).map(|v| &v["result"]["isError"]) != Some(&json!(false)) {
-        return Err(format!("navigate: {:?}", a.get(&4)));
-    }
-    if a.get(&5).map(|v| &v["result"]["isError"]) != Some(&json!(false)) {
-        return Err(format!("open_tab: {:?}", a.get(&5)));
-    }
-    let boot = format!("{}/boot", ctx.base);
-    run.wait_for(
-        "two tabs: the navigated one, the new one in front",
-        WAIT,
-        |s| {
-            let tabs = s["tabs"].as_array().cloned().unwrap_or_default();
-            tabs.len() == 2
-                && s["url"].as_str() == Some(boot.as_str())
-                && tabs
-                    .iter()
-                    .any(|t| t["url"].as_str() == Some(target.as_str()))
-        },
-    )?;
     println!(
-        "  navigation: off by default, on through settings.json (navigate, open_tab), file: refused"
+        "  the settings page's switch: saved, the prompt written again, actions refused, 4 tools"
     );
     run.quit()
 }
@@ -1636,7 +1998,7 @@ endlocal\r\n",
         .unwrap_or_default()
         .to_string();
     println!("  live: current_page called: {used}; answer: {result:?}");
-    if !servers.contains("connected") || tools.len() != 3 || !used {
+    if !servers.contains("connected") || tools.len() != 12 || !used {
         return Err(format!("the live run: {servers} {tools:?} used {used}"));
     }
     if !result.contains("fb-e2e boot") || !result.contains("Flare Browser e2e boot page") {

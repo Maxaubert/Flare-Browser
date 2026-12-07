@@ -5,7 +5,7 @@
 //!
 //! Ctrl+D (bookmark) and Ctrl+H (history) came with PR 5; Ctrl+F (find), F3 and Shift+F3 (the next and the
 //! previous match) and Ctrl+J (downloads) with PR 6, so the page never opens its own find for them. Ctrl+` (the
-//! terminal panel) came with PR 8.
+//! terminal panel) came with PR 8, Ctrl+, (the settings page) with PR 24.
 
 /// A key press: the Win32 virtual-key code and the modifiers held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +68,8 @@ pub enum Chord {
     Downloads,
     /// Ctrl+` (the key left of 1): the terminal panel opens, or hides.
     Terminal,
+    /// Ctrl+, (PR 24): the settings page opens, or closes.
+    Settings,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -105,6 +107,8 @@ pub mod vk {
     /// The key left of 1 (` and ~ on a US layout): VK_OEM_3. In the chord table it means that physical key on
     /// every layout ([`layout_free_vk`]).
     pub const OEM_3: u32 = 0xC0;
+    /// The comma key (VK_OEM_COMMA), the settings page's chord.
+    pub const OEM_COMMA: u32 = 0xBC;
 }
 
 /// The scan code of the key left of 1 (`KeyCode::Backquote`), the same on every layout.
@@ -150,6 +154,7 @@ pub fn chord_of(k: &Key) -> Option<Chord> {
         vk::F if c && !s && !a => Chord::Find,
         vk::J if c && !s && !a => Chord::Downloads,
         vk::OEM_3 if c && !s && !a => Chord::Terminal,
+        vk::OEM_COMMA if c && !s && !a => Chord::Settings,
         vk::F3 if !c && !a => {
             if s {
                 Chord::FindPrevious
@@ -184,6 +189,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::Find
             | Chord::Downloads
             | Chord::Terminal
+            | Chord::Settings
     )
 }
 
@@ -214,6 +220,7 @@ pub fn vk_of_slint(text: &str) -> Option<u32> {
         '\u{F72C}' => Some(vk::PRIOR),
         '\u{F72D}' => Some(vk::NEXT),
         '`' | '~' => Some(vk::OEM_3),
+        ',' => Some(vk::OEM_COMMA),
         // Ctrl+letter as a control character (U+0001 is A); Tab, Return and the like are matched above.
         '\u{1}'..='\u{1a}' => Some(code - 1 + 0x41),
         _ => None,
@@ -349,6 +356,9 @@ mod tests {
         assert!(!repeats(Chord::Find));
         assert!(!repeats(Chord::Downloads));
         assert!(!repeats(Chord::Terminal));
+        assert!(!repeats(Chord::Settings));
+        assert_eq!(chord_of(&ctrl(vk::OEM_COMMA)), Some(Chord::Settings));
+        assert_eq!(vk_of_slint(","), Some(vk::OEM_COMMA));
         assert_eq!(chord_of(&ctrl(vk::OEM_3)), Some(Chord::Terminal));
         assert_eq!(vk_of_slint("`"), Some(vk::OEM_3));
         assert_eq!(chord_of(&Key::new(vk::OEM_3, false, false, false)), None);

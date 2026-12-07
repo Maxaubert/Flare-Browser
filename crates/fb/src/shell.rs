@@ -82,11 +82,12 @@ use crate::shield::{AdblockOp, Shield, ShieldView};
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";
 
-/// An answer for the browsing helper: a script's result or a still, by its id.
+/// An answer for the browsing helper: a script's result, a still or a DevTools Protocol call's answer, by its id.
 #[derive(Debug)]
 pub enum HelperDone {
     Script(u64, Result<String, String>),
     Still(u64, Option<Vec<u8>>),
+    Cdp(u64, Result<String, String>),
 }
 
 /// The shell's own scripts (the scroll reads of tab sleeping) have ids from here up: the e2e's count from 1.
@@ -132,6 +133,8 @@ pub enum UiAct {
     FocusShield,
     /// The extensions page takes the keys (Escape closes it).
     FocusExtensions,
+    /// The settings page takes the keys (Escape closes it; PR 24).
+    FocusSettings,
     /// Opens a downloaded file with its app (never under the e2e).
     OpenFile(PathBuf),
     /// Shows a downloaded file in its folder (never under the e2e).
@@ -212,6 +215,9 @@ pub struct PageState {
     /// The count of the document in front while a navigation is under way (None: none is). A navigation that
     /// leaves that document in place (a download, a failure) gives it back its count.
     pub blocked_kept: Option<u32>,
+    /// Changes when a navigation begins, a new document commits or the page's process ends (unique across the
+    /// window): the browsing helper's refs and load waits are tied to it (review of PR 24, 1 and 2).
+    pub doc_gen: u64,
 }
 
 impl PageState {
@@ -450,6 +456,7 @@ pub enum InternalPage {
     Downloads,
     Shield,
     Extensions,
+    Settings,
 }
 
 impl InternalPage {
@@ -460,6 +467,7 @@ impl InternalPage {
             InternalPage::Downloads => "Downloads",
             InternalPage::Shield => "Shield",
             InternalPage::Extensions => "Extensions",
+            InternalPage::Settings => "Settings",
         }
     }
 }
@@ -549,6 +557,8 @@ pub struct ShellView {
     pub shield: ShieldView,
     /// The extensions page is open.
     pub extensions_open: bool,
+    /// The settings page is open (PR 24).
+    pub settings_open: bool,
     /// The toolbar button whose popup is open (its entry id).
     pub ext_popup: Option<String>,
     /// The extensions' dialog over the page: an install's prompt, or a remove's question (PR 14).
@@ -702,6 +712,8 @@ pub struct Shell {
     menu: Option<String>,
     /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
     focus_when_ready: Option<String>,
+    /// The last [`PageState::doc_gen`] handed out.
+    doc_seq: u64,
     /// Sites whose server certificate the engine refused in this run.
     cert_errors: BTreeSet<String>,
     air: Airspace,
@@ -733,6 +745,8 @@ pub struct Shell {
     shield: Shield,
     /// The installed extensions, their page and their buttons.
     exts: Extensions,
+    /// The settings page is open over the page area (PR 24).
+    settings_open: bool,
     /// The Chrome Web Store, when install by store id is on (PR 11).
     store: Option<StoreSite>,
     /// The tab that waits on `about:blank` (the probe's, or the first tab while the extensions settle).
@@ -810,6 +824,7 @@ impl Shell {
             drag_ids: Vec::new(),
             menu: None,
             focus_when_ready: None,
+            doc_seq: 0,
             cert_errors: BTreeSet::new(),
             air: Airspace {
                 phase: Phase::Live,
@@ -843,6 +858,7 @@ impl Shell {
             bookmark_menu: None,
             shield: Shield::default(),
             exts: Extensions::none(),
+            settings_open: false,
             store: None,
             hold_tab: None,
             hold_next: false,
@@ -1094,6 +1110,7 @@ impl Shell {
             visited: String::new(),
             blocked: 0,
             blocked_kept: None,
+            doc_gen: 0,
         };
         self.active()
             .and_then(|a| self.pages.get(a))
@@ -1229,6 +1246,7 @@ impl Shell {
             downloads_mark: self.downloads.mark(),
             shield: self.shield.view(&page.url, page.blocked),
             extensions_open: self.exts.is_open(),
+            settings_open: self.settings_open,
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
             ext_dialog: self.exts.dialog(),
             ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
@@ -1295,6 +1313,34 @@ impl Shell {
             return vec![UiAct::FocusPage];
         }
         Vec::new()
+    }
+
+    /// Runs `f` for the browsing helper: what it does never hands the keys to the page (a sleeping tab it fronts
+    /// would take them once its view is ready). The terminal keeps them (PR 24).
+    fn quietly<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.focus_when_ready.clone();
+        let r = f(self);
+        if self.focus_when_ready != before {
+            self.focus_when_ready = before;
+        }
+        r
+    }
+
+    /// Fronts the tab `id` for the browsing helper; the keys stay where they are. False when it was not fronted.
+    pub fn pick_quiet(&mut self, id: &str) -> bool {
+        self.quietly(|s| !s.pick(id).is_empty())
+    }
+
+    /// A new tab in front at `url` for the browsing helper; the keys stay where they are.
+    pub fn new_tab_quiet(&mut self, url: &str) -> String {
+        self.quietly(|s| s.new_tab(url, Place::End, true))
+    }
+
+    /// Back, forward or reload for the browsing helper; the keys stay where they are.
+    pub fn go_quiet(&mut self, nav: Nav) {
+        self.quietly(|s| {
+            let _ = s.go(nav);
+        });
     }
 
     /// Closes the tab `id` and its view. The last tab is replaced by a fresh one first, so the window
@@ -1625,6 +1671,7 @@ impl Shell {
             (self.downloads.is_open(), "downloads"),
             (self.shield.is_open(), "shield"),
             (self.exts.is_open(), "extensions"),
+            (self.settings_open, "settings"),
             (self.exts.dialog_open(), "dialog"),
             (self.bookmark_menu.is_some(), "bookmark menu"),
             (self.bubble.is_some(), "bubble"),
@@ -1643,6 +1690,7 @@ impl Shell {
             || self.downloads.is_open()
             || self.shield.is_open()
             || self.exts.is_open()
+            || self.settings_open
             || self.exts.dialog_open()
             || self.bookmark_menu.is_some()
     }
@@ -1844,6 +1892,12 @@ impl Shell {
     /// view and the still's phases are not touched.
     pub fn helper_still(&mut self, tab: &str, token: u64) {
         self.web.capture_still(tab, token);
+    }
+
+    /// Calls a DevTools Protocol method of the page of the tab `tab` for the helper's actions (PR 24); the answer comes
+    /// back by `id` (from [`HELPER_IDS`] up) through [`Shell::take_helper`].
+    pub fn helper_cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
+        self.web.cdp(tab, id, method, params);
     }
 
     /// The helper's answers that came since the last call.
@@ -2111,6 +2165,8 @@ impl Shell {
             Some(InternalPage::Shield)
         } else if self.exts.is_open() {
             Some(InternalPage::Extensions)
+        } else if self.settings_open {
+            Some(InternalPage::Settings)
         } else {
             None
         }
@@ -2125,6 +2181,7 @@ impl Shell {
         self.downloads.set_open(false);
         self.shield.set_open(false);
         self.exts.set_open(false);
+        self.settings_open = false;
         was
     }
 
@@ -2148,6 +2205,7 @@ impl Shell {
             InternalPage::Downloads => self.toggle_downloads(),
             InternalPage::Shield => self.toggle_shield(),
             InternalPage::Extensions => self.toggle_extensions(),
+            InternalPage::Settings => self.toggle_settings(),
         }
     }
 
@@ -2213,6 +2271,29 @@ impl Shell {
     pub fn close_shield(&mut self) {
         if self.shield.is_open() {
             self.shield.set_open(false);
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// Ctrl+, (PR 24): the settings page opens over the page area, or closes.
+    pub fn toggle_settings(&mut self) -> Vec<UiAct> {
+        if self.settings_open {
+            self.close_settings();
+            return vec![UiAct::FocusPage];
+        }
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        self.close_pages_quiet();
+        self.settings_open = true;
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusSettings]
+    }
+
+    /// The settings page closes: the page comes back.
+    pub fn close_settings(&mut self) {
+        if self.settings_open {
+            self.settings_open = false;
             self.follow_overlay(Instant::now());
         }
     }
@@ -2895,6 +2976,7 @@ impl Shell {
             Chord::History => return self.toggle_history(),
             Chord::Downloads => return self.toggle_downloads(),
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
+            Chord::Settings => return self.toggle_settings(),
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.find.open || self.find.query.is_empty() {
@@ -3570,6 +3652,8 @@ impl Shell {
             UiAct::FocusShield
         } else if self.exts.is_open() {
             UiAct::FocusExtensions
+        } else if self.settings_open {
+            UiAct::FocusSettings
         } else if self.downloads.is_open() {
             UiAct::FocusDownloads
         } else {
@@ -4068,6 +4152,9 @@ impl Shell {
             WebEvent::Script { id, result } if id >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Script(id, result));
             }
+            WebEvent::Cdp { id, result, .. } if id >= HELPER_IDS => {
+                self.helper_done.push(HelperDone::Cdp(id, result));
+            }
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
@@ -4319,6 +4406,14 @@ impl Shell {
         let Some(p) = self.pages.get_mut(&tab) else {
             return Vec::new();
         };
+        // The document may change (a reload raises no `Url`, and a new renderer numbers its nodes from low again).
+        if matches!(
+            e,
+            WebEvent::Loading { .. } | WebEvent::Url { .. } | WebEvent::Gone { .. }
+        ) {
+            self.doc_seq += 1;
+            p.doc_gen = self.doc_seq;
+        }
         match e {
             WebEvent::Ready { .. } => {
                 p.ready = true;
@@ -6707,6 +6802,58 @@ mod tests {
     }
 
     #[test]
+    fn the_helpers_switch_to_a_sleeping_tab_leaves_the_keys_where_they_are() {
+        let (mut s, _fake, seen) = shell();
+        s.restore(
+            &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
+            None,
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        assert!(s.is_asleep("t2"));
+        assert!(s.pick_quiet("t2"));
+        assert_eq!(s.active(), Some("t2"));
+        assert!(!s.is_asleep("t2"));
+        // Its view becomes ready: the page does not take the keys (a person's click on the row would).
+        let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
+        assert!(events.iter().any(|e| matches!(e, WebEvent::Ready { .. })));
+        let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
+        assert!(acts.is_empty(), "{acts:?}");
+        // A new tab and Back by the helper leave them too.
+        s.new_tab_quiet("http://127.0.0.1:1/c");
+        s.go_quiet(Nav::Back);
+        let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
+        let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
+        assert!(acts.is_empty(), "{acts:?}");
+    }
+
+    #[test]
+    fn a_tabs_document_number_moves_on_a_load_and_a_commit() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        let g = |s: &Shell| s.page_of("t1").unwrap().doc_gen;
+        let g0 = g(&s);
+        s.on_event(WebEvent::Title {
+            tab: "t1".into(),
+            title: "A".into(),
+        });
+        assert_eq!(g(&s), g0, "a title is no new document");
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/b".into(),
+            nav: 9,
+        });
+        let g1 = g(&s);
+        assert!(g1 > g0);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/b".into(),
+        });
+        assert!(g(&s) > g1);
+    }
+
+    #[test]
     fn a_restore_makes_one_view_and_the_others_sleep() {
         let (mut s, fake, seen) = shell();
         let urls: Vec<String> = (0..20)
@@ -8991,11 +9138,12 @@ mod tests {
 
     // ---- PR 16: the internal pages act as pages of the tab ----
 
-    const PAGES: [InternalPage; 4] = [
+    const PAGES: [InternalPage; 5] = [
         InternalPage::History,
         InternalPage::Downloads,
         InternalPage::Shield,
         InternalPage::Extensions,
+        InternalPage::Settings,
     ];
 
     /// A shell with one tab at a page, the internal page `page` open over it.
@@ -9213,6 +9361,7 @@ mod tests {
                 assert!(!s.lib.history_open() || second == InternalPage::History);
                 assert!(!s.downloads.is_open() || second == InternalPage::Downloads);
                 assert!(!s.shield.is_open() || second == InternalPage::Shield);
+                assert!(!s.settings_open || second == InternalPage::Settings);
             }
         }
     }

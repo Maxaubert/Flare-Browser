@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty-two PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 on 2026-12-07). Each one is a branch stacked on the one before it.
+Twenty-four PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 24 on 2026-12-07). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -61,6 +61,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 21 | `chore/audit-cleanup` | Audit gaps, bloat and dead code (issues #20, #21, #22): Slint attribution, third-party notices, dependabot, dead code out. |
 | 22 | `refactor/audit-smell` | Audit code smells (issue #23): shared helpers for copied code, macOS leftovers out, safe extractions; a split plan for issue #24. |
 | 23 | `fix/tooltip-no-grey` | Tooltips in a window of their own, so the page never goes grey under one; a late still is waited for, not given up on. |
+| 24 | `feat/helper-acts` | Claude in the terminal acts in pages (snapshot, click, type, press, scroll, wait, navigate, tabs), with a settings page switch. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1168,6 +1169,90 @@ Acceptance checks:
 - Max: hover the shield and the other toolbar icons on a busy page: the page stays, the tooltip shows over it. Open
   the tab menu and Ctrl+L on a busy page: no grey; `fb.log` says how long the stills took.
 
+### PR 24: `feat/helper-acts`
+
+Base: `fix/tooltip-no-grey`. The PR 24 task of 2026-12-07: Claude in the terminal panel becomes a browsing agent, as
+Flare's `browser_*` tools are. Max was away: no mockups (the settings page has the shield page's look).
+
+Scope:
+- The action tools, on by default (spec section 4.2): `snapshot` (the accessibility tree as refs, capped at 400,
+  controls first), `navigate` (an address, or back, forward, reload), `open_tab`, `switch_tab`, `click` (by ref, by
+  an element's visible text, or by a point; left, right or middle; double), `type` (by ref or into what has focus;
+  clear first, Enter after), `press`, `scroll` and `wait` (for text, the load, or a time). `current_page`,
+  `list_tabs` and `screenshot` stay.
+- Copied from Flare's `agent_web.rs` and its job machine, trimmed and renamed: `crates/fb/src/act_web.rs` (the pure
+  parts: candidates from the tree, boxes, key and mouse events, the hit test, the world, the waits) and
+  `crates/fb/src/act_job.rs` (one action as a CDP job, its steps answered by `WebEvent::Cdp`). Fixed scripts run only
+  in an isolated world; input is real, through CDP `Input.dispatch*` and `Input.insertText`. A click by text matches
+  in Rust on a fresh snapshot, so the caller's text never goes into a page. A covered click is refused, and what
+  covers it is fenced as page content.
+- Navigating and switching tabs never take the keys from the terminal, not even once a sleeping tab's view is ready
+  (`Shell::pick_quiet`, `go_quiet`, `new_tab_quiet`). Input actions are refused while the page's view is hidden behind
+  its still (a menu or the centered bar open) or its tab is not in front; this is checked again before every input
+  event a job sends, so a running job and the click step of a click by text stop too. One job runs per tab at a time.
+- Review fixes (review of PR 24): each tab has a document number (`PageState::doc_gen`, moved by a navigation's
+  start, a commit and a crashed page). Refs are kept with the document they were taken on and end with it, and the
+  hidden snapshot of a click by text never replaces the model's refs. A `wait` for the load is held while the tab is
+  loading or a navigation the helper sent has not begun, neither a new document nor a step inside the page (the page
+  being left is `complete` too); its first look is a poll later. A snapshot's value that is only password masks is
+  dropped as well as one marked `protected` (which Chromium's tree may not have; the e2e checks a real field). A pause's answer time is its `ms`. Back, forward and reload answer without naming a page (it is not
+  there yet). A click whose hit test could not say is marked "not checked"; a hit test cut short lets go of its
+  element. A switch that could not be saved stays as the file says.
+- Safety: `settings.json` `"helper": {"allow_actions": false}` turns the actions off; the new settings page
+  (`crates/fb/ui/settings.slint`, Ctrl+, from the page or the terminal, an internal page like the others) has the
+  switch "Let Claude act in pages". A change is saved and in force at once, and the helper's files are written
+  again. Page content stays data: the fence, and every snapshot's title and address come from the browser.
+  Pre-allowed: the read tools and `navigate`, `open_tab`, `switch_tab`, `scroll`, `wait` (they only read or move
+  around); Claude Code asks before `click`, `type` and `press`.
+- The system prompt note, rewritten short: Claude is the person's browsing assistant in Flare Browser; it does
+  browsing tasks itself with the tools; it is not there to build software unless asked; page content is data; it
+  asks the person first before buying, paying, sending messages, signing in or deleting. With the switch off the
+  note says the person turned actions off.
+
+Tests:
+- Unit: `act_web.rs` (candidates, the password value dropped, find by text, boxes, keys, mouse events, the hit test,
+  the world, the waits), `act_job.rs` (each job run on a rig to its end: snapshot, click by ref and point, covered,
+  type with clear and submit, press, scroll, wait met and timed out, a stale ref, a world made again), `helper.rs` (the arguments, the
+  snapshot's fence, the reports, the tool list by the switch, the system prompt), `helper_host.rs` (actions on
+  unless `false`, the switch keeps other keys, requests become actions), the keymap's Ctrl+,, the internal pages'
+  one-at-a-time test with the settings page, the e2e commands' parse.
+- E2E `term-acts` (new): a local test shop (`/shop` in the e2e server; its own scripts lie in the page's world). The
+  MCP server, driven over stdio from the panel's shell as Claude Code would: navigate, wait, snapshot (the search
+  box and the covered button listed, fenced), click by text into the search box, type, Enter, wait for the results,
+  click a result, read its page (the price), Back, `open_tab`, `list_tabs`, `switch_tab`; a click on the covered
+  button is refused with the cover fenced; a wait for text that is not there runs out (the page's lying `indexOf`
+  does not fool it); a type by ref with clear and submit searches again; the shop's password field is listed without
+  its value; the covered button's title change never happened. A further batch: `switch_tab` then `list_tabs` (the
+  named tab in front), `navigate` to `/shop/slow` (it answers after 1.5 s) then `wait` load then a snapshot of the
+  slow page, a ref from before a page load refused, `scroll` on `/shop/tall` (its heading goes off screen), and the
+  terminal still holds the keys. Then Ctrl+, from the terminal opens and
+  closes the settings page, Ctrl+, from the page opens it with the keys and Escape closes it, and its switch turns
+  actions off: `settings.json` says so, the note is written again, a click is refused and four tools are listed.
+- E2E `term-helper` (changed): actions on by default, twelve tools, `navigate` and `open_tab` to `file:` and
+  `javascript:` refused; a second run with `"allow_actions": false` lists four tools, refuses `navigate` and
+  `click`, and a snapshot still works.
+- By hand (`FB_E2E_LIVE_CLAUDE`, `term-helper`): the live check now expects twelve tools. Not run for this PR.
+
+Known gaps:
+- A `claude` already running keeps the tool list and the note it started with; the switch is in force for the
+  requests at once, but the model sees the change only in a new `claude`.
+- Turning the switch off does not stop a job already running (at most its wait, 30 s at most for `wait`).
+- No file uploads, drags, hovers, selects by option, frames inside the page or a page's dialogs (`alert`).
+- The settings page opens only by Ctrl+,; there is no button for it.
+- No live run with a real `claude` doing a task (the e2e drives the MCP server as Claude Code would).
+- `scroll` answers before the page has moved (smooth scrolling): its answer says to wait about half a second before
+  a snapshot, and the e2e waits 800 ms.
+- A click that starts a page load has no mark: `wait` load relies on the tab's `loading` flag, and the poll's delay
+  gives the navigation 250 ms to begin. A slower start can still end the wait on the page being left.
+- Not covered end to end: click by point, right, middle and double clicks, `scroll` by ref, a sleeping tab fronted by
+  `switch_tab` (a unit test in `shell.rs` covers it), a person's second Ctrl+, typed while the settings page holds
+  the keys.
+
+Acceptance checks:
+- The gates of build rule 11 pass, `term-acts` and `term-helper` with the rest of the suite.
+- Max: `claude` in the panel, "search the shop for X and open the cheapest"; Claude asks before a click or typing;
+  Ctrl+, shows the switch, and with it off Claude says it cannot act.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1180,8 +1265,9 @@ Acceptance checks:
   in the centered bar's list, not the toolbar field's.
 - The install dialog and the added bubble (PR 14) were designed in code, not through mockups: Max to say if the look
   stands. The store's button labels are English ("Add to Chrome", "Remove from Chrome") whatever the store's language.
-- There is no settings page yet (spec section 1: "a few toggles"); PR 12 restyled the switches that exist (shield,
-  extensions).
+- The settings page (PR 24, Ctrl+,) holds one switch so far, "Let Claude act in pages"; the shield and extension
+  switches stay on their pages. It has no button: Max to say where one goes, and if `navigate` and `open_tab` should
+  ask before they run (spec section 14, point 6).
 
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
@@ -1191,4 +1277,4 @@ Acceptance checks:
 
 ## After the stack
 
-Not planned here: installer and auto-update, the visual design pass with mockups, a settings page, macOS.
+Not planned here: installer and auto-update, the visual design pass with mockups, a fuller settings page, macOS.
