@@ -1,0 +1,1177 @@
+//! The glow around the page while Claude works in it (plan PR 25), and Claude's pointer: the pure parts (no window).
+//! The windows that show them are `glow_window.rs`.
+//!
+//! Max's glow (2026-12-07, from UI Lexicon, "Feedback and status / Badges and alerts"), kept exactly:
+//! - Three stacked rings of one conic gradient (`#bc82f3, #f5b9ea, #8d9fff, #ff6778, #ffba71, #c686ff, #bc82f3`) along
+//!   the page area's edge, each spinning: `l1` thin and sharp (3 px + 2 px by the level, a turn in 5 s), `l2` blurred
+//!   5 px and turning the other way (7 px + 5 px, 3.6 s), `l3` a wide haze blurred 16 px (16 px + 12 px, 6.5 s).
+//! - It comes in from the right edge: a conic mask from 270 deg opens `--r` from 0 to 400 deg in 0.62 s
+//!   (`cubic-bezier(.25, .8, .3, 1)`), with a 22 deg soft edge, while its opacity fades in over 0.18 s. It leaves by
+//!   fading out over 0.38 s; `--r` drops back to 0 after 0.4 s.
+//! - `--v`, the level from 0 to 1, follows its target with a fast attack and a slow release, each frame:
+//!   `level += (target - level) * (1 - exp(-dt * (target > level ? 22 : 9)))`.
+//!
+//! Max on how it moves (verbatim): "i want the thing to go out when its working and shrink when its in between
+//! working". So the glow shows for Claude's whole turn: from the person's prompt (the prompt hook) until the turn
+//! ends (the stop hook, or [`IDLE_END_S`] without any request). While a browser action runs the target is 1 and the
+//! rings grow outward; between actions it is 0 and they shrink back to the thin band at rest, still shown.
+//!
+//! Not done: the "wake squeeze" (`.content` scaled to 0.975 for 0.11 s at the start). The content is the page's own
+//! view, a window of the engine: scaling it would mean resizing the page (it would lay itself out again) or hiding it
+//! behind a still. Both are worse than no squeeze.
+
+/// The conic gradient's stops, evenly spaced from 0 to 360 deg (the last is the first again).
+pub const COLORS: [[u8; 3]; 7] = [
+    [0xbc, 0x82, 0xf3],
+    [0xf5, 0xb9, 0xea],
+    [0x8d, 0x9f, 0xff],
+    [0xff, 0x67, 0x78],
+    [0xff, 0xba, 0x71],
+    [0xc6, 0x86, 0xff],
+    [0xbc, 0x82, 0xf3],
+];
+
+/// One ring: its width at rest and how much the level adds (logical px), its blur (the CSS `blur()`, a Gaussian's
+/// standard deviation, logical px), the time of one turn, and whether it turns backwards.
+#[derive(Clone, Copy, Debug)]
+pub struct Layer {
+    pub width: f32,
+    pub grow: f32,
+    pub blur: f32,
+    pub turn_s: f64,
+    pub reverse: bool,
+}
+
+/// `l1`, `l2`, `l3`, drawn in this order (each over the one before, as the CSS stacks them).
+pub const LAYERS: [Layer; 3] = [
+    Layer {
+        width: 3.0,
+        grow: 2.0,
+        blur: 0.0,
+        turn_s: 5.0,
+        reverse: false,
+    },
+    Layer {
+        width: 7.0,
+        grow: 5.0,
+        blur: 5.0,
+        turn_s: 3.6,
+        reverse: true,
+    },
+    Layer {
+        width: 16.0,
+        grow: 12.0,
+        blur: 16.0,
+        turn_s: 6.5,
+        reverse: false,
+    },
+];
+
+/// The level's attack and release rates (per second).
+pub const ATTACK: f64 = 22.0;
+pub const RELEASE: f64 = 9.0;
+/// The opacity's fade in and out (s).
+pub const FADE_IN_S: f64 = 0.18;
+pub const FADE_OUT_S: f64 = 0.38;
+/// The mask's opening (s) and where it ends (deg); after a leave `--r` drops back to 0 at [`RESET_S`].
+pub const OPEN_S: f64 = 0.62;
+pub const R_OPEN: f64 = 400.0;
+pub const RESET_S: f64 = 0.40;
+/// The mask's soft edge (deg).
+pub const FEATHER: f64 = 22.0;
+/// A turn with no request for this long ends by itself (a turn the stop hook never told of: an interrupt, a crash).
+pub const IDLE_END_S: f64 = 60.0;
+/// After an action ends the target stays 1 this much longer, so a quick action still shows the rings grow.
+pub const HOLD_S: f64 = 0.35;
+/// A request answered at once (navigate, open or switch a tab, list tabs) grows the rings this long.
+pub const PULSE_S: f64 = 0.7;
+
+/// The point on a CSS `cubic-bezier(x1, y1, x2, y2)` curve at time `t` (0 to 1).
+pub fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
+    if t.is_nan() || t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    let at = |a: f64, b: f64, s: f64| {
+        let u = 1.0 - s;
+        3.0 * u * u * s * a + 3.0 * u * s * s * b + s * s * s
+    };
+    // Solve x(s) = t by bisection (x is monotonic for x1, x2 in 0..1), then read y there.
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if at(x1, x2, mid) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    at(y1, y2, 0.5 * (lo + hi))
+}
+
+/// CSS `ease`, the opacity's transition.
+pub fn ease(t: f64) -> f64 {
+    bezier(0.25, 0.1, 0.25, 1.0, t)
+}
+
+/// The mask's opening curve, `cubic-bezier(.25, .8, .3, 1)` (also the pointer's glide).
+pub fn open_ease(t: f64) -> f64 {
+    bezier(0.25, 0.8, 0.3, 1.0, t)
+}
+
+/// One frame of the level toward `target`, `dt` seconds on: Max's fast attack and slow release.
+pub fn approach(level: f64, target: f64, dt: f64) -> f64 {
+    let rate = if target > level { ATTACK } else { RELEASE };
+    level + (target - level) * (1.0 - (-dt.max(0.0) * rate).exp())
+}
+
+/// The conic gradient's colour at `deg` from its start (any angle; it wraps), RGB 0 to 255.
+pub fn conic(deg: f64) -> [f32; 3] {
+    let t = deg.rem_euclid(360.0) / 60.0;
+    let i = (t.floor() as usize).min(5);
+    let f = (t - i as f64) as f32;
+    let (a, b) = (COLORS[i], COLORS[i + 1]);
+    [0, 1, 2].map(|k| f32::from(a[k]) + (f32::from(b[k]) - f32::from(a[k])) * f)
+}
+
+/// The entrance mask at the angle `m` deg from the mask's start (`from 270deg`, so 180 is the right edge's middle),
+/// opened to `r` deg: clear up to `180 - r/2 - 22`, full from `180 - r/2` to `180 + r/2`, clear from `+ 22` on.
+pub fn mask(m: f64, r: f64) -> f64 {
+    let (a1, b1) = (180.0 - r / 2.0, 180.0 + r / 2.0);
+    let (a0, b0) = (a1 - FEATHER, b1 + FEATHER);
+    if m <= a0 || m >= b0 {
+        0.0
+    } else if m < a1 {
+        (m - a0) / FEATHER
+    } else if m <= b1 {
+        1.0
+    } else {
+        (b0 - m) / FEATHER
+    }
+}
+
+/// What one frame draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// The whole glow's opacity, 0 to 1.
+    pub opacity: f64,
+    /// The mask's opening, deg.
+    pub r: f64,
+    /// `--v`, 0 to 1.
+    pub level: f64,
+    /// Each ring's `--a`, deg.
+    pub angles: [f64; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Off,
+    /// On since `since`, coming from the opacity and opening it had then (a turn may start while one leaves).
+    On {
+        since: f64,
+        op: f64,
+        r: f64,
+    },
+    /// Leaving since `since`, from the opacity and opening it had then.
+    Leaving {
+        since: f64,
+        op: f64,
+        r: f64,
+    },
+}
+
+/// The glow's state through a turn. Times are seconds on the caller's clock.
+#[derive(Debug)]
+pub struct Glow {
+    phase: Phase,
+    level: f64,
+    /// An action is under way (as of the last frame).
+    busy: bool,
+    /// The target stays 1 until then.
+    grown_until: f64,
+    last_request: f64,
+    last_frame: Option<f64>,
+    /// Windows' "animation effects" off (`prefers-reduced-motion`): no spin, no opening sweep, a plain fade.
+    reduced: bool,
+    /// The highest level since the turn began (for the e2e).
+    peak: f64,
+    /// Turns begun.
+    turns: u64,
+    /// Why the last turn ended: "stop", "idle", "off".
+    ended: &'static str,
+}
+
+impl Glow {
+    pub fn new(reduced: bool) -> Self {
+        Self {
+            phase: Phase::Off,
+            level: 0.0,
+            busy: false,
+            grown_until: f64::NEG_INFINITY,
+            last_request: 0.0,
+            last_frame: None,
+            reduced,
+            peak: 0.0,
+            turns: 0,
+            ended: "",
+        }
+    }
+
+    pub fn set_reduced(&mut self, reduced: bool) {
+        self.reduced = reduced;
+    }
+
+    pub fn reduced(&self) -> bool {
+        self.reduced
+    }
+
+    /// The glow is drawn (on, or still leaving).
+    pub fn visible(&self) -> bool {
+        self.phase != Phase::Off
+    }
+
+    /// A turn is on (not leaving).
+    pub fn on(&self) -> bool {
+        matches!(self.phase, Phase::On { .. })
+    }
+
+    pub fn level(&self) -> f64 {
+        self.level
+    }
+
+    pub fn peak(&self) -> f64 {
+        self.peak
+    }
+
+    pub fn turns(&self) -> u64 {
+        self.turns
+    }
+
+    pub fn ended(&self) -> &'static str {
+        self.ended
+    }
+
+    /// The opacity and the opening at `now`, without moving anything.
+    fn fade(&self, now: f64) -> (f64, f64) {
+        match self.phase {
+            Phase::Off => (0.0, 0.0),
+            Phase::On { since, op, r } => {
+                let t = now - since;
+                if self.reduced {
+                    (op + (1.0 - op) * (t / FADE_IN_S).clamp(0.0, 1.0), R_OPEN)
+                } else {
+                    (
+                        op + (1.0 - op) * ease(t / FADE_IN_S),
+                        r + (R_OPEN - r) * open_ease(t / OPEN_S),
+                    )
+                }
+            }
+            Phase::Leaving { since, op, r } => {
+                let t = now - since;
+                let k = if self.reduced {
+                    (t / FADE_OUT_S).clamp(0.0, 1.0)
+                } else {
+                    ease(t / FADE_OUT_S)
+                };
+                (op * (1.0 - k), if t >= RESET_S { 0.0 } else { r })
+            }
+        }
+    }
+
+    /// The person sent a prompt (or a request came with no turn on): the glow comes in. A turn already on goes on.
+    pub fn turn_start(&mut self, now: f64) {
+        self.last_request = now;
+        if self.on() {
+            return;
+        }
+        if self.phase == Phase::Off {
+            self.level = 0.0;
+            self.peak = 0.0;
+            self.last_frame = None;
+        }
+        let (op, r) = self.fade(now);
+        self.phase = Phase::On { since: now, op, r };
+        self.turns += 1;
+        self.ended = "";
+    }
+
+    /// The turn ended (`why`: "stop" for the stop hook, "idle", "off" for the switch): the glow leaves.
+    pub fn turn_stop(&mut self, now: f64, why: &'static str) {
+        if !self.on() {
+            return;
+        }
+        let (op, r) = self.fade(now);
+        self.phase = Phase::Leaving { since: now, op, r };
+        self.grown_until = f64::NEG_INFINITY;
+        self.ended = why;
+    }
+
+    /// Off at once, no fade (the switch turned off, the app quits).
+    pub fn clear(&mut self, why: &'static str) {
+        if self.phase != Phase::Off {
+            self.ended = why;
+        }
+        self.phase = Phase::Off;
+        self.level = 0.0;
+        self.last_frame = None;
+    }
+
+    /// A request of the helper came (anything but `hello`, `page`, `turn`): the turn is on, and a request answered
+    /// at once grows the rings for [`PULSE_S`].
+    pub fn request(&mut self, now: f64, instant: bool) {
+        self.turn_start(now);
+        if instant {
+            self.grown_until = self.grown_until.max(now + PULSE_S);
+        }
+    }
+
+    /// The target of the level at `now`: 1 while an action runs or just ran, else 0.
+    pub fn target(&self, now: f64) -> f64 {
+        if self.on() && (self.busy || now < self.grown_until) {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// One frame at `now`. `busy`: an action is under way. None once the glow is gone (it left, or was never on).
+    pub fn frame(&mut self, now: f64, busy: bool) -> Option<Look> {
+        if self.on() {
+            if busy {
+                self.last_request = now;
+            }
+            if self.busy && !busy {
+                self.grown_until = self.grown_until.max(now + HOLD_S);
+            }
+            self.busy = busy;
+            if !busy && now - self.last_request > IDLE_END_S {
+                self.turn_stop(now, "idle");
+            }
+        }
+        if let Phase::Leaving { since, .. } = self.phase
+            && now - since >= FADE_OUT_S.max(RESET_S)
+        {
+            self.clear(self.ended);
+            return None;
+        }
+        if self.phase == Phase::Off {
+            return None;
+        }
+        let dt = self.last_frame.map_or(0.0, |t| (now - t).clamp(0.0, 0.25));
+        self.last_frame = Some(now);
+        self.level = approach(self.level, self.target(now), dt);
+        self.peak = self.peak.max(self.level);
+        let (opacity, r) = self.fade(now);
+        let angles = if self.reduced {
+            [0.0; 3]
+        } else {
+            LAYERS.map(|l| {
+                let a = (now / l.turn_s * 360.0).rem_euclid(360.0);
+                if l.reverse { 360.0 - a } else { a }
+            })
+        };
+        Some(Look {
+            opacity,
+            r,
+            level: self.level,
+            angles,
+        })
+    }
+}
+
+// ---- the rings' pixels ----
+
+/// How far in from the page area's edge the glow can reach, device px: the widest ring grown, plus three of its
+/// blur's standard deviations.
+pub fn band(scale: f32) -> i32 {
+    let l = LAYERS[2];
+    ((l.width + l.grow + 3.0 * l.blur) * scale_of(scale)).ceil() as i32
+}
+
+fn scale_of(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale.min(4.0)
+    } else {
+        1.0
+    }
+}
+
+/// A part of the page area the glow is drawn in (device px from the area's corner).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strip {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// The four strips along the edges of a `w` by `h` area: top and bottom the whole width, left and right between them.
+/// An empty strip (a small area) has no size.
+pub fn strips(w: i32, h: i32, scale: f32) -> [Strip; 4] {
+    let b = band(scale).min(w / 2).min(h / 2).max(0);
+    let side = (h - 2 * b).max(0);
+    [
+        Strip {
+            x: 0,
+            y: 0,
+            w,
+            h: b,
+        },
+        Strip {
+            x: 0,
+            y: h - b,
+            w,
+            h: b,
+        },
+        Strip {
+            x: 0,
+            y: b,
+            w: b,
+            h: side,
+        },
+        Strip {
+            x: w - b,
+            y: b,
+            w: b,
+            h: side,
+        },
+    ]
+}
+
+/// The angle buckets of the conic gradient and the mask: a quarter degree each.
+pub const BUCKETS: usize = 1440;
+
+/// Each pixel's angle bucket in `s` of a `w` by `h` area: the CSS conic angle (0 up, clockwise) of the pixel's middle
+/// around the area's middle. Made once per size.
+pub fn angle_map(w: i32, h: i32, s: Strip) -> Vec<u16> {
+    let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+    let mut out = Vec::with_capacity(usize::try_from(s.w * s.h).unwrap_or(0));
+    for y in s.y..s.y + s.h {
+        for x in s.x..s.x + s.w {
+            let (dx, dy) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
+            let deg = dx.atan2(-dy).to_degrees().rem_euclid(360.0);
+            let k = ((deg / 360.0 * BUCKETS as f64) as usize).min(BUCKETS - 1);
+            out.push(k as u16);
+        }
+    }
+    out
+}
+
+/// The standard normal's distribution function.
+fn phi(x: f64) -> f64 {
+    // erf by Abramowitz and Stegun 7.1.26 (to 1.5e-7).
+    let z = x / std::f64::consts::SQRT_2;
+    let s = z.signum();
+    let a = z.abs();
+    let t = 1.0 / (1.0 + 0.327_591_1 * a);
+    let y = 1.0
+        - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t
+            + 0.254_829_592)
+            * t
+            * (-a * a).exp();
+    0.5 * (1.0 + s * y)
+}
+
+/// A ring's alpha at `d` device px in from the edge (the pixel's near side): the band `0..width` from the edge,
+/// blurred by `sigma` (none: its cover of the pixel). Nothing lies outside the edge.
+pub fn ring_alpha(d: f64, width: f64, sigma: f64) -> f64 {
+    if sigma <= 0.0 {
+        (width - d).clamp(0.0, 1.0)
+    } else {
+        let c = d + 0.5;
+        (phi((width - c) / sigma) - phi(-c / sigma)).clamp(0.0, 1.0)
+    }
+}
+
+/// One frame's tables: each ring's alpha by the distance from the edge, and its colour by the angle bucket
+/// (premultiplied RGBA 0 to 1, the mask and the opacity in).
+pub struct Tables {
+    alpha: [Vec<f32>; 3],
+    color: [Vec<[f32; 4]>; 3],
+    /// The radius (device px) the distance runs round a corner with: the haze's blur, as the CSS blur rounds it.
+    round: i32,
+}
+
+impl Tables {
+    pub fn new(look: &Look, scale: f32) -> Self {
+        let s = scale_of(scale);
+        let b = usize::try_from(band(scale)).unwrap_or(0);
+        let alpha = [0, 1, 2].map(|i| {
+            let l = LAYERS[i];
+            let width = f64::from((l.width + l.grow * look.level as f32) * s);
+            let sigma = f64::from(l.blur * s);
+            (0..b)
+                .map(|d| ring_alpha(d as f64, width, sigma) as f32)
+                .collect()
+        });
+        let masks: Vec<f64> = (0..BUCKETS)
+            .map(|k| {
+                let deg = (k as f64 + 0.5) * 360.0 / BUCKETS as f64;
+                mask((deg - 270.0).rem_euclid(360.0), look.r) * look.opacity.clamp(0.0, 1.0)
+            })
+            .collect();
+        let color = [0, 1, 2].map(|i| {
+            (0..BUCKETS)
+                .map(|k| {
+                    let deg = (k as f64 + 0.5) * 360.0 / BUCKETS as f64;
+                    let c = conic(deg - look.angles[i]);
+                    let a = masks[k] as f32;
+                    [c[0] / 255.0 * a, c[1] / 255.0 * a, c[2] / 255.0 * a, a]
+                })
+                .collect()
+        });
+        let round = (LAYERS[2].blur * s).round() as i32;
+        Tables {
+            alpha,
+            color,
+            round,
+        }
+    }
+}
+
+/// Paints the strip `s` of a `w` by `h` area into `out` (premultiplied BGRA rows, `s.w * s.h * 4` bytes), with
+/// `angles` from [`angle_map`] for the same strip.
+pub fn paint(t: &Tables, w: i32, h: i32, s: Strip, angles: &[u16], out: &mut [u8]) {
+    let n = usize::try_from(s.w * s.h).unwrap_or(0);
+    if out.len() < n * 4 || angles.len() < n {
+        return;
+    }
+    let b = t.alpha[0].len();
+    let mut i = 0;
+    for y in s.y..s.y + s.h {
+        let dy = y.min(h - 1 - y);
+        for x in s.x..s.x + s.w {
+            let dx = x.min(w - 1 - x);
+            // Near a corner the distance runs round it (as the CSS blur rounds the rings' inner side), not along
+            // a mitre: a plain minimum drew a diagonal seam there.
+            let d = if dx < t.round && dy < t.round {
+                let r = f64::from(t.round);
+                let round = r - (r - f64::from(dx)).hypot(r - f64::from(dy));
+                round.max(0.0) as usize
+            } else {
+                usize::try_from(dx.min(dy)).unwrap_or(0)
+            };
+            let px = &mut out[i * 4..i * 4 + 4];
+            if d >= b {
+                px.copy_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let k = usize::from(angles[i]);
+                let mut acc = [0f32; 4];
+                for l in 0..3 {
+                    let a = t.alpha[l][d];
+                    if a <= 0.0 {
+                        continue;
+                    }
+                    let c = t.color[l][k];
+                    let keep = 1.0 - c[3] * a;
+                    for (j, v) in acc.iter_mut().enumerate() {
+                        *v = c[j] * a + *v * keep;
+                    }
+                }
+                let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                px.copy_from_slice(&[q(acc[2]), q(acc[1]), q(acc[0]), q(acc[3])]);
+            }
+            i += 1;
+        }
+    }
+}
+
+// ---- Claude's pointer ----
+
+/// The pointer's glide to a new point (s), on [`open_ease`].
+pub const GLIDE_S: f64 = 0.32;
+/// The press ripple's time (s) and its widest radius (logical px).
+pub const RIPPLE_S: f64 = 0.45;
+pub const RIPPLE_R: f32 = 18.0;
+
+/// Claude's pointer: where it is, where it glides to, and a press to show when it gets there. Points are device px
+/// from the page area's corner.
+#[derive(Clone, Debug, Default)]
+pub struct Pointer {
+    shown: bool,
+    from: (f64, f64),
+    to: (f64, f64),
+    since: f64,
+    /// A press waits for the glide's end.
+    press: bool,
+    /// The ripple's start.
+    ripple: Option<f64>,
+    /// Points gone to and presses shown (for the e2e).
+    pub moves: u64,
+    pub presses: u64,
+    /// The last press's point.
+    pub pressed_at: (f64, f64),
+}
+
+impl Pointer {
+    /// Glides to `(x, y)` (from where it is; a first point comes in from `enter`), with a ripple there if `press`.
+    /// With `reduced` motion it jumps and shows no ripple.
+    pub fn go(&mut self, now: f64, to: (f64, f64), press: bool, enter: (f64, f64), reduced: bool) {
+        let here = if self.shown { self.at(now) } else { enter };
+        self.shown = true;
+        self.from = if reduced { to } else { here };
+        self.to = to;
+        self.since = now;
+        self.press = press && !reduced;
+        self.moves += 1;
+        if press {
+            self.presses += 1;
+            self.pressed_at = to;
+        }
+    }
+
+    pub fn hide(&mut self) {
+        self.shown = false;
+        self.press = false;
+        self.ripple = None;
+    }
+
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Where it is at `now`.
+    pub fn at(&self, now: f64) -> (f64, f64) {
+        let k = open_ease((now - self.since) / GLIDE_S);
+        (
+            self.from.0 + (self.to.0 - self.from.0) * k,
+            self.from.1 + (self.to.1 - self.from.1) * k,
+        )
+    }
+
+    /// Where it goes.
+    pub fn target(&self) -> (f64, f64) {
+        self.to
+    }
+
+    /// The ripple's progress at `now` (0 to 1), if one shows: a press starts it when the glide ends.
+    pub fn ripple(&mut self, now: f64) -> Option<f64> {
+        if self.press && now - self.since >= GLIDE_S {
+            self.press = false;
+            self.ripple = Some(now);
+        }
+        let k = (now - self.ripple?) / RIPPLE_S;
+        if k >= 1.0 {
+            self.ripple = None;
+            return None;
+        }
+        Some(k.max(0.0))
+    }
+}
+
+/// The arrow's outline, logical px, its tip at (0, 0).
+pub const ARROW: [(f32, f32); 7] = [
+    (0.0, 0.0),
+    (0.0, 17.0),
+    (4.2, 13.2),
+    (7.0, 19.6),
+    (9.8, 18.4),
+    (7.0, 12.0),
+    (12.2, 12.0),
+];
+
+/// Where the label's box sits from the tip, logical px.
+pub const CHIP_AT: (f32, f32) = (12.0, 17.0);
+
+fn inside(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
+    let mut c = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 {
+            c = !c;
+        }
+    }
+    c
+}
+
+fn edge_distance(poly: &[(f32, f32)], x: f32, y: f32) -> f32 {
+    let n = poly.len();
+    let mut best = f32::MAX;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let len = vx * vx + vy * vy;
+        let t = if len > 0.0 {
+            (((x - a.0) * vx + (y - a.1) * vy) / len).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (px, py) = (a.0 + t * vx - x, a.1 + t * vy - y);
+        best = best.min((px * px + py * py).sqrt());
+    }
+    best
+}
+
+/// A picture: premultiplied BGRA rows, `w` by `h`.
+#[derive(Clone, Debug, Default)]
+pub struct Pic {
+    pub w: i32,
+    pub h: i32,
+    pub px: Vec<u8>,
+}
+
+impl Pic {
+    pub fn new(w: i32, h: i32) -> Self {
+        let n = usize::try_from(w.max(0)).unwrap_or(0) * usize::try_from(h.max(0)).unwrap_or(0);
+        Pic {
+            w: w.max(0),
+            h: h.max(0),
+            px: vec![0; n * 4],
+        }
+    }
+
+    /// `src` over this picture with its corner at `(x, y)`.
+    pub fn over(&mut self, src: &Pic, x: i32, y: i32) {
+        for sy in 0..src.h {
+            let ty = y + sy;
+            if ty < 0 || ty >= self.h {
+                continue;
+            }
+            for sx in 0..src.w {
+                let tx = x + sx;
+                if tx < 0 || tx >= self.w {
+                    continue;
+                }
+                let si = ((sy * src.w + sx) * 4) as usize;
+                let ti = ((ty * self.w + tx) * 4) as usize;
+                let sa = u32::from(src.px[si + 3]);
+                if sa == 0 {
+                    continue;
+                }
+                for j in 0..4 {
+                    let d = u32::from(self.px[ti + j]);
+                    let s = u32::from(src.px[si + j]);
+                    self.px[ti + j] = (s + (d * (255 - sa) + 127) / 255).min(255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// The arrow at `scale`, its tip at `(pad, pad)` of the picture: filled with the glow's first and third colours from
+/// top to bottom, a white edge, a soft dark shadow. 4 by 4 samples a pixel.
+pub fn arrow(scale: f32) -> (Pic, i32) {
+    let s = scale_of(scale);
+    let pad = (3.0 * s).ceil() as i32;
+    let poly: Vec<(f32, f32)> = ARROW.iter().map(|&(x, y)| (x * s, y * s)).collect();
+    let (mw, mh) = (13.0 * s, 20.5 * s);
+    let w = (mw.ceil() as i32) + 2 * pad;
+    let h = (mh.ceil() as i32) + 2 * pad;
+    let mut pic = Pic::new(w, h);
+    let edge = 1.3 * s;
+    let (top, bottom) = (COLORS[0], COLORS[2]);
+    for py in 0..h {
+        for px in 0..w {
+            let mut acc = [0f32; 4];
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let x = px as f32 - pad as f32 + (sx as f32 + 0.5) / 4.0;
+                    let y = py as f32 - pad as f32 + (sy as f32 + 0.5) / 4.0;
+                    let inner = inside(&poly, x, y);
+                    let d = edge_distance(&poly, x, y);
+                    let c: Option<[f32; 4]> = if inner && d > edge {
+                        let k = (y / mh).clamp(0.0, 1.0);
+                        let mix = |i: usize| {
+                            (f32::from(top[i]) + (f32::from(bottom[i]) - f32::from(top[i])) * k)
+                                / 255.0
+                        };
+                        Some([mix(0), mix(1), mix(2), 1.0])
+                    } else if inner || d <= edge * 0.6 {
+                        Some([1.0, 1.0, 1.0, 1.0])
+                    } else if d <= edge * 0.6 + 1.6 * s {
+                        // The shadow just outside the white edge.
+                        let a = 0.28 * (1.0 - (d - edge * 0.6) / (1.6 * s));
+                        Some([0.0, 0.0, 0.0, a])
+                    } else {
+                        None
+                    };
+                    if let Some(c) = c {
+                        for j in 0..3 {
+                            acc[j] += c[j] * c[3];
+                        }
+                        acc[3] += c[3];
+                    }
+                }
+            }
+            let i = ((py * w + px) * 4) as usize;
+            let q = |v: f32| ((v / 16.0).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            pic.px[i] = q(acc[2]);
+            pic.px[i + 1] = q(acc[1]);
+            pic.px[i + 2] = q(acc[0]);
+            pic.px[i + 3] = q(acc[3]);
+        }
+    }
+    (pic, pad)
+}
+
+/// The press ripple at progress `k` (0 to 1): a ring of the glow's first colour, widening and fading, its middle at
+/// `(cx, cy)` of a picture `w` by `h`.
+pub fn ripple(pic: &mut Pic, cx: f32, cy: f32, k: f64, scale: f32) {
+    let s = scale_of(scale);
+    let k = k.clamp(0.0, 1.0) as f32;
+    let e = 1.0 - (1.0 - k) * (1.0 - k);
+    let r = (4.0 + (RIPPLE_R - 4.0) * e) * s;
+    let line = 2.0 * s;
+    let fade = 0.85 * (1.0 - k);
+    let c = COLORS[0];
+    let mut ring = Pic::new(pic.w, pic.h);
+    for y in 0..pic.h {
+        for x in 0..pic.w {
+            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            let a = (line / 2.0 + 0.5 - (d - r).abs()).clamp(0.0, 1.0) * fade;
+            if a <= 0.0 {
+                continue;
+            }
+            let i = ((y * pic.w + x) * 4) as usize;
+            let q = |v: f32| (v * 255.0 + 0.5) as u8;
+            ring.px[i] = q(f32::from(c[2]) / 255.0 * a);
+            ring.px[i + 1] = q(f32::from(c[1]) / 255.0 * a);
+            ring.px[i + 2] = q(f32::from(c[0]) / 255.0 * a);
+            ring.px[i + 3] = q(a);
+        }
+    }
+    pic.over(&ring, 0, 0);
+}
+
+/// The pointer's whole picture: the ripple (at `k`, if one shows), the label `chip` (framed, with its margin `m`),
+/// the arrow. Gives the picture and where the tip is in it.
+pub fn pointer_pic(scale: f32, chip: Option<&(Pic, i32)>, k: Option<f64>) -> (Pic, (i32, i32)) {
+    let s = scale_of(scale);
+    let (arrow, apad) = arrow(scale);
+    let rr = ((RIPPLE_R + 2.0) * s).ceil() as i32;
+    // Boxes relative to the tip.
+    let mut lo = (-rr, -rr);
+    let mut hi = (rr, rr);
+    let mut grow = |x0: i32, y0: i32, x1: i32, y1: i32| {
+        lo = (lo.0.min(x0), lo.1.min(y0));
+        hi = (hi.0.max(x1), hi.1.max(y1));
+    };
+    grow(-apad, -apad, arrow.w - apad, arrow.h - apad);
+    let chip_at = (
+        (CHIP_AT.0 * s).round() as i32,
+        (CHIP_AT.1 * s).round() as i32,
+    );
+    if let Some((c, m)) = chip {
+        grow(
+            chip_at.0 - m,
+            chip_at.1 - m,
+            chip_at.0 - m + c.w,
+            chip_at.1 - m + c.h,
+        );
+    }
+    let mut pic = Pic::new(hi.0 - lo.0, hi.1 - lo.1);
+    let tip = (-lo.0, -lo.1);
+    if let Some(k) = k {
+        ripple(&mut pic, tip.0 as f32, tip.1 as f32, k, scale);
+    }
+    if let Some((c, m)) = chip {
+        pic.over(c, tip.0 + chip_at.0 - m, tip.1 + chip_at.1 - m);
+    }
+    pic.over(&arrow, tip.0 - apad, tip.1 - apad);
+    (pic, tip)
+}
+
+/// Whether Windows' "animation effects" are off (Settings, Accessibility, Visual effects): the system's own reduced
+/// motion, which Chromium reads as `prefers-reduced-motion`.
+pub fn reduced_motion() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut on: i32 = 1;
+    // SAFETY: a plain query into a live BOOL.
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) }
+            != 0;
+    ok && on == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(a: f64, b: f64, e: f64) -> bool {
+        (a - b).abs() <= e
+    }
+
+    #[test]
+    fn the_curves_are_css_curves() {
+        assert!(near(ease(0.0), 0.0, 1e-9) && near(ease(1.0), 1.0, 1e-9));
+        // CSS `ease` at half time is about 0.8024.
+        assert!(near(ease(0.5), 0.8024, 0.002), "{}", ease(0.5));
+        // The opening curve rushes out: most of the way by a third of the time.
+        assert!(open_ease(0.33) > 0.75, "{}", open_ease(0.33));
+        assert!(near(open_ease(1.0), 1.0, 1e-9));
+        let mut last = 0.0;
+        for i in 0..=100 {
+            let v = open_ease(f64::from(i) / 100.0);
+            assert!(v + 1e-9 >= last);
+            last = v;
+        }
+    }
+
+    /// Max's formula: fast attack (22), slow release (9).
+    #[test]
+    fn the_level_attacks_fast_and_releases_slow() {
+        let up = approach(0.0, 1.0, 0.1);
+        assert!(near(up, 1.0 - (-2.2f64).exp(), 1e-12));
+        let down = approach(1.0, 0.0, 0.1);
+        assert!(near(down, (-0.9f64).exp(), 1e-12));
+        assert!(up > 1.0 - down, "the attack is faster than the release");
+        assert_eq!(approach(0.3, 0.3, 1.0), 0.3);
+    }
+
+    #[test]
+    fn the_gradient_and_the_mask() {
+        assert_eq!(conic(0.0), [188.0, 130.0, 243.0]);
+        assert_eq!(conic(60.0), [245.0, 185.0, 234.0]);
+        assert_eq!(conic(360.0), conic(0.0));
+        assert_eq!(conic(-60.0), conic(300.0));
+        let mid = conic(30.0);
+        assert!(near(f64::from(mid[0]), (188.0 + 245.0) / 2.0, 0.01));
+        // Closed: only a sliver at the right edge's middle.
+        assert_eq!(mask(180.0, 0.0), 1.0);
+        assert_eq!(mask(150.0, 0.0), 0.0);
+        assert!(near(mask(169.0, 0.0), 0.5, 1e-9));
+        // Open (400 deg): everything.
+        for m in [0.0, 45.0, 90.0, 180.0, 270.0, 359.9] {
+            assert_eq!(mask(m, R_OPEN), 1.0, "{m}");
+        }
+        // Half open: the right half and its soft edge.
+        assert_eq!(mask(100.0, 180.0), 1.0);
+        assert_eq!(mask(60.0, 180.0), 0.0);
+    }
+
+    /// A turn: the glow comes in from the right as it fades in, grows while an action runs, shrinks back between
+    /// actions but stays, and leaves on the stop.
+    #[test]
+    fn a_turn_grows_during_actions_and_rests_between() {
+        let mut g = Glow::new(false);
+        assert!(g.frame(0.0, false).is_none(), "off before a turn");
+        g.turn_start(1.0);
+        let l = g.frame(1.0, false).unwrap();
+        assert_eq!(l.opacity, 0.0);
+        assert_eq!(l.r, 0.0);
+        let mut t = 1.0;
+        let mut look = l;
+        while t < 2.0 {
+            t += 1.0 / 60.0;
+            look = g.frame(t, false).unwrap();
+        }
+        assert!(near(look.opacity, 1.0, 1e-9) && near(look.r, R_OPEN, 1e-6));
+        assert!(look.level < 1e-9, "at rest before any action");
+        // An action: the level climbs fast.
+        let mut grown = 0.0;
+        for _ in 0..30 {
+            t += 1.0 / 60.0;
+            grown = g.frame(t, true).unwrap().level;
+        }
+        assert!(grown > 0.99, "{grown}");
+        assert_eq!(g.target(t), 1.0);
+        // It ends: held a moment, then released slowly, still shown.
+        t += 1.0 / 60.0;
+        g.frame(t, false);
+        assert_eq!(g.target(t + HOLD_S / 2.0), 1.0);
+        let mut rest = 1.0;
+        for _ in 0..120 {
+            t += 1.0 / 60.0;
+            rest = g.frame(t, false).unwrap().level;
+        }
+        assert!(rest < 0.05, "{rest}");
+        assert!(g.on() && g.visible());
+        assert!(g.peak() > 0.99);
+        // The stop: it fades out and is gone after the reset.
+        g.turn_stop(t, "stop");
+        assert!(!g.on() && g.visible());
+        let half = g.frame(t + 0.19, false).unwrap();
+        assert!(half.opacity > 0.0 && half.opacity < 0.5, "{}", half.opacity);
+        assert!(g.frame(t + 0.41, false).is_none());
+        assert!(!g.visible());
+        assert_eq!(g.ended(), "stop");
+    }
+
+    #[test]
+    fn a_quiet_turn_ends_by_itself_and_a_request_starts_one() {
+        let mut g = Glow::new(false);
+        g.request(5.0, true);
+        assert!(g.on());
+        assert_eq!(g.turns(), 1);
+        assert_eq!(g.target(5.1), 1.0, "a quick request grows the rings");
+        assert_eq!(g.target(5.0 + PULSE_S + 0.01), 0.0);
+        g.frame(5.0, false);
+        g.frame(5.0 + IDLE_END_S - 1.0, false);
+        assert!(g.on());
+        g.frame(5.0 + IDLE_END_S + 0.5, false);
+        assert!(!g.on());
+        assert_eq!(g.ended(), "idle");
+        // A long action is not idle.
+        let mut g = Glow::new(false);
+        g.turn_start(0.0);
+        g.frame(0.0, true);
+        g.frame(IDLE_END_S + 5.0, true);
+        assert!(g.on());
+        // A start while it leaves turns it back without a jump.
+        let mut g = Glow::new(false);
+        g.turn_start(0.0);
+        g.frame(1.0, false);
+        g.turn_stop(1.0, "stop");
+        let o = g.frame(1.1, false).unwrap().opacity;
+        g.turn_start(1.1);
+        assert_eq!(g.turns(), 2);
+        let o2 = g.frame(1.1, false).unwrap().opacity;
+        assert!(near(o, o2, 1e-9));
+        assert!(near(g.frame(1.5, false).unwrap().opacity, 1.0, 1e-9));
+    }
+
+    #[test]
+    fn reduced_motion_fades_without_spin_or_sweep() {
+        let mut g = Glow::new(true);
+        g.turn_start(0.0);
+        let a = g.frame(0.09, false).unwrap();
+        assert!(near(a.opacity, 0.5, 1e-9));
+        assert_eq!(a.r, R_OPEN);
+        let b = g.frame(3.0, false).unwrap();
+        assert_eq!(b.angles, [0.0; 3]);
+        // With motion the rings turn, the middle one backwards.
+        let mut g = Glow::new(false);
+        g.turn_start(0.0);
+        let l = g.frame(1.0, false).unwrap();
+        assert!(near(l.angles[0], 72.0, 1e-9));
+        assert!(near(l.angles[1], 360.0 - 100.0, 1e-9));
+        assert!(near(l.angles[2], 360.0 / 6.5, 1e-9));
+    }
+
+    fn opaque_look(level: f64) -> Look {
+        Look {
+            opacity: 1.0,
+            r: R_OPEN,
+            level,
+            angles: [0.0; 3],
+        }
+    }
+
+    /// The rings' reach into the page: wider and brighter when grown.
+    #[test]
+    fn grown_rings_reach_further_in() {
+        let (w, h) = (400, 300);
+        let s = strips(w, h, 1.0)[0];
+        let angles = angle_map(w, h, s);
+        let reach = |level: f64| {
+            let t = Tables::new(&opaque_look(level), 1.0);
+            let mut px = vec![0u8; (s.w * s.h * 4) as usize];
+            paint(&t, w, h, s, &angles, &mut px);
+            // Down the middle column of the top strip: the last row with alpha over 8.
+            let x = (w / 2) as usize;
+            let col: Vec<u8> = (0..s.h as usize)
+                .map(|y| px[(y * s.w as usize + x) * 4 + 3])
+                .collect();
+            (col.iter().rposition(|&a| a > 8).unwrap_or(0), col)
+        };
+        let (rest, rc) = reach(0.0);
+        let (grown, gc) = reach(1.0);
+        assert!(grown > rest + 8, "rest {rest}, grown {grown}");
+        // The edge itself is strongly lit both ways, the inside of the page untouched.
+        assert!(rc[0] > 200 && gc[0] > 200, "{} {}", rc[0], gc[0]);
+        assert!(gc[20] > rc[20]);
+        assert_eq!(*rc.last().unwrap(), 0);
+    }
+
+    #[test]
+    fn the_strips_cover_the_edges_once() {
+        let (w, h) = (300, 200);
+        let st = strips(w, h, 1.0);
+        let b = band(1.0);
+        assert_eq!(b, (28.0f32 + 48.0) as i32);
+        let mut hit = vec![0u8; (w * h) as usize];
+        for s in st {
+            for y in s.y..s.y + s.h {
+                for x in s.x..s.x + s.w {
+                    hit[(y * w + x) as usize] += 1;
+                }
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let d = x.min(y).min(w - 1 - x).min(h - 1 - y);
+                let want = u8::from(d < b);
+                assert_eq!(hit[(y * w + x) as usize], want, "({x}, {y})");
+            }
+        }
+        // A small area: the band is cut to half of it, nothing overlaps.
+        let small = strips(40, 30, 2.0);
+        assert_eq!(small[0].h, 15);
+        assert_eq!(small[2].h, 0);
+    }
+
+    #[test]
+    fn the_colour_follows_the_angle_and_the_mask_hides_the_left_while_it_opens() {
+        let (w, h) = (200, 200);
+        let st = strips(w, h, 1.0);
+        let px_at = |look: &Look, s: Strip, x: i32, y: i32| {
+            let angles = angle_map(w, h, s);
+            let t = Tables::new(look, 1.0);
+            let mut px = vec![0u8; (s.w * s.h * 4) as usize];
+            paint(&t, w, h, s, &angles, &mut px);
+            let i = (((y - s.y) * s.w + (x - s.x)) * 4) as usize;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        // The top edge's middle is the gradient's start (#bc82f3), the ring there opaque.
+        let top = px_at(&opaque_look(0.0), st[0], 100, 0);
+        assert!(top[3] > 240, "{top:?}");
+        assert!(top[2] > 150 && top[0] > 200, "purple: {top:?}");
+        // Half open from the right: the right edge lit, the left edge dark.
+        let half = Look {
+            r: 180.0,
+            ..opaque_look(0.0)
+        };
+        assert!(px_at(&half, st[3], 199, 100)[3] > 200);
+        assert_eq!(px_at(&half, st[2], 0, 100)[3], 0);
+    }
+
+    #[test]
+    fn the_pointer_glides_and_ripples_on_arrival() {
+        let mut p = Pointer::default();
+        p.go(0.0, (100.0, 50.0), true, (300.0, 50.0), false);
+        assert_eq!(p.at(0.0), (300.0, 50.0));
+        let mid = p.at(GLIDE_S / 2.0).0;
+        assert!(mid < 200.0 && mid > 100.0, "{mid}");
+        assert_eq!(p.at(GLIDE_S + 0.01), (100.0, 50.0));
+        assert!(p.ripple(0.1).is_none(), "no ripple before it arrives");
+        assert!(p.ripple(GLIDE_S).is_some());
+        assert!(p.ripple(GLIDE_S + RIPPLE_S + 0.01).is_none());
+        assert_eq!((p.moves, p.presses), (1, 1));
+        // Reduced motion: it jumps, no ripple.
+        let mut p = Pointer::default();
+        p.go(0.0, (10.0, 10.0), true, (300.0, 50.0), true);
+        assert_eq!(p.at(0.0), (10.0, 10.0));
+        assert!(p.ripple(1.0).is_none());
+    }
+
+    #[test]
+    fn the_pointer_picture_has_its_arrow_at_the_tip() {
+        let chip = Pic {
+            w: 40,
+            h: 20,
+            px: [40u8, 30, 20, 255].repeat(800),
+        };
+        let (pic, tip) = pointer_pic(1.0, Some(&(chip, 4)), Some(0.5));
+        assert!(pic.w > 40 && pic.h > 30);
+        // Just inside the tip: the arrow's white edge or fill, opaque.
+        let i = (((tip.1 + 3) * pic.w + tip.0 + 1) * 4) as usize;
+        assert!(pic.px[i + 3] > 200, "{:?}", &pic.px[i..i + 4]);
+        // Inside the arrow lower down: the fill, purple to blue.
+        let i = (((tip.1 + 10) * pic.w + tip.0 + 3) * 4) as usize;
+        assert!(
+            pic.px[i] > pic.px[i + 1],
+            "blue over green: {:?}",
+            &pic.px[i..i + 4]
+        );
+        // The label: below right of the tip.
+        let cx = tip.0 + CHIP_AT.0 as i32 + 10;
+        let cy = tip.1 + CHIP_AT.1 as i32 + 8;
+        let i = ((cy * pic.w + cx) * 4) as usize;
+        assert_eq!(&pic.px[i..i + 4], &[40, 30, 20, 255]);
+    }
+}

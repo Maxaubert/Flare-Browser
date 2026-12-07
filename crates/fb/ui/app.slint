@@ -220,6 +220,7 @@ export component AppWindow inherits Window {
     // The settings page (PR 24, Ctrl+,) and its switch: Claude in the terminal may act in pages.
     in property <bool> settings-open;
     in property <bool> helper-actions: true;
+    in property <bool> helper-glow: true;
     in property <[ExtRowItem]> ext-rows;
     in property <string> ext-message;
     in property <bool> ext-message-error;
@@ -525,6 +526,7 @@ export component AppWindow inherits Window {
     // The settings page: closed, and its switch pressed.
     callback settings-close();
     callback helper-actions-toggled();
+    callback helper-glow-toggled();
     // The content area changed size: Rust shares it out again.
     callback content-moved();
     // The splitter: pressed and dragged, at the pointer's place in the window (logical).
@@ -830,6 +832,8 @@ export component AppWindow inherits Window {
                         visible: root.settings-open;
                         helper-actions: root.helper-actions;
                         helper-actions-toggled => { root.helper-actions-toggled(); }
+            helper-glow: root.helper-glow;
+            helper-glow-toggled => { root.helper-glow-toggled(); }
                         close => { root.settings-close(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }

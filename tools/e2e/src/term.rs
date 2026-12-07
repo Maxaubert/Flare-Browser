@@ -1904,6 +1904,262 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// Starts the MCP server with `calls` (as [`mcp_run`]) without waiting for it: gives the mark its end prints.
+fn mcp_begin(
+    run: &mut Run,
+    dir: &std::path::Path,
+    calls: &[(&str, Value)],
+) -> Result<String, String> {
+    let mut text = format!(
+        "{}\n",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+    );
+    for (i, (name, args)) in calls.iter().enumerate() {
+        let id = i as i64 + 2;
+        let line = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}});
+        text.push_str(&format!("{line}\n"));
+    }
+    put(dir, "mcp.in", &text)?;
+    let _ = std::fs::remove_file(dir.join("mcp.out"));
+    let batch = put(dir, "mcp.cmd", &mcp_batch(dir, &exe_of(run)?))?;
+    run.cmd(json!({"do": "term-focus"}))?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    run.cmd(json!({"do": "type-here", "text": format!("& '{}'; echo ('fb-gl' + 'ow-{n}-done')", batch.display())}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    Ok(format!("fb-glow-{n}-done"))
+}
+
+/// Runs one hook (`kind`: none for the prompt's, `stop`) in the panel's shell, its output to `out`.
+fn hook_run(run: &mut Run, dir: &std::path::Path, kind: &str, out: &str) -> Result<String, String> {
+    let exe = exe_of(run)?;
+    let d = dir.display();
+    let cmd = put(
+        dir,
+        "hook.cmd",
+        &format!("@echo off\r\n\"{exe}\" --helper-hook {kind} < nul > \"{d}\\{out}\"\r\n"),
+    )?;
+    run_batch_for(run, &cmd, WAIT)?;
+    Ok(got(dir, out))
+}
+
+/// The glow's state.
+fn glow(s: &Value) -> &Value {
+    &s["glow"]
+}
+
+/// The glow's four edge windows show, each owned by the window, layered, click-through, never activated, off the
+/// taskbar; the top one as wide as the page area.
+fn glow_windows_ok(s: &Value) -> Result<(), String> {
+    let g = glow(s);
+    let edges = g["windows"]["edges"]
+        .as_array()
+        .ok_or_else(|| format!("no glow windows: {g}"))?;
+    if edges.len() != 4 {
+        return Err(format!("{} glow windows: {g}", edges.len()));
+    }
+    for e in edges {
+        for k in [
+            "owned",
+            "visible",
+            "layered",
+            "click_through",
+            "no_activate",
+            "tool",
+        ] {
+            if e[k] != true {
+                return Err(format!("a glow window is not {k}: {e}"));
+            }
+        }
+    }
+    let page_w = s["ui"]["page_rect"][2].as_i64().unwrap_or(-1);
+    if edges[0]["screen_box"][2].as_i64() != Some(page_w) {
+        return Err(format!(
+            "the top glow window is not the page area's width {page_w}: {}",
+            edges[0]
+        ));
+    }
+    // Off the screen with the parked window: never on the person's screen.
+    if edges[0]["screen_box"][0].as_i64().unwrap_or(0) > -10000 {
+        return Err(format!("a glow window on the screen: {}", edges[0]));
+    }
+    Ok(())
+}
+
+/// What a script in the page sees of the glow: nothing. No element, shadow root or style of ours, no word "Claude".
+const PAGE_LOOKS_JS: &str = "(() => { const all = [...document.querySelectorAll('*')]; \
+return { n: all.length, shadows: all.filter(e => e.shadowRoot).length, \
+ours: all.filter(e => /glow|fb-|claude/i.test((e.id || '') + ' ' + (e.className && e.className.baseVal === undefined ? e.className : ''))).length, \
+conic: all.filter(e => /conic/.test(e.getAttribute('style') || '')).length, \
+claude: document.documentElement.outerHTML.includes('Claude'), \
+top: (document.elementFromPoint(innerWidth / 2, 1) || {}).tagName || '' }; })()";
+
+/// `term-glow` (PR 25): the glow while Claude works. The prompt hook starts a turn and the glow shows in four windows
+/// of the app over the page area's edges (owned, click-through, never activated); a running action grows it (the
+/// level near 1), and between actions it rests (target 0, level back down) but still shows; Claude's pointer went to
+/// the click and the scroll; a page script finds nothing of it; the stop hook ends it. Pictures of the glow at rest
+/// and grown, with the pointer, go to the shots folder. The settings page's switch turns it off.
+pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
+    let shop = format!("{}/shop", ctx.base);
+    let mut run = Run::start(ctx, &shop)?;
+    run.wait_for("the shop", Duration::from_secs(45), |s| {
+        s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    open(&mut run)?;
+    let s = run.wait_for("the helper running", WAIT, |s| {
+        term(s)["helper"]["running"] == true
+    })?;
+    if glow(&s)["visible"] != false || glow(&s)["switch"] != true {
+        return Err(format!("a glow before any turn: {}", glow(&s)));
+    }
+    let before = run.script(false, PAGE_LOOKS_JS)?;
+    let dir = run.profile().join("e2e-glow");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    // The prompt hook: the turn starts, the glow comes in and rests (nothing runs yet).
+    let out = hook_run(&mut run, &dir, "", "hook.out")?;
+    let v: Value =
+        serde_json::from_str(out.trim()).map_err(|e| format!("the hook's output {out:?}: {e}"))?;
+    let note = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    if !note.contains("Title: \"fb-e2e shop\"")
+        || !note.contains("Reminder: do browsing requests now")
+    {
+        return Err(format!("the hook's note: {note:?}"));
+    }
+    let s = run.wait_for("the glow at rest after the prompt", WAIT, |s| {
+        let g = glow(s);
+        g["on"] == true && g["shown"] == true && g["target"] == 0.0 && g["turns"] == 1
+    })?;
+    glow_windows_ok(&s)?;
+    println!("  the prompt hook starts the turn: the glow shows in four click-through windows");
+
+    // A pause of 1.5 s (a running action) then a click and a scroll: the rings grow while it runs.
+    let mark = mcp_begin(
+        &mut run,
+        &dir,
+        &[
+            ("wait", json!({"ms": 1500})),
+            ("click", json!({"text": "Search products"})),
+            ("scroll", json!({"dy": 120})),
+        ],
+    )?;
+    let s = run.wait_for("the glow grown during the action", WAIT, |s| {
+        let g = glow(s);
+        g["busy"] == true && g["target"] == 1.0 && g["level"].as_f64().unwrap_or(0.0) > 0.8
+    })?;
+    glow_windows_ok(&s)?;
+    run.wait_for("the actions", Duration::from_secs(60), |s| {
+        has_row(s, &mark)
+    })?;
+    let a = mcp_answers(&got(&dir, "mcp.out"));
+    all_ok(&a, &[2, 3, 4], &["wait", "click", "scroll"])?;
+    // Between actions: the rings shrink back, the glow stays.
+    let s = run.wait_for("the glow at rest between actions", WAIT, |s| {
+        let g = glow(s);
+        g["on"] == true
+            && g["shown"] == true
+            && g["busy"] == false
+            && g["target"] == 0.0
+            && g["level"].as_f64().unwrap_or(1.0) < 0.2
+    })?;
+    glow_windows_ok(&s)?;
+    let g = glow(&s);
+    if g["peak"].as_f64().unwrap_or(0.0) < 0.9 {
+        return Err(format!("the glow never grew: {g}"));
+    }
+    let p = &g["pointer"];
+    if p["shown"] != true
+        || p["presses"].as_u64().unwrap_or(0) < 1
+        || p["moves"].as_u64().unwrap_or(0) < 2
+        || g["windows"]["pointer"]["visible"] != true
+        || g["windows"]["pointer"]["click_through"] != true
+    {
+        return Err(format!("Claude's pointer: {g}"));
+    }
+    let to_x = p["to"][0].as_f64().unwrap_or(-1.0);
+    let page_w = s["ui"]["page_rect"][2].as_f64().unwrap_or(0.0);
+    if !(0.0..page_w).contains(&to_x) {
+        return Err(format!("the pointer is not on the page: {p}"));
+    }
+    println!(
+        "  an action grows the glow (peak {:.2}), between actions it rests and stays; the pointer clicked and scrolled",
+        g["peak"].as_f64().unwrap_or(0.0)
+    );
+
+    // The page sees nothing of it.
+    let after = run.script(false, PAGE_LOOKS_JS)?;
+    if after["shadows"] != before["shadows"]
+        || after["ours"] != 0
+        || after["conic"] != 0
+        || after["claude"] != false
+        || after["top"] != before["top"]
+    {
+        return Err(format!(
+            "the page found something: before {before}, after {after}"
+        ));
+    }
+    println!("  a page script finds no element, shadow root, style or word of the glow");
+
+    // Pictures: at rest, grown with the pointer where Claude clicked (the search box), at rest with the pointer.
+    let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0).max(0.1);
+    let at = |i: usize| (p["pressed_at"][i].as_f64().unwrap_or(0.0) / scale).round() as i64;
+    let click = json!([at(0), at(1)]);
+    let shots = crate::pages::shots_dir(ctx, &run)?;
+    let mut pics = Vec::new();
+    for (name, level, pointer) in [
+        ("glow-rest", 0, Value::Null),
+        ("glow-grown-pointer", 100, click.clone()),
+        ("glow-rest-pointer", 0, click.clone()),
+    ] {
+        let path = shots.join(format!("{name}.png"));
+        let want = path.to_string_lossy().to_string();
+        run.cmd(json!({"do": "glow-shot", "path": want, "level": level, "pointer": pointer}))?;
+        run.wait_for("the glow's picture", WAIT, |s| {
+            glow(s)["shot"]["path"] == want.as_str()
+        })?;
+        let s = run.state().ok_or("no state")?;
+        if glow(&s)["shot"]["ok"] != true {
+            return Err(format!("the glow's picture: {}", glow(&s)["shot"]));
+        }
+        pics.push(want);
+    }
+    println!("  pictures: {}", pics.join(", "));
+
+    // The stop hook ends the turn: the glow fades out and its windows hide.
+    let out = hook_run(&mut run, &dir, "stop", "stop.out")?;
+    if !out.trim().is_empty() {
+        return Err(format!("the stop hook printed {out:?}"));
+    }
+    let s = run.wait_for("the glow gone after the stop hook", WAIT, |s| {
+        let g = glow(s);
+        g["visible"] == false && g["shown"] == false && g["ended"] == "stop"
+    })?;
+    check_park(&s)?;
+    println!("  the stop hook ends it: faded out, its windows hidden");
+
+    // The settings page's switch: off, a prompt shows no glow; saved in settings.json.
+    run.cmd(json!({"do": "settings-glow"}))?;
+    run.wait_for("the glow's switch off", WAIT, |s| {
+        glow(s)["switch"] == false
+    })?;
+    let saved: Value = serde_json::from_str(&got(run.profile(), "settings.json"))
+        .map_err(|e| format!("settings.json: {e}"))?;
+    if saved["helper"]["show_work"] != false {
+        return Err(format!("settings.json: {saved}"));
+    }
+    hook_run(&mut run, &dir, "", "hook2.out")?;
+    std::thread::sleep(Duration::from_millis(400));
+    let s = run.state().ok_or("no state")?;
+    if glow(&s)["visible"] != false || glow(&s)["turns"] != 1 {
+        return Err(format!("a glow with the switch off: {}", glow(&s)));
+    }
+    println!("  the settings switch turns it off (saved)");
+    run.quit()
+}
+
 /// The exe the helper's files name.
 fn exe_of(run: &Run) -> Result<String, String> {
     let mcp: Value = serde_json::from_str(&got(&run.profile().join("helper"), "mcp.json"))
