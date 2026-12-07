@@ -155,14 +155,14 @@ fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
 }
 
 impl Ctl {
-    /// The settings page's "Let Claude act in pages" switch (PR 24): flipped, saved, and in force at once.
+    /// The settings page's "Let AI act in tabs" switch (PR 24; named so since PR 30): flipped, saved, and in force at once.
     pub(crate) fn toggle_helper_actions(&mut self) {
         let on = !self.term.helper.actions();
         self.term.helper.set_actions(on);
         self.sync();
     }
 
-    /// The settings page's "Show when Claude works in a page" switch (PR 25): flipped, saved, in force at once (off
+    /// The settings page's "Show when AI works in a page" switch (PR 25): flipped, saved, in force at once (off
     /// takes a glow that shows away now).
     pub(crate) fn toggle_helper_glow(&mut self) {
         let on = !self.term.helper.show_glow;
@@ -171,8 +171,8 @@ impl Ctl {
         self.sync();
     }
 
-    /// The settings page's "New terminal tabs start with" (PR 28): 0 the shell only, 1 Claude, 2 Codex, 3 a command of
-    /// the person's own. Saved at once; tabs already open are left as they are.
+    /// The settings page's "New terminal tabs start with" (PR 28): 0 the shell only, 1 Claude, 2 Codex, 3 Antigravity
+    /// (PR 30), 4 a command of the person's own. Saved at once; tabs already open are left as they are.
     pub(crate) fn set_term_start(&mut self, which: i32) {
         if let Some(s) = crate::term_prefs::StartWith::from_index(which) {
             self.term.prefs.start = s;

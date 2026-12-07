@@ -14,6 +14,8 @@ import { SwitchRow } from "shield.slint";
 // The sections, in the list's order: 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking.
 export global SettingsSections {
     out property <[string]> names: ["General", "Terminal", "Extensions", "Ad blocking"];
+    // "New terminal tabs start with", in `term_prefs::StartWith::index` order.
+    out property <[string]> start-labels: ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
     // The list's width as a column, and the row's height along the top.
     out property <length> column-w: 200px;
     out property <length> row-h: 44px;
@@ -181,14 +183,15 @@ component StackRow inherits Rectangle {
 export component SettingsPage inherits Rectangle {
     // The section shown: 0 General, 1 Terminal.
     in property <int> section;
-    // Claude in the terminal panel may act in pages (`settings.json` `helper.allow_actions`).
+    // The AI in the terminal panel may act in pages (`settings.json` `helper.allow_actions`).
     in property <bool> helper-actions: true;
     callback helper-actions-toggled();
-    // The glow and Claude's pointer while Claude works in a page (PR 25, `settings.json` `helper.show_work`).
+    // The glow and the AI's pointer while it works in a page (PR 25, `settings.json` `helper.show_work`).
     in property <bool> helper-glow: true;
     callback helper-glow-toggled();
     // The terminal (PR 28): its key's name, whether the page waits for a new key, and the line under it (an error in
-    // red); what a new tab starts with (0 the shell, 1 Claude, 2 Codex, 3 a command) and that command.
+    // red); what a new tab starts with (0 the shell, then the tools of `SettingsSections.start-labels`, 4 a command)
+    // and that command.
     in property <string> term-key: "Ctrl+`";
     in property <bool> term-key-default: true;
     in property <bool> recording;
@@ -232,7 +235,8 @@ export component SettingsPage inherits Rectangle {
     out property <length> change-y: change-btn.absolute-position.y;
     out property <length> change-w: change-btn.width;
     out property <length> change-h: change-btn.height;
-    property <bool> narrow: body.width < 380px;
+    // Five start choices in a row need about 110 px each (PR 30 added Antigravity), else they stack.
+    property <bool> narrow: body.width < 580px;
 
     list := Flickable {
         width: parent.width;
@@ -256,7 +260,7 @@ export component SettingsPage inherits Rectangle {
                 VerticalLayout {
                     padding-top: 24px;
                     padding-bottom: 10px;
-                    Section { text: "Claude in the terminal"; }
+                    Section { text: "AI in the terminal"; }
                 }
                 Rectangle {
                     background: Ink.surface;
@@ -264,21 +268,23 @@ export component SettingsPage inherits Rectangle {
                     border-width: Px.hair();
                     border-color: Theme.divider;
                     VerticalLayout {
+                        // PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in
+                        // tabs, instead let ai act in tabs"): the page names no AI in its words.
                         SwitchRow {
-                            title: "Let Claude act in pages";
+                            title: "Let AI act in tabs";
                             line: root.helper-actions
-                                ? "Claude can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
-                                : "Claude can only read pages. Turn this on to let it browse for you.";
+                                ? "The AI in the terminal can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
+                                : "The AI can only read pages. Turn this on to let it browse for you.";
                             checked: root.helper-actions;
                             toggled => { root.helper-actions-toggled(); }
                         }
-                        // PR 25: the glow around the page and Claude's pointer while Claude works.
+                        // PR 25: the glow around the page and the AI's pointer while it works.
                         SwitchRow {
                             divider: true;
-                            title: "Show when Claude works in a page";
+                            title: "Show when AI works in a page";
                             line: root.helper-glow
-                                ? "A glow around the page while Claude works, and a pointer named Claude where it clicks and types."
-                                : "No glow and no pointer: Claude works in pages without a mark.";
+                                ? "A glow around the page while the AI works, and a labelled pointer where it clicks and types."
+                                : "No glow and no pointer: the AI works in pages without a mark.";
                             checked: root.helper-glow;
                             toggled => { root.helper-glow-toggled(); }
                         }
@@ -355,15 +361,18 @@ export component SettingsPage inherits Rectangle {
                             title: "Start with";
                             line-error: root.start-note != "";
                             line: root.start-note != "" ? root.start-note
-                                : root.term-start == 1 ? "Each new tab runs claude in its shell, with Flare Browser's helper: Claude can read and use the page in front."
+                                : root.term-start == 1 ? "Each new tab runs claude in its shell with the browser's helper, so the AI can read and use the page in front."
                                 : root.term-start == 2 ? "Each new tab runs codex in its shell."
-                                : root.term-start == 3 ? "Each new tab runs this command in its shell, as if you typed it."
+                                : root.term-start == 3 ? "Each new tab runs agy, Google's Antigravity command line, in its shell."
+                                : root.term-start == 4 ? "Each new tab runs this command in its shell, as if you typed it."
                                 : "Each new tab opens the shell only.";
                             VerticalLayout {
                                 spacing: 10px;
+                                // The tools' names are the one place the page names an AI (PR 30): the choice must
+                                // say which tool starts. The order is `term_prefs::StartWith::index`.
                                 if !root.narrow: HorizontalLayout {
                                     spacing: 4px;
-                                    for label[i] in ["Shell only", "Claude", "Codex", "Custom"]: Choice {
+                                    for label[i] in SettingsSections.start-labels: Choice {
                                         horizontal-stretch: 1;
                                         label: label;
                                         on: root.term-start == i;
@@ -372,15 +381,15 @@ export component SettingsPage inherits Rectangle {
                                 }
                                 if root.narrow: VerticalLayout {
                                     spacing: 4px;
-                                    for label[i] in ["Shell only", "Claude", "Codex", "Custom"]: Choice {
+                                    for label[i] in SettingsSections.start-labels: Choice {
                                         label: label;
                                         on: root.term-start == i;
                                         clicked => { root.start-picked(i); }
                                     }
                                 }
                                 command := Field {
-                                    visible: root.term-start == 3;
-                                    height: root.term-start == 3 ? 34px : 0px;
+                                    visible: root.term-start == 4;
+                                    height: root.term-start == 4 ? 34px : 0px;
                                     glyph: Glyphs.terminal;
                                     placeholder: "A command, as you would type it";
                                     text <=> root.term-command;

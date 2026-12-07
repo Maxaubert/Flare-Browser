@@ -509,7 +509,7 @@ fn serve(line: &str, token: &str) -> String {
 }
 
 /// The action switch is off: what a refused action says.
-const ACTIONS_OFF: &str = "actions are off: the person turned off \"Let Claude act in pages\" on Flare Browser's Settings page (Ctrl+,). Reading still works; ask the person to do this step";
+const ACTIONS_OFF: &str = "actions are off: the person turned off \"Let AI act in tabs\" on Flare Browser's Settings page (Ctrl+,). Reading still works; ask the person to do this step";
 
 /// A job's error as the answer line.
 fn job_error(e: &JobError) -> String {
