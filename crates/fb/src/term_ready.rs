@@ -70,7 +70,9 @@ pub fn step(seen: bool, rows: &[String], word: &str, alt_screen: bool) -> (bool,
     if word.is_empty() {
         return (seen, false);
     }
-    let echo = rows.iter().rposition(|r| r.contains(word));
+    // The first row with the word: a fresh tab's screen holds the prompt and the echo first, and the tool's own output
+    // (an error that names the command) comes below it.
+    let echo = rows.iter().position(|r| r.contains(word));
     let seen = seen || echo.is_some();
     if !seen {
         return (false, false);
