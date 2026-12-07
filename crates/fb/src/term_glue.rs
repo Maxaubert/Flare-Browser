@@ -49,6 +49,26 @@ pub struct TermUi {
     painted_detached: Option<bool>,
     /// The browsing helper (PR 18): started at the first open.
     pub helper: crate::helper_host::Host,
+    /// The hidden system caret magnifiers follow (PR 27).
+    caret: CaretGlue,
+}
+
+/// The terminal's system caret (PR 27, `term_caret.rs`): the plan of calls, the window that has the caret, the hold.
+#[derive(Debug, Default)]
+struct CaretGlue {
+    plan: fb_win::system_caret::CaretPlan,
+    /// The window the caret was made in (the main window or the detached one), while one exists.
+    hwnd: Option<isize>,
+    follower: crate::term_caret::CaretFollower,
+    /// The tab the hold is for (a new tab in front starts a new hold).
+    tab: Option<u64>,
+    /// The grid's columns and rows at the last tick (a resize lets the hold go).
+    dims: (usize, usize),
+    /// The cell (view row, column) and the place (client x, y, height, device px) last given, for the e2e.
+    cell: Option<(usize, usize)>,
+    rect: Option<(i32, i32, i32)>,
+    /// The place given at the last sync.
+    last: Option<(i32, i32, i32)>,
 }
 
 impl TermUi {
@@ -69,6 +89,7 @@ impl TermUi {
             window_styled: false,
             painted_detached: None,
             helper: crate::helper_host::Host::new(profile),
+            caret: CaretGlue::default(),
         }
     }
 }
@@ -229,6 +250,8 @@ impl Ctl {
             t.mark_dirty();
         }
         self.term.painted_detached = None;
+        // A hidden panel lets go of the caret now; a moved one takes it to its new window.
+        self.sync_caret();
         self.write_state();
     }
 
@@ -378,8 +401,14 @@ impl Ctl {
         }
     }
 
-    /// The panel's timer: ended shells close their tabs, a changed screen is painted, a due settings write runs.
+    /// The panel's timer: ended shells close their tabs, a changed screen is painted, a due settings write runs, and
+    /// the magnifiers' caret follows the cursor.
     pub(crate) fn term_tick(&mut self) {
+        self.term_tick_inner();
+        self.sync_caret();
+    }
+
+    fn term_tick_inner(&mut self) {
         let now = Instant::now();
         self.style_term_window();
         if self.term.settings_due.is_some_and(|t| now >= t) {
@@ -541,6 +570,10 @@ impl Ctl {
         };
         let was_find = panel.find_open;
         let taken = panel.key(text, ctrl, shift, alt);
+        if taken {
+            // A key opens the caret hold's window: its echo holds the caret on the line being typed.
+            self.term.caret.follower.on_key(crate::term_caret::now_ms());
+        }
         if panel.find_open && !was_find {
             match self.term.window.as_ref() {
                 Some(w) => {
@@ -669,7 +702,129 @@ impl Ctl {
         if let Some(w) = self.term.window.take() {
             let _ = w.hide();
         }
+        self.sync_caret();
         self.term.helper.stop();
+    }
+
+    /// The hidden system caret at the cursor's cell, in the window that shows the panel, while the terminal has the
+    /// keys there (Slint's focus on the body, and Windows' focus on that window: never while the page, the address
+    /// bar or the find row has them). Destroyed otherwise. Under the e2e the window is never focused (it is parked
+    /// and unfocusable), so Slint's focus alone counts; Flare's own test shows the caret is made all the same.
+    pub(crate) fn sync_caret(&mut self) {
+        let want = self.caret_want();
+        // The e2e state is written again when the caret moved or went (a focus change prints nothing).
+        if self.hook.is_some()
+            && want.map(|w| (w.0, w.1)) != self.term.caret.hwnd.zip(self.term.caret.last)
+        {
+            self.term.state_owed = true;
+        }
+        self.term.caret.last = want.map(|w| w.1);
+        let c = &mut self.term.caret;
+        if let Some(old) = c.hwnd
+            && want.map(|w| w.0) != Some(old)
+        {
+            fb_win::system_caret::apply(old, &c.plan.focus(false));
+            c.hwnd = None;
+        }
+        let Some((hwnd, (x, y, h))) = want else {
+            c.cell = None;
+            c.rect = None;
+            return;
+        };
+        c.hwnd = Some(hwnd);
+        let mut ops = c.plan.focus(true);
+        ops.extend(c.plan.place(x, y, h));
+        fb_win::system_caret::apply(hwnd, &ops);
+    }
+
+    /// Where the caret goes now: the window and the cell's place in its client area. The hold reads the tab's
+    /// cursor stops every tick, shown or not.
+    fn caret_want(&mut self) -> Option<(isize, (i32, i32, i32))> {
+        use crate::term_caret::{body_origin, caret_rect, hold_stops, now_ms, view_row};
+        let term = &mut self.term;
+        let panel = term.panel.as_ref()?;
+        let tab = panel.active_tab()?;
+        let stops = tab.take_cursor_stops();
+        let (cursor, offset, alt, cols, rows) = {
+            let e = tab.emu();
+            let (line, col) = e.cursor();
+            (
+                fb_term::caret_hold::CaretPos {
+                    line: i64::from(line),
+                    x: i64::try_from(col).unwrap_or(0),
+                },
+                e.display_offset(),
+                e.mode().alt_screen,
+                e.cols(),
+                e.view_rows(),
+            )
+        };
+        let c = &mut term.caret;
+        if c.tab != Some(tab.id) {
+            c.follower = crate::term_caret::CaretFollower::new();
+            c.tab = Some(tab.id);
+        }
+        let resized = std::mem::replace(&mut c.dims, (cols, rows)) != (cols, rows);
+        c.follower.on_stops(&hold_stops(&stops));
+        let held = c
+            .follower
+            .on_frame(cursor, resized || offset > 0 || alt, now_ms());
+        if !term.dock.open || tab.ended() {
+            return None;
+        }
+        let (hwnd, focused, (bx, by), scale) = match term.window.as_ref() {
+            Some(w) => (
+                hwnd_of_window(w.window())?,
+                w.get_term_focused(),
+                (w.get_body_x(), w.get_body_y()),
+                w.window().scale_factor(),
+            ),
+            None => {
+                let app = self.app.upgrade()?;
+                (
+                    self.hwnd,
+                    app.get_term_focused(),
+                    (app.get_term_body_x(), app.get_term_body_y()),
+                    app.window().scale_factor(),
+                )
+            }
+        };
+        if !focused || !(self.e2e || fb_win::system_caret::has_focus(hwnd)) {
+            return None;
+        }
+        let row = view_row(held.line, offset, rows);
+        let col = usize::try_from(held.x.max(0))
+            .unwrap_or(0)
+            .min(cols.saturating_sub(1));
+        let rect = caret_rect(row, col, &panel.view.metrics(), body_origin(bx, by, scale));
+        c.cell = Some((row, col));
+        c.rect = Some(rect);
+        Some((hwnd, rect))
+    }
+
+    /// The e2e's view of the caret: the window it is in, the cell and its place, and the cursor as the emulator
+    /// has it (view row, column, shown).
+    fn caret_json(&self) -> serde_json::Value {
+        let c = &self.term.caret;
+        let cursor = self
+            .term
+            .panel
+            .as_ref()
+            .and_then(Panel::active_tab)
+            .map(|t| {
+                let e = t.emu();
+                let (line, col) = e.cursor();
+                let row =
+                    crate::term_caret::view_row(i64::from(line), e.display_offset(), e.view_rows());
+                serde_json::json!([row, col, e.mode().cursor_visible])
+            });
+        serde_json::json!({
+            "hwnd": c.hwnd,
+            "made": c.plan.made(),
+            "cell": c.cell.map(|(r, col)| [r, col]),
+            "rect": c.rect.map(|(x, y, h)| [x, y, h]),
+            "cursor": cursor,
+        })
     }
 
     /// The window that shows the panel now (the detached one, else the main one), and the close button's centre in
@@ -859,6 +1014,8 @@ impl Ctl {
             // Which ConPTY this process has loaded (none before the first open).
             "conpty": fb_term::conpty::loaded_module_path().map(|p| p.to_string_lossy().into_owned()),
             "panel": self.term.panel.as_ref().map(Panel::state_json),
+            // The hidden system caret magnifiers follow (PR 27).
+            "caret": self.caret_json(),
         })
     }
 }

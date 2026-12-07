@@ -33,6 +33,7 @@ use fb_term::mouse_report::{MouseButton, MouseKind, MouseMods};
 use fb_term::pty::{PortableSpawner, PtyProcess, PtySpawner, SpawnSpec};
 use fb_term::wheel::{WheelAction, WheelContext};
 
+use crate::term_caret::CursorStop;
 use crate::term_mouse::{MouseModes, MouseRouter, PtrIn, Route, take_notches, wheel_route};
 
 /// The longest paste written to a shell, in UTF-16 units (a bigger clipboard text is refused).
@@ -67,6 +68,9 @@ struct Shared {
     title: Mutex<String>,
     /// The size the UI last asked for (cols, rows); the worker applies it once the shell exists.
     size: Mutex<(u16, u16)>,
+    /// Where the cursor stood after each read of output, for the magnifiers' caret hold (PR 27,
+    /// `term_caret.rs`); at most [`crate::term_caret::STOPS_KEPT`], taken each tick.
+    stops: Mutex<Vec<CursorStop>>,
 }
 
 impl Shared {
@@ -151,6 +155,7 @@ impl TermTab {
             error: Mutex::new(None),
             title: Mutex::new(String::new()),
             size: Mutex::new((opts.cols.max(2), opts.rows.max(1))),
+            stops: Mutex::new(Vec::new()),
         });
         let (writer_rx, writer_slot) = (rx, Arc::new(Mutex::new(None::<Box<dyn Write + Send>>)));
         let w_slot = Arc::clone(&writer_slot);
@@ -187,6 +192,7 @@ impl TermTab {
                 error: Mutex::new(None),
                 title: Mutex::new(String::new()),
                 size: Mutex::new((20, 5)),
+                stops: Mutex::new(Vec::new()),
             }),
             worker: None,
             writer: None,
@@ -221,6 +227,11 @@ impl TermTab {
 
     pub fn mark_dirty(&self) {
         self.shared.dirty.store(true, Ordering::SeqCst);
+    }
+
+    /// The cursor's stops since the last call, oldest first (the caret hold reads them each tick).
+    pub fn take_cursor_stops(&self) -> Vec<CursorStop> {
+        std::mem::take(&mut *lk(&self.shared.stops))
     }
 
     /// The emulator, locked (the reader holds it only while it feeds one chunk).
@@ -395,12 +406,17 @@ fn run_shell(
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
-        let evs = {
+        let (evs, stop) = {
             let mut e = lk(&sh.emu);
             let mut evs = e.feed(&buf[..n]);
             evs.extend(e.release_sync_if_due(Instant::now()));
-            evs
+            // Not on the alternate screen: a full-screen program's cursor is not a typing line to hold.
+            let stop = (!e.mode().alt_screen).then(|| e.cursor());
+            (evs, stop)
         };
+        if let Some((line, col)) = stop {
+            record_stop(&sh.stops, line, col, Instant::now());
+        }
         for ev in evs {
             match ev {
                 TermEvent::Reply(bytes) => sh.send(bytes),
@@ -415,6 +431,15 @@ fn run_shell(
     sh.ended.store(true, Ordering::SeqCst);
     sh.dirty.store(true, Ordering::SeqCst);
     log::info!("terminal {id}: the shell's output ended");
+}
+
+/// Keeps one cursor stop, the oldest let go past [`crate::term_caret::STOPS_KEPT`].
+fn record_stop(stops: &Mutex<Vec<CursorStop>>, line: i32, col: usize, at: Instant) {
+    let mut log = lk(stops);
+    if log.len() >= crate::term_caret::STOPS_KEPT {
+        log.remove(0);
+    }
+    log.push(CursorStop { line, col, at });
 }
 
 /// The key a Slint key event names, as the terminal's encoder takes it (W3C `key` and `code` names). None for a
@@ -1429,6 +1454,24 @@ mod tests {
     }
 
     /// Audit 2026-12-06, 27: small wheel steps (a touchpad) add up to lines instead of each rounding to none.
+    /// PR 27: a tab keeps where the cursor stopped after each read of output, oldest first, capped, and a take
+    /// empties it.
+    #[test]
+    fn the_cursor_stops_are_kept_in_order_and_capped() {
+        let tab = TermTab::idle(1);
+        let t0 = Instant::now();
+        for i in 0..(crate::term_caret::STOPS_KEPT + 5) {
+            record_stop(&tab.shared.stops, i32::try_from(i).unwrap(), 3, t0);
+        }
+        let stops = tab.take_cursor_stops();
+        assert_eq!(stops.len(), crate::term_caret::STOPS_KEPT);
+        assert_eq!(stops[0].line, 5, "the oldest let go");
+        assert_eq!(
+            stops.last().map(|s| s.line),
+            Some(i32::try_from(crate::term_caret::STOPS_KEPT + 4).unwrap())
+        );
+        assert!(tab.take_cursor_stops().is_empty());
+    }
     #[test]
     fn small_wheel_steps_add_up_to_lines() {
         let mut acc = 0.0;
