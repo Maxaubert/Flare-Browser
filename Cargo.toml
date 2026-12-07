@@ -45,7 +45,7 @@ raw-window-handle = "=0.6.2"
 url = "=2.5.9"
 tempfile = "=3.27.0"
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 embed-resource = "=3.0.12"
 # The page engine: the WebView2 COM bindings. Its sys crate links Microsoft's STATIC loader, so no
 # WebView2Loader.dll ships beside FlareBrowser.exe.
