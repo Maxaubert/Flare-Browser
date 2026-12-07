@@ -13,7 +13,7 @@ import { FindBar } from "find.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
-import { SettingsPage } from "settings.slint";
+import { SettingsPage, SettingsNav, SettingsSections } from "settings.slint";
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel, TermTabItem } from "term.slint";
 import { OmniBar } from "omni.slint";
@@ -65,8 +65,8 @@ export struct LayoutFacts {
     term-folded: bool,
     // Review of PR 20: the bar's Reload shown; the find bar's Close's right end and the bar's right end; the history's scroll, its head's top
     // and the empty gap in its head; the centered bar's shown list (top, height, scroll); the first download's buttons'
-    // and the first extension's column's and switch's right ends; the terminal panel's box, its Dock chip's box, its
-    // menu's box (0 wide while closed) and whether the menu's items scroll.
+    // and the first extension's column's and switch's right ends; the terminal panel's box, its dock button's box, its
+    // dock list's box (0 wide while closed), whether the list is a row (a low panel) and an item's size (PR 28).
     bar-reload: bool,
     find-close-right: length,
     find-bar-right: length,
@@ -92,7 +92,9 @@ export struct LayoutFacts {
     menu-y: length,
     menu-w: length,
     menu-h: length,
-    menu-scrolls: bool,
+    menu-across: bool,
+    menu-item-w: length,
+    menu-item-h: length,
     // PR 21 (audit finding 1): the shield page's Slint badge box.
     badge-x: length,
     badge-y: length,
@@ -221,6 +223,42 @@ export component AppWindow inherits Window {
     in property <bool> settings-open;
     in property <bool> helper-actions: true;
     in property <bool> helper-glow: true;
+    // The settings page's sections (PR 28): the extensions and shield pages are two of them, so it shows while any of
+    // the three is open. `settings-sub` is the settings page's own section (0 General, 1 Terminal).
+    in-out property <int> settings-sub: 0;
+    out property <bool> settings-any: root.settings-open || root.shield-open || root.extensions-open;
+    out property <int> settings-current: root.shield-open ? 3 : root.extensions-open ? 2 : root.settings-sub;
+    // The section list along the top when the page area is narrow, else a column at its left.
+    out property <bool> settings-across: page.width < SettingsSections.across-below;
+    property <length> section-x: root.settings-any && !root.settings-across ? SettingsSections.column-w : 0px;
+    property <length> section-y: root.settings-any && root.settings-across ? SettingsSections.row-h : 0px;
+    // The list's first item and the step to the next (window coordinates), for the e2e's clicks.
+    out property <length> nav-item-x: settings-nav.item-x;
+    out property <length> nav-item-y: settings-nav.item-y;
+    out property <length> nav-item-w: settings-nav.item-w;
+    out property <length> nav-item-h: settings-nav.item-h;
+    out property <length> nav-step-x: settings-nav.step-x;
+    out property <length> nav-step-y: settings-nav.step-y;
+    // The terminal's settings (PR 28): see SettingsPage.
+    in property <string> term-key-label: "Ctrl+`";
+    in property <bool> term-key-default: true;
+    in property <bool> key-recording;
+    in property <string> key-note;
+    in property <bool> key-note-error;
+    in property <int> term-start;
+    in-out property <string> term-command;
+    callback key-record(bool);
+    callback key-reset();
+    callback start-picked(int);
+    callback command-edited(string);
+    // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking), and the title bar's cog.
+    callback settings-section(int);
+    callback settings-clicked();
+    // The terminal key's Change button (window coordinates), for the e2e.
+    out property <length> key-change-x: settings.change-x;
+    out property <length> key-change-y: settings.change-y;
+    out property <length> key-change-w: settings.change-w;
+    out property <length> key-change-h: settings.change-h;
     in property <[ExtRowItem]> ext-rows;
     in property <string> ext-message;
     in property <bool> ext-message-error;
@@ -257,10 +295,15 @@ export component AppWindow inherits Window {
     in property <bool> ext-popup-open;
     out property <length> ext-row-x: tools.ext-row-x;
     out property <length> ext-row-y: tools.ext-row-y;
-    // The tools' left end (the extensions button) and right end (the terminal button), and where the window
-    // buttons start (logical, window coordinates): the e2e checks they sit side by side at the row's end.
-    out property <length> tools-ext-x: tools.ext-btn-x;
-    out property <length> tools-right: tools.term-btn-right;
+    // The tools' left end (the downloads button) and right end (the settings cog), and where the window buttons start
+    // (logical, window coordinates): the e2e checks they sit side by side at the row's end. The cog's box, for its
+    // click.
+    out property <length> tools-ext-x: tools.first-btn-x;
+    out property <length> tools-right: tools.last-btn-right;
+    out property <length> cog-x: tools.cog-x;
+    out property <length> cog-y: tools.cog-y;
+    out property <length> cog-w: tools.cog-w;
+    out property <length> cog-h: tools.cog-h;
     out property <length> window-buttons-x: buttons.absolute-position.x;
     out property <LayoutFacts> layout-facts: {
         side-right: side.width,
@@ -321,7 +364,9 @@ export component AppWindow inherits Window {
         menu-y: term.menu-box-y,
         menu-w: term.menu-box-w,
         menu-h: term.menu-box-h,
-        menu-scrolls: term.menu-scrolls,
+        menu-across: term.menu-across,
+        menu-item-w: term.menu-item-w,
+        menu-item-h: term.menu-item-h,
         badge-x: shield.badge-x,
         badge-y: shield.badge-y,
         badge-w: shield.badge-w,
@@ -506,7 +551,8 @@ export component AppWindow inherits Window {
     callback downloads-close();
     // The shield button and page.
     callback shield-clicked();
-    // The bar's terminal button (PR 8), and whether the panel is open (docked or in its window).
+    // The bar's terminal button (PR 8), and whether the panel is open (docked or in its window). (The extensions and
+    // shield pages have no toolbar buttons since PR 28; their callbacks stay for their keys and deep links.)
     callback terminal-clicked();
     in property <bool> term-open;
     callback shield-site-toggled();
@@ -538,6 +584,7 @@ export component AppWindow inherits Window {
     callback term-close-tab(int);
     callback term-new-tab();
     callback term-dock(int);
+    callback term-menu-shown(bool);
     callback term-hide();
     callback term-pointer(int, int, float, float, int);
     callback term-wheel(float, float, float, int);
@@ -672,14 +719,11 @@ export component AppWindow inherits Window {
                         dl-fraction: root.dl-fraction;
                         downloads-open: root.downloads-open;
                         downloads => { root.downloads-clicked(); }
-                        shield-count: root.shield-count;
-                        shield-on: root.shield-all-on && (root.shield-site == "" || root.shield-site-on);
-                        shield-open: root.shield-open;
-                        shield => { root.shield-clicked(); }
                         terminal-open: root.term-open;
+                        terminal-key: root.term-key-label;
                         ext-buttons: root.ext-buttons;
-                        extensions-open: root.extensions-open;
-                        extensions => { root.extensions-clicked(); }
+                        settings-open: root.settings-any;
+                        settings => { root.settings-clicked(); }
                         ext-action(i, x, y, w, h) => { root.ext-action(i, x, y, w, h); }
                         terminal => { root.terminal-clicked(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
@@ -788,9 +832,23 @@ export component AppWindow inherits Window {
                         close => { root.downloads-close(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
+                    // The settings page's sections (PR 28): the list, and beside it (or under it) the section open.
+                    settings-nav := SettingsNav {
+                        x: 0px;
+                        y: 0px;
+                        width: root.settings-across ? parent.width : SettingsSections.column-w;
+                        height: root.settings-across ? SettingsSections.row-h : parent.height;
+                        visible: root.settings-any;
+                        across: root.settings-across;
+                        current: root.settings-current;
+                        picked(i) => { root.settings-section(i); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    }
                     shield := ShieldPage {
-                        width: parent.width;
-                        height: parent.height;
+                        x: root.section-x;
+                        y: root.section-y;
+                        width: parent.width - root.section-x;
+                        height: parent.height - root.section-y;
                         visible: root.shield-open;
                         count: root.shield-count;
                         site: root.shield-site;
@@ -808,8 +866,10 @@ export component AppWindow inherits Window {
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                     extensions := ExtensionsPage {
-                        width: parent.width;
-                        height: parent.height;
+                        x: root.section-x;
+                        y: root.section-y;
+                        width: parent.width - root.section-x;
+                        height: parent.height - root.section-y;
                         visible: root.extensions-open;
                         rows: root.ext-rows;
                         message: root.ext-message;
@@ -827,9 +887,23 @@ export component AppWindow inherits Window {
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                     settings := SettingsPage {
-                        width: parent.width;
-                        height: parent.height;
+                        x: root.section-x;
+                        y: root.section-y;
+                        width: parent.width - root.section-x;
+                        height: parent.height - root.section-y;
                         visible: root.settings-open;
+                        section: root.settings-sub;
+                        term-key: root.term-key-label;
+                        term-key-default: root.term-key-default;
+                        recording: root.key-recording;
+                        key-note: root.key-note;
+                        key-note-error: root.key-note-error;
+                        term-start: root.term-start;
+                        term-command <=> root.term-command;
+                        key-record(on) => { root.key-record(on); }
+                        key-reset => { root.key-reset(); }
+                        start-picked(i) => { root.start-picked(i); }
+                        command-edited(t) => { root.command-edited(t); }
                         helper-actions: root.helper-actions;
                         helper-actions-toggled => { root.helper-actions-toggled(); }
                         helper-glow: root.helper-glow;
@@ -894,6 +968,7 @@ export component AppWindow inherits Window {
                     find-edited(t) => { root.term-find-edited(t); }
                     find-step(f) => { root.term-find-step(f); }
                     find-close => { root.term-find-close(); }
+                    menu-shown(b) => { root.term-menu-shown(b); }
                 }
                 }
             }
@@ -979,7 +1054,7 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         name: root.ext-bubble;
-        anchor-x: tools.ext-btn-x;
+        anchor-x: tools.cog-x;
         anchor-y: page.absolute-position.y + 6px;
         limit-w: root.width;
         area-x: page.absolute-position.x;

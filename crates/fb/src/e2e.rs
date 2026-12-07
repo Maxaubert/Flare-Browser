@@ -273,6 +273,31 @@ pub enum Cmd {
     Snapshot(String),
     /// The settings page's switch "Show when Claude works in a page", as its click does (PR 25).
     SettingsGlow,
+    /// A key with its modifiers pressed through a window, as the person's fingers do (PR 28): the modifier keys go
+    /// down, then the key, then all come up. `"key"` as `ctrl+shift+k`; `"in": "detached"` sends it to the detached
+    /// terminal window (else the main window).
+    Chord {
+        key: String,
+        detached: bool,
+    },
+    /// A left click, or the pointer resting (`"hover": true`), at a logical point of the detached terminal window
+    /// (PR 28: its dock list). `"off": true` takes the pointer out of the window.
+    DetachedPointer {
+        x: i32,
+        y: i32,
+        hover: bool,
+        off: bool,
+    },
+    /// The detached terminal window as Slint draws it, written as a PNG to `path` (PR 28).
+    DetachedSnapshot(String),
+    /// The settings page's "Reset to Ctrl+`" on the terminal's key, as its callback runs (PR 28).
+    TermKeyReset,
+    /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
+    /// when given, its command field's text, as their callbacks run (PR 28).
+    TermStart {
+        index: i32,
+        command: Option<String>,
+    },
     /// A picture of the front page with the glow at `level` percent and, when `pointer` is given (CSS px of the
     /// page), Claude's pointer there with its label, written as a PNG to `path` (PR 25: the look is checked by eye
     /// from these; the e2e window is off the screen, so the app draws the picture itself from the page's still and
@@ -282,6 +307,31 @@ pub enum Cmd {
         level: u8,
         pointer: Option<(i32, i32)>,
     },
+}
+
+/// A chord for [`Cmd::Chord`]: Ctrl, Shift, Alt and the key's name (one character, or `esc`, `space`, `enter`,
+/// `f1` to `f12`), or `None` for a name it does not know.
+pub fn chord_parts(text: &str) -> Option<(bool, bool, bool, String)> {
+    let (mut ctrl, mut shift, mut alt) = (false, false, false);
+    let mut key = None;
+    for part in text.split('+') {
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" => ctrl = true,
+            "shift" => shift = true,
+            "alt" => alt = true,
+            _ if key.is_some() => return None,
+            p => key = Some(p.to_string()),
+        }
+    }
+    // A lone "+" splits into empties: not a chord.
+    let key = key.filter(|k| !k.is_empty())?;
+    let known = key.chars().count() == 1
+        || matches!(key.as_str(), "esc" | "space" | "enter")
+        || key
+            .strip_prefix('f')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=12).contains(&n));
+    known.then_some((ctrl, shift, alt, key))
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -548,6 +598,27 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
         "settings-glow" => Cmd::SettingsGlow,
+        "chord" => Cmd::Chord {
+            key: v["key"]
+                .as_str()
+                .filter(|k| chord_parts(k).is_some())?
+                .to_string(),
+            detached: v["in"].as_str() == Some("detached"),
+        },
+        "detached-snapshot" => Cmd::DetachedSnapshot(v["path"].as_str()?.to_string()),
+        "term-key-reset" => Cmd::TermKeyReset,
+        "term-start" => Cmd::TermStart {
+            index: i32::try_from(v["index"].as_i64()?)
+                .ok()
+                .filter(|i| (0..=3).contains(i))?,
+            command: v["command"].as_str().map(str::to_string),
+        },
+        "detached-pointer" => Cmd::DetachedPointer {
+            x: i32::try_from(v["x"].as_i64().unwrap_or(0)).ok()?,
+            y: i32::try_from(v["y"].as_i64().unwrap_or(0)).ok()?,
+            hover: v["hover"].as_bool().unwrap_or(false),
+            off: v["off"].as_bool().unwrap_or(false),
+        },
         "glow-shot" => Cmd::GlowShot {
             path: v["path"].as_str()?.to_string(),
             level: u8::try_from(v["level"].as_u64()?)
@@ -1583,6 +1654,81 @@ mod tests {
             let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((7, cmd)));
         }
+    }
+
+    #[test]
+    fn the_chord_and_detached_pointer_commands_are_read() {
+        assert_eq!(
+            parse_cmd(r#"{"id":1,"do":"chord","key":"ctrl+shift+k"}"#),
+            Some((
+                1,
+                Cmd::Chord {
+                    key: "ctrl+shift+k".into(),
+                    detached: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":2,"do":"chord","key":"alt+f5","in":"detached"}"#),
+            Some((
+                2,
+                Cmd::Chord {
+                    key: "alt+f5".into(),
+                    detached: true
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":3,"do":"chord","key":"ctrl+kk"}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":3,"do":"chord","key":"ctrl+"}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":3,"do":"chord","key":"a+b"}"#), None);
+        assert_eq!(
+            chord_parts("Ctrl+`"),
+            Some((true, false, false, "`".to_string()))
+        );
+        assert_eq!(
+            chord_parts("esc"),
+            Some((false, false, false, "esc".to_string()))
+        );
+        assert_eq!(chord_parts("f13"), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":6,"do":"term-start","index":3,"command":"echo hi"}"#),
+            Some((
+                6,
+                Cmd::TermStart {
+                    index: 3,
+                    command: Some("echo hi".into())
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":6,"do":"term-start","index":4}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":6,"do":"term-key-reset"}"#),
+            Some((6, Cmd::TermKeyReset))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"detached-pointer","x":10,"y":20,"hover":true}"#),
+            Some((
+                4,
+                Cmd::DetachedPointer {
+                    x: 10,
+                    y: 20,
+                    hover: true,
+                    off: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"detached-pointer","off":true}"#),
+            Some((
+                5,
+                Cmd::DetachedPointer {
+                    x: 0,
+                    y: 0,
+                    hover: false,
+                    off: true
+                }
+            ))
+        );
     }
 
     #[test]

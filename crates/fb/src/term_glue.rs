@@ -51,6 +51,11 @@ pub struct TermUi {
     pub helper: crate::helper_host::Host,
     /// The hidden system caret magnifiers follow (PR 27).
     caret: CaretGlue,
+    /// The terminal's key and what a new tab starts with (PR 28, the settings page).
+    pub prefs: crate::term_prefs::TermPrefs,
+    /// The settings page is waiting for a new terminal key (PR 28), and its line under the key.
+    pub recording: bool,
+    pub key_note: Option<(String, bool)>,
 }
 
 /// The terminal's system caret (PR 27, `term_caret.rs`): the plan of calls, the window that has the caret, the hold.
@@ -92,6 +97,8 @@ impl TermUi {
     pub fn new(profile: &Path) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
         let dock = read_settings(&settings_file);
+        let prefs = crate::term_prefs::read(&settings_file);
+        fb_tabs::keymap::set_terminal_key(prefs.key);
         Self {
             panel: None,
             dock,
@@ -107,6 +114,9 @@ impl TermUi {
             painted_detached: None,
             helper: crate::helper_host::Host::new(profile),
             caret: CaretGlue::default(),
+            prefs,
+            recording: false,
+            key_note: None,
         }
     }
 }
@@ -149,6 +159,98 @@ impl Ctl {
         self.sync();
     }
 
+    /// The settings page's "New terminal tabs start with" (PR 28): 0 the shell only, 1 Claude, 2 Codex, 3 a command of
+    /// the person's own. Saved at once; tabs already open are left as they are.
+    pub(crate) fn set_term_start(&mut self, which: i32) {
+        if let Some(s) = crate::term_prefs::StartWith::from_index(which) {
+            self.term.prefs.start = s;
+            self.save_term_prefs();
+        }
+        self.sync();
+    }
+
+    /// The settings page's command field (PR 28): saved as typed (one line).
+    pub(crate) fn set_term_custom(&mut self, text: &str) {
+        let clean = crate::term_prefs::clean_command(text);
+        if clean != self.term.prefs.custom {
+            self.term.prefs.custom = clean;
+            self.save_term_prefs();
+        }
+        self.sync();
+    }
+
+    fn save_term_prefs(&mut self) {
+        if let Err(e) = crate::term_prefs::save(&self.term.settings_file, &self.term.prefs) {
+            log::warn!("the terminal's settings: {e}");
+            self.term.key_note = Some((format!("Not saved: {e}"), true));
+        }
+    }
+
+    /// The settings page's "Change" on the terminal's key (PR 28): the next key pressed in the window is the new
+    /// key (Escape cancels). Its Cancel (`on` false) stops waiting. Not a toggle: the button does what its label
+    /// says, even when a second click arrives before the page shows the first.
+    pub(crate) fn term_key_record(&mut self, on: bool) {
+        self.term.recording = on;
+        self.term.key_note = self
+            .term
+            .recording
+            .then(|| ("Press the new keys. Esc cancels.".to_string(), false));
+        self.sync();
+    }
+
+    /// A key pressed while the settings page waits for the terminal's new key. Lone modifiers wait on; Escape
+    /// cancels; a refused key says why and waits on; an allowed one is saved and in force at once (the page, the
+    /// window, the terminal and the detached window all read it from the keymap).
+    pub(crate) fn term_key_recorded(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) {
+        if !self.term.recording {
+            return;
+        }
+        // Slint's own modifier keys (Shift U+0010 to MetaR U+0018) come as keys of their own.
+        if text
+            .chars()
+            .next()
+            .is_some_and(|c| ('\u{10}'..='\u{18}').contains(&c))
+        {
+            return;
+        }
+        let vk = crate::slint_vk(text, ctrl);
+        if vk == Some(fb_tabs::keymap::vk::ESCAPE) && !(ctrl || shift || alt) {
+            self.term.recording = false;
+            self.term.key_note = None;
+            self.sync();
+            return;
+        }
+        let key = fb_tabs::keymap::Key::new(vk.unwrap_or(0), ctrl, shift, alt);
+        match fb_tabs::keymap::check_terminal_key(&key) {
+            Ok(()) => {
+                self.term.recording = false;
+                self.set_terminal_key(key);
+            }
+            Err(why) => self.term.key_note = Some((why.message(&key), true)),
+        }
+        self.sync();
+    }
+
+    /// The settings page's "Reset": Ctrl+` again.
+    pub(crate) fn term_key_reset(&mut self) {
+        self.term.recording = false;
+        self.set_terminal_key(fb_tabs::keymap::DEFAULT_TERMINAL_KEY);
+        self.sync();
+    }
+
+    fn set_terminal_key(&mut self, key: fb_tabs::keymap::Key) {
+        self.term.prefs.key = key;
+        fb_tabs::keymap::set_terminal_key(key);
+        self.term.key_note = Some((
+            format!(
+                "{} opens and hides the terminal.",
+                self.term.prefs.key_label()
+            ),
+            false,
+        ));
+        self.save_term_prefs();
+    }
+
     /// Ctrl+`: the panel opens (made at the first open, with one tab), or hides.
     pub(crate) fn toggle_terminal(&mut self) {
         if self.term.panel.is_some() && self.term.dock.open {
@@ -167,7 +269,7 @@ impl Ctl {
             // The helper first: the first shell gets its environment.
             self.term.helper.start();
             let mut panel = Panel::new(app.window().scale_factor(), self.e2e);
-            if let Err(e) = panel.new_tab() {
+            if let Err(e) = panel.new_tab(self.term.prefs.start_bytes()) {
                 log::warn!("the terminal: {e}");
             }
             self.term.panel = Some(panel);
@@ -180,7 +282,7 @@ impl Ctl {
             app.set_term_tabs(slint::ModelRc::from(Rc::clone(&self.term.tabs_model)));
         } else if self.term.panel.as_ref().is_some_and(|p| p.tabs.is_empty())
             && let Some(p) = self.term.panel.as_mut()
-            && let Err(e) = p.new_tab()
+            && let Err(e) = p.new_tab(self.term.prefs.start_bytes())
         {
             log::warn!("the terminal: {e}");
         }
@@ -573,12 +675,8 @@ impl Ctl {
 
     /// A key on the panel's body. True when the panel took it.
     pub(crate) fn term_key(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
-        // Ctrl+` hides the panel from inside it too.
-        if ctrl
-            && !shift
-            && !alt
-            && fb_tabs::keymap::vk_of_slint(text) == Some(fb_tabs::keymap::vk::OEM_3)
-        {
+        // The terminal's key (Ctrl+` unless the settings page set another) hides the panel from inside it too.
+        if is_terminal_key(text, ctrl, shift, alt) {
             self.toggle_terminal();
             return true;
         }
@@ -679,8 +777,9 @@ impl Ctl {
     }
 
     pub(crate) fn term_new_tab(&mut self) {
+        let start = self.term.prefs.start_bytes();
         if let Some(panel) = self.term.panel.as_mut()
-            && let Err(e) = panel.new_tab()
+            && let Err(e) = panel.new_tab(start)
         {
             log::warn!("the terminal: {e}");
         }
@@ -1081,6 +1180,11 @@ impl Ctl {
                 "body": [w.get_body_w(), w.get_body_h()],
                 "focused": w.get_term_focused(),
                 "styled": self.term.window_styled,
+                // The dock button and its list (PR 28), logical pixels of this window; the list is 0 wide while closed.
+                "dock": [w.get_dock_x(), w.get_dock_y(), w.get_dock_w(), w.get_dock_h()],
+                "menu": [w.get_menu_x(), w.get_menu_y(), w.get_menu_w(), w.get_menu_h()],
+                "menu_across": w.get_menu_across(),
+                "menu_item": [w.get_menu_item_w(), w.get_menu_item_h()],
             })
         });
         serde_json::json!({
@@ -1160,6 +1264,7 @@ pub fn wire_term(app: &AppWindow) {
     });
     app.on_term_new_tab(|| with_ctl(Ctl::term_new_tab));
     app.on_term_dock(|i| with_ctl(move |c| c.term_dock(i)));
+    app.on_term_menu_shown(|_| with_ctl(|c| c.write_state()));
     app.on_term_hide(|| with_ctl(Ctl::toggle_terminal));
     app.on_term_pointer(|k, b, x, y, m| with_ctl(move |c| c.term_pointer(k, b, x, y, m)));
     app.on_term_wheel(|d, x, y, m| with_ctl(move |c| c.term_wheel(d, x, y, m)));
@@ -1185,9 +1290,9 @@ pub fn wire_term(app: &AppWindow) {
 /// While it is busy (an e2e command dispatching keys through the window) the key waits in [`PENDING`] behind it,
 /// in order, and counts as taken: every key on the terminal's body is the terminal's.
 fn term_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
-    // Ctrl+` by its physical key (read now, while it is down): on a layout whose key left of 1 types another
-    // character it still hides the panel, as it opens it from the page.
-    if ctrl && !shift && !alt && crate::slint_vk(text, ctrl) == Some(fb_tabs::keymap::vk::OEM_3) {
+    // The terminal's key; Ctrl+` by its physical key (read now, while it is down): on a layout whose key left of 1
+    // types another character it still hides the panel, as it opens it from the page.
+    if is_terminal_key(text, ctrl, shift, alt) {
         with_ctl(Ctl::toggle_terminal);
         return true;
     }
@@ -1210,6 +1315,13 @@ fn term_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
             true
         }
     }
+}
+
+/// Whether a key Slint reports on a panel is the terminal's key as it is set now (PR 28).
+fn is_terminal_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+    crate::slint_vk(text, ctrl).is_some_and(|vk| {
+        fb_tabs::keymap::Key::new(vk, ctrl, shift, alt) == fb_tabs::keymap::terminal_key()
+    })
 }
 
 /// A pending key: its text and Ctrl, Shift, Alt.
@@ -1239,6 +1351,7 @@ fn wire_term_window(w: &TermWindow) {
     });
     w.on_new_tab(|| with_ctl(Ctl::term_new_tab));
     w.on_dock(|i| with_ctl(move |c| c.term_dock(i)));
+    w.on_menu_shown(|_| with_ctl(|c| c.write_state()));
     w.on_hide_panel(|| with_ctl(Ctl::toggle_terminal));
     w.on_pointer(|k, b, x, y, m| with_ctl(move |c| c.term_pointer(k, b, x, y, m)));
     w.on_wheel(|d, x, y, m| with_ctl(move |c| c.term_wheel(d, x, y, m)));

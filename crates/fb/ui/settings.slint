@@ -1,20 +1,206 @@
-// The settings page (PR 24): over the page area, as the shield page is, so the page is covered by its still while it
-// shows (spec section 3). Ctrl+, opens it, or closes it. It holds the few switches the app has; the first is the
-// browsing helper's: whether Claude in the terminal panel may act in pages (open, click, type), or only read them.
-// Designed in code, not through mockups (Max was away): the shield page's look.
+// The settings page (PR 24; its sections PR 28): over the page area, as the other internal pages are, so the page is
+// covered by its still while it shows (spec section 3). Ctrl+, or the title bar's cog opens it, or closes it.
+// Since PR 28 (Max, 2026-12-07) it is the home of the browser's settings, in four sections picked from a list at its
+// left (a row along its top when the page area is narrow): General (the browsing helper's switches), Terminal (the
+// panel's key and what a new terminal tab starts with), Extensions and Ad blocking (the pages that had their own
+// toolbar buttons before; `extensions.slint` and `shield.slint` draw them, beside this list). Built in code, not
+// through mockups (Max: build straight in code), in the pages' look (`page.slint`).
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { PageHead, Section, Ink, PageColumn } from "page.slint";
+import { PageHead, Section, Ink, PageColumn, Icon, TextButton, Field } from "page.slint";
 import { SwitchRow } from "shield.slint";
 
+// The sections, in the list's order: 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking.
+export global SettingsSections {
+    out property <[string]> names: ["General", "Terminal", "Extensions", "Ad blocking"];
+    // The list's width as a column, and the row's height along the top.
+    out property <length> column-w: 200px;
+    out property <length> row-h: 44px;
+    // The page area narrower than this puts the list along the top.
+    out property <length> across-below: 620px;
+}
+
+// The list of sections: a column at the page's left, or a row along its top (`across`). Icon and label; in a row too
+// narrow for the labels, icons only, each with its tooltip.
+export component SettingsNav inherits Rectangle {
+    in property <int> current;
+    in property <bool> across;
+    callback picked(int);
+    callback tip(string, length, length, length, length);
+    // The first item's box and the step to the next (window coordinates), for the e2e's clicks.
+    out property <length> item-x: root.absolute-position.x + root.item0-x;
+    out property <length> item-y: root.absolute-position.y + root.item0-y;
+    out property <length> item-w: root.item-w-now;
+    out property <length> item-h: root.item-h-now;
+    out property <length> step-x: root.across ? root.item-w-now + 4px : 0px;
+    out property <length> step-y: root.across ? 0px : root.item-h-now + 2px;
+    property <bool> labels: !root.across || root.width >= 4 * 116px + 24px;
+    property <length> item-w-now: root.across ? (root.labels ? 116px : 40px) : root.width - 16px;
+    property <length> item-h-now: root.across ? 32px : 34px;
+    property <length> item0-x: root.across ? 12px : 8px;
+    property <length> item0-y: root.across ? (root.height - 32px) / 2 : 74px;
+    background: Theme.side;
+    // The line between the list and the section.
+    Rectangle {
+        x: root.across ? 0px : parent.width - self.width;
+        y: root.across ? parent.height - self.height : 0px;
+        width: root.across ? parent.width : Px.hair();
+        height: root.across ? Px.hair() : parent.height;
+        background: Theme.divider;
+    }
+    if !root.across: Text {
+        x: 20px;
+        y: 24px;
+        height: 38px;
+        text: "Settings";
+        font-family: Theme.font-ui;
+        font-size: 18px;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    for name[i] in SettingsSections.names: Rectangle {
+        property <bool> on: root.current == i;
+        x: root.item0-x + i * root.step-x;
+        y: root.item0-y + i * root.step-y;
+        width: root.item-w-now;
+        height: root.item-h-now;
+        border-radius: Theme.radius-row;
+        background: self.on ? Theme.hover-hi : ta.has-hover ? Theme.hover : transparent;
+        animate background { duration: Motion.d(90ms); easing: ease-out; }
+        accessible-role: tab;
+        accessible-label: name;
+        accessible-item-selected: self.on;
+        accessible-action-default => { root.picked(i); }
+        Icon {
+            x: root.labels ? 12px : (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: 15px;
+            path: i == 0 ? Glyphs.sliders : i == 1 ? Glyphs.terminal : i == 2 ? Glyphs.puzzle : Glyphs.shield;
+            ink: parent.on ? Theme.accent : ta.has-hover ? Theme.text-soft : Theme.icon;
+            stroke-units: 1.9;
+        }
+        if root.labels: Text {
+            x: 36px;
+            width: parent.width - 44px;
+            height: parent.height;
+            text: name;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            font-weight: parent.on ? 600 : 400;
+            color: parent.on ? Theme.text : Theme.text-soft;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        ta := TouchArea {
+            clicked => {
+                root.tip("", 0px, 0px, 0px, 0px);
+                root.picked(i);
+            }
+            changed has-hover => {
+                if (!root.labels) {
+                    root.tip(self.has-hover ? name : "", parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
+                }
+            }
+        }
+    }
+}
+
+// One choice of a row of choices (labelled, so no tooltip).
+component Choice inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 30px;
+    border-radius: Theme.radius-row;
+    background: root.on ? Theme.hover-hi : ta.has-hover ? Theme.hover : transparent;
+    border-width: root.on ? Px.hair() : 0px;
+    border-color: Theme.accent.with-alpha(0.55);
+    animate background { duration: Motion.d(90ms); easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.on ? root.label + ", chosen" : root.label;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        font-weight: root.on ? 600 : 400;
+        color: root.on ? Theme.text : Theme.text-soft;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A group's row with its title and line, and its controls under them.
+component StackRow inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    in property <bool> divider;
+    if root.divider: Rectangle {
+        x: 16px;
+        y: 0px;
+        width: parent.width - 16px;
+        height: Px.hair();
+        background: Ink.line;
+    }
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        spacing: 10px;
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: root.title;
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.line;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: root.line-error ? Ink.danger : Theme.dim;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
 export component SettingsPage inherits Rectangle {
+    // The section shown: 0 General, 1 Terminal.
+    in property <int> section;
     // Claude in the terminal panel may act in pages (`settings.json` `helper.allow_actions`).
     in property <bool> helper-actions: true;
     callback helper-actions-toggled();
     // The glow and Claude's pointer while Claude works in a page (PR 25, `settings.json` `helper.show_work`).
     in property <bool> helper-glow: true;
     callback helper-glow-toggled();
+    // The terminal (PR 28): its key's name, whether the page waits for a new key, and the line under it (an error in
+    // red); what a new tab starts with (0 the shell, 1 Claude, 2 Codex, 3 a command) and that command.
+    in property <string> term-key: "Ctrl+`";
+    in property <bool> term-key-default: true;
+    in property <bool> recording;
+    in property <string> key-note;
+    in property <bool> key-note-error;
+    in property <int> term-start;
+    in-out property <string> term-command;
+    // Change (true: wait for keys) or Cancel (false).
+    callback key-record(bool);
+    callback key-reset();
+    callback start-picked(int);
+    callback command-edited(string);
     callback close();
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
@@ -34,9 +220,15 @@ export component SettingsPage inherits Rectangle {
         }
     }
     public function focus-page() { keys.focus(); }
-    out property <bool> page-has-focus: keys.has-focus;
+    out property <bool> page-has-focus: keys.has-focus || command.focused;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
+    // The terminal key's Change button and the first choice's box (window coordinates), for the e2e's clicks.
+    out property <length> change-x: change-btn.absolute-position.x;
+    out property <length> change-y: change-btn.absolute-position.y;
+    out property <length> change-w: change-btn.width;
+    out property <length> change-h: change-btn.height;
+    property <bool> narrow: body.width < 380px;
 
     list := Flickable {
         width: parent.width;
@@ -49,41 +241,156 @@ export component SettingsPage inherits Rectangle {
             spacing: 0px;
             alignment: start;
             page-head := PageHead {
-                title: "Settings";
+                title: root.section == 1 ? "Terminal" : "General";
                 compact: body.width < 300px;
                 subtitle: "Changes are saved at once.";
-                glyph: Glyphs.terminal;
+                glyph: root.section == 1 ? Glyphs.terminal : Glyphs.sliders;
                 close => { root.close(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
-            VerticalLayout {
-                padding-top: 24px;
-                padding-bottom: 10px;
-                Section { text: "Claude in the terminal"; }
-            }
-            Rectangle {
-                background: Ink.surface;
-                border-radius: 10px;
-                border-width: Px.hair();
-                border-color: Theme.divider;
+            if root.section == 0: VerticalLayout {
                 VerticalLayout {
-                    SwitchRow {
-                        title: "Let Claude act in pages";
-                        line: root.helper-actions
-                            ? "Claude can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
-                            : "Claude can only read pages. Turn this on to let it browse for you.";
-                        checked: root.helper-actions;
-                        toggled => { root.helper-actions-toggled(); }
+                    padding-top: 24px;
+                    padding-bottom: 10px;
+                    Section { text: "Claude in the terminal"; }
+                }
+                Rectangle {
+                    background: Ink.surface;
+                    border-radius: 10px;
+                    border-width: Px.hair();
+                    border-color: Theme.divider;
+                    VerticalLayout {
+                        SwitchRow {
+                            title: "Let Claude act in pages";
+                            line: root.helper-actions
+                                ? "Claude can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
+                                : "Claude can only read pages. Turn this on to let it browse for you.";
+                            checked: root.helper-actions;
+                            toggled => { root.helper-actions-toggled(); }
+                        }
+                        // PR 25: the glow around the page and Claude's pointer while Claude works.
+                        SwitchRow {
+                            divider: true;
+                            title: "Show when Claude works in a page";
+                            line: root.helper-glow
+                                ? "A glow around the page while Claude works, and a pointer named Claude where it clicks and types."
+                                : "No glow and no pointer: Claude works in pages without a mark.";
+                            checked: root.helper-glow;
+                            toggled => { root.helper-glow-toggled(); }
+                        }
                     }
-                    // PR 25: the glow around the page and Claude's pointer while Claude works.
-                    SwitchRow {
-                        divider: true;
-                        title: "Show when Claude works in a page";
-                        line: root.helper-glow
-                            ? "A glow around the page while Claude works, and a pointer named Claude where it clicks and types."
-                            : "No glow and no pointer: Claude works in pages without a mark.";
-                        checked: root.helper-glow;
-                        toggled => { root.helper-glow-toggled(); }
+                }
+            }
+            // Made always (the e2e reads the Change button's box), shown only as the Terminal section.
+            // Its height is 0 while another section shows.
+            terminal := Rectangle {
+                visible: root.section == 1;
+                height: root.section == 1 ? terminal-body.preferred-height : 0px;
+                terminal-body := VerticalLayout {
+                    VerticalLayout {
+                        padding-top: 24px;
+                        padding-bottom: 10px;
+                        Section { text: "Keys"; }
+                    }
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 10px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        StackRow {
+                            title: "Open and hide the terminal";
+                            line: root.key-note != "" ? root.key-note
+                                : "Works from pages, the address bar and the terminal itself. It needs Ctrl or Alt.";
+                            line-error: root.key-note-error;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                // The key, as a key cap; while the page waits, what to do.
+                                Rectangle {
+                                    width: max(84px, cap.preferred-width + 24px);
+                                    height: 28px;
+                                    border-radius: Theme.radius-row;
+                                    background: root.recording ? Theme.accent.with-alpha(0.12) : Theme.text.with-alpha(0.06);
+                                    border-width: Px.hair();
+                                    border-color: root.recording ? Theme.accent.with-alpha(0.7) : Theme.divider;
+                                    accessible-role: text;
+                                    accessible-label: root.recording ? "Waiting for the new keys" : "The terminal's key: " + root.term-key;
+                                    cap := Text {
+                                        text: root.recording ? "Press keys" : root.term-key;
+                                        font-family: root.recording ? Theme.font-ui : "Consolas";
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        color: root.recording ? Theme.accent-hi : Theme.text;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                change-btn := TextButton {
+                                    label: root.recording ? "Cancel" : "Change";
+                                    clicked => { root.key-record(!root.recording); }
+                                }
+                                if !root.term-key-default && !root.recording: TextButton {
+                                    kind: 2;
+                                    label: "Reset to Ctrl+`";
+                                    clicked => { root.key-reset(); }
+                                }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        padding-top: 28px;
+                        padding-bottom: 10px;
+                        Section { text: "New terminal tabs"; }
+                    }
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 10px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        StackRow {
+                            title: "Start with";
+                            line: root.term-start == 1 ? "Each new tab runs claude in its shell, with Flare Browser's helper: Claude can read and use the page in front."
+                                : root.term-start == 2 ? "Each new tab runs codex in its shell."
+                                : root.term-start == 3 ? "Each new tab runs this command in its shell, as if you typed it."
+                                : "Each new tab opens the shell only.";
+                            VerticalLayout {
+                                spacing: 10px;
+                                if !root.narrow: HorizontalLayout {
+                                    spacing: 4px;
+                                    for label[i] in ["Shell only", "Claude", "Codex", "Custom"]: Choice {
+                                        horizontal-stretch: 1;
+                                        label: label;
+                                        on: root.term-start == i;
+                                        clicked => { root.start-picked(i); }
+                                    }
+                                }
+                                if root.narrow: VerticalLayout {
+                                    spacing: 4px;
+                                    for label[i] in ["Shell only", "Claude", "Codex", "Custom"]: Choice {
+                                        label: label;
+                                        on: root.term-start == i;
+                                        clicked => { root.start-picked(i); }
+                                    }
+                                }
+                                command := Field {
+                                    visible: root.term-start == 3;
+                                    height: root.term-start == 3 ? 34px : 0px;
+                                    glyph: Glyphs.terminal;
+                                    placeholder: "A command, as you would type it";
+                                    text <=> root.term-command;
+                                    edited(t) => { root.command-edited(t); }
+                                    accepted(t) => { root.command-edited(t); }
+                                    escape => { root.close(); }
+                                }
+                                Text {
+                                    text: "Tabs already open are not changed. If the command is not found, the shell says so and stays open.";
+                                    font-family: Theme.font-ui;
+                                    font-size: 11.5px;
+                                    color: Theme.dim;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
                     }
                 }
             }
