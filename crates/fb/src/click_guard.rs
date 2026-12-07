@@ -15,9 +15,9 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_OWNER, GetAncestor, GetWindow,
     GetWindowRect, HWND_TOP, IDC_ARROW, IsWindowVisible, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
-    RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetLayeredWindowAttributes, SetWindowPos,
-    ShowWindow, WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_POPUP, WindowFromPoint,
+    RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SetLayeredWindowAttributes, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WindowFromPoint,
 };
 
 use fb_web::url::Phase;
@@ -38,6 +38,27 @@ const CLASS: &[u16] = &[
     0,
 ];
 
+/// Puts our own owned window `hwnd` just under `under` (the floating terminal's window, PR 26 review) in the
+/// z-order, without moving, sizing or activating it. A window that covers the page area (the guard, the still's
+/// cover) goes there, so the floating terminal stays above it: seen and taking its clicks. Nothing with `None`.
+pub(crate) fn place_under(hwnd: HWND, under: Option<isize>) {
+    let Some(under) = under else {
+        return;
+    };
+    // SAFETY: a z-order change of our own window; a stale `under` just fails.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            under as HWND,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
 /// A click on the guard never makes it (or the app) the active window; everything else is the default (a click
 /// is dropped).
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -54,6 +75,8 @@ pub struct ClickGuard {
     /// The page area it covers, client px of the owner, and the owner's client origin on the screen.
     area: (i32, i32, i32, i32),
     origin: (i32, i32),
+    /// The window it sits just under (the floating terminal's), if any.
+    under: Option<isize>,
 }
 
 fn origin_of(owner: isize) -> Option<(i32, i32)> {
@@ -63,9 +86,13 @@ fn origin_of(owner: isize) -> Option<(i32, i32)> {
 }
 
 impl ClickGuard {
-    /// Shows a guard over `area` (client px of `owner`), now, without the focus. Err with a reason when no window
-    /// could be shown, or the area is empty.
-    pub fn show(owner: isize, area: (i32, i32, i32, i32)) -> Result<ClickGuard, &'static str> {
+    /// Shows a guard over `area` (client px of `owner`), now, without the focus, just under `under` (the floating
+    /// terminal's window) when one shows. Err with a reason when no window could be shown, or the area is empty.
+    pub fn show(
+        owner: isize,
+        area: (i32, i32, i32, i32),
+        under: Option<isize>,
+    ) -> Result<ClickGuard, &'static str> {
         if area.2 <= 0 || area.3 <= 0 {
             return Err("no-area");
         }
@@ -104,24 +131,37 @@ impl ClickGuard {
                 DestroyWindow(hwnd);
                 return Err("no-alpha");
             }
+            place_under(hwnd, under);
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            Ok(ClickGuard { hwnd, area, origin })
+            Ok(ClickGuard {
+                hwnd,
+                area,
+                origin,
+                under,
+            })
         }
     }
 
-    /// Still over `area` of `owner`: moved there when the area or the owner moved. False when it could not be.
-    pub fn follow(&mut self, owner: isize, area: (i32, i32, i32, i32)) -> bool {
+    /// Still over `area` of `owner`, and just under `under` (the floating terminal's window) when one shows: moved
+    /// there when the area, the owner or that window changed. False when it could not be.
+    pub fn follow(
+        &mut self,
+        owner: isize,
+        area: (i32, i32, i32, i32),
+        under: Option<isize>,
+    ) -> bool {
         let Some(origin) = origin_of(owner) else {
             return false;
         };
-        if (area, origin) == (self.area, self.origin) {
+        if (area, origin, under) == (self.area, self.origin, self.under) {
             return true;
         }
+        let after = under.map_or(HWND_TOP, |u| u as HWND);
         // SAFETY: our own window.
         let ok = unsafe {
             SetWindowPos(
                 self.hwnd,
-                HWND_TOP,
+                after,
                 origin.0 + area.0,
                 origin.1 + area.1,
                 area.2,
@@ -130,7 +170,7 @@ impl ClickGuard {
             )
         } != 0;
         if ok {
-            (self.area, self.origin) = (area, origin);
+            (self.area, self.origin, self.under) = (area, origin, under);
         }
         ok
     }

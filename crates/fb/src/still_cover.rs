@@ -148,12 +148,14 @@ const CLASS: &[u16] = &[
 impl Cover {
     /// Shows the still over the page area `(x, y, w, h)` (client px of `owner`), now, stretched when the area's
     /// size changed since the still was taken. Err with a reason when no cover could be shown (the view then hides
-    /// as before).
+    /// as before). It sits just under `under` (the floating terminal's window, PR 26 review) when one shows, so that
+    /// window is not painted over.
     pub fn show(
         owner: isize,
         tab: &str,
         (x, y, w, h): (i32, i32, i32, i32),
         still: &StillPixels,
+        under: Option<isize>,
     ) -> Result<Cover, &'static str> {
         let px = still.sized(w, h).ok_or("no-area")?;
         let owner = owner as HWND;
@@ -254,6 +256,7 @@ impl Cover {
                 DestroyWindow(hwnd);
                 return Err("no-picture");
             }
+            crate::click_guard::place_under(hwnd, under);
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(Cover {
                 hwnd,

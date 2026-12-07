@@ -2686,6 +2686,47 @@ pub fn overlay(ctx: &Ctx) -> Result<(), String> {
         s["settings"]["open"] == false && floating_ready(s)
     })?;
 
+    // An extension's toolbar popup opens under its button at the top right, into the floating panel's box: the
+    // panel steps aside while it is open (the popup's view sits under the owned window) and comes back after.
+    let ext = crate::ext::fixture()?;
+    crate::ext_install::install(&mut run, &ext.path().to_string_lossy())?;
+    run.wait_for("the extensions page closed", WAIT, |s| {
+        s["extensions"]["open"] != true && floating_ready(s)
+    })?;
+    run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    let s = run.wait_for(
+        "the floating panel hidden under the toolbar popup",
+        WAIT,
+        |s| {
+            s["extensions"]["popup"]["fit"]["shown"] == true
+                && floating(s)["shown"] == false
+                && floating(s)["visible"] == false
+        },
+    )?;
+    let pop = rect(&s["extensions"]["popup"]["fit"]["rect"])?;
+    let want = rect(&floating(&s)["want"])?;
+    // The box it steps aside for is the popup's placed box in the client area, grown by its frame's margin (not the
+    // popup view's own window region, which starts at 0, 0).
+    let m = s["extensions"]["popup_frame"]["margin"]
+        .as_i64()
+        .ok_or_else(|| format!("no popup frame: {}", s["extensions"]["popup_frame"]))?;
+    let used = rect(&floating(&s)["popup_box"])?;
+    if used != (pop.0 - m, pop.1 - m, pop.2 + 2 * m, pop.3 + 2 * m) {
+        return Err(format!(
+            "the floating panel steps aside for {used:?}, not the popup {pop:?} and its frame ({m} px)"
+        ));
+    }
+    if !overlaps(pop, want) {
+        return Err(format!(
+            "the toolbar popup {pop:?} does not reach into the floating panel's box {want:?}"
+        ));
+    }
+    run.cmd(json!({"do": "popup-key", "key": "esc"}))?;
+    run.wait_for("the floating panel back after the popup", WAIT, |s| {
+        s["extensions"]["popup"].is_null() && floating_ready(s)
+    })?;
+    println!("  hidden under the toolbar popup {pop:?} (panel box {want:?}), back after it");
+
     // The splitter in the floating window resizes it (as the docked one does); the page keeps the whole area.
     let before = term(&s2)["sizes"]["right"].as_f64().unwrap_or(0.0);
     let scale = floating(&s2)["scale"].as_f64().unwrap_or(1.0);
@@ -2709,6 +2750,52 @@ pub fn overlay(ctx: &Ctx) -> Result<(), String> {
     println!(
         "  the splitter: {before} -> {} logical px, floating {b2:?}",
         term(&s)["sizes"]["right"]
+    );
+
+    // It follows the page area: the sidebar collapsed (the page grows to the left) and back, and a smaller window.
+    let before_page = rect(&s["ui"]["page_rect"])?;
+    let sidebar_was = s["sidebar"]["mode"].clone();
+    run.cmd(json!({"do": "sidebar"}))?;
+    let s = run.wait_for("the floating panel after the sidebar's slide", WAIT, |s| {
+        s["sidebar"]["mode"] != sidebar_was
+            && s["sidebar"]["sliding"] == false
+            && rect(&s["ui"]["page_rect"]).is_ok_and(|p| p != before_page)
+            && floating_ready(s)
+    })?;
+    let slid = check_floating(&s, "right")?;
+    run.cmd(json!({"do": "sidebar"}))?;
+    run.wait_for(
+        "the floating panel after the sidebar's slide back",
+        WAIT,
+        |s| {
+            s["sidebar"]["mode"] == sidebar_was
+                && s["sidebar"]["sliding"] == false
+                && rect(&s["ui"]["page_rect"]).is_ok_and(|p| p == before_page)
+                && floating_ready(s)
+        },
+    )?;
+    let win = s["ui"]["window"].clone();
+    let (ww, wh) = (win[0].as_u64().unwrap_or(0), win[1].as_u64().unwrap_or(0));
+    if ww == 0 || wh == 0 {
+        return Err(format!("no window size: {win}"));
+    }
+    run.cmd(json!({"do": "resize", "w": ww - ww / 8, "h": wh - wh / 8}))?;
+    let s = run.wait_for("the floating panel in a smaller window", WAIT, |s| {
+        s["ui"]["window"] != win
+            && rect(&s["ui"]["page_rect"]).is_ok_and(|p| p != before_page)
+            && floating_ready(s)
+    })?;
+    let small = check_floating(&s, "right")?;
+    run.cmd(json!({"do": "resize", "w": ww, "h": wh}))?;
+    let s = run.wait_for("the floating panel in the window's old size", WAIT, |s| {
+        s["ui"]["window"] == win
+            && rect(&s["ui"]["page_rect"]).is_ok_and(|p| p == before_page)
+            && floating_ready(s)
+    })?;
+    check_floating(&s, "right")?;
+    println!(
+        "  follows the page area: sidebar slid {slid:?}, smaller window {small:?}, back {}",
+        floating(&s)["box"]
     );
 
     // The glow rings the part of the page in sight (the prompt hook starts a turn, the stop hook ends it).

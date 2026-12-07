@@ -1118,13 +1118,16 @@ impl Ctl {
         }
         let p = page_rect(app);
         let area = (p.x, p.y, p.w, p.h);
+        // Just under the floating terminal (PR 26 review): it stays over an internal page, and it stays seen and
+        // takes its clicks while the guard is up.
+        let under = self.overlay_hwnd();
         if let Some(g) = self.click_guard.as_mut() {
-            if !g.follow(self.hwnd, area) {
+            if !g.follow(self.hwnd, area, under) {
                 self.click_guard = None;
             }
             return;
         }
-        match click_guard::ClickGuard::show(self.hwnd, area) {
+        match click_guard::ClickGuard::show(self.hwnd, area, under) {
             Ok(g) => {
                 self.click_guard = Some(g);
                 self.write_state();
@@ -1596,6 +1599,9 @@ impl Ctl {
         if let Some(token) = self.shell.covering() {
             let r = page_rect(&app);
             let tab = self.shell.active().unwrap_or_default().to_string();
+            // Under the floating terminal (PR 26 review): it stays over an internal page, so the still does not
+            // paint over it.
+            let under = self.overlay_hwnd();
             let cover = self
                 .still
                 .1
@@ -1604,7 +1610,7 @@ impl Ctl {
                 .and_then(still_cover::StillPixels::of)
                 .ok_or("no-picture")
                 .and_then(|px| {
-                    still_cover::Cover::show(self.hwnd, &tab, (r.x, r.y, r.w, r.h), &px)
+                    still_cover::Cover::show(self.hwnd, &tab, (r.x, r.y, r.w, r.h), &px, under)
                 });
             self.end_cover("replaced");
             let covered = match cover {

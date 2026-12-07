@@ -66,6 +66,9 @@ pub struct TermUi {
     painted_detached: Option<bool>,
     /// The browsing helper (PR 18): started at the first open.
     pub helper: crate::helper_host::Host,
+    /// The floating window could not be made in this run (PR 26 review): the panel fits for now, but the person's
+    /// choice (Overlay) is what `settings.json` keeps. Cleared by their next choice of layout.
+    float_failed: bool,
 }
 
 impl TermUi {
@@ -90,6 +93,7 @@ impl TermUi {
             window_styled: false,
             painted_detached: None,
             helper: crate::helper_host::Host::new(profile),
+            float_failed: false,
         }
     }
 
@@ -109,6 +113,16 @@ impl TermUi {
     pub fn floating(&self) -> bool {
         self.kind == Some(WinKind::Overlay)
     }
+}
+
+/// The dock as `settings.json` keeps it: as it stands, but with Overlay kept as the layout when the floating window
+/// only failed in this run (`float_failed`), so a failure does not rewrite the person's choice.
+pub fn saved_dock(d: &Dock, float_failed: bool) -> serde_json::Value {
+    let mut v = d.to_json();
+    if float_failed && d.mode == Mode::Fit {
+        v["layout"] = serde_json::Value::from(Mode::Overlay.word());
+    }
+    v
 }
 
 /// The floating panel's box over the page's view `page` (device px in the main window's client area) at `scale`:
@@ -153,6 +167,14 @@ pub fn overlay_steps_aside(
             (panel.0, panel.1, panel.0 + panel.2, panel.1 + panel.3),
         ),
     }
+}
+
+/// The box an open toolbar popup takes in the main window's client area (device px, `[x, y, w, h]`), from the
+/// shell's placed box (`Shell::popup_shown`) and the frame drawn round it (`margin`, from
+/// `fb_win::popup_look::geometry`). `None` while the popup is not placed yet.
+pub fn popup_cover(shown: Option<fb_web::url::PhysRect>, margin: i32) -> Option<[i32; 4]> {
+    let m = margin.max(0);
+    shown.map(|r| [r.x - m, r.y - m, r.w + 2 * m, r.h + 2 * m])
 }
 
 /// The floating panel's window styles (PR 26): no caption, no frame, square corners, a tool window (never on the
@@ -357,6 +379,7 @@ impl Ctl {
             return;
         }
         self.term.dock.mode = mode;
+        self.term.float_failed = false;
         self.settings_changed();
         self.place_terminal();
         self.focus_terminal();
@@ -447,6 +470,26 @@ impl Ctl {
         self.place_overlay();
     }
 
+    /// An open toolbar popup as the floating panel steps aside for it: None with no popup open, else its placed box
+    /// in the client area with its frame (`popup_cover`; not the view window's own region), None while not placed.
+    fn overlay_popup(&self, app: &AppWindow) -> Option<Option<[i32; 4]>> {
+        let margin = fb_win::popup_look::geometry(app.window().scale_factor()).1;
+        self.shell
+            .ext_popup_open()
+            .then(|| popup_cover(self.shell.popup_shown(), margin))
+    }
+
+    /// The floating panel's window while it floats and shows (the guard and the still's cover go just under it).
+    pub(crate) fn overlay_hwnd(&self) -> Option<isize> {
+        if !self.term.floating() || !self.term.overlay_shown {
+            return None;
+        }
+        self.term
+            .window
+            .as_ref()
+            .and_then(|w| hwnd_of_window(w.window()))
+    }
+
     /// The floating panel's box in the main window's client area now (device px), and the page's view's box.
     pub(crate) fn overlay_client(&self, app: &AppWindow) -> Option<(i32, i32, i32, i32)> {
         if !self.term.floating() {
@@ -489,10 +532,7 @@ impl Ctl {
             return;
         }
         let client = self.overlay_client(&app);
-        let popup = self
-            .shell
-            .ext_popup_open()
-            .then(|| self.shell.popup_view_region());
+        let popup = self.overlay_popup(&app);
         let aside = client
             .is_none_or(|c| overlay_steps_aside(self.shell.floating_overlay_open(), popup, c));
         let target = client.and_then(|(x, y, w, h)| {
@@ -620,7 +660,11 @@ impl Ctl {
             self.save_detached_size(&w);
         }
         let file = &self.term.settings_file;
-        if let Err(e) = settings_file::update(file, "terminal", self.term.dock.to_json()) {
+        if let Err(e) = settings_file::update(
+            file,
+            "terminal",
+            saved_dock(&self.term.dock, self.term.float_failed),
+        ) {
             log::warn!("the dock's settings: {e}");
         }
     }
@@ -634,11 +678,18 @@ impl Ctl {
         }
     }
 
-    /// The panel's window could not be made: a detached panel docks again, hidden; a floating one fits again.
+    /// The panel's window could not be made: a detached panel docks again, hidden; a floating one fits again for
+    /// this run, while the saved layout stays Overlay (`float_failed`, PR 26 review).
     fn term_window_failed(&mut self, kind: WinKind) {
         match kind {
             WinKind::Detached => self.term.dock.detached_closed(),
-            WinKind::Overlay => self.term.dock.mode = Mode::Fit,
+            WinKind::Overlay => {
+                log::warn!(
+                    "the floating terminal could not show: the panel fits beside the page for now"
+                );
+                self.term.dock.mode = Mode::Fit;
+                self.term.float_failed = true;
+            }
         }
     }
 
@@ -1239,6 +1290,8 @@ impl Ctl {
             // In the main window's client area, as the page's box is: x, y, w, h.
             "box": [rect.0 - origin.0, rect.1 - origin.1, rect.2 - rect.0, rect.3 - rect.1],
             "want": self.overlay_client(app).map(|b| [b.0, b.1, b.2, b.3]),
+            // The toolbar popup's box it steps aside for (client px, with the popup's frame), null with none.
+            "popup_box": self.overlay_popup(app).flatten(),
             "shown": self.term.overlay_shown,
             "visible": visible,
             "caption": style & WS_CAPTION != 0,
@@ -1599,6 +1652,65 @@ mod tests {
             !overlay_steps_aside(false, Some(Some([200, 90, 300, 400])), panel),
             "a popup elsewhere"
         );
+    }
+
+    #[test]
+    fn a_failed_floating_window_keeps_the_saved_overlay_choice() {
+        let mut d = floating(Side::Right, 400.0);
+        assert_eq!(saved_dock(&d, false)["layout"], "overlay");
+        // The window failed: the panel fits for this run, the file keeps Overlay.
+        d.mode = Mode::Fit;
+        assert_eq!(saved_dock(&d, true)["layout"], "overlay");
+        assert_eq!(Dock::from_json(&saved_dock(&d, true)).mode, Mode::Overlay);
+        // A plain Fit (no failure) is saved as Fit.
+        assert_eq!(saved_dock(&d, false)["layout"], "fit");
+    }
+
+    #[test]
+    fn a_toolbar_popup_counts_with_its_placed_box_and_frame() {
+        use fb_web::url::PhysRect;
+        // The panel floats at the client's right edge; the popup opens under a toolbar button at the right.
+        let panel = (1000, 100, 400, 800);
+        let placed = PhysRect {
+            x: 1100,
+            y: 90,
+            w: 300,
+            h: 400,
+        };
+        let m = fb_win::popup_look::geometry(1.0).1;
+        assert_eq!(popup_cover(None, m), None, "not placed yet");
+        assert_eq!(
+            popup_cover(Some(placed), m),
+            Some([1100 - m, 90 - m, 300 + 2 * m, 400 + 2 * m])
+        );
+        assert!(overlay_steps_aside(
+            false,
+            Some(popup_cover(Some(placed), m)),
+            panel
+        ));
+        // A popup just left of the panel: only its frame's margin reaches in, which still counts.
+        let near = PhysRect {
+            x: 1000 - 300 - m / 2,
+            y: 90,
+            w: 300,
+            h: 400,
+        };
+        assert!(overlay_steps_aside(
+            false,
+            Some(popup_cover(Some(near), m)),
+            panel
+        ));
+        let far = PhysRect {
+            x: 100,
+            y: 90,
+            w: 300,
+            h: 400,
+        };
+        assert!(!overlay_steps_aside(
+            false,
+            Some(popup_cover(Some(far), m)),
+            panel
+        ));
     }
 
     #[test]
