@@ -1186,8 +1186,17 @@ Scope:
   in an isolated world; input is real, through CDP `Input.dispatch*` and `Input.insertText`. A click by text matches
   in Rust on a fresh snapshot, so the caller's text never goes into a page. A covered click is refused, and what
   covers it is fenced as page content.
-- Navigating and switching tabs never take the keys from the terminal. Input actions are refused while the page's
-  view is hidden behind its still (a menu or the centered bar open), and one job runs per tab at a time.
+- Navigating and switching tabs never take the keys from the terminal, not even once a sleeping tab's view is ready
+  (`Shell::pick_quiet`, `go_quiet`, `new_tab_quiet`). Input actions are refused while the page's view is hidden behind
+  its still (a menu or the centered bar open) or its tab is not in front; this is checked again before every input
+  event a job sends, so a running job and the click step of a click by text stop too. One job runs per tab at a time.
+- Review fixes (review of PR 24): each tab has a document number (`PageState::doc_gen`, moved by a navigation's
+  start, a commit and a crashed page). Refs are kept with the document they were taken on and end with it, and the
+  hidden snapshot of a click by text never replaces the model's refs. A `wait` for the load is held while the tab is
+  loading or a navigation the helper sent has not begun (the page being left is `complete` too); its first look is a
+  poll later. A pause's answer time is its `ms`. Back, forward and reload answer without naming a page (it is not
+  there yet). A click whose hit test could not say is marked "not checked"; a hit test cut short lets go of its
+  element. A switch that could not be saved stays as the file says.
 - Safety: `settings.json` `"helper": {"allow_actions": false}` turns the actions off; the new settings page
   (`crates/fb/ui/settings.slint`, Ctrl+, from the page or the terminal, an internal page like the others) has the
   switch "Let Claude act in pages". A change is saved and in force at once, and the helper's files are written
@@ -1211,7 +1220,11 @@ Tests:
   box and the covered button listed, fenced), click by text into the search box, type, Enter, wait for the results,
   click a result, read its page (the price), Back, `open_tab`, `list_tabs`, `switch_tab`; a click on the covered
   button is refused with the cover fenced; a wait for text that is not there runs out (the page's lying `indexOf`
-  does not fool it); a type by ref with clear and submit searches again. Then Ctrl+, from the terminal opens and
+  does not fool it); a type by ref with clear and submit searches again; the shop's password field is listed without
+  its value; the covered button's title change never happened. A further batch: `switch_tab` then `list_tabs` (the
+  named tab in front), `navigate` to `/shop/slow` (it answers after 1.5 s) then `wait` load then a snapshot of the
+  slow page, a ref from before a page load refused, `scroll` on `/shop/tall` (its heading goes off screen), and the
+  terminal still holds the keys. Then Ctrl+, from the terminal opens and
   closes the settings page, Ctrl+, from the page opens it with the keys and Escape closes it, and its switch turns
   actions off: `settings.json` says so, the note is written again, a click is refused and four tools are listed.
 - E2E `term-helper` (changed): actions on by default, twelve tools, `navigate` and `open_tab` to `file:` and
@@ -1226,6 +1239,11 @@ Known gaps:
 - No file uploads, drags, hovers, selects by option, frames inside the page or a page's dialogs (`alert`).
 - The settings page opens only by Ctrl+,; there is no button for it.
 - No live run with a real `claude` doing a task (the e2e drives the MCP server as Claude Code would).
+- A click that starts a page load has no mark: `wait` load relies on the tab's `loading` flag, and the poll's delay
+  gives the navigation 250 ms to begin. A slower start can still end the wait on the page being left.
+- Not covered end to end: click by point, right, middle and double clicks, `scroll` by ref, a sleeping tab fronted by
+  `switch_tab` (a unit test in `shell.rs` covers it), a person's second Ctrl+, typed while the settings page holds
+  the keys.
 
 Acceptance checks:
 - The gates of build rule 11 pass, `term-acts` and `term-helper` with the rest of the suite.

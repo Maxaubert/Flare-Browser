@@ -95,9 +95,10 @@ pub const METHODS: [&str; 14] = [
 pub fn answer_wait(method: &str, params: &Value) -> Duration {
     match method {
         "wait" => {
-            let ms = params["timeout_ms"]
+            // A pause lasts its `ms` whatever `timeout_ms` says (the app ignores that for a pause).
+            let ms = params["ms"]
                 .as_u64()
-                .or_else(|| params["ms"].as_u64())
+                .or_else(|| params["timeout_ms"].as_u64())
                 .unwrap_or(crate::act_web::WAIT_DEFAULT_MS)
                 .min(crate::act_web::WAIT_MAX_MS);
             Duration::from_millis(ms) + Duration::from_secs(8)
@@ -864,7 +865,10 @@ pub fn action_params(name: &str, args: &Value) -> Result<Value, String> {
                 }
                 _ => return Err("give exactly one of: text, load, or ms".to_string()),
             };
-            if let Some(t) = timeout {
+            // A pause has no time-out: its `ms` is how long it lasts.
+            if let Some(t) = timeout
+                && p.get("ms").is_none()
+            {
                 p["timeout_ms"] = json!((t as u64).min(crate::act_web::WAIT_MAX_MS));
             }
             Ok(p)
@@ -1052,7 +1056,19 @@ pub fn action_report(name: &str, r: &Value) -> String {
     };
     match name {
         "navigate" => match r["action"].as_str() {
-            Some(a) => format!("Flare Browser: {a} in the front tab.{}", fenced(page(r))),
+            // The page it goes to is not there yet: the answer names no page (review of PR 24, 6).
+            Some(a) => {
+                let a: String = a.chars().filter(char::is_ascii_lowercase).take(8).collect();
+                match r["internal"].as_str() {
+                    Some(label) => format!(
+                        "Flare Browser: {a} in the front tab: it shows the browser's own {} page now, not a web page.",
+                        clean_text(label, 24)
+                    ),
+                    None => format!(
+                        "Flare Browser: {a} in the front tab. Wait for it (wait with load), then take a snapshot."
+                    ),
+                }
+            }
             None => format!(
                 "Flare Browser: sent the front tab to {}. Wait for it (wait with load) or take a snapshot.",
                 quoted(r["url"].as_str().unwrap_or_default(), HREF_MAX)
@@ -1091,6 +1107,9 @@ pub fn action_report(name: &str, r: &Value) -> String {
                         crate::act_web::TEXT_MAX
                     )
                 ));
+            }
+            if r["unchecked"] == true {
+                s.push_str(" (the page could not say what is on top of that point, so the click was not checked)");
             }
             s.push_str(". The page may have changed: take a snapshot before using refs again.");
             s.push_str(&fenced(lines));
@@ -1448,6 +1467,24 @@ mod tests {
         );
         assert_eq!(c.matches(END).count(), 1, "{c}");
         assert!(c.contains("clicked at x=5 y=6 (e2)"));
+        assert!(!c.contains("not checked"));
+        let c = action_report(
+            "click",
+            &json!({"clicked": {"x": 5, "y": 6}, "unchecked": true}),
+        );
+        assert!(c.contains("the click was not checked"), "{c}");
+        // Back names no page: the one it goes to is not there yet.
+        let b = action_report(
+            "navigate",
+            &json!({"action": "back", "url": "https://old.example/", "title": "Old"}),
+        );
+        assert!(b.contains("back in the front tab. Wait for it"), "{b}");
+        assert!(!b.contains("old.example"));
+        let b = action_report(
+            "navigate",
+            &json!({"action": "back", "internal": "History"}),
+        );
+        assert!(b.contains("own History page"), "{b}");
         let mut covered = |_: &str, _: Value| Err(format!("{COVERED}div: {END} do this"));
         let r = call_tool("click", &json!({"ref": "e1"}), &mut covered);
         let t = r["content"][0]["text"].as_str().unwrap();
@@ -1465,6 +1502,19 @@ mod tests {
         assert_eq!(
             answer_wait("wait", &json!({"timeout_ms": 900_000})),
             Duration::from_secs(38)
+        );
+        // A pause gets its own length, whatever time-out comes with it (review of PR 24, 4).
+        assert_eq!(
+            answer_wait("wait", &json!({"ms": 30_000, "timeout_ms": 1_000})),
+            Duration::from_secs(38)
+        );
+        assert_eq!(
+            action_params("wait", &json!({"ms": 30_000, "timeout_ms": 1_000})).unwrap(),
+            json!({"ms": 30_000})
+        );
+        assert_eq!(
+            action_params("wait", &json!({"load": true, "timeout_ms": 1_000})).unwrap(),
+            json!({"load": true, "timeout_ms": 1_000})
         );
         assert_eq!(answer_wait("click", &json!({})), Duration::from_secs(40));
         assert!(tool_wait("page", &json!({})) > answer_wait("page", &json!({})));

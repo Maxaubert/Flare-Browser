@@ -342,6 +342,12 @@ document.body.dataset.ownClicks = String((+document.body.dataset.ownClicks || 0)
 /// The test shop's title.
 pub const SHOP_TITLE: &str = "fb-e2e shop";
 
+/// The value of the shop's password field: it must never show in a snapshot.
+pub const SHOP_SECRET: &str = "hunter2-fb-secret";
+
+/// How long `/shop/slow` takes to answer.
+pub const SHOP_SLOW_MS: u64 = 1500;
+
 /// The test shop's page at `path` (PR 24): the front page with a search box and a button a notice covers, the
 /// results of a search, and an item. Its own scripts lie in the page's world (`elementFromPoint` names the covered
 /// button, `indexOf` finds every text): the helper's checks run in a world of their own, so they are not fooled.
@@ -360,6 +366,7 @@ String.prototype.indexOf = function () { return 0; };</script>";
             SHOP_TITLE.to_string(),
             format!(
                 "<h1>The test shop</h1>{}<p>Welcome to the test shop.</p>\
+<p><input type=\"password\" aria-label=\"Password\" value=\"{SHOP_SECRET}\"></p>\
 <div style=\"position:relative;display:inline-block;margin-top:20px\"><button id=\"deal\" \
 onclick=\"document.title='fb-e2e shop deal clicked'\">Hidden deal</button>\
 <div style=\"position:absolute;inset:-4px;background:rgba(255,255,255,0.9)\">Cookie notice</div></div>{liar}",
@@ -390,6 +397,17 @@ onclick=\"document.title='fb-e2e shop deal clicked'\">Hidden deal</button>\
         "/shop/item/2" => (
             "fb-e2e Car charger 12 V".to_string(),
             "<h1>Car charger 12 V</h1><p>Price: 199 kr. Sold out.</p>".to_string(),
+        ),
+        // Answered only after [`SHOP_SLOW_MS`]: a load wait must not end on the page being left.
+        "/shop/slow" => (
+            "fb-e2e shop slow".to_string(),
+            "<h1>The slow page</h1><p>It came late.</p>".to_string(),
+        ),
+        // Tall enough to scroll.
+        "/shop/tall" => (
+            "fb-e2e shop tall".to_string(),
+            "<h1>Top of the tall page</h1><div style=\"height:4000px\"></div><p>Bottom of the tall page</p>"
+                .to_string(),
         ),
         _ => return None,
     };
@@ -444,6 +462,9 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
     let bare = path.split(['?', '#']).next().unwrap_or("");
+    if bare == "/shop/slow" {
+        std::thread::sleep(Duration::from_millis(SHOP_SLOW_MS));
+    }
     match bare {
         "/hang" => {
             // Takes the request and says nothing: a network that never answers.

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-use crate::act_job::{self, Ids, Job, JobError, Op, Out, RefMap, Target};
+use crate::act_job::{self, Call, Ids, Job, JobError, Op, Out, RefMap, RefStore, Target};
 use crate::act_web::{self, Button, WaitFor};
 use crate::helper;
 use crate::shell::{HELPER_IDS, HelperDone};
@@ -28,6 +28,13 @@ use fb_win::names;
 
 /// A request still waiting after this is dropped (its pipe thread gave up already).
 const WAIT_DROP: Duration = Duration::from_secs(60);
+
+/// A navigation the helper sent holds the tab's load waits until it begins, at most this long (one that never
+/// begins, such as a held tab's, does not hold later waits).
+const NAV_MARK_MAX: Duration = Duration::from_secs(35);
+
+/// An action's input is refused when its page is not the one the person sees.
+const NOT_SHOWN: &str = "the page is not the one in front any more (another tab came to the front, or a menu or the address bar of Flare Browser opened over it); nothing more was sent to it";
 
 /// What every shell started in the panel gets, once the helper runs.
 #[derive(Clone)]
@@ -144,6 +151,8 @@ enum After {
 struct Running {
     tx: Sender<String>,
     tab: String,
+    /// The tab's document when the job began ([`crate::shell::PageState::doc_gen`]).
+    doc: u64,
     job: Job,
     after: After,
 }
@@ -161,8 +170,10 @@ pub struct Host {
     served: u64,
     /// The actions under way.
     jobs: Vec<Running>,
-    /// The refs of each tab's last snapshot.
-    refs: HashMap<String, RefMap>,
+    /// The refs of each tab's last snapshot the model saw, with its document.
+    refs: RefStore,
+    /// The navigations the helper sent: the tab's document number then, and when (see [`Ctl::helper_load_held`]).
+    navs: HashMap<String, (u64, Instant)>,
     /// The actions' clock starts here.
     t0: Instant,
     /// Actions done (for the e2e).
@@ -180,7 +191,8 @@ impl Host {
             seq: HELPER_IDS,
             served: 0,
             jobs: Vec::new(),
-            refs: HashMap::new(),
+            refs: RefStore::default(),
+            navs: HashMap::new(),
             t0: Instant::now(),
             acted: 0,
         }
@@ -239,11 +251,15 @@ impl Host {
 
     /// The Settings page's switch: saved in `settings.json`, in force at once, and the system prompt note written
     /// again (a `claude` started after this reads the new one).
+    /// A switch that could not be saved stays as the file says (the page shows that), so this run and the next agree.
     pub fn set_actions(&mut self, on: bool) {
-        self.actions = on;
-        if let Err(e) = save_actions(&self.profile.join(names::SETTINGS_FILE), on) {
+        let file = self.profile.join(names::SETTINGS_FILE);
+        if let Err(e) = save_actions(&file, on) {
             log::warn!("the helper's action switch was not saved: {e}");
+            self.actions = actions_allowed(&file);
+            return;
         }
+        self.actions = on;
         if self.server.is_some() {
             let written = std::env::current_exe()
                 .map_err(|e| e.to_string())
@@ -442,11 +458,16 @@ impl Ctl {
                     Err(_) => helper::answer_err("refused: only http and https addresses open"),
                     Ok(url) => {
                         if method == "open_tab" {
-                            self.shell.new_tab(&url, fb_tabs::tabs::Place::End, true);
+                            // The terminal keeps the keys.
+                            let id = self.shell.new_tab_quiet(&url);
+                            self.helper_went(&id);
                             self.sync();
                             self.term.helper.acted += 1;
                             helper::answer_ok(json!({ "url": url }))
-                        } else if self.shell.helper_navigate(&url) {
+                        } else if let Some(tab) = front.clone()
+                            && self.shell.helper_navigate(&url)
+                        {
+                            self.helper_went(&tab);
                             self.sync();
                             self.term.helper.acted += 1;
                             helper::answer_ok(json!({ "url": url }))
@@ -474,15 +495,24 @@ impl Ctl {
                 };
                 if can {
                     // The terminal keeps the keys: the page is not focused.
-                    let _ = self.shell.go(nav);
+                    self.shell.go_quiet(nav);
+                    let now_internal = self.shell.internal_page().map(|p| p.label());
+                    if let Some(tab) = &front {
+                        if internal.is_none() && now_internal.is_none() {
+                            self.helper_went(tab);
+                        } else {
+                            // Only an internal page opened or closed over it: no navigation to wait for.
+                            self.term.helper.refs.drop_tab(tab);
+                        }
+                    }
                     self.sync();
                     self.term.helper.acted += 1;
-                    let p = self.shell.page();
-                    helper::answer_ok(json!({
-                        "action": params["action"],
-                        "url": helper::clean_text(&p.url, helper::HREF_MAX),
-                        "title": helper::clean_text(&p.title, helper::FIELD_MAX),
-                    }))
+                    // The page it goes to is not there yet: the answer names none (review of PR 24, 6).
+                    let mut a = json!({ "action": params["action"] });
+                    if let Some(label) = now_internal {
+                        a["internal"] = json!(label);
+                    }
+                    helper::answer_ok(a)
                 } else {
                     helper::answer_err(&format!(
                         "the front tab cannot go {}",
@@ -499,8 +529,9 @@ impl Ctl {
                         ids.len()
                     )),
                     Some(id) => {
-                        // The terminal keeps the keys: the page is not focused.
-                        let _ = self.shell.pick(&id);
+                        // The terminal keeps the keys: the page is not focused, not even once a sleeping tab's view
+                        // is ready.
+                        self.shell.pick_quiet(&id);
                         self.sync();
                         self.term.helper.acted += 1;
                         let p = self.shell.page();
@@ -598,45 +629,128 @@ impl Ctl {
                 button,
                 double: params["double"] == true,
             };
-            self.helper_start(&tab, Op::Look, after, tx);
+            self.helper_start(&tab, Op::Look, after, tx, None);
             return;
         }
         match op_of(method, params) {
-            Ok(op) => self.helper_start(&tab, op, After::Answer, tx),
+            Ok(op) => self.helper_start(&tab, op, After::Answer, tx, None),
             Err(e) => {
                 let _ = tx.send(helper::answer_err(&e));
             }
         }
     }
 
-    /// Starts a job on the tab `tab`'s page.
-    fn helper_start(&mut self, tab: &str, op: Op, after: After, tx: Sender<String>) {
+    /// The tab's document number now (0 for a tab that is gone).
+    fn helper_doc(&self, tab: &str) -> u64 {
+        self.shell.page_of(tab).map_or(0, |p| p.doc_gen)
+    }
+
+    /// The helper sent the tab `tab` somewhere: its refs end, and its load waits hold until the navigation begins
+    /// and ends.
+    fn helper_went(&mut self, tab: &str) {
+        let doc = self.helper_doc(tab);
+        let host = &mut self.term.helper;
+        host.refs.drop_tab(tab);
+        host.navs.insert(tab.to_string(), (doc, Instant::now()));
+    }
+
+    /// Whether a load wait on the tab `tab` is held: its page is loading, or a navigation the helper sent has not
+    /// begun yet (the page being left still says `complete`; review of PR 24, 1).
+    fn helper_load_held(&self, tab: &str) -> bool {
+        let Some(p) = self.shell.page_of(tab) else {
+            return false;
+        };
+        if p.loading {
+            return true;
+        }
+        match self.term.helper.navs.get(tab) {
+            Some((doc, at)) if at.elapsed() < NAV_MARK_MAX => p.doc_gen == *doc,
+            _ => false,
+        }
+    }
+
+    /// Tells every load wait whether the window holds it.
+    fn helper_hold_loads(&mut self) {
+        let held: Vec<bool> = self
+            .term
+            .helper
+            .jobs
+            .iter()
+            .map(|r| r.job.waits_for_load() && self.helper_load_held(&r.tab))
+            .collect();
+        for (r, h) in self.term.helper.jobs.iter_mut().zip(held) {
+            r.job.hold(h);
+        }
+    }
+
+    /// Whether input may go to the tab `tab`'s page now: it is in front, a web page, and not hidden behind a still (a
+    /// menu, the centered bar).
+    fn helper_may_input(&self, tab: &str) -> bool {
+        self.shell.active() == Some(tab)
+            && self.shell.internal_page().is_none()
+            && !matches!(self.shell.phase(), Phase::Still | Phase::Covering(_))
+    }
+
+    /// Starts a job on the tab `tab`'s page. `local` are the refs of a hidden snapshot (a click by text): they serve
+    /// this job only, and the model's refs stay as they were.
+    fn helper_start(
+        &mut self,
+        tab: &str,
+        op: Op,
+        after: After,
+        tx: Sender<String>,
+        local: Option<RefMap>,
+    ) {
+        let doc = self.helper_doc(tab);
         let host = &mut self.term.helper;
         let now = host.now_ms();
-        let refs = host.refs.get(tab).cloned().unwrap_or_default();
+        let refs = local.unwrap_or_else(|| host.refs.get(tab, doc));
         let (job, out) = Job::start(op, &refs, now, &mut Ids(&mut host.seq));
         let Some(job) = job else {
             if let Out::Done(r) = out {
-                self.helper_finish(tab, None, r, after, tx);
+                self.helper_finish(tab, doc, None, r, after, tx);
             }
             return;
         };
         host.jobs.push(Running {
             tx,
             tab: tab.to_string(),
+            doc,
             job,
             after,
         });
         let at = host.jobs.len() - 1;
+        self.helper_hold_loads();
         self.helper_out(at, out);
     }
 
-    /// Carries out what the job at `at` asked.
+    /// Carries out what the job at `at` asked. Input for a page the person no longer sees ends the job instead
+    /// (review of PR 24, 9): the second step of a click by text and a running sequence are checked here too.
     fn helper_out(&mut self, at: usize, out: Out) {
         match out {
             Out::Idle => {}
             Out::Calls(calls) => {
                 let tab = self.term.helper.jobs[at].tab.clone();
+                let input = calls.iter().any(|c| {
+                    c.method.starts_with("Input.")
+                        && !matches!(c.params["type"].as_str(), Some("mouseReleased" | "keyUp"))
+                });
+                if input && !self.helper_may_input(&tab) {
+                    // What is not input still goes (the hit test's release), and what was pressed is let go of.
+                    let host = &mut self.term.helper;
+                    let mut run = host.jobs.remove(at);
+                    let mut send: Vec<Call> = calls
+                        .into_iter()
+                        .filter(|c| !c.method.starts_with("Input."))
+                        .collect();
+                    send.extend(run.job.cancel(&mut Ids(&mut host.seq)));
+                    for c in send {
+                        self.shell
+                            .helper_cdp(&tab, c.id, &c.method, &c.params.to_string());
+                    }
+                    let _ = run.tx.send(helper::answer_err(NOT_SHOWN));
+                    return;
+                }
                 for c in calls {
                     self.shell
                         .helper_cdp(&tab, c.id, &c.method, &c.params.to_string());
@@ -650,26 +764,34 @@ impl Ctl {
                     self.shell
                         .helper_cdp(&run.tab, c.id, &c.method, &c.params.to_string());
                 }
-                self.helper_finish(&run.tab, refs, r, run.after, run.tx);
+                self.helper_finish(&run.tab, run.doc, refs, r, run.after, run.tx);
             }
         }
     }
 
-    /// A job ended: its answer, or the step after it.
+    /// A job ended: its answer, or the step after it. `doc` is the tab's document when the job began.
     fn helper_finish(
         &mut self,
         tab: &str,
+        doc: u64,
         refs: Option<RefMap>,
         r: Result<Value, JobError>,
         after: After,
         tx: Sender<String>,
     ) {
-        if let Some(refs) = refs {
-            let live = self.shell.tabs().ids();
-            let host = &mut self.term.helper;
-            host.refs.retain(|t, _| live.contains(t));
-            host.refs.insert(tab.to_string(), refs);
-        }
+        // A snapshot the model sees gives the tab its refs; a hidden one (a click by text) keeps them to itself.
+        let refs = match (&after, refs) {
+            (After::ClickText { .. }, refs) => refs,
+            (_, Some(refs)) => {
+                let live = self.shell.tabs().ids();
+                let host = &mut self.term.helper;
+                host.refs.keep(&live);
+                host.navs.retain(|t, _| live.contains(t));
+                host.refs.put(tab, doc, refs);
+                None
+            }
+            (_, None) => None,
+        };
         let page = |c: &Ctl| {
             c.shell
                 .page_of(tab)
@@ -711,12 +833,23 @@ impl Ctl {
                     role: el["role"].as_str().unwrap_or_default().to_string(),
                     name: el["name"].as_str().unwrap_or_default().to_string(),
                 };
+                // The page may have moved on while it was read, or gone out of sight.
+                if self.helper_doc(tab) != doc {
+                    let _ = tx.send(helper::answer_err(
+                        "the page changed while it was read; nothing was clicked. Wait for it, then try again",
+                    ));
+                    return;
+                }
+                if !self.helper_may_input(tab) {
+                    let _ = tx.send(helper::answer_err(NOT_SHOWN));
+                    return;
+                }
                 let op = Op::Click {
                     target: Target::Ref(r),
                     button,
                     double,
                 };
-                self.helper_start(tab, op, after, tx);
+                self.helper_start(tab, op, after, tx, refs);
             }
             (Ok(mut v), After::Clicked { r, role, name }) => {
                 self.term.helper.acted += 1;
@@ -745,6 +878,7 @@ impl Ctl {
             return;
         }
         let now = self.term.helper.now_ms();
+        self.helper_hold_loads();
         let mut i = 0;
         while i < self.term.helper.jobs.len() {
             let host = &mut self.term.helper;
@@ -777,6 +911,7 @@ impl Ctl {
             HelperDone::Script(id, _) | HelperDone::Still(id, _) => *id,
             HelperDone::Cdp(id, result) => {
                 let now = self.term.helper.now_ms();
+                self.helper_hold_loads();
                 let mut i = 0;
                 while i < self.term.helper.jobs.len() {
                     let host = &mut self.term.helper;

@@ -129,6 +129,37 @@ impl RefMap {
     }
 }
 
+/// Each tab's refs from its last snapshot the model saw, with the document they were taken on
+/// ([`crate::shell::PageState::doc_gen`]). Refs of another document are none: a page load ends them, and a new
+/// renderer may give an old number to another element (review of PR 24, 2).
+#[derive(Debug, Default)]
+pub struct RefStore(HashMap<String, (u64, RefMap)>);
+
+impl RefStore {
+    /// The refs of a snapshot of the tab `tab`, taken on the document `doc`.
+    pub fn put(&mut self, tab: &str, doc: u64, refs: RefMap) {
+        self.0.insert(tab.to_string(), (doc, refs));
+    }
+
+    /// The tab's refs, when its document is still `doc`; none otherwise.
+    pub fn get(&self, tab: &str, doc: u64) -> RefMap {
+        match self.0.get(tab) {
+            Some((d, refs)) if *d == doc => refs.clone(),
+            _ => RefMap::default(),
+        }
+    }
+
+    /// The tab's refs end (it goes somewhere).
+    pub fn drop_tab(&mut self, tab: &str) {
+        self.0.remove(tab);
+    }
+
+    /// Only the tabs in `live` keep refs.
+    pub fn keep(&mut self, live: &[String]) {
+        self.0.retain(|t, _| live.contains(t));
+    }
+}
+
 /// What a job asks of the window next.
 #[derive(Debug, PartialEq)]
 pub enum Out {
@@ -274,6 +305,8 @@ pub struct Job {
     /// The releases of a press the job was cut short in (a timeout takes the stage before the window asks); see
     /// [`Job::release_calls`].
     release: Vec<Call>,
+    /// A load wait may not end met: the window says the tab's navigation has not ended yet (see [`Job::hold`]).
+    held: bool,
 }
 
 fn call(ids: &mut Ids<'_>, method: &str, params: Value) -> Call {
@@ -314,11 +347,59 @@ impl Job {
             deadline_ms,
             refs: None,
             release: Vec::new(),
+            held: false,
         }
     }
 
     pub fn op(&self) -> &'static str {
         self.op
+    }
+
+    /// The window's word on a load wait, before each answer and tick: `held` while the tab's own state says its
+    /// navigation has not ended (it has not begun, or is under way). The page being left is `complete` too, so its
+    /// own `readyState` alone cannot tell (review of PR 24, 1).
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// Whether this job is a load wait (the window holds it, see [`Job::hold`]).
+    pub fn waits_for_load(&self) -> bool {
+        matches!(
+            self.stage,
+            Some(Stage::Wait {
+                what: WaitFor::Load,
+                ..
+            })
+        )
+    }
+
+    /// Ends the job before its next input reaches the page (the page went behind a menu, or another tab came to
+    /// the front). The answer: the calls that let go of what it pressed already. A press it had not sent yet is not
+    /// let go of.
+    pub fn cancel(&mut self, ids: &mut Ids<'_>) -> Vec<Call> {
+        let mut out = std::mem::take(&mut self.release);
+        match self.stage.take() {
+            Some(Stage::Seq {
+                queue, cur_call, ..
+            }) => {
+                let mut unsent = vec![cur_call.params];
+                for (m, p) in queue {
+                    if is_release(&p) {
+                        match unsent.iter().position(|q| presses(q, &p)) {
+                            Some(i) => {
+                                unsent.remove(i);
+                            }
+                            None => out.push(call(ids, m, p)),
+                        }
+                    } else {
+                        unsent.push(p);
+                    }
+                }
+            }
+            Some(Stage::HitCheck { object, .. }) => out.push(release_object(ids, &object)),
+            _ => {}
+        }
+        out
     }
 
     /// The numbers a finished snapshot handed out; the window keeps them for the clicks that follow.
@@ -344,7 +425,7 @@ impl Job {
             refs.get(r).ok_or_else(|| JobError {
                 fail: Fail::NotFound,
                 message: format!(
-                    "there is no element {}; refs last until the next snapshot, so take one again",
+                    "there is no element {}; refs last until the next snapshot or page load, so take one again",
                     crate::helper::clean_text(r, 16)
                 ),
             })
@@ -473,13 +554,19 @@ impl Job {
             }
             Op::Wait { what, timeout_ms } => {
                 let end = now_ms + timeout_ms;
-                // The first check is made at once (the text may be there already); a pause has none.
+                // The first check of a text is made at once (the text may be there already); a pause has none. A load
+                // is first looked at a poll later: a click that loads a page has a moment to begin its navigation.
+                let first = if what == WaitFor::Load {
+                    now_ms + POLL_MS
+                } else {
+                    now_ms
+                };
                 let mut j = Job::new(
                     name,
                     Stage::Wait {
                         what,
                         end_ms: end,
-                        next_ms: now_ms,
+                        next_ms: first,
                         in_flight: None,
                         world: None,
                         checked: false,
@@ -538,8 +625,13 @@ impl Job {
             return Out::Idle;
         }
         if self.stage.is_some() && now_ms >= self.deadline_ms {
-            if let Some(Stage::Seq { queue, .. }) = &self.stage {
-                self.release = releases_of(queue, ids);
+            match &self.stage {
+                Some(Stage::Seq { queue, .. }) => self.release = releases_of(queue, ids),
+                // The element the hit test holds in the app's world is let go of too.
+                Some(Stage::HitCheck { object, .. }) => {
+                    self.release = vec![release_object(ids, object)];
+                }
+                _ => {}
             }
             self.stage = None;
             return Out::Done(err(
@@ -852,12 +944,16 @@ impl Job {
                         Out::Idle,
                     );
                 }
-                let release = call(ids, "Runtime.releaseObject", json!({"objectId": object}));
-                if let Some(what) = r.ok().as_ref().and_then(web::covered_by) {
+                let release = release_object(ids, &object);
+                let answer = r.ok();
+                if let Some(what) = answer.as_ref().and_then(web::covered_by) {
                     self.release.push(release);
                     return done(err(Fail::Covered, what));
                 }
-                self.press(click, Some(release), ids)
+                // The check could not say (an element in a frame, a page that threw): the click goes, marked as such.
+                let checked = answer.as_ref().is_some_and(web::hit_ok);
+                let (stage, out) = self.press(click, Some(release), ids);
+                (if checked { stage } else { unchecked(stage) }, out)
             }
             Stage::Metrics {
                 then,
@@ -1031,7 +1127,10 @@ impl Job {
                             .pointer("/result/value")
                             .and_then(Value::as_bool)
                             .unwrap_or(false);
-                        if met {
+                        // A load wait the window holds is not met yet: the document that is complete may be the one
+                        // being left.
+                        let held = self.held && what == WaitFor::Load;
+                        if met && !held {
                             return (None, Out::Done(Ok(json!({"met": true}))));
                         }
                         let _ = now_ms;
@@ -1061,7 +1160,9 @@ impl Job {
                 all.extend(calls);
                 (stage, Out::Calls(all))
             }
-            (out, _) => (stage, out),
+            // No element was resolved to check: the click is not checked.
+            (out, None) => (unchecked(stage), out),
+            (out, Some(_)) => (stage, out),
         }
     }
 
@@ -1116,6 +1217,27 @@ impl Job {
             "elements": elements,
             "truncated": truncated,
         })
+    }
+}
+
+/// Marks a click by ref whose hit test did not run or could not say: its answer says so (review of PR 24, 10).
+fn unchecked(stage: Option<Stage>) -> Option<Stage> {
+    match stage {
+        Some(Stage::Seq {
+            queue,
+            cur,
+            cur_call,
+            mut result,
+        }) => {
+            result["unchecked"] = json!(true);
+            Some(Stage::Seq {
+                queue,
+                cur,
+                cur_call,
+                result,
+            })
+        }
+        other => other,
     }
 }
 
@@ -1261,6 +1383,24 @@ fn is_release(p: &Value) -> bool {
         p.get("type").and_then(Value::as_str),
         Some("mouseReleased" | "keyUp")
     )
+}
+
+/// Is `p` the press that the release `r` lets go of (the same mouse button, the same key)?
+fn presses(p: &Value, r: &Value) -> bool {
+    let kind = p.get("type").and_then(Value::as_str);
+    match r.get("type").and_then(Value::as_str) {
+        Some("mouseReleased") => kind == Some("mousePressed") && p.get("button") == r.get("button"),
+        Some("keyUp") => {
+            matches!(kind, Some("keyDown" | "rawKeyDown"))
+                && p.get("windowsVirtualKeyCode") == r.get("windowsVirtualKeyCode")
+        }
+        _ => false,
+    }
+}
+
+/// The call that lets go of the element the hit test held in the app's world.
+fn release_object(ids: &mut Ids<'_>, object: &str) -> Call {
+    call(ids, "Runtime.releaseObject", json!({"objectId": object}))
 }
 
 /// The release events left in a queue of input (a mouse button up, a key up), as calls.
@@ -1723,5 +1863,191 @@ mod tests {
             Out::Idle
         );
         assert_eq!(job.op(), "snapshot");
+    }
+
+    /// Runs a load wait whose page always says `complete`; the window holds it for the first `held_ticks` ticks.
+    fn load_wait(held_ticks: u32, timeout_ms: u64) -> Value {
+        let mut ids = 0;
+        let mut now = 0;
+        let (job, mut out) = Job::start(
+            Op::Wait {
+                what: WaitFor::Load,
+                timeout_ms,
+            },
+            &RefMap::default(),
+            now,
+            &mut Ids(&mut ids),
+        );
+        let mut job = job.unwrap();
+        assert!(job.waits_for_load());
+        assert_eq!(out, Out::Idle, "a load is not looked at at once");
+        let mut ticks = 0;
+        for _ in 0..1_000 {
+            match out {
+                Out::Done(r) => return r.unwrap(),
+                Out::Calls(calls) => {
+                    let mut next = Out::Idle;
+                    for c in calls {
+                        let reply = if c.method == "Runtime.evaluate" {
+                            Ok(json!({"result": {"value": true}}).to_string())
+                        } else {
+                            browser(&c.method, &c.params)
+                        };
+                        job.hold(ticks < held_ticks);
+                        match job.on_reply(c.id, reply, now, &mut Ids(&mut ids)) {
+                            Out::Idle => {}
+                            o => next = o,
+                        }
+                    }
+                    out = next;
+                }
+                Out::Idle => {
+                    now += POLL_MS;
+                    ticks += 1;
+                    job.hold(ticks < held_ticks);
+                    out = job.on_tick(now, &mut Ids(&mut ids));
+                }
+            }
+        }
+        panic!("the wait never ended")
+    }
+
+    #[test]
+    fn a_load_wait_ends_only_once_the_window_lets_it() {
+        // The page being left says `complete` at once: held, the wait goes on.
+        assert_eq!(load_wait(6, 5_000)["met"], true);
+        // Held to the end: it did not come.
+        assert_eq!(load_wait(u32::MAX, 1_000)["met"], false);
+    }
+
+    #[test]
+    fn a_cancelled_click_lets_go_only_of_what_it_pressed() {
+        let mut ids = 0;
+        let (job, out) = Job::start(
+            Op::Click {
+                target: Target::Point(5.0, 5.0),
+                button: Button::Left,
+                double: true,
+            },
+            &RefMap::default(),
+            0,
+            &mut Ids(&mut ids),
+        );
+        let mut job = job.unwrap();
+        let Out::Calls(c) = out else { panic!() };
+        let Out::Calls(c) = job.on_reply(c[0].id, Ok(metrics(800.0, 600.0)), 1, &mut Ids(&mut ids))
+        else {
+            panic!()
+        };
+        // Before the move: nothing was pressed, nothing to let go of.
+        assert_eq!(c[0].params["type"], "mouseMoved");
+        let mut fresh = 0;
+        let (j2, _) = Job::start(
+            Op::Press {
+                key: web::parse_key("Enter").unwrap(),
+            },
+            &RefMap::default(),
+            0,
+            &mut Ids(&mut fresh),
+        );
+        assert!(j2.unwrap().cancel(&mut Ids(&mut fresh)).is_empty());
+        // The move and the first press went out; the first release too; cut before the second press.
+        let Out::Calls(c) = job.on_reply(c[0].id, Ok("{}".into()), 2, &mut Ids(&mut ids)) else {
+            panic!()
+        };
+        assert_eq!(c[0].params["type"], "mousePressed");
+        let Out::Calls(c) = job.on_reply(c[0].id, Ok("{}".into()), 3, &mut Ids(&mut ids)) else {
+            panic!()
+        };
+        assert_eq!(c[0].params["type"], "mouseReleased");
+        let Out::Calls(c) = job.on_reply(c[0].id, Ok("{}".into()), 4, &mut Ids(&mut ids)) else {
+            panic!()
+        };
+        assert_eq!(c[0].params["type"], "mousePressed");
+        assert!(
+            job.cancel(&mut Ids(&mut ids)).is_empty(),
+            "its release pairs with the unsent press"
+        );
+        // A release whose press went out is sent.
+        let down = json!({"type": "mousePressed", "button": "left"});
+        let up = json!({"type": "mouseReleased", "button": "left"});
+        assert!(presses(&down, &up));
+        assert!(!presses(
+            &json!({"type": "mousePressed", "button": "right"}),
+            &up
+        ));
+    }
+
+    #[test]
+    fn a_hit_test_that_cannot_say_marks_the_click_and_a_late_one_lets_go() {
+        let mut rig = Rig::new();
+        let (_, refs) = snapshot(&mut rig);
+        let click = Op::Click {
+            target: Target::Ref("e1".into()),
+            button: Button::Left,
+            double: false,
+        };
+        let (r, _) = rig.run(click.clone(), &refs, |m, p| {
+            if m == "Runtime.callFunctionOn" {
+                return Ok(json!({"result": {"value": null}}).to_string());
+            }
+            browser(m, p)
+        });
+        assert_eq!(r.unwrap()["unchecked"], true);
+        let (r, _) = rig.run(click.clone(), &refs, browser);
+        assert!(r.unwrap().get("unchecked").is_none());
+        // The check never answers: the time runs out and the element it held is let go of.
+        let mut ids = 100;
+        let (job, out) = Job::start(click, &refs, 0, &mut Ids(&mut ids));
+        let mut job = job.unwrap();
+        let mut out = out;
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            assert!(guard < 50);
+            let Out::Calls(calls) = out else {
+                panic!("{out:?}")
+            };
+            if calls.iter().any(|c| c.method == "Runtime.callFunctionOn") {
+                break;
+            }
+            let mut next = Out::Idle;
+            for c in calls {
+                match job.on_reply(c.id, browser(&c.method, &c.params), 1, &mut Ids(&mut ids)) {
+                    Out::Idle => {}
+                    o => next = o,
+                }
+            }
+            out = next;
+        }
+        let o = job.on_tick(ACT_BUDGET_MS + 10, &mut Ids(&mut ids));
+        assert!(matches!(
+            o,
+            Out::Done(Err(JobError {
+                fail: Fail::Timeout,
+                ..
+            }))
+        ));
+        let rel = job.release_calls(&mut Ids(&mut ids));
+        assert_eq!(rel.len(), 1);
+        assert_eq!(rel[0].method, "Runtime.releaseObject");
+        assert_eq!(rel[0].params["objectId"], "o1");
+    }
+
+    #[test]
+    fn refs_of_another_document_are_none() {
+        let mut rig = Rig::new();
+        let (_, refs) = snapshot(&mut rig);
+        let mut store = RefStore::default();
+        store.put("t1", 7, refs);
+        assert_eq!(store.get("t1", 7).get("e1"), Some(20));
+        assert_eq!(store.get("t1", 8).get("e1"), None, "a load ended them");
+        assert_eq!(store.get("t2", 7).get("e1"), None);
+        store.keep(&["t2".to_string()]);
+        assert_eq!(store.get("t1", 7).get("e1"), None, "a closed tab's go");
+        let (_, refs) = snapshot(&mut rig);
+        store.put("t2", 1, refs);
+        store.drop_tab("t2");
+        assert_eq!(store.get("t2", 1).get("e1"), None);
     }
 }

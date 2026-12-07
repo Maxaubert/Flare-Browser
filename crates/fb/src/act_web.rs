@@ -225,6 +225,13 @@ pub fn candidates(ax: &Value) -> (Vec<Candidate>, bool) {
     cap(out)
 }
 
+/// A value made only of the masks a password field shows (not even its length is told).
+fn masked(v: &str) -> bool {
+    !v.is_empty()
+        && v.chars()
+            .all(|c| matches!(c, '\u{2022}' | '\u{25CF}' | '*'))
+}
+
 fn candidate_of(node: &Value, covered: bool) -> Option<Candidate> {
     let backend_id = node.get("backendDOMNodeId")?.as_i64()?;
     let role_raw = node.get("role")?.get("value")?.as_str()?;
@@ -244,7 +251,8 @@ fn candidate_of(node: &Value, covered: bool) -> Option<Candidate> {
     if role == "statictext" && covered {
         return None;
     }
-    // A password field's value never leaves the page.
+    // A password field's value never leaves the page. Chromium's tree gives it masked (bullets only), and has no
+    // property that names the field a password one; `protected` is kept for an engine that says it.
     let value = if interactive && !prop_true(node, "protected") {
         clean_text(
             &scalar_text(node.get("value").and_then(|n| n.get("value"))),
@@ -253,6 +261,7 @@ fn candidate_of(node: &Value, covered: bool) -> Option<Candidate> {
     } else {
         String::new()
     };
+    let value = if masked(&value) { String::new() } else { value };
     let level = prop(node, "level")
         .and_then(Value::as_u64)
         .and_then(|l| u32::try_from(l).ok());
@@ -728,6 +737,12 @@ pub fn covered_by(answer: &Value) -> Option<String> {
     })
 }
 
+/// Whether the check said the click lands (`{ok: true}`); null or an exception means it could not say.
+pub fn hit_ok(answer: &Value) -> bool {
+    answer.get("exceptionDetails").is_none()
+        && answer.pointer("/result/value/ok").and_then(Value::as_bool) == Some(true)
+}
+
 /// The main frame's id out of `Page.getFrameTree`'s answer.
 pub fn main_frame(tree: &Value) -> Option<String> {
     tree.pointer("/frameTree/frame/id")
@@ -832,6 +847,14 @@ mod tests {
         );
         assert_eq!(c[1].value, "charger");
         assert_eq!(c[2].value, "", "a password's value never leaves the page");
+        // Chromium's own tree: no `protected`, the value masked. Not even its length is told.
+        let mut real = node("2", "textbox", "Password", 22, &[]);
+        real["value"] = json!({"value": "\u{2022}".repeat(7)});
+        let ax = json!({"nodes": [node("1", "RootWebArea", "Shop", 21, &["2"]), real]});
+        let (c, _) = candidates(&ax);
+        assert_eq!(c[0].value, "");
+        assert!(hit_ok(&json!({"result": {"value": {"ok": true}}})));
+        assert!(!hit_ok(&json!({"result": {"value": null}})));
     }
 
     #[test]

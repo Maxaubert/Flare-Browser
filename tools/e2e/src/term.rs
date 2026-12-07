@@ -1702,6 +1702,14 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
     {
         return Err(format!("the shop's snapshot: {snap:?}"));
     }
+    // The password field is listed, its value never (review of PR 24, 7).
+    let pw = snap
+        .lines()
+        .find(|l| l.contains("\"Password\""))
+        .ok_or_else(|| format!("no password field in the snapshot: {snap:?}"))?;
+    if snap.contains(crate::server::SHOP_SECRET) || pw.contains("value=") {
+        return Err(format!("the password's value left the page: {pw:?}"));
+    }
     let (typed, _) = answer(&a, 6);
     if !typed.contains("typed 7 characters") {
         return Err(format!("type: {typed:?}"));
@@ -1729,6 +1737,10 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
     }
     // The search box's ref from the last snapshot, then a type by ref that clears the box and submits.
     let (snap2, _) = answer(&a, 23);
+    // The covered button was not pressed: its click would have changed the title.
+    if !snap2.contains("Title: \"fb-e2e shop\"\n") {
+        return Err(format!("the covered button was pressed: {snap2:?}"));
+    }
     let r = snap2
         .lines()
         .find(|l| l.contains("searchbox \"Search products\""))
@@ -1762,6 +1774,71 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
     }
     println!(
         "  snapshot, click by text, type, Enter, a result clicked and read, Back, open_tab, switch_tab; covered click refused, wait ran out, type by ref"
+    );
+
+    // Review of PR 24: switch_tab fronts the tab it names; a load wait waits for the new page, not the one being
+    // left (the slow page answers late); a page load ends the refs; a scroll moves the page; the terminal keeps the
+    // keys through all of it.
+    let base = &ctx.base;
+    let calls4: Vec<(&str, Value)> = vec![
+        ("switch_tab", json!({"number": 2})),                      // 2
+        ("list_tabs", json!({})),                                  // 3
+        ("navigate", json!({"url": format!("{base}/shop/slow")})), // 4
+        ("wait", json!({"load": true})),                           // 5
+        ("snapshot", json!({})),                                   // 6
+        ("navigate", json!({"url": format!("{base}/shop/tall")})), // 7
+        ("wait", json!({"load": true})),                           // 8
+        ("click", json!({"ref": "e1"})),                           // 9
+        ("snapshot", json!({})),                                   // 10
+        ("scroll", json!({"dy": 600})),                            // 11
+        ("wait", json!({"ms": 800})),                              // 12
+        ("snapshot", json!({})),                                   // 13
+        ("switch_tab", json!({"number": 1})),                      // 14
+        ("list_tabs", json!({})),                                  // 15
+    ];
+    let names4: Vec<&str> = calls4.iter().map(|(n, _)| *n).collect();
+    let d = mcp_run(&mut run, &dir, &calls4)?;
+    all_ok(&d, &[2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15], &names4)?;
+    let (tabs, _) = answer(&d, 3);
+    if !tabs.contains("2. (front) \"fb-e2e page a\"") {
+        return Err(format!("list_tabs after switch_tab 2: {tabs:?}"));
+    }
+    let (came, _) = answer(&d, 5);
+    if !came.contains("it came") {
+        return Err(format!("wait load: {came:?}"));
+    }
+    let (slow, _) = answer(&d, 6);
+    if !slow.contains("Title: \"fb-e2e shop slow\"") || !slow.contains("The slow page") {
+        return Err(format!("the snapshot after wait load: {slow:?}"));
+    }
+    let (stale, err) = answer(&d, 9);
+    if err != Some(true) || !stale.contains("there is no element") {
+        return Err(format!("a ref from before the page load: {stale:?}"));
+    }
+    let top = |t: &str| {
+        t.lines()
+            .find(|l| l.contains("Top of the tall page"))
+            .map(str::to_string)
+    };
+    let (before, _) = answer(&d, 10);
+    let (after, _) = answer(&d, 13);
+    match (top(&before), top(&after)) {
+        (Some(b), Some(a)) if !b.contains("off screen") && a.contains("off screen") => {}
+        _ => return Err(format!("the scroll: before {before:?}, after {after:?}")),
+    }
+    let (tabs, _) = answer(&d, 15);
+    if !tabs.contains("1. (front) \"fb-e2e shop results cable\"") {
+        return Err(format!("list_tabs after switch_tab 1: {tabs:?}"));
+    }
+    let s = run.state().ok_or("no state")?;
+    if term(&s)["focused"] != true {
+        return Err(format!(
+            "the terminal lost the keys to a page the helper fronted: {}",
+            term(&s)
+        ));
+    }
+    println!(
+        "  switch_tab fronts its tab, wait load waits for the slow page, a load ends the refs, scroll moves the page, the terminal keeps the keys"
     );
 
     // The settings page: Ctrl+, from the terminal opens it and again closes it; Ctrl+, from the page opens it, it

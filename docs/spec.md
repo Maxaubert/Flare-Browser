@@ -318,7 +318,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 3. Installer and auto-update (Velopack in Flare) are not in this stack. Until they exist, "install" means a release build that runs from the target folder.
 4. macOS later would need CEF without extensions, or WKWebView. Extension support there will be weaker.
 5. The browsing helper's actions are on by default since PR 24, with a switch on the settings page (Ctrl+,). Decided by the PR 24 task; Max to confirm.
-6. The read tools and the tools that only move around (`navigate`, `open_tab`, `switch_tab`, `scroll`, `wait`) are allowed without a question (PR 24); Claude Code asks before `click`, `type` and `press`. A pre-allowed `navigate` can carry data a page planted (a prompt injection) out in an address without a question. Max to say if `navigate` and `open_tab` should ask too.
+6. The read tools and the tools that only move around (`navigate`, `open_tab`, `switch_tab`, `scroll`, `wait`) are allowed without a question (PR 24); Claude Code asks before `click`, `type` and `press`. A pre-allowed `navigate` can carry data a page planted (a prompt injection) out in an address without a question, and it reaches `localhost` and private addresses too (the GET side of local services). Max to say if `navigate` and `open_tab` should ask too (the change: take them out of `PRE_ALLOWED` in `helper.rs`; the review of PR 24, 3, recommends it).
 
 ## 15. Sources
 

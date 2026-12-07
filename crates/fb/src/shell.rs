@@ -215,6 +215,9 @@ pub struct PageState {
     /// The count of the document in front while a navigation is under way (None: none is). A navigation that
     /// leaves that document in place (a download, a failure) gives it back its count.
     pub blocked_kept: Option<u32>,
+    /// Changes when a navigation begins, a new document commits or the page's process ends (unique across the
+    /// window): the browsing helper's refs and load waits are tied to it (review of PR 24, 1 and 2).
+    pub doc_gen: u64,
 }
 
 impl PageState {
@@ -709,6 +712,8 @@ pub struct Shell {
     menu: Option<String>,
     /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
     focus_when_ready: Option<String>,
+    /// The last [`PageState::doc_gen`] handed out.
+    doc_seq: u64,
     /// Sites whose server certificate the engine refused in this run.
     cert_errors: BTreeSet<String>,
     air: Airspace,
@@ -819,6 +824,7 @@ impl Shell {
             drag_ids: Vec::new(),
             menu: None,
             focus_when_ready: None,
+            doc_seq: 0,
             cert_errors: BTreeSet::new(),
             air: Airspace {
                 phase: Phase::Live,
@@ -1104,6 +1110,7 @@ impl Shell {
             visited: String::new(),
             blocked: 0,
             blocked_kept: None,
+            doc_gen: 0,
         };
         self.active()
             .and_then(|a| self.pages.get(a))
@@ -1306,6 +1313,34 @@ impl Shell {
             return vec![UiAct::FocusPage];
         }
         Vec::new()
+    }
+
+    /// Runs `f` for the browsing helper: what it does never hands the keys to the page (a sleeping tab it fronts
+    /// would take them once its view is ready). The terminal keeps them (PR 24).
+    fn quietly<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.focus_when_ready.clone();
+        let r = f(self);
+        if self.focus_when_ready != before {
+            self.focus_when_ready = before;
+        }
+        r
+    }
+
+    /// Fronts the tab `id` for the browsing helper; the keys stay where they are. False when it was not fronted.
+    pub fn pick_quiet(&mut self, id: &str) -> bool {
+        self.quietly(|s| !s.pick(id).is_empty())
+    }
+
+    /// A new tab in front at `url` for the browsing helper; the keys stay where they are.
+    pub fn new_tab_quiet(&mut self, url: &str) -> String {
+        self.quietly(|s| s.new_tab(url, Place::End, true))
+    }
+
+    /// Back, forward or reload for the browsing helper; the keys stay where they are.
+    pub fn go_quiet(&mut self, nav: Nav) {
+        self.quietly(|s| {
+            let _ = s.go(nav);
+        });
     }
 
     /// Closes the tab `id` and its view. The last tab is replaced by a fresh one first, so the window
@@ -4371,6 +4406,14 @@ impl Shell {
         let Some(p) = self.pages.get_mut(&tab) else {
             return Vec::new();
         };
+        // The document may change (a reload raises no `Url`, and a new renderer numbers its nodes from low again).
+        if matches!(
+            e,
+            WebEvent::Loading { .. } | WebEvent::Url { .. } | WebEvent::Gone { .. }
+        ) {
+            self.doc_seq += 1;
+            p.doc_gen = self.doc_seq;
+        }
         match e {
             WebEvent::Ready { .. } => {
                 p.ready = true;
@@ -6756,6 +6799,58 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_helpers_switch_to_a_sleeping_tab_leaves_the_keys_where_they_are() {
+        let (mut s, _fake, seen) = shell();
+        s.restore(
+            &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
+            None,
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        assert!(s.is_asleep("t2"));
+        assert!(s.pick_quiet("t2"));
+        assert_eq!(s.active(), Some("t2"));
+        assert!(!s.is_asleep("t2"));
+        // Its view becomes ready: the page does not take the keys (a person's click on the row would).
+        let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
+        assert!(events.iter().any(|e| matches!(e, WebEvent::Ready { .. })));
+        let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
+        assert!(acts.is_empty(), "{acts:?}");
+        // A new tab and Back by the helper leave them too.
+        s.new_tab_quiet("http://127.0.0.1:1/c");
+        s.go_quiet(Nav::Back);
+        let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
+        let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
+        assert!(acts.is_empty(), "{acts:?}");
+    }
+
+    #[test]
+    fn a_tabs_document_number_moves_on_a_load_and_a_commit() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        let g = |s: &Shell| s.page_of("t1").unwrap().doc_gen;
+        let g0 = g(&s);
+        s.on_event(WebEvent::Title {
+            tab: "t1".into(),
+            title: "A".into(),
+        });
+        assert_eq!(g(&s), g0, "a title is no new document");
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/b".into(),
+            nav: 9,
+        });
+        let g1 = g(&s);
+        assert!(g1 > g0);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/b".into(),
+        });
+        assert!(g(&s) > g1);
     }
 
     #[test]
