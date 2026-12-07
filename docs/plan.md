@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty-six PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 27 on 2026-12-07; PR 26 was dropped the same day). Each one is a branch stacked on the one before it.
+Twenty-seven PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 28 on 2026-12-07; PR 26 was dropped the same day). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -65,6 +65,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 25 | `feat/helper-visible` | Browsing requests are done now, no skills unless asked; Max's glow around the page for Claude's whole turn, growing while an action runs; Claude's pointer with a label. |
 | 26 | `feat/term-overlay` | Dropped (Max, 2026-12-07: no Overlay option; the docked terminal always shrinks the page). Closed as GitHub #34, not built on. |
 | 27 | `fix/glow-pointer-caret` | The glow a fade with no opaque bar; Claude's pointer three times bigger; a hidden system caret in the terminal so magnifiers follow typing. |
+| 28 | `feat/settings-cog` | A settings page with sections (General, Terminal, Extensions, Ad blocking) behind one cog in the title bar; the terminal's key remappable; new terminal tabs can start Claude, Codex or a command; one dock button with a list (Right, Bottom, Left, Detached) in place of the four chips. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1443,6 +1444,80 @@ Acceptance checks:
   bigger; with Windows Magnifier on (follow the text cursor), typing in the terminal panel and in Claude Code's input
   keeps the magnifier on the typed text, docked and detached.
 
+### PR 28: `feat/settings-cog`
+
+Base: `fix/glow-pointer-caret` (PR 27). Max, 2026-12-07, verbatim: "move extensions and ad blocking / tracking into a
+settings page and have a settings cog icon instead in the title bar. make the terminal key remappable, and have an
+option to automatically start up a specific ai, like every new tab starts with claude or codex. also where the terminal
+sits like left, right top etc. that should be one icon in the terminal top row, not 4 options in the row, that icon
+should show a list on hover with those options", and then "detach included". Built straight in code (the task said
+skip mockups), in the pages' look and the `fb-theme` tokens.
+
+Scope:
+- The settings page has four sections, listed at its left (a row of icons along its top when the page area is under
+  620 px wide, each with a tooltip): General (the helper's two switches), Terminal, Extensions (the whole former
+  extensions page) and Ad blocking (the whole former shield page: the switches, the lists, the credits, the count of
+  requests blocked on the page in front, and the About block with the Slint badge). The Extensions and Ad blocking
+  sections are still the `Extensions` and `Shield` internal pages, drawn beside the list, so their deep links (the
+  `shield` and `extensions` e2e commands, the store's added bubble, back and forward, the address field's names)
+  work as before and open their section.
+- The title bar loses its shield and extensions buttons and gets one cog (icon only, tooltip "Settings (Ctrl+,)",
+  underlined while any section shows). A click on it opens the settings page at the section it had, or closes any
+  section. Downloads and the terminal button stay. The shield's per-page count is no longer on a toolbar badge: it is
+  the Ad blocking section's subtitle (spec section 9). The extensions' added bubble now points at the cog.
+- The terminal's key is remappable (Terminal section, "Open and hide the terminal"). Change waits for keys pressed in
+  the window (Escape cancels, Cancel stops). It refuses a key with no Ctrl or Alt, Ctrl+Alt (AltGr on many keyboards),
+  a key it cannot name, any key of the browser's fixed table (with the reason, for example "Ctrl+T is the browser's
+  key for a new tab.") and Ctrl+A/C/V/X/Y/Z, Alt+F4, Alt+Tab, Alt+Space and Escape. A taken key is saved at once
+  (`settings.json` `terminal_options.toggle_key`, for example "Ctrl+Shift+K") and is in force in the main window, the
+  page's key hook, the docked panel and the detached window (one process-wide value in `fb_tabs::keymap`). "Reset to
+  Ctrl+`" shows while the key is not the default. Ctrl+` keeps its physical-key reading on every layout.
+- "New terminal tabs start with": Shell only, Claude, Codex or Custom (a one-line command field, saved as typed, at
+  most 1000 characters, control characters made spaces). The choice is typed into a new tab's shell as soon as its
+  pipe is open, as if typed, so a command that is not found leaves the shell usable with its error. Claude runs
+  `claude`, which the panel's PATH resolves to PR 18's helper shim; Codex runs `codex` as it is. Tabs already open
+  are not changed. Saved as `terminal_options.start_with` and `terminal_options.custom_command` (a key of its own, so
+  the dock's writes of `terminal` never drop it).
+- The terminal header's four dock chips are one 24 px icon button that shows where the panel is (right, bottom, left
+  or detached) with the tooltip "Terminal position: <place>". The pointer resting on it 150 ms opens a list (Right,
+  Bottom, Left, Detached; the current one checked); the list goes 350 ms after the pointer leaves the button and the
+  list. A click opens it to stay (until a pick, Escape, a click outside or a second click), and the keyboard opens it
+  too (Enter, Space or Down on the button; Up and Down move, Enter picks, Escape closes). The list is drawn inside the
+  panel under the header, so the page's own window never hides it and no still is needed; in a panel too low for the
+  column it is a row of four. The same button and list are in the detached window, whose Right, Bottom or Left docks
+  it again. The button's tooltip is the detached window's own bubble there.
+
+Tests:
+- Unit: `keymap.rs` (the key changed and back; names round trip; the refusals), `term_prefs.rs` (defaults, each choice's
+  bytes, the JSON round trip with bad values kept at their defaults, saving keeps the dock's and other keys, the
+  choice numbers match the page), `shell.rs` (the sections share one page, the cog closes any, a deep link and Ctrl+,),
+  `e2e.rs` (the new commands read).
+- E2E `settings-cog` (new): the cog opens the page; each section by a click on its name; the cog closes any; it opens
+  on the last section; Ctrl+, closes; the `shield` and `extensions` commands open their sections and Ctrl+, closes
+  them; a narrow window lists the sections in a row.
+- E2E `settings-term-key` (new): Change, Escape; Ctrl+T and K refused with reasons (no tab opened); Ctrl+Shift+K taken
+  and saved; it opens the terminal through the window's key handler, Ctrl+` no longer does, it hides the panel from
+  the panel's own key handler, from the page's key path and in the detached window; Reset brings Ctrl+` back, saved.
+- E2E `settings-term-start` (new): a custom command (`echo` of a mark) saved and shown; the tab open before is left
+  alone; a new tab prints the mark; a command that is not found leaves a shell that answers; Shell only starts plain.
+- E2E `term-dock-list` (new): the list opens on a resting pointer, inside the panel, and goes when the pointer leaves;
+  a click keeps it; Bottom, Left, Right and Detached each move the panel; the detached window's list docks it at the
+  right; Down and Enter pick Bottom; Escape closes; the shell lives through it all.
+- E2E changed: `layout-small` (the dock list, not chips; three pinned buttons fit in the sidebar's top now),
+  `tip-no-grey` (the toolbar's tooltips are Downloads, Terminal and Settings).
+
+Known gaps:
+- The settings page has no key to move between its sections (a click, or the section's own command).
+- The Claude choice is not run against a real `claude` in the e2e (it would start a real session); the shim and the
+  typed bytes are checked instead.
+- The dock list is a list in the panel, not a popup: in a very narrow panel it is cut to the panel's width.
+- A recorded key is read from what Slint reports; a key Slint does not name (some OEM keys) cannot be picked.
+
+Acceptance checks:
+- The gates of build rule 11 pass, the four new scenarios with the rest of the suite.
+- Max: the cog opens the settings page; the extensions and ad blocking pages are its sections; a new terminal key
+  works everywhere; new terminal tabs start Claude when picked; the dock button's list opens on hover and moves the
+  panel, detached included.
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1456,12 +1531,15 @@ Acceptance checks:
 - The install dialog and the added bubble (PR 14) were designed in code, not through mockups: Max to say if the look
   stands. The store's button labels are English ("Add to Chrome", "Remove from Chrome") whatever the store's language.
 - The settings page (PR 24, Ctrl+,) holds one switch so far, "Let Claude act in pages"; the shield and extension
-  switches stay on their pages. It has no button: Max to say where one goes, and if `navigate` and `open_tab` should
+  switches stay on their pages. Its button is the title bar's cog since PR 28. Max to say if `navigate` and `open_tab` should
   ask before they run (spec section 14, point 6).
 - The glow and the pointer (PR 25) were built straight in code: Max to say if the pointer's look (arrow colours, the
   label's dark bubble) stands, and if the wake squeeze is wanted at the cost of a still.
 - PR 27: the glow is now a see-through haze (at most half opaque at the edge). Max to say if it should be stronger or
   weaker on light pages, and if three times is the right pointer size (one constant each).
+- PR 28: the settings page's sections, the cog and the dock list were built in code, not through mockups: Max to say
+  if the look stands. The refused keys for the terminal include Ctrl+A/C/V/X/Y/Z (copy and paste) and Alt+F4, Alt+Tab,
+  Alt+Space; Max to say if any should be allowed.
 
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)

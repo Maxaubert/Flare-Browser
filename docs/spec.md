@@ -21,7 +21,7 @@ v1 has:
 - A pop-up terminal panel, like browser devtools. It docks right, bottom or left, or it detaches.
 - Low RAM use, with a measured target.
 
-Out of scope for v1: macOS, sync, profiles UI, an installer and auto-update, a settings page beyond a few toggles (PR 24 made the page, Ctrl+,, with one switch; PR 25 added a second), a store page for extensions.
+Out of scope for v1: macOS, sync, profiles UI, an installer and auto-update, a settings page beyond a few toggles (PR 24 made the page, Ctrl+,, with one switch; PR 25 added a second; PR 28 gave it a cog in the title bar and its sections: General, Terminal, Extensions and Ad blocking), a store page for extensions.
 
 ## 2. Embedding decision
 
@@ -216,7 +216,7 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 - Cosmetic blocking: per page, the app asks the engine for hide rules and scriptlets and injects them with `AddScriptToExecuteOnDocumentCreated`.
 - Lists: EasyList, EasyPrivacy and the uBlock filter lists. Their licences are GPLv3 or CC BY-SA, so **the lists are never committed and never bundled**. The app fetches them on first run and then once a day, with ETag checks. The compiled engine is cached on disk for a fast start. An About page credits the list authors.
 - The engine build runs on a worker thread. The request check runs on the UI thread, because the WebView2 callback arrives there. It takes microseconds.
-- UI: a shield button in the address bar with the blocked count for the page and a per-site off switch.
+- UI: the settings page's Ad blocking section (PR 28; a shield button in the toolbar before that) with the blocked count for the page in front as its subtitle, a per-site off switch, an everywhere switch, the lists, the credits and the About block. The toolbar shows no count badge any more.
 - Tests use small fixture lists written by us and a local test server. Tests never download real lists.
 - Cost to measure: each request crosses from the engine to our process. If that slows page loads, narrow the filter to third-party resource types.
 
@@ -271,8 +271,9 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
 
 ## 11. Terminal panel
 
-- A toggle (Ctrl+`) opens a terminal panel, like devtools.
-- Dock positions: right, bottom, left, or detached in its own window. A small menu in the panel header switches position. The size per position is saved.
+- A toggle (Ctrl+` by default) opens a terminal panel, like devtools. Since PR 28 the key is remappable on the settings page's Terminal section (it needs Ctrl or Alt, and refuses the browser's own keys with the reason); it is saved in `settings.json` (`terminal_options.toggle_key`) and works in the window, the page, the panel and the detached window.
+- New terminal tabs can start with Claude (`claude` through the helper's shim), Codex (`codex`) or a command of the person's own, typed into the shell as it opens (PR 28; `terminal_options.start_with` and `custom_command`). A command that is not found leaves the shell usable. Tabs already open are not changed.
+- Dock positions: right, bottom, left, or detached in its own window. One icon button in the panel header shows the position (PR 28; four chips before): the pointer resting on it, a click or the keyboard opens a list of the four places, the current one checked, drawn inside the panel. The size per position is saved.
 - When docked, the panel takes layout space and the page rectangle shrinks. A splitter resizes it.
 - When detached, the panel is a second top-level Slint window that the main window owns. Closing it docks it again, hidden.
 - The terminal itself is Flare's: `alacritty_terminal` 0.26 for emulation, `portable-pty` 0.9 with the bundled `conpty.dll` and `OpenConsole.exe` (version 1.25.260303002-preview, SHA-256 pinned in `conpty.rs`), and the wgpu grid renderer from `flare-render`.
@@ -320,7 +321,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - Custom title bar, merged with the address row. Window buttons at the top right.
 - Icon-only controls get tooltips. Labelled controls get none.
 - No animations longer than 150 ms, except Claude's glow (PR 25, Max's own timings) and the sidebar's slide between the rail and the full width: 240 ms on Flare's curve, as Max asked (PR 11, 2026-12-05). No blur effects that cost GPU memory.
-- The toolbar's tools (extensions, shield, downloads, terminal) sit at the top row's right end, next to the window buttons (PR 11).
+- The toolbar's tools sit at the top row's right end, next to the window buttons (PR 11): pinned extension buttons, downloads, terminal and, since PR 28, one settings cog in place of the extensions and shield buttons (their pages are sections of the settings page).
 - Any UI change after the first skeleton starts with mockups that Max picks from.
 
 ## 14. Open points for Max
@@ -329,7 +330,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 2. Install by Chrome Web Store id: allowed or not (section 12). Decided 2026-12-05: yes (Max); on since PR 11.
 3. Installer and auto-update (Velopack in Flare) are not in this stack. Until they exist, "install" means a release build that runs from the target folder.
 4. macOS later would need CEF without extensions, or WKWebView. Extension support there will be weaker.
-5. The browsing helper's actions are on by default since PR 24, with a switch on the settings page (Ctrl+,). Decided by the PR 24 task; Max to confirm.
+5. The browsing helper's actions are on by default since PR 24, with a switch on the settings page (Ctrl+, or the title bar's cog since PR 28). Decided by the PR 24 task; Max to confirm.
 6. The read tools and the tools that only move around (`navigate`, `open_tab`, `switch_tab`, `scroll`, `wait`) are allowed without a question (PR 24); Claude Code asks before `click`, `type` and `press`. A pre-allowed `navigate` can carry data a page planted (a prompt injection) out in an address without a question, and it reaches `localhost` and private addresses too (the GET side of local services). Max to say if `navigate` and `open_tab` should ask too (the change: take them out of `PRE_ALLOWED` in `helper.rs`; the review of PR 24, 3, recommends it).
 
 ## 15. Sources
