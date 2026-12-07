@@ -2015,11 +2015,16 @@ fn glow_windows_ok(s: &Value, lit: bool) -> Result<(), String> {
     }
     if lit {
         // PR 27 and 29: lit as Max's CSS is (about 0.6 at rest, 0.75 grown), never a solid bar (under 0.85), and
-        // from its brightest point a few px in it only fades inward.
+        // from its brightest point a few px in it only fades inward. The floor is above PR 27's weak edge (0.43, 110),
+        // so the old pale tint fails here: PR 29's edge is 0.62 at rest (158) and 0.75 grown (191). Checked only once
+        // the mask is open and the fade in is over (`opened`), at full opacity.
         let alpha = &g["windows"]["edge_alpha"];
-        if (0..4).any(|i| !(110..=GLOW_MAX_ALPHA).contains(&alpha[i].as_u64().unwrap_or(0))) {
+        if (0..4).any(|i| {
+            !(GLOW_MIN_EDGE_ALPHA..=GLOW_MAX_ALPHA).contains(&alpha[i].as_u64().unwrap_or(0))
+        }) {
             return Err(format!(
-                "the glow windows' outer edges are not a see-through haze (110 to {GLOW_MAX_ALPHA}): {alpha}"
+                "the glow windows' outer edges are not a lit see-through haze ({GLOW_MIN_EDGE_ALPHA} to \
+                 {GLOW_MAX_ALPHA}): {alpha}"
             ));
         }
         let fade: Vec<u64> = g["windows"]["fade"]
@@ -2046,6 +2051,9 @@ fn glow_windows_ok(s: &Value, lit: bool) -> Result<(), String> {
 
 /// The most any glow pixel may cover (the app's `glow::PEAK`, 0.85, as a byte).
 const GLOW_MAX_ALPHA: u64 = 217;
+/// The least the outer edge pixel of each glow window covers with the glow fully shown (0.55; the unit test
+/// `the_glow_is_a_fade_with_no_bar` holds the same floor).
+const GLOW_MIN_EDGE_ALPHA: u64 = 140;
 
 /// The search box's box on the shop page (CSS px of the page, scrolled to the top).
 const SEARCH_BOX_JS: &str = "(() => { const r = document.querySelector('input[aria-label=\"Search products\"]').getBoundingClientRect(); \

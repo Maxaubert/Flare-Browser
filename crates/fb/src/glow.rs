@@ -564,11 +564,14 @@ pub fn ring_alpha(d: f64, width: f64, sigma: f64) -> f64 {
 }
 
 /// One frame's tables: each haze's [`box_part`] parts by the distance from an edge (the page's box and the inset box),
-/// and its colour by the angle bucket (premultiplied RGBA 0 to 1, the mask and the opacity in).
+/// its colour by the angle bucket (RGB 0 to 1, at full alpha), and the mask times the opacity by the angle bucket. The
+/// hazes are stacked and eased at full strength and only then multiplied by the mask and the opacity, so a fade or the
+/// mask's soft edge scales the same look evenly instead of changing where the easing bites.
 pub struct Tables {
     outer: [Vec<f32>; 2],
     inner: [Vec<f32>; 2],
-    color: [Vec<[f32; 4]>; 2],
+    color: [Vec<[f32; 3]>; 2],
+    mask: Vec<f32>,
     /// How far in (device px) any haze is still visible at this level: pixels deeper than this are clear.
     reach: usize,
     sizes: Sizes,
@@ -598,10 +601,11 @@ impl Tables {
             .rev()
             .find(|&d| (0..2).any(|i| outer[i][d] - inner[i][d] >= 0.5 / 255.0))
             .map_or(0, |d| d + 1);
-        let masks: Vec<f64> = (0..BUCKETS)
+        let opacity = look.opacity.clamp(0.0, 1.0);
+        let masks: Vec<f32> = (0..BUCKETS)
             .map(|k| {
                 let deg = (k as f64 + 0.5) * 360.0 / BUCKETS as f64;
-                mask((deg - 270.0).rem_euclid(360.0), look.r) * look.opacity.clamp(0.0, 1.0)
+                (mask((deg - 270.0).rem_euclid(360.0), look.r) * opacity) as f32
             })
             .collect();
         let color = [0, 1].map(|i| {
@@ -609,8 +613,7 @@ impl Tables {
                 .map(|k| {
                     let deg = (k as f64 + 0.5) * 360.0 / BUCKETS as f64;
                     let c = conic(deg - look.angles[i]);
-                    let a = masks[k] as f32;
-                    [c[0] / 255.0 * a, c[1] / 255.0 * a, c[2] / 255.0 * a, a]
+                    [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0]
                 })
                 .collect()
         });
@@ -618,6 +621,7 @@ impl Tables {
             outer,
             inner,
             color,
+            mask: masks,
             reach,
             sizes,
         }
@@ -638,45 +642,66 @@ pub fn paint(t: &Tables, w: i32, h: i32, s: Strip, angles: &[u16], out: &mut [u8
         return;
     }
     // Past the tables' end a pixel is inside both boxes: the haze is gone.
-    let part = |v: &[f32], d: usize| v.get(d).copied().unwrap_or(1.0);
-    // One edge's cover by the distance from it: where the other edge is past the reach, its parts are within half a
-    // step of 1 and the cover is this (most of each strip, so most pixels skip the corner's products).
-    let edge = |l: usize, d: usize| (part(&t.outer[l], d) - part(&t.inner[l], d)).max(0.0);
+    let part = |v: &[f32], d: i32| {
+        usize::try_from(d)
+            .ok()
+            .and_then(|d| v.get(d).copied())
+            .unwrap_or(1.0)
+    };
+    // A blurred box along one axis, `a` px in from one side and `b` px in from the other: `phi(a) + phi(b) - 1`, exact
+    // for a box of any size (the far side counts too, so the two sides of a small area add up as the CSS's blur does,
+    // with no crease in the middle). An inset box narrower than nothing is empty: 0.
+    let span = |v: &[f32], a: i32, b: i32| (part(v, a) + part(v, b) - 1.0).max(0.0);
     let mut i = 0;
     for y in s.y..s.y + s.h {
         let dy = usize::try_from(y.min(h - 1 - y)).unwrap_or(0);
-        let row = [edge(0, dy), edge(1, dy)];
+        let ys = [0, 1].map(|l| {
+            (
+                span(&t.outer[l], y, h - 1 - y),
+                span(&t.inner[l], y, h - 1 - y),
+            )
+        });
+        // The cover where both sides along x are past the reach: their parts are within half a step of 1 and the cover
+        // is the rows' alone (most of each strip, so most pixels skip the products).
+        let row = ys.map(|(o, n)| (o - n).max(0.0));
         for x in s.x..s.x + s.w {
             let dx = usize::try_from(x.min(w - 1 - x)).unwrap_or(0);
             let px = &mut out[i * 4..i * 4 + 4];
-            if dx.min(dy) >= t.reach {
+            let k = usize::from(angles[i]);
+            let m = t.mask.get(k).copied().unwrap_or(0.0);
+            if dx.min(dy) >= t.reach || m <= 0.0 {
                 px.copy_from_slice(&[0, 0, 0, 0]);
             } else {
-                let k = usize::from(angles[i]);
+                // Stacked at full strength (premultiplied RGBA), eased, then times the mask and the opacity.
                 let mut acc = [0f32; 4];
                 for (l, &far) in row.iter().enumerate() {
                     let a = if dx >= t.reach {
                         far
-                    } else if dy >= t.reach {
-                        edge(l, dx)
                     } else {
-                        let (o, n) = (&t.outer[l], &t.inner[l]);
-                        (part(o, dx) * part(o, dy) - part(n, dx) * part(n, dy)).min(1.0)
+                        let xo = span(&t.outer[l], x, w - 1 - x);
+                        let xi = span(&t.inner[l], x, w - 1 - x);
+                        if dy >= t.reach {
+                            (xo - xi).max(0.0)
+                        } else {
+                            (xo * ys[l].0 - xi * ys[l].1).min(1.0)
+                        }
                     };
                     if a <= 0.0 {
                         continue;
                     }
                     let c = t.color[l][k];
-                    let keep = 1.0 - c[3] * a;
-                    for (j, v) in acc.iter_mut().enumerate() {
+                    let keep = 1.0 - a;
+                    for (j, v) in acc.iter_mut().take(3).enumerate() {
                         *v = c[j] * a + *v * keep;
                     }
+                    acc[3] = a + acc[3] * keep;
                 }
+                let mut f = m;
                 if acc[3] > t.sizes.knee {
-                    let f = t.sizes.soften(acc[3]) / acc[3];
-                    for v in &mut acc {
-                        *v *= f;
-                    }
+                    f *= t.sizes.soften(acc[3]) / acc[3];
+                }
+                for v in &mut acc {
+                    *v *= f;
                 }
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                 px.copy_from_slice(&[q(acc[2]), q(acc[1]), q(acc[0]), q(acc[3])]);
@@ -686,9 +711,10 @@ pub fn paint(t: &Tables, w: i32, h: i32, s: Strip, angles: &[u16], out: &mut [u8
     }
 }
 
-/// Paints the four strips of a `w` by `h` area into `outs` (each strip's buffer, as [`paint`] takes it) on worker
-/// threads, each strip cut into runs of rows so the threads get about the same number of pixels (the top and bottom
-/// strips are much bigger than the sides). `ready[i]` false skips strip `i`.
+/// Paints the four strips of a `w` by `h` area into `outs` (each strip's buffer, as [`paint`] takes it) on at most
+/// [`PAINT_THREADS`] threads, this one included: each strip is cut into runs of rows, and the runs are dealt into
+/// groups of about the same number of pixels (the top and bottom strips are much bigger than the sides). `ready[i]`
+/// false skips strip `i`.
 pub fn paint_all(
     t: &Tables,
     w: i32,
@@ -698,38 +724,81 @@ pub fn paint_all(
     outs: [&mut [u8]; 4],
     ready: [bool; 4],
 ) {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 16));
+    let threads =
+        std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, PAINT_THREADS));
     let total: i64 = strips.iter().map(|s| i64::from(s.w) * i64::from(s.h)).sum();
     let per = (total / threads as i64).max(1);
+    // The runs of rows, then dealt into `threads` groups of about the same number of pixels.
+    let mut groups: Vec<Vec<Run<'_>>> = (0..threads).map(|_| Vec::new()).collect();
+    let mut sums = vec![0i64; threads];
+    for (i, ((s, map), out)) in strips.iter().zip(maps).zip(outs).enumerate() {
+        if !ready[i] || s.w <= 0 || s.h <= 0 {
+            continue;
+        }
+        let row = usize::try_from(s.w).unwrap_or(0);
+        if map.len() < row * usize::try_from(s.h).unwrap_or(0) || out.len() < map.len() * 4 {
+            continue;
+        }
+        let parts = (i64::from(s.w) * i64::from(s.h) / per).clamp(1, i64::from(s.h));
+        let rows = (i64::from(s.h) + parts - 1) / parts;
+        let rows = i32::try_from(rows).unwrap_or(s.h).max(1);
+        let mut rest_out = out;
+        let mut rest_map = &map[..];
+        let mut y = s.y;
+        while y < s.y + s.h {
+            let n = rows.min(s.y + s.h - y);
+            let len = row * usize::try_from(n).unwrap_or(0);
+            let (o, more_out) = rest_out.split_at_mut(len * 4);
+            let (m, more_map) = rest_map.split_at(len);
+            rest_out = more_out;
+            rest_map = more_map;
+            // To the group with the fewest pixels so far.
+            let g = (0..threads).min_by_key(|&g| sums[g]).unwrap_or(0);
+            sums[g] += i64::from(s.w) * i64::from(n);
+            groups[g].push((Strip { y, h: n, ..*s }, m, o));
+            y += n;
+        }
+    }
+    let run = |group: Vec<Run>| {
+        for (part, m, o) in group {
+            paint(t, w, h, part, m, o);
+        }
+    };
+    let mut groups = groups.into_iter().filter(|g| !g.is_empty());
+    let first = groups.next();
     std::thread::scope(|sc| {
-        for (i, ((s, map), out)) in strips.iter().zip(maps).zip(outs).enumerate() {
-            if !ready[i] || s.w <= 0 || s.h <= 0 {
-                continue;
+        let mut left = Vec::new();
+        for group in groups {
+            // A thread the system refuses is no panic: its group is painted here instead. The group is handed over
+            // through a slot, so it is still here when the spawn fails.
+            let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(group)));
+            let theirs = std::sync::Arc::clone(&slot);
+            let spawned = std::thread::Builder::new().spawn_scoped(sc, move || {
+                if let Some(g) = theirs.lock().ok().and_then(|mut g| g.take()) {
+                    run(g);
+                }
+            });
+            if spawned.is_err() {
+                left.push(slot);
             }
-            let row = usize::try_from(s.w).unwrap_or(0);
-            if map.len() < row * usize::try_from(s.h).unwrap_or(0) || out.len() < map.len() * 4 {
-                continue;
-            }
-            let parts = (i64::from(s.w) * i64::from(s.h) / per).clamp(1, i64::from(s.h));
-            let rows = (i64::from(s.h) + parts - 1) / parts;
-            let rows = i32::try_from(rows).unwrap_or(s.h).max(1);
-            let mut rest_out = out;
-            let mut rest_map = &map[..];
-            let mut y = s.y;
-            while y < s.y + s.h {
-                let n = rows.min(s.y + s.h - y);
-                let len = row * usize::try_from(n).unwrap_or(0);
-                let (o, more_out) = rest_out.split_at_mut(len * 4);
-                let (m, more_map) = rest_map.split_at(len);
-                rest_out = more_out;
-                rest_map = more_map;
-                let part = Strip { y, h: n, ..*s };
-                sc.spawn(move || paint(t, w, h, part, m, o));
-                y += n;
+        }
+        if let Some(g) = first {
+            run(g);
+        }
+        for slot in left {
+            if let Some(g) = slot.lock().ok().and_then(|mut g| g.take()) {
+                run(g);
             }
         }
     });
 }
+
+/// One run of rows to paint: its part of a strip, its angle buckets and its pixels.
+type Run<'a> = (Strip, &'a [u16], &'a mut [u8]);
+
+/// The most threads one frame's paint uses (the calling thread included): a few, so the glow, repainted every frame
+/// for a whole turn, never takes every core of the machine.
+pub const PAINT_THREADS: usize = 6;
 
 // ---- Claude's pointer ----
 
@@ -1350,7 +1419,8 @@ mod tests {
 
     /// PR 29 (Max: "make sure it really matches the look from the reference"): at the CSS's own size the hazes are
     /// what Chromium draws for Max's CSS (without `l1`), read from its render over black and over white at 1.5 times
-    /// (2142 by 990 device px, the alpha down the top edge's middle; `docs/plan.md` PR 29).
+    /// (2142 by 990 device px, the alpha down the top edge's middle; `docs/plan.md` PR 29). The CSS, the page, the
+    /// render script and the measure script are in `tools/glow-ref/` to make these numbers again.
     #[test]
     fn at_the_css_size_it_is_the_browser_s_render() {
         let chromium: [(f64, [(usize, f64); 8]); 2] = [
@@ -1429,31 +1499,113 @@ mod tests {
         );
     }
 
-    /// The paint's short cut away from the corners gives the exact cover of the blurred frame to a byte, everywhere.
+    /// The exact cover of the two blurred rings, stacked and eased, at pixel (`x`, `y`) of a `w` by `h` area: each
+    /// axis's blurred box with both of its sides (`phi(near) + phi(far) - 1`), in f64, with no short cut.
+    fn exact_alpha(w: i32, h: i32, x: i32, y: i32, scale: f64, level: f64) -> f64 {
+        let span = |a: i32, b: i32, inset: f64, sg: f64| {
+            (box_part(f64::from(a), inset, sg) + box_part(f64::from(b), inset, sg) - 1.0).max(0.0)
+        };
+        let mut acc = 0.0f64;
+        for l in &LAYERS {
+            let (width, blur) = Sizes::LOOK.layer(l, level);
+            let (wd, sg) = (f64::from(width) * scale, f64::from(blur) * scale);
+            let a = (span(x, w - 1 - x, 0.0, sg) * span(y, h - 1 - y, 0.0, sg)
+                - span(x, w - 1 - x, wd, sg) * span(y, h - 1 - y, wd, sg))
+            .clamp(0.0, 1.0);
+            acc = a + acc * (1.0 - a);
+        }
+        f64::from(Sizes::LOOK.soften(acc as f32)) * 255.0
+    }
+
+    /// The paint's short cut away from the corners gives the exact cover of the blurred frame within 1.5 of 255,
+    /// everywhere, at scales 1 and 1.5.
     #[test]
     fn the_paint_is_the_exact_cover() {
         let (w, h) = (900, 700);
-        for level in [0.0, 1.0] {
-            let look = opaque_look(level);
-            let full = full_alpha(w, h, 1.0, &look, Sizes::LOOK);
-            for y in (0..h).step_by(3) {
-                for x in (0..w).step_by(3) {
-                    let (dx, dy) = (f64::from(x.min(w - 1 - x)), f64::from(y.min(h - 1 - y)));
-                    let mut acc = 0.0f64;
-                    for l in &LAYERS {
-                        let (width, blur) = Sizes::LOOK.layer(l, level);
-                        let (wd, sg) = (f64::from(width), f64::from(blur));
-                        let a = box_part(dx, 0.0, sg) * box_part(dy, 0.0, sg)
-                            - box_part(dx, wd, sg) * box_part(dy, wd, sg);
-                        acc = a + acc * (1.0 - a);
+        for scale in [1.0f32, 1.5] {
+            for level in [0.0, 1.0] {
+                let full = full_alpha(w, h, scale, &opaque_look(level), Sizes::LOOK);
+                for y in (0..h).step_by(3) {
+                    for x in (0..w).step_by(3) {
+                        let want = exact_alpha(w, h, x, y, f64::from(scale), level);
+                        let got = f64::from(full[(y * w + x) as usize]);
+                        assert!(
+                            (got - want).abs() <= 1.5,
+                            "scale {scale} level {level} ({x}, {y}): {got} not {want:.1}"
+                        );
                     }
-                    let want = f64::from(Sizes::LOOK.soften(acc as f32)) * 255.0;
-                    let got = f64::from(full[(y * w + x) as usize]);
-                    assert!(
-                        (got - want).abs() <= 1.5,
-                        "level {level} ({x}, {y}): {got} not {want:.1}"
-                    );
                 }
+            }
+        }
+    }
+
+    /// A page area smaller than twice the glow's reach (a small window, a big docked terminal): the two sides add up
+    /// as the CSS's blurred box does, so the middle has no crease (no V where the nearest edge swaps), the area is
+    /// symmetric, the paint is the exact cover, and no pixel passes the peak.
+    #[test]
+    fn a_small_area_has_no_crease() {
+        let cap = (f64::from(PEAK) * 255.0).ceil() as u8;
+        for (w, h) in [(400, 200), (200, 400), (300, 120)] {
+            for level in [0.0, 1.0] {
+                let full = full_alpha(w, h, 1.0, &opaque_look(level), Sizes::LOOK);
+                let a = |x: i32, y: i32| full[(y * w + x) as usize];
+                assert!(*full.iter().max().unwrap() <= cap, "{w}x{h} level {level}");
+                for y in 0..h {
+                    for x in (0..w).step_by(7) {
+                        let want = exact_alpha(w, h, x, y, 1.0, level);
+                        let got = f64::from(a(x, y));
+                        assert!(
+                            (got - want).abs() <= 1.5,
+                            "{w}x{h} level {level} ({x}, {y}): {got} not {want:.1}"
+                        );
+                        assert!(
+                            a(x, y).abs_diff(a(w - 1 - x, h - 1 - y)) <= 1,
+                            "{w}x{h}: not symmetric at ({x}, {y})"
+                        );
+                    }
+                }
+                // Across the middle the column is flat at its lowest point: the slope there is no bigger than a step
+                // or two, not the steep V the nearest edge alone gives.
+                let col: Vec<u8> = (0..h).map(|y| a(w / 2, y)).collect();
+                let mid = (h / 2) as usize;
+                assert!(
+                    col[mid - 1].abs_diff(col[mid - 4]) <= 2,
+                    "{w}x{h} level {level}: a crease in the middle {:?}",
+                    &col[mid - 6..mid + 6]
+                );
+                let row: Vec<u8> = (0..w).map(|x| a(x, h / 2)).collect();
+                let mid = (w / 2) as usize;
+                assert!(
+                    row[mid - 1].abs_diff(row[mid - 4]) <= 2,
+                    "{w}x{h} level {level}: a crease in the middle {:?}",
+                    &row[mid - 6..mid + 6]
+                );
+            }
+        }
+    }
+
+    /// A fade and the mask's soft edge scale the same look: at half the opacity every pixel is half as strong (within
+    /// a byte), the eased top included, so the profile keeps its shape while it fades in and out.
+    #[test]
+    fn a_fade_scales_the_same_look() {
+        let (w, h) = (900, 700);
+        for level in [0.0, 1.0] {
+            let full = full_alpha(w, h, 1.0, &opaque_look(level), Sizes::LOOK);
+            let half = full_alpha(
+                w,
+                h,
+                1.0,
+                &Look {
+                    opacity: 0.5,
+                    ..opaque_look(level)
+                },
+                Sizes::LOOK,
+            );
+            for (i, (&f, &g)) in full.iter().zip(&half).enumerate() {
+                assert!(
+                    (f64::from(f) / 2.0 - f64::from(g)).abs() <= 1.0,
+                    "level {level} pixel {i}: {g} at half, {f} at full"
+                );
             }
         }
     }
