@@ -20,6 +20,8 @@
 //!   panel there.
 //! - `term-sidebar-slide` (PR 11): docked at the bottom, the grid keeps its columns while the sidebar's slide is
 //!   held mid-way, and fits once to the wider area at the slide's end.
+//! - `term-overlay` (PR 26): Fit and Overlay; the floating panel's window, its keys, menus, splitter, sides, the
+//!   glow beside it, hide, detach and the saved mode (see [`overlay`]).
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -2478,4 +2480,351 @@ endlocal\r\n",
         return Err(format!("the hook's note did not reach Claude: {title:?}"));
     }
     Ok(())
+}
+
+/// The floating panel's facts (PR 26), null without one.
+fn floating(s: &Value) -> &Value {
+    &term(s)["overlay"]
+}
+
+/// A box [x, y, w, h] from the state, as floats.
+fn fbox(v: &Value) -> Option<(f64, f64, f64, f64)> {
+    Some((
+        v[0].as_f64()?,
+        v[1].as_f64()?,
+        v[2].as_f64()?,
+        v[3].as_f64()?,
+    ))
+}
+
+/// The floating panel shows, placed where it should be, and the page's view (as laid out and as the engine has it)
+/// keeps the whole area.
+fn floating_ready(s: &Value) -> bool {
+    let o = floating(s);
+    term(s)["layout"] == "overlay"
+        && term(s)["docked"] == false
+        && o["styled"] == true
+        && o["shown"] == true
+        && o["visible"] == true
+        && !o["want"].is_null()
+        && o["box"] == o["want"]
+        && o["body"][0].as_i64().unwrap_or(0) > 0
+        && rect(&s["ui"]["page_rect"])
+            .ok()
+            .zip(rect(&s["bounds"]).ok())
+            .is_some_and(|(a, b)| a == b)
+}
+
+/// The floating panel's window is as PR 26 says: owned by the main window, no caption, no sizing frame, a tool window
+/// (never on the taskbar), not the foreground window, headless (off every monitor, unfocusable under the e2e); its
+/// box lies inside the page's view at the dock's edge.
+fn check_floating(s: &Value, side: &str) -> Result<(i64, i64, i64, i64), String> {
+    let o = floating(s);
+    let main = s["hwnd"].as_i64().unwrap_or(-1);
+    if o["owner"].as_i64() != Some(main) {
+        return Err(format!(
+            "the floating panel's owner is {}, not the main window {main}",
+            o["owner"]
+        ));
+    }
+    for (k, want) in [
+        ("caption", false),
+        ("sizing_frame", false),
+        ("tool_window", true),
+        ("app_window", false),
+        ("foreground", false),
+    ] {
+        if o[k] != want {
+            return Err(format!("the floating panel's {k} is {}: {o}", o[k]));
+        }
+    }
+    let problems = o["problems"].as_array().cloned().unwrap_or_default();
+    if !problems.is_empty() {
+        return Err(format!("the floating panel is not headless: {problems:?}"));
+    }
+    let page = rect(&s["ui"]["page_rect"])?;
+    let b = rect(&o["box"])?;
+    if b.2 <= 0 || b.3 <= 0 {
+        return Err(format!("the floating panel has no box: {b:?}"));
+    }
+    let inside = b.0 >= page.0
+        && b.1 >= page.1
+        && b.0 + b.2 <= page.0 + page.2
+        && b.1 + b.3 <= page.1 + page.3;
+    let at_edge = match side {
+        "right" => b.0 + b.2 == page.0 + page.2 && b.1 == page.1 && b.3 == page.3,
+        "left" => b.0 == page.0 && b.1 == page.1 && b.3 == page.3,
+        _ => b.1 + b.3 == page.1 + page.3 && b.0 == page.0 && b.2 == page.2,
+    };
+    if !inside || !at_edge {
+        return Err(format!(
+            "{side}: the floating panel {b:?} is not over the page {page:?}'s {side} edge"
+        ));
+    }
+    if !overlaps(page, b) {
+        return Err(format!(
+            "{side}: the floating panel {b:?} is not over the page {page:?}"
+        ));
+    }
+    Ok(b)
+}
+
+/// Writes a shot of what the person sees (PR 26).
+fn floating_shot(run: &mut Run, dir: &std::path::Path, name: &str) -> Result<(), String> {
+    let raw_png = dir.join(format!("{name}.raw.png"));
+    let s = run.cmd(json!({"do": "snapshot", "path": raw_png.to_string_lossy()}))?;
+    if let Some(e) = s["snapshot"]["error"].as_str() {
+        return Err(format!("the shot {name}: {e}"));
+    }
+    let raw_file = dir.join(format!("{name}.raw.png.rgba"));
+    let raw = std::fs::read(&raw_file).map_err(|e| format!("{}: {e}", raw_file.display()))?;
+    let i = |v: Option<(f64, f64, f64, f64)>| {
+        v.map(|b| (b.0 as i32, b.1 as i32, b.2 as i32, b.3 as i32))
+    };
+    let page = i(fbox(&s["ui"]["page_rect"])).ok_or("no page box")?;
+    let cover = i(fbox(&floating(&s)["box"])).filter(|_| floating(&s)["shown"] == true);
+    let path = dir.join(format!("{name}.png"));
+    crate::shots::save_composed(run.hwnd()?, &raw, page, cover, &path)?;
+    let _ = std::fs::remove_file(&raw_file);
+    let _ = std::fs::remove_file(&raw_png);
+    println!("  shot {}", path.display());
+    Ok(())
+}
+
+/// `term-overlay` (PR 26): the panel's layout mode. Fit (the page shrinks beside it) and Overlay (the page keeps the
+/// whole area and the panel floats over its edge in an owned, borderless window of its own); the keys typed into
+/// the floating panel reach its shell; it steps aside under a menu and stays over an internal page; its splitter
+/// resizes it; it follows the dock to each side; the glow rings the part of the page in sight; hiding the panel
+/// hides it; a detached panel ignores the mode; the mode is saved and a restart brings the panel back floating.
+/// Shots of both modes go to the shots folder.
+pub fn overlay(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    let dir = crate::pages::shots_dir(ctx, &run)?;
+    let s = open(&mut run)?;
+    let pid = shell_pid(&s);
+    run.cmd(json!({"do": "term-dock", "place": "right"}))?;
+    let s = run.wait_for("the panel fitted at the right", WAIT, |s| {
+        let t = term(s);
+        t["place"] == "right"
+            && t["layout"] == "fit"
+            && t["docked"] == true
+            && t["overlay"].is_null()
+            && t["panel_rect"][2].as_i64().unwrap_or(0) > 0
+            && rect(&s["ui"]["page_rect"])
+                .ok()
+                .zip(rect(&s["bounds"]).ok())
+                .is_some_and(|(a, b)| a == b)
+    })?;
+    let fit_page = rect(&s["ui"]["page_rect"])?;
+    let fit_panel = rect(&term(&s)["panel_rect"])?;
+    std::thread::sleep(Duration::from_millis(400));
+    floating_shot(&mut run, &dir, "term-overlay-fit")?;
+
+    // The Overlay chip (its callback, through the window that shows the panel).
+    run.cmd(json!({"do": "term-layout", "mode": "toggle"}))?;
+    let s = run.wait_for("the panel floating at the right", WAIT, floating_ready)?;
+    let page = rect(&s["ui"]["page_rect"])?;
+    let b = check_floating(&s, "right")?;
+    if page.2 <= fit_page.2 || page.0 != fit_page.0 || page.3 != fit_page.3 {
+        return Err(format!(
+            "the page is not the whole area while the panel floats: {page:?} (fitted {fit_page:?})"
+        ));
+    }
+    if (page.2 - (fit_page.2 + fit_panel.2)).abs() > 12 {
+        return Err(format!(
+            "the floating page {page:?} is not the fitted page {fit_page:?} and the panel {fit_panel:?}"
+        ));
+    }
+    // As wide as the fitted panel and its splitter (5 logical px). The page's view stops short of the window's
+    // resize band at the right edge, and so does the floating panel.
+    let split = (5.0 * s["ui"]["scale"].as_f64().unwrap_or(1.0)).round() as i64;
+    if (b.2 - (fit_panel.2 + split)).abs() > 2 {
+        return Err(format!(
+            "the floating panel {b:?} is not as wide as the fitted panel {fit_panel:?} and splitter ({split})"
+        ));
+    }
+    if term(&s)["panel_rect"][2].as_i64().unwrap_or(-1) != 0 {
+        return Err(format!(
+            "the main window still lays out a panel: {}",
+            term(&s)
+        ));
+    }
+    if shell_pid(&s) != pid {
+        return Err(format!("the shell changed: {pid} -> {}", shell_pid(&s)));
+    }
+    println!(
+        "  fit: page {fit_page:?}, panel {fit_panel:?}; overlay: page {page:?}, floating {b:?}"
+    );
+
+    // The keys typed into the floating panel reach its shell.
+    run_line(&mut run, "echo fb-over", "fb-over")?;
+    run.wait_for("the floating panel holds the keys", WAIT, |s| {
+        floating(s)["focused"] == true
+    })?;
+    std::thread::sleep(Duration::from_millis(300));
+    let s2 = run.wait_for("a state", WAIT, |_| true)?;
+    floating_shot(&mut run, &dir, "term-overlay-overlay")?;
+
+    // A menu (drawn in the main window, under the owned window) makes it step aside; it comes back after.
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.wait_for("the floating panel hidden under the menu", WAIT, |s| {
+        floating(s)["shown"] == false && floating(s)["visible"] == false
+    })?;
+    run.cmd(json!({"do": "menu-close"}))?;
+    run.wait_for(
+        "the floating panel back after the menu",
+        WAIT,
+        floating_ready,
+    )?;
+    // An internal page fills the page area as a page does: the panel stays over it. Ctrl+, from the panel.
+    run.cmd(json!({"do": "term-key", "key": ",", "ctrl": true}))?;
+    run.wait_for("the settings page under the floating panel", WAIT, |s| {
+        s["settings"]["shown"] == true && floating_ready(s)
+    })?;
+    run.cmd(json!({"do": "settings-close"}))?;
+    run.wait_for("the settings page closed", WAIT, |s| {
+        s["settings"]["open"] == false && floating_ready(s)
+    })?;
+
+    // The splitter in the floating window resizes it (as the docked one does); the page keeps the whole area.
+    let before = term(&s2)["sizes"]["right"].as_f64().unwrap_or(0.0);
+    let scale = floating(&s2)["scale"].as_f64().unwrap_or(1.0);
+    run.cmd(json!({"do": "term-overlay-drag", "dx": -(80.0 * scale).round() as i64}))?;
+    let s = run
+        .wait_for("the floating panel 80 px wider", WAIT, |s| {
+            (term(s)["sizes"]["right"].as_f64().unwrap_or(0.0) - before - 80.0).abs() < 2.0
+                && floating_ready(s)
+        })
+        .map_err(|e| {
+            let s = run.state().unwrap_or_default();
+            format!("{e}: {before} before, {} now", term(&s)["sizes"]["right"])
+        })?;
+    let b2 = check_floating(&s, "right")?;
+    if rect(&s["ui"]["page_rect"])? != page || b2.2 <= b.2 {
+        return Err(format!(
+            "after the drag: page {}, floating {b2:?} (was {b:?})",
+            s["ui"]["page_rect"]
+        ));
+    }
+    println!(
+        "  the splitter: {before} -> {} logical px, floating {b2:?}",
+        term(&s)["sizes"]["right"]
+    );
+
+    // The glow rings the part of the page in sight (the prompt hook starts a turn, the stop hook ends it).
+    let gdir = run.profile().join("e2e-overlay-glow");
+    std::fs::create_dir_all(&gdir).map_err(|e| e.to_string())?;
+    hook_run(&mut run, &gdir, "", "hook.out")?;
+    let s = run.wait_for("the glow beside the floating panel", WAIT, |s| {
+        glow(s)["shown"] == true
+            && glow(s)["windows"]["edges"]
+                .as_array()
+                .is_some_and(|a| a.len() == 4)
+    })?;
+    let g = &glow(&s)["windows"]["edges"][0]["screen_box"];
+    let page = rect(&s["ui"]["page_rect"])?;
+    let b = check_floating(&s, "right")?;
+    let o = rect(&floating(&s)["rect"])?;
+    // The top strip runs from the page's left edge to the floating panel's left edge.
+    if g[2].as_i64() != Some(page.2 - b.2) || g[0].as_i64().map(|x| x + page.2 - b.2) != Some(o.0) {
+        return Err(format!(
+            "the glow's top strip {g} does not end at the floating panel {o:?} (page {page:?}, panel {b:?})"
+        ));
+    }
+    hook_run(&mut run, &gdir, "stop", "stop.out")?;
+    run.wait_for("the glow gone", WAIT, |s| glow(s)["on"] == false)?;
+    println!("  the glow rings the page left of the floating panel: top strip {g}");
+
+    // It follows the dock to the bottom and the left.
+    for side in ["bottom", "left"] {
+        run.cmd(json!({"do": "term-dock", "place": side}))?;
+        let s = run.wait_for(&format!("the panel floating at the {side}"), WAIT, |s| {
+            term(s)["place"] == side && floating_ready(s)
+        })?;
+        let b = check_floating(&s, side)?;
+        if side == "bottom" {
+            std::thread::sleep(Duration::from_millis(300));
+            floating_shot(&mut run, &dir, "term-overlay-bottom")?;
+        }
+        println!("  {side}: floating {b:?}, page {}", s["ui"]["page_rect"]);
+    }
+
+    // Hidden (Ctrl+` through the app), the floating window goes; shown again it comes back.
+    run.key("ctrl+`")?;
+    let s = run.wait_for("the panel hidden", WAIT, |s| {
+        term(s)["open"] == false && floating(s).is_null()
+    })?;
+    let hidden_page = rect(&s["ui"]["page_rect"])?;
+    run.key("ctrl+`")?;
+    let s = run.wait_for("the panel floating again", WAIT, floating_ready)?;
+    if rect(&s["ui"]["page_rect"])? != hidden_page {
+        return Err(format!(
+            "the page {} changed when the floating panel came back (hidden: {hidden_page:?})",
+            s["ui"]["page_rect"]
+        ));
+    }
+    // Ctrl+` typed in the floating panel hides it too.
+    run.cmd(json!({"do": "term-key", "key": "`", "ctrl": true}))?;
+    run.wait_for("the panel hidden from inside", WAIT, |s| {
+        term(s)["open"] == false && floating(s).is_null()
+    })?;
+    run.key("ctrl+`")?;
+    run.wait_for("the panel floating again", WAIT, floating_ready)?;
+
+    // Detached ignores the mode; docked again it floats.
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the detached window", WAIT, |s| {
+        term(s)["place"] == "detached"
+            && floating(s).is_null()
+            && term(s)["window"]["styled"] == true
+    })?;
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("docked and floating again", WAIT, |s| {
+        term(s)["window"].is_null() && floating_ready(s)
+    })?;
+    // Fit again: the floating window goes and the page shrinks.
+    run.cmd(json!({"do": "term-layout", "mode": "fit"}))?;
+    let s = run.wait_for("fitted again", WAIT, |s| {
+        term(s)["layout"] == "fit" && term(s)["docked"] == true && floating(s).is_null()
+    })?;
+    if overlaps(rect(&s["ui"]["page_rect"])?, rect(&term(&s)["panel_rect"])?) {
+        return Err("the fitted page and panel overlap".into());
+    }
+    run_line(&mut run, "echo fb-fit-again", "fb-fit-again")?;
+    if shell_pid(&s) != pid {
+        return Err(format!("the shell changed: {pid} -> {}", shell_pid(&s)));
+    }
+
+    // Saved: floating at the right, then a restart on the same profile.
+    run.cmd(json!({"do": "term-dock", "place": "right"}))?;
+    run.cmd(json!({"do": "term-layout", "mode": "overlay"}))?;
+    run.wait_for("floating at the right", WAIT, |s| {
+        term(s)["place"] == "right" && floating_ready(s)
+    })?;
+    run.quit()?;
+    let file = run.profile().join(fb_win::names::SETTINGS_FILE);
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("settings.json: {e}"))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("settings.json: {e}"))?;
+    if v["terminal"]["layout"] != "overlay" || v["terminal"]["place"] != "right" {
+        return Err(format!("settings.json says {}", v["terminal"]));
+    }
+    let profile = run.take_profile()?;
+    let mut again = Run::start_on(ctx, &format!("{}/boot", ctx.base), &[], profile)?;
+    again.wait_for("the boot page", Duration::from_secs(45), |s| {
+        s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    let s = again.wait_for("a state", WAIT, |_| true)?;
+    if term(&s)["made"] != false || !floating(&s).is_null() {
+        return Err("the restart made the panel before Ctrl+`".into());
+    }
+    open(&mut again)?;
+    let s = again.wait_for("floating after the restart", WAIT, |s| {
+        term(s)["place"] == "right" && floating_ready(s)
+    })?;
+    check_floating(&s, "right")?;
+    println!(
+        "  saved as {}; floating again after a restart",
+        v["terminal"]["layout"]
+    );
+    again.quit()
 }

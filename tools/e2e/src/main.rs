@@ -213,6 +213,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-helper", term::helper, Needs::Nothing),
     ("term-acts", term::acts, Needs::Nothing),
     ("term-glow", term::glow_turn, Needs::Nothing),
+    ("term-overlay", term::overlay, Needs::Nothing),
     ("sleep-levels", sleep::levels, Needs::Nothing),
     ("sleep-download", sleep::download, Needs::Nothing),
     ("sleep-ram", sleep::ram, Needs::Nothing),

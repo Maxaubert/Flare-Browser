@@ -222,6 +222,53 @@ pub fn png(p: &Picture) -> Vec<u8> {
     out
 }
 
+/// A shot of what the person sees with the terminal (PR 26): the app's own Slint picture (`raw`: width and height as
+/// u32 LE, then RGBA; the chrome, the docked panel and the floating terminal put over it) with the page's view from
+/// `PrintWindow` of `main` under it: inside `page` (device px in the client area) less `cover` (the floating
+/// terminal's box, which stays the app's picture).
+pub fn save_composed(
+    main: isize,
+    raw: &[u8],
+    page: (i32, i32, i32, i32),
+    cover: Option<(i32, i32, i32, i32)>,
+    path: &Path,
+) -> Result<(), String> {
+    let n = |i: usize| {
+        raw.get(i..i + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let (w, h) = (
+        n(0).ok_or("a short picture")? as i32,
+        n(4).ok_or("a short picture")? as i32,
+    );
+    let px = raw.get(8..).ok_or("a short picture")?;
+    if px.len() < usize::try_from(w * h * 4).unwrap_or(usize::MAX) {
+        return Err(format!("the picture has {} bytes for {w} x {h}", px.len()));
+    }
+    let view = read(main, true)?;
+    let inside = |r: (i32, i32, i32, i32), x: i32, y: i32| {
+        x >= r.0 && y >= r.1 && x < r.0 + r.2 && y < r.1 + r.3
+    };
+    let mut bgra = vec![0u8; usize::try_from(w * h * 4).unwrap_or(0)];
+    for y in 0..h {
+        for x in 0..w {
+            let i = usize::try_from((y * w + x) * 4).unwrap_or(0);
+            let from_view = inside(page, x, y)
+                && !cover.is_some_and(|c| inside(c, x, y))
+                && x < view.w
+                && y < view.h;
+            if from_view {
+                let j = usize::try_from((y * view.w + x) * 4).unwrap_or(0);
+                bgra[i..i + 4].copy_from_slice(&view.bgra[j..j + 4]);
+            } else {
+                bgra[i..i + 4].copy_from_slice(&[px[i + 2], px[i + 1], px[i], 255]);
+            }
+        }
+    }
+    let pic = Picture { w, h, bgra };
+    std::fs::write(path, png(&pic)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Writes the shot of `main` (with `over`) to `path`.
 pub fn save(main: isize, over: Option<&FrameAt>, path: &Path) -> Result<(), String> {
     let pic = window_with(main, over)?;
