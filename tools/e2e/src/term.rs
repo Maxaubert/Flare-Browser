@@ -2014,15 +2014,33 @@ fn glow_windows_ok(s: &Value, lit: bool) -> Result<(), String> {
         return Err(format!("a glow window on the screen: {}", edges[0]));
     }
     if lit {
+        // PR 27: lit, but a haze, never a solid bar (at most half opaque), fading inward from the edge.
         let alpha = &g["windows"]["edge_alpha"];
-        if (0..4).any(|i| alpha[i].as_u64().unwrap_or(0) < 200) {
+        if (0..4).any(|i| !(60..=GLOW_MAX_ALPHA).contains(&alpha[i].as_u64().unwrap_or(0))) {
             return Err(format!(
-                "the glow windows' outer edges are not lit: {alpha}"
+                "the glow windows' outer edges are not a see-through haze (60 to {GLOW_MAX_ALPHA}): {alpha}"
+            ));
+        }
+        let fade: Vec<u64> = g["windows"]["fade"]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_u64().unwrap_or(u64::MAX)).collect())
+            .unwrap_or_default();
+        let falls = fade.windows(2).all(|p| p[1] <= p[0]);
+        if fade.is_empty()
+            || !falls
+            || fade.iter().any(|&a| a > GLOW_MAX_ALPHA)
+            || fade.last() != Some(&0)
+        {
+            return Err(format!(
+                "the top glow window's middle column is not a fade inward: {fade:?}"
             ));
         }
     }
     Ok(())
 }
+
+/// The most any glow pixel may cover (the app's `glow::MAX_EDGE_ALPHA`, 0.5, as a byte, and one for rounding).
+const GLOW_MAX_ALPHA: u64 = 129;
 
 /// The search box's box on the shop page (CSS px of the page, scrolled to the top).
 const SEARCH_BOX_JS: &str = "(() => { const r = document.querySelector('input[aria-label=\"Search products\"]').getBoundingClientRect(); \
@@ -2129,6 +2147,16 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
         || g["windows"]["pointer"]["click_through"] != true
     {
         return Err(format!("Claude's pointer: {g}"));
+    }
+    // PR 27: three times the old pointer (its arrow, label and ripple drawn at three times the scale).
+    let psize = &g["windows"]["pointer_size"];
+    let scale0 = s["ui"]["scale"].as_f64().unwrap_or(1.0);
+    if psize[0].as_f64().unwrap_or(0.0) < 150.0 * scale0
+        || psize[1].as_f64().unwrap_or(0.0) < 120.0 * scale0
+    {
+        return Err(format!(
+            "Claude's pointer is small: {psize} at scale {scale0}"
+        ));
     }
     let to_x = p["to"][0].as_f64().unwrap_or(-1.0);
     let page_w = s["ui"]["page_rect"][2].as_f64().unwrap_or(0.0);
@@ -2478,4 +2506,221 @@ endlocal\r\n",
         return Err(format!("the hook's note did not reach Claude: {title:?}"));
     }
     Ok(())
+}
+
+/// The terminal's caret as the app keeps it (PR 27).
+fn caret(s: &Value) -> &Value {
+    &term(s)["caret"]
+}
+
+/// What a magnifier reads of the window's thread, from this process: the caret's window and its rectangle (left,
+/// top, right, bottom, client px), by `GetGUIThreadInfo` on the thread that owns `hwnd`.
+fn system_caret_of(hwnd: i64) -> Option<(i64, [i64; 4])> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GUITHREADINFO, GetGUIThreadInfo, GetWindowThreadProcessId,
+    };
+    // SAFETY: a plain query by a window handle (a stale one gives 0); a zeroed GUITHREADINFO with its size set is what
+    // the second call asks for.
+    unsafe {
+        let tid = GetWindowThreadProcessId(hwnd as _, std::ptr::null_mut());
+        if tid == 0 {
+            return None;
+        }
+        let mut g: GUITHREADINFO = std::mem::zeroed();
+        g.cbSize = u32::try_from(std::mem::size_of::<GUITHREADINFO>()).unwrap_or(0);
+        if GetGUIThreadInfo(tid, &mut g) == 0 {
+            return None;
+        }
+        let r = g.rcCaret;
+        Some((
+            g.hwndCaret as i64,
+            [
+                i64::from(r.left),
+                i64::from(r.top),
+                i64::from(r.right),
+                i64::from(r.bottom),
+            ],
+        ))
+    }
+}
+
+/// The caret is made in `hwnd` at the cursor's cell, and (with `system`, where the window has the keys for real)
+/// Windows reports it there to another process: the caret's window is `hwnd` and its rectangle the cell's left edge,
+/// 2 px wide, one cell tall. The cell is the cursor's (the emulator's view row and column), its place the body's
+/// corner plus the cell's origin. Gives (x, y, cell).
+fn caret_ok(s: &Value, hwnd: i64, system: bool) -> Result<(i64, i64, (usize, usize)), String> {
+    let c = caret(s);
+    let n = |v: &Value| v.as_i64().unwrap_or(i64::MIN);
+    if c["made"] != true || n(&c["hwnd"]) != hwnd {
+        return Err(format!("no caret in window {hwnd}: {c}"));
+    }
+    let (x, y, h) = (n(&c["rect"][0]), n(&c["rect"][1]), n(&c["rect"][2]));
+    let cell = &panel(s)["cell"];
+    if h != n(&cell[1]) {
+        return Err(format!("the caret is {h} px tall, a cell {cell}: {c}"));
+    }
+    if c["cell"][0] != c["cursor"][0] || c["cell"][1] != c["cursor"][1] {
+        return Err(format!("the caret is not on the cursor's cell: {c}"));
+    }
+    let (sys_hwnd, r) = system_caret_of(hwnd).ok_or("GetGUIThreadInfo failed")?;
+    if system && (sys_hwnd != hwnd || r != [x, y, x + 2, y + h] || c["error"] != 0) {
+        return Err(format!(
+            "Windows reports the caret in {sys_hwnd} at {r:?}, the app put it in {hwnd} at [{x}, {y}, {}, {}] (the app: {})",
+            x + 2,
+            y + h,
+            c
+        ));
+    }
+    let row = c["cell"][0].as_u64().unwrap_or(0) as usize;
+    let col = c["cell"][1].as_u64().unwrap_or(0) as usize;
+    Ok((x, y, (row, col)))
+}
+
+/// Types `text` one key at a time and checks that the caret follows each: one cell to the right on the same row,
+/// as Windows reports it.
+fn caret_follows(run: &mut Run, hwnd: i64, text: &str, system: bool) -> Result<(), String> {
+    let s = run.wait_for("the caret on the cursor's cell", WAIT, |s| {
+        let c = caret(s);
+        c["made"] == true && c["cell"][0] == c["cursor"][0] && c["cell"][1] == c["cursor"][1]
+    })?;
+    let (mut x, y, (row, mut col)) = caret_ok(&s, hwnd, system)?;
+    let cell_w = panel(&s)["cell"][0].as_i64().unwrap_or(0);
+    for ch in text.chars() {
+        run.cmd(json!({"do": "type-here", "text": ch.to_string()}))?;
+        let want = col + 1;
+        let s = run
+            .wait_for(&format!("the caret past {ch:?}"), WAIT, |s| {
+                caret(s)["cell"] == json!([row, want])
+            })
+            .map_err(|e| format!("{e}\n  screen: {:#?}", run.state().map(|s| screen(&s))))?;
+        let (nx, ny, cell) = caret_ok(&s, hwnd, system)?;
+        if ny != y || cell != (row, want) || (nx - x - cell_w).abs() > 1 {
+            return Err(format!(
+                "after {ch:?} the caret is at ({nx}, {ny}) cell {cell:?}, was ({x}, {y}) cell ({row}, {col}), a cell {cell_w} px"
+            ));
+        }
+        (x, col) = (nx, want);
+    }
+    Ok(())
+}
+
+/// `term-caret` (PR 27): magnifiers follow typing in the terminal. While the panel's body has the keys, the window
+/// keeps a hidden system caret on the cursor's cell, which Windows reports to another process (`GetGUIThreadInfo`,
+/// what Magnifier reads): it moves one cell per key typed at the prompt, and also in a program that hides the
+/// cursor and echoes keys itself (as Claude Code does); it goes when the address bar takes the keys and comes back;
+/// it moves to the detached window and back; it goes when the panel hides.
+///
+/// Windows makes a caret only for a window that has the keys: a plain run's parked, unfocusable window never has
+/// them, so there the app's plan is checked (the cell, the place, made and let go) and Windows' own report only on
+/// the e2e's hidden desktop (`tools/e2e/hidden.ps1`), where the window runs with `--e2e-focus` and takes the keys for
+/// real.
+pub fn caret_follow(ctx: &Ctx) -> Result<(), String> {
+    let sys = ctx.hidden_desktop;
+    let flags: Vec<std::ffi::OsString> = if sys {
+        vec!["--e2e-focus".into()]
+    } else {
+        Vec::new()
+    };
+    let mut run = Run::start_with(ctx, &format!("{}/boot", ctx.base), &flags, |_| Ok(()))?;
+    run.wait_for("the boot page", Duration::from_secs(45), |s| {
+        s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    let s = open(&mut run)?;
+    let main = s["hwnd"].as_i64().ok_or("no window handle")?;
+    run.cmd(json!({"do": "term-focus"}))?;
+    let s = run.wait_for("the caret in the window", WAIT, |s| {
+        caret(s)["made"] == true && caret(s)["hwnd"] == main
+    })?;
+    caret_ok(&s, main, sys)?;
+    // Inside the panel's box (device px of the window's client area).
+    let pr = &term(&s)["panel_rect"];
+    let f = |i: usize| pr[i].as_f64().unwrap_or(0.0);
+    let (x, y) = (
+        caret(&s)["rect"][0].as_f64().unwrap_or(-1.0),
+        caret(&s)["rect"][1].as_f64().unwrap_or(-1.0),
+    );
+    if !(x >= f(0) && x <= f(0) + f(2) && y >= f(1) && y <= f(1) + f(3)) {
+        return Err(format!("the caret ({x}, {y}) is not in the panel {pr}"));
+    }
+    caret_follows(&mut run, main, "echo", sys)?;
+    run.cmd(json!({"do": "type-here", "text": " fb-caret"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("the echo", WAIT, |s| has_row(s, "fb-caret"))?;
+    println!("  the caret follows each key at the prompt");
+
+    // A program that hides the cursor and echoes the keys itself (Claude Code's kind of input).
+    let line = "[Console]::Write([char]27 + '[?25l>'); while (($k = [Console]::ReadKey($true)).Key -ne 'Enter') { [Console]::Write($k.KeyChar) }; [Console]::Write([char]27 + '[?25h'); [Console]::WriteLine(); 'fb-hidden-done'";
+    run.cmd(json!({"do": "type-here", "text": line}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("the cursor hidden", WAIT, |s| {
+        caret(s)["cursor"][2] == false && screen(s).iter().any(|r| r.trim() == ">")
+    })
+    .map_err(|e| format!("{e}\n  screen: {:#?}", run.state().map(|s| screen(&s))))?;
+    caret_follows(&mut run, main, "abc", sys)?;
+    let s = run.state().ok_or("no state")?;
+    if caret(&s)["cursor"][2] != false {
+        return Err(format!("the cursor showed: {}", caret(&s)));
+    }
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("the program's end", WAIT, |s| has_row(s, "fb-hidden-done"))?;
+    println!("  with the cursor hidden by the program, the caret still follows each key");
+
+    // The address bar takes the keys: no caret. Back in the terminal: the caret again.
+    run.cmd(json!({"do": "click-address"}))?;
+    run.wait_for("no caret while the address bar has the keys", WAIT, |s| {
+        caret(s)["made"] == false && caret(s)["hwnd"].is_null()
+    })?;
+    let gone = system_caret_of(main).map(|c| c.0);
+    if sys && gone != Some(0) {
+        return Err(format!("Windows still reports a caret: {gone:?}"));
+    }
+    run.cmd(json!({"do": "term-focus"}))?;
+    let s = run.wait_for("the caret back", WAIT, |s| {
+        caret(s)["made"] == true && caret(s)["hwnd"] == main
+    })?;
+    caret_ok(&s, main, sys)?;
+    println!("  it goes while the address bar has the keys and comes back with them");
+
+    // The detached window: the caret goes there, and comes back when the panel docks again.
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    let s = run.wait_for("the detached window", WAIT, |s| {
+        let w = &term(s)["window"];
+        w["styled"] == true && w["hwnd"].as_i64().unwrap_or(0) != 0
+    })?;
+    if !sys {
+        check_park(&s)?;
+    }
+    let win = term(&s)["window"]["hwnd"].as_i64().unwrap_or(0);
+    run.cmd(json!({"do": "term-focus"}))?;
+    let s = run.wait_for("the caret in the detached window", WAIT, |s| {
+        caret(s)["made"] == true && caret(s)["hwnd"] == win
+    })?;
+    caret_ok(&s, win, sys)?;
+    caret_follows(&mut run, win, "ec", sys)?;
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the panel docked again", WAIT, |s| {
+        term(s)["docked"] == true && term(s)["window"].is_null()
+    })?;
+    run.cmd(json!({"do": "term-focus"}))?;
+    let s = run.wait_for("the caret back in the window", WAIT, |s| {
+        caret(s)["made"] == true && caret(s)["hwnd"] == main
+    })?;
+    caret_ok(&s, main, sys)?;
+    println!("  it moves to the detached window and back");
+
+    // The panel hides: the caret goes.
+    run.key("ctrl+`")?;
+    run.wait_for("no caret with the panel hidden", WAIT, |s| {
+        term(s)["open"] == false && caret(s)["made"] == false
+    })?;
+    if sys && system_caret_of(main).map(|c| c.0) != Some(0) {
+        return Err("Windows still reports a caret with the panel hidden".into());
+    }
+    println!("  it goes when the panel hides");
+    if !sys {
+        println!(
+            "  Windows' own report not checked: the window has no keys off the hidden desktop (tools/e2e/hidden.ps1)"
+        );
+    }
+    run.quit()
 }
