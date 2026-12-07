@@ -538,6 +538,8 @@ impl GlowWindows {
             "fade": fade,
             // The whole picture, and the part of it inside the page that the window shows.
             "pointer_size": self.pointer_pic.as_ref().map(|p| [p.3.w, p.3.h]),
+            // The label's bubble with its frame (PR 30: the tooltip's size, not the arrow's 3x).
+            "label_size": self.chip.as_ref().map(|c| [c.1.0.w, c.1.0.h]),
             "pointer_shown_size": [self.pointer.w, self.pointer.h],
             "pointer": self.pointer.facts(self.owner),
             "frame_ms": (self.frame_ms * 100.0).round() / 100.0,
@@ -549,8 +551,8 @@ impl GlowWindows {
 }
 
 /// The pointer's label: "Claude" in a bubble of the tooltip's kind, dark with a hairline of the glow's first colour,
-/// drawn at the pointer's size ([`glow::pointer_scale`]: three times the tooltip's, sharp, as GDI draws it at that
-/// size).
+/// drawn at the label's size ([`glow::label_scale`]: the tooltip's own since PR 30, sharp at every DPI; the arrow
+/// stays three times bigger).
 pub fn chip_pic(scale: f32) -> Option<(Pic, i32)> {
     let look = crate::tip_window::Look {
         fill: [0x24, 0x1d, 0x33],
@@ -558,7 +560,7 @@ pub fn chip_pic(scale: f32) -> Option<(Pic, i32)> {
         divider: [0xbc, 0x82, 0xf3, 0xff],
         font: "Segoe UI".into(),
     };
-    let b = crate::tip_window::Bubble::draw("Claude", &look, glow::pointer_scale(scale))?;
+    let b = crate::tip_window::Bubble::draw("Claude", &look, glow::label_scale(scale))?;
     let (w, h, px, m) = b.framed()?;
     Some((Pic { w, h, px }, m))
 }
@@ -646,13 +648,19 @@ mod tests {
     fn the_label_is_a_small_dark_bubble() {
         let (pic, m) = chip_pic(1.0).expect("drawn");
         assert!(m > 0);
-        // Three times the tooltip's bubble (PR 27): the text at 36 px.
+        // The tooltip's own bubble (PR 30; PR 27 drew it three times bigger, and Max found it too big).
         let (iw, ih) = (pic.w - 2 * m, pic.h - 2 * m);
-        assert!(iw > 90 && iw < 240, "width {iw}");
-        assert!(ih > 42 && ih < 90, "height {ih}");
-        // Inside its box, left of the text (padded 8 px times 3): the fill, opaque.
-        let i = (((pic.h / 2) * pic.w + m + 6) * 4) as usize;
+        assert!(iw > 30 && iw < 80, "width {iw}");
+        assert!(ih > 14 && ih < 30, "height {ih}");
+        // Inside its box, left of the text (padded 8 px): the fill, opaque.
+        let i = (((pic.h / 2) * pic.w + m + 3) * 4) as usize;
         assert_eq!(pic.px[i + 3], 255);
+        // Scaled for the DPI: at 2 it is twice as big (within the rounding), and so much smaller than the 3x arrow.
+        let (pic2, m2) = chip_pic(2.0).expect("drawn");
+        let ih2 = pic2.h - 2 * m2;
+        assert!((ih2 - 2 * ih).abs() <= 3, "{ih} then {ih2}");
+        let (a, pad) = glow::arrow(1.0);
+        assert!(ih * 2 < a.h - 2 * pad, "the label is far smaller than the arrow");
     }
 
     /// By hand: pictures of the glow at rest and grown, with the pointer, on a light and a dark page, into the folder

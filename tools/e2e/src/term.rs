@@ -2165,14 +2165,23 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     {
         return Err(format!("Claude's pointer: {g}"));
     }
-    // PR 27: three times the old pointer (its arrow, label and ripple drawn at three times the scale).
+    // PR 27: three times the old pointer (its arrow and ripple drawn at three times the scale). PR 30: the label is
+    // the tooltip's size again (Max: "the label on the claude cursor is too big the cursor size is fine though").
     let psize = &g["windows"]["pointer_size"];
     let scale0 = s["ui"]["scale"].as_f64().unwrap_or(1.0);
-    if psize[0].as_f64().unwrap_or(0.0) < 150.0 * scale0
+    if psize[0].as_f64().unwrap_or(0.0) < 120.0 * scale0
         || psize[1].as_f64().unwrap_or(0.0) < 120.0 * scale0
     {
         return Err(format!(
             "Claude's pointer is small: {psize} at scale {scale0}"
+        ));
+    }
+    let lsize = &g["windows"]["label_size"];
+    let label_h = lsize[1].as_f64().unwrap_or(0.0);
+    // With its frame's shadow margin; PR 27's 3x label was about twice this.
+    if !(10.0 * scale0..=64.0 * scale0).contains(&label_h) {
+        return Err(format!(
+            "Claude's label is not the tooltip's size: {lsize} at scale {scale0}"
         ));
     }
     let to_x = p["to"][0].as_f64().unwrap_or(-1.0);
