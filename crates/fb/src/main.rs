@@ -879,12 +879,14 @@ impl Ctl {
     }
 
     /// Shows the terminal's settings (PR 28): its key, the wait for a new one, and what new tabs start with. The wait
-    /// ends when the page or its Terminal section goes. The command field is filled only while it is not being typed
-    /// in (the saved text is trimmed, which would eat a space as it is typed).
+    /// ends when the page or its Terminal section goes, and the lines under the key and the start go with it (review
+    /// of PR 28, 10: "X opens and hides the terminal." stayed for the whole session). The command field is filled
+    /// only while it is not being typed in (the saved text is trimmed, which would eat a space as it is typed).
     fn show_term_prefs(&mut self, app: &AppWindow, settings_open: bool) {
-        if self.term.recording && !(settings_open && app.get_settings_sub() == 1) {
+        if !(settings_open && app.get_settings_sub() == 1) {
             self.term.recording = false;
             self.term.key_note = None;
+            self.term.start_note = None;
         }
         let p = &self.term.prefs;
         app.set_term_key_label(p.key_label().into());
@@ -894,6 +896,7 @@ impl Ctl {
         app.set_key_note(note.into());
         app.set_key_note_error(error);
         app.set_term_start(p.start.index());
+        app.set_start_note(self.term.start_note.clone().unwrap_or_default().into());
         if !app.get_settings_focused() {
             app.set_term_command(p.custom.as_str().into());
         }
@@ -2647,10 +2650,12 @@ impl Ctl {
                     app.invoke_ext_dialog_toggle_details();
                 }
             }
-            Cmd::ClickAt { x, y } => {
+            Cmd::ClickAt { x, y, stay } => {
                 click_at(&app, x as f32, y as f32);
-                app.window()
-                    .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                if !stay {
+                    app.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                }
             }
             Cmd::WheelAt { x, y, dy } => {
                 use slint::platform::WindowEvent;
@@ -2922,20 +2927,10 @@ fn pointer_in(w: &slint::Window, x: f32, y: f32, hover: bool, off: bool) {
 
 /// Any window as Slint draws it, written as a PNG to `path` (e2e, PR 28): the file and its size.
 fn window_snapshot(w: &slint::Window, path: &Path) -> serde_json::Value {
-    let shot = match w.take_snapshot() {
-        Ok(buf) => png_image::Rgba {
-            width: buf.width(),
-            height: buf.height(),
-            pixels: buf.as_bytes().to_vec(),
-        },
-        Err(e) => return serde_json::json!({ "error": format!("no snapshot: {e}") }),
+    let shot = match write_shot(w, path) {
+        Ok(shot) => shot,
+        Err(e) => return e,
     };
-    let Some(bytes) = png_image::encode_png(&shot) else {
-        return serde_json::json!({ "error": "the snapshot did not encode" });
-    };
-    if let Err(e) = std::fs::write(path, bytes) {
-        return serde_json::json!({ "error": format!("{}: {e}", path.display()) });
-    }
     serde_json::json!({
         "path": path.to_string_lossy(),
         "w": shot.width,
@@ -2963,6 +2958,25 @@ fn hover_at(app: &AppWindow, x: f32, y: f32) {
     });
 }
 
+/// A window as Slint draws it, written as a PNG to `path` (e2e): the picture, or the error's answer.
+fn write_shot(w: &slint::Window, path: &Path) -> Result<png_image::Rgba, serde_json::Value> {
+    let shot = match w.take_snapshot() {
+        Ok(buf) => png_image::Rgba {
+            width: buf.width(),
+            height: buf.height(),
+            pixels: buf.as_bytes().to_vec(),
+        },
+        Err(e) => return Err(serde_json::json!({ "error": format!("no snapshot: {e}") })),
+    };
+    let Some(bytes) = png_image::encode_png(&shot) else {
+        return Err(serde_json::json!({ "error": "the snapshot did not encode" }));
+    };
+    if let Err(e) = std::fs::write(path, bytes) {
+        return Err(serde_json::json!({ "error": format!("{}: {e}", path.display()) }));
+    }
+    Ok(shot)
+}
+
 /// A left click at a logical point of the window, through the window (e2e).
 fn click_at(app: &AppWindow, x: f32, y: f32) {
     use slint::platform::{PointerEventButton, WindowEvent};
@@ -2983,20 +2997,10 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
 /// size, how many colours the shot and its page area have (up to 4096), the page area's ink and hash, and the open
 /// page's opacity when it was taken; or the error.
 fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
-    let shot = match app.window().take_snapshot() {
-        Ok(buf) => png_image::Rgba {
-            width: buf.width(),
-            height: buf.height(),
-            pixels: buf.as_bytes().to_vec(),
-        },
-        Err(e) => return serde_json::json!({ "error": format!("no snapshot: {e}") }),
+    let shot = match write_shot(app.window(), path) {
+        Ok(shot) => shot,
+        Err(e) => return e,
     };
-    let Some(bytes) = png_image::encode_png(&shot) else {
-        return serde_json::json!({ "error": "the snapshot did not encode" });
-    };
-    if let Err(e) = std::fs::write(path, bytes) {
-        return serde_json::json!({ "error": format!("{}: {e}", path.display()) });
-    }
     // The page area alone (where the pages draw), in device pixels; its hash tells two shots of it apart.
     let r = page_rect(app);
     let page = png_image::crop(&shot, r.x, r.y, r.w, r.h);
@@ -3853,6 +3857,10 @@ fn wire_settings(app: &AppWindow) {
     app.on_command_edited(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.set_term_custom(&t))
+    });
+    app.on_command_done(|t| {
+        let t = t.to_string();
+        with_ctl(move |c| c.term_custom_done(&t))
     });
 }
 

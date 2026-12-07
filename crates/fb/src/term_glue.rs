@@ -56,7 +56,16 @@ pub struct TermUi {
     /// The settings page is waiting for a new terminal key (PR 28), and its line under the key.
     pub recording: bool,
     pub key_note: Option<(String, bool)>,
+    /// A failed save of what new tabs start with: the line under "Start with" (review of PR 28, 10).
+    pub start_note: Option<String>,
+    /// The command field's text is not written yet: it is saved a moment after the last keystroke, on Enter, and
+    /// at the quit (review of PR 28, 6: a write per keystroke on the UI thread).
+    custom_unsaved: bool,
+    custom_save: slint::Timer,
 }
+
+/// How long the command field rests before its text is written to `settings.json`.
+const CUSTOM_SAVE_WAIT: Duration = Duration::from_millis(600);
 
 /// The terminal's system caret (PR 27, `term_caret.rs`): the plan of calls, the window that has the caret, the hold.
 #[derive(Debug, Default)]
@@ -117,6 +126,9 @@ impl TermUi {
             prefs,
             recording: false,
             key_note: None,
+            start_note: None,
+            custom_unsaved: false,
+            custom_save: slint::Timer::default(),
         }
     }
 }
@@ -164,26 +176,55 @@ impl Ctl {
     pub(crate) fn set_term_start(&mut self, which: i32) {
         if let Some(s) = crate::term_prefs::StartWith::from_index(which) {
             self.term.prefs.start = s;
-            self.save_term_prefs();
+            self.save_start();
         }
         self.sync();
     }
 
-    /// The settings page's command field (PR 28): saved as typed (one line).
+    /// The settings page's command field (PR 28): in force as typed (one line), written a moment after the last
+    /// keystroke ([`CUSTOM_SAVE_WAIT`]).
     pub(crate) fn set_term_custom(&mut self, text: &str) {
         let clean = crate::term_prefs::clean_command(text);
         if clean != self.term.prefs.custom {
             self.term.prefs.custom = clean;
-            self.save_term_prefs();
+            self.term.custom_unsaved = true;
+            self.term
+                .custom_save
+                .start(slint::TimerMode::SingleShot, CUSTOM_SAVE_WAIT, || {
+                    with_ctl(Ctl::flush_term_custom)
+                });
         }
         self.sync();
     }
 
-    fn save_term_prefs(&mut self) {
-        if let Err(e) = crate::term_prefs::save(&self.term.settings_file, &self.term.prefs) {
-            log::warn!("the terminal's settings: {e}");
-            self.term.key_note = Some((format!("Not saved: {e}"), true));
+    /// Enter in the command field: its text is written now.
+    pub(crate) fn term_custom_done(&mut self, text: &str) {
+        self.set_term_custom(text);
+        self.flush_term_custom();
+    }
+
+    /// Writes the command field's text if it is not written yet (its wait ended, Enter, the quit).
+    pub(crate) fn flush_term_custom(&mut self) {
+        if self.term.custom_unsaved {
+            self.save_start();
+            self.sync();
         }
+    }
+
+    /// Writes the start choice and its command; a failure is said under "Start with".
+    fn save_start(&mut self) {
+        self.term.start_note = self
+            .save_term_prefs()
+            .err()
+            .map(|e| format!("Not saved: {e}"));
+    }
+
+    fn save_term_prefs(&mut self) -> Result<(), String> {
+        self.term.custom_unsaved = false;
+        self.term.custom_save.stop();
+        crate::term_prefs::save(&self.term.settings_file, &self.term.prefs).inspect_err(|e| {
+            log::warn!("the terminal's settings: {e}");
+        })
     }
 
     /// The settings page's "Change" on the terminal's key (PR 28): the next key pressed in the window is the new
@@ -205,7 +246,9 @@ impl Ctl {
         if !self.term.recording {
             return;
         }
-        // Slint's own modifier keys (Shift U+0010 to MetaR U+0018) come as keys of their own.
+        // Slint's own modifier keys (Shift U+0010 to MetaR U+0018) come as keys of their own. Ctrl+P to Ctrl+X never
+        // come as those control characters here: the winit backend names a key by winit's `logical_key`, which Ctrl
+        // does not change (Ctrl+P is "p"), so the overlap with `vk_of_slint`'s control-character path is not reached.
         if text
             .chars()
             .next()
@@ -248,7 +291,9 @@ impl Ctl {
             ),
             false,
         ));
-        self.save_term_prefs();
+        if let Err(e) = self.save_term_prefs() {
+            self.term.key_note = Some((format!("Not saved: {e}"), true));
+        }
     }
 
     /// Ctrl+`: the panel opens (made at the first open, with one tab), or hides.
@@ -813,6 +858,9 @@ impl Ctl {
 
     /// The quit: every shell ends (within a limit), the detached window goes, the dock is written.
     pub(crate) fn close_terminal(&mut self) {
+        if self.term.custom_unsaved {
+            let _ = self.save_term_prefs();
+        }
         if self.term.settings_due.is_some() || self.term.window.is_some() {
             self.save_settings();
         }

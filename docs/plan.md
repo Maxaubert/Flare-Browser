@@ -1462,30 +1462,37 @@ Scope:
   `shield` and `extensions` e2e commands, the store's added bubble, back and forward, the address field's names)
   work as before and open their section.
 - The title bar loses its shield and extensions buttons and gets one cog (icon only, tooltip "Settings (Ctrl+,)",
-  underlined while any section shows). A click on it opens the settings page at the section it had, or closes any
-  section. Downloads and the terminal button stay. The shield's per-page count is no longer on a toolbar badge: it is
+  underlined while any section shows). A click on it (or Ctrl+,) opens the settings page at the section shown last
+  (Extensions and Ad blocking included; review of PR 28, 2), or closes any section. Downloads and the terminal button stay. The shield's per-page count is no longer on a toolbar badge: it is
   the Ad blocking section's subtitle (spec section 9). The extensions' added bubble now points at the cog.
 - The terminal's key is remappable (Terminal section, "Open and hide the terminal"). Change waits for keys pressed in
   the window (Escape cancels, Cancel stops). It refuses a key with no Ctrl or Alt, Ctrl+Alt (AltGr on many keyboards),
   a key it cannot name, any key of the browser's fixed table (with the reason, for example "Ctrl+T is the browser's
-  key for a new tab.") and Ctrl+A/C/V/X/Y/Z, Alt+F4, Alt+Tab, Alt+Space and Escape. A taken key is saved at once
+  key for a new tab."), Ctrl+Shift+F (the terminal panel's find), Ctrl+A/C/V/X/Y/Z, Ctrl with an arrow, Home, End,
+  Delete or Insert (word moves, delete a word, copy; with Shift too; review of PR 28, 3), Alt+F4, Alt+Tab, Alt+Space
+  and Escape. A taken key is saved at once
   (`settings.json` `terminal_options.toggle_key`, for example "Ctrl+Shift+K") and is in force in the main window, the
   page's key hook, the docked panel and the detached window (one process-wide value in `fb_tabs::keymap`). "Reset to
   Ctrl+`" shows while the key is not the default. Ctrl+` keeps its physical-key reading on every layout.
-- "New terminal tabs start with": Shell only, Claude, Codex or Custom (a one-line command field, saved as typed, at
-  most 1000 characters, control characters made spaces). The choice is typed into a new tab's shell as soon as its
+- "New terminal tabs start with": Shell only, Claude, Codex or Custom (a one-line command field, in force as typed and
+  written 600 ms after the last keystroke, on Enter and at the quit, at most 1000 characters, control characters made
+  spaces; a failed write is said under "Start with"). The choice is typed into a new tab's shell as soon as its
   pipe is open, as if typed, so a command that is not found leaves the shell usable with its error. Claude runs
   `claude`, which the panel's PATH resolves to PR 18's helper shim; Codex runs `codex` as it is. Tabs already open
   are not changed. Saved as `terminal_options.start_with` and `terminal_options.custom_command` (a key of its own, so
   the dock's writes of `terminal` never drop it).
 - The terminal header's four dock chips are one 24 px icon button that shows where the panel is (right, bottom, left
-  or detached) with the tooltip "Terminal position: <place>". The pointer resting on it 150 ms opens a list (Right,
-  Bottom, Left, Detached; the current one checked); the list goes 350 ms after the pointer leaves the button and the
-  list. A click opens it to stay (until a pick, Escape, a click outside or a second click), and the keyboard opens it
-  too (Enter, Space or Down on the button; Up and Down move, Enter picks, Escape closes). The list is drawn inside the
-  panel under the header, so the page's own window never hides it and no still is needed; in a panel too low for the
-  column it is a row of four. The same button and list are in the detached window, whose Right, Bottom or Left docks
-  it again. The button's tooltip is the detached window's own bubble there.
+  or detached). The pointer resting on it 150 ms opens a list (Right, Bottom, Left, Detached; the current one checked);
+  the list goes 350 ms after the pointer leaves the button and the list. A click opens it to stay (until a pick,
+  Escape, a click outside or a second click), and the keyboard opens it too (Enter, Space or Down on the button; Up
+  and Down move, Enter picks, Escape closes). A list closed with the pointer still on the button stays closed until
+  the pointer leaves the button (review of PR 28, 1); the press-outside area leaves the button out, so the button
+  keeps its hover and takes the second click itself. The tooltip "Terminal position: <place>" shows only then, while
+  the pointer rests on the button with the list shut (review of PR 28, 4: on a plain hover the list opens at 150 ms,
+  before any tooltip could). The list is drawn inside the panel under the header, so the page's own window never
+  hides it and no still is needed; in a panel too low for the column it is a row of four. The same button and list
+  are in the detached window, whose Right, Bottom or Left docks it again. The button's tooltip is the detached
+  window's own bubble there.
 
 Tests:
 - Unit: `keymap.rs` (the key changed and back; names round trip; the refusals), `term_prefs.rs` (defaults, each choice's
@@ -1493,17 +1500,22 @@ Tests:
   choice numbers match the page), `shell.rs` (the sections share one page, the cog closes any, a deep link and Ctrl+,),
   `e2e.rs` (the new commands read).
 - E2E `settings-cog` (new): the cog opens the page; each section by a click on its name; the cog closes any; it opens
-  on the last section; Ctrl+, closes; the `shield` and `extensions` commands open their sections and Ctrl+, closes
+  on the last section (Ad blocking, then Terminal; Ctrl+, on Extensions after its command); Ctrl+, closes; the `shield` and `extensions` commands open their sections and Ctrl+, closes
   them; a narrow window lists the sections in a row.
 - E2E `settings-term-key` (new): Change, Escape; Ctrl+T and K refused with reasons (no tab opened); Ctrl+Shift+K taken
   and saved; it opens the terminal through the window's key handler, Ctrl+` no longer does, it hides the panel from
-  the panel's own key handler, from the page's key path and in the detached window; Reset brings Ctrl+` back, saved.
+  the panel's own key handler, through the app's key command and in the detached window; Reset brings Ctrl+` back,
+  saved.
 - E2E `settings-term-start` (new): a custom command (`echo` of a mark) saved and shown; the tab open before is left
-  alone; a new tab prints the mark; a command that is not found leaves a shell that answers; Shell only starts plain.
+  alone; a new tab prints the mark; a command that is not found is typed, the shell's error names it, and the shell
+  answers; Shell only (with another marked command still saved) starts plain after a 1.2 s wait.
 - E2E `term-dock-list` (new): the list opens on a resting pointer, inside the panel, and goes when the pointer leaves;
   a click keeps it; Bottom, Left, Right and Detached each move the panel; the detached window's list docks it at the
-  right; Down and Enter pick Bottom; Escape closes; the shell lives through it all.
-- E2E changed: `layout-small` (the dock list, not chips; three pinned buttons fit in the sidebar's top now),
+  right; Down and Enter pick Bottom; Escape closes; with the pointer left on the button (`click-at` with `stay`),
+  Escape and a second click close the list and it stays closed 450 ms; once the pointer left, a hover opens it again;
+  the shell lives through it all.
+- E2E changed: `layout-small` (the dock list, not chips; all three pinned buttons in the sidebar's top at the least
+  window size, pinned),
   `tip-no-grey` (the toolbar's tooltips are Downloads, Terminal and Settings).
 
 Known gaps:
@@ -1512,12 +1524,16 @@ Known gaps:
   typed bytes are checked instead.
 - The dock list is a list in the panel, not a popup: in a very narrow panel it is cut to the panel's width.
 - A recorded key is read from what Slint reports; a key Slint does not name (some OEM keys) cannot be picked.
+- A remapped key through the page's own key hook (WebView2) is not driven by the e2e: `settings-term-key` sends it
+  through the app's key command. The hook reads the same `chord_of`, which the unit test drives through the
+  process-wide key.
 
 Acceptance checks:
 - The gates of build rule 11 pass, the four new scenarios with the rest of the suite.
 - Max: the cog opens the settings page; the extensions and ad blocking pages are its sections; a new terminal key
   works everywhere; new terminal tabs start Claude when picked; the dock button's list opens on hover and moves the
   panel, detached included.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1538,8 +1554,12 @@ Acceptance checks:
 - PR 27: the glow is now a see-through haze (at most half opaque at the edge). Max to say if it should be stronger or
   weaker on light pages, and if three times is the right pointer size (one constant each).
 - PR 28: the settings page's sections, the cog and the dock list were built in code, not through mockups: Max to say
-  if the look stands. The refused keys for the terminal include Ctrl+A/C/V/X/Y/Z (copy and paste) and Alt+F4, Alt+Tab,
-  Alt+Space; Max to say if any should be allowed.
+  if the look stands. The refused keys for the terminal include Ctrl+A/C/V/X/Y/Z (copy and paste), Ctrl with the
+  arrows, Home, End, Delete and Insert, Ctrl+Shift+F, Alt+F4, Alt+Tab and Alt+Space; Max to say if any should be
+  allowed. The page's own Ctrl+0, Ctrl+-, Ctrl+P and Ctrl+S (zoom, print, save) are still allowed, and the key would
+  take them from every page: Max to say if they should be refused too (review of PR 28, 3). A panel too narrow for
+  "+" (under 100 px of header slot) has no New-tab control, and the Hide chip is gone (the close button and the key
+  remain): Max to say if that stands.
 
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)

@@ -5,7 +5,8 @@
 //! on hover with those options", and "detach included").
 //!
 //! - `settings-cog`: a click on the title bar's cog opens the settings page; its sections (General, Terminal,
-//!   Extensions, Ad blocking) each show by a click on the section's name; a click on the cog closes any of them.
+//!   Extensions, Ad blocking) each show by a click on the section's name; a click on the cog closes any of them, and
+//!   opens the page again at the section shown last.
 //!   The old ways in still work: the `shield` and `extensions` commands (the pages' deep links) open their
 //!   sections, and Ctrl+, closes from there. A narrow window puts the sections in a row across the top.
 //! - `settings-term-key`: the Terminal section's Change waits for keys pressed through the window: a browser key
@@ -29,7 +30,7 @@ use serde_json::{Value, json};
 use crate::layout::{dock_item, resize};
 use crate::pages::shots_dir;
 use crate::tabs::{WAIT, check};
-use crate::term::{has_row, open, run_line, shell_ready, start, term};
+use crate::term::{has_row, open, run_line, screen, shell_ready, start, term};
 use crate::{Ctx, Run};
 
 const SHELL_WAIT: Duration = Duration::from_secs(90);
@@ -128,11 +129,28 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
             && settings(s)["any"] == false
             && s["overlay"]["phase"] == "live"
     })?;
-    // The cog opens on the section the settings page had (Terminal).
+    // The cog opens on the section shown last (Ad blocking), and on Terminal once that was the last.
     click(&mut run, at)?;
-    run.wait_for("the settings page on its last section", WAIT, |s| {
-        s["internal_page"] == "Settings" && settings(s)["section"] == 1
+    run.wait_for(
+        "the settings page on its last section (Ad blocking)",
+        WAIT,
+        |s| {
+            s["internal_page"] == "Shield"
+                && settings(s)["section"] == 3
+                && settings(s)["any"] == true
+        },
+    )?;
+    section(&mut run, 1, "Settings")?;
+    click(&mut run, at)?;
+    run.wait_for("the cog closed the Terminal section", WAIT, |s| {
+        s["internal_page"].is_null() && settings(s)["any"] == false
     })?;
+    click(&mut run, at)?;
+    run.wait_for(
+        "the settings page on its last section (Terminal)",
+        WAIT,
+        |s| s["internal_page"] == "Settings" && settings(s)["section"] == 1,
+    )?;
     run.key("ctrl+comma")?;
     run.wait_for("Ctrl+, closed it", WAIT, |s| s["internal_page"].is_null())?;
     // The deep links: the shield's and the extensions' own ways in, and Ctrl+, closes from either.
@@ -152,11 +170,14 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
             s["internal_page"].is_null() && settings(s)["any"] == false
         })?;
     }
-    // A narrow window: the sections in a row across the top, the page under it.
+    // A narrow window: the sections in a row across the top, the page under it. Ctrl+, opens the section shown
+    // last (Extensions, by its command above).
     resize(&mut run, 560.0, 560.0)?;
     run.key("ctrl+comma")?;
     let s = run.wait_for("the settings page in a narrow window", WAIT, |s| {
-        s["internal_page"] == "Settings" && settings(s)["across"] == true
+        s["internal_page"] == "Extensions"
+            && settings(s)["section"] == 2
+            && settings(s)["across"] == true
     })?;
     check(
         f(&settings(&s)["nav_step"][0]) > 0.0 && f(&settings(&s)["nav_step"][1]) == 0.0,
@@ -299,7 +320,8 @@ pub fn term_key(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("Ctrl+Shift+K in the panel hid it", WAIT, |s| {
         term(s)["open"] == false
     })?;
-    // From the page's key path too (the app's chord), and in the detached window.
+    // Through the app's key command too (the e2e's own key path; the page's key hook is not driven here, it shares
+    // `chord_of`: a known gap in plan.md), and in the detached window.
     run.key("ctrl+shift+k")?;
     run.wait_for("Ctrl+Shift+K opened it again", WAIT, |s| {
         term(s)["open"] == true
@@ -383,20 +405,37 @@ pub fn term_start(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("a new tab ran the start command", SHELL_WAIT, |s| {
         tab_count(s) == 2 && has_row(s, mark)
     })?;
-    // A command that is not found: the shell stays and answers.
-    run.cmd(json!({"do": "term-start", "index": 3, "command": "fb-no-such-command-28"}))?;
+    // A command that is not found: it is typed (the shell's error names it), and the shell stays and answers.
+    let missing = "fb-no-such-command-28";
+    run.cmd(json!({"do": "term-start", "index": 3, "command": missing}))?;
     run.cmd(json!({"do": "term-new-tab"}))?;
-    run.wait_for("a third tab, its shell up", SHELL_WAIT, |s| {
-        tab_count(s) == 3 && shell_ready(s)
-    })?;
+    // Two rows name it: the line it was typed on and the shell's error under it.
+    run.wait_for(
+        "a third tab, its shell up, the missing command typed and refused",
+        SHELL_WAIT,
+        |s| {
+            tab_count(s) == 3
+                && shell_ready(s)
+                && screen(s).iter().filter(|r| r.contains(missing)).count() >= 2
+        },
+    )?;
     run_line(&mut run, "echo fb-still-here", "fb-still-here")?;
-    // Shell only again: a new tab runs nothing.
+    // Shell only again, with a custom command that would print a mark of its own still saved: a new tab runs
+    // nothing, given time to have run it.
+    let plain_mark = "fb-plain-28";
+    run.cmd(json!({"do": "term-start", "index": 3, "command": format!("echo {plain_mark}")}))?;
     run.cmd(json!({"do": "term-start", "index": 0}))?;
     run.cmd(json!({"do": "term-new-tab"}))?;
-    let s = run.wait_for("a fourth tab, plain", SHELL_WAIT, |s| {
+    run.wait_for("a fourth tab, plain", SHELL_WAIT, |s| {
         tab_count(s) == 4 && shell_ready(s)
     })?;
-    check(!has_row(&s, mark), "a plain tab ran no start command", &s)?;
+    std::thread::sleep(Duration::from_millis(1200));
+    let s = run.cmd(json!({"do": "still-hold", "ms": 0}))?;
+    check(
+        !has_row(&s, plain_mark) && !has_row(&s, mark),
+        "a plain tab ran no start command",
+        &s,
+    )?;
     run.quit()
 }
 
@@ -420,6 +459,17 @@ fn open_list(run: &mut Run, what: &str) -> Result<Value, String> {
     let s = run.state().ok_or("no state")?;
     click(run, middle(&s["layout"]["dock_chip"]))?;
     run.wait_for(&format!("{what}: the list open"), WAIT, |s| menu_w(s) > 0.0)
+}
+
+/// The list, closed with the pointer still on the button, stays closed past the hover's wait (150 ms).
+fn stays_closed(run: &mut Run, when: &str) -> Result<(), String> {
+    std::thread::sleep(Duration::from_millis(450));
+    let s = run.cmd(json!({"do": "still-hold", "ms": 0}))?;
+    check(
+        menu_w(&s) <= 0.0,
+        &format!("the list stays closed {when} with the pointer on the button"),
+        &s,
+    )
 }
 
 /// `term-dock-list`.
@@ -512,6 +562,32 @@ pub fn dock_list(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "press", "key": "escape"}))?;
     let s = run.wait_for("Escape closed the list", WAIT, |s| menu_w(s) <= 0.0)?;
     check(term(&s)["place"] == "bottom", "Escape moved nothing", &s)?;
+    // Closed with the pointer still on the button (a click that leaves the pointer there): the list stays closed
+    // past the hover's 150 ms wait, after Escape and after a second click.
+    let s = run.state().ok_or("no state")?;
+    let (bx, by) = middle(&s["layout"]["dock_chip"]);
+    let (px, py) = middle(&s["layout"]["page"]);
+    let click_stay =
+        |run: &mut Run| run.cmd(json!({"do": "click-at", "x": bx, "y": by, "stay": true}));
+    click_stay(&mut run)?;
+    run.wait_for("the list open, the pointer on the button", WAIT, |s| {
+        menu_w(s) > 0.0
+    })?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("Escape closed the list again", WAIT, |s| menu_w(s) <= 0.0)?;
+    stays_closed(&mut run, "after Escape")?;
+    click_stay(&mut run)?;
+    run.wait_for("the list open by a click", WAIT, |s| menu_w(s) > 0.0)?;
+    click_stay(&mut run)?;
+    run.wait_for("a second click closed the list", WAIT, |s| menu_w(s) <= 0.0)?;
+    stays_closed(&mut run, "after a second click")?;
+    // Once the pointer has left the button, resting on it opens the list again.
+    run.cmd(json!({"do": "hover-at", "x": px, "y": py}))?;
+    std::thread::sleep(Duration::from_millis(300));
+    run.cmd(json!({"do": "hover-at", "x": bx, "y": by}))?;
+    run.wait_for("the list on hover again", WAIT, |s| menu_w(s) > 0.0)?;
+    run.cmd(json!({"do": "hover-at", "x": px, "y": py}))?;
+    run.wait_for("the hover's list gone", WAIT, |s| menu_w(s) <= 0.0)?;
     // The shell lived through every move.
     run_line(&mut run, "echo fb-dock-ok", "fb-dock-ok")?;
     println!("  shots in {}", dir.display());

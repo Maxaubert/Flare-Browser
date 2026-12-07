@@ -247,10 +247,12 @@ export component AppWindow inherits Window {
     in property <bool> key-note-error;
     in property <int> term-start;
     in-out property <string> term-command;
+    in property <string> start-note;
     callback key-record(bool);
     callback key-reset();
     callback start-picked(int);
     callback command-edited(string);
+    callback command-done(string);
     // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking), and the title bar's cog.
     callback settings-section(int);
     callback settings-clicked();
@@ -904,6 +906,8 @@ export component AppWindow inherits Window {
                         key-reset => { root.key-reset(); }
                         start-picked(i) => { root.start-picked(i); }
                         command-edited(t) => { root.command-edited(t); }
+                        command-done(t) => { root.command-done(t); }
+                        start-note: root.start-note;
                         helper-actions: root.helper-actions;
                         helper-actions-toggled => { root.helper-actions-toggled(); }
                         helper-glow: root.helper-glow;

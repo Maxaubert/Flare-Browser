@@ -196,11 +196,15 @@ export component SettingsPage inherits Rectangle {
     in property <bool> key-note-error;
     in property <int> term-start;
     in-out property <string> term-command;
+    // A failed save of the start choice, said under "Start with" in red ("" when none).
+    in property <string> start-note;
     // Change (true: wait for keys) or Cancel (false).
     callback key-record(bool);
     callback key-reset();
     callback start-picked(int);
+    // The command field: each edit (written a moment later), and Enter (written now).
     callback command-edited(string);
+    callback command-done(string);
     callback close();
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
@@ -317,7 +321,7 @@ export component SettingsPage inherits Rectangle {
                                     accessible-label: root.recording ? "Waiting for the new keys" : "The terminal's key: " + root.term-key;
                                     cap := Text {
                                         text: root.recording ? "Press keys" : root.term-key;
-                                        font-family: root.recording ? Theme.font-ui : "Consolas";
+                                        font-family: root.recording ? Theme.font-ui : Theme.font-mono;
                                         font-size: 12.5px;
                                         font-weight: 600;
                                         color: root.recording ? Theme.accent-hi : Theme.text;
@@ -349,7 +353,9 @@ export component SettingsPage inherits Rectangle {
                         border-color: Theme.divider;
                         StackRow {
                             title: "Start with";
-                            line: root.term-start == 1 ? "Each new tab runs claude in its shell, with Flare Browser's helper: Claude can read and use the page in front."
+                            line-error: root.start-note != "";
+                            line: root.start-note != "" ? root.start-note
+                                : root.term-start == 1 ? "Each new tab runs claude in its shell, with Flare Browser's helper: Claude can read and use the page in front."
                                 : root.term-start == 2 ? "Each new tab runs codex in its shell."
                                 : root.term-start == 3 ? "Each new tab runs this command in its shell, as if you typed it."
                                 : "Each new tab opens the shell only.";
@@ -379,7 +385,7 @@ export component SettingsPage inherits Rectangle {
                                     placeholder: "A command, as you would type it";
                                     text <=> root.term-command;
                                     edited(t) => { root.command-edited(t); }
-                                    accepted(t) => { root.command-edited(t); }
+                                    accepted(t) => { root.command-done(t); }
                                     escape => { root.close(); }
                                 }
                                 Text {

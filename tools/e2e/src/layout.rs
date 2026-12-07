@@ -613,6 +613,7 @@ fn check_dock_menu(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> 
     )?;
     Ok(())
 }
+
 /// Installs the extension at `path` through the extensions page's field and its dialog's own Add button (the page is
 /// open), and waits until it is the `n`th, pinned to the toolbar.
 fn install(run: &mut Run, path: &str, n: usize) -> Result<(), String> {
@@ -808,12 +809,13 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
         }
         if name == "min" {
             // The sidebar's top holds what fits (PR 28: three tools since the cog took the shield's and the
-            // extensions' places, so three pinned buttons fit): at least two. One left out opens no popup from its
-            // place (another button sits there).
+            // extensions' places, so all three pinned buttons fit; pinned so a layout change shows here). One left
+            // out (more pinned than fit) opens no popup from its place (another button sits there).
             check(
-                shown >= 2,
+                shown == pinned.min(3),
                 &format!(
-                    "{name}: {shown} of {pinned} pinned buttons shown in the sidebar's top, want 2 or more"
+                    "{name}: {shown} of {pinned} pinned buttons shown in the sidebar's top, want {}",
+                    pinned.min(3)
                 ),
                 &s,
             )?;

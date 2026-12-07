@@ -186,7 +186,7 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
             x = next.max(x + 8.0);
         }
     }
-    for want in ["Settings (Ctrl+,)", "Downloads"] {
+    for want in ["Settings (Ctrl+,)", "Downloads", "Terminal (Ctrl+`)"] {
         check(
             seen.iter().any(|t| t == want),
             &format!("the \"{want}\" icon's tooltip showed ({seen:?})"),

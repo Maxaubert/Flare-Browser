@@ -248,10 +248,12 @@ pub enum Cmd {
     /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
     ExtGet,
     /// A left click through the window at a logical point (`"x"`, `"y"`), whatever is drawn there: its TouchArea and
-    /// callback run as for the person's click, then the pointer leaves the window (review of PR 20).
+    /// callback run as for the person's click, then the pointer leaves the window (review of PR 20). With `"stay":
+    /// true` the pointer stays on the point (review of PR 28: a list closed with the pointer still on its button).
     ClickAt {
         x: i32,
         y: i32,
+        stay: bool,
     },
     /// The pointer onto the window's point (x, y), logical pixels, resting there (a tooltip comes), no click: it leaves
     /// the window first, as `ext-hover` does (PR 23).
@@ -585,6 +587,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "click-at" => Cmd::ClickAt {
             x: i32::try_from(v["x"].as_i64()?).ok()?,
             y: i32::try_from(v["y"].as_i64()?).ok()?,
+            stay: v["stay"].as_bool().unwrap_or(false),
         },
         "hover-at" => Cmd::HoverAt {
             x: i32::try_from(v["x"].as_i64()?).ok()?,
@@ -1567,7 +1570,25 @@ mod tests {
     fn the_point_commands_need_their_point() {
         assert_eq!(
             parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":-4}"#),
-            Some((3, Cmd::ClickAt { x: 10, y: -4 }))
+            Some((
+                3,
+                Cmd::ClickAt {
+                    x: 10,
+                    y: -4,
+                    stay: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":4,"stay":true}"#),
+            Some((
+                3,
+                Cmd::ClickAt {
+                    x: 10,
+                    y: 4,
+                    stay: true
+                }
+            ))
         );
         assert_eq!(parse_cmd(r#"{"id":4,"do":"click-at","x":10}"#), None);
         assert_eq!(

@@ -300,8 +300,10 @@ pub enum KeyRefusal {
     Unnamed,
     /// The browser already uses it.
     Browser(Chord),
-    /// Windows or the usual editing keys use it (copy, paste, Alt+F4 and the like).
+    /// Windows or the usual editing keys use it (copy, paste, word moves, Alt+F4 and the like).
     Reserved,
+    /// The terminal panel's own find (Ctrl+Shift+F).
+    PanelFind,
 }
 
 impl KeyRefusal {
@@ -318,7 +320,12 @@ impl KeyRefusal {
                     .to_string()
             }
             KeyRefusal::Browser(c) => format!("{name} is the browser's key for {}.", c.what()),
-            KeyRefusal::Reserved => format!("{name} is kept for Windows and for copy and paste."),
+            KeyRefusal::Reserved => {
+                format!(
+                    "{name} is kept for Windows and for editing (copy, paste, moving by words)."
+                )
+            }
+            KeyRefusal::PanelFind => format!("{name} is the terminal's key for find."),
         }
     }
 }
@@ -338,9 +345,18 @@ pub fn check_terminal_key(k: &Key) -> Result<(), KeyRefusal> {
     if let Some(c) = fixed_chord(k) {
         return Err(KeyRefusal::Browser(c));
     }
+    // The terminal panel's find: the app's key handler runs first, so the panel would never see it.
+    if k.vk == vk::F && k.ctrl && k.shift {
+        return Err(KeyRefusal::PanelFind);
+    }
     let reserved = match k.vk {
         // Copy, cut, paste, select all, undo and redo, with Shift too (the terminal's copy and paste).
         vk::A | vk::C | vk::V | vk::X | vk::Y | vk::Z => k.ctrl,
+        // Moving and selecting by words and to the ends, deleting a word, Ctrl+Insert's copy (the app takes its key
+        // everywhere, so these would stop working in every field and page).
+        vk::LEFT | vk::RIGHT | vk::UP | vk::DOWN | vk::HOME | vk::END | vk::DELETE | vk::INSERT => {
+            k.ctrl
+        }
         // Alt+F4 closes the window, Alt+Tab, Alt+Esc and Ctrl+Esc are Windows', Alt+Space the window's menu.
         vk::F4 | vk::TAB | vk::SPACE => k.alt,
         vk::ESCAPE => true,
@@ -633,6 +649,15 @@ mod tests {
         ] {
             assert_eq!(unpack(pack(key)), key);
         }
+        // Through the process-wide key, as the windows and the page hook read it (nextest runs each test in a
+        // process of its own, so the change is seen by no other test), and back.
+        set_terminal_key(k);
+        assert_eq!(terminal_key(), k);
+        assert_eq!(chord_of(&k), Some(Chord::Terminal));
+        assert_eq!(chord_of(&ctrl(vk::OEM_3)), None);
+        set_terminal_key(DEFAULT_TERMINAL_KEY);
+        assert_eq!(chord_of(&ctrl(vk::OEM_3)), Some(Chord::Terminal));
+        assert_eq!(chord_of(&k), None);
     }
 
     #[test]
@@ -722,9 +747,26 @@ mod tests {
             Key::new(vk::TAB, false, false, true),
             Key::new(vk::SPACE, false, false, true),
             ctrl(vk::ESCAPE),
+            // Word moves and selections, to the ends, delete a word, Ctrl+Insert (review of PR 28, 3).
+            ctrl(vk::LEFT),
+            Key::new(vk::RIGHT, true, true, false),
+            ctrl(vk::UP),
+            ctrl(vk::DOWN),
+            Key::new(vk::HOME, true, true, false),
+            ctrl(vk::END),
+            ctrl(vk::DELETE),
+            ctrl(vk::INSERT),
         ] {
             assert_eq!(ok(k), Err(KeyRefusal::Reserved), "{k:?}");
         }
+        // The terminal panel's own find; Ctrl+F stays the browser's.
+        assert_eq!(
+            ok(Key::new(vk::F, true, true, false)),
+            Err(KeyRefusal::PanelFind)
+        );
+        assert_eq!(ok(ctrl(vk::F)), Err(KeyRefusal::Browser(Chord::Find)));
+        // The arrows with Alt alone stay free where the browser has no use for them.
+        assert_eq!(ok(Key::new(vk::UP, false, false, true)), Ok(()));
         // Every refusal says something, the browser's names the key and what it does.
         let m = KeyRefusal::Browser(Chord::NewTab).message(&ctrl(vk::T));
         assert_eq!(m, "Ctrl+T is the browser's key for a new tab.");
