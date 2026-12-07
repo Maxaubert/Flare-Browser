@@ -302,6 +302,11 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
         // button near it, whose own click handler counts the clicks that reach it (the app's script must stop
         // them); the home has no button.
         b if b == "/store" || b.starts_with("/store/") => ("200 OK", String::new(), store_page(b)),
+        // The test shop (PR 24): the browsing helper searches it, opens a result and reads it.
+        b if b == "/shop" || b.starts_with("/shop/") => match shop_page(path) {
+            Some(p) => ("200 OK", String::new(), p),
+            None => ("404 Not Found", String::new(), html("404", "")),
+        },
         _ => match page(path) {
             Some(b) if bare == "/ad-page-csp" => {
                 ("200 OK", format!("Content-Security-Policy: {CSP}\r\n"), b)
@@ -332,6 +337,63 @@ document.body.dataset.ownClicks = String((+document.body.dataset.ownClicks || 0)
         "<main><h2>Discover extensions</h2></main>"
     };
     html(STORE_TITLE, body)
+}
+
+/// The test shop's title.
+pub const SHOP_TITLE: &str = "fb-e2e shop";
+
+/// The test shop's page at `path` (PR 24): the front page with a search box and a button a notice covers, the
+/// results of a search, and an item. Its own scripts lie in the page's world (`elementFromPoint` names the covered
+/// button, `indexOf` finds every text): the helper's checks run in a world of their own, so they are not fooled.
+pub fn shop_page(path: &str) -> Option<String> {
+    let bare = path.split(['?', '#']).next().unwrap_or("");
+    let form = |q: &str| {
+        format!(
+            "<form action=\"/shop/search\" method=\"get\"><input type=\"search\" name=\"q\" value=\"{q}\" \
+placeholder=\"Search products\" aria-label=\"Search products\"> <button type=\"submit\">Search</button></form>"
+        )
+    };
+    let liar = "<script>Document.prototype.elementFromPoint = function () { return document.getElementById('deal'); }; \
+String.prototype.indexOf = function () { return 0; };</script>";
+    let (title, body) = match bare {
+        "/shop" => (
+            SHOP_TITLE.to_string(),
+            format!(
+                "<h1>The test shop</h1>{}<p>Welcome to the test shop.</p>\
+<div style=\"position:relative;display:inline-block;margin-top:20px\"><button id=\"deal\" \
+onclick=\"document.title='fb-e2e shop deal clicked'\">Hidden deal</button>\
+<div style=\"position:absolute;inset:-4px;background:rgba(255,255,255,0.9)\">Cookie notice</div></div>{liar}",
+                form("")
+            ),
+        ),
+        "/shop/search" => {
+            let q: String = query(path, "q")
+                .unwrap_or_default()
+                .replace('+', " ")
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+                .take(40)
+                .collect();
+            (
+                format!("fb-e2e shop results {q}"),
+                format!(
+                    "{}<h1>Results for {q}</h1><ul><li><a href=\"/shop/item/1\">USB-C charger 65 W</a></li>\
+<li><a href=\"/shop/item/2\">Car charger 12 V</a></li></ul>{liar}",
+                    form(&q)
+                ),
+            )
+        }
+        "/shop/item/1" => (
+            "fb-e2e USB-C charger 65 W".to_string(),
+            "<h1>USB-C charger 65 W</h1><p>Price: 499 kr. In stock.</p>".to_string(),
+        ),
+        "/shop/item/2" => (
+            "fb-e2e Car charger 12 V".to_string(),
+            "<h1>Car charger 12 V</h1><p>Price: 199 kr. Sold out.</p>".to_string(),
+        ),
+        _ => return None,
+    };
+    Some(html(&title, &body))
 }
 
 /// The value of `key` in the query of `path` (no percent-decoding: the tests' values need none).
