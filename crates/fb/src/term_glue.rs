@@ -49,7 +49,44 @@ pub struct TermUi {
     painted_detached: Option<bool>,
     /// The browsing helper (PR 18): started at the first open.
     pub helper: crate::helper_host::Host,
+    /// The hidden system caret magnifiers follow (PR 27).
+    caret: CaretGlue,
 }
+
+/// The terminal's system caret (PR 27, `term_caret.rs`): the plan of calls, the window that has the caret, the hold.
+#[derive(Debug, Default)]
+struct CaretGlue {
+    plan: fb_win::system_caret::CaretPlan,
+    /// The window the caret was made in (the main window or the detached one), while one exists.
+    hwnd: Option<isize>,
+    follower: crate::term_caret::CaretFollower,
+    /// The tab the hold is for (a new tab in front starts a new hold).
+    tab: Option<u64>,
+    /// The grid's columns and rows at the last tick (a resize lets the hold go).
+    dims: (usize, usize),
+    /// The cell (view row, column) and the place (client x, y, height, device px) last given, for the e2e.
+    cell: Option<(usize, usize)>,
+    rect: Option<(i32, i32, i32)>,
+    /// The place given at the last sync.
+    last: Option<(i32, i32, i32)>,
+    /// The error of the last calls made (0: they all ran), for the e2e.
+    error: u32,
+    /// The last call that failed, how many batches failed, and how often Windows took the caret away (for the e2e).
+    fail: Option<fb_win::system_caret::CaretFail>,
+    fails: u32,
+    lost: u32,
+    /// No call before this, after a failure (a failing call is not made again every tick).
+    retry_at: Option<Instant>,
+    /// The failure last logged (the call's kind and the error), so one cause logs once.
+    logged: Option<(std::mem::Discriminant<fb_win::system_caret::CaretOp>, u32)>,
+    /// Ticks counted, for the check that the caret is still there.
+    ticks: u32,
+}
+
+/// The pause after a failed caret call before it is tried again.
+const CARET_RETRY: Duration = Duration::from_millis(200);
+/// Every this many ticks the caret Windows has is compared with the plan.
+const CARET_CHECK_TICKS: u32 = 4;
 
 impl TermUi {
     pub fn new(profile: &Path) -> Self {
@@ -69,6 +106,7 @@ impl TermUi {
             window_styled: false,
             painted_detached: None,
             helper: crate::helper_host::Host::new(profile),
+            caret: CaretGlue::default(),
         }
     }
 }
@@ -229,6 +267,8 @@ impl Ctl {
             t.mark_dirty();
         }
         self.term.painted_detached = None;
+        // A hidden panel lets go of the caret now; a moved one takes it to its new window.
+        self.sync_caret();
         self.write_state();
     }
 
@@ -349,7 +389,10 @@ impl Ctl {
             return;
         };
         if self.e2e {
-            fb_win::window_park::make_unfocusable(hwnd);
+            // Under `--e2e-focus` (a hidden desktop) it takes the keys for real, as the main window does.
+            if !self.real_focus {
+                fb_win::window_park::make_unfocusable(hwnd);
+            }
             fb_win::window_park::park(hwnd);
         } else {
             fb_win::dwm::set_immersive_dark(hwnd, true);
@@ -364,11 +407,19 @@ impl Ctl {
             return;
         }
         if let Some(w) = self.term.window.as_ref() {
+            if self.real_focus
+                && let Some(h) = hwnd_of_window(w.window())
+            {
+                // SAFETY: SetFocus on our own live window, from its own thread.
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(h as *mut _);
+                }
+            }
             w.invoke_focus_term();
             return;
         }
         if let Some(app) = self.app.upgrade() {
-            if !self.e2e {
+            if self.real_focus {
                 // SAFETY: SetFocus on our own live window, from its own thread.
                 unsafe {
                     windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.hwnd as *mut _);
@@ -378,8 +429,14 @@ impl Ctl {
         }
     }
 
-    /// The panel's timer: ended shells close their tabs, a changed screen is painted, a due settings write runs.
+    /// The panel's timer: ended shells close their tabs, a changed screen is painted, a due settings write runs, and
+    /// the magnifiers' caret follows the cursor.
     pub(crate) fn term_tick(&mut self) {
+        self.term_tick_inner();
+        self.sync_caret();
+    }
+
+    fn term_tick_inner(&mut self) {
         let now = Instant::now();
         self.style_term_window();
         if self.term.settings_due.is_some_and(|t| now >= t) {
@@ -541,6 +598,10 @@ impl Ctl {
         };
         let was_find = panel.find_open;
         let taken = panel.key(text, ctrl, shift, alt);
+        if taken {
+            // A key opens the caret hold's window: its echo holds the caret on the line being typed.
+            self.term.caret.follower.on_key(crate::term_caret::now_ms());
+        }
         if panel.find_open && !was_find {
             match self.term.window.as_ref() {
                 Some(w) => {
@@ -669,7 +730,190 @@ impl Ctl {
         if let Some(w) = self.term.window.take() {
             let _ = w.hide();
         }
+        // The caret goes (not synced: with the detached window gone a sync would make one in the main window).
+        let c = &mut self.term.caret;
+        if let Some(old) = c.hwnd.take() {
+            fb_win::system_caret::apply(old, &c.plan.focus(false));
+        }
+        c.cell = None;
+        c.rect = None;
         self.term.helper.stop();
+    }
+
+    /// The hidden system caret at the cursor's cell, in the window that shows the panel, while the terminal has the
+    /// keys there (Slint's focus on the body, and Windows' focus on that window: never while the page, the address
+    /// bar or the find row has them). Destroyed otherwise. A plain e2e run's window is never focused (it is parked
+    /// and unfocusable), so there Slint's focus alone counts, and Windows still keeps and reports the caret.
+    ///
+    /// Windows can take the caret away with no call of ours (seen at start-up in a plain e2e run: the caret made,
+    /// then gone a few ticks later, so the next `SetCaretPos` failed with error 5, access denied, as there was no
+    /// caret to move). So a failed call is not taken as done: the plan forgets the caret and it is made again after
+    /// [`CARET_RETRY`], and every [`CARET_CHECK_TICKS`] ticks the caret Windows has is compared with the plan.
+    pub(crate) fn sync_caret(&mut self) {
+        let want = self.caret_want();
+        // The e2e state is written again when the caret moved or went (a focus change prints nothing).
+        if self.hook.is_some()
+            && want.map(|w| (w.0, w.1)) != self.term.caret.hwnd.zip(self.term.caret.last)
+        {
+            self.term.state_owed = true;
+        }
+        self.term.caret.last = want.map(|w| w.1);
+        let c = &mut self.term.caret;
+        if let Some(old) = c.hwnd
+            && want.map(|w| w.0) != Some(old)
+        {
+            fb_win::system_caret::apply(old, &c.plan.focus(false));
+            c.hwnd = None;
+        }
+        let Some((hwnd, (x, y, h))) = want else {
+            c.cell = None;
+            c.rect = None;
+            return;
+        };
+        c.hwnd = Some(hwnd);
+        let now = Instant::now();
+        if c.retry_at.is_some_and(|t| now < t) {
+            return;
+        }
+        // Windows can take the caret away with no call of ours failing (a focus change in the input queue the page's
+        // WebView2 shares): checked every few ticks, and made again when it is gone.
+        c.ticks = c.ticks.wrapping_add(1);
+        if c.plan.made()
+            && c.ticks.is_multiple_of(CARET_CHECK_TICKS)
+            && fb_win::system_caret::read_own().map(|o| o.0) != Some(hwnd)
+        {
+            c.lost += 1;
+            c.plan.failed();
+        }
+        let mut ops = c.plan.focus(true);
+        ops.extend(c.plan.place(x, y, h));
+        if ops.is_empty() {
+            return;
+        }
+        match fb_win::system_caret::apply(hwnd, &ops) {
+            None => {
+                c.error = 0;
+                c.retry_at = None;
+            }
+            Some(f) => {
+                // Not done: the plan forgets the caret, and the next try (after a pause) makes it again.
+                c.plan.failed();
+                c.retry_at = Some(now + CARET_RETRY);
+                c.fails += 1;
+                let what = (std::mem::discriminant(&f.op), f.code);
+                if c.logged != Some(what) {
+                    c.logged = Some(what);
+                    let (owner, me) = fb_win::system_caret::threads_of(hwnd);
+                    log::warn!(
+                        "the terminal's caret: {:?} failed ({}); window thread {owner}, this thread {me}, keys here {}",
+                        f.op,
+                        f.code,
+                        fb_win::system_caret::has_focus(hwnd)
+                    );
+                }
+                c.error = f.code;
+                c.fail = Some(f);
+            }
+        }
+    }
+
+    /// Where the caret goes now: the window and the cell's place in its client area. The hold reads the tab's
+    /// cursor stops every tick, shown or not.
+    fn caret_want(&mut self) -> Option<(isize, (i32, i32, i32))> {
+        use crate::term_caret::{body_origin, caret_rect, hold_stops, now_ms, view_row};
+        let term = &mut self.term;
+        let panel = term.panel.as_ref()?;
+        let tab = panel.active_tab()?;
+        let stops = tab.take_cursor_stops();
+        let (cursor, offset, alt, cols, rows) = {
+            let e = tab.emu();
+            let (line, col) = e.cursor();
+            (
+                fb_term::caret_hold::CaretPos {
+                    line: i64::from(line),
+                    x: i64::try_from(col).unwrap_or(0),
+                },
+                e.display_offset(),
+                e.mode().alt_screen,
+                e.cols(),
+                e.view_rows(),
+            )
+        };
+        let c = &mut term.caret;
+        if c.tab != Some(tab.id) {
+            c.follower = crate::term_caret::CaretFollower::new();
+            c.tab = Some(tab.id);
+        }
+        let resized = std::mem::replace(&mut c.dims, (cols, rows)) != (cols, rows);
+        c.follower.on_stops(&hold_stops(&stops));
+        let held = c
+            .follower
+            .on_frame(cursor, resized || offset > 0 || alt, now_ms());
+        if !term.dock.open || tab.ended() {
+            return None;
+        }
+        let (hwnd, focused, (bx, by), scale) = match term.window.as_ref() {
+            Some(w) => (
+                hwnd_of_window(w.window())?,
+                w.get_term_focused(),
+                (w.get_body_x(), w.get_body_y()),
+                w.window().scale_factor(),
+            ),
+            None => {
+                let app = self.app.upgrade()?;
+                (
+                    self.hwnd,
+                    app.get_term_focused(),
+                    (app.get_term_body_x(), app.get_term_body_y()),
+                    app.window().scale_factor(),
+                )
+            }
+        };
+        // Windows' focus counts only where the window takes the keys for real (a normal run, or `--e2e-focus` on a
+        // hidden desktop): a plain e2e run's parked window never has it.
+        if !focused || (self.real_focus && !fb_win::system_caret::has_focus(hwnd)) {
+            return None;
+        }
+        let row = view_row(held.line, offset, rows);
+        let col = usize::try_from(held.x.max(0))
+            .unwrap_or(0)
+            .min(cols.saturating_sub(1));
+        let rect = caret_rect(row, col, &panel.view.metrics(), body_origin(bx, by, scale));
+        c.cell = Some((row, col));
+        c.rect = Some(rect);
+        Some((hwnd, rect))
+    }
+
+    /// The e2e's view of the caret: the window it is in, the cell and its place, and the cursor as the emulator
+    /// has it (view row, column, shown).
+    fn caret_json(&self) -> serde_json::Value {
+        let c = &self.term.caret;
+        let cursor = self
+            .term
+            .panel
+            .as_ref()
+            .and_then(Panel::active_tab)
+            .map(|t| {
+                let e = t.emu();
+                let (line, col) = e.cursor();
+                let row =
+                    crate::term_caret::view_row(i64::from(line), e.display_offset(), e.view_rows());
+                serde_json::json!([row, col, e.mode().cursor_visible])
+            });
+        serde_json::json!({
+            "hwnd": c.hwnd,
+            "made": c.plan.made(),
+            "cell": c.cell.map(|(r, col)| [r, col]),
+            "rect": c.rect.map(|(x, y, h)| [x, y, h]),
+            "cursor": cursor,
+            "error": c.error,
+            "fail": c.fail.map(|f| serde_json::json!({"op": format!("{:?}", f.op), "code": f.code})),
+            "fails": c.fails,
+            "lost": c.lost,
+
+            // What Windows has for this thread's caret (its window and rectangle), read in the app.
+            "system": fb_win::system_caret::read_own().map(|(h, r)| serde_json::json!({"hwnd": h, "rect": r})),
+        })
     }
 
     /// The window that shows the panel now (the detached one, else the main one), and the close button's centre in
@@ -859,6 +1103,8 @@ impl Ctl {
             // Which ConPTY this process has loaded (none before the first open).
             "conpty": fb_term::conpty::loaded_module_path().map(|p| p.to_string_lossy().into_owned()),
             "panel": self.term.panel.as_ref().map(Panel::state_json),
+            // The hidden system caret magnifiers follow (PR 27).
+            "caret": self.caret_json(),
         })
     }
 }
