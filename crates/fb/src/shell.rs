@@ -741,6 +741,8 @@ pub struct Shell {
     clock: fn() -> i64,
     /// The bookmark the menu is open for.
     bookmark_menu: Option<i64>,
+    /// The toolbar tool whose right-click menu is open (PR 30).
+    tool_menu: Option<crate::toolbar::Tool>,
     /// The ad blocker and the shield page.
     shield: Shield,
     /// The installed extensions, their page and their buttons.
@@ -858,6 +860,7 @@ impl Shell {
             },
             clock: now_ms,
             bookmark_menu: None,
+            tool_menu: None,
             shield: Shield::default(),
             exts: Extensions::none(),
             settings_open: false,
@@ -1455,6 +1458,7 @@ impl Shell {
         self.exts.dialog_cancel();
         self.bubble = None;
         self.bookmark_menu = None;
+        self.tool_menu = None;
         self.close_ext_popup("another tab in front");
         if let Some(b) = before
             && self.has_view(b)
@@ -1604,6 +1608,7 @@ impl Shell {
             return;
         }
         self.menu = Some(id.to_string());
+        self.tool_menu = None;
         self.follow_overlay(now);
     }
 
@@ -1677,6 +1682,7 @@ impl Shell {
             (self.settings_open, "settings"),
             (self.exts.dialog_open(), "dialog"),
             (self.bookmark_menu.is_some(), "bookmark menu"),
+            (self.tool_menu.is_some(), "toolbar menu"),
             (self.bubble.is_some(), "bubble"),
         ]
         .into_iter()
@@ -1696,6 +1702,7 @@ impl Shell {
             || self.settings_open
             || self.exts.dialog_open()
             || self.bookmark_menu.is_some()
+            || self.tool_menu.is_some()
     }
 
     /// Moves the front tab's view toward what the overlays want (spec section 3).
@@ -3930,10 +3937,61 @@ impl Shell {
         self.follow_overlay(Instant::now());
     }
 
+    /// The bookmark menu closes, and the toolbar's menu with it (PR 30): every place that ends the one (a page, a
+    /// menu or the centered bar opening) ends the other too.
     pub fn close_bookmark_menu(&mut self) {
-        if self.bookmark_menu.take().is_some() {
+        let bookmark = self.bookmark_menu.take().is_some();
+        let tool = self.tool_menu.take().is_some();
+        if bookmark || tool {
             self.follow_overlay(Instant::now());
         }
+    }
+
+    /// A right click on a toolbar tool (PR 30): its menu covers the page (it reaches over the page area).
+    pub fn open_tool_menu(&mut self, tool: crate::toolbar::Tool) {
+        self.close_menu();
+        self.bookmark_menu = None;
+        self.end_suggest();
+        self.tool_menu = Some(tool);
+        self.follow_overlay(Instant::now());
+    }
+
+    /// The toolbar's menu closes (a press outside it, Escape).
+    pub fn close_tool_menu(&mut self) {
+        if self.tool_menu.take().is_some() {
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// The tool whose menu is open.
+    pub fn tool_menu(&self) -> Option<&crate::toolbar::Tool> {
+        self.tool_menu.as_ref()
+    }
+
+    /// A row of the toolbar's menu: the menu closes, and the tool and what to do are handed back (the pins are the
+    /// window's to keep).
+    pub fn tool_menu_pick(
+        &mut self,
+        item: usize,
+    ) -> Option<(crate::toolbar::Tool, crate::toolbar::MenuAct)> {
+        let tool = self.tool_menu.clone()?;
+        let act = crate::toolbar::menu(&tool).get(item).map(|(a, _)| *a);
+        self.close_tool_menu();
+        act.map(|a| (tool, a))
+    }
+
+    /// The extension of the toolbar's button at `index` (in the buttons' order).
+    pub fn ext_button_tool(&self, index: usize) -> Option<crate::toolbar::Tool> {
+        self.exts
+            .buttons()
+            .into_iter()
+            .nth(index)
+            .map(|b| crate::toolbar::Tool::Ext(b.id))
+    }
+
+    /// Pins or unpins an extension's button (the toolbar's menu, the Toolbar section's box).
+    pub fn set_ext_pinned(&mut self, id: &str, on: bool) {
+        self.exts.set_pin(id, on);
     }
 
     /// A row of the bookmark menu: the menu closes, then the row acts.
@@ -5037,6 +5095,43 @@ mod tests {
         assert!(!s.settings_shown());
         assert_eq!(s.toggle_settings(), vec![UiAct::FocusSettings]);
         assert_eq!(s.internal_page(), Some(InternalPage::Settings));
+    }
+
+    /// PR 30: a right click on a toolbar tool opens its menu over the page (the page under its still); a pick closes
+    /// it and hands back the tool and what to do; the settings page or another menu closes it too.
+    #[test]
+    fn the_toolbar_menu_covers_the_page_and_hands_back_its_pick() {
+        use crate::toolbar::{MenuAct, Tool};
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+        s.open_tool_menu(Tool::Downloads);
+        assert_eq!(s.tool_menu(), Some(&Tool::Downloads));
+        assert!(matches!(s.phase(), Phase::Capturing(_) | Phase::Still));
+        assert_eq!(s.tool_menu_pick(0), Some((Tool::Downloads, MenuAct::Unpin)));
+        assert_eq!(s.tool_menu(), None);
+        // The cog's menu has no Unpin: its one row leads to the Toolbar section.
+        s.open_tool_menu(Tool::Settings);
+        assert_eq!(
+            s.tool_menu_pick(0),
+            Some((Tool::Settings, MenuAct::ToolbarSettings))
+        );
+        assert_eq!(s.tool_menu_pick(0), None, "closed");
+        // A row past the end closes the menu and does nothing.
+        s.open_tool_menu(Tool::Terminal);
+        assert_eq!(s.tool_menu_pick(7), None);
+        assert_eq!(s.tool_menu(), None);
+        // The settings page and the tab menu end it.
+        s.open_tool_menu(Tool::Terminal);
+        s.toggle_settings();
+        assert_eq!(s.tool_menu(), None);
+        s.toggle_settings();
+        s.open_tool_menu(Tool::Terminal);
+        s.close_tool_menu();
+        assert_eq!(s.tool_menu(), None);
+        // No extension button: no tool.
+        assert_eq!(s.ext_button_tool(0), None);
     }
 
     /// A shell with three tabs open, the third in front.

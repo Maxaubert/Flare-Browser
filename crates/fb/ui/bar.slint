@@ -22,6 +22,7 @@ component ExtButton inherits Rectangle {
     in property <ExtButtonItem> item;
     callback activated();
     callback hovered(bool);
+    callback context();
     property <bool> over: ta.has-hover;
     changed over => { root.hovered(root.over); }
     width: Px.snap(26px);
@@ -56,6 +57,8 @@ component ExtButton inherits Rectangle {
         clicked => { root.activated(); }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) { root.hovered(false); }
+            // PR 30: a right click opens the toolbar's menu (Unpin, Manage in Settings).
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.context(); }
         }
     }
 }
@@ -68,6 +71,8 @@ export component WebButton inherits Rectangle {
     callback activated();
     // The pointer came onto the button or left it (for its tooltip).
     callback hovered(bool);
+    // A right click on it (PR 30): only the toolbar's tools answer it.
+    callback context();
     property <bool> over: ta.has-hover;
     changed over => { root.hovered(root.over); }
     width: Px.snap(26px);
@@ -95,9 +100,11 @@ export component WebButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.live;
         clicked => { root.activated(); }
-        // A press ends the tooltip (and its wait): no bubble stays over what the click opens.
+        // A press ends the tooltip (and its wait): no bubble stays over what the click opens. A right click asks for
+        // the button's menu (PR 30: the toolbar's tools).
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) { root.hovered(false); }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.context(); }
         }
     }
 }
@@ -332,8 +339,13 @@ export component ToolRow inherits Rectangle {
     // left out until the row is wide enough again.
     in property <int> max-pinned: 1000;
     out property <int> pinned-shown: min(root.ext-buttons.length, max(0, root.max-pinned));
+    // Downloads and Terminal are pinned (PR 30: a right click unpins them, the settings page's Toolbar section pins
+    // them back). The cog is always there.
+    in property <bool> show-downloads: true;
+    in property <bool> show-terminal: true;
     // The row's width without the pinned buttons.
-    out property <length> base-w: dl-btn.width + term-btn.width + cog-btn.width + Px.snap(2px) * 2 + Px.snap(4px) * 2;
+    out property <length> base-w: dl-btn.width + term-btn.width + cog-btn.width
+        + (root.show-downloads ? Px.snap(2px) : 0px) + (root.show-terminal ? Px.snap(2px) : 0px) + Px.snap(4px) * 2;
     // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
     out property <length> ext-row-x: ext-row.absolute-position.x;
     out property <length> ext-row-y: ext-row.absolute-position.y;
@@ -351,6 +363,15 @@ export component ToolRow inherits Rectangle {
     // An extension's button (its place) at its box in the window.
     callback ext-action(int, length, length, length, length);
     callback tip(string, length, length, length, length);
+    // A right click on a tool (PR 30): 0 Downloads, 1 Terminal, 2 the cog, 100 + i the extension button i; its box.
+    callback tool-menu(int, length, length, length, length);
+    // The Downloads and Terminal buttons' boxes (window coordinates; 0 wide while unpinned), for the e2e.
+    out property <length> dl-x: dl-btn.absolute-position.x;
+    out property <length> dl-y: dl-btn.absolute-position.y;
+    out property <length> dl-w: dl-btn.visible ? dl-btn.width : 0px;
+    out property <length> term-x: term-btn.absolute-position.x;
+    out property <length> term-y: term-btn.absolute-position.y;
+    out property <length> term-w: term-btn.visible ? term-btn.width : 0px;
     width: cog-btn.x + cog-btn.width + Px.snap(4px);
 
     // The extensions' buttons.
@@ -365,6 +386,7 @@ export component ToolRow inherits Rectangle {
             visible: i < root.pinned-shown;
             item: b;
             activated => { root.ext-action(i, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+            context => { root.tool-menu(100 + i, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
             hovered(on) => { root.tip(on ? b.title : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         }
     }
@@ -373,9 +395,12 @@ export component ToolRow inherits Rectangle {
     dl-btn := WebButton {
         x: ext-row.x + ext-row.width;
         y: (parent.height - self.height) / 2;
+        width: root.show-downloads ? Px.snap(26px) : 0px;
+        visible: root.show-downloads;
         path: Glyphs.download;
         label: "Downloads";
         activated => { root.downloads(); }
+        context => { root.tool-menu(0, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? "Downloads" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         if root.downloads-open: Rectangle {
             y: parent.height - Px.hair() * 2;
@@ -398,11 +423,14 @@ export component ToolRow inherits Rectangle {
     }
     // The terminal button (PR 8): an icon only, so it has a tooltip. Opens and hides the panel, like its key.
     term-btn := WebButton {
-        x: dl-btn.x + dl-btn.width + Px.snap(2px);
+        x: dl-btn.x + dl-btn.width + (root.show-downloads ? Px.snap(2px) : 0px);
         y: (parent.height - self.height) / 2;
+        width: root.show-terminal ? Px.snap(26px) : 0px;
+        visible: root.show-terminal;
         path: Glyphs.terminal;
         label: "Terminal (" + root.terminal-key + ")";
         activated => { root.terminal(); }
+        context => { root.tool-menu(1, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         if root.terminal-open: Rectangle {
             y: parent.height - Px.hair() * 2;
@@ -412,11 +440,12 @@ export component ToolRow inherits Rectangle {
     }
     // The settings cog (PR 28): an icon only, so it has a tooltip. Opens and closes the settings page, like Ctrl+,.
     cog-btn := WebButton {
-        x: term-btn.x + term-btn.width + Px.snap(2px);
+        x: term-btn.x + term-btn.width + (root.show-terminal ? Px.snap(2px) : 0px);
         y: (parent.height - self.height) / 2;
         path: Glyphs.cog;
         label: "Settings (Ctrl+,)";
         activated => { root.settings(); }
+        context => { root.tool-menu(2, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         if root.settings-open: Rectangle {
             y: parent.height - Px.hair() * 2;

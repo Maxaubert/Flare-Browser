@@ -248,7 +248,13 @@ mod tests {
             .lines()
             .find(|l| l.contains("start-labels:"))
             .expect("the labels");
-        let order = ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
+        let order = [
+            "Shell only",
+            "Claude",
+            "Codex",
+            "Antigravity (agy)",
+            "Custom",
+        ];
         let mut at = 0;
         for (i, label) in order.iter().enumerate() {
             let found = line[at..].find(&format!("\"{label}\"")).map(|p| p + at);

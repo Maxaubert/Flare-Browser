@@ -250,10 +250,12 @@ pub enum Cmd {
     /// A left click through the window at a logical point (`"x"`, `"y"`), whatever is drawn there: its TouchArea and
     /// callback run as for the person's click, then the pointer leaves the window (review of PR 20). With `"stay":
     /// true` the pointer stays on the point (review of PR 28: a list closed with the pointer still on its button).
+    /// With `"button": "right"` it is a right click (PR 30: the toolbar's menu).
     ClickAt {
         x: i32,
         y: i32,
         stay: bool,
+        right: bool,
     },
     /// The pointer onto the window's point (x, y), logical pixels, resting there (a tooltip comes), no click: it leaves
     /// the window first, as `ext-hover` does (PR 23).
@@ -588,6 +590,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             x: i32::try_from(v["x"].as_i64()?).ok()?,
             y: i32::try_from(v["y"].as_i64()?).ok()?,
             stay: v["stay"].as_bool().unwrap_or(false),
+            right: v["button"].as_str() == Some("right"),
         },
         "hover-at" => Cmd::HoverAt {
             x: i32::try_from(v["x"].as_i64()?).ok()?,
@@ -1575,18 +1578,20 @@ mod tests {
                 Cmd::ClickAt {
                     x: 10,
                     y: -4,
-                    stay: false
+                    stay: false,
+                    right: false
                 }
             ))
         );
         assert_eq!(
-            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":4,"stay":true}"#),
+            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":4,"stay":true,"button":"right"}"#),
             Some((
                 3,
                 Cmd::ClickAt {
                     x: 10,
                     y: 4,
-                    stay: true
+                    stay: true,
+                    right: true
                 }
             ))
         );

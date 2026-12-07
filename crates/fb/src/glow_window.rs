@@ -660,7 +660,10 @@ mod tests {
         let ih2 = pic2.h - 2 * m2;
         assert!((ih2 - 2 * ih).abs() <= 3, "{ih} then {ih2}");
         let (a, pad) = glow::arrow(1.0);
-        assert!(ih * 2 < a.h - 2 * pad, "the label is far smaller than the arrow");
+        assert!(
+            ih * 2 < a.h - 2 * pad,
+            "the label is far smaller than the arrow"
+        );
     }
 
     /// By hand: pictures of the glow at rest and grown, with the pointer, on a light and a dark page, into the folder
