@@ -225,7 +225,13 @@ impl Frame {
 }
 
 /// Puts `px` (premultiplied BGRA, `w` by `h`) on the layered window at `at` (screen px).
-fn layered(hwnd: HWND, at: POINT, w: i32, h: i32, px: &[u8]) -> Result<(), &'static str> {
+pub(crate) fn layered(
+    hwnd: HWND,
+    at: POINT,
+    w: i32,
+    h: i32,
+    px: &[u8],
+) -> Result<(), &'static str> {
     // SAFETY: GDI objects made here and let go before the return; the copy stays inside the DIB's `w * h * 4`
     // (`px` is exactly that long, checked).
     unsafe {

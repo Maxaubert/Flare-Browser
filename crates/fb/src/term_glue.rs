@@ -784,7 +784,7 @@ impl Ctl {
                     app.get_term_close_h()
                 ],
                 "header_right": app.get_term_header_right(),
-                "tip": if app.get_tip_shown() { app.get_tip_text().to_string() } else { String::new() },
+                "tip": self.tip_text_shown(app).unwrap_or_default(),
             }),
         }
     }

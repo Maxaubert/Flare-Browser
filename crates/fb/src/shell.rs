@@ -8,10 +8,12 @@
 //!   front is placed first). Closing the last tab opens a fresh one, so the window always has a page.
 //! - Airspace (spec section 3): a view is a child window above everything Slint draws. While the tab menu
 //!   is open, a still of the page is taken, the view is hidden and the still is drawn in its place
-//!   ([`fb_web::url::step`]); a still that does not come within [`CAPTURE_TIMEOUT_MS`] is given up on. The
-//!   view hides only once the window has decoded the still and covered the page area with it
-//!   ([`Shell::hide_behind_still`], at most [`COVER_TIMEOUT_MS`] later), so the page area never shows what was
-//!   painted there before (PR 15).
+//!   ([`fb_web::url::step`]). A still later than [`CAPTURE_LATE_MS`] is logged, and the view stays shown until it
+//!   comes (PR 23: a 4K page area takes longer); one that does not come within [`CAPTURE_TIMEOUT_MS`] (a hung
+//!   page) is given up on. The view hides only once the window has decoded the still and covered the page area
+//!   with it ([`Shell::hide_behind_still`], at most [`COVER_TIMEOUT_MS`] later), so the page area never shows what
+//!   was painted there before (PR 15). A tooltip is no overlay: it shows in a window of its own above the view
+//!   (PR 23, `tip_window.rs`), so the shell never hears of it.
 //! - Pop-ups: a page's request for a window after the person's click opens as a tab beside it.
 //! - Session (PR 4): [`Shell::restore`] brings back the saved tabs. Only the tab in front gets a view; the
 //!   others sleep (a page state with the saved address and title, and no view) until they first come to the
@@ -63,8 +65,8 @@ use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
 use fb_web::url::{
-    CAPTURE_TIMEOUT_MS, COVER_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search,
-    normalize_url, site_of, step,
+    CAPTURE_LATE_MS, CAPTURE_TIMEOUT_MS, COVER_TIMEOUT_MS, Phase, PhysRect, WebShow,
+    address_or_search, normalize_url, site_of, step,
 };
 use fb_web::{
     DownloadControl, FindAsk, FindMatches, LoadedExtension, Nav, Slot, WebBackend, WebEvent,
@@ -314,6 +316,9 @@ pub const POPUP_H: i32 = 480;
 const POPUP_GAP: i32 = 8;
 /// How many shows and hides of the tabs' views the log keeps.
 const SHOWN_LOG: usize = 64;
+/// How many stills' times the e2e can read.
+const STILL_TIMES_KEPT: usize = 16;
+
 /// How many hides of the front view behind its still the log keeps.
 const HIDE_LOG: usize = 16;
 /// How many opens and closes of the toolbar popup the log keeps.
@@ -660,6 +665,15 @@ struct Airspace {
     token: u64,
     /// When the still was asked for (for the time-out).
     asked: Option<Instant>,
+    /// The last still asked for and when, kept after a give-up, so the log can say how late a still came (PR 23).
+    last_ask: Option<(u64, Instant)>,
+    /// The ask is past [`CAPTURE_LATE_MS`] and the log said so.
+    late: bool,
+    /// The last stills' times (see [`Shell::still_times`]).
+    times: Vec<(u64, Option<usize>)>,
+    /// The e2e holds each still back this long ([`Shell::hold_stills`]), and the stills held: when each goes on.
+    hold: Option<Duration>,
+    held: Vec<(Instant, String, u64, Option<Vec<u8>>)>,
     /// When the still was given to the window to draw under the view (for its time-out, PR 15).
     drawn: Option<Instant>,
     still: Option<Vec<u8>>,
@@ -686,8 +700,6 @@ pub struct Shell {
     drag_ids: Vec<String>,
     /// The tab the menu is open for.
     menu: Option<String>,
-    /// A tooltip is shown (it may reach over the page).
-    tip: bool,
     /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
     focus_when_ready: Option<String>,
     /// Sites whose server certificate the engine refused in this run.
@@ -797,13 +809,17 @@ impl Shell {
             drag: TabDrag::new(Axis::Y),
             drag_ids: Vec::new(),
             menu: None,
-            tip: false,
             focus_when_ready: None,
             cert_errors: BTreeSet::new(),
             air: Airspace {
                 phase: Phase::Live,
                 token: 0,
                 asked: None,
+                last_ask: None,
+                late: false,
+                times: Vec::new(),
+                hold: None,
+                held: Vec::new(),
                 drawn: None,
                 still: None,
                 still_gen: 0,
@@ -1421,8 +1437,6 @@ impl Shell {
                 self.web.set_bounds(&now, self.bounds);
             }
         }
-        // A tooltip belongs to where the pointer was: a new front tab ends it (the window hides its bubble).
-        self.tip = false;
         // A new front tab starts its own life with the overlays: no still of it exists yet.
         self.air.asked = None;
         self.air.drawn = None;
@@ -1579,20 +1593,6 @@ impl Shell {
         }
     }
 
-    /// A tooltip shows (`on`) or goes. A tooltip may reach over the page, so the page is covered by its
-    /// still while it shows, as for the menu.
-    pub fn set_tip(&mut self, on: bool, now: Instant) {
-        if self.tip != on {
-            self.tip = on;
-            self.follow_overlay(now);
-        }
-    }
-
-    /// A tooltip covers the page.
-    pub fn tip_shown(&self) -> bool {
-        self.tip
-    }
-
     /// Who takes the keys when the tab in front changed: the address field for a blank page, else the page.
     /// A probe tab waiting on `about:blank` counts as the address it waits to open.
     fn focus_front(&self) -> UiAct {
@@ -1608,8 +1608,9 @@ impl Shell {
         }
     }
 
-    /// An overlay is open over the page: the menu, a tooltip, the suggestions, the history page or the
-    /// bookmark menu.
+    /// An overlay is open over the page: the menu, the suggestions, the history page or the bookmark menu. A
+    /// tooltip is not one (PR 23): it shows in a small window of its own above the page's view
+    /// (`tip_window.rs`), so the page stays live under it.
     fn overlay_open(&self) -> bool {
         self.other_overlay_open() || self.bubble.is_some()
     }
@@ -1619,7 +1620,6 @@ impl Shell {
         [
             (self.omni != Omni::Closed, "centered bar"),
             (self.menu.is_some(), "menu"),
-            (self.tip, "tooltip"),
             (self.lib.suggesting(), "suggestions"),
             (self.lib.history_open(), "history"),
             (self.downloads.is_open(), "downloads"),
@@ -1638,7 +1638,6 @@ impl Shell {
     fn other_overlay_open(&self) -> bool {
         self.omni != Omni::Closed
             || self.menu.is_some()
-            || self.tip
             || self.lib.suggesting()
             || self.lib.history_open()
             || self.downloads.is_open()
@@ -1682,6 +1681,8 @@ impl Shell {
                 Act::Hide => self.set_shown(tab, false),
                 Act::Capture(t) => {
                     self.air.asked = Some(now);
+                    self.air.last_ask = Some((*t, now));
+                    self.air.late = false;
                     self.web.capture_still(tab, *t);
                 }
                 Act::DropStill => {
@@ -1697,6 +1698,62 @@ impl Shell {
     /// the window then covers the page area with it and hides the view ([`Shell::hide_behind_still`]). With none
     /// the view hides now.
     fn still_arrived(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
+        self.log_still_time(token, png.as_ref().map(Vec::len));
+        self.take_still(tab, token, png);
+    }
+
+    /// How long the still `token` took (ms since its ask), for the log and the e2e (PR 23): Max's 4K screen gave up
+    /// on every still at the old 250 ms time-out, and nothing said how long they took.
+    fn log_still_time(&mut self, token: u64, bytes: Option<usize>) {
+        let Some((t, at)) = self.air.last_ask else {
+            return;
+        };
+        if t != token {
+            return;
+        }
+        let ms = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let b = self.bounds;
+        match bytes {
+            Some(n) if ms >= CAPTURE_LATE_MS => log::info!(
+                "the page's still came after {ms} ms ({} x {} px, {} KiB)",
+                b.w,
+                b.h,
+                n / 1024
+            ),
+            Some(n) => log::debug!("the page's still came after {ms} ms ({} KiB)", n / 1024),
+            None => log::info!("the engine gave no still after {ms} ms"),
+        }
+        if self.air.times.len() >= STILL_TIMES_KEPT {
+            self.air.times.remove(0);
+        }
+        self.air.times.push((ms, bytes));
+    }
+
+    /// The e2e's late still (PR 23): each still the engine gives is held back `ms` before the shell takes it, as on
+    /// a screen where the capture is slow (0: as it comes).
+    pub fn hold_stills(&mut self, ms: u64) {
+        self.air.hold = (ms > 0).then(|| Duration::from_millis(ms));
+    }
+
+    /// The held stills whose time came go on (see [`Shell::hold_stills`]). True when one did.
+    fn release_stills(&mut self, now: Instant) -> bool {
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.air.held)
+            .into_iter()
+            .partition(|h| h.0 <= now);
+        self.air.held = kept;
+        let any = !due.is_empty();
+        for (_, tab, token, png) in due {
+            self.still_arrived(&tab, token, png);
+        }
+        any
+    }
+
+    /// The last stills' times: (ms from the ask, bytes or None when the engine gave none), oldest first.
+    pub fn still_times(&self) -> &[(u64, Option<usize>)] {
+        &self.air.times
+    }
+
+    fn take_still(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
         if self.active() != Some(tab) {
             return;
         }
@@ -2928,13 +2985,27 @@ impl Shell {
         if self.popup_tick(now) {
             changed = true;
         }
-        if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked)
-            && now.saturating_duration_since(at) >= Duration::from_millis(CAPTURE_TIMEOUT_MS)
-            && let Some(tab) = self.active().map(str::to_string)
-        {
-            log::info!("the page's still did not come in time: hidden without one");
-            self.still_arrived(&tab, t, None);
-            changed = true;
+        if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked) {
+            let waited = now.saturating_duration_since(at);
+            if waited >= Duration::from_millis(CAPTURE_TIMEOUT_MS)
+                && let Some(tab) = self.active().map(str::to_string)
+            {
+                log::info!(
+                    "the page's still did not come in {} ms: hidden without one",
+                    waited.as_millis()
+                );
+                self.take_still(&tab, t, None);
+                changed = true;
+            } else if waited >= Duration::from_millis(CAPTURE_LATE_MS) && !self.air.late {
+                // Late, not lost (PR 23): the page stays shown until it comes, never the bare page area.
+                self.air.late = true;
+                log::info!(
+                    "the page's still is late ({} ms, {} x {} px): the page stays shown until it comes",
+                    waited.as_millis(),
+                    self.bounds.w,
+                    self.bounds.h
+                );
+            }
         }
         if let (Phase::Covering(t), Some(at)) = (self.air.phase, self.air.drawn)
             && now.saturating_duration_since(at) >= Duration::from_millis(COVER_TIMEOUT_MS)
@@ -2967,6 +3038,10 @@ impl Shell {
             self.settle_at = None;
             self.exts.give_up();
             self.settled();
+            changed = true;
+        }
+        // Last: a still held back by the e2e that goes on now is taken by the window before its own time-out runs.
+        if self.release_stills(now) {
             changed = true;
         }
         changed
@@ -4024,7 +4099,11 @@ impl Shell {
             WebEvent::Still { token, png, .. } if token >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Still(token, png));
             }
-            WebEvent::Still { tab, token, png } => self.still_arrived(&tab, token, png),
+            WebEvent::Still { tab, token, png } => match self.air.hold {
+                // The e2e's late still (PR 23): kept back as a slow engine would.
+                Some(d) => self.air.held.push((Instant::now() + d, tab, token, png)),
+                None => self.still_arrived(&tab, token, png),
+            },
             WebEvent::Key { key, .. } => {
                 return self.on_key(
                     &Key::new(page_vk(&key), key.ctrl, key.shift, key.alt),
@@ -5440,48 +5519,23 @@ mod tests {
     }
 
     #[test]
-    fn a_tooltip_covers_the_page_like_the_menu() {
+    fn a_new_front_tab_shows_its_page_and_the_menu_keeps_its_cover() {
+        // PR 23: a tooltip is no overlay (it has a window of its own), so nothing a tooltip does reaches the shell.
+        // Closing the tab in front, a new tab and a key that switches leave the page in front live and shown.
         let (mut s, fake, seen) = three();
-        s.set_tip(true, Instant::now());
-        drain(&mut s, &seen);
-        assert_eq!(s.phase(), Phase::Still);
-        assert!(!visible(&fake, "t3"));
-        // The menu opening over a tooltip keeps the still; both must go for the page to come back.
-        s.open_menu("t3", Instant::now());
-        s.set_tip(false, Instant::now());
-        assert_eq!(s.phase(), Phase::Still);
-        s.close_menu();
-        assert_eq!(s.phase(), Phase::Live);
-        assert!(visible(&fake, "t3"));
-    }
-
-    #[test]
-    fn a_new_front_tab_ends_the_tooltip_and_shows_its_page() {
-        // A close button's tooltip, then the tab is closed: the page in front is live and shown.
-        let (mut s, fake, seen) = three();
-        s.set_tip(true, Instant::now());
-        drain(&mut s, &seen);
-        assert_eq!(s.phase(), Phase::Still);
         s.close_tab("t3");
-        assert!(!s.tip_shown());
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t2"));
         assert!(!s.view().show_still);
-        // The same for a new tab while a tooltip shows (the still is not even taken yet).
-        s.set_tip(true, Instant::now());
-        assert!(matches!(s.phase(), Phase::Capturing(_)));
         s.new_blank_tab();
         drain(&mut s, &seen);
-        assert!(!s.tip_shown());
         assert_eq!(s.phase(), Phase::Live);
         let front = s.active().unwrap().to_string();
         assert!(visible(&fake, &front));
-        // A key that switches the tab does it too.
-        s.set_tip(true, Instant::now());
-        drain(&mut s, &seen);
         s.on_key(&ctrl(vk::KEY_1), false);
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t1"));
+        assert!(s.hide_log().is_empty(), "no view hid behind a still");
         // The menu stays a cover of its own: a new front tab under it waits behind the still.
         s.open_menu("t1", Instant::now());
         s.pick("t2");
@@ -5644,6 +5698,46 @@ mod tests {
         assert!(s.still().0.is_none());
         s.close_menu();
         assert!(visible(&fake, "t3"));
+    }
+
+    /// PR 23, Max's 4K screen: a still that takes longer than the old 250 ms time-out is late, not lost. The page
+    /// stays shown until it comes (never the bare page area), then hides behind it as usual.
+    #[test]
+    fn a_late_still_keeps_the_page_shown_until_it_comes() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.hold_stills(400);
+        let now = Instant::now();
+        s.open_menu("t1", now);
+        drain(&mut s, &seen);
+        assert!(matches!(s.phase(), Phase::Capturing(_)), "held back");
+        s.tick(now + Duration::from_millis(CAPTURE_LATE_MS + 50));
+        assert!(
+            matches!(s.phase(), Phase::Capturing(_)),
+            "late, still waited for"
+        );
+        assert!(
+            visible(&fake, "t3"),
+            "the page stays shown while it is late"
+        );
+        assert!(s.hide_log().is_empty());
+        // It comes: decoded under the shown view, then the view hides behind it.
+        assert!(s.tick(now + Duration::from_millis(1000)));
+        let t = s.covering().expect("the late still is taken");
+        assert!(s.hide_behind_still(t, true));
+        assert!(!visible(&fake, "t3"));
+        let hides: Vec<&str> = s.hide_log().iter().map(|h| h.1).collect();
+        assert_eq!(hides, vec!["covered"]);
+        assert_eq!(s.still_times().len(), 1);
+        assert!(s.still_times()[0].1.is_some());
+        s.close_menu();
+        assert!(visible(&fake, "t3"));
+        const {
+            assert!(
+                CAPTURE_TIMEOUT_MS >= 1000 && CAPTURE_LATE_MS < CAPTURE_TIMEOUT_MS,
+                "a slow still is waited for"
+            )
+        };
     }
 
     #[test]
@@ -8702,12 +8796,10 @@ mod tests {
         assert!(!fake.probe("t3").unwrap().memory_low);
         assert!(fake.probe("t1").unwrap().memory_low && fake.probe("t2").unwrap().memory_low);
         s.open_menu("t1", now);
-        s.set_tip(true, now);
         drain(&mut s, &seen);
         assert!(!visible(&fake, "t3"), "the overlay hides the page");
         assert!(!fake.probe("t3").unwrap().memory_low);
         s.close_menu();
-        s.set_tip(false, now);
         // A new front tab gets the normal target and the old one goes Low.
         s.pick("t1");
         drain(&mut s, &seen);
@@ -9349,18 +9441,14 @@ mod tests {
         assert_eq!(log[1], "close: an overlay opened (history)");
     }
 
-    /// Max's path (PR 16): the pointer rests on the button, its tooltip covers the page with its still, then the
-    /// click hides the tooltip and opens the popup, which stays.
+    /// Max's path (PR 16): the pointer rests on the button (its tooltip shows in its own window since PR 23, the page
+    /// stays live), then the click opens the popup, which stays.
     #[test]
     fn a_click_after_the_tooltip_opens_the_popup_and_it_stays() {
         let (mut s, _, seen) = installed_shell(true);
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
-        s.set_tip(true, Instant::now());
-        drain(&mut s, &seen);
-        assert!(s.tip_shown());
-        // `Ctl::ext_action`: the tooltip goes first, then the button acts.
-        s.set_tip(false, Instant::now());
+        assert_eq!(s.phase(), Phase::Live);
         let anchor = PhysRect {
             x: 700,
             y: 5,
