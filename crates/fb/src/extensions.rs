@@ -188,6 +188,9 @@ pub struct Extensions {
     /// Entries whose engine copy is being removed: for a new version, the folder to add once it is gone and the
     /// old version whose folder then goes.
     removing: BTreeMap<String, Option<(PathBuf, Option<String>)>>,
+    /// New versions added over the engine's copy of the same id (its saved data stays): the folder asked for,
+    /// with the entry and the old version whose folder goes once the engine has the new one.
+    replacing: BTreeMap<PathBuf, (String, String)>,
     /// Engine ids of the start's removals of unknown extensions.
     stray: Vec<String>,
     /// The start's calls not answered yet.
@@ -237,6 +240,7 @@ impl Extensions {
             keep_unknown: false,
             adding: BTreeMap::new(),
             removing: BTreeMap::new(),
+            replacing: BTreeMap::new(),
             stray: Vec::new(),
             start_ops: BTreeSet::new(),
             engine_had: None,
@@ -446,6 +450,13 @@ impl Extensions {
         result: &Result<LoadedExtension, String>,
     ) -> Option<bool> {
         let id = self.adding.remove(Path::new(folder))?;
+        // A new version added over the old copy: the old version's folder goes once the engine has the new one
+        // (after a failed add the engine may still run the old files, so they stay).
+        if let Some((rid, v)) = self.replacing.remove(Path::new(folder))
+            && result.is_ok()
+        {
+            self.jobs.push(ExtJob::RemoveVersion(rid, v));
+        }
         let op = StartOp::Add(PathBuf::from(folder));
         let of_start = self.start_ops.contains(&op);
         // Only the person's own install ends here: an add for a row switched on meanwhile does not.
@@ -866,6 +877,19 @@ impl Extensions {
             Some(old) => {
                 let old_version = (old.version != m.version).then(|| old.version.clone());
                 match old.engine_id {
+                    // The engine's id is the folder id (the manifest has a key, made if need be): the new copy is
+                    // added over the old one, so the engine keeps the extension's saved data. A remove first would
+                    // wipe it. The old version's folder goes once the engine has the new one.
+                    Some(eid) if eid == s.id => {
+                        if let Some(e) = self.reg.get_mut(&s.id) {
+                            e.engine_id = Some(eid);
+                        }
+                        if let Some(v) = old_version {
+                            self.replacing.insert(folder.clone(), (s.id.clone(), v));
+                        }
+                        self.adding.insert(folder.clone(), s.id.clone());
+                        self.engine_ops.push(EngineOp::Add(folder));
+                    }
                     // The engine's old copy goes first; the old version's folder goes once it has.
                     Some(eid) => {
                         if let Some(e) = self.reg.get_mut(&s.id) {
@@ -1389,6 +1413,55 @@ mod tests {
         let e = x.registry().get(A).unwrap();
         assert_eq!(e.version, "1.1");
         assert!(!e.pinned);
+    }
+
+    /// Audit 2026-12-07 finding 8: when the engine's id is the folder id (a key, made if need be), a new version
+    /// is added over the old copy with no remove first, so the engine keeps the extension's saved data. The old
+    /// version's folder goes only once the engine has the new one.
+    #[test]
+    fn a_new_version_with_the_same_engine_id_is_added_over_the_old_copy() {
+        let mut x = installed();
+        x.reg.get_mut(A).unwrap().engine_id = Some(A.into());
+        x.install("again");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.1"))));
+        x.confirm();
+        x.take_jobs();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{A}\1.1"));
+        x.on_done(ExtDone::Committed(Ok((staged(A, "1.1"), folder.clone()))));
+        assert_eq!(x.take_engine_ops(), vec![EngineOp::Add(folder.clone())]);
+        assert!(
+            !x.take_jobs()
+                .iter()
+                .any(|j| matches!(j, ExtJob::RemoveVersion(..)))
+        );
+        assert_eq!(x.registry().get(A).unwrap().engine_id.as_deref(), Some(A));
+        x.on_added(folder.to_str().unwrap(), &Ok(loaded(A, true)));
+        assert!(
+            x.take_jobs()
+                .contains(&ExtJob::RemoveVersion(A.into(), "1.0".into()))
+        );
+        let e = x.registry().get(A).unwrap();
+        assert_eq!(
+            (e.version.as_str(), e.engine_id.as_deref()),
+            ("1.1", Some(A))
+        );
+        assert!(!x.busy());
+
+        // A failed add keeps the old version's folder: the engine may still run its files.
+        x.install("again");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.2"))));
+        x.confirm();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{A}\1.2"));
+        x.on_done(ExtDone::Committed(Ok((staged(A, "1.2"), folder.clone()))));
+        assert_eq!(x.take_engine_ops(), vec![EngineOp::Add(folder.clone())]);
+        x.take_jobs();
+        x.on_added(folder.to_str().unwrap(), &Err("no".into()));
+        assert!(
+            !x.take_jobs()
+                .iter()
+                .any(|j| matches!(j, ExtJob::RemoveVersion(..)))
+        );
+        assert!(x.replacing.is_empty());
     }
 
     #[test]

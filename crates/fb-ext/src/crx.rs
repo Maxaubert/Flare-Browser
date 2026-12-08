@@ -515,7 +515,7 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
 
 /// Writes the public key into `manifest.json` as `"key"` when it has none; true when it was written. The
 /// file is read with the manifest's size limit, and its comments are dropped (the rewritten file has none).
-fn add_key(dest: &Path, der: &[u8]) -> Result<bool, CrxError> {
+pub(crate) fn add_key(dest: &Path, der: &[u8]) -> Result<bool, CrxError> {
     let path = dest.join(MANIFEST_FILE);
     let text = read_manifest_text(dest).map_err(CrxError::Manifest)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
