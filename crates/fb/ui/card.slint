@@ -245,9 +245,10 @@ component MiniTable inherits VerticalLayout {
             padding-bottom: 4px;
             spacing: 10px;
             for cell[i] in row.cells: Text {
-                horizontal-stretch: i == 0 ? 1 : 0;
+                // The first column (names) gets twice the room of each other one.
+                horizontal-stretch: i == 0 ? 2 : 1;
                 min-width: 0px;
-                preferred-width: i == 0 ? 0px : 72px;
+                preferred-width: 0px;
                 text: cell;
                 font-family: Theme.font-ui;
                 font-size: 12.5px;

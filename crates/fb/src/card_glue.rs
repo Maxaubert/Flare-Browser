@@ -7,7 +7,9 @@
 //!   through GDI with no alpha, so a see-through window would lose its anti-aliased corners.
 //! - A gist shows without taking the keys (`WS_EX_NOACTIVATE`; it is shown and hidden by its HWND, because winit
 //!   activates a window it shows a second time), so a page's form keeps its caret. It closes by its x, a click on the
-//!   page, or after 20 s with the pointer not over it. A question stays until it is answered or closed.
+//!   page (the left button's state is looked at on the tick: a click into the page's view never reaches the window),
+//!   or after 20 s with the pointer not over it. A question stays until it is answered or closed, and a card with a
+//!   button (a notice) until it is closed or clicked away.
 //! - Read all turns it into the full card: it takes the keys, grows up to 70 % of the page height, and closes when it
 //!   loses them.
 //! - It is placed again on every move and size of the main window and on the 50 ms tick, and kept above the glow's
@@ -323,6 +325,8 @@ impl Ctl {
             self.card.had_keys = false;
             self.card.key_timer.stop();
             self.card.idle_since = Instant::now();
+            // A button held as it comes (a drag on the page) is no click on the page.
+            self.card.button_down = true;
             fill(w, &card);
             w.set_reply(SharedString::default());
         }
@@ -511,10 +515,11 @@ impl Ctl {
     /// The 50 ms tick: the window's styles once it exists, its place (the main window may have moved), the gist's 20 s
     /// with the pointer away, and a click on the page.
     pub(crate) fn card_tick(&mut self) {
+        // Styled even when hidden: a card gone before winit made its window gets it hidden here.
+        self.style_card();
         if !self.card.shown {
             return;
         }
-        self.style_card();
         self.place_card();
         let now = Instant::now();
         let over = !self.e2e
@@ -544,7 +549,7 @@ impl Ctl {
             .quick
             .card
             .as_ref()
-            .is_some_and(|c| c.kind != CardKind::Question)
+            .is_some_and(|c| c.kind != CardKind::Question && c.action.is_none())
             && self.card.mode == Mode::Gist;
         if gist && now.duration_since(self.card.idle_since) >= GIST_LIFE {
             log::info!("the card closed after its time");
