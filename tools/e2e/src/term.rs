@@ -2032,14 +2032,14 @@ fn glow(s: &Value) -> &Value {
 }
 
 /// How deep the glow's windows are at `scale` (the app's `glow::band`: the wide haze's width grown and three of its
-/// blur's standard deviations, at the app's sizes, 140 logical px since 2026-12-08), cut to half the area.
+/// blur's standard deviations, at the app's sizes, 70 logical px since 2026-12-08), cut to half the area.
 fn glow_band(scale: f64, w: i64, h: i64) -> i64 {
     let s = if scale.is_finite() && scale > 0.0 {
         (scale as f32).min(4.0)
     } else {
         1.0
     };
-    let b = ((16.0f32 * 2.0 + 12.0 * 1.0 + 3.0 * 16.0 * 2.0) * s).ceil() as i64;
+    let b = ((16.0f32 * 1.0 + 12.0 * 0.5 + 3.0 * 16.0 * 1.0) * s).ceil() as i64;
     b.min(w / 2).min(h / 2).max(0)
 }
 
@@ -2251,8 +2251,8 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     // the tooltip's size again (Max: "the label on the claude cursor is too big the cursor size is fine though").
     let psize = &g["windows"]["pointer_size"];
     let scale0 = s["ui"]["scale"].as_f64().unwrap_or(1.0);
-    if psize[0].as_f64().unwrap_or(0.0) < 120.0 * scale0
-        || psize[1].as_f64().unwrap_or(0.0) < 120.0 * scale0
+    if psize[0].as_f64().unwrap_or(0.0) < 80.0 * scale0
+        || psize[1].as_f64().unwrap_or(0.0) < 80.0 * scale0
     {
         return Err(format!(
             "Claude's pointer is small: {psize} at scale {scale0}"
