@@ -395,7 +395,7 @@ impl Rasterizer {
 }
 
 /// Every glyph of a shaped run, with its physical position (from the pen at the baseline) and its rasterised image;
-/// a glyph with no image (a space) is left out. One loop for every path that draws a cluster (finding 13).
+/// a glyph the cache gives no image for is left out. One loop for every path that draws a cluster (finding 13).
 fn images_of(
     swash: &mut SwashCache,
     fs: &mut FontSystem,
@@ -912,11 +912,6 @@ mod tests {
             assert_eq!(images.len(), k.text.chars().count(), "{:?}", k.text);
             assert_eq!(compose(&images), Some(stack), "{:?}", k.text);
         }
-        // A space has no image: it is left out, not drawn empty.
-        let space = r
-            .own_images("a b", &key("a b"), &family)
-            .expect("the first face has it");
-        assert_eq!(space.len(), 2);
     }
 
     #[test]
