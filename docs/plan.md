@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Thirty-one PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 30 on 2026-12-07, PR 31 and PR 32 on 2026-12-08; PR 26 was dropped on 2026-12-07). Each one is a branch stacked on the one before it.
+Thirty-two PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 30 on 2026-12-07, PR 31 to PR 33 on 2026-12-08; PR 26 was dropped on 2026-12-07). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -70,6 +70,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 30 | `feat/pins-ai-ready` | The pointer's label at the tooltip's size; toolbar buttons unpinned and pinned back by a right click or the settings page's Toolbar section; no "Claude" in the settings words; Antigravity (`agy`) as a start choice; the AI's terminal tab started in the background at launch, with a loading cover on new tabs. |
 | 31 | `fix/audit2-bugs` | The bug findings of the 2026-12-07 audit (issue #38): `exit` closes its terminal tab, find follows the tab in front, three lines a wheel notch; an unkeyed extension keeps its id and saved data across versions; menus, suggestions and the settings list fit small windows; failures of the store and of a gone download file are shown; smaller fixes. |
 | 32 | `chore/audit2-cleanup` | The personal, gaps, bloat and dead findings of the 2026-12-07 audit (issues #39 to #42): dead code out or gated to tests, fb-render's font fallback on skrifa (ttf-parser out of fb-render), no home folder path in docs or tests, the README's features as built. |
+| 33 | `refactor/audit2-smell` | The smell and arch findings of the 2026-12-07 audit (issues #43 and #44): shared helpers for the copied code (overlay windows and DIBs, the SID string, the glyph image loop, the bookmark row, the Slint row index, the test process helpers, the element ref rule), safe extractions in the helper's `Job::step`, the helper's state out of the terminal UI, and an updated split plan for `main.rs`, `shell.rs` and `Ctl`. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1859,6 +1860,65 @@ Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite.
 - Max: none by hand (no UI change); the README reads right on GitHub.
 
+### PR 33: `refactor/audit2-smell`
+
+Base: `chore/audit2-cleanup`. Issues #43 (smell) and #44 (arch) of the 2026-12-07 audit
+(`research/audit/2026-12-07-Flare-Browser.md`, numbers from its `.findings.json`): smell findings 4, 6, 9, 13, 14,
+30, 31 and 32; arch findings 2, 3, 10 and 33. Each was checked against the code first (the audit ran on PR 28; PRs
+29 to 32 changed the glow, the settings and the terminal since); none was already fixed. Max was away: no mockups
+and no questions. Nothing in the UI changes.
+
+Scope:
+- 4: `fb_win::layered` holds the overlay window (`create_overlay`: the class, the layered, click-through,
+  never-activated, off-taskbar pop-up), the 32-bit top-down DIB (`dib32`, `dib_info`), the blend (`alpha_blend`) and
+  the one-shot blit (`put_pixels`, before `popup_frame::layered`). Its users: the tooltip (`tip_window.rs`, window
+  and bubble DIB), the popup's frame, the still's cover (its reason for a failed blit stays "no-picture"), the glow
+  windows (their kept DIB per surface; no one-shot blit there) and the e2e runner's `frames.rs` and `shots.rs`. A
+  DIB whose bits did not come is now deleted in the e2e reads too. `click_guard.rs` is left out: another style and
+  its own window procedure.
+- 6: one `single_instance::sid_to_string`, used by the token's user and `private_file`'s ACL reads.
+- 9: `Job::step` asks `Stage::ignores` once for the stages that wait for one call (`LookA`, the four `Hit*` stages,
+  `Seq`), in place of a copy per stage that rebuilt the stage to hand it back; the snapshot's first answers
+  (`look_answered`) and the input sequence (`seq_answered`) are methods of their own, moved as they were. The stages
+  that gather many answers and the wait's poll keep their own id checks. No other change of logic.
+- 13: `Rasterizer::shaped` (the attributes, bold and italic, the buffer) and `images_of` (the glyph image loop),
+  shared by the stack's path and a single family's (`own_images`). `covers` and `measure` keep their own (scale 1,
+  no weight).
+- 14: `bookmark_cols()` and `bookmark_of`, shared by `load` and `matching`.
+- 30: `row_index(i32) -> usize` at the 19 call sites in `main.rs`, `term_glue.rs` and `toolbar_glue.rs` (the audit
+  counted 17).
+- 31: `fb_win::test_proc::{alive, end_pid}` behind a new `test-util` feature, used by fb-win's tests, fb-term's unit
+  and integration tests (dev-dependency with the feature) and the e2e runner. fb-term's `end_pid` ran `taskkill /F
+  /PID`; it now opens the process by its PID and ends it, as the others did (still by PID only).
+- 32: one `helper::is_ref` for the tools' `ref` argument and the snapshot's lines.
+- 33: `helper_host::Host` moves from `TermUi::helper` to `Ctl::helper`, next to the glow's windows and timer; the
+  terminal still starts and stops it, and the e2e state still reports it under the terminal's `"helper"` key.
+- 2, 3 and 10: no code moved. [arch-split-plan.md](arch-split-plan.md) is updated for them: the real line counts and
+  places of today, the e2e driver out of `main.rs` first (step C1, as finding 2 asks), the `Ctl` groups with
+  `E2eFacts` first (section 3.4, finding 10), a rule that ranges are taken again at each step (finding 3), and
+  finding 33 marked done.
+
+Tests:
+- Unit (new): `layered.rs` (the DIB header, a DIB with room for every pixel and none for an empty size, an overlay
+  made hidden with every style and owned, wrong-length pixels refused and right ones taken), `test_proc.rs` (a child
+  is alive until ended by its PID), `single_instance.rs` `a_sid_converts_back_to_its_string`, `raster.rs`
+  `the_stack_and_a_single_family_draw_a_cluster_the_same`, `bookmarks.rs`
+  `load_and_matching_read_a_bookmark_the_same_way`, `main.rs` `a_negative_row_index_names_no_row`, `helper.rs`
+  `the_tool_argument_and_the_snapshot_line_share_the_ref_rule`, and `act_job.rs`
+  `a_stray_answer_leaves_every_stage_as_it_was` (written and passed before `step` was changed: each kind of job,
+  with a stray answer before every real one, ends with the same result after the same calls).
+- The existing `act_job` tests are unchanged; they and the e2e suite are the proof that nothing else moved.
+
+Known gaps:
+- `Job::step` is still one match over every stage; only the copied guards and two arms left it. Splitting each
+  stage's transition into a method is more than a safe extraction, so it waits.
+- Findings 2, 3 and 10 are a plan only (for Max's yes); finding 33 was small and mechanical, so it is done here.
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite (the tooltip, popup-frame, glow and still-cover
+  scenarios check the overlay windows' facts).
+- Max: read [arch-split-plan.md](arch-split-plan.md) and say yes, or what to change.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1898,6 +1958,8 @@ Acceptance checks:
   written in code: Max to say if they stand.
 - PR 32: the code left unreached by the audit's deletions (Flare's caret, Alt+click, selection and copy-notice
   modules in fb-term, most of fb-theme): wire them or cut them in a later PR.
+- PR 33: the updated [arch-split-plan.md](arch-split-plan.md) (issue #44): approve the order (C1, C2, then the shell
+  split, then `url.rs`), say whether the `Ctl` groups (D1, `E2eFacts` first) are wanted, and when to start.
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 
