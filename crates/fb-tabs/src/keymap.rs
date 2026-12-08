@@ -9,7 +9,9 @@
 //!
 //! The terminal's key can be changed on the settings page (PR 28): it is held here ([`set_terminal_key`]), so the
 //! page's key hook, the window's handler and the terminal read the same key at once. [`check_terminal_key`] refuses a
-//! key the fixed table already uses, a key with no Ctrl or Alt, Ctrl+Alt (AltGr) and the system's and editing keys.
+//! key the fixed table already uses, a key that types or edits text when pressed alone, Ctrl+Alt (AltGr) and the system's
+//! and editing keys. A key alone is fine when it types nothing (F1, for example; Max, 2026-12-08: "remove the
+//! requirement that a hotkey has to have ctrl or alt, I wanna be able to just use whatever key I want like f1").
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -292,8 +294,9 @@ impl Chord {
 /// Why a key cannot be the terminal's: what the settings page says under the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyRefusal {
-    /// A key with no Ctrl or Alt (Shift alone included): it would be typed into pages and the terminal.
-    NoModifier,
+    /// A key with no Ctrl or Alt (Shift alone included) that types or edits text (a letter, Space, an arrow): taken
+    /// by the app, it could never be typed into pages and the terminal again. The F keys are fine alone.
+    Typed,
     /// Ctrl+Alt, which is AltGr on many layouts (it types characters).
     AltGr,
     /// A key the app has no name for (it cannot be saved or shown).
@@ -311,7 +314,11 @@ impl KeyRefusal {
     pub fn message(&self, k: &Key) -> String {
         let name = key_name(k).unwrap_or_else(|| "That key".to_string());
         match self {
-            KeyRefusal::NoModifier => "Hold Ctrl or Alt with the key.".to_string(),
+            KeyRefusal::Typed => {
+                format!(
+                    "{name} alone types or edits text: pick an F key, or hold Ctrl or Alt with it."
+                )
+            }
             KeyRefusal::AltGr => {
                 "Ctrl+Alt types characters on many keyboards (AltGr): pick another key.".to_string()
             }
@@ -330,11 +337,14 @@ impl KeyRefusal {
     }
 }
 
-/// Whether `k` may be the terminal's key: it needs Ctrl or Alt (not both), a key the app can name, and no use in the
-/// browser's fixed table, in Windows or in editing.
+/// Whether `k` may be the terminal's key: a key the app can name, not Ctrl and Alt together, alone (or with Shift)
+/// only a key that types nothing (the F keys), and no use in the browser's fixed table, in Windows or in editing.
 pub fn check_terminal_key(k: &Key) -> Result<(), KeyRefusal> {
-    if !k.ctrl && !k.alt {
-        return Err(KeyRefusal::NoModifier);
+    if !k.ctrl && !k.alt && !(vk::F1..=vk::F24).contains(&k.vk) {
+        if vk_name(k.vk).is_none() {
+            return Err(KeyRefusal::Unnamed);
+        }
+        return Err(KeyRefusal::Typed);
     }
     if k.ctrl && k.alt {
         return Err(KeyRefusal::AltGr);
@@ -697,20 +707,45 @@ mod tests {
     }
 
     #[test]
-    fn a_terminal_key_needs_a_modifier_and_no_other_use() {
+    fn a_terminal_key_types_nothing_and_has_no_other_use() {
         let ok = |k: Key| check_terminal_key(&k);
         assert_eq!(ok(DEFAULT_TERMINAL_KEY), Ok(()));
         assert_eq!(ok(Key::new(vk::H + 3, true, true, false)), Ok(()));
         assert_eq!(ok(Key::new(vk::F1 + 1, false, false, true)), Ok(()));
         assert_eq!(ok(Key::new(vk::OEM_MINUS, true, false, false)), Ok(()));
-        // Bare keys and Shift alone are typed.
+        // A key alone (or with Shift) that types or edits text is refused; an F key alone is fine.
+        for k in [
+            Key::new(vk::H + 3, false, false, false),
+            Key::new(vk::H + 3, false, true, false),
+            Key::new(vk::SPACE, false, false, false),
+            Key::new(vk::KEY_1, false, false, false),
+            Key::new(vk::OEM_3, false, false, false),
+            Key::new(vk::LEFT, false, false, false),
+            Key::new(vk::HOME, false, true, false),
+            Key::new(vk::TAB, false, false, false),
+        ] {
+            assert_eq!(ok(k), Err(KeyRefusal::Typed), "{k:?}");
+        }
+        assert_eq!(ok(Key::new(vk::F1, false, false, false)), Ok(()));
+        assert_eq!(ok(Key::new(vk::F1 + 1, false, true, false)), Ok(()));
+        assert_eq!(ok(Key::new(vk::F24, false, false, false)), Ok(()));
+        // The browser's own bare F keys stay its own.
         assert_eq!(
-            ok(Key::new(vk::H + 3, false, false, false)),
-            Err(KeyRefusal::NoModifier)
+            ok(Key::new(vk::F5, false, false, false)),
+            Err(KeyRefusal::Browser(Chord::Reload))
         );
         assert_eq!(
-            ok(Key::new(vk::F1 + 1, false, true, false)),
-            Err(KeyRefusal::NoModifier)
+            ok(Key::new(vk::F3, false, true, false)),
+            Err(KeyRefusal::Browser(Chord::FindPrevious))
+        );
+        assert_eq!(
+            ok(Key::new(0xDC, false, false, false)),
+            Err(KeyRefusal::Unnamed)
+        );
+        let m = KeyRefusal::Typed.message(&Key::new(vk::H + 3, false, false, false));
+        assert_eq!(
+            m,
+            "K alone types or edits text: pick an F key, or hold Ctrl or Alt with it."
         );
         assert_eq!(
             ok(Key::new(vk::H + 3, true, false, true)),
