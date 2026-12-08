@@ -437,7 +437,7 @@ mod tests {
         // Claude Code: the row is cut at its own width and the next one is indented two spaces.
         let m = marks(
             &[
-                ("  Saved ⟦C:\\Users\\Admin\\Documents\\Claude\\Gith", false),
+                ("  Saved ⟦C:\\Users\\user1\\Documents\\Coding\\Gith", false),
                 ("  ub\\web-app\\src\\app\\auth\\form-state.ts:17⟧ ok", false),
             ],
             48,
@@ -445,7 +445,7 @@ mod tests {
         assert_eq!(m.len(), 1, "{m:?}");
         assert_eq!(
             m[0].text,
-            "C:\\Users\\Admin\\Documents\\Claude\\Github\\web-app\\src\\app\\auth\\form-state.ts"
+            "C:\\Users\\user1\\Documents\\Coding\\Github\\web-app\\src\\app\\auth\\form-state.ts"
         );
         assert_eq!(m[0].line, Some(17));
         assert_eq!(m[0].pieces.len(), 2);
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(
             m[0].alts,
             vec![
-                "C:\\Users\\Admin\\Documents\\Claude\\Gith ub\\web-app\\src\\app\\auth\\form-state.ts"
+                "C:\\Users\\user1\\Documents\\Coding\\Gith ub\\web-app\\src\\app\\auth\\form-state.ts"
             ]
         );
     }

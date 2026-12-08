@@ -17,7 +17,7 @@ Each one leaves an app that builds, runs and passes headless tests.
 
 ## Build rules for every PR
 
-1. **Own target folder.** `CARGO_TARGET_DIR=C:/Users/Admin/Documents/Claude/Github/Flare-Browser/target`. Check that the variable is set before each build. Never use Flare's target folder. Never pass `--target-dir`.
+1. **Own target folder.** `CARGO_TARGET_DIR=<repo>/target`, with `<repo>` the checkout's absolute path. Check that the variable is set before each build. Never use Flare's target folder. Never pass `--target-dir`.
 2. **One build at a time.** No parallel cargo builds, in any worktree.
 3. **Tests are headless.** No test may show a window on Max's screen, take focus or flash the taskbar. The app's `--e2e` mode parks the window off-screen at (-32000, -32000), makes it unfocusable and shows it without activation.
 4. **Kill test processes by PID only, never by name.** Flare and its browser processes are running on the same PC, and WebView2 children of both apps are called `msedgewebview2.exe`. Tests put the app in a kill-on-close Job Object and reap by job and PID.
