@@ -2,8 +2,8 @@
 //! send into the terminal's AI session with the panel closed (`quick_send.rs` has the gates), the Enter apart, the
 //! text held while a session starts, and the card a refused send asks for.
 //!
-//! The cards are drawn by the corner card window (plan step 8); until it exists, [`Ctl::show_card`] keeps the last
-//! request (the e2e state shows it) and logs it. The card's one button runs [`Ctl::card_action`].
+//! The cards are drawn by the corner card window (`card_glue.rs`) from [`QuickUi::card`]: [`Ctl::show_card`] puts one there,
+//! and every change of it ends in `Ctl::sync_card`. The card's one button runs [`Ctl::card_action`].
 
 use std::time::{Duration, Instant};
 
@@ -344,7 +344,8 @@ pub struct QuickUi {
     pub card: Option<CardModel>,
     /// The last texts written, oldest first, and the cards asked for (e2e).
     sent: Vec<String>,
-    cards: u64,
+    /// How many cards were asked for: the card window starts a new one when it changes.
+    pub cards: u64,
 }
 
 impl QuickUi {
@@ -593,7 +594,7 @@ impl Ctl {
     }
 
     /// What the gates see now.
-    fn quick_facts(&self) -> (quick_send::TabFacts, SessionFacts) {
+    pub(crate) fn quick_facts(&self) -> (quick_send::TabFacts, SessionFacts) {
         let tab = self
             .term
             .panel
@@ -745,11 +746,12 @@ impl Ctl {
         self.show_card(CardModel::refused(why));
     }
 
-    /// A card for the corner (the card window, plan step 8, draws it; until then it is kept for the e2e).
+    /// A card for the corner, in place of the one there (the card window shows it as a gist).
     pub(crate) fn show_card(&mut self, card: CardModel) {
         log::info!("card: {} ({})", card.title, card.mood.word());
         self.quick.card = Some(card);
         self.quick.cards += 1;
+        self.sync_card();
         self.write_state();
     }
 
@@ -781,7 +783,10 @@ impl Ctl {
     pub(crate) fn helper_question(&mut self, params: &serde_json::Value) -> Result<(), String> {
         match self.quick.question(params)? {
             Some(c) => self.show_card(c),
-            None => self.write_state(),
+            None => {
+                self.sync_card();
+                self.write_state();
+            }
         }
         Ok(())
     }
@@ -795,7 +800,6 @@ impl Ctl {
     }
 
     /// The card's button.
-    #[allow(dead_code)] // The card window (plan step 8) calls it.
     pub(crate) fn card_action(&mut self, action: CardAction) {
         self.quick.card = None;
         match action {
@@ -823,6 +827,7 @@ impl Ctl {
                 }
             }
         }
+        self.sync_card();
         self.write_state();
     }
 

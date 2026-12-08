@@ -19,6 +19,8 @@ mod act_web;
 mod args;
 mod backdrop_glue;
 mod backdrop_prefs;
+mod card_body;
+mod card_glue;
 mod dock;
 mod downloads;
 mod e2e;
@@ -296,6 +298,12 @@ fn window_attributes(
     } else {
         attributes
     };
+    // The corner card (`card_glue`): shown without activation, no taskbar button.
+    let attributes = if card_glue::take_card_next() {
+        attributes.with_active(false).with_skip_taskbar(true)
+    } else {
+        attributes
+    };
     match OWNER.load(std::sync::atomic::Ordering::Relaxed) {
         0 => attributes,
         owner => attributes.with_owner_window(owner),
@@ -539,6 +547,8 @@ struct Ctl {
     omni_timer: slint::Timer,
     /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
     quick: quick_glue::QuickUi,
+    /// The corner card's window (`card_glue`): the quick message's replies, questions and notices.
+    card: card_glue::CardUi,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
     front: Option<String>,
     /// The last e2e command done.
@@ -2221,6 +2231,7 @@ impl Ctl {
         state["face_look"] = serde_json::json!(app.get_face_look());
         // The quick message bar and its sends (docs/quick-message.md).
         state["quick"] = self.quick_json(&app);
+        state["card"] = self.card_json();
         // PR 30: the toolbar's pins, its menu and the Toolbar section's rows and boxes.
         state["toolbar"]["pins"] = self.toolbar_json(&app);
         state["toolbar"]["cog"] = serde_json::json!([
@@ -2831,6 +2842,25 @@ impl Ctl {
                 self.set_term_start(index);
             }
             Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
+            Cmd::Card { method, params } => {
+                let done = match method.as_str() {
+                    "card" => self.helper_card(&params),
+                    "question" => self.helper_question(&params),
+                    "notice" => {
+                        self.helper_notice(&params);
+                        Ok(())
+                    }
+                    _ => {
+                        self.quick_turn_stop(&params);
+                        Ok(())
+                    }
+                };
+                if let Err(e) = done {
+                    log::warn!("e2e card: {e}");
+                }
+            }
+            Cmd::CardPress { what, n, text } => self.card_press(&what, n, &text),
+            Cmd::CardSnapshot(path) => self.snapshot = self.card_snapshot(Path::new(&path)),
             Cmd::FaceLook(on) => {
                 app.set_face_look(on);
                 self.sync();
@@ -3501,6 +3531,8 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
+                    // The corner card follows the page area.
+                    c.place_card();
                 });
             }
             WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
@@ -4389,6 +4421,7 @@ fn start(
         glow_frames: 0,
         omni_timer: slint::Timer::default(),
         quick: quick_glue::QuickUi::new(),
+        card: card_glue::CardUi::new(),
         front: None,
         cmd_done: 0,
         store,
@@ -4561,6 +4594,8 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
             with_ctl(move |c| {
                 // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
                 c.helper_tick();
+                // The corner card: its place, its time, a click on the page.
+                c.card_tick();
                 if c.shell.tick(Instant::now()) {
                     c.sync();
                 } else if let Some(app) = c.app.upgrade() {

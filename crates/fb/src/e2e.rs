@@ -313,6 +313,21 @@ pub enum Cmd {
     /// The faces and the Read all button drawn over the window for a snapshot (`"on"`), the quick message's look
     /// check (`faces.slint`).
     FaceLook(bool),
+    /// A helper request for the corner card, through the same path as the pipe's (`"method"`: `card`, `question`,
+    /// `notice`, or `stop` for the stop hook's turn end; `"params"` its parameters).
+    Card {
+        method: String,
+        params: Value,
+    },
+    /// A press on the corner card, through its callbacks (`"what"`: `read-all`, `close`, `act`, `other`, `pick` with
+    /// `"n"`, `reply` and `other-text` with `"text"`, `page` for a click on the page).
+    CardPress {
+        what: String,
+        n: usize,
+        text: String,
+    },
+    /// The corner card's window as Slint draws it, written as a PNG to `path`.
+    CardSnapshot(String),
     /// A picture of the front page with the glow at `level` percent and, when `pointer` is given (CSS px of the
     /// page), Claude's pointer there with its label, written as a PNG to `path` (PR 25: the look is checked by eye
     /// from these; the e2e window is off the screen, so the app draws the picture itself from the page's still and
@@ -643,6 +658,19 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
                 .filter(|i| (0..=3).contains(i))?,
         },
         "face-look" => Cmd::FaceLook(v["on"].as_bool()?),
+        "card" => Cmd::Card {
+            method: match v["method"].as_str()? {
+                m @ ("card" | "question" | "notice" | "stop") => m.to_string(),
+                _ => return None,
+            },
+            params: v["params"].clone(),
+        },
+        "card-press" => Cmd::CardPress {
+            what: v["what"].as_str()?.to_string(),
+            n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
+            text: v["text"].as_str().unwrap_or_default().to_string(),
+        },
+        "card-snapshot" => Cmd::CardSnapshot(v["path"].as_str()?.to_string()),
         "detached-pointer" => Cmd::DetachedPointer {
             x: i32::try_from(v["x"].as_i64().unwrap_or(0)).ok()?,
             y: i32::try_from(v["y"].as_i64().unwrap_or(0)).ok()?,
@@ -1793,6 +1821,32 @@ mod tests {
             Some((8, Cmd::FaceLook(true)))
         );
         assert_eq!(parse_cmd(r#"{"id":8,"do":"face-look"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"notice","params":{"kind":"x"}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "notice".into(),
+                    params: serde_json::json!({"kind": "x"})
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"navigate"}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card-press","what":"pick","n":2}"#),
+            Some((
+                9,
+                Cmd::CardPress {
+                    what: "pick".into(),
+                    n: 2,
+                    text: String::new()
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"card-snapshot"}"#), None);
         assert_eq!(
             parse_cmd(r#"{"id":6,"do":"term-key-reset"}"#),
             Some((6, Cmd::TermKeyReset))
