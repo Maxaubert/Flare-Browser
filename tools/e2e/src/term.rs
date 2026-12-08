@@ -837,13 +837,15 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// Waits until the terminal's find readout ends with `tail` (" of 6").
+/// Waits until the terminal's find readout counts `tail` (" of 6"): "3 of 6", or "6" alone when the matches
+/// came in after the search ran (a tab searched while it was still empty has no current match yet).
 fn find_reads(run: &mut Run, what: &str, tail: &str) -> Result<Value, String> {
+    let total = tail.trim_start_matches(" of ").to_string();
     run.wait_for(what, WAIT, |s| {
         panel(s)["find_open"] == true
             && panel(s)["find_readout"]
                 .as_str()
-                .is_some_and(|r| r.ends_with(tail))
+                .is_some_and(|r| r.ends_with(tail) || r == total)
     })
     .map_err(|e| {
         format!(
