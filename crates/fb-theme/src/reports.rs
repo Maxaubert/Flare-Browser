@@ -104,5 +104,4 @@ mod tests {
         let (send, _) = theme_push(s, Mode::Light);
         assert_eq!(send, None);
     }
-
 }

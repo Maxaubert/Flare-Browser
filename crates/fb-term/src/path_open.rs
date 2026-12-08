@@ -820,5 +820,4 @@ mod tests {
             let _ = tx.send(());
         }
     }
-
 }

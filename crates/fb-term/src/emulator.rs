@@ -1150,7 +1150,6 @@ impl Emulator {
         let (ll, from, to) = self.mark_chars(mark)?;
         shown_link_over(&ll.text, from, to)
     }
-
 }
 
 /// The inputs of one frame's decoration (Task 16d). `cwd` and `ink_key` go to the link scan; `hover` is the
@@ -1209,8 +1208,7 @@ impl Emulator {
 }
 
 /// A match's pieces that fall on the viewport `top..top + rows`, as viewport rows.
-impl Emulator {
-}
+impl Emulator {}
 
 fn visible_pieces(m: FindMatch, cols: usize, top: usize, rows: usize) -> Vec<RowSpan> {
     m.pieces(cols)
@@ -2549,5 +2547,4 @@ mod tests {
     }
 
     // ---- Task 16e: click and delete plans ----
-
 }

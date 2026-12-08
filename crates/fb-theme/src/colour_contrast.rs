@@ -367,5 +367,4 @@ mod tests {
     fn below_the_steps_a_key_press_moves_one_percent() {
         assert_eq!(snap_alpha_step(0.6, 0.61, true, &snap_opts()), 0.6);
     }
-
 }

@@ -491,5 +491,4 @@ mod tests {
         );
         assert_eq!(span_text_range(&row, 3, 10), (2, 9));
     }
-
 }

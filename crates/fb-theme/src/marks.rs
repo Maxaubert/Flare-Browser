@@ -380,5 +380,4 @@ mod tests {
         assert!(ground_is_dark(GROUND));
         assert!(!ground_is_dark(PAPER_GROUND));
     }
-
 }

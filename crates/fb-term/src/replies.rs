@@ -216,5 +216,4 @@ mod tests {
         let theme = resolve_saved_theme("github", None, None);
         assert_eq!(ground_mode(&theme.background), GroundMode::Light);
     }
-
 }

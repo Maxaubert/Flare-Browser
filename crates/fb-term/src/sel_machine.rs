@@ -278,7 +278,6 @@ impl SelMachine {
         self.dragging = false;
         self.scroll = 0;
     }
-
 }
 
 /// Counts presses like a browser's `detail`.
