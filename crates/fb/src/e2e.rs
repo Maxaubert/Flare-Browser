@@ -1020,6 +1020,7 @@ pub fn records_json(shell: &Shell) -> Value {
         "history": r.history.as_ref().map(|h| json!({
             "query": h.query,
             "loaded": h.loaded,
+            "error": h.error,
             "entries": h.entries.iter().map(|e| json!({
                 "url": e.url,
                 "title": e.title,
@@ -1076,7 +1077,8 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
             "received": i.received,
             "total": i.total,
             "running": i.engine.is_some(),
-            "text": crate::downloads::status_text(i),
+            "text": d.text_of(i),
+            "gone": d.is_gone(i.id),
         })).collect::<Vec<_>>(),
     })
 }

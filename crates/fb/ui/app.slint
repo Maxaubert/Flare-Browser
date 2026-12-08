@@ -189,6 +189,10 @@ export component AppWindow inherits Window {
     in property <bool> history-open;
     in property <[HistRow]> history-rows;
     in property <bool> history-loaded;
+    // The store could not answer ("": it did): the history page's search and the bookmarks say so (audit 2026-12-07,
+    // 17).
+    in property <string> history-error;
+    in property <string> store-error;
     in-out property <string> history-query;
     // The sidebar's bookmarks, and the bookmark menu (open while it has rows).
     in property <[BookmarkItem]> bookmarks;
@@ -689,6 +693,7 @@ export component AppWindow inherits Window {
                 toggle => { root.toggle-sidebar(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 bookmarks: root.bookmarks;
+                store-error: root.store-error;
                 bookmark-clicked(i) => { root.bookmark-clicked(i); }
                 bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
                 bookmark-folder => { root.bookmark-folder(); }
@@ -842,6 +847,7 @@ export component AppWindow inherits Window {
                         visible: root.history-open;
                         rows: root.history-rows;
                         loaded: root.history-loaded;
+                        error: root.history-error;
                         query <=> root.history-query;
                         search(t) => { root.history-search(t); }
                         delete(i) => { root.history-delete(i); }

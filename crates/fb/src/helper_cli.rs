@@ -34,7 +34,7 @@ impl Link {
     }
 
     fn ask(&self, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
-        let line = helper::request(&self.token, method, params);
+        let line = helper::request_within(&self.token, method, params)?;
         match fb_win::helper_pipe::call(&self.pipe, self.pid, &line, wait) {
             Ok(a) => helper::parse_answer(&a),
             Err(e) => Err(e.to_string()),

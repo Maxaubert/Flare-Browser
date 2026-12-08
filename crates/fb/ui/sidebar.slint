@@ -317,6 +317,8 @@ export component Sidebar inherits Rectangle {
     in property <bool> carrying;
     // The bookmarks section (hidden while the sidebar is collapsed).
     in property <[BookmarkItem]> bookmarks;
+    // The store could not be read ("": it could): the empty bookmarks say so in place of the Ctrl+D hint.
+    in property <string> store-error;
     callback bookmark-clicked(int);
     callback bookmark-menu(int, length, length);
     callback bookmark-folder();
@@ -487,7 +489,7 @@ export component Sidebar inherits Rectangle {
                     x: 14px;
                     width: parent.width - 28px;
                     height: 26px;
-                    text: "Press Ctrl+D to bookmark a page.";
+                    text: root.store-error != "" ? "Bookmarks are not available." : "Press Ctrl+D to bookmark a page.";
                     font-family: Theme.font-ui;
                     font-size: 11.5px;
                     color: Theme.dim;

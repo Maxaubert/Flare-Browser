@@ -182,6 +182,19 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
         &format!("the rows after the restart: {}", downloads(&s)["items"]),
         &s,
     )?;
+    // Audit 2026-12-07, finding 19: Open on a file deleted since launches nothing and the row says so.
+    std::fs::remove_file(&second).map_err(|e| format!("deleting {}: {e}", second.display()))?;
+    run.cmd(json!({"do": "downloads"}))?;
+    run.cmd(json!({"do": "download-open", "index": 0}))?;
+    let s = run.wait_for("the row says its file is gone", WAIT, |s| {
+        item(s, 0)["gone"] == true
+    })?;
+    check(
+        item(&s, 0)["text"] == "Moved or deleted"
+            && s["launched"].as_array().is_none_or(Vec::is_empty),
+        &format!("the gone row: {}, launched {}", item(&s, 0), s["launched"]),
+        &s,
+    )?;
     // A removal leaves the file on the disk.
     run.cmd(json!({"do": "download-remove", "index": 1}))?;
     run.wait_for("the row removed", WAIT, |s| {

@@ -868,12 +868,13 @@ impl Ctl {
                 id: i.id.to_string().as_str().into(),
                 file: i.file().as_str().into(),
                 kind: page_look::file_kind(&i.file()).into(),
-                status: downloads::status_text(i).as_str().into(),
+                status: d.text_of(i).as_str().into(),
                 fraction: i.fraction().unwrap_or(-1.0),
                 state: match i.status {
                     downloads::Status::Running => "running",
                     downloads::Status::Paused => "paused",
-                    downloads::Status::Done => "done",
+                    // A file not found at Open: only Remove is offered.
+                    downloads::Status::Done if !d.is_gone(i.id) => "done",
                     _ => "ended",
                 }
                 .into(),
@@ -1415,6 +1416,20 @@ impl Ctl {
             .unwrap_or_default();
         set_rows(&self.history_model, history, |a, b| a.url == b.url);
         app.set_history_loaded(v.history.as_ref().is_some_and(|h| h.loaded));
+        app.set_history_error(
+            v.history
+                .as_ref()
+                .and_then(|h| h.error.as_deref())
+                .unwrap_or_default()
+                .into(),
+        );
+        app.set_store_error(
+            self.shell
+                .library()
+                .bookmarks_error()
+                .unwrap_or_default()
+                .into(),
+        );
         let bookmarks: Vec<BookmarkItem> = v
             .bookmarks
             .iter()

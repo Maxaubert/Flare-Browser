@@ -280,7 +280,13 @@ pub struct Downloads {
     open: bool,
     /// Counts the changes to what the window shows.
     generation: u64,
+    /// Rows whose file was not there when Open or Show in folder was pressed (this run only: a file put back
+    /// shows again after a restart).
+    gone: std::collections::HashSet<i64>,
 }
+
+/// What the list says of a finished download whose file is not there any more.
+pub const GONE_TEXT: &str = "Moved or deleted";
 
 impl Downloads {
     /// Downloads go to `folder`; None refuses them all. The store is asked for the list.
@@ -518,6 +524,28 @@ impl Downloads {
     pub fn folder_target(&self, id: i64) -> Option<PathBuf> {
         let item = self.item(id)?;
         whole_path(&item.path).then(|| item.path.clone())
+    }
+
+    /// The row `id`'s file was not found at a press on Open or Show in folder: the row says so and offers only
+    /// Remove (audit 2026-12-07, finding 19: the press did nothing visible).
+    pub fn mark_gone(&mut self, id: i64) {
+        let done = self.item(id).is_some_and(|i| i.status == Status::Done);
+        if done && self.gone.insert(id) {
+            self.changed();
+        }
+    }
+
+    pub fn is_gone(&self, id: i64) -> bool {
+        self.gone.contains(&id)
+    }
+
+    /// What the list says under the row's name ([`status_text`], or [`GONE_TEXT`]).
+    pub fn text_of(&self, item: &Item) -> String {
+        if self.is_gone(item.id) {
+            GONE_TEXT.to_string()
+        } else {
+            status_text(item)
+        }
     }
 
     /// The app is ending: the downloads under way stop with it (the engine cancels them), so they are written

@@ -4088,17 +4088,26 @@ impl Shell {
     }
 
     /// Open on the list's row `id`: a finished download's file opens with its app.
+    /// A file moved or deleted since is not handed to the opener: its row says so (audit 2026-12-07, finding 19).
     pub fn download_open(&mut self, id: i64) -> Vec<UiAct> {
         match self.downloads.open_target(id) {
-            Some(p) => vec![UiAct::OpenFile(p)],
+            Some(p) if p.is_file() => vec![UiAct::OpenFile(p)],
+            Some(_) => {
+                self.downloads.mark_gone(id);
+                Vec::new()
+            }
             None => Vec::new(),
         }
     }
 
-    /// Show in folder on the list's row `id`.
+    /// Show in folder on the list's row `id`, as Open for a file that is gone.
     pub fn download_show(&mut self, id: i64) -> Vec<UiAct> {
         match self.downloads.folder_target(id) {
-            Some(p) => vec![UiAct::ShowInFolder(p)],
+            Some(p) if p.exists() => vec![UiAct::ShowInFolder(p)],
+            Some(_) => {
+                self.downloads.mark_gone(id);
+                Vec::new()
+            }
             None => Vec::new(),
         }
     }
@@ -6246,6 +6255,7 @@ mod tests {
         }
         // The click was meant for "first.bin" at the top; "second.bin" came in above it first.
         let first = s.downloads().items()[1].id;
+        std::fs::write(dir.path().join("first.bin"), b"12345").unwrap();
         assert_eq!(
             s.download_open(first),
             [UiAct::OpenFile(dir.path().join("first.bin"))]
@@ -6260,6 +6270,42 @@ mod tests {
         s.download_remove(first);
         let left: Vec<String> = s.downloads().items().iter().map(|i| i.file()).collect();
         assert_eq!(left, ["second.bin"]);
+    }
+
+    /// Audit 2026-12-07, finding 19: Open or Show in folder on a finished download whose file was moved or deleted
+    /// opens nothing and the row says so (the press used to look dead, the error only in the log).
+    #[test]
+    fn open_on_a_file_that_is_gone_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _, _) = shell_with(Some(dir.path().to_path_buf()));
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 4,
+            file: "a.zip".into(),
+            host: String::new(),
+            url: "http://a/a.zip".into(),
+        });
+        s.on_event(WebEvent::DownloadProgress {
+            id: 4,
+            received: 3,
+            total: Some(3),
+            state: fb_web::DownloadState::Done,
+        });
+        let id = row(&s, 0);
+        let before = s.downloads().generation();
+        // Never written: the file is not there.
+        assert!(s.download_open(id).is_empty());
+        assert!(s.downloads().is_gone(id));
+        assert!(
+            s.downloads().generation() > before,
+            "the list is shown again"
+        );
+        let item = s.downloads().items()[0].clone();
+        assert_eq!(s.downloads().text_of(&item), crate::downloads::GONE_TEXT);
+        assert!(s.download_show(id).is_empty());
+        // The row can still be removed.
+        s.download_remove(id);
+        assert!(s.downloads().items().is_empty());
     }
 
     #[test]
@@ -6307,6 +6353,7 @@ mod tests {
         s.download_remove(row(&s, 0));
         assert_eq!(s.downloads().items().len(), 1);
         s.on_event(progress(fb_web::DownloadState::Done));
+        std::fs::write(dir.path().join("big.iso"), b"iso").unwrap();
         assert_eq!(
             s.download_open(row(&s, 0)),
             [UiAct::OpenFile(dir.path().join("big.iso"))]
