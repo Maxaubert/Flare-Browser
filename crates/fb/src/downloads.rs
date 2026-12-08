@@ -564,19 +564,29 @@ pub fn size_text(bytes: u64) -> String {
     if bytes < 1000 {
         return format!("{bytes} B");
     }
+    // Round to the shown precision first, then move up a unit when the
+    // rounded value reaches 1000 (audit 2026-12-07, finding 40: 999.6 KB
+    // showed as "1000 KB", 9.96 KB as "10.0 KB").
     let mut v = bytes as f64;
-    let mut unit = "B";
-    for u in UNITS {
-        v /= 1000.0;
-        unit = u;
-        if v < 1000.0 {
-            break;
+    let mut i = 0;
+    v /= 1000.0;
+    loop {
+        let shown = if v < 10.0 {
+            (v * 10.0).round() / 10.0
+        } else {
+            v.round()
+        };
+        if shown >= 1000.0 && i + 1 < UNITS.len() {
+            v /= 1000.0;
+            i += 1;
+            continue;
         }
-    }
-    if v < 10.0 {
-        format!("{v:.1} {unit}")
-    } else {
-        format!("{v:.0} {unit}")
+        let unit = UNITS[i];
+        return if shown < 10.0 {
+            format!("{shown:.1} {unit}")
+        } else {
+            format!("{shown:.0} {unit}")
+        };
     }
 }
 
@@ -953,5 +963,18 @@ mod tests {
         ] {
             assert_eq!(Status::of_word(&s.word()), s);
         }
+    }
+
+    /// Audit 2026-12-07, finding 40: a size that rounds up to the next
+    /// unit or past 10 shows as that, never "1000 KB" or "10.0 KB".
+    #[test]
+    fn sizes_at_a_unit_edge_round_into_the_next() {
+        assert_eq!(size_text(999_600), "1.0 MB");
+        assert_eq!(size_text(999_499), "999 KB");
+        assert_eq!(size_text(9_960), "10 KB");
+        assert_eq!(size_text(9_940), "9.9 KB");
+        assert_eq!(size_text(1_000), "1.0 KB");
+        assert_eq!(size_text(999_960_000), "1.0 GB");
+        assert_eq!(size_text(9_999_999_999_999_999), "10000 TB");
     }
 }

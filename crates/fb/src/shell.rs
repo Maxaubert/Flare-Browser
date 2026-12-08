@@ -2727,6 +2727,8 @@ impl Shell {
         self.close_downloads();
         self.close_shield();
         self.close_extensions();
+        // The settings page too (audit 2026-12-07, finding 18: the popup opened over it).
+        self.close_settings();
         // The added bubble points at this button: it ends as the popup opens.
         self.dismiss_bubble();
         let Some(url) = self.exts.popup_url(&button.id) else {
@@ -3453,9 +3455,10 @@ impl Shell {
         }
     }
 
-    /// The held page goes to its address now.
+    /// The held page goes to its address now, and the tab is held no more (audit 2026-12-07, finding 5: a
+    /// `hold_tab` left set kept the start tab from ever sleeping).
     fn release_held(&mut self) {
-        if let (Some(url), Some(tab)) = (self.held_url.take(), self.hold_tab.clone()) {
+        if let (Some(url), Some(tab)) = (self.held_url.take(), self.hold_tab.take()) {
             if let Some(p) = self.pages.get_mut(&tab) {
                 p.url = url.clone();
             }
@@ -7765,6 +7768,17 @@ mod tests {
         assert!(add < nav);
         assert_eq!(s.exts().settle(), Settle::Done);
         assert!(s.held().is_none());
+        // Audit 2026-12-07, finding 5: the released tab is no longer held, so it can sleep like any other.
+        assert!(s.hold_tab.is_none(), "the hold ends with the release");
+        let id = s.active().unwrap().to_string();
+        let ready = PageState {
+            ready: true,
+            ..PageState::default()
+        };
+        assert!(
+            !s.busy(&id, &ready, false),
+            "the start tab is not held for good"
+        );
     }
 
     #[test]
@@ -8101,6 +8115,31 @@ mod tests {
         );
         assert!(s.ext_popup().is_none());
         assert!(fake.view(&Slot::overlay("t1")).is_none());
+    }
+
+    /// Audit 2026-12-07, finding 18: a toolbar button pressed with the settings page open closes the page
+    /// first, so the popup is not put over it (and then closed by the next look at the overlays).
+    #[test]
+    fn a_toolbar_popup_closes_the_settings_page_first() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_settings();
+        assert!(s.settings_shown());
+        s.ext_action(
+            0,
+            PhysRect {
+                x: 700,
+                y: 5,
+                w: 26,
+                h: 26,
+            },
+        );
+        assert!(!s.settings_shown(), "the settings page closed");
+        assert!(s.ext_popup().is_some());
+        // The next look at the overlays keeps the popup.
+        s.follow_overlay(Instant::now());
+        assert!(s.ext_popup().is_some(), "{:?}", s.popup_log());
     }
 
     #[test]
