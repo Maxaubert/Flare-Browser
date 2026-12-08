@@ -190,60 +190,6 @@ pub fn opaque_over(c: &str, ground: &str) -> String {
     composite(c, ground)
 }
 
-/// Every colour a strip's marks wear (PT `markPalette`). The line colours are the state colours made
-/// opaque and floored to 3:1 on every ground; the fills are solid; the inks follow the name rule.
-pub fn mark_palette(
-    colours: &MarkColours,
-    grounds: &[&str],
-    solid_ground: &str,
-    text: &str,
-    rainbow: bool,
-) -> MarkPalette {
-    let solid = MarkSet {
-        working: opaque_over(&colours.working, solid_ground),
-        done: opaque_over(&colours.finished, solid_ground),
-        question: opaque_over(&colours.question, solid_ground),
-        failed: opaque_over(&colours.failed, solid_ground),
-    };
-    let line = MarkSet {
-        working: floor_mark(&solid.working, grounds, 3.0),
-        done: floor_mark(&solid.done, grounds, 3.0),
-        question: floor_mark(&solid.question, grounds, 3.0),
-        failed: floor_mark(&solid.failed, grounds, 3.0),
-    };
-    let seven = rainbow_on(grounds, 3.0);
-    let fill = MarkSet {
-        working: solid.working.clone(),
-        done: if rainbow {
-            rainbow_fill_x()
-        } else {
-            solid.done.clone()
-        },
-        question: solid.question.clone(),
-        failed: solid.failed.clone(),
-    };
-    let dark = ground_is_dark(solid_ground);
-    let ink = MarkSet {
-        working: name_ink(&solid.working, text, dark),
-        done: if rainbow {
-            rainbow_ink(text, dark)
-        } else {
-            name_ink(&solid.done, text, dark)
-        },
-        question: name_ink(&solid.question, text, dark),
-        failed: name_ink(&solid.failed, text, dark),
-    };
-    MarkPalette {
-        line,
-        rainbow_x: rainbow_gradient(&seven[..], Axis::X),
-        rainbow_y: rainbow_gradient(&seven[..], Axis::Y),
-        rainbow_stops: seven,
-        overlay_run: ink.working.clone(),
-        fill,
-        ink,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,43 +197,20 @@ mod tests {
     use crate::colour::{parse_colour, rgb_to_hsl};
     use crate::ground::ON_DARK_INK;
     use crate::preset::find_preset;
-    use crate::testutil::fixture;
 
     const GROUND: &str = "#050706";
     const TEXT: &str = "#eef2e6";
     const PAPER_GROUND: &str = "#f6f4ee";
     const PAPER_TEXT: &str = "#2a2620";
 
-    fn volt_colours() -> MarkColours {
-        MarkColours {
-            working: "#d8ff26".into(),
-            finished: "#22c55e".into(),
-            question: "#3b82f6".into(),
-            failed: "#ff3b5c".into(),
-        }
-    }
-
-    fn paper_colours() -> MarkColours {
-        MarkColours {
-            working: "#3f8ccb".into(),
-            finished: "#1b9a49".into(),
-            question: "#3b82f6".into(),
-            failed: "#e05561".into(),
-        }
-    }
-
-    fn volt(rainbow: bool) -> MarkPalette {
-        mark_palette(&volt_colours(), &[GROUND], GROUND, TEXT, rainbow)
-    }
-
-    fn paper(rainbow: bool) -> MarkPalette {
-        mark_palette(
-            &paper_colours(),
-            &[PAPER_GROUND],
-            PAPER_GROUND,
-            PAPER_TEXT,
-            rainbow,
-        )
+    #[test]
+    fn ground_mode_is_measured_never_named() {
+        let mode_of = |id: &str| ground_mode(find_preset(id).expect(id).bg);
+        assert_eq!(mode_of("fawn"), Mode::Light);
+        assert_eq!(mode_of("paper"), Mode::Light);
+        assert_eq!(mode_of("pt-default"), Mode::Dark);
+        assert_eq!(mode_of(crate::preset::DEFAULT_TERM_THEME), Mode::Dark);
+        assert_eq!(ground_mode("#e6d8c040"), Mode::Light);
     }
 
     fn volt_grounds() -> [String; 3] {
@@ -315,10 +238,6 @@ mod tests {
             .iter()
             .map(|g| contrast_ratio(c, g))
             .fold(f64::INFINITY, f64::min)
-    }
-
-    fn is_hex6(s: &str) -> bool {
-        s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
     }
 
     fn grey(n: i32) -> String {
@@ -417,81 +336,6 @@ mod tests {
     }
 
     #[test]
-    fn volt_bright_marks_stay_and_lines_floor_to_3() {
-        let p = volt(true);
-        assert_eq!(p.line.working, "#d8ff26");
-        for c in [
-            &p.line.working,
-            &p.line.done,
-            &p.line.question,
-            &p.line.failed,
-        ] {
-            assert!(contrast_ratio(c, GROUND) >= 3.0, "{c}");
-        }
-    }
-
-    #[test]
-    fn volt_full_inks_working_and_rainbow_flip() {
-        let p = volt(true);
-        assert_eq!(
-            p.ink,
-            MarkSet {
-                working: ON_DARK_INK.into(),
-                done: ON_DARK_INK.into(),
-                question: TEXT.into(),
-                failed: TEXT.into(),
-            }
-        );
-        assert_eq!(volt(false).ink.done, TEXT);
-    }
-
-    #[test]
-    fn paper_keeps_its_text_on_every_fill() {
-        let p = paper(true);
-        assert_eq!(p.ink.working, PAPER_TEXT);
-        assert_eq!(p.ink.done, PAPER_TEXT);
-        assert_eq!(p.ink.question, PAPER_TEXT);
-        assert_eq!(p.ink.failed, PAPER_TEXT);
-    }
-
-    #[test]
-    fn finished_is_the_icons_seven_while_the_rainbow_is_on() {
-        let on = volt(true).fill.done;
-        assert!(on.starts_with("linear-gradient(90deg, "));
-        for c in ICON_RAINBOW {
-            assert!(on.contains(c), "{c}");
-        }
-        assert_eq!(volt(false).fill.done, "#22c55e");
-    }
-
-    #[test]
-    fn fills_are_solid_a_half_alpha_working_is_laid_on_the_ground() {
-        let mut colours = volt_colours();
-        colours.working = "#d8ff2680".into();
-        let p = mark_palette(&colours, &[GROUND], GROUND, TEXT, true);
-        assert!(is_hex6(&p.fill.working), "{}", p.fill.working);
-        assert_eq!(
-            p.fill.working,
-            mix_hex(GROUND, "#d8ff26", f64::from(0x80_u8) / 255.0)
-        );
-    }
-
-    #[test]
-    fn classic_run_on_a_working_fill_is_the_names_ink() {
-        assert_eq!(volt(true).overlay_run, ON_DARK_INK);
-        assert_eq!(volt(true).overlay_run, volt(true).ink.working);
-        assert_eq!(paper(true).overlay_run, PAPER_TEXT);
-    }
-
-    #[test]
-    fn both_rainbow_gradients_loop() {
-        let p = volt(true);
-        assert!(p.rainbow_x.starts_with("linear-gradient(90deg, #12cee5"));
-        assert!(p.rainbow_y.starts_with("linear-gradient(180deg, #12cee5"));
-        assert!(p.rainbow_x.ends_with("#12cee5)"));
-    }
-
-    #[test]
     fn on_volt_only_the_yellow_green_working_fill_flips() {
         assert_eq!(name_ink("#d8ff26", TEXT, true), ON_DARK_INK);
         assert_eq!(name_ink("#3b82f6", TEXT, true), TEXT);
@@ -537,108 +381,4 @@ mod tests {
         assert!(!ground_is_dark(PAPER_GROUND));
     }
 
-    #[test]
-    fn ground_mode_is_measured_never_named() {
-        let mode_of = |id: &str| ground_mode(find_preset(id).expect(id).bg);
-        assert_eq!(mode_of("fawn"), Mode::Light);
-        assert_eq!(mode_of("paper"), Mode::Light);
-        assert_eq!(mode_of("pt-default"), Mode::Dark);
-        assert_eq!(mode_of(crate::preset::DEFAULT_TERM_THEME), Mode::Dark);
-        assert_eq!(ground_mode("#e6d8c040"), Mode::Light);
-    }
-
-    #[test]
-    fn oracle_mark_vectors() {
-        let v = fixture("mark_vectors.json");
-        let stops: Vec<String> = v["rainbow"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(stops, ICON_RAINBOW.map(String::from));
-
-        let grounds_of = |k: &str| -> Vec<String> {
-            match k {
-                "volt" => volt_grounds().to_vec(),
-                "paper" => paper_grounds().to_vec(),
-                _ => vec!["#383c44".to_string()],
-            }
-        };
-        for k in ["volt", "paper", "cinder"] {
-            let g = grounds_of(k);
-            let gr = refs(&g);
-            let f = &v["floored"][k];
-            let got: Vec<String> = rainbow_on(&gr, 3.0);
-            assert_eq!(json_strings(&f["rainbowOn"]), got, "{k} rainbowOn");
-            let each: Vec<String> = ICON_RAINBOW
-                .iter()
-                .map(|c| floor_mark(c, &gr, 3.0))
-                .collect();
-            assert_eq!(json_strings(&f["each"]), each, "{k} each");
-        }
-
-        for (k, colours, ground, text) in [
-            ("volt", volt_colours(), GROUND, TEXT),
-            ("paper", paper_colours(), PAPER_GROUND, PAPER_TEXT),
-        ] {
-            let rows = v["palettes"][k].as_array().unwrap();
-            for (i, rainbow) in [true, false].into_iter().enumerate() {
-                let p = mark_palette(&colours, &[ground], ground, text, rainbow);
-                let want = &rows[i];
-                assert_eq!(p.line, set_of(&want["line"]), "{k}[{i}] line");
-                assert_eq!(p.fill, set_of(&want["fill"]), "{k}[{i}] fill");
-                assert_eq!(p.ink, set_of(&want["ink"]), "{k}[{i}] ink");
-                assert_eq!(
-                    p.rainbow_x,
-                    want["rainbowX"].as_str().unwrap(),
-                    "{k}[{i}] rainbowX"
-                );
-                assert_eq!(
-                    p.rainbow_y,
-                    want["rainbowY"].as_str().unwrap(),
-                    "{k}[{i}] rainbowY"
-                );
-                assert_eq!(
-                    p.overlay_run,
-                    want["overlay"]["run"].as_str().unwrap(),
-                    "{k}[{i}] run"
-                );
-            }
-        }
-
-        for row in v["nameInk"].as_array().unwrap() {
-            let got = name_ink(
-                row["fill"].as_str().unwrap(),
-                row["text"].as_str().unwrap(),
-                row["dark"].as_bool().unwrap(),
-            );
-            assert_eq!(got, row["ink"].as_str().unwrap(), "nameInk {row}");
-        }
-        for row in v["rainbowInk"].as_array().unwrap() {
-            let got = rainbow_ink(
-                row["text"].as_str().unwrap(),
-                row["dark"].as_bool().unwrap(),
-            );
-            assert_eq!(got, row["ink"].as_str().unwrap(), "rainbowInk {row}");
-        }
-    }
-
-    fn json_strings(v: &serde_json::Value) -> Vec<String> {
-        v.as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap().to_string())
-            .collect()
-    }
-
-    fn set_of(v: &serde_json::Value) -> MarkSet {
-        let s = |k: &str| v[k].as_str().unwrap().to_string();
-        MarkSet {
-            working: s("working"),
-            done: s("done"),
-            question: s("question"),
-            failed: s("failed"),
-        }
-    }
 }

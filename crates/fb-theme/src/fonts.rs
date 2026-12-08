@@ -23,12 +23,6 @@ pub const ZOOM_MIN_PX: i32 = 7;
 /// See [`ZOOM_MIN_PX`].
 pub const ZOOM_MAX_PX: i32 = 64;
 
-/// A listed face id, else `cascadia`.
-pub fn font_id_or_default(v: Option<&str>) -> &'static str {
-    v.and_then(|id| TERM_FONTS.iter().find(|f| f.id == id))
-        .map_or(DEFAULT_FONT_ID, |f| f.id)
-}
-
 /// The CSS stack of that face (the default face's for an unknown id).
 pub fn font_stack(id: &str) -> &'static str {
     TERM_FONTS
@@ -38,38 +32,9 @@ pub fn font_stack(id: &str) -> &'static str {
         .stack
 }
 
-/// The stack split on commas, trimmed, double quotes removed; `monospace` kept as the generic word.
-pub fn font_families(id: &str) -> Vec<String> {
-    font_stack(id)
-        .split(',')
-        .map(|part| part.trim().trim_matches('"').to_string())
-        .collect()
-}
-
-/// `None`, empty, NaN, below 50 or above 200 gives 100; else the nearest ten.
-pub fn font_pct_from(raw: Option<&str>) -> u32 {
-    let v = match raw
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::parse::<f64>)
-    {
-        Some(Ok(v)) if v.is_finite() => v,
-        _ => return 100,
-    };
-    if !(50.0..=200.0).contains(&v) {
-        return 100;
-    }
-    (crate::num::js_round(v / 10.0) * 10.0) as u32
-}
-
 /// `Math.round(13 * pct / 100)`.
 pub fn base_font_px(pct: u32) -> i32 {
     crate::num::js_round(f64::from(TERM_BASE_FONT_PX) * f64::from(pct) / 100.0) as i32
-}
-
-/// `clamp(current + delta, 7, 64)`.
-pub fn zoom_step(current_px: i32, delta: i32) -> i32 {
-    (current_px + delta).clamp(ZOOM_MIN_PX, ZOOM_MAX_PX)
 }
 
 #[cfg(test)]
@@ -78,36 +43,10 @@ mod tests {
     use crate::testutil::fixture;
 
     #[test]
-    fn defaults_are_cascadia_100_percent_of_13_px() {
-        assert_eq!(font_id_or_default(None), "cascadia");
-        assert_eq!(font_pct_from(None), 100);
-        assert_eq!(base_font_px(100), 13);
-    }
-
-    #[test]
     fn a_size_maps_to_pixels() {
         assert_eq!(base_font_px(120), 16);
         assert_eq!(base_font_px(50), 7);
         assert_eq!(base_font_px(200), 26);
-    }
-
-    #[test]
-    fn an_off_menu_percentage_falls_back_to_100() {
-        assert_eq!(font_pct_from(Some("733")), 100);
-        assert_eq!(font_pct_from(Some("20")), 100);
-        assert_eq!(font_pct_from(Some("")), 100);
-        assert_eq!(font_pct_from(Some("soup")), 100);
-        assert_eq!(font_pct_from(Some("NaN")), 100);
-    }
-
-    #[test]
-    fn sizes_run_50_to_200_in_tens_and_an_old_step_lands_on_the_nearest() {
-        assert_eq!(FONT_PCTS[0], 50);
-        assert_eq!(FONT_PCTS[FONT_PCTS.len() - 1], 200);
-        assert!(FONT_PCTS.windows(2).all(|w| w[1] - w[0] == 10));
-        assert_eq!(font_pct_from(Some("125")), 130);
-        assert_eq!(font_pct_from(Some("175")), 180);
-        assert_eq!(font_pct_from(Some("60")), 60);
     }
 
     #[test]
@@ -141,32 +80,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_id_reads_cascadia() {
-        assert_eq!(font_id_or_default(Some("comic")), "cascadia");
-        assert_eq!(font_id_or_default(Some("")), "cascadia");
-        assert_eq!(font_id_or_default(Some("courier")), "courier");
-    }
-
-    #[test]
-    fn every_stack_names_its_face_first_and_falls_through() {
-        assert_eq!(
-            font_families("cascadia"),
-            ["Cascadia Mono", "JetBrainsMono NF", "Consolas", "monospace"]
-        );
-        assert_eq!(
-            font_families("courier"),
-            ["Courier New", "Courier", "monospace"]
-        );
-        assert_eq!(font_families("hack")[0], "Hack");
-        for face in TERM_FONTS.iter() {
-            let families = font_families(face.id);
-            let last = families.last().map(String::as_str).unwrap_or("");
-            let ends_ok = last == "monospace" || TERM_FONTS.iter().any(|f| f.name == last);
-            assert!(ends_ok, "{} ends with {last}", face.id);
-        }
-    }
-
-    #[test]
     fn oracle_fonts_equal() {
         let want = fixture("fonts.json");
         let want = want.as_array().expect("fonts.json is an array");
@@ -178,12 +91,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn zoom_clamps_7_to_64_one_per_notch() {
-        assert_eq!(zoom_step(13, 1), 14);
-        assert_eq!(zoom_step(13, -1), 12);
-        assert_eq!(zoom_step(7, -1), 7);
-        assert_eq!(zoom_step(64, 1), 64);
-        assert_eq!(zoom_step(100, 1), 64);
-    }
 }
