@@ -192,9 +192,31 @@ mod tests {
 
     #[test]
     fn every_face_of_a_collection_is_read() {
-        let cambria = read_ranges(&[font("cambria.ttc")]);
+        use skrifa::MetadataProvider;
+        let path = font("cambria.ttc");
+        let cambria = read_ranges(std::slice::from_ref(&path));
         assert!(covers(&cambria, 'A' as u32));
-        assert!(covers(&cambria, 0x2211), "Cambria Math's summation sign");
+        assert!(covers(&cambria, 0x1D400), "a bold maths A, past the BMP");
+        // What only the second face (Cambria Math) maps is in the ranges too.
+        let data = std::fs::read(&path).unwrap();
+        let faces: Vec<_> = skrifa::raw::FileRef::new(&data)
+            .unwrap()
+            .fonts()
+            .flatten()
+            .collect();
+        assert!(faces.len() >= 2, "a collection");
+        let first = faces[0].charmap();
+        let only_second: Vec<u32> = faces[1]
+            .charmap()
+            .mappings()
+            .map(|(c, _)| c)
+            .filter(|&c| first.map(c).is_none())
+            .collect();
+        assert!(
+            !only_second.is_empty(),
+            "Cambria Math maps characters Cambria does not"
+        );
+        assert!(only_second.iter().all(|&c| covers(&cambria, c)));
     }
 
     #[test]

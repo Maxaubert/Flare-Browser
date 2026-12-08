@@ -10,7 +10,6 @@ publish = false
 [dependencies]
 cosmic-text.workspace = true
 skrifa.workspace = true
-unicode-width.workspace = true
 log.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -18,6 +17,8 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# put_str, a test fixture, measures characters with it.
+unicode-width.workspace = true
 
 [lints]
 workspace = true
