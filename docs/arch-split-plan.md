@@ -80,12 +80,12 @@ Moving them behind one `E2eLogs` field is a separate, optional step (section 5).
 
 | New file in `crates/fb-web/src` | What moves there |
 |---|---|
-| `airspace.rs` | `WebShow`, `web_show`, `Phase`, `Act`, `step`, `captured`, `painted`, `COVER_TIMEOUT_MS`, `CAPTURE_TIMEOUT_MS`. |
-| `geom.rs` | `PhysRect` and `phys_rect`. |
+| `airspace.rs` | `WebShow`, `Phase`, `Act`, `step`, `captured`, `painted`, `COVER_TIMEOUT_MS`, `CAPTURE_TIMEOUT_MS`. |
+| `geom.rs` | `PhysRect`. |
 | `popups.rs` | `POPUPS_PER_TAB`, `POPUPS_IN_ALL`, `PopupRefusal`, `PopupPlan`, `popup_plan`, and `own_blob` (it decides a pop-up's route). |
 | `words.rs` | The engine's status words: `Failure`, `failure_of_kind`, `web_error_name`, `permission_word`, `process_word`, `process_reason_word`, `load_failure_logged`. |
 | `esc.rs` | `EscTwice` and `ESC_WINDOW_MS`. |
-| `url.rs` | The address rules: `normalize_url`, `address_or_search`, the schemes, app links and their dedupe, `url_matches`, `host_label`, `site_of`, `failed_load_notice`, `navigation_allowed`. |
+| `url.rs` | The address rules: `normalize_url`, `address_or_search`, the schemes, app links and their dedupe, `host_label`, `site_of`, `navigation_allowed`. |
 
 For one PR, `url.rs` re-exports the moved items (`pub use crate::airspace::*;` and so on), so no caller changes
 in the move PR. The next PR changes the callers (`fb_web::url::PhysRect` becomes `fb_web::geom::PhysRect`, and

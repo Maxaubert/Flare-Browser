@@ -274,37 +274,6 @@ fn shell_execute(verb: &str, target: &str, params: Option<&str>) -> Result<(), S
     }
 }
 
-/// Is an app registered for `scheme` (`HKEY_CLASSES_ROOT\<scheme>` with a `URL Protocol` value)? A read of the
-/// registry only; a scheme that is not letters, digits, `+`, `-` and `.` is never looked up.
-#[cfg(windows)]
-pub fn url_handler_registered(scheme: &str) -> bool {
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_ANY, RegGetValueW};
-    let proper = !scheme.is_empty()
-        && scheme.len() <= 32
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    if !proper {
-        return false;
-    }
-    let key = utf16_with_nul(scheme);
-    let name = utf16_with_nul("URL Protocol");
-    // SAFETY: both strings are zero-terminated and outlive the call; no data is asked for (null buffer and size).
-    let rc = unsafe {
-        RegGetValueW(
-            HKEY_CLASSES_ROOT,
-            key.as_ptr(),
-            name.as_ptr(),
-            RRF_RT_ANY,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    };
-    rc == ERROR_SUCCESS
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,15 +346,6 @@ mod tests {
                 "{bad:?} must be refused on a worker too"
             );
         }
-    }
-
-    #[test]
-    fn a_scheme_that_is_not_one_is_never_looked_up() {
-        for bad in ["", "a\\b", "x y", "..\\..\\x", "a/b", &"a".repeat(40)] {
-            assert!(!url_handler_registered(bad), "{bad:?}");
-        }
-        // `http` has a handler on every Windows and every Mac (the browser); reading it changes nothing.
-        assert!(url_handler_registered("http"));
     }
 
     #[test]

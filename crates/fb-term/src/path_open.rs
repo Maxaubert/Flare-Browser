@@ -75,39 +75,11 @@ fn plain_extension(file: &str) -> Option<String> {
     name.rfind('.').map(|i| name[i + 1..].to_lowercase())
 }
 
-/// The extension of a clicked name for the diagnostics log: one from the allowlist as it is there,
-/// `none` for a name with none, `other` for anything else. Only fixed words, so no screen text reaches
-/// the log (diagnostics privacy).
-pub fn ext_label(name: &str) -> &'static str {
-    match plain_extension(name) {
-        None => "none",
-        Some(e) => OPENABLE
-            .iter()
-            .find(|x| **x == e)
-            .copied()
-            .unwrap_or("other"),
-    }
-}
-
 /// True when a click may open a file of this name. Unknown and runnable types answer false, and so
 /// does every name Windows would read differently from what is shown (a trailing dot or space on
 /// any segment, a `:` stream).
 pub fn may_open(file: &str) -> bool {
     plain_extension(file).is_some_and(|e| OPENABLE.contains(&e.as_str()))
-}
-
-/// True for a page a mini-app may be made from (`view.html` with a path): `html` or `htm`, under the
-/// same name rules as [`may_open`]. It is not on the click allowlist: a click never opens a page, only
-/// the agent's `show_html` shows one, inside the mini-app sandbox.
-pub fn may_show_as_app(file: &str) -> bool {
-    plain_extension(file).is_some_and(|e| e == "html" || e == "htm")
-}
-
-/// True for a file a viewer of Flare's own may show when it is one of `exts`, under the same name rules as [`may_open`].
-/// It is not on the click allowlist: a click never opens such a file (Windows opens a `.stl` as a certificate list), only
-/// the tool for it shows it, inside the mini-app sandbox.
-pub fn may_show_as(file: &str, exts: &[&str]) -> bool {
-    plain_extension(file).is_some_and(|e| exts.contains(&e.as_str()))
 }
 
 /// The path as the file system names it (links and 8.3 names resolved), or None when it cannot be.
@@ -311,16 +283,6 @@ pub fn path_kinds(
     results.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The first of `texts` that names something from `cwd`, in order, with one unmetered stat each: a file link's
-/// spellings (as written, then with a space where a row broke). None when none does. Called on a worker only.
-pub fn first_existing(cwd: &str, texts: &[String], home: &str) -> Option<String> {
-    let gate = StatGate::unmetered(Arc::new(FsStat));
-    texts.iter().find_map(|t| {
-        let abs = resolve_term_path(cwd, t, home)?;
-        gate.kind(&abs).map(|_| t.clone())
-    })
-}
-
 /// What `text` names from `cwd`, with one unmetered stat: None for a name that does not exist, a
 /// network path, a NUL or no folder to be relative to. Resolved here, in the backend (rule 13).
 fn resolve_hit(cwd: &str, text: &str, home: &str) -> Option<PathHit> {
@@ -354,25 +316,6 @@ fn resolve_file_where(
 /// the caller then decides by extension what, if anything, the file may be shown as.
 pub fn resolve_openable_file(cwd: &str, text: &str, home: &str) -> Option<(String, String)> {
     resolve_file_where(cwd, text, home, may_open)
-}
-
-/// A page for a mini-app (`view.html` with a path): resolved again in the backend like
-/// [`resolve_openable_file`] (rule 13), with the same checks on the name as typed and as the file
-/// system names it (rule 14), but the extension must be `html` or `htm` ([`may_show_as_app`]).
-pub fn resolve_html_file(cwd: &str, text: &str, home: &str) -> Option<(String, String)> {
-    resolve_file_where(cwd, text, home, may_show_as_app)
-}
-
-/// A file for one of the app's own viewers (`view.model`): resolved again in the backend like
-/// [`resolve_openable_file`] (rule 13), with the same checks on the name as typed and as the file system names it (rule
-/// 14), but the extension must be one of `exts` ([`may_show_as`]).
-pub fn resolve_file_of(
-    cwd: &str,
-    text: &str,
-    home: &str,
-    exts: &[&str],
-) -> Option<(String, String)> {
-    resolve_file_where(cwd, text, home, |f| may_show_as(f, exts))
 }
 
 pub trait PathOpeners {
@@ -478,75 +421,13 @@ mod tests {
     }
 
     #[test]
-    fn a_page_for_a_mini_app_is_html_or_htm_and_nothing_else() {
-        for f in ["a.html", "C:\\x\\B.HTM", "C:\\x\\y\\page.Html"] {
-            assert!(may_show_as_app(f), "{f}");
-            // A click still never opens one.
-            assert!(!may_open(f), "{f}");
-        }
-        for f in [
-            "a.js",
-            "a.exe",
-            "a.svg",
-            "a.xhtml",
-            "a.html.exe",
-            "a.html.",
-            "a.html ",
-            "a.html:stream",
-            "C:\\x.\\a.html",
-            "README",
-            "html",
-        ] {
-            assert!(!may_show_as_app(f), "{f}");
-        }
-    }
-
-    #[test]
-    fn a_file_for_a_viewer_is_one_of_its_extensions_under_the_same_name_rules() {
-        let exts = ["glb", "stl"];
-        for f in ["a.glb", "C:\\x\\B.STL"] {
-            assert!(may_show_as(f, &exts), "{f}");
-        }
-        for f in [
-            "a.exe",
-            "a.glb.exe",
-            "a.glb.",
-            "a.glb ",
-            "a.glb:stream",
-            "glb",
-        ] {
-            assert!(!may_show_as(f, &exts), "{f}");
-        }
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.glb"), b"x").unwrap();
-        std::fs::write(dir.path().join("b.exe"), b"x").unwrap();
-        std::fs::create_dir(dir.path().join("d.glb")).unwrap();
-        let root = dir.path().to_str().unwrap().to_string();
-        assert!(resolve_file_of(&root, "a.glb", "", &exts).is_some());
-        assert!(resolve_file_of(&root, "b.exe", "", &exts).is_none());
-        assert!(
-            resolve_file_of(&root, "d.glb", "", &exts).is_none(),
-            "a folder"
-        );
-        assert!(resolve_file_of(&root, "c.glb", "", &exts).is_none());
-        assert!(resolve_file_of(&root, r"\\server\share\a.glb", "", &exts).is_none());
-    }
-
-    #[test]
-    fn a_page_resolves_in_the_backend_and_a_script_a_folder_or_a_share_does_not() {
+    fn a_click_never_opens_a_page() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.html"), b"<p>x").unwrap();
-        std::fs::write(dir.path().join("b.js"), b"x").unwrap();
-        std::fs::create_dir(dir.path().join("d.html")).unwrap();
         let root = dir.path().to_str().unwrap().to_string();
-        let got = resolve_html_file(&root, "a.html", "").unwrap();
-        assert!(got.0.ends_with("a.html") && got.1.ends_with("a.html"));
-        assert!(resolve_html_file(&root, "b.js", "").is_none());
-        assert!(resolve_html_file(&root, "d.html", "").is_none(), "a folder");
-        assert!(resolve_html_file(&root, "missing.html", "").is_none());
-        assert!(resolve_html_file(&root, r"\\server\share\a.html", "").is_none());
-        assert!(resolve_html_file("", "a.html", "").is_none());
-        // A page is not an openable file for a click.
+        for f in ["a.html", "C:\\x\\B.HTM", "C:\\x\\y\\page.Html"] {
+            assert!(!may_open(f), "{f}");
+        }
         assert!(resolve_openable_file(&root, "a.html", "").is_none());
     }
 
@@ -644,16 +525,6 @@ mod tests {
             got[0].as_ref().unwrap().abs,
             format!("{root}\\docs\\sign-off\\rapport.pdf")
         );
-    }
-
-    #[test]
-    fn the_logged_extension_is_a_fixed_word_never_the_screen_text() {
-        assert_eq!(ext_label(r"C:\proj\src\main.TS"), "ts");
-        assert_eq!(ext_label("docs/notes.md"), "md");
-        assert_eq!(ext_label(r"C:\proj\Makefile"), "none");
-        assert_eq!(ext_label("secret.mysecretword"), "other");
-        assert_eq!(ext_label("run.bat"), "other");
-        assert_eq!(ext_label("a.txt:stream"), "none");
     }
 
     #[test]
@@ -948,26 +819,5 @@ mod tests {
         for _ in 0..2 {
             let _ = tx.send(());
         }
-    }
-
-    #[test]
-    fn first_existing_takes_the_first_spelling_that_names_something() {
-        let (_d, root) = tree();
-        let texts = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            first_existing(
-                &root,
-                &texts(&["docs/signoff/rapport.pdf", "docs/sign-off/rapport.pdf"]),
-                ""
-            )
-            .as_deref(),
-            Some("docs/sign-off/rapport.pdf")
-        );
-        assert_eq!(
-            first_existing(&root, &texts(&["run.bat", "docs"]), "").as_deref(),
-            Some("run.bat")
-        );
-        assert_eq!(first_existing(&root, &texts(&["nope.txt"]), ""), None);
-        assert_eq!(first_existing(&root, &[], ""), None);
     }
 }

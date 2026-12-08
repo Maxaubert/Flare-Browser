@@ -8,7 +8,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-pub const CONPTY_VERSION: &str = "1.25.260303002-preview";
 pub const CONPTY_DLL_SHA256: &str =
     "3319b484b80bb53d1f4d0a9eb0ea60fd0f61da69db7280ca43b84215f19245ff";
 pub const OPENCONSOLE_SHA256: &str =
@@ -251,8 +250,15 @@ fn norm(p: &Path) -> String {
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
-/// The startup check: load, hash both files, and confirm the module in use is the bundled one.
+static VERIFIED: OnceLock<Result<Bundled, ConptyError>> = OnceLock::new();
+
+/// Load (which checks both hashes) and confirm the module in use is the bundled one, as Flare
+/// does at startup. The app calls it before each spawn; the work runs once per process.
 pub fn verify_bundled() -> Result<Bundled, ConptyError> {
+    VERIFIED.get_or_init(verify_once).clone()
+}
+
+fn verify_once() -> Result<Bundled, ConptyError> {
     let b = load_bundled()?;
     check_hashes(&b)?;
     match loaded_module_path() {

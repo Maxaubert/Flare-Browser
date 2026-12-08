@@ -6,9 +6,6 @@
 
 use crate::cells::CellInfo;
 
-/// Hold time under which an Alt press and release is a click (xterm `ALT_CLICK_MOVE_CURSOR_TIME`).
-pub const ALT_CLICK_MS: u64 = 500;
-
 /// One screen row as `MoveToCell` reads it.
 #[derive(Clone, Debug, Default)]
 pub struct MoveRow {

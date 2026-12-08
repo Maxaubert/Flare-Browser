@@ -136,11 +136,13 @@ impl Rasterizer {
     }
 
     /// How many faces the font database holds.
+    #[cfg(test)]
     pub fn face_count(&self) -> usize {
         self.fs.db().len()
     }
 
     /// Whether the database holds a face of this family (case-insensitive).
+    #[cfg(test)]
     pub fn has_family_loaded(&self, name: &str) -> bool {
         has_family(&self.fs, name)
     }

@@ -484,10 +484,6 @@ impl WebNote {
         self.detail
     }
 
-    pub fn by_user(&self) -> Option<bool> {
-        self.user
-    }
-
     pub fn reason(&self) -> Option<&'static str> {
         self.reason
     }
@@ -863,7 +859,6 @@ mod tests {
         assert_eq!(n.site(), "bank.example");
         assert_eq!(n.from(), "shop.example");
         assert_eq!(n.word(), "cert-expired");
-        assert_eq!(n.by_user(), Some(true));
         let all = format!("{n:?}");
         for secret in ["token", "abc", "acct", "alice", "pw", "cart", "item", "444"] {
             assert!(!all.contains(secret), "{secret} in {all}");

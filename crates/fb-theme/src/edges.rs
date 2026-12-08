@@ -37,12 +37,6 @@ impl WindowEdges {
     }
 }
 
-/// Anything that is not one of the four words (including empty or absent) is the default.
-pub fn valid_window_edges(v: Option<&str>) -> WindowEdges {
-    v.and_then(WindowEdges::from_word)
-        .unwrap_or(DEFAULT_WINDOW_EDGES)
-}
-
 /// A dark and a light value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shades {
@@ -147,25 +141,6 @@ mod tests {
                 "{e:?}"
             );
         }
-    }
-
-    #[test]
-    fn default_to_hairline_and_read_anything_else_as_it() {
-        assert_eq!(DEFAULT_WINDOW_EDGES, WindowEdges::Hairline);
-        for v in [
-            Some("strong"),
-            Some(""),
-            None,
-            Some("dotted"),
-            Some("HAIRLINE"),
-        ] {
-            assert_eq!(valid_window_edges(v), WindowEdges::Hairline, "{v:?}");
-        }
-        for e in WINDOW_EDGES {
-            assert_eq!(valid_window_edges(Some(e.word())), e);
-            assert_eq!(WindowEdges::from_word(e.word()), Some(e));
-        }
-        assert_eq!(WindowEdges::from_word("strong"), None);
     }
 
     #[test]

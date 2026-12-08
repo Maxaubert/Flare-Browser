@@ -125,7 +125,7 @@ mod tests {
     const H1: &str = "Microsoft Windows [Version 10.0.26300.9711]";
     const H2: &str = "(c) Microsoft Corporation. All rights reserved.";
     const P: &str =
-        "C:\\Users\\Admin\\Documents\\Claude\\Github\\Proj1\\.claude\\worktrees\\m0\\crates>";
+        "C:\\Users\\user1\\Documents\\Coding\\Github\\Proj1\\.claude\\worktrees\\m0\\crates>";
 
     struct T {
         term: Term<VoidListener>,

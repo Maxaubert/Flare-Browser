@@ -1,6 +1,5 @@
 //! fb-theme, see the roadmap crate table for its role. Pure: no runtime dependencies.
 
-pub mod agent_colours;
 pub mod ansi;
 pub mod chrome;
 pub mod colour;
@@ -12,7 +11,6 @@ pub mod fonts_data;
 pub mod ground;
 pub mod knob;
 pub mod links;
-pub mod look;
 pub mod marks;
 pub mod num;
 pub mod oklab;

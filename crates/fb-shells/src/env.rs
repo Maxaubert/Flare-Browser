@@ -38,6 +38,7 @@ pub fn env_get<'a>(env: &'a Env, key: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+#[cfg(test)]
 pub fn env_has(env: &Env, key: &str) -> bool {
     env_get(env, key).is_some()
 }
