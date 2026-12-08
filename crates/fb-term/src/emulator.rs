@@ -18,16 +18,15 @@ use fb_render::decor::{Decor, DecorInk, RowSpan};
 use fb_render::grid::Grid;
 use fb_shells::cwd::{has_control, parse_cwd_report};
 
-use crate::alt_click::{MoveRow, MoveScreen, move_to_cell_sequence};
 use crate::cells::{
-    BufferLike, CellInfo, LineLike, ScratchCell, buffer_row_cells, char_at_cell, logical_line,
+    BufferLike, CellInfo, ScratchCell, buffer_row_cells, char_at_cell, logical_line,
 };
-use crate::click_caret::{ClickGate, MouseTracking, arrow_keys, caret_click_allowed, caret_delta};
+use crate::click_caret::MouseTracking;
 use crate::file_marks::MARK_ROWS;
 use crate::find::{CountJob, Dir, FindMatch, FindOpts, Finder, StepJob, index_of, scroll_to_show};
 use crate::grid_map::{snapshot_grid, snapshot_grid_into};
 use crate::link_scan::{LinkCtx, LinkMark, LinkScanner, LinkTarget, Piece};
-use crate::link_target::{menu_link, shown_link_over};
+use crate::link_target::shown_link_over;
 use crate::links::find_links;
 use crate::osc8::is_web_link;
 use crate::osc52::{OSC52_MAX, Osc52, parse_osc52};
@@ -37,7 +36,6 @@ use crate::replies::{
 use crate::scan::{Erase, ScanEvent, Scanner};
 use crate::sel_machine::{Anchor, SelEnv, SelOut, SelSpec, Span};
 use crate::sel_text::selection_text;
-use crate::selection_edit::{SelectionGate, selection_delete_allowed, selection_delete_keys};
 use crate::term_buf::{TermBuf, abs_to_line, line_to_abs, total_rows, viewport_top};
 use crate::version::{ALACRITTY_TERMINAL_VERSION, FB_TERM_VERSION};
 use crate::word_at::word_range;
@@ -135,9 +133,6 @@ pub struct Emulator {
     links: LinkScanner,
     /// The marks of the last `link_marks` call; None before the first scan.
     link_last: Option<Vec<LinkMark>>,
-    /// Bumped on every change of the selection (a copy in flight reads it). A redraw or a scroll that
-    /// moves the selection does not bump it.
-    sel_gen: u64,
 }
 
 /// What the find bar shows: the counted matches (at most `HIGHLIGHT_LIMIT`), the active match
@@ -192,7 +187,6 @@ impl Emulator {
             search: None,
             links: LinkScanner::new(),
             link_last: None,
-            sel_gen: 0,
         }
     }
 
@@ -201,24 +195,15 @@ impl Emulator {
         self.reports
     }
 
-    pub fn set_theme_reports(&mut self, s: ThemeReports) {
-        self.reports = s;
-    }
-
     /// What OSC 10 and 11 queries are answered with.
     pub fn set_colours(&mut self, fg: &str, bg: &str) {
         self.fg = fg.to_string();
         self.bg = bg.to_string();
     }
 
-    pub fn colours_are(&self, fg: &str, bg: &str) -> bool {
-        self.fg == fg && self.bg == bg
-    }
-
     /// Scans the chunk, then feeds `vte` in slices that end at each scanner event, acting on the
     /// event between slices. Returns the events in stream order.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<TermEvent> {
-        let had_sel = self.term.selection.is_some();
         let scanned = self.scanner.scan(bytes);
         let mut out = Vec::new();
         let mut at = 0;
@@ -262,9 +247,6 @@ impl Emulator {
             self.processor.advance(&mut self.term, &bytes[at..]);
         }
         self.drain(&mut out);
-        if had_sel != self.term.selection.is_some() {
-            self.sel_changed();
-        }
         out
     }
 
@@ -428,11 +410,6 @@ impl Emulator {
         self.term.grid().history_size()
     }
 
-    /// Bytes the scrollback holds: `history_size * cols * size_of::<Cell>()` (M10 Task 66).
-    pub fn scrollback_bytes(&self) -> usize {
-        self.history_size() * self.cols() * size_of::<alacritty_terminal::term::cell::Cell>()
-    }
-
     pub fn display_offset(&self) -> usize {
         self.term.grid().display_offset()
     }
@@ -490,26 +467,6 @@ impl Emulator {
         self.row_text_with(line, false)
     }
 
-    /// The char index in `row_text(line)` of cell column `col`: a wide character's spacer cell adds no char and a
-    /// combining mark adds one, as `row_text` writes them. A column past the line's last cell counts one per cell,
-    /// so a caller padding the trimmed text out to the index lands on the cursor (rule 1352).
-    pub fn row_char_index(&self, line: i32, col: usize) -> usize {
-        let grid = self.term.grid();
-        let cols = self.term.columns();
-        let mut index = col.saturating_sub(cols);
-        for c in 0..col.min(cols) {
-            let cell = &grid[Point::new(Line(line), Column(c))];
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
-                continue;
-            }
-            index += 1 + cell.zerowidth().map_or(0, <[char]>::len);
-        }
-        index
-    }
-
     /// `row_text`, with `ghosts` true blanking the cells that are not typed ink: dim (SGR 2), reverse
     /// video (a cursor block drawn over a character) and bright-black grey, which is how an agent paints
     /// a placeholder or a suggested prompt in an empty box.
@@ -544,76 +501,6 @@ impl Emulator {
         s.trim_end().to_string()
     }
 
-    /// One screen line as text with its styles (a styled `remote.snapshot`, rule 1213): each run of cells of one style
-    /// starts with an SGR that resets and sets it (colours, bold, dim, italic, underline, inverse, hidden, strikeout),
-    /// and a line that ends in a style ends with a reset. Wide spacers are skipped; trailing blanks with no background,
-    /// inverse or underline are trimmed, as `row_text` trims them. No other escape is ever written.
-    pub fn row_styled(&self, line: i32) -> String {
-        let grid = self.term.grid();
-        // Each cell: its SGR ("" for the default style), whether a blank of it shows nothing, its text.
-        let mut cells: Vec<(String, bool, char, Option<Vec<char>>)> = Vec::new();
-        for col in 0..self.term.columns() {
-            let cell = &grid[Point::new(Line(line), Column(col))];
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
-                continue;
-            }
-            let c = if cell.c == '\0' { ' ' } else { cell.c };
-            let (sgr, bare) = sgr_of(cell.fg, cell.bg, cell.flags);
-            cells.push((sgr, bare, c, cell.zerowidth().map(<[char]>::to_vec)));
-        }
-        while cells
-            .last()
-            .is_some_and(|(_, bare, c, z)| *c == ' ' && z.is_none() && *bare)
-        {
-            cells.pop();
-        }
-        let mut s = String::new();
-        let mut cur = String::new();
-        for (sgr, _, c, z) in cells {
-            if sgr != cur {
-                s.push_str(if sgr.is_empty() { "\x1b[0m" } else { &sgr });
-                cur = sgr;
-            }
-            s.push(c);
-            if let Some(z) = z {
-                s.extend(z);
-            }
-        }
-        if !cur.is_empty() {
-            s.push_str("\x1b[0m");
-        }
-        s
-    }
-
-    /// `text_tail` with placeholder ink blanked (see `row_text_with`): what the prompt-draft check reads.
-    pub fn typed_tail(&self, rows: usize) -> Vec<String> {
-        let top = -(self.history_size() as i32);
-        let bottom = self.rows() as i32 - 1;
-        let Some(last) = (top..=bottom)
-            .rev()
-            .find(|&l| !self.row_text(l).trim().is_empty())
-        else {
-            return vec![self.row_text(top)];
-        };
-        let start = (last - rows.max(1) as i32 + 1).max(top);
-        // A rule row of the prompt box keeps its plain text: an ANSI-only theme draws it in grey or dim,
-        // and blanking it would hide the box the draft check looks for.
-        (start..=last)
-            .map(|l| {
-                let plain = self.row_text(l);
-                let t = plain.trim();
-                if t.chars().count() >= 20 && t.chars().all(|c| c == '\u{2500}') {
-                    plain
-                } else {
-                    self.row_text_with(l, true)
-                }
-            })
-            .collect()
-    }
-
     /// PT `setScreenTail`: scan from the bottom screen line up through the history for the last
     /// line whose text is not blank; return the `rows` lines ending at it (trailing blanks
     /// trimmed, blanks above it kept), clipped at the top of the buffer. Every line blank: the
@@ -636,20 +523,8 @@ impl Emulator {
         (start..=last).map(|l| self.row_text(l)).collect()
     }
 
-    /// The question watch's rows: the live screen and a screen of scrollback above it, whatever
-    /// the viewport shows.
-    pub fn watch_rows(&self) -> Vec<String> {
-        let rows = self.rows();
-        let top = -(self.history_size().min(rows) as i32);
-        (top..rows as i32).map(|l| self.row_text(l)).collect()
-    }
-
     pub fn term(&self) -> &Term<Listener> {
         &self.term
-    }
-
-    pub fn term_mut(&mut self) -> &mut Term<Listener> {
-        &mut self.term
     }
 
     /// While a synchronized update (DEC 2026) holds bytes back: when it must be let go.
@@ -833,14 +708,6 @@ impl Emulator {
         self.display_offset() > 0
     }
 
-    /// A `SelEnv` over the current buffer.
-    pub fn sel_env(&self) -> TermSelEnv<'_> {
-        TermSelEnv {
-            emu: self,
-            buf: TermBuf::all(&self.term),
-        }
-    }
-
     fn sel_point(&self, a: Anchor) -> (Point, Side) {
         let cols = self.cols();
         let line = abs_to_line(self.history_size(), a.row);
@@ -853,9 +720,6 @@ impl Emulator {
 
     /// Applies a machine output. Marks nothing dirty by itself (the handle does).
     pub fn sel_apply(&mut self, out: SelOut) {
-        if !matches!(out, SelOut::Nothing) {
-            self.sel_changed();
-        }
         match out {
             SelOut::Nothing => {}
             SelOut::Clear => self.term.selection = None,
@@ -928,58 +792,6 @@ impl Emulator {
         selection_text(&TermBuf::all(&self.term), self.cols(), s, e, block)
     }
 
-    /// The generation of the selection: it changes when the selection is made, moved by the user,
-    /// cleared or dropped by the terminal. A redraw that keeps it does not change it.
-    pub fn sel_generation(&self) -> u64 {
-        self.sel_gen
-    }
-
-    fn sel_changed(&mut self) {
-        self.sel_gen = self.sel_gen.wrapping_add(1);
-    }
-
-    /// The rows the selection covers, from its first row now.
-    pub fn sel_row_count(&self) -> usize {
-        self.sel_bounds()
-            .map_or(0, |(s, e, _)| e.0.saturating_sub(s.0) + 1)
-    }
-
-    /// The text of the selection rows `rel` (counted from its first row now), cut so that the pieces
-    /// for consecutive ranges concatenate to `sel_text()`. A piece that starts below the first row
-    /// begins with the line break that sel_text() puts there. The flag: the piece's last row soft-wraps
-    /// into the row after it.
-    pub fn sel_text_rows(&self, rel: std::ops::Range<usize>) -> (String, bool) {
-        let Some((s, e, block)) = self.sel_bounds() else {
-            return (String::new(), false);
-        };
-        if block && s.1.min(e.1) == s.1.max(e.1) {
-            return (String::new(), false);
-        }
-        let total = e.0.saturating_sub(s.0) + 1;
-        let lo = rel.start.min(total);
-        let hi = rel.end.min(total);
-        if lo >= hi {
-            return (String::new(), false);
-        }
-        let (a, c) = (s.0 + lo, s.0 + hi - 1);
-        let cols = self.cols();
-        let buf = TermBuf::all(&self.term);
-        let wrapped = |y: usize| buf.line(y).is_some_and(LineLike::is_wrapped);
-        let mut out = String::new();
-        if lo > 0 && (block || !wrapped(a)) {
-            out.push_str("\r\n");
-        }
-        let text = if block {
-            selection_text(&buf, cols, (a, s.1), (c, e.1), true)
-        } else {
-            let start = (a, if lo == 0 { s.1 } else { 0 });
-            let end = (c, if hi == total { e.1 } else { cols });
-            selection_text(&buf, cols, start, end, false)
-        };
-        out.push_str(&text);
-        (out, wrapped(c + 1))
-    }
-
     /// The selection's pieces on viewport rows.
     pub fn sel_spans(&self) -> Vec<RowSpan> {
         let Some((s, e, block)) = self.sel_bounds() else {
@@ -1013,24 +825,7 @@ impl Emulator {
     }
 
     pub fn sel_clear(&mut self) {
-        self.sel_changed();
         self.term.selection = None;
-    }
-
-    /// Selects the whole buffer, history and screen (macOS Cmd+A); nothing on an empty grid.
-    pub fn sel_all(&mut self) {
-        let total = self.history_size() + self.rows();
-        if total == 0 || self.cols() == 0 {
-            return;
-        }
-        self.sel_apply(SelOut::Set(SelSpec {
-            block: false,
-            start: Anchor { row: 0, b: 0 },
-            end: Anchor {
-                row: total - 1,
-                b: self.cols(),
-            },
-        }));
     }
 
     /// Selects the cells between boundaries `start` and `end` (absolute rows, end exclusive): the agent prompt's
@@ -1142,19 +937,6 @@ impl Emulator {
         let total = self.total_rows();
         self.find_job =
             Finder::new(&self.find_query, FindOpts::default()).map(|f| CountJob::new(f, total));
-    }
-
-    /// Starts a search from the anchor, cancelling one that runs. `incremental` (typing) keeps the
-    /// active match when it still matches; Enter and the arrows (`false`) step past it. The walk
-    /// happens in `find_step`, a slice at a time; the match lands then.
-    pub fn find_start(&mut self, query: &str, dir: Dir, incremental: bool) {
-        self.search = None;
-        let Some(f) = Finder::new(query, FindOpts::default()) else {
-            return;
-        };
-        let prev = self.find_anchor();
-        let total = self.total_rows();
-        self.search = Some(StepJob::new(f, dir, prev, !incremental, total));
     }
 
     /// Enter (`incremental: false`) and typing (`incremental: true`): the next match after the
@@ -1328,15 +1110,6 @@ impl Emulator {
         marks
     }
 
-    /// Drops every cached scan.
-    pub fn links_repaint(&mut self) {
-        self.links.repaint();
-    }
-
-    pub fn links_hidden(&mut self, hidden: bool) {
-        self.links.set_hidden(hidden);
-    }
-
     /// Logical lines scanned so far (a test and the speed guard read it).
     pub fn lines_scanned(&self) -> usize {
         self.links.lines_scanned()
@@ -1378,65 +1151,6 @@ impl Emulator {
         shown_link_over(&ll.text, from, to)
     }
 
-    /// What a right click lands on: the selection text and the link under the cell. A file link (a path between
-    /// marks) comes with no menu text: the caller offers it as a path. Nothing is statted here.
-    pub fn context_at(&self, row: usize, col: usize) -> TermContext {
-        let mut ctx = TermContext {
-            selection: self.sel_text(),
-            link: None,
-            link_text: None,
-        };
-        let cols = self.cols();
-        if cols == 0 || row >= self.view_rows() {
-            return ctx;
-        }
-        let abs = self.viewport_top() + row;
-        let mark = self
-            .link_at_view(row, col)
-            .or_else(|| self.plain_link_at(abs, col));
-        if let Some(m) = mark {
-            if !matches!(m.target, LinkTarget::Path { .. }) {
-                let shown = self.shown_for(&m);
-                ctx.link_text = Some(menu_link(&m.target, shown.as_deref()));
-            }
-            ctx.link = Some(m);
-        }
-        ctx
-    }
-
-    /// A web link found in the line's text, for a right click before any scan ran.
-    fn plain_link_at(&self, abs: usize, col: usize) -> Option<LinkMark> {
-        let cols = self.cols();
-        let buf = TermBuf::window(&self.term, abs, abs);
-        let ll = logical_line(&buf, cols, abs);
-        let c = char_at_cell(&ll, cols, abs as i32, col as i32);
-        let chars: Vec<char> = ll.text.chars().collect();
-        let m = find_links(&ll.text)
-            .into_iter()
-            .find(|m| m.start <= c && c < m.end)?;
-        let n = ll.widths.len();
-        let s = (0..n).find(|&i| ll.index[i] >= m.start && ll.widths[i] > 0)?;
-        let e = (0..n)
-            .find(|&i| ll.index[i] >= m.end)
-            .unwrap_or(n)
-            .max(s + 1);
-        let mut pieces = Vec::new();
-        let mut i = s;
-        while i < e {
-            let r = i / cols;
-            let stop = e.min((r + 1) * cols);
-            pieces.push(Piece {
-                row: ll.first + r,
-                col: i % cols,
-                width: stop - i,
-            });
-            i = stop;
-        }
-        Some(LinkMark {
-            target: LinkTarget::Web(chars[m.start..m.end.min(chars.len())].iter().collect()),
-            pieces,
-        })
-    }
 }
 
 /// The inputs of one frame's decoration (Task 16d). `cwd` and `ink_key` go to the link scan; `hover` is the
@@ -1496,154 +1210,6 @@ impl Emulator {
 
 /// A match's pieces that fall on the viewport `top..top + rows`, as viewport rows.
 impl Emulator {
-    /// The absolute row and column of the cursor.
-    fn cursor_abs(&self) -> (usize, usize) {
-        let (line, col) = self.cursor();
-        (line_to_abs(self.history_size(), Line(line)), col)
-    }
-
-    /// True when any row after the logical line ending at `last` holds a printed cell.
-    fn text_below(&self, buf: &TermBuf, last: usize) -> bool {
-        let cols = self.cols();
-        let mut scratch = ScratchCell::default();
-        (last + 1..total_rows(&self.term)).any(|y| {
-            buffer_row_cells(buf.line(y), cols, &mut scratch)
-                .is_some_and(|cells| cells.iter().any(|c| !c.chars.is_empty()))
-        })
-    }
-
-    /// The keys a plain click at viewport (`row`, boundary `b`) sends, or "" (the caret click).
-    pub fn click_caret_plan(
-        &self,
-        row: usize,
-        b: usize,
-        button: u8,
-        clicks: u32,
-        modifiers: bool,
-        dragged: bool,
-    ) -> String {
-        let cols = self.cols();
-        if cols == 0 || row >= self.view_rows() {
-            return String::new();
-        }
-        let mode = self.mode();
-        let buf = TermBuf::all(&self.term);
-        let (cur_row, cur_col) = self.cursor_abs();
-        let line = logical_line(&buf, cols, cur_row);
-        let abs = self.viewport_top() + row;
-        let off_line = abs < line.first || abs > line.last;
-        let on_link = !off_line && {
-            let env = TermSelEnv {
-                emu: self,
-                buf: TermBuf::all(&self.term),
-            };
-            let lc = env.line_cells(abs);
-            let col = b.min(cols - 1);
-            let at = (abs - lc.first) * cols + col;
-            let hyper =
-                at < lc.cells.len() && env.hyperlink_at(&lc, at).is_some_and(|h| is_web_link(&h.1));
-            let c = char_at_cell(&line, cols, abs as i32, col as i32);
-            hyper
-                || find_links(&line.text)
-                    .iter()
-                    .any(|m| m.start <= c && c < m.end)
-        };
-        let gate = ClickGate {
-            button,
-            detail: clicks,
-            modifiers,
-            dragged,
-            mouse_tracking: mode.mouse,
-            alternate: mode.alt_screen,
-            scrolled_back: self.is_scrolled_back(),
-            cursor_hidden: !mode.cursor_visible,
-            text_below: self.text_below(&buf, line.last),
-            off_line,
-            on_link,
-        };
-        if !caret_click_allowed(&gate) {
-            return String::new();
-        }
-        let target = (abs - line.first) * cols + b;
-        let cursor_cell = (cur_row - line.first) * cols + cur_col;
-        arrow_keys(
-            caret_delta(&line.widths, cursor_cell, target, line.text_end),
-            mode.app_cursor,
-        )
-    }
-
-    /// The arrow keys an Alt+click at viewport (`row`, `col`) sends (xterm `altClickMovesCursor`,
-    /// `moveToCellSequence`), or "" while the view is scrolled back (xterm: `ybase === ydisp`).
-    pub fn alt_click_plan(&self, row: usize, col: usize) -> String {
-        let cols = self.cols();
-        let rows = self.view_rows();
-        if cols == 0 || rows == 0 || self.is_scrolled_back() {
-            return String::new();
-        }
-        let mode = self.mode();
-        let hist = self.history_size();
-        let buf = TermBuf::window(&self.term, hist, hist + rows - 1);
-        let mut scratch = ScratchCell::default();
-        let screen: Vec<MoveRow> = (0..rows)
-            .map(|r| {
-                let line = buf.line(hist + r);
-                MoveRow {
-                    wrapped: line.is_some_and(|l| l.is_wrapped()),
-                    cells: buffer_row_cells(line, cols, &mut scratch).unwrap_or_default(),
-                }
-            })
-            .collect();
-        let (line, cur_col) = self.cursor();
-        let cur_row = usize::try_from(line).unwrap_or(0).min(rows - 1);
-        let s = MoveScreen {
-            cols,
-            rows: &screen,
-            has_scrollback: !mode.alt_screen,
-            app_cursor: mode.app_cursor,
-        };
-        move_to_cell_sequence(
-            &s,
-            (cur_col.min(cols - 1), cur_row),
-            (col.min(cols - 1), row.min(rows - 1)),
-        )
-    }
-
-    /// The keys Backspace or Delete sends over the selection. None: not allowed (the key is the
-    /// shell's). Some(""): allowed but nothing deletable. Some(keys): send them.
-    pub fn selection_delete_plan(&self) -> Option<String> {
-        let (s, e, _block) = self.sel_bounds()?;
-        let cols = self.cols();
-        if cols == 0 {
-            return None;
-        }
-        let mode = self.mode();
-        let buf = TermBuf::all(&self.term);
-        let (cur_row, cur_col) = self.cursor_abs();
-        let line = logical_line(&buf, cols, cur_row);
-        let on_line = s.0 >= line.first && e.0 <= line.last && s.0 <= e.0;
-        let gate = SelectionGate {
-            mouse_tracking: mode.mouse,
-            alternate: mode.alt_screen,
-            scrolled_back: self.is_scrolled_back(),
-            cursor_hidden: !mode.cursor_visible,
-            text_below: self.text_below(&buf, line.last),
-            on_line,
-        };
-        if !selection_delete_allowed(&gate) {
-            return None;
-        }
-        let a = (s.0 - line.first) * cols + s.1;
-        let z = (e.0 - line.first) * cols + e.1;
-        let cursor_cell = (cur_row - line.first) * cols + cur_col;
-        Some(selection_delete_keys(
-            &line.widths,
-            cursor_cell,
-            a,
-            z,
-            line.text_end,
-            mode.app_cursor,
-        ))
-    }
 }
 
 fn visible_pieces(m: FindMatch, cols: usize, top: usize, rows: usize) -> Vec<RowSpan> {
@@ -1654,87 +1220,6 @@ fn visible_pieces(m: FindMatch, cols: usize, top: usize, rows: usize) -> Vec<Row
             (r < rows).then_some(RowSpan { row: r, col, width })
         })
         .collect()
-}
-
-/// The SGR that sets a cell's style from the default one (empty for the default style), and whether a blank in it shows
-/// nothing (no background, inverse, underline or strikeout): such a blank at a line's end is trimmed (rule 1213).
-fn sgr_of(
-    fg: alacritty_terminal::vte::ansi::Color,
-    bg: alacritty_terminal::vte::ansi::Color,
-    flags: Flags,
-) -> (String, bool) {
-    let mut p: Vec<String> = Vec::new();
-    for (flag, code) in [
-        (Flags::BOLD, "1"),
-        (Flags::DIM, "2"),
-        (Flags::ITALIC, "3"),
-        (Flags::INVERSE, "7"),
-        (Flags::HIDDEN, "8"),
-        (Flags::STRIKEOUT, "9"),
-    ] {
-        if flags.contains(flag) {
-            p.push(code.into());
-        }
-    }
-    let underline = flags.intersects(Flags::ALL_UNDERLINES);
-    if underline {
-        p.push("4".into());
-    }
-    let fg = colour_sgr(fg, false);
-    let bg = colour_sgr(bg, true);
-    let bare = bg.is_none() && !flags.intersects(Flags::INVERSE | Flags::STRIKEOUT) && !underline;
-    p.extend(fg);
-    p.extend(bg);
-    if p.is_empty() {
-        return (String::new(), true);
-    }
-    (format!("\x1b[0;{}m", p.join(";")), bare)
-}
-
-/// A colour's SGR parameters, foreground or background; None for the default colour (and the cursor's).
-fn colour_sgr(c: alacritty_terminal::vte::ansi::Color, bg: bool) -> Option<String> {
-    use alacritty_terminal::vte::ansi::{Color, NamedColor as N};
-    let base: u16 = if bg { 40 } else { 30 };
-    let named = |i: u8| {
-        if i < 8 {
-            format!("{}", base + u16::from(i))
-        } else {
-            format!("{}", base + 60 + u16::from(i - 8))
-        }
-    };
-    match c {
-        Color::Spec(rgb) => Some(format!("{};2;{};{};{}", base + 8, rgb.r, rgb.g, rgb.b)),
-        Color::Indexed(i) if i < 16 => Some(named(i)),
-        Color::Indexed(i) => Some(format!("{};5;{i}", base + 8)),
-        Color::Named(n) => {
-            let i = match n {
-                N::Black | N::DimBlack => 0,
-                N::Red | N::DimRed => 1,
-                N::Green | N::DimGreen => 2,
-                N::Yellow | N::DimYellow => 3,
-                N::Blue | N::DimBlue => 4,
-                N::Magenta | N::DimMagenta => 5,
-                N::Cyan | N::DimCyan => 6,
-                N::White | N::DimWhite => 7,
-                N::BrightBlack => 8,
-                N::BrightRed => 9,
-                N::BrightGreen => 10,
-                N::BrightYellow => 11,
-                N::BrightBlue => 12,
-                N::BrightMagenta => 13,
-                N::BrightCyan => 14,
-                N::BrightWhite => 15,
-                N::Foreground
-                | N::Background
-                | N::Cursor
-                | N::BrightForeground
-                | N::DimForeground => {
-                    return None;
-                }
-            };
-            Some(named(i))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1831,29 +1316,6 @@ mod tests {
         // TerminalPanel.tsx, v0.55.6). Parity of lines stays; the memory diet leaves it alone because
         // alacritty's cell cannot be made smaller (size_of::<Cell>() is what it is).
         assert_eq!(Emulator::SCROLLBACK, 10_000);
-    }
-    #[test]
-    fn scrollback_bytes_follow_the_history_and_the_width() {
-        let mut e = Emulator::new(80, 24);
-        assert_eq!(e.scrollback_bytes(), 0);
-        for i in 0..100 {
-            e.feed(format!("line {i}\r\n").as_bytes());
-        }
-        let cell = size_of::<alacritty_terminal::term::cell::Cell>();
-        assert_eq!(e.scrollback_bytes(), e.history_size() * 80 * cell);
-        assert!(e.history_size() >= 70);
-    }
-    #[test]
-    fn select_all_takes_the_history_and_the_screen() {
-        let mut e = Emulator::new(20, 4);
-        for i in 0..10 {
-            e.feed(format!("row {i}\r\n").as_bytes());
-        }
-        e.sel_all();
-        let text = e.sel_text();
-        assert!(text.starts_with("row 0"), "{text:?}");
-        assert!(text.contains("row 9"), "{text:?}");
-        assert!(e.has_selection());
     }
     #[test]
     fn scrollback_is_ten_thousand_lines() {
@@ -2161,65 +1623,6 @@ mod tests {
         assert_eq!(e.row_text(0), "a\u{4e2d}b");
     }
 
-    /// Rule 1352: the cursor's cell column maps to its char in `row_text`, wide spacers skipped, so the accessibility
-    /// caret sits on the char the cursor is on and not past it.
-    #[test]
-    fn a_cell_column_maps_to_its_char_in_row_text() {
-        let mut e = Emulator::new(80, 24);
-        e.feed("\u{65e5}\u{672c}\u{8a9e}abc".as_bytes());
-        // Cells: three wide chars take columns 0-5, then 'a' at 6, 'b' at 7, 'c' at 8.
-        assert_eq!(e.row_char_index(0, 0), 0);
-        assert_eq!(e.row_char_index(0, 2), 1);
-        assert_eq!(e.row_char_index(0, 6), 3, "the cursor on 'a' is char 3");
-        assert_eq!(
-            e.row_char_index(0, 9),
-            6,
-            "the cursor right after the text is at its end"
-        );
-        assert_eq!(
-            e.row_char_index(0, 11),
-            8,
-            "past the end, one per blank cell"
-        );
-        // A combining mark is one more char in the text, not one more cell.
-        let mut e = Emulator::new(80, 24);
-        e.feed("e\u{301}x".as_bytes());
-        assert_eq!(e.row_text(0), "e\u{301}x");
-        assert_eq!(e.row_char_index(0, 1), 2);
-        assert_eq!(
-            e.row_char_index(0, 200),
-            201,
-            "every cell and the mark, then one per column past the grid"
-        );
-    }
-
-    /// Rule 1213: a styled row sets each run's style from the default and resets at its end, keeps a coloured blank
-    /// and trims a plain one; fed to a fresh emulator it draws the same cells.
-    #[test]
-    fn a_styled_row_carries_its_colours_and_draws_the_same_cells_again() {
-        let mut e = Emulator::new(40, 3);
-        e.feed(b"\x1b[1;31mred\x1b[0m plain \x1b[44m  \x1b[0m   ");
-        e.feed(b"\r\n\x1b[3;4;7m\x1b[38;5;200m\x1b[48;2;1;2;3mx\x1b[0m\x1b[92m\xe4\xb8\xadz");
-        assert_eq!(
-            e.row_styled(0),
-            "\x1b[0;1;31mred\x1b[0m plain \x1b[0;44m  \x1b[0m"
-        );
-        assert_eq!(
-            e.row_styled(1),
-            "\x1b[0;3;7;4;38;5;200;48;2;1;2;3mx\x1b[0;92m\u{4e2d}z\x1b[0m"
-        );
-        assert_eq!(e.row_text(1), "x\u{4e2d}z", "the plain text is unchanged");
-        let mut again = Emulator::new(40, 3);
-        again.feed(format!("{}\r\n{}", e.row_styled(0), e.row_styled(1)).as_bytes());
-        for line in 0..2 {
-            assert_eq!(again.row_styled(line), e.row_styled(line), "line {line}");
-        }
-        // A plain row has no escape at all.
-        let mut p = Emulator::new(10, 2);
-        p.feed(b"plain   ");
-        assert_eq!(p.row_styled(0), "plain");
-    }
-
     #[test]
     fn scroll_view_moves_and_a_key_snaps_back() {
         let mut e = Emulator::new(5, 3);
@@ -2293,17 +1696,6 @@ mod tests {
         let mut e = Emulator::new(20, 10);
         e.feed("日本 ".as_bytes());
         assert_eq!(e.text_tail(4), vec!["日本"]);
-    }
-
-    #[test]
-    fn the_watch_rows_are_the_live_screen_and_one_screen_of_history() {
-        let mut e = Emulator::new(20, 10);
-        lines(&mut e, 25);
-        let w = e.watch_rows();
-        assert_eq!(w.len(), 20);
-        assert_eq!(w.last().map(String::as_str), Some("line25"));
-        e.scroll_view(5);
-        assert_eq!(e.watch_rows(), w);
     }
 
     #[test]
@@ -2678,76 +2070,6 @@ mod tests {
         assert_eq!(got.replace("\r\n", "\n"), want.replace("\r\n", "\n"));
     }
 
-    /// Chunked reads (random sizes, wrapped and block selections over history and screen) join to
-    /// exactly `sel_text()`.
-    #[test]
-    fn chunked_text_equals_sel_text() {
-        let mut e = Emulator::new(16, 6);
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = move |m: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % m as u64) as usize
-        };
-        for i in 0..120 {
-            let n = next(40);
-            let body: String = (0..n)
-                .map(|k| (b'a' + ((i + k) % 26) as u8) as char)
-                .collect();
-            e.feed(format!("{i:03} {body}\r\n").as_bytes());
-        }
-        let total = e.history_size() + e.rows();
-        for case in 0..200 {
-            let block = next(2) == 0;
-            let (mut r0, mut r1) = (next(total), next(total));
-            if r1 < r0 {
-                std::mem::swap(&mut r0, &mut r1);
-            }
-            e.sel_apply(sel(block, r0, next(17), r1, next(17)));
-            let want = e.sel_text();
-            let chunk = 1 + next(300);
-            let rows = e.sel_row_count();
-            let mut got = String::new();
-            let mut from = 0;
-            while from < rows {
-                let end = (from + chunk).min(rows);
-                got.push_str(&e.sel_text_rows(from..end).0);
-                from = end;
-            }
-            assert_eq!(got, want, "case {case} (block {block}, chunk {chunk})");
-        }
-    }
-
-    #[test]
-    fn the_selection_generation_moves_on_a_change_and_not_on_output() {
-        let mut e = Emulator::new(20, 3);
-        e.feed(b"hello world");
-        let g0 = e.sel_generation();
-        e.sel_apply(sel(false, 0, 0, 0, 5));
-        let g1 = e.sel_generation();
-        assert_ne!(g0, g1, "a new selection is a change");
-        e.feed(b"\r\nmore output below");
-        assert_eq!(
-            e.sel_generation(),
-            g1,
-            "output that keeps the selection is not"
-        );
-        e.sel_clear();
-        assert_ne!(e.sel_generation(), g1, "a clear is a change");
-        assert_eq!(e.sel_row_count(), 0);
-    }
-
-    #[test]
-    fn sel_row_count_follows_the_selection() {
-        let mut e = Emulator::new(10, 4);
-        e.feed(b"aaaa\r\nbbbb\r\ncccc");
-        assert_eq!(e.sel_row_count(), 0);
-        e.sel_apply(sel(false, 0, 2, 2, 3));
-        assert_eq!(e.sel_row_count(), 3);
-        assert_eq!(e.sel_text_rows(1..2).0, "\r\nbbbb");
-        assert_eq!(e.sel_text_rows(5..9).0, "");
-    }
     #[test]
     fn a_block_selection_is_rectangular() {
         let mut e = Emulator::new(20, 3);
@@ -2806,48 +2128,6 @@ mod tests {
         assert!(e.sel_spans().is_empty());
     }
 
-    #[test]
-    fn the_env_finds_words_lines_and_links() {
-        let mut e = Emulator::new(40, 3);
-        e.feed(b"git status\r\nsee https://example.com/x now");
-        let env = e.sel_env();
-        let w = env.word_at(0, 1, true).unwrap();
-        assert_eq!(
-            (w.start, w.end),
-            (Anchor { row: 0, b: 0 }, Anchor { row: 0, b: 3 })
-        );
-        let l = env.link_at(1, 10).unwrap();
-        assert_eq!(
-            (l.start, l.end),
-            (Anchor { row: 1, b: 4 }, Anchor { row: 1, b: 25 })
-        );
-        assert!(env.link_at(1, 1).is_none());
-        let mut e = Emulator::new(10, 3);
-        e.feed(b"aaaaaaaaaabbbbb");
-        assert_eq!(e.sel_env().line_at(1), (0, 1));
-    }
-
-    #[test]
-    fn an_osc8_link_is_found_from_the_cell() {
-        let mut e = Emulator::new(40, 3);
-        e.feed(b"x \x1b]8;;https://a.example/p\x1b\\click\x1b]8;;\x1b\\ y");
-        let l = e.sel_env().link_at(0, 4).unwrap();
-        assert_eq!(
-            (l.start, l.end),
-            (Anchor { row: 0, b: 2 }, Anchor { row: 0, b: 7 })
-        );
-    }
-
-    #[test]
-    fn the_env_reports_widths() {
-        let mut e = Emulator::new(10, 3);
-        e.feed("日a".as_bytes());
-        let env = e.sel_env();
-        assert_eq!(env.cell_width(0, 0), 2);
-        assert_eq!(env.cell_width(0, 1), 0);
-        assert_eq!(env.cell_width(0, 2), 1);
-    }
-
     /// A clock that moves one unit per read, so a slice holds a handful of rows.
     fn find_clock() -> impl Fn() -> f64 {
         let t = std::cell::Cell::new(0.0f64);
@@ -2878,81 +2158,6 @@ mod tests {
             let (m, _) = e.find_next(q, true).unwrap();
             assert_eq!((m.row, m.col), (0, 0));
         }
-    }
-
-    #[test]
-    fn a_new_query_cancels_the_running_job() {
-        let mut e = Emulator::new(20, 3);
-        for _ in 0..300 {
-            e.feed(b"row of text\r\n");
-        }
-        e.feed(b"foo bar");
-        let ticks = std::cell::Cell::new(0.0f64);
-        // Every read of the clock is 5 ms later: one row per slice, so the walk cannot finish.
-        let slow = || {
-            ticks.set(ticks.get() + 5.0);
-            ticks.get()
-        };
-        e.find_start("foo", Dir::Next, true);
-        e.find_step(&slow);
-        assert!(
-            e.find_view().searching,
-            "one slice does not finish the walk"
-        );
-        assert_eq!(e.find_view().active, None, "nothing has landed yet");
-        e.find_set("bar");
-        assert!(
-            !e.find_view().searching,
-            "the new query cancels the old walk"
-        );
-        e.find_start("bar", Dir::Next, true);
-        assert_eq!(
-            e.find_step(&|| 0.0),
-            None,
-            "a match in view does not scroll"
-        );
-        assert_eq!(e.sel_text(), "bar");
-    }
-
-    #[test]
-    fn a_search_with_a_match_near_the_top_lands_in_one_step() {
-        let mut e = Emulator::new(20, 3);
-        e.feed(b"foo\r\n");
-        for _ in 0..300 {
-            e.feed(b"row of text\r\n");
-        }
-        e.find_start("foo", Dir::Next, true);
-        let ticks = std::cell::Cell::new(0.0f64);
-        let slow = || {
-            ticks.set(ticks.get() + 5.0);
-            ticks.get()
-        };
-        e.find_step(&slow);
-        assert!(!e.find_view().searching);
-        assert_eq!(e.find_view().active.map(|m| (m.row, m.col)), Some((0, 0)));
-    }
-
-    #[test]
-    #[ignore = "release timing"]
-    fn typing_a_letter_with_no_match_holds_the_ui_thread_under_10_ms() {
-        let mut e = Emulator::new(40, 5);
-        for i in 0..10_000 {
-            e.feed(format!("line {i} of the scrollback\r\n").as_bytes());
-        }
-        let t0 = Instant::now();
-        let clock = move || t0.elapsed().as_secs_f64() * 1000.0;
-        let mut longest = 0.0f64;
-        let started = Instant::now();
-        e.find_set("zq");
-        e.find_start("zq", Dir::Next, true);
-        longest = longest.max(started.elapsed().as_secs_f64() * 1000.0);
-        while e.find_busy() {
-            let turn = Instant::now();
-            e.find_step(&clock);
-            longest = longest.max(turn.elapsed().as_secs_f64() * 1000.0);
-        }
-        eprintln!("longest UI-thread turn over 10,000 lines: {longest:.2} ms");
-        assert!(longest < 10.0, "the longest turn took {longest:.2} ms");
     }
 
     #[test]
@@ -3213,55 +2418,6 @@ mod tests {
     }
 
     #[test]
-    fn context_over_a_link_gives_the_whole_wrapped_url() {
-        let mut e = Emulator::new(10, 4);
-        e.feed(b"https://example.com/abc");
-        marks(&mut e);
-        let c = e.context_at(1, 2);
-        assert_eq!(c.link_text.as_deref(), Some("https://example.com/abc"));
-        assert!(c.link.is_some());
-    }
-
-    /// The spec's case (2026-11-11): Claude Code cut a marked path at its own width and indented the rest.
-    #[test]
-    fn a_marked_path_broken_by_hand_and_indented_is_one_link() {
-        let mut e = Emulator::new(14, 4);
-        e.feed(native_text("see \u{27E6}C:\\t\\scra\r\n  tch\\a.rs:7\u{27E7}").as_bytes());
-        let m = e.link_marks(None, 1);
-        assert_eq!(m.len(), 1, "{m:?}");
-        assert_eq!(
-            m[0].target,
-            LinkTarget::Path {
-                text: native_text("C:\\t\\scratch\\a.rs"),
-                line: Some(7),
-                col: None,
-                alts: vec![native_text("C:\\t\\scra tch\\a.rs")],
-            }
-        );
-        assert_eq!(
-            m[0].pieces,
-            vec![
-                Piece {
-                    row: 0,
-                    col: 4,
-                    width: 10
-                },
-                Piece {
-                    row: 1,
-                    col: 2,
-                    width: 11
-                }
-            ]
-        );
-        // The right-click over either row lands on the same link, with no menu text: it is offered as a path.
-        for (row, col) in [(0, 6), (1, 4)] {
-            let c = e.context_at(row, col);
-            assert_eq!(c.link.map(|l| l.target), Some(m[0].target.clone()));
-            assert!(c.link_text.is_none());
-        }
-    }
-
-    #[test]
     fn a_marked_path_on_the_alternate_screen_is_a_link() {
         let mut e = Emulator::new(30, 4);
         e.feed(native_text("\x1b[?1049h\x1b[Hsee \u{27E6}C:\\a\\b.txt\u{27E7}").as_bytes());
@@ -3305,24 +2461,6 @@ mod tests {
             .filter(|t| matches!(t, LinkTarget::Web(_)))
             .collect();
         assert_eq!(web, vec![&LinkTarget::Web("https://a.io/x/y/z".into())]);
-    }
-
-    #[test]
-    fn context_carries_the_selection() {
-        let mut e = Emulator::new(40, 3);
-        e.feed(b"hello world");
-        e.sel_apply(sel(false, 0, 0, 0, 5));
-        let c = e.context_at(0, 1);
-        assert_eq!(c.selection, "hello");
-    }
-
-    #[test]
-    fn an_osc8_label_showing_another_host_copies_what_it_shows() {
-        let mut e = Emulator::new(60, 3);
-        e.feed(b"\x1b]8;;https://evil.io\x07see https://github.com/x\x1b]8;;\x07");
-        marks(&mut e);
-        let c = e.context_at(0, 1);
-        assert_eq!(c.link_text.as_deref(), Some("https://github.com/x"));
     }
 
     fn decor_of(e: &mut Emulator, hover: Option<(usize, usize)>, find_open: bool) -> Decor {
@@ -3412,183 +2550,4 @@ mod tests {
 
     // ---- Task 16e: click and delete plans ----
 
-    const L: &str = "\x1b[D";
-
-    fn prompt(e: &mut Emulator, text: &str) {
-        e.feed(format!("PS> {text}").as_bytes());
-    }
-
-    #[test]
-    fn a_click_right_of_the_text_moves_the_caret_to_the_end() {
-        let mut e = Emulator::new(40, 5);
-        prompt(&mut e, "abc");
-        assert_eq!(e.cursor().1, 7);
-        assert_eq!(e.click_caret_plan(0, 20, 0, 1, false, false), "");
-        assert_eq!(
-            e.click_caret_plan(0, 5, 0, 1, false, false),
-            format!("{L}{L}")
-        );
-    }
-
-    #[test]
-    fn a_click_on_a_wide_character_counts_it_once() {
-        let mut e = Emulator::new(40, 5);
-        prompt(&mut e, "日本");
-        assert_eq!(e.cursor().1, 8);
-        assert_eq!(e.click_caret_plan(0, 6, 0, 1, false, false), L);
-    }
-
-    #[test]
-    fn an_alt_click_moves_the_cursor_by_arrows_as_xterm() {
-        let mut e = Emulator::new(40, 5);
-        prompt(&mut e, "abc");
-        // Same row: five cells left.
-        assert_eq!(e.alt_click_plan(0, 2), L.repeat(5));
-        // The row below on the normal screen: rights counted across the wrap, (40 - 7) + 1 - 1.
-        assert_eq!(e.alt_click_plan(1, 0), "\x1b[C".repeat(33));
-        // Unlike the plain click, it is not limited to the typed line or to printed text.
-        assert_eq!(e.alt_click_plan(0, 30), "\x1b[C".repeat(23));
-    }
-
-    #[test]
-    fn an_alt_click_on_the_alternate_screen_goes_down_then_across() {
-        let mut e = Emulator::new(40, 5);
-        e.feed(b"\x1b[?1049h\x1b[?1h\x1b[H");
-        assert_eq!(e.alt_click_plan(2, 3), "\x1bOB\x1bOB\x1bOC\x1bOC\x1bOC");
-    }
-
-    #[test]
-    fn an_alt_click_while_scrolled_back_sends_nothing() {
-        let mut e = Emulator::new(20, 3);
-        for i in 0..10 {
-            e.feed(format!("line {i}\r\n").as_bytes());
-        }
-        e.scroll_view(2);
-        assert!(e.is_scrolled_back());
-        assert_eq!(e.alt_click_plan(0, 0), "");
-    }
-
-    #[test]
-    fn every_refusal_sends_nothing() {
-        let plain = |e: &Emulator| e.click_caret_plan(0, 5, 0, 1, false, false);
-        let mut e = Emulator::new(40, 5);
-        prompt(&mut e, "abc");
-        assert!(!plain(&e).is_empty());
-        assert_eq!(e.click_caret_plan(0, 5, 1, 1, false, false), "");
-        assert_eq!(e.click_caret_plan(0, 5, 0, 2, false, false), "");
-        assert_eq!(e.click_caret_plan(0, 5, 0, 1, true, false), "");
-        assert_eq!(e.click_caret_plan(0, 5, 0, 1, false, true), "");
-        let mut m = Emulator::new(40, 5);
-        prompt(&mut m, "abc");
-        m.feed(b"\x1b[?1000h");
-        assert_eq!(plain(&m), "");
-        let mut a = Emulator::new(40, 5);
-        prompt(&mut a, "abc");
-        a.feed(b"\x1b[?1049h");
-        a.feed(b"PS> abc");
-        assert_eq!(plain(&a), "");
-        let mut h = Emulator::new(40, 5);
-        prompt(&mut h, "abc");
-        h.feed(b"\x1b[?25l");
-        assert_eq!(plain(&h), "");
-        let mut b = Emulator::new(40, 5);
-        for _ in 0..8 {
-            b.feed(b"x\r\n");
-        }
-        prompt(&mut b, "abc");
-        b.scroll_view(2);
-        assert_eq!(b.click_caret_plan(4, 5, 0, 1, false, false), "");
-        let mut t = Emulator::new(40, 5);
-        prompt(&mut t, "abc");
-        t.feed(b"\x1b[3;1Hbelow\x1b[1;8H");
-        assert_eq!(plain(&t), "");
-        let mut o = Emulator::new(40, 5);
-        o.feed(b"older\r\n");
-        prompt(&mut o, "abc");
-        assert_eq!(o.click_caret_plan(0, 2, 0, 1, false, false), "");
-        let mut l = Emulator::new(60, 5);
-        l.feed(b"PS> see https://example.com/a ok");
-        assert_eq!(l.click_caret_plan(0, 12, 0, 1, false, false), "");
-        assert!(!l.click_caret_plan(0, 5, 0, 1, false, false).is_empty());
-    }
-
-    #[test]
-    fn the_application_cursor_form_is_used_when_asked() {
-        let mut e = Emulator::new(40, 5);
-        e.feed(b"\x1b[?1h");
-        prompt(&mut e, "abc");
-        assert_eq!(e.click_caret_plan(0, 6, 0, 1, false, false), "\x1bOD");
-    }
-
-    #[test]
-    fn a_click_across_a_wrapped_prompt_line_is_one_line() {
-        let mut e = Emulator::new(10, 5);
-        prompt(&mut e, "abcdefghij");
-        assert_eq!(e.cursor(), (1, 4));
-        let keys = e.click_caret_plan(0, 6, 0, 1, false, false);
-        assert_eq!(keys, L.repeat(8));
-    }
-
-    #[test]
-    fn selection_delete_walks_to_the_end_then_deletes() {
-        let mut e = Emulator::new(40, 5);
-        e.feed(b"echo hello");
-        e.sel_apply(sel(false, 0, 7, 0, 10));
-        assert_eq!(e.selection_delete_plan(), Some("\x7f\x7f\x7f".to_string()));
-        let mut m = Emulator::new(40, 5);
-        m.feed(b"echo hello\x1b[4D");
-        m.sel_apply(sel(false, 0, 7, 0, 10));
-        assert_eq!(
-            m.selection_delete_plan(),
-            Some(format!("{}{}", "\x1b[C".repeat(4), "\x7f".repeat(3)))
-        );
-    }
-
-    #[test]
-    fn selection_delete_is_refused_off_the_edited_line() {
-        let mut e = Emulator::new(40, 5);
-        e.feed(b"older line\r\nPS> abc");
-        e.sel_apply(sel(false, 0, 0, 0, 5));
-        assert_eq!(e.selection_delete_plan(), None);
-    }
-
-    #[test]
-    fn selection_delete_is_refused_in_the_cases_of_the_gate() {
-        let setup = |extra: &[u8]| {
-            let mut e = Emulator::new(40, 5);
-            e.feed(b"echo hello");
-            e.feed(extra);
-            e.sel_apply(sel(false, 0, 7, 0, 10));
-            e
-        };
-        assert!(setup(b"").selection_delete_plan().is_some());
-        assert_eq!(setup(b"\x1b[?1000h").selection_delete_plan(), None);
-        assert_eq!(setup(b"\x1b[?25l").selection_delete_plan(), None);
-        assert_eq!(
-            setup(b"\x1b[3;1Hbelow\x1b[1;11H").selection_delete_plan(),
-            None
-        );
-        let mut a = Emulator::new(40, 5);
-        a.feed(b"\x1b[?1049hecho hello");
-        a.sel_apply(sel(false, 0, 7, 0, 10));
-        assert_eq!(a.selection_delete_plan(), None);
-        let mut s = Emulator::new(40, 5);
-        for _ in 0..8 {
-            s.feed(b"x\r\n");
-        }
-        s.feed(b"echo hello");
-        let top = s.viewport_top();
-        s.sel_apply(sel(false, top + 4, 7, top + 4, 10));
-        assert!(s.selection_delete_plan().is_some());
-        s.scroll_view(2);
-        assert_eq!(s.selection_delete_plan(), None);
-    }
-
-    #[test]
-    fn nothing_deletable_is_allowed_and_empty() {
-        let mut e = Emulator::new(40, 5);
-        e.feed(b"echo hello");
-        e.sel_apply(sel(false, 0, 20, 0, 25));
-        assert_eq!(e.selection_delete_plan(), Some(String::new()));
-    }
 }
