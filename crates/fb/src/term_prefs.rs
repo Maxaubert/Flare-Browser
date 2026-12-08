@@ -174,6 +174,23 @@ pub fn read(file: &std::path::Path) -> TermPrefs {
     TermPrefs::from_json(&crate::settings_file::read(file).get(SETTINGS_KEY))
 }
 
+/// The line the settings page shows when the saved key is one the browser took since (Ctrl+Space, the quick message
+/// bar's key) or one it refuses: why, and that Ctrl+` is the key again. None when the saved key is fine or missing.
+pub fn refused_note(v: &Value) -> Option<String> {
+    let k = v["toggle_key"].as_str().and_then(keymap::parse_key_name)?;
+    let why = keymap::check_terminal_key(&k).err()?;
+    Some(format!(
+        "{} The terminal's key is Ctrl+` again.",
+        why.message(&k)
+    ))
+}
+
+/// The settings as [`read`] gives them, and the [`refused_note`] for the saved key.
+pub fn read_noting(file: &std::path::Path) -> (TermPrefs, Option<String>) {
+    let v = crate::settings_file::read(file).get(SETTINGS_KEY);
+    (TermPrefs::from_json(&v), refused_note(&v))
+}
+
 /// Writes them to `settings.json` at `file`, every other key kept.
 pub fn save(file: &std::path::Path, p: &TermPrefs) -> Result<(), String> {
     crate::settings_file::update(file, SETTINGS_KEY, p.to_json())
@@ -256,6 +273,33 @@ mod tests {
         assert_eq!(long.custom.chars().count(), COMMAND_MAX);
         let alt = TermPrefs::from_json(&json!({"toggle_key": "alt+f2"}));
         assert_eq!(alt.key, Key::new(vk::F1 + 1, false, false, true));
+    }
+
+    /// Ctrl+Space was a valid terminal key before the quick message bar took it: a saved one falls back to Ctrl+`,
+    /// and the settings page says so.
+    #[test]
+    fn a_saved_ctrl_space_falls_back_to_ctrl_backtick() {
+        let v = json!({"toggle_key": "Ctrl+Space", "start_with": "claude"});
+        let p = TermPrefs::from_json(&v);
+        assert_eq!(p.key, DEFAULT_TERMINAL_KEY);
+        assert_eq!(p.start, StartWith::Claude, "the rest is kept");
+        assert_eq!(
+            refused_note(&v).as_deref(),
+            Some(
+                "Ctrl+Space is the browser's key for the quick message bar. The terminal's key is Ctrl+` again."
+            )
+        );
+        assert_eq!(refused_note(&json!({"toggle_key": "Ctrl+Shift+K"})), None);
+        assert_eq!(refused_note(&json!({"toggle_key": "Banana"})), None);
+        assert_eq!(refused_note(&Value::Null), None);
+        // Through the file: once saved again (the app does so when it notes it), the note is gone.
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("settings.json");
+        std::fs::write(&f, r#"{"terminal_options": {"toggle_key": "Ctrl+Space"}}"#).unwrap();
+        let (p, note) = read_noting(&f);
+        assert!(note.is_some());
+        save(&f, &p).unwrap();
+        assert_eq!(read_noting(&f), (TermPrefs::default(), None));
     }
 
     #[test]

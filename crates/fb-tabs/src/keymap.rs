@@ -79,6 +79,8 @@ pub enum Chord {
     Terminal,
     /// Ctrl+, (PR 24): the settings page opens, or closes.
     Settings,
+    /// Ctrl+Space: the quick message bar opens over the page. A focused terminal keeps the key (it types NUL there).
+    QuickMessage,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -222,6 +224,7 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
         vk::PRIOR if c && !s && !a => Chord::PrevInOrder,
         n @ vk::KEY_1..=vk::KEY_9 if c && !s && !a => Chord::Jump((n - vk::KEY_0) as u8),
         vk::L if c && !s && !a => Chord::Address,
+        vk::SPACE if c && !s && !a => Chord::QuickMessage,
         vk::D if a && !c && !s => Chord::Address,
         vk::D if c && !s && !a => Chord::Bookmark,
         vk::H if c && !s && !a => Chord::History,
@@ -263,6 +266,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::Downloads
             | Chord::Terminal
             | Chord::Settings
+            | Chord::QuickMessage
     )
 }
 
@@ -287,6 +291,7 @@ impl Chord {
             Chord::Downloads => "the downloads",
             Chord::Terminal => "the terminal",
             Chord::Settings => "the settings",
+            Chord::QuickMessage => "the quick message bar",
         }
     }
 }
@@ -620,6 +625,29 @@ mod tests {
         assert_eq!(chord_of(&ctrl(vk::OEM_3)), Some(Chord::Terminal));
         assert_eq!(vk_of_slint("`"), Some(vk::OEM_3));
         assert_eq!(chord_of(&Key::new(vk::OEM_3, false, false, false)), None);
+    }
+
+    #[test]
+    fn ctrl_space_is_the_quick_message_bar() {
+        assert_eq!(chord_of(&ctrl(vk::SPACE)), Some(Chord::QuickMessage));
+        assert_eq!(vk_of_slint(" "), Some(vk::SPACE));
+        // A held Ctrl+Space opens the bar once.
+        assert!(!repeats(Chord::QuickMessage));
+        // Only Ctrl+Space: with Shift, with Alt, or alone it is no chord (Alt+Space stays the window's menu).
+        for k in [
+            Key::new(vk::SPACE, true, true, false),
+            Key::new(vk::SPACE, false, false, true),
+            Key::new(vk::SPACE, false, false, false),
+        ] {
+            assert_eq!(chord_of(&k), None, "{k:?}");
+        }
+        // It can no longer be the terminal's key, and the settings page says why.
+        let why = check_terminal_key(&ctrl(vk::SPACE));
+        assert_eq!(why, Err(KeyRefusal::Browser(Chord::QuickMessage)));
+        assert_eq!(
+            KeyRefusal::Browser(Chord::QuickMessage).message(&ctrl(vk::SPACE)),
+            "Ctrl+Space is the browser's key for the quick message bar."
+        );
     }
 
     #[test]

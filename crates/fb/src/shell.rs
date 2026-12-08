@@ -3039,6 +3039,8 @@ impl Shell {
             Chord::Downloads => return self.toggle_downloads(),
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
             Chord::Settings => return self.toggle_settings(),
+            // The bar comes with step 5 of docs/quick-message.md; until then the key is only taken from the page.
+            Chord::QuickMessage => {}
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.find.open || self.find.query.is_empty() {

@@ -355,6 +355,7 @@ pub fn parse_key(text: &str) -> Option<Key> {
             "pgdn" => k.vk = vk::NEXT,
             "esc" => k.vk = vk::ESCAPE,
             "enter" => k.vk = vk::RETURN,
+            "space" => k.vk = vk::SPACE,
             "`" | "backtick" => k.vk = vk::OEM_3,
             "comma" => k.vk = vk::OEM_COMMA,
             f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok() => {
@@ -1440,6 +1441,10 @@ mod tests {
             Some(Key::new(vk::KEY_1, true, false, false))
         );
         assert_eq!(parse_key("ctrl+pgdn").map(|k| k.vk), Some(vk::NEXT));
+        assert_eq!(
+            parse_key("ctrl+space"),
+            Some(Key::new(vk::SPACE, true, false, false))
+        );
         for bad in ["", "ctrl", "ctrl+", "f13", "ctrl+%", "banana"] {
             assert_eq!(parse_key(bad), None, "{bad}");
         }

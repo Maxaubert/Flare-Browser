@@ -104,8 +104,15 @@ impl TermUi {
     pub fn new(profile: &Path) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
         let dock = read_settings(&settings_file);
-        let prefs = crate::term_prefs::read(&settings_file);
+        let (prefs, refused) = crate::term_prefs::read_noting(&settings_file);
         fb_tabs::keymap::set_terminal_key(prefs.key);
+        // A saved key the browser took since (Ctrl+Space): Ctrl+` is saved in its place, so the page says it once.
+        let key_note = refused.map(|note| {
+            if let Err(e) = crate::term_prefs::save(&settings_file, &prefs) {
+                log::warn!("the terminal's settings: {e}");
+            }
+            (note, true)
+        });
         Self {
             panel: None,
             dock,
@@ -121,7 +128,7 @@ impl TermUi {
             caret: CaretGlue::default(),
             prefs,
             recording: false,
-            key_note: None,
+            key_note,
             start_note: None,
             custom_unsaved: false,
             custom_save: slint::Timer::default(),
