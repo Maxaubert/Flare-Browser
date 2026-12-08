@@ -818,6 +818,10 @@ impl Ctl {
         if taken {
             // A key opens the caret hold's window: its echo holds the caret on the line being typed.
             self.term.caret.follower.on_key(crate::term_caret::now_ms());
+            if text == "\u{1b}" && !ctrl && !shift && !alt {
+                // Escape closes the AI's menu or stops its turn (no stop hook comes then): the quick bar sends again.
+                self.quick.escaped();
+            }
         }
         if panel.find_open && !was_find {
             match self.term.window.as_ref() {

@@ -413,10 +413,21 @@ impl QuickUi {
     }
 
     /// Claude Code's notification: a permission prompt or a dialog waits in the terminal, so a send is refused until
-    /// it is answered, and the card says so (not over a question card, which says it already). Other kinds, such as
-    /// Claude idle after its reply, change nothing: an idle prompt takes a send.
+    /// it is answered, and the card says so (not over a question card, which says it already). The permission hook's
+    /// notice comes at once and sets the wait with no card (the notification's card follows if nobody answers). Claude
+    /// idle after its reply means no menu is open: the wait ends, with no card (an interrupted turn has no stop hook,
+    /// so this ends a wait it left). Other kinds change nothing.
     fn notice(&mut self, params: &serde_json::Value) -> Option<CardModel> {
-        if !waits_for_you(params["kind"].as_str().unwrap_or_default()) {
+        let kind = params["kind"].as_str().unwrap_or_default();
+        if kind == "idle_prompt" {
+            self.waiting = false;
+            return None;
+        }
+        if kind == crate::helper::PERMISSION_ASKED {
+            self.waiting = true;
+            return None;
+        }
+        if !waits_for_you(kind) {
             return None;
         }
         self.waiting = true;
@@ -428,6 +439,14 @@ impl QuickUi {
             crate::helper::CARD_VERDICT_MAX,
         );
         Some(CardModel::needs_you(&message))
+    }
+
+    /// The person pressed Escape in the terminal: Claude Code closes a menu with it and stops a turn, and an
+    /// interrupted turn runs no stop hook. So no menu waits and the turn is no bar turn any more.
+    pub fn escaped(&mut self) {
+        self.waiting = false;
+        self.bar_turn = false;
+        self.carded = false;
     }
 
     /// The session's shell ended: no turn runs and no menu waits.
@@ -1035,5 +1054,21 @@ mod tests {
         let idle = serde_json::json!({"kind": "idle_prompt", "message": "Claude is waiting for your input"});
         assert_eq!(q.notice(&idle), None);
         assert!(!q.waiting);
+        // An interrupted turn has no stop hook: Claude idle ends the wait it left, with no card.
+        q.notice(&perm);
+        assert_eq!(q.notice(&idle), None);
+        assert!(!q.waiting);
+        // The permission hook comes at once: the wait, no card (the notification's card comes later if unanswered).
+        let asked = serde_json::json!({"kind": crate::helper::PERMISSION_ASKED});
+        assert_eq!(q.notice(&asked), None);
+        assert!(q.waiting);
+        // Escape in the terminal closes a menu and stops a turn.
+        q.bar_turn = true;
+        q.escaped();
+        assert!(!q.waiting && !q.bar_turn);
+        // Kinds that say nothing of a prompt change nothing.
+        q.notice(&asked);
+        assert_eq!(q.notice(&serde_json::json!({"kind": "auth_success"})), None);
+        assert!(q.waiting);
     }
 }

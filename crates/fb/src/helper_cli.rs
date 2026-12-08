@@ -103,6 +103,10 @@ fn run_hook(
         Some(helper::HOOK_NOTIFY) => {
             let _ = ask("notice", helper::notice_params(&input(INPUT_WAIT)));
         }
+        // Its input is not needed: that a permission prompt opens is all the app is told.
+        Some(helper::HOOK_PERMIT) => {
+            let _ = ask("notice", json!({"kind": helper::PERMISSION_ASKED}));
+        }
         Some(_) => {}
     }
 }
@@ -369,6 +373,27 @@ mod tests {
         );
         assert_eq!(sent[0].0, "notice");
         assert_eq!(sent[0].1["kind"], "permission_prompt");
+        assert!(out.is_empty());
+        // The permission hook: at once, no input read, no decision printed (Claude Code's prompt shows as ever).
+        let mut sent = Vec::new();
+        let mut out = Vec::new();
+        run_hook(
+            Some(helper::HOOK_PERMIT),
+            &mut |_: Duration| panic!("no input is read"),
+            &mut |m: &str, p: Value| {
+                sent.push((m.to_string(), p));
+                Ok(json!({}))
+            },
+            &mut |_: &str| None,
+            &mut out,
+        );
+        assert_eq!(
+            sent,
+            [(
+                "notice".to_string(),
+                json!({"kind": helper::PERMISSION_ASKED})
+            )]
+        );
         assert!(out.is_empty());
 
         // A kind this exe does not know: nothing at all.

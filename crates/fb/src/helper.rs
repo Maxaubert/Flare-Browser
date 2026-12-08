@@ -18,8 +18,9 @@
 //!   Claude's turn ended, so the glow around the page (`glow.rs`) that shows Claude at work goes.
 //! - The quick message bar (docs/quick-message.md 2.3) adds the `show_card` tool (the reply card in the corner), a
 //!   rule in the prompt hook's note for a prompt the bar sent, Claude's last message in the stop hook's request (the
-//!   card when no `show_card` came), and three hooks of their own: `AskUserQuestion` before (the question card) and
-//!   after (answered), and `Notification` (a permission prompt waits). None of the hooks decides anything.
+//!   card when no `show_card` came), and four hooks of their own: `AskUserQuestion` before (the question card) and
+//!   after (answered), `PermissionRequest` (a permission prompt waits, at once) and `Notification` (its card, or Claude
+//!   idle). None of the hooks decides anything.
 //! - The action tools are on unless `settings.json` says `"helper": {"allow_actions": false}` (the switch on the
 //!   Settings page). The read tools always work.
 //! - Page text, titles, addresses and element names are cleaned (no control or invisible characters) and fenced as
@@ -481,11 +482,17 @@ pub const HOOK_ASK: &str = "ask";
 pub const HOOK_ASKED: &str = "asked";
 /// The hook's argument for `Notification`: a prompt in the terminal waits for the person.
 pub const HOOK_NOTIFY: &str = "notify";
+/// The hook's argument for `PermissionRequest`: Claude Code asks the person for a permission now (its notification
+/// comes only about 6 seconds later).
+pub const HOOK_PERMIT: &str = "permit";
+/// The notice kind the permission hook sends.
+pub const PERMISSION_ASKED: &str = "permission_request";
 
 /// The tool whose question the card shows.
 pub const ASK_TOOL: &str = "AskUserQuestion";
 
-/// `settings.json` for Claude Code: the prompt hook, the stop hook, the question hooks and the notification hook (exec
+/// `settings.json` for Claude Code: the prompt hook, the stop hook, the question hooks, the permission hook and the
+/// notification hook (exec
 /// form: no shell, so a path with spaces works under Git Bash and PowerShell alike) and the [`PRE_ALLOWED`] tools
 /// allowed. None of the hooks decides anything: Claude's own picker and prompts work as ever.
 pub fn settings_json(exe: &Path) -> String {
@@ -510,6 +517,7 @@ pub fn settings_json(exe: &Path) -> String {
             "PreToolUse": [{ "matcher": ASK_TOOL, "hooks": hook(Some(HOOK_ASK)) }],
             "PostToolUse": [{ "matcher": ASK_TOOL, "hooks": hook(Some(HOOK_ASKED)) }],
             "Notification": [{ "hooks": hook(Some(HOOK_NOTIFY)) }],
+            "PermissionRequest": [{ "hooks": hook(Some(HOOK_PERMIT)) }],
         },
         "permissions": {"allow": allow},
     });
@@ -1886,6 +1894,7 @@ mod tests {
             ("PreToolUse", HOOK_ASK),
             ("PostToolUse", HOOK_ASKED),
             ("Notification", HOOK_NOTIFY),
+            ("PermissionRequest", HOOK_PERMIT),
         ] {
             let h = &s["hooks"][event][0];
             assert_eq!(
@@ -1899,6 +1908,7 @@ mod tests {
         assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], "AskUserQuestion");
         assert_eq!(s["hooks"]["PostToolUse"][0]["matcher"], "AskUserQuestion");
         assert!(s["hooks"]["Notification"][0].get("matcher").is_none());
+        assert!(s["hooks"]["PermissionRequest"][0].get("matcher").is_none());
         assert!(allow.contains(&"mcp__flare-browser__snapshot"));
         // What changes a page or sends it something stays behind Claude Code's question.
         for asked in ["click", "type", "press"] {
