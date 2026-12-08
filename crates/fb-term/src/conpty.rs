@@ -245,16 +245,20 @@ pub fn loaded_module_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
 }
 
-#[cfg(test)]
 fn norm(p: &Path) -> String {
     let s = p.to_string_lossy().to_lowercase();
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
-/// Load (which checks both hashes) and confirm the module in use is the bundled one. Only tests call it;
-/// the app loads through [`load_bundled`].
-#[cfg(test)]
+static VERIFIED: OnceLock<Result<Bundled, ConptyError>> = OnceLock::new();
+
+/// Load (which checks both hashes) and confirm the module in use is the bundled one, as Flare
+/// does at startup. The app calls it before each spawn; the work runs once per process.
 pub fn verify_bundled() -> Result<Bundled, ConptyError> {
+    VERIFIED.get_or_init(verify_once).clone()
+}
+
+fn verify_once() -> Result<Bundled, ConptyError> {
     let b = load_bundled()?;
     check_hashes(&b)?;
     match loaded_module_path() {

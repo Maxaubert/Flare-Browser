@@ -43,7 +43,7 @@ pub struct PortableSpawner;
 impl PtySpawner for PortableSpawner {
     fn spawn(&self, spec: &SpawnSpec) -> Result<Box<dyn PtyProcess>, String> {
         #[cfg(windows)]
-        crate::conpty::load_bundled().map_err(|e| e.to_string())?;
+        crate::conpty::verify_bundled().map_err(|e| e.to_string())?;
         if !std::path::Path::new(&spec.cwd).is_dir() {
             return Err(format!("The folder does not exist: {}", spec.cwd));
         }

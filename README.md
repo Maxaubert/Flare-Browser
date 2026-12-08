@@ -1,5 +1,3 @@
-<p align="center"><img src="docs/assets/flare-browser-icon.png" width="128" alt="Flare Browser icon"></p>
-
 # Flare Browser
 
 A fast native browser for Windows with vertical tabs. Built with Rust, Slint and Microsoft Edge WebView2.

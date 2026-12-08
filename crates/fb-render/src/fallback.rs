@@ -221,7 +221,18 @@ mod tests {
 
     #[test]
     fn a_symbol_only_map_and_a_missing_file_add_nothing() {
-        assert!(read_ranges(&[font("symbol.ttf")]).is_empty());
+        use skrifa::MetadataProvider;
+        // The file is there and parses with a symbol map, so the empty answer is the skip, not a failed read.
+        let path = font("symbol.ttf");
+        let data = std::fs::read(&path).expect("symbol.ttf is in the Windows fonts");
+        let faces: Vec<_> = skrifa::raw::FileRef::new(&data)
+            .expect("symbol.ttf parses")
+            .fonts()
+            .flatten()
+            .collect();
+        assert!(!faces.is_empty());
+        assert!(faces.iter().all(|f| f.charmap().is_symbol()));
+        assert!(read_ranges(&[path]).is_empty());
         assert!(read_ranges(&[PathBuf::from("C:/gone/ghost.ttf")]).is_empty());
     }
 }

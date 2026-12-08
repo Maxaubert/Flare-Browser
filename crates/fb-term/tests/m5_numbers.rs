@@ -140,7 +140,7 @@ fn m5_count_job_find_next_and_selection_text_over_10000_lines() {
     let clock = move || clock_start.elapsed().as_secs_f64() * 1000.0;
     loop {
         let s = Instant::now();
-        let _ = emu.find_step(&clock);
+        emu.find_step(&clock);
         longest_step = longest_step.max(s.elapsed().as_secs_f64() * 1000.0);
         steps += 1;
         if emu.find_view().done {

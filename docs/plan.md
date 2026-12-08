@@ -17,7 +17,7 @@ Each one leaves an app that builds, runs and passes headless tests.
 
 ## Build rules for every PR
 
-1. **Own target folder.** `CARGO_TARGET_DIR=<repo>/target`, with `<repo>` the checkout's absolute path. Check that the variable is set before each build. Never use Flare's target folder. Never pass `--target-dir`.
+1. **Own target folder.** `CARGO_TARGET_DIR=<repo>/target`, with `<repo>` the main checkout's absolute path (not a worktree's), so every copy shares one target folder. Check that the variable is set before each build. Never use Flare's target folder. Never pass `--target-dir`.
 2. **One build at a time.** No parallel cargo builds, in any worktree.
 3. **Tests are headless.** No test may show a window on Max's screen, take focus or flash the taskbar. The app's `--e2e` mode parks the window off-screen at (-32000, -32000), makes it unfocusable and shows it without activation.
 4. **Kill test processes by PID only, never by name.** Flare and its browser processes are running on the same PC, and WebView2 children of both apps are called `msedgewebview2.exe`. Tests put the app in a kill-on-close Job Object and reap by job and PID.
@@ -1803,8 +1803,12 @@ Scope:
   only `find_start` set, with `FindView::searching`). The m5 benchmark selects through `sel_cells` in place of
   `term_mut`.
 - 21: fb-term's test-only helpers deleted with their tests (the scan plan keeps only `SLICE_MS`); `matches_in`,
-  `repaints_done` and `verify_bundled` gated `#[cfg(test)]` (tests use them to look at live code). The integration
-  test that ran `verify_bundled` duplicated a unit test and is gone.
+  `repaints_done` and `sel_env` gated `#[cfg(test)]` (tests use them to look at live code). `verify_bundled` is
+  wired in, as in Flare: the terminal spawn calls it in place of `load_bundled`, so a `conpty.dll` that is not the
+  bundled one stops the spawn; its work runs once per process. The integration test that ran `verify_bundled`
+  duplicated a unit test and is gone.
+- `find_step` returns nothing now (the stepped search is gone, so it never scrolled), and its two callers in `fb`
+  lose their dead scroll arms.
 - 22: fb-theme's seventeen test-only helpers deleted with their tests; the `look` and `agent_colours` modules held
   nothing else and go whole.
 - 23: the test-only helpers in fb-win, fb-web, fb-render and fb-shells deleted with their tests, or gated
@@ -1817,17 +1821,23 @@ Scope:
   `deny.toml` ignore stays with a corrected comment. An A/B over all 574 fonts in `C:\Windows\Fonts`: 437 give the
   same ranges; in the other 137 the skrifa ranges are a subset, no code point that maps to a glyph is lost, and no
   font's ranges go empty (ttf-parser merged every Unicode subtable and listed points that map to no glyph).
-- 24: `CLAUDE.md` and this plan give the target folder as `<repo>/target`; the test strings use
+- 24: `CLAUDE.md` and this plan give the target folder as `<repo>/target`, with `<repo>` the main checkout; the test strings use
   `C:\Users\user1\Documents\Coding` (same length, so the wraps the tests check do not move).
-- 26: the README lists the features as built, says pre-release with no installer, and has the app icon's line at
-  the top (the same line as `feat/app-icon`, so the two merge cleanly; the picture shows once that PR is in).
+- 26: the README lists the features as built and says pre-release with no installer. The app icon's line is left to
+  `feat/app-icon`, which has the picture (the README merges cleanly with that branch).
 
 Tests:
 - Unit (new): `fallback.rs` `the_ranges_hold_what_the_cmap_maps_and_nothing_else`,
-  `every_face_of_a_collection_is_read`, `a_symbol_only_map_and_a_missing_file_add_nothing`; `path_open.rs`
-  `a_click_never_opens_a_page` (the live part of a deleted test).
+  `every_face_of_a_collection_is_read`, `a_symbol_only_map_and_a_missing_file_add_nothing` (it first checks that
+  `symbol.ttf` is there and parses with a symbol map); `path_open.rs` `a_click_never_opens_a_page` (the live part
+  of a deleted test).
+- Kept after review: `emulator.rs` `the_env_finds_words_lines_and_links`, `an_osc8_link_is_found_from_the_cell`
+  and `the_env_reports_widths` (they test the kept `TermSelEnv`, through the test-only `sel_env`); `sel_machine.rs`
+  `a_fourth_click_does_nothing`, `past_the_bottom_sets_the_end_to_the_row_end` and `release_stops_the_drag`, with
+  a drag that does nothing in place of the deleted `is_dragging` and `scroll_lines`.
 - Deleted: the tests of deleted code only. Each deleted test was read; where it also covered live code, that part
-  stays (`ground_mode`, the web note's privacy test, the marked path broken by hand, a click never opens a page).
+  stays (`ground_mode`, the web note's privacy test, the marked path broken by hand, a click never opens a page,
+  the six tests above).
 
 Known gaps:
 - Deleting the named code left more code that nothing in the app reaches. It was not named by the audit and is not
@@ -1838,6 +1848,9 @@ Known gaps:
   them or cut them in a later PR.
 - The oracle fixtures of the deleted fb-theme tests stay in `crates/fb-theme/tests/fixtures` (a test checks they
   are all there). `StepJob::step` and `restart` in `find.rs` are now reached only by their tests.
+- fb-win's `thread_stack` (`ThreadSampler`, its frames and `describe`, the suspend and resume code) ships with no
+  caller in the app: `for_current_thread` is test-only and `from_raw_handle` is called only by the file's tests.
+  Max to say: wire it or cut it.
 - Three timing tests failed once each in a loaded run and passed on every rerun: the unit test
   `pty::tests::exit_is_reported_without_an_eof`, and the e2e `layout-small` (the install prompt's 30 s wait) and
   `omni-bar` (a still cover's time-out). This PR does not touch their paths.

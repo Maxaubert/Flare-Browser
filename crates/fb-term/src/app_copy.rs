@@ -120,7 +120,7 @@ impl<D: AppCopyDeps> AppCopyWatch<D> {
         self.selection = false;
     }
 
-    /// The program's own selection stands (a selecting release since the last press, key or copy).
+    /// The program's own selection stands (a selecting release since the last press or key).
     pub fn selecting(&self) -> bool {
         self.selection
     }
@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn selecting_stands_until_a_press_a_key_or_the_copy() {
+    fn selecting_stands_until_a_press_or_a_key() {
         let (mut w, _st) = rig(true);
         assert!(!w.selecting());
         w.down(10.0, 10.0, 1, 0);

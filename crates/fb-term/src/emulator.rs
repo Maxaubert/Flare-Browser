@@ -702,6 +702,15 @@ impl Emulator {
         self.display_offset() > 0
     }
 
+    /// A `SelEnv` over the current buffer. Only tests build one; nothing in the app does yet.
+    #[cfg(test)]
+    pub fn sel_env(&self) -> TermSelEnv<'_> {
+        TermSelEnv {
+            emu: self,
+            buf: TermBuf::all(&self.term),
+        }
+    }
+
     fn sel_point(&self, a: Anchor) -> (Point, Side) {
         let cols = self.cols();
         let line = abs_to_line(self.history_size(), a.row);
@@ -972,8 +981,8 @@ impl Emulator {
     }
 
     /// Runs ONE slice of the count job, so one UI turn holds one slice. A search runs whole in
-    /// `find_next` and `find_prev`, so nothing lands here and the answer is always None.
-    pub fn find_step(&mut self, now: &dyn Fn() -> f64) -> Option<i32> {
+    /// `find_next` and `find_prev`, so nothing lands or scrolls here.
+    pub fn find_step(&mut self, now: &dyn Fn() -> f64) {
         let cols = self.cols();
         if let Some(job) = self.find_job.as_mut() {
             let done = {
@@ -987,7 +996,6 @@ impl Emulator {
                 self.find_recount = false;
             }
         }
-        None
     }
 
     /// A fresh count after output or a resize, WITHOUT scrolling or moving the active match.
@@ -1182,8 +1190,6 @@ impl Emulator {
 }
 
 /// A match's pieces that fall on the viewport `top..top + rows`, as viewport rows.
-impl Emulator {}
-
 fn visible_pieces(m: FindMatch, cols: usize, top: usize, rows: usize) -> Vec<RowSpan> {
     m.pieces(cols)
         .into_iter()
@@ -2553,5 +2559,45 @@ mod tests {
         assert_eq!(e.lines_scanned(), first);
     }
 
-    // ---- Task 16e: click and delete plans ----
+    #[test]
+    fn the_env_finds_words_lines_and_links() {
+        let mut e = Emulator::new(40, 3);
+        e.feed(b"git status\r\nsee https://example.com/x now");
+        let env = e.sel_env();
+        let w = env.word_at(0, 1, true).unwrap();
+        assert_eq!(
+            (w.start, w.end),
+            (Anchor { row: 0, b: 0 }, Anchor { row: 0, b: 3 })
+        );
+        let l = env.link_at(1, 10).unwrap();
+        assert_eq!(
+            (l.start, l.end),
+            (Anchor { row: 1, b: 4 }, Anchor { row: 1, b: 25 })
+        );
+        assert!(env.link_at(1, 1).is_none());
+        let mut e = Emulator::new(10, 3);
+        e.feed(b"aaaaaaaaaabbbbb");
+        assert_eq!(e.sel_env().line_at(1), (0, 1));
+    }
+
+    #[test]
+    fn an_osc8_link_is_found_from_the_cell() {
+        let mut e = Emulator::new(40, 3);
+        e.feed(b"x \x1b]8;;https://a.example/p\x1b\\click\x1b]8;;\x1b\\ y");
+        let l = e.sel_env().link_at(0, 4).unwrap();
+        assert_eq!(
+            (l.start, l.end),
+            (Anchor { row: 0, b: 2 }, Anchor { row: 0, b: 7 })
+        );
+    }
+
+    #[test]
+    fn the_env_reports_widths() {
+        let mut e = Emulator::new(10, 3);
+        e.feed("日a".as_bytes());
+        let env = e.sel_env();
+        assert_eq!(env.cell_width(0, 0), 2);
+        assert_eq!(env.cell_width(0, 1), 0);
+        assert_eq!(env.cell_width(0, 2), 1);
+    }
 }

@@ -47,9 +47,7 @@ fn count_burst(emu: &mut Emulator) {
     let clock = Instant::now();
     let now = move || clock.elapsed().as_secs_f64() * 1000.0;
     while emu.find_busy() && clock.elapsed() < FIND_BURST {
-        if let Some(scroll) = emu.find_step(&now) {
-            emu.scroll_view(-scroll);
-        }
+        emu.find_step(&now);
     }
 }
 /// The shortest gap between two recounts of the find matches while output arrives.
@@ -1295,9 +1293,7 @@ impl Panel {
         if emu.find_busy() {
             let clock = Instant::now();
             let ms = move || clock.elapsed().as_secs_f64() * 1000.0;
-            if let Some(scroll) = emu.find_step(&ms) {
-                emu.scroll_view(-scroll);
-            }
+            emu.find_step(&ms);
             changed = true;
         }
         drop(emu);

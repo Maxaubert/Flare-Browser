@@ -562,6 +562,46 @@ mod tests {
     }
 
     #[test]
+    fn a_fourth_click_does_nothing() {
+        let e = env();
+        let mut m = SelMachine::new();
+        assert_eq!(m.press(&e, &press(1, 1, 4), false), SelOut::Nothing);
+        assert_eq!(m.drag(&e, &drag(2, 3, false)), SelOut::Nothing);
+    }
+
+    #[test]
+    fn past_the_bottom_sets_the_end_to_the_row_end() {
+        let e = env();
+        let mut m = SelMachine::new();
+        m.press(&e, &press(1, 2, 1), false);
+        let d = Drag {
+            row: 7,
+            col: 3,
+            right: false,
+            past_css_px: 20.0,
+        };
+        let s = set(&m.drag(&e, &d));
+        assert_eq!(s.end.b, 10);
+
+        let mut m = SelMachine::new();
+        let mut p = press(1, 2, 1);
+        p.alt = true;
+        m.press(&e, &p, false);
+        let s = set(&m.drag(&e, &d));
+        assert_eq!(s.end.b, 3);
+    }
+
+    #[test]
+    fn release_stops_the_drag() {
+        let e = env();
+        let mut m = SelMachine::new();
+        m.press(&e, &press(1, 2, 1), false);
+        let _ = set(&m.drag(&e, &drag(2, 3, false)));
+        m.release();
+        assert_eq!(m.drag(&e, &drag(3, 4, false)), SelOut::Nothing);
+    }
+
+    #[test]
     fn drag_scroll_amounts_follow_xterm() {
         for (px, want) in [
             (0.0, 0),
