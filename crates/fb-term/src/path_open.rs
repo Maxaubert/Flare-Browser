@@ -96,13 +96,6 @@ pub fn may_open(file: &str) -> bool {
     plain_extension(file).is_some_and(|e| OPENABLE.contains(&e.as_str()))
 }
 
-/// True for a page a mini-app may be made from (`view.html` with a path): `html` or `htm`, under the
-/// same name rules as [`may_open`]. It is not on the click allowlist: a click never opens a page, only
-/// the agent's `show_html` shows one, inside the mini-app sandbox.
-pub fn may_show_as_app(file: &str) -> bool {
-    plain_extension(file).is_some_and(|e| e == "html" || e == "htm")
-}
-
 /// True for a file a viewer of Flare's own may show when it is one of `exts`, under the same name rules as [`may_open`].
 /// It is not on the click allowlist: a click never opens such a file (Windows opens a `.stl` as a certificate list), only
 /// the tool for it shows it, inside the mini-app sandbox.
@@ -356,13 +349,6 @@ pub fn resolve_openable_file(cwd: &str, text: &str, home: &str) -> Option<(Strin
     resolve_file_where(cwd, text, home, may_open)
 }
 
-/// A page for a mini-app (`view.html` with a path): resolved again in the backend like
-/// [`resolve_openable_file`] (rule 13), with the same checks on the name as typed and as the file
-/// system names it (rule 14), but the extension must be `html` or `htm` ([`may_show_as_app`]).
-pub fn resolve_html_file(cwd: &str, text: &str, home: &str) -> Option<(String, String)> {
-    resolve_file_where(cwd, text, home, may_show_as_app)
-}
-
 /// A file for one of the app's own viewers (`view.model`): resolved again in the backend like
 /// [`resolve_openable_file`] (rule 13), with the same checks on the name as typed and as the file system names it (rule
 /// 14), but the extension must be one of `exts` ([`may_show_as`]).
@@ -478,27 +464,14 @@ mod tests {
     }
 
     #[test]
-    fn a_page_for_a_mini_app_is_html_or_htm_and_nothing_else() {
+    fn a_click_never_opens_a_page() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.html"), b"<p>x").unwrap();
+        let root = dir.path().to_str().unwrap().to_string();
         for f in ["a.html", "C:\\x\\B.HTM", "C:\\x\\y\\page.Html"] {
-            assert!(may_show_as_app(f), "{f}");
-            // A click still never opens one.
             assert!(!may_open(f), "{f}");
         }
-        for f in [
-            "a.js",
-            "a.exe",
-            "a.svg",
-            "a.xhtml",
-            "a.html.exe",
-            "a.html.",
-            "a.html ",
-            "a.html:stream",
-            "C:\\x.\\a.html",
-            "README",
-            "html",
-        ] {
-            assert!(!may_show_as_app(f), "{f}");
-        }
+        assert!(resolve_openable_file(&root, "a.html", "").is_none());
     }
 
     #[test]
@@ -530,24 +503,6 @@ mod tests {
         );
         assert!(resolve_file_of(&root, "c.glb", "", &exts).is_none());
         assert!(resolve_file_of(&root, r"\\server\share\a.glb", "", &exts).is_none());
-    }
-
-    #[test]
-    fn a_page_resolves_in_the_backend_and_a_script_a_folder_or_a_share_does_not() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.html"), b"<p>x").unwrap();
-        std::fs::write(dir.path().join("b.js"), b"x").unwrap();
-        std::fs::create_dir(dir.path().join("d.html")).unwrap();
-        let root = dir.path().to_str().unwrap().to_string();
-        let got = resolve_html_file(&root, "a.html", "").unwrap();
-        assert!(got.0.ends_with("a.html") && got.1.ends_with("a.html"));
-        assert!(resolve_html_file(&root, "b.js", "").is_none());
-        assert!(resolve_html_file(&root, "d.html", "").is_none(), "a folder");
-        assert!(resolve_html_file(&root, "missing.html", "").is_none());
-        assert!(resolve_html_file(&root, r"\\server\share\a.html", "").is_none());
-        assert!(resolve_html_file("", "a.html", "").is_none());
-        // A page is not an openable file for a click.
-        assert!(resolve_openable_file(&root, "a.html", "").is_none());
     }
 
     #[test]

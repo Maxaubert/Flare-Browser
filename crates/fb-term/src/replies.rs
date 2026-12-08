@@ -6,9 +6,6 @@
 /// chrome (`fb_theme::marks`), so a program is told the mode the window wears.
 pub use fb_theme::marks::{Mode as GroundMode, ground_mode};
 
-/// The least time between two bells that reach the host, in milliseconds.
-pub const BELL_GAP_MS: u64 = 1000;
-
 const ESC: char = '\x1b';
 
 /// String terminator (ESC \).
@@ -82,40 +79,10 @@ pub fn decrqm_reply(mode: u32, set: bool) -> String {
     format!("{ESC}[?{mode};{}$y", if set { 1 } else { 2 })
 }
 
-/// One CSI parameter as the parser hands it: a number, or a sub-parameter list.
-pub enum Param {
-    One(u32),
-    Sub(Vec<u32>),
-}
-
-/// Flattens CSI parameters, sub-parameters in place.
-pub fn mode_params(params: &[Param]) -> Vec<u32> {
-    params
-        .iter()
-        .flat_map(|p| match p {
-            Param::One(n) => vec![*n],
-            Param::Sub(v) => v.clone(),
-        })
-        .collect()
-}
-
 /// XTVERSION's answer: `DCS > | name ST`. The name must not start with "xterm.js": Claude
 /// reads that as VS Code's terminal and applies its scroll tuning.
 pub fn xtversion_reply(flare: &str, alacritty: &str) -> String {
     format!("{ESC}P>|FlareBrowser {flare} (alacritty_terminal {alacritty}){ST}")
-}
-
-/// `CSI > q` and `CSI > 0 q` ask for the version; any other parameter is not XTVERSION.
-pub fn xtversion_asked(params: &[u32]) -> bool {
-    params.is_empty() || params == [0]
-}
-
-/// Whether a bell at `now` gets through, given the last one that did (`None`: none yet).
-pub fn bell_gate(last: Option<u64>, now: u64) -> bool {
-    match last {
-        None => true,
-        Some(prev) => now.saturating_sub(prev) >= BELL_GAP_MS,
-    }
 }
 
 #[cfg(test)]
@@ -210,12 +177,6 @@ mod tests {
     }
 
     #[test]
-    fn mode_params_flattens() {
-        let params = [Param::One(1004), Param::Sub(vec![2031, 1]), Param::One(25)];
-        assert_eq!(mode_params(&params), vec![1004, 2031, 1, 25]);
-    }
-
-    #[test]
     fn xtversion_reply_shape() {
         assert_eq!(
             xtversion_reply("0.1.0", "0.26.0"),
@@ -234,25 +195,6 @@ mod tests {
     fn xtversion_reply_holds_no_control_bytes() {
         let reply = xtversion_reply("0.1.0", "0.26.0");
         assert!(!reply.contains(['\r', '\n', '\x07']));
-    }
-
-    #[test]
-    fn xtversion_asked_only_for_none_or_zero() {
-        assert!(xtversion_asked(&[]));
-        assert!(xtversion_asked(&[0]));
-        assert!(!xtversion_asked(&[1]));
-        assert!(!xtversion_asked(&[0, 0]));
-    }
-
-    #[test]
-    fn bell_gate_first_bell() {
-        assert!(bell_gate(None, 5000));
-    }
-
-    #[test]
-    fn bell_gate_drops_a_quick_second_bell() {
-        assert!(!bell_gate(Some(5000), 5300));
-        assert!(bell_gate(Some(5000), 6100));
     }
 
     #[test]
@@ -275,10 +217,4 @@ mod tests {
         assert_eq!(ground_mode(&theme.background), GroundMode::Light);
     }
 
-    #[test]
-    fn bell_gap_is_one_second() {
-        assert_eq!(BELL_GAP_MS, 1000);
-        assert!(!bell_gate(Some(0), 999));
-        assert!(bell_gate(Some(0), 1000));
-    }
 }

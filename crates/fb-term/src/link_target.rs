@@ -82,11 +82,6 @@ pub fn click_action(
     }
 }
 
-/// D6: Prism Terminal opens every link on a plain click. One place to change it.
-pub fn link_click_needs_ctrl(_t: &LinkTarget) -> bool {
-    false
-}
-
 /// The first web link in `line_text` (char ranges from `find_links`) that overlaps chars `from..to`: the address a
 /// label SHOWS (xterm `shownLinkOver`), as text.
 pub fn shown_link_over(line_text: &str, from: usize, to: usize) -> Option<String> {
@@ -190,13 +185,6 @@ mod tests {
             }
         );
         assert_eq!(click_action(&t, None, None, 0), LinkAction::Nothing);
-    }
-
-    #[test]
-    fn no_link_needs_ctrl_today() {
-        assert!(!link_click_needs_ctrl(&web("https://a.io/x")));
-        assert!(!link_click_needs_ctrl(&osc8("https://a.io/x")));
-        assert!(!link_click_needs_ctrl(&LinkTarget::path("a.rs")));
     }
 
     #[test]
