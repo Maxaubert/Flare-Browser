@@ -7,8 +7,12 @@
 //!   over a blurred still: the blur is made once, its cover goes over the page area before the view hides
 //!   ("covered"), and the bar shows. Set back to Dim on the settings card (saved to `settings.json`), the next open
 //!   makes no blur. Shots of both (`backdrop-blur.png`, `backdrop-dim.png`).
-//! - `quick-bar-probe` (plan steps 5 and 6): the quick message bar's look, its lines, Escape, and the send's gates
-//!   with no session and with a bare shell (see [`bar_probe`]).
+//! - `quick-bar`: the quick message bar in its four backgrounds, its lines, Escape, a click outside, and a send with
+//!   no session (see [`bar`]).
+//! - `quick-send`: the send into a stand-in for the AI tool, held while it starts, and the refusal in a bare shell
+//!   (see [`send`]).
+//! - `quick-card`: the corner card: a gist, Read all, a click on the page, a question's pick, a reply, a notice (see
+//!   [`card`]).
 
 use std::time::{Duration, Instant};
 
@@ -202,111 +206,324 @@ fn card_title(s: &Value) -> String {
         .to_string()
 }
 
-/// `quick-bar-probe`: Ctrl+Space through the window's own key path opens the quick message bar over the still with
-/// its field holding the keys (shot `quick-bar.png`); Shift+Enter makes new lines and the pill grows to 4 lines at
-/// most (`quick-bar-lines.png`); Escape closes it and the page is live. With no session and no stand-in to start, a
-/// send asks for the "not running" card and writes nothing. In a bare shell (no bracketed paste) a send writes
-/// nothing either: the text never runs as a command.
-pub fn bar_probe(ctx: &Ctx) -> Result<(), String> {
+/// The texts the bar wrote into the terminal, oldest first.
+fn sent(s: &Value) -> Vec<String> {
+    s["quick"]["sent"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| t.as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// The terminal's one tab.
+fn tab(s: &Value) -> &Value {
+    &s["term"]["panel"]["tabs"][0]
+}
+
+/// The quick message bar's backgrounds, as the settings card numbers them.
+const MODES: [&str; 4] = ["off", "dim", "blur", "both"];
+
+/// Opens the bar through the window's own key path and waits until it is drawn whole (shot `name`).
+fn open_bar(ctx: &Ctx, run: &mut Run, name: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    shot_until(ctx, run, name, quick_shown)
+}
+
+/// `quick-bar`: Ctrl+Space through the window's own key path opens the quick message bar over the page's still, with
+/// its field holding the keys, in each of its four backgrounds (picked on the settings card; shots
+/// `quick-bar-off.png`, `-dim`, `-blur`, `-both`): Blur and Both make one blurred still, Off and Dim none. Shift+Enter
+/// makes new lines and the pill grows to 4 lines at most (`quick-bar-lines.png`). Escape and a click outside it close
+/// it and send nothing, and the page is live again. With no session and no stand-in to start (the e2e never starts a
+/// real tool), a send shows the "not running" card and writes nothing. The terminal panel stays closed throughout.
+pub fn bar(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
         std::fs::write(
             p.join("settings.json"),
-            json!({"overlay_backdrop": {"search": "dim", "quick": "both"}}).to_string(),
+            json!({"overlay_backdrop": {"search": "dim", "quick": "off"}}).to_string(),
         )
     })?;
     let s = run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
         front_title(s, "fb-e2e nav 1")
     })?;
     check_park(&s)?;
-    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
-    // Both: the still is blurred (its own settings row) and dimmed.
-    run.wait_for("the quick bar over the blurred still", WAIT, |s| {
-        s["quick"]["state"] == "open"
-            && s["overlay"]["phase"] == "still"
-            && made(s) == 1
-            && s["still_blur"]["wanted"] == true
-    })?;
-    let s = shot_until(ctx, &mut run, "quick-bar", quick_shown)?;
-    check(s["quick"]["focused"] == true, "its field has the keys", &s)?;
-    let b = &s["quick"]["box"];
-    let h = b[3].as_f64().unwrap_or(0.0);
-    check(
-        (h - 52.0).abs() < 1.0 && b[2].as_f64().unwrap_or(0.0) > 300.0,
-        &format!("a one-line pill ({b})"),
-        &s,
-    )?;
-    check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
-    run.cmd(json!({"do": "type-here", "text": "Find this cheaper"}))?;
-    for line in ["two", "three", "four", "five"] {
-        run.cmd(json!({"do": "chord", "key": "shift+enter"}))?;
-        run.cmd(json!({"do": "type-here", "text": line}))?;
+    for (i, mode) in MODES.iter().enumerate() {
+        let s = run.cmd(json!({"do": "backdrop", "row": "quick", "index": i}))?;
+        check(
+            s["settings"]["backdrop"]["quick"] == i && s["settings"]["backdrop"]["note"] == "",
+            &format!("{mode} is picked ({})", s["settings"]["backdrop"]),
+            &s,
+        )?;
+        let before = made(&s);
+        let blur = i >= 2;
+        run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+        run.wait_for(
+            &format!("the quick bar over the still ({mode})"),
+            WAIT,
+            |s| {
+                s["quick"]["state"] == "open"
+                    && s["overlay"]["phase"] == "still"
+                    && (!blur || made(s) == before + 1)
+            },
+        )?;
+        let s = shot_until(ctx, &mut run, &format!("quick-bar-{mode}"), quick_shown)?;
+        check(
+            s["quick"]["backdrop"] == i,
+            &format!("the bar draws {mode} ({})", s["quick"]["backdrop"]),
+            &s,
+        )?;
+        check(
+            s["still_blur"]["wanted"] == blur && (blur || made(&s) == before),
+            &format!(
+                "a blurred still only for Blur and Both ({mode}: {})",
+                s["still_blur"]
+            ),
+            &s,
+        )?;
+        check(s["quick"]["focused"] == true, "its field has the keys", &s)?;
+        check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
+        if i == 0 {
+            let b = &s["quick"]["box"];
+            check(
+                (b[3].as_f64().unwrap_or(0.0) - 52.0).abs() < 1.0
+                    && b[2].as_f64().unwrap_or(0.0) > 300.0,
+                &format!("a one-line pill ({b})"),
+                &s,
+            )?;
+        }
+        if *mode == "both" {
+            run.cmd(json!({"do": "type-here", "text": "Find this cheaper"}))?;
+            for line in ["two", "three", "four", "five"] {
+                run.cmd(json!({"do": "chord", "key": "shift+enter"}))?;
+                run.cmd(json!({"do": "type-here", "text": line}))?;
+            }
+            let s = shot_until(ctx, &mut run, "quick-bar-lines", |s| {
+                s["quick"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.ends_with("five"))
+            })?;
+            let text = s["quick"]["text"].as_str().unwrap_or_default().to_string();
+            check(
+                text.lines().count() == 5 && s["quick"]["state"] == "open",
+                &format!("Shift+Enter made new lines and sent nothing ({text:?})"),
+                &s,
+            )?;
+            let h = s["quick"]["box"][3].as_f64().unwrap_or(0.0);
+            check(
+                h > 100.0 && h < 115.0,
+                &format!("the pill grew to 4 lines and no more ({h})"),
+                &s,
+            )?;
+        }
+        run.cmd(json!({"do": "press", "key": "escape"}))?;
+        let s = run.wait_for(
+            &format!("the bar closed by Escape ({mode})"),
+            WAIT,
+            quick_closed,
+        )?;
+        check(sent(&s).is_empty(), "Escape sent nothing", &s)?;
     }
-    let s = shot_until(ctx, &mut run, "quick-bar-lines", |s| {
-        s["quick"]["text"]
-            .as_str()
-            .is_some_and(|t| t.ends_with("five"))
-    })?;
-    let text = s["quick"]["text"].as_str().unwrap_or_default().to_string();
-    check(
-        text.lines().count() == 5 && s["quick"]["state"] == "open",
-        &format!("Shift+Enter made new lines and sent nothing ({text:?})"),
-        &s,
-    )?;
-    let h = s["quick"]["box"][3].as_f64().unwrap_or(0.0);
-    check(
-        h > 100.0 && h < 115.0,
-        &format!("the pill grew to 4 lines and no more ({h})"),
-        &s,
-    )?;
-    run.cmd(json!({"do": "press", "key": "escape"}))?;
-    let s = run.wait_for("the bar closed, the page live", WAIT, quick_closed)?;
-    check(
-        s["quick"]["sent"].as_array().is_some_and(Vec::is_empty),
-        "Escape sent nothing",
-        &s,
-    )?;
-    // No session and no stand-in: the card, nothing written, no terminal made.
-    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
-    let s = shot_until(ctx, &mut run, "quick-bar-again", quick_shown)?;
+    // A click outside the bar (on the page's still) closes it.
+    let s = open_bar(ctx, &mut run, "quick-bar-again")?;
     check(s["quick"]["text"] == "", "it opens empty", &s)?;
+    run.cmd(json!({"do": "type-here", "text": "not this"}))?;
+    run.cmd(json!({"do": "click-page"}))?;
+    let s = run.wait_for("the bar closed by a click outside", WAIT, quick_closed)?;
+    check(sent(&s).is_empty(), "a click outside sent nothing", &s)?;
+    // No session and no stand-in: the card, nothing written, no terminal made.
+    open_bar(ctx, &mut run, "quick-bar-send")?;
     run.cmd(json!({"do": "type-here", "text": "hello"}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
-    let s = run.wait_for("the card, the page live", WAIT, |s| {
+    let s = run.wait_for("the not-running card, the page live", WAIT, |s| {
         quick_closed(s) && card_title(s) == "Claude is not running"
     })?;
     check(
-        s["quick"]["sent"].as_array().is_some_and(Vec::is_empty) && s["term"]["made"] == false,
+        sent(&s).is_empty() && s["term"]["made"] == false && s["term"]["open"] != true,
         "nothing written and no terminal started",
         &s,
     )?;
-    // A bare shell: no bracketed paste, so a send writes nothing.
+    check(
+        s["card"]["shown"] == true && s["quick"]["card"]["action"] == "Start Claude",
+        &format!("the card shows with its button ({})", s["card"]),
+        &s,
+    )?;
+    check_park(&s)?;
+    run.quit()
+}
+
+/// What the stand-in prints once it runs.
+const READY: &str = "stand-in ready";
+
+/// The stand-in for the AI tool in `quick-send`, typed into the panel's shell as its start command. Like Claude Code
+/// it is a Node program that reads its input raw from its start and turns bracketed paste on; it says it is ready 2 s
+/// later (the tool starting), then prints each line it reads (up to a CR) as `got <n>: <line>`, the escape character
+/// shown as `^[`, so the paste's marks show. Its marks are built from two halves, so the echoed command never reads as
+/// them. Node is on the CI's Windows image; [`send`] says so when it is missing.
+const LINES: &str = "node -e \"process.stdin.setRawMode(true); let n = 0, b = ''; \
+    process.stdin.on('data', d => { for (const c of d.toString()) { if (c === '\\r') { n++; \
+    console.log('go' + 't ' + n + ': ' + b.split(String.fromCharCode(27)).join('^[')); b = ''; } else { b += c; } } }); \
+    process.stdout.write(String.fromCharCode(27) + '[?2004h'); setTimeout(() => console.log('stand' + '-in ready'), 2000);\"";
+
+/// The stand-in in `quick-card`: bracketed paste on at once, then each key it reads as `key <code>`.
+const KEYS: &str = "$e = [char]27; [Console]::Write($e + '[?2004h'); 'stand' + '-in ready'; \
+    while ($true) { $k = [Console]::ReadKey($true); 'ke' + 'y ' + [int]$k.KeyChar }";
+
+/// The row the line-reading stand-in printed for its `n`th line.
+fn got(s: &Value, n: usize) -> Option<String> {
+    let mark = format!("got {n}: ");
+    crate::term::screen(s)
+        .into_iter()
+        .find(|r| r.trim_start().starts_with(&mark))
+}
+
+/// Waits until the stand-in printed its `n`th line holding `text`, checks that the line is the text as one bracketed
+/// paste and nothing else (the Enter came after the paste's end mark: one submit), and gives that row.
+fn wait_got(run: &mut Run, n: usize, text: &str) -> Result<(Value, String), String> {
+    let s = run
+        .wait_for(&format!("the stand-in's line {n}: {text}"), WAIT, |s| {
+            got(s, n).is_some_and(|r| r.contains(text))
+        })
+        .map_err(|e| {
+            let last = run
+                .state()
+                .map(|s| crate::term::screen(&s))
+                .unwrap_or_default();
+            format!("{e}\n  screen: {last:#?}")
+        })?;
+    let row = got(&s, n).unwrap_or_default();
+    check(
+        row.trim() == format!("got {n}: ^[[200~{text}^[[201~"),
+        &format!("the stand-in read the text alone as line {n} ({row:?})"),
+        &s,
+    )?;
+    Ok((s, row))
+}
+
+/// `quick-send`: new terminal tabs are set (after the launch, so nothing starts in the background) to start a
+/// stand-in for the AI tool (see [`LINES`]). The first send finds no session: the terminal starts hidden with the
+/// stand-in, the text is held ("Queued" under the dot) and goes once the stand-in turned bracketed paste on; it
+/// reaches the stand-in as one line holding only the text (one paste, then Enter apart). A second text goes at once
+/// (the pinch, shot `quick-send-pinch.png`). The panel stays closed and the page live. Then, in a fresh profile with a
+/// bare shell (no bracketed paste), a send writes nothing and shows the "not running" card; its "Start Claude" starts
+/// nothing under the e2e (no stand-in set), so the card comes again and the shell still got nothing.
+pub fn send(ctx: &Ctx) -> Result<(), String> {
+    const FIRST: &str = "find a usb-c cable under 200 kr";
+    const SECOND: &str = "and one that is 2 m long";
+    let node = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !node {
+        return Err("quick-send's stand-in for the AI tool needs Node on PATH".to_string());
+    }
+    let mut run = Run::start(ctx, &format!("{}/nav-1", ctx.base))?;
+    run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    // New tabs start the stand-in from now on (set after the launch, so nothing started it in the background).
+    let s = run.cmd(json!({"do": "term-start", "index": 4, "command": LINES}))?;
+    check(
+        s["term"]["made"] == false,
+        "no session before the first send",
+        &s,
+    )?;
+    check_park(&s)?;
+    let s = open_bar(ctx, &mut run, "quick-send-open")?;
+    check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
+    run.cmd(json!({"do": "type-here", "text": FIRST}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    // No session: one starts hidden, and the text waits for it ("Queued" under the dot).
+    let s = run.wait_for("the session started and the text held", WAIT, |s| {
+        s["quick"]["held"] == FIRST && s["term"]["made"] == true
+    })?;
+    check(
+        s["quick"]["label"] == "Queued" && sent(&s).is_empty() && tab(&s)["loading"].is_string(),
+        &format!(
+            "held while the stand-in starts, Queued ({}, {})",
+            s["quick"]["label"],
+            tab(&s)
+        ),
+        &s,
+    )?;
+    check(s["term"]["open"] != true, "the panel stays closed", &s)?;
+    let (s, row) = wait_got(&mut run, 1, FIRST)?;
+    println!("  the stand-in read: {row:?}");
+    check(
+        got(&s, 2).is_none() && sent(&s) == [FIRST],
+        "one text, one line",
+        &s,
+    )?;
+    check(
+        s["quick"]["held"].is_null() && s["term"]["open"] != true && quick_closed(&s),
+        "sent with the panel closed and the page live",
+        &s,
+    )?;
+    // Ready now: the next text goes at once, with the pinch to a dot.
+    open_bar(ctx, &mut run, "quick-send-ready")?;
+    run.cmd(json!({"do": "type-here", "text": SECOND}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = shot_until(ctx, &mut run, "quick-send-pinch", |s| {
+        s["quick"]["sent_motion"] == true
+    })?;
+    check(
+        s["quick"]["held"].is_null() && sent(&s).iter().any(|t| t == SECOND),
+        "written at once",
+        &s,
+    )?;
+    let (s, row) = wait_got(&mut run, 2, SECOND)?;
+    println!("  the stand-in read: {row:?}");
+    check(got(&s, 3).is_none(), "one line again", &s)?;
+    let s = run.wait_for("the bar gone, the page live", WAIT, quick_closed)?;
+    check(
+        s["term"]["open"] != true && s["card"]["shown"] != true,
+        "the panel stayed closed and no card came",
+        &s,
+    )?;
+    check_park(&s)?;
+    run.quit()?;
+    bare_shell(ctx)
+}
+
+/// `quick-send`'s second half: a bare shell prompt has no bracketed paste, so a send writes nothing there.
+fn bare_shell(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start(ctx, &format!("{}/nav-1", ctx.base))?;
+    run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
     run.key("ctrl+`")?;
     let s = run.wait_for("the shell's prompt", Duration::from_secs(90), |s| {
         crate::term::shell_ready(s)
     })?;
-    let tab = &s["term"]["panel"]["tabs"][0];
-    println!("  a bare shell's bracketed paste: {}", tab["bracketed"]);
     check(
-        tab["bracketed"] == false,
+        tab(&s)["bracketed"] == false,
         &format!(
             "a bare shell prompt has no bracketed paste ({})",
-            tab["bracketed"]
+            tab(&s)["bracketed"]
         ),
         &s,
     )?;
     run.key("ctrl+`")?;
     run.wait_for("the panel hidden", WAIT, |s| s["term"]["open"] == false)?;
-    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
-    shot_until(ctx, &mut run, "quick-bar-shell", quick_shown)?;
+    open_bar(ctx, &mut run, "quick-send-shell")?;
     run.cmd(json!({"do": "type-here", "text": "echo fb-quick-bad"}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("the not-running card", WAIT, |s| {
+        quick_closed(s) && card_title(s) == "Claude is not running"
+    })?;
+    check(sent(&s).is_empty(), "the shell got nothing", &s)?;
+    let cards = s["quick"]["cards"].as_u64().unwrap_or(0);
+    // Its button: under the e2e nothing is set to start, so nothing starts and the card says so again.
+    run.cmd(json!({"do": "card-press", "what": "act"}))?;
     let s = run.wait_for("the card again", WAIT, |s| {
-        quick_closed(s) && s["quick"]["cards"].as_u64().unwrap_or(0) >= 2
+        s["quick"]["cards"].as_u64().unwrap_or(0) > cards
     })?;
     check(
         card_title(&s) == "Claude is not running"
-            && s["quick"]["sent"].as_array().is_some_and(Vec::is_empty),
-        "the shell got nothing",
+            && sent(&s).is_empty()
+            && s["term"]["panel"]["tabs"]
+                .as_array()
+                .is_some_and(|t| t.len() == 1),
+        "Start Claude started nothing under the e2e",
         &s,
     )?;
     std::thread::sleep(Duration::from_millis(600));
@@ -318,46 +535,297 @@ pub fn bar_probe(ctx: &Ctx) -> Result<(), String> {
         "the text never reached the shell",
         &s,
     )?;
-    // A program that asks for bracketed paste (a stand-in for the AI tool: the shell is told to ask) gets the text as
-    // one paste and Enter: the bar pinches to a dot and the panel stays closed.
-    run.key("ctrl+`")?;
-    crate::term::run_line(
-        &mut run,
-        "[Console]::Write([char]27 + '[?2004h'); 'fb-bp' + '-on'",
-        "fb-bp-on",
-    )?;
-    let s = run.wait_for("bracketed paste on", WAIT, |s| {
-        s["term"]["panel"]["tabs"][0]["bracketed"] == true
-    })?;
     check_park(&s)?;
-    run.key("ctrl+`")?;
-    run.wait_for("the panel hidden", WAIT, |s| s["term"]["open"] == false)?;
-    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
-    shot_until(ctx, &mut run, "quick-bar-send", quick_shown)?;
-    run.cmd(json!({"do": "type-here", "text": "echo fb-quick-ok"}))?;
-    run.cmd(json!({"do": "press", "key": "enter"}))?;
-    let s = shot_until(ctx, &mut run, "quick-bar-pinch", |s| {
-        s["quick"]["sent_motion"] == true
-    })?;
-    println!(
-        "  pinch shot at {} of the pinch, label {:?}",
-        s["quick"]["pinched"], s["quick"]["label"]
+    run.quit()
+}
+
+/// Takes the corner card's shot `name` until `done` holds for its state.
+fn card_shot(
+    ctx: &Ctx,
+    run: &mut Run,
+    name: &str,
+    done: impl Fn(&Value) -> bool,
+) -> Result<Value, String> {
+    let path = shots_dir(ctx, run)?.join(format!("{name}.png"));
+    let want = path.to_string_lossy().to_string();
+    let t0 = Instant::now();
+    loop {
+        let s = run.cmd(json!({"do": "card-snapshot", "path": want}))?;
+        check(
+            s["snapshot"]["error"].is_null() && s["snapshot"]["path"] == want.as_str(),
+            &format!("the card's shot {name} written ({})", s["snapshot"]),
+            &s,
+        )?;
+        // The window drawn at the size the card asked for (a resize lands a frame or two later).
+        let drawn_h = num(&s["snapshot"]["h"]);
+        let want_h = num(&s["card"]["size"][1]) * num(&s["ui"]["scale"]);
+        if done(&s) && (drawn_h - want_h).abs() <= 2.0 {
+            return Ok(s);
+        }
+        if t0.elapsed() > SETTLE {
+            return Err(format!(
+                "the card's shot {name} did not show what it should within {SETTLE:?}: {}",
+                s["card"]
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+
+fn num(v: &Value) -> f64 {
+    v.as_f64().unwrap_or(f64::NAN)
+}
+
+/// A reply as `show_card` sends it: a mood, a title, a verdict, a small table and a body long enough to scroll.
+fn reply() -> Value {
+    let mut body = String::from(
+        "## All the shops\n\nI looked at three shops near you.\n\n- **Kjell**: 189 kr, in stock\n\
+         - **Clas Ohlson**: 229 kr, in stock\n- Elkjop: 249 kr, sold out\n\n### How I checked\n\n",
     );
-    let s = run.wait_for("the text written, the bar gone", WAIT, |s| {
-        quick_closed(s)
-            && s["quick"]["sent"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|t| t == "echo fb-quick-ok"))
+    for i in 1..=8 {
+        body.push_str(&format!(
+            "Step {i}: I opened the shop's search, typed the cable's name and read the price and the stock of the \
+             first three results, then kept the cheapest one that is in stock.\n\n"
+        ));
+    }
+    body.push_str(
+        "```\nGET /search?q=usb-c\n```\n\n| Shop | Price |\n|---|---|\n| Kjell | 189 kr |\n",
+    );
+    json!({
+        "mood": "excited",
+        "title": "Kjell is cheapest",
+        "verdict": "A 1 m USB-C cable for 189 kr, in stock in Oslo.",
+        "table": [["Shop", "Price"], ["Kjell", "189 kr"], ["Clas Ohlson", "229 kr"]],
+        "body": body,
+    })
+}
+
+/// `quick-card`: with a stand-in for the AI tool running hidden (see [`KEYS`]), a reply injected through the same host
+/// path as `show_card` shows a gist card at the page area's bottom right, 16 px in, over the live page (the view
+/// stays shown; the card never takes the keys or the foreground; shot `quick-card-gist.png`). Read all makes it the
+/// full card: the body's blocks, its reply field with the keys, at most 70 % of the page's height
+/// (`quick-card-full.png`). A click on the page closes it (the handler the button poll calls: the poll itself is off
+/// under the e2e). A question card (`quick-card-question.png`) shows the options with "Suggested" on the recommended
+/// one; a click on the page leaves it; a pick types its number into the terminal once, a second pick types nothing;
+/// a send from the bar meanwhile is refused with "Claude is waiting for you". A reply from the full card's field goes
+/// through the bar's send. A permission notice shows "Claude needs you" (`quick-card-notice.png`), and its button
+/// opens the terminal.
+pub fn card(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
+        std::fs::write(
+            p.join("settings.json"),
+            json!({"terminal_options": {"start_with": "custom", "custom_command": KEYS}})
+                .to_string(),
+        )
     })?;
-    check(s["term"]["open"] != true, "the terminal stayed closed", &s)?;
-    let got = run.wait_for("the shell ran it", WAIT, |s| {
-        crate::term::screen(s)
-            .iter()
-            .any(|r| r.trim() == "fb-quick-ok")
-    });
-    let last = run.wait_for("a state", WAIT, |_| true)?;
-    println!("  screen after the send: {:#?}", crate::term::screen(&last));
-    got?;
-    check_park(&last)?;
+    run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    let s = run.wait_for("the stand-in ready, hidden", WAIT, |s| {
+        tab(s)["bracketed"] == true && tab(s)["loading"].is_null() && crate::term::has_row(s, READY)
+    })?;
+    check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
+    check_park(&s)?;
+
+    // The gist, at the corner, over the live page.
+    run.cmd(json!({"do": "card", "method": "card", "params": reply()}))?;
+    let s = card_shot(ctx, &mut run, "quick-card-gist", |s| {
+        s["card"]["shown"] == true
+            && num(&s["card"]["size"][1]) > 0.0
+            && s["card"]["box"].is_array()
+    })?;
+    let c = &s["card"];
+    check(
+        c["mode"] == "gist" && c["slint_mode"] == 0 && c["has_body"] == true && c["action"] == "",
+        &format!("a gist with Read all ({c})"),
+        &s,
+    )?;
+    check(
+        s["quick"]["card"]["title"] == "Kjell is cheapest"
+            && s["quick"]["card"]["mood"] == "excited",
+        "the reply's title and mood",
+        &s,
+    )?;
+    check(
+        s["overlay"]["phase"] == "live" && quick_closed(&s),
+        "the page stays live under the card",
+        &s,
+    )?;
+    let w = &c["window"];
+    check(
+        w["owned"] == true
+            && w["no_activate"] == true
+            && w["foreground"] == false
+            && w["problems"].as_array().is_some_and(Vec::is_empty),
+        &format!("the card's window is owned, never activated, parked ({w})"),
+        &s,
+    )?;
+    let (b, p, park) = (&c["box"], &s["ui"]["page_rect"], &s["park"]["rect"]);
+    let scale = num(&s["ui"]["scale"]);
+    let inset = (16.0 * scale).round();
+    let right = num(&b[0]) + num(&b[2]);
+    let bottom = num(&b[1]) + num(&b[3]);
+    let page_right = num(&park[0]) + num(&p[0]) + num(&p[2]);
+    let page_bottom = num(&park[1]) + num(&p[1]) + num(&p[3]);
+    println!("  card box {b}, page {p}, window {park}, scale {scale}");
+    check(
+        (page_right - inset - right).abs() <= 2.0 && (page_bottom - inset - bottom).abs() <= 2.0,
+        &format!(
+            "the card sits 16 px in from the page's bottom right (right {right} of {page_right}, bottom {bottom} of {page_bottom})"
+        ),
+        &s,
+    )?;
+    let gist_h = num(&c["size"][1]);
+
+    // Read all: the full card, its field with the keys.
+    run.cmd(json!({"do": "card-press", "what": "read-all"}))?;
+    let s = card_shot(ctx, &mut run, "quick-card-full", |s| {
+        s["card"]["mode"] == "full" && num(&s["card"]["size"][1]) > gist_h
+    })?;
+    let c = &s["card"];
+    let page_h = num(&p[3]) / scale;
+    check(
+        c["slint_mode"] == 1
+            && c["field_focused"] == true
+            && c["blocks"].as_u64().unwrap_or(0) >= 5
+            && num(&c["size"][0]) == 420.0
+            && num(&c["size"][1]) <= page_h * 0.7 + 1.0,
+        &format!("the full card: blocks, the field with the keys, at most 70 % of {page_h} ({c})"),
+        &s,
+    )?;
+    check(
+        s["overlay"]["phase"] == "live",
+        "the page is still live",
+        &s,
+    )?;
+    // A click on the page closes it.
+    let s = run.cmd(json!({"do": "card-press", "what": "page"}))?;
+    check(
+        s["card"]["shown"] == false && s["quick"]["card"].is_null(),
+        "a click on the page closed the full card",
+        &s,
+    )?;
+
+    // A question: its options, "Suggested", and a pick typed into the terminal once.
+    run.cmd(
+        json!({"do": "card", "method": "question", "params": {"phase": "open", "questions": [{
+            "question": "Which shop should I order from?",
+            "header": "Shop",
+            "multiSelect": false,
+            "options": [
+                {"label": "Kjell", "description": "189 kr, pick up today"},
+                {"label": "Clas Ohlson (Recommended)", "description": "229 kr, home by Friday"},
+                {"label": "Elkjop", "description": "249 kr, sold out"}
+            ]
+        }]}}),
+    )?;
+    let s = card_shot(ctx, &mut run, "quick-card-question", |s| {
+        s["card"]["shown"] == true
+            && s["card"]["slint_mode"] == 2
+            && num(&s["card"]["size"][1]) > 0.0
+    })?;
+    let o = &s["quick"]["card"]["questions"][0]["options"];
+    check(
+        s["quick"]["card"]["kind"] == "question"
+            && o[1]["label"] == "Clas Ohlson"
+            && o[1]["suggested"] == true
+            && o[0]["suggested"] == false
+            && o[2]["suggested"] == false,
+        &format!("the options, Clas Ohlson suggested ({o})"),
+        &s,
+    )?;
+    check(
+        s["quick"]["waiting"] == true && s["card"]["can_pick"] == true && s["card"]["other_n"] == 4,
+        &format!(
+            "the menu waits, the options can be picked, Other is 4 ({})",
+            s["card"]
+        ),
+        &s,
+    )?;
+    let s = run.cmd(json!({"do": "card-press", "what": "page"}))?;
+    check(
+        s["card"]["shown"] == true,
+        "a click on the page leaves a question",
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "pick", "n": 2}))?;
+    let s = run
+        .wait_for("the pick's 2 typed into the terminal", WAIT, |s| {
+            crate::term::has_row(s, "key 50")
+        })
+        .map_err(|e| {
+            let last = run
+                .state()
+                .map(|s| crate::term::screen(&s))
+                .unwrap_or_default();
+            format!("{e}\n  screen: {last:#?}")
+        })?;
+    check(s["card"]["picked"] == 2, "the card shows the pick", &s)?;
+    run.cmd(json!({"do": "card-press", "what": "pick", "n": 3}))?;
+    std::thread::sleep(Duration::from_millis(500));
+    let s = run.wait_for("a state", WAIT, |_| true)?;
+    let typed = crate::term::screen(&s)
+        .iter()
+        .filter(|r| r.trim().starts_with("key "))
+        .count();
+    check(
+        s["card"]["picked"] == 2 && typed == 1,
+        &format!("a second pick typed nothing ({typed} keys)"),
+        &s,
+    )?;
+    // The menu still waits: a send from the bar is refused and writes nothing.
+    open_bar(ctx, &mut run, "quick-card-bar")?;
+    run.cmd(json!({"do": "type-here", "text": "not now"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("the waiting card", WAIT, |s| {
+        quick_closed(s) && card_title(s) == "Claude is waiting for you"
+    })?;
+    check(
+        sent(&s).is_empty() && s["quick"]["card"]["action"] == "Open terminal",
+        "nothing written while the menu waits",
+        &s,
+    )?;
+    let s = run.cmd(json!({"do": "card", "method": "question", "params": {"phase": "done"}}))?;
+    check(
+        s["quick"]["waiting"] == false,
+        "the answered question ends the wait",
+        &s,
+    )?;
+
+    // A reply from the full card's field goes as the bar's send does.
+    run.cmd(json!({"do": "card", "method": "card", "params": reply()}))?;
+    run.wait_for("the gist again", WAIT, |s| {
+        s["card"]["shown"] == true && card_title(s) == "Kjell is cheapest"
+    })?;
+    run.cmd(json!({"do": "card-press", "what": "read-all"}))?;
+    run.wait_for("the full card again", WAIT, |s| s["card"]["mode"] == "full")?;
+    run.cmd(json!({"do": "card-press", "what": "reply", "text": "order the Kjell one"}))?;
+    let s = run.wait_for("the reply sent and the card closed", WAIT, |s| {
+        s["card"]["shown"] == false && sent(s).iter().any(|t| t == "order the Kjell one")
+    })?;
+    check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
+
+    // A permission prompt: "Claude needs you", and its button opens the terminal.
+    run.cmd(json!({"do": "card", "method": "notice", "params": {
+        "kind": "permission_prompt", "message": "Claude needs your permission to use Bash"
+    }}))?;
+    let s = card_shot(ctx, &mut run, "quick-card-notice", |s| {
+        s["card"]["shown"] == true
+            && s["card"]["slint_mode"] == 3
+            && num(&s["card"]["size"][1]) > 0.0
+    })?;
+    check(
+        card_title(&s) == "Claude needs you" && s["card"]["action"] == "Open terminal",
+        &format!("the notice with its button ({})", s["card"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "act"}))?;
+    let s = run.wait_for("the terminal open", WAIT, |s| s["term"]["open"] == true)?;
+    check(
+        s["card"]["shown"] == false,
+        "the card went with its button",
+        &s,
+    )?;
+    check_park(&s)?;
     run.quit()
 }
