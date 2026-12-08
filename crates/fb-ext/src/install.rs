@@ -87,10 +87,13 @@ fn fresh_name() -> String {
     id_from_key(seed.as_bytes())[..16].to_string()
 }
 
-/// The folder id of an extension whose package proves no id and whose manifest has no key: made from where it
-/// came from (the full path, as Windows names it, in lower case), so installing the same folder or file again
-/// gives the same id and replaces it, as Chrome does for an unpacked extension.
-fn made_id(source: &Source) -> String {
+/// The key of an extension whose package proves no id and whose manifest has no key: a SHA-256 of where it came
+/// from (the full path, as Windows names it, in lower case), so installing the same folder or file again gives
+/// the same id and replaces it, as Chrome does for an unpacked extension. It goes into the staged manifest as
+/// `"key"`, so the engine's id is the folder id and stays the same from one version to the next (without a key
+/// the engine makes the id from the folder's path, and each version has its own folder, so each new version lost
+/// the extension's saved data).
+fn made_key(source: &Source) -> Vec<u8> {
     let seed = match source {
         Source::Folder { path } | Source::File { path } => {
             let p = std::fs::canonicalize(path)
@@ -104,7 +107,21 @@ fn made_id(source: &Source) -> String {
     };
     let mut h = Sha256::new();
     h.update(seed.as_bytes());
-    id_from_key(&h.finalize())
+    h.finalize().to_vec()
+}
+
+/// Writes the made key into the staged copy at `folder` and reads its manifest again. The answer is the
+/// manifest and the id (the made id, which the key gives). Called only when the manifest has no valid key: an
+/// empty or not valid `"key"` is replaced, so the engine's id is the made one too (review of PR 31, 8).
+fn keyed(folder: &Path, source: &Source) -> Result<(Manifest, String), String> {
+    let key = made_key(source);
+    crate::crx::set_key(folder, &key).map_err(|e| e.to_string())?;
+    let m = Manifest::read_dir(folder).map_err(|e| e.to_string())?;
+    let id = id_from_key(&key);
+    if key_id(&m).as_deref() != Some(id.as_str()) {
+        return Err("the extension's key could not be written".into());
+    }
+    Ok((m, id))
 }
 
 /// The id the manifest's key gives, when it has a valid one.
@@ -149,13 +166,19 @@ pub fn stage_package(
             return Err(e.to_string());
         }
     };
-    let id = match proven.or(unpacked.id) {
-        Some(id) => id,
-        None => made_id(&source),
+    let (manifest, id) = match proven.or(unpacked.id) {
+        Some(id) => (unpacked.manifest, id),
+        None => match keyed(&folder, &source) {
+            Ok(k) => k,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&folder);
+                return Err(e);
+            }
+        },
     };
     Ok(Staged {
         folder,
-        manifest: unpacked.manifest,
+        manifest,
         id,
         signed: is_crx,
         source,
@@ -182,7 +205,16 @@ pub fn stage_folder(root: &Path, src: &Path) -> Result<Staged, String> {
     let source = Source::Folder {
         path: src.to_string_lossy().into_owned(),
     };
-    let id = key_id(&manifest_copy).unwrap_or_else(|| made_id(&source));
+    let (manifest_copy, id) = match key_id(&manifest_copy) {
+        Some(id) => (manifest_copy, id),
+        None => match keyed(&folder, &source) {
+            Ok(k) => k,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&folder);
+                return Err(e);
+            }
+        },
+    };
     Ok(Staged {
         folder,
         manifest: manifest_copy,
@@ -450,6 +482,56 @@ mod tests {
         remove_id(root.path(), &s.id).unwrap();
         assert!(!root.path().join(&s.id).exists());
         assert!(remove_id(root.path(), "..").is_err());
+    }
+
+    /// Audit 2026-12-07 finding 8: an unkeyed folder or zip gets a key made from where it came from, so the
+    /// engine's id is the folder id for every version (not one made from each version's folder path).
+    #[test]
+    fn an_unkeyed_install_gets_a_key_that_gives_its_id_for_every_version() {
+        let root = tempfile::tempdir().unwrap();
+        let src = folder_with(&[("manifest.json", MANIFEST), ("p.html", "<p>")]);
+        let s = stage_folder(root.path(), src.path()).unwrap();
+        assert_eq!(key_id(&s.manifest).as_deref(), Some(s.id.as_str()));
+        let dest = commit(root.path(), &s).unwrap();
+        let on_disk = Manifest::read_dir(&dest).unwrap();
+        assert_eq!(key_id(&on_disk).as_deref(), Some(s.id.as_str()));
+        // A new version from the same folder: the same key, so the same id in the engine.
+        std::fs::write(
+            src.path().join("manifest.json"),
+            MANIFEST.replace("\"1.0\"", "\"1.1\""),
+        )
+        .unwrap();
+        let newer = stage_folder(root.path(), src.path()).unwrap();
+        assert_eq!(newer.manifest.version, "1.1");
+        assert_eq!(newer.id, s.id);
+        assert_eq!(newer.manifest.key, s.manifest.key);
+        discard(root.path(), &newer.folder);
+        // A zip without a key gets one too, made from the file's path.
+        let file = root.path().join("x.zip");
+        let bytes = zip_of(&[("manifest.json", MANIFEST.as_bytes())]);
+        std::fs::write(&file, &bytes).unwrap();
+        let source = Source::File {
+            path: file.to_string_lossy().into_owned(),
+        };
+        let z = stage_package(root.path(), &bytes, source.clone(), None).unwrap();
+        assert_eq!(key_id(&z.manifest).as_deref(), Some(z.id.as_str()));
+        let again = stage_package(root.path(), &bytes, source, None).unwrap();
+        assert_eq!(again.id, z.id);
+        assert_ne!(z.id, s.id);
+        discard(root.path(), &z.folder);
+        discard(root.path(), &again.folder);
+        // Review of PR 31, 8: a `"key"` that gives no id (empty, or not base64) is replaced by the made one.
+        for bad in ["", "not base64 !"] {
+            let m = format!(r#"{{"manifest_version":3,"name":"k","version":"2","key":"{bad}"}}"#);
+            let src = folder_with(&[("manifest.json", &m)]);
+            let b = stage_folder(root.path(), src.path()).unwrap();
+            assert_eq!(
+                key_id(&b.manifest).as_deref(),
+                Some(b.id.as_str()),
+                "{bad:?}"
+            );
+            discard(root.path(), &b.folder);
+        }
     }
 
     #[test]

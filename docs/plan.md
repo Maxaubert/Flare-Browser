@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty-nine PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 30 on 2026-12-07; PR 26 was dropped the same day). Each one is a branch stacked on the one before it.
+Thirty PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 30 on 2026-12-07, PR 31 on 2026-12-08; PR 26 was dropped on 2026-12-07). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -68,6 +68,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 28 | `feat/settings-cog` | A settings page with sections (General, Terminal, Extensions, Ad blocking) behind one cog in the title bar; the terminal's key remappable; new terminal tabs can start Claude, Codex or a command; one dock button with a list (Right, Bottom, Left, Detached) in place of the four chips. |
 | 29 | `fix/glow-match-ref` | The glow drawn as Max's CSS draws it (checked against Chromium), then twice as big, three times the growth, stronger, still a fade with no solid bar. |
 | 30 | `feat/pins-ai-ready` | The pointer's label at the tooltip's size; toolbar buttons unpinned and pinned back by a right click or the settings page's Toolbar section; no "Claude" in the settings words; Antigravity (`agy`) as a start choice; the AI's terminal tab started in the background at launch, with a loading cover on new tabs. |
+| 31 | `fix/audit2-bugs` | The bug findings of the 2026-12-07 audit (issue #38): `exit` closes its terminal tab, find follows the tab in front, three lines a wheel notch; an unkeyed extension keeps its id and saved data across versions; menus, suggestions and the settings list fit small windows; failures of the store and of a gone download file are shown; smaller fixes. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1706,6 +1707,81 @@ Acceptance checks:
   the Toolbar section pins it back; the settings page never says Claude except the start choice; Antigravity starts
   from the choice; with Claude as the choice, the first Ctrl+` after launch shows Claude ready, and a new tab shows the
   cover instead of the empty shell.
+
+### PR 31: `fix/audit2-bugs`
+
+Base: `feat/pins-ai-ready`. Issue #38: every bug finding of the 2026-12-07 audit
+(`research/audit/2026-12-07-Flare-Browser.md`, numbers from its `.findings.json`). Each was checked against the code
+first; none was already fixed or wrong, so all 18 are fixed. Layout fixes were checked by headless renders at small,
+short and narrow sizes (no mockups).
+
+Scope:
+- 1, `exit` leaves a dead terminal tab: `run_shell` registers `pty.on_exit`. Unless the tab is closing, a thread waits
+  150 ms (`EXIT_GRACE`, so the last output is read), drops the pty (its reader then ends) and marks the tab ended, so
+  it closes as a tab whose shell ended does.
+- 11, the find readout is the old tab's after a tab switch: `Panel::find_again` runs the open find again on `pick`,
+  `new_tab` and `close_tab`. New e2e command `term-pick-tab`.
+- 27, the terminal wheel moved 4.5 lines a notch: `take_lines` uses `term_mouse::NOTCH_PX` (60 px a notch, 3 lines).
+- 5, `hold_tab` was never cleared: `release_held` takes it, so a later page is never held.
+- 18, a toolbar popup opened over the settings page: `ext_action` closes the settings page first.
+- 40, sizes at a unit's edge read "1000 KB": `size_text` rounds to the shown precision before it picks the unit.
+- 17, a store that failed to open looked empty: a failed answer ends the history and bookmarks waits with the reason.
+  The history page shows "History is not available", the sidebar "Bookmarks are not available.".
+- 19, Open or Show on a moved or deleted download did nothing: the row says "Moved or deleted" and offers only
+  Remove (`Downloads::mark_gone`).
+- 34, a relative `--user-data-dir` shared one instance lock across folders: it is made absolute (`args::absolute_dir`).
+- 35, `type` text over the pipe's 64 KiB limit failed with a broken pipe: `helper::request_within` refuses it first
+  with a clear message.
+- 12, the bookmark menu ran past a short window: `MenuFit` caps its height to the window, its rows scroll, and its
+  width and x stay inside the window.
+- 29, the suggestion list ran past the right edge: its width and x are clamped to the window (`suggest-x`,
+  `suggest-w`).
+- 37, the settings section list was cut on a short page: the page puts the list across the top when the page is
+  shorter than the list (`SettingsSections.column-min-h`).
+- 20, a cancelled press (the pointer taken away) left a tab drag carried: `SideRow` handles `cancel`, and
+  `Shell::drag_cancel` ends the carry where it began.
+- 28, the added bubble pointed at a button that is not there any more: it reads "Manage it in Settings, under
+  Extensions."
+- 36, a tooltip past six lines was cut mid-line: the text is shortened to fit, with an ellipsis (`longest_fit`).
+- 39, the glow windows drew over the detached terminal: each glow window is placed under the detached window
+  (`GlowWindows::keep_below`, `SetWindowPos` with no activation).
+- 8, an unkeyed extension got a new engine id (and lost its saved data) at each version: an unkeyed folder or zip
+  install gets a key made from where it came from (the SHA-256 its folder id was made from), so the engine's id is the
+  folder id for every version. A new version whose engine id is the folder id is added over the old copy, with no
+  remove first (a remove wipes `chrome.storage`); the old version's folder goes once the engine has the new one.
+  Store and CRX updates take this path too.
+
+Tests:
+- Unit (new): `term.rs` `find_follows_the_tab_in_front` and `small_wheel_steps_add_up_to_lines` (changed);
+  `shell.rs` `a_toolbar_popup_closes_the_settings_page_first`, `open_on_a_file_that_is_gone_says_so`,
+  `a_cancelled_press_ends_the_carry_where_it_began` and the held-tab test (changed); `downloads.rs`
+  `sizes_at_a_unit_edge_round_into_the_next`; `args.rs` `a_relative_profile_folder_is_made_whole`; `helper.rs`
+  `a_request_over_the_pipes_limit_is_refused_before_it_goes`; `library.rs`
+  `a_failed_store_answer_ends_the_waits_and_says_why`; `settings_file.rs` `the_added_bubble_points_at_the_settings_page`;
+  `tip_window.rs` `wide_text_past_six_lines_ends_in_an_ellipsis`; `fb-ext` `install.rs`
+  `an_unkeyed_install_gets_a_key_that_gives_its_id_for_every_version`; `extensions.rs`
+  `a_new_version_with_the_same_engine_id_is_added_over_the_old_copy`; `e2e.rs` (`term-pick-tab`).
+- E2E `layout-fit` (new): the bookmark menu with 16 folders at 560x400 stays inside the window and scrolls; the
+  suggestion list stays inside a narrow window; the settings list goes across the top at 900x400 with the terminal
+  docked at the bottom. Shots `fit-*`.
+- E2E changed: `term-features` (find counts follow the tab in front; `exit` closes its tab and the shell's process
+  ends), `downloads-save` (a deleted file reads "Moved or deleted"), `term-glow` (no glow edge over the detached
+  window), `ext-options-reinstall` (the probe has no key yet its engine id is the folder id, and a value saved by
+  1.0.0 is read by 1.0.1).
+
+Known gaps:
+- 8: an extension installed before this PR has no key and an engine id made from its folder path. Its next update
+  still removes and adds it, so it loses its saved data that one time (as every update did before); from then on its
+  id is stable. Keeping the old path-made id is not possible: a key's id is a hash of the key.
+- 1: the 150 ms wait is a guess for output that arrives after the exit; output later than that is lost with the tab.
+- 20: the Slint `cancel` handling is covered through `Shell::drag_cancel`; no e2e takes the pointer away mid-drag.
+- 39: the glow is kept under the detached window only; another app's window over the browser is not handled.
+
+Acceptance checks:
+- The gates of build rule 11 pass, with `layout-fit` in the suite.
+- Max: `exit` in a terminal tab closes it; find in the terminal counts the tab in front; a wheel notch moves 3 lines;
+  in a small window the bookmark menu, the suggestions and the settings list stay inside it; an unpacked extension
+  updated from its folder keeps its settings; the glow never covers the detached terminal.
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1739,6 +1815,10 @@ Acceptance checks:
   "Claude" left there): Max to say if it should read otherwise. The pointer's label is now exactly the tooltip's size
   (`glow::LABEL_SIZE` 1.0). Toolbar is the last section of the settings page. The background start begins 1.5 s after
   launch (`PRESTART_AFTER`).
+- PR 31: an unpacked extension installed before PR 31 loses its saved data once, at its next update (its id must change
+  to the stable one): Max to say if that is fine or if a one-time copy of its storage is wanted. The new wording of the
+  added bubble ("Manage it in Settings, under Extensions.") and the "not available" lines for a failed store were
+  written in code: Max to say if they stand.
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 

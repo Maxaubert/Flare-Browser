@@ -136,17 +136,30 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
         downloads(s)["shown"] == true && downloads(s)["focused"] == true
     })?;
     run.cmd(json!({"do": "download-open", "index": 0}))?;
-    let s = run.cmd(json!({"do": "download-show", "index": 0}))?;
-    let want = [
+    run.cmd(json!({"do": "download-show", "index": 0}))?;
+    // The launch worker looks for the file first (review of PR 31, 6), so the two notes come back in either order.
+    let mut want = [
         format!("open {}", path.display()),
         format!("show {}", path.display()),
     ];
+    want.sort();
+    let noted = |s: &Value| {
+        let mut l: Vec<String> = s["launched"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .map(|v| v.as_str().unwrap_or("").to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        l.sort();
+        l
+    };
+    let s = run
+        .wait_for("open and show noted", WAIT, |s| noted(s).len() >= 2)
+        .map_err(|e| format!("{e}: open and show were not both noted"))?;
     check(
-        s["launched"].as_array().is_some_and(|l| {
-            l.iter()
-                .map(|v| v.as_str().unwrap_or(""))
-                .eq(want.iter().map(String::as_str))
-        }),
+        noted(&s) == want,
         &format!("open and show were noted, not launched: {}", s["launched"]),
         &s,
     )?;
@@ -180,6 +193,19 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
     check(
         item(&s, 0)["state"] == "done" && item(&s, 1)["file"] == FILE_NAME,
         &format!("the rows after the restart: {}", downloads(&s)["items"]),
+        &s,
+    )?;
+    // Audit 2026-12-07, finding 19: Open on a file deleted since launches nothing and the row says so.
+    std::fs::remove_file(&second).map_err(|e| format!("deleting {}: {e}", second.display()))?;
+    run.cmd(json!({"do": "downloads"}))?;
+    run.cmd(json!({"do": "download-open", "index": 0}))?;
+    let s = run.wait_for("the row says its file is gone", WAIT, |s| {
+        item(s, 0)["gone"] == true
+    })?;
+    check(
+        item(&s, 0)["text"] == "Moved or deleted"
+            && s["launched"].as_array().is_none_or(Vec::is_empty),
+        &format!("the gone row: {}, launched {}", item(&s, 0), s["launched"]),
         &s,
     )?;
     // A removal leaves the file on the disk.

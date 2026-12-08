@@ -154,6 +154,8 @@ pub struct HistoryPage {
     pub entries: Vec<HistoryEntry>,
     /// An answer for the newest search has come.
     pub loaded: bool,
+    /// The store could not answer the newest search: why (the page says it).
+    pub error: Option<String>,
 }
 
 /// One row of the sidebar's bookmarks section.
@@ -301,6 +303,18 @@ impl Library {
             Answer::Failed(why) => {
                 log::warn!("the store could not answer: {why}");
                 self.error = Some(why);
+                // The question it failed is answered with nothing: the history page shows the error, not a blank
+                // that waits for good (audit 2026-12-07, finding 17).
+                if let Some(h) = self.history.as_mut()
+                    && h.token == token
+                {
+                    h.entries.clear();
+                    h.loaded = true;
+                    h.error = self.error.clone();
+                }
+                if self.bookmarks_token == Some(token) {
+                    self.bookmarks_token = None;
+                }
                 true
             }
             Answer::Bookmarks(list) if self.bookmarks_token == Some(token) => {
@@ -323,6 +337,7 @@ impl Library {
                 Some(h) if h.token == token => {
                     h.entries = entries;
                     h.loaded = true;
+                    h.error = None;
                     true
                 }
                 _ => false,
@@ -333,6 +348,15 @@ impl Library {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// The store could not give the bookmarks (the question failed, none came): why.
+    pub fn bookmarks_error(&self) -> Option<&str> {
+        if self.bookmarks.is_none() && self.bookmarks_token.is_none() {
+            self.error.as_deref()
+        } else {
+            None
+        }
     }
 
     // ---- history ----
@@ -1086,6 +1110,35 @@ mod tests {
                 ..row
             }))]
         );
+    }
+
+    /// Audit 2026-12-07, finding 17: a store that cannot open answers every read with `Failed`. The history page is
+    /// then loaded with the error (not blank for good), and the bookmarks say they failed instead of waiting.
+    #[test]
+    fn a_failed_store_answer_ends_the_waits_and_says_why() {
+        let mut l = Library::default();
+        l.start();
+        let (bt, _) = last_read(&mut l);
+        assert!(l.bookmarks_error().is_none(), "still waiting");
+        assert!(l.on_answer(bt, Answer::Failed("no database".into())));
+        assert!(l.bookmarks().is_none());
+        assert_eq!(l.bookmarks_error(), Some("no database"));
+        l.open_history();
+        let (ht, _) = last_read(&mut l);
+        assert!(!l.history().unwrap().loaded);
+        assert!(l.on_answer(ht, Answer::Failed("no database".into())));
+        let h = l.history().unwrap();
+        assert!(h.loaded && h.entries.is_empty());
+        assert_eq!(h.error.as_deref(), Some("no database"));
+        // A later good answer clears the page's error.
+        l.search_history("a");
+        let (ht2, _) = last_read(&mut l);
+        assert!(l.on_answer(ht2, Answer::History(Vec::new())));
+        assert_eq!(l.history().unwrap().error, None);
+        // Bookmarks that came are never called failed by a later write's failure.
+        let mut ok = loaded();
+        assert!(ok.on_answer(99, Answer::Failed("disk full".into())));
+        assert!(ok.bookmarks_error().is_none());
     }
 
     #[test]

@@ -147,7 +147,7 @@ fn read_settings(file: &Path) -> Dock {
 }
 
 /// The window's HWND, for a window that has one.
-fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
+pub(crate) fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use slint::winit_030::WinitWindowAccessor;
     w.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
