@@ -211,7 +211,7 @@ pub fn bar_probe(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
         std::fs::write(
             p.join("settings.json"),
-            json!({"overlay_backdrop": {"search": "dim", "quick": "dim"}}).to_string(),
+            json!({"overlay_backdrop": {"search": "dim", "quick": "both"}}).to_string(),
         )
     })?;
     let s = run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
@@ -219,8 +219,12 @@ pub fn bar_probe(ctx: &Ctx) -> Result<(), String> {
     })?;
     check_park(&s)?;
     run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
-    run.wait_for("the quick bar over the still", WAIT, |s| {
-        s["quick"]["state"] == "open" && s["overlay"]["phase"] == "still"
+    // Both: the still is blurred (its own settings row) and dimmed.
+    run.wait_for("the quick bar over the blurred still", WAIT, |s| {
+        s["quick"]["state"] == "open"
+            && s["overlay"]["phase"] == "still"
+            && made(s) == 1
+            && s["still_blur"]["wanted"] == true
     })?;
     let s = shot_until(ctx, &mut run, "quick-bar", quick_shown)?;
     check(s["quick"]["focused"] == true, "its field has the keys", &s)?;
@@ -314,6 +318,46 @@ pub fn bar_probe(ctx: &Ctx) -> Result<(), String> {
         "the text never reached the shell",
         &s,
     )?;
+    // A program that asks for bracketed paste (a stand-in for the AI tool: the shell is told to ask) gets the text as
+    // one paste and Enter: the bar pinches to a dot and the panel stays closed.
+    run.key("ctrl+`")?;
+    crate::term::run_line(
+        &mut run,
+        "[Console]::Write([char]27 + '[?2004h'); 'fb-bp' + '-on'",
+        "fb-bp-on",
+    )?;
+    let s = run.wait_for("bracketed paste on", WAIT, |s| {
+        s["term"]["panel"]["tabs"][0]["bracketed"] == true
+    })?;
     check_park(&s)?;
+    run.key("ctrl+`")?;
+    run.wait_for("the panel hidden", WAIT, |s| s["term"]["open"] == false)?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    shot_until(ctx, &mut run, "quick-bar-send", quick_shown)?;
+    run.cmd(json!({"do": "type-here", "text": "echo fb-quick-ok"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = shot_until(ctx, &mut run, "quick-bar-pinch", |s| {
+        s["quick"]["sent_motion"] == true
+    })?;
+    println!(
+        "  pinch shot at {} of the pinch, label {:?}",
+        s["quick"]["pinched"], s["quick"]["label"]
+    );
+    let s = run.wait_for("the text written, the bar gone", WAIT, |s| {
+        quick_closed(s)
+            && s["quick"]["sent"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|t| t == "echo fb-quick-ok"))
+    })?;
+    check(s["term"]["open"] != true, "the terminal stayed closed", &s)?;
+    let got = run.wait_for("the shell ran it", WAIT, |s| {
+        crate::term::screen(s)
+            .iter()
+            .any(|r| r.trim() == "fb-quick-ok")
+    });
+    let last = run.wait_for("a state", WAIT, |_| true)?;
+    println!("  screen after the send: {:#?}", crate::term::screen(&last));
+    got?;
+    check_park(&last)?;
     run.quit()
 }

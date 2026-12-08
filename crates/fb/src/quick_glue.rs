@@ -375,18 +375,20 @@ impl Ctl {
         }
     }
 
-    /// Holds the text until its session is ready (a new hold replaces an older text: the last one counts).
+    /// Holds the text until its session is ready. A second text while one is held joins it (a blank line between):
+    /// both go as one message, none is lost; the wait goes on from the first.
     fn quick_hold(&mut self, text: &str) {
-        if let Some(old) = self.quick.held.take() {
-            log::info!(
-                "a held quick message was replaced ({} characters)",
-                old.text.len()
-            );
-        }
-        self.quick.held = Some(Held {
-            text: text.to_string(),
-            since: Instant::now(),
-        });
+        let held = match self.quick.held.take() {
+            Some(old) => Held {
+                text: join_held(&old.text, text),
+                since: old.since,
+            },
+            None => Held {
+                text: text.to_string(),
+                since: Instant::now(),
+            },
+        };
+        self.quick.held = Some(held);
         self.set_tick_rate();
         self.write_state();
     }
@@ -503,4 +505,44 @@ pub fn wire_quick(app: &AppWindow) {
     app.on_quick_escape(|| with_ctl(Ctl::quick_close));
     app.on_quick_dismissed(|| with_ctl(Ctl::quick_close));
     app.on_quick_blurred(|| with_ctl(Ctl::quick_blurred));
+}
+
+/// A held text and a new one, as one message (at most [`shell::QUICK_TEXT_MAX`] characters).
+fn join_held(old: &str, new: &str) -> String {
+    format!("{old}\n\n{new}")
+        .chars()
+        .take(shell::QUICK_TEXT_MAX)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_held_text_joins_the_first() {
+        assert_eq!(join_held("one", "two"), "one\n\ntwo");
+        let long = "x".repeat(shell::QUICK_TEXT_MAX);
+        assert_eq!(
+            join_held(&long, "more").chars().count(),
+            shell::QUICK_TEXT_MAX
+        );
+    }
+
+    #[test]
+    fn a_refused_send_s_card_says_why_with_one_button() {
+        let c = CardModel::refused(Refusal::Waiting);
+        assert_eq!(
+            (c.mood, c.title.as_str(), c.action),
+            (
+                Mood::Sad,
+                "Claude is waiting for you",
+                Some(CardAction::OpenTerminal)
+            )
+        );
+        let c = CardModel::refused(Refusal::NotRunning);
+        assert_eq!(c.title, "Claude is not running");
+        assert_eq!(c.action.map(CardAction::label), Some("Start Claude"));
+        assert_eq!(c.to_json()["action"], "Start Claude");
+    }
 }
