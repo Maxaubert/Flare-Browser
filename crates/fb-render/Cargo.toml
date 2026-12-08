@@ -9,7 +9,7 @@ publish = false
 # a Slint image (spec section 11, the fallback path).
 [dependencies]
 cosmic-text.workspace = true
-ttf-parser.workspace = true
+skrifa.workspace = true
 unicode-width.workspace = true
 log.workspace = true
 
