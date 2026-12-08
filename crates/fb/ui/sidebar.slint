@@ -118,6 +118,8 @@ component SideRow inherits Rectangle {
     callback press(length /* pointer y, window */);
     callback drag-moved(length);
     callback drag-released();
+    // The press ended without a release reaching the row (Slint's `cancel`: the grab lost to Alt+Tab or the Win key).
+    callback drag-cancelled();
     callback closed();
     callback tab-menu(length, length);
     callback tip(string, length, length, length, length);
@@ -152,6 +154,10 @@ component SideRow inherits Rectangle {
                     } else if (e.button == PointerEventButton.right) {
                         root.tab-menu(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
                     }
+                } else if (e.kind == PointerEventKind.cancel && root.left-held) {
+                    // Audit 2026-12-07, finding 20: a lost grab left the row held and the tab carried.
+                    root.left-held = false;
+                    root.drag-cancelled();
                 }
             }
             moved => {
@@ -327,6 +333,7 @@ export component Sidebar inherits Rectangle {
     callback tab-pressed(int, length);
     callback tab-moved(length);
     callback tab-released();
+    callback tab-cancelled();
     callback tab-close(int);
     callback tab-menu(int, length, length);
     callback new-tab();
@@ -387,6 +394,7 @@ export component Sidebar inherits Rectangle {
                     press(y) => { root.tab-pressed(i, y); }
                     drag-moved(y) => { root.tab-moved(y); }
                     drag-released => { root.tab-released(); }
+                    drag-cancelled => { root.tab-cancelled(); }
                     closed => { root.tab-close(i); }
                     tab-menu(x, y) => { root.tab-menu(i, x, y); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }

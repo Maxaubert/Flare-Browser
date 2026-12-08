@@ -365,6 +365,8 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "term_menu_across": f.menu_across,
         "term_menu_item": [f.menu_item_w, f.menu_item_h],
         "badge": [f.badge_x, f.badge_y, f.badge_w, f.badge_h],
+        "bookmark_menu": [f.bmenu_y, f.bmenu_h, f.bmenu_rows_h],
+        "suggest": [f.suggest_x, f.suggest_w],
     });
     if let (Some(a), Some(b)) = (v.as_object_mut(), more.as_object()) {
         a.extend(b.clone());
@@ -3492,6 +3494,12 @@ fn wire_tabs(app: &AppWindow) {
     app.on_tab_released(|| {
         with_ctl(|c| {
             c.shell.drag_release();
+            c.sync();
+        })
+    });
+    app.on_tab_cancelled(|| {
+        with_ctl(|c| {
+            c.shell.drag_cancel();
             c.sync();
         })
     });

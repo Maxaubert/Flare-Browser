@@ -232,6 +232,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("sleep-ram", sleep::ram, Needs::Nothing),
     ("page-design", pages::design, Needs::Nothing),
     ("layout-small", layout::small, Needs::Nothing),
+    ("layout-fit", layout::fit, Needs::Nothing),
     ("about-slint", layout::about, Needs::Nothing),
     ("tip-no-grey", tips::no_grey, Needs::Nothing),
     ("still-late", tips::late, Needs::Nothing),

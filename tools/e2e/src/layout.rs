@@ -15,6 +15,8 @@
 //!   smallest window (the page 240 px wide): the install dialog of an extension with a long list stays in the page, its
 //!   Add and Cancel in it with the details open, and Cancel takes a click; there the folded Dock chip's menu opens inside
 //!   the panel and docks it.
+//! - `layout-fit` (audit 2026-12-07, findings 12, 29 and 37): the bookmark menu, the address field's suggestions and
+//!   the settings page's section list fit the smallest and the shortest page area.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -890,6 +892,108 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
     check_dialog(&mut run, &dir, "term-short", &other_path)?;
     let s = run.state().ok_or("no state")?;
     check_park(&s)?;
+    run.quit()
+}
+
+/// `layout-fit` (audit 2026-12-07, findings 12, 29 and 37): on the smallest window, a bookmark menu with more rows than
+/// fit (a page and sixteen folders) stays in the window and scrolls its rows; the address field's suggestion list ends
+/// in the window; and with the terminal docked at the bottom of a short window, the settings page lists its sections
+/// along the top, every one on the page.
+pub fn fit(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let dir = shots_dir(ctx, &run)?;
+    for n in 1..=3 {
+        run.cmd(json!({"do": "address", "text": typed(ctx, &format!("/page-a?v={n}"))}))?;
+        run.wait_for(&format!("visit {n}"), WAIT, |s| {
+            s["url"]
+                .as_str()
+                .is_some_and(|u| u.ends_with(&format!("?v={n}")))
+        })?;
+    }
+    run.cmd(json!({"do": "star"}))?;
+    for n in 1..=16 {
+        run.cmd(json!({"do": "bookmark-folder"}))?;
+        run.wait_for(&format!("folder {n}"), WAIT, |s| {
+            s["records"]["bookmarks"]
+                .as_array()
+                .is_some_and(|b| b.len() > n)
+        })?;
+    }
+    let s = resize(&mut run, 560.0, 400.0)?;
+    let (_, lh) = logical(&s);
+    let page_row = s["records"]["bookmarks"]
+        .as_array()
+        .and_then(|b| b.iter().position(|r| r["folder"] == false))
+        .ok_or_else(|| format!("no page bookmark: {}", s["records"]["bookmarks"]))?;
+    run.cmd(json!({"do": "bookmark-menu", "index": page_row}))?;
+    let s = run.wait_for("the bookmark menu", WAIT, |s| {
+        s["records"]["bookmark_menu"]
+            .as_array()
+            .is_some_and(|m| m.len() >= 17)
+    })?;
+    let m = &lay(&s)["bookmark_menu"];
+    let (y, h, rows_h) = (f(&m[0]), f(&m[1]), f(&m[2]));
+    check(
+        y >= 4.0 - SLACK && y + h <= lh - 4.0 + SLACK,
+        &format!(
+            "the bookmark menu ({y} to {}) stays in the window ({lh} tall)",
+            y + h
+        ),
+        &s,
+    )?;
+    check(
+        rows_h > h,
+        &format!("its rows ({rows_h}) are taller than it ({h}), so they scroll"),
+        &s,
+    )?;
+    shot(&mut run, &dir, "fit-bookmark-menu", "colours", true)?;
+    // A pick past its rows only closes it.
+    run.cmd(json!({"do": "bookmark-menu-pick", "item": 999}))?;
+
+    // The address field's suggestions: typed text that matches the visits.
+    run.cmd(json!({"do": "keys", "text": "page"}))?;
+    let s = run.wait_for("the suggestions", WAIT, |s| {
+        s["records"]["suggestions"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    })?;
+    let (lw, _) = logical(&s);
+    let sg = &lay(&s)["suggest"];
+    let (sx, sw) = (f(&sg[0]), f(&sg[1]));
+    check(
+        sx >= 0.0 && sx + sw <= lw + SLACK,
+        &format!("the suggestion list ({sx}, {sw} wide) ends in the window ({lw} wide)"),
+        &s,
+    )?;
+    shot(&mut run, &dir, "fit-suggestions", "colours", true)?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+
+    // Settings on a page area too short for its column.
+    resize(&mut run, 900.0, 400.0)?;
+    run.key("ctrl+`")?;
+    run.wait_for("the terminal", SHELL_WAIT, |s| {
+        s["term"]["open"] == true && s["term"]["docked"] == true
+    })?;
+    run.cmd(json!({"do": "term-dock", "place": "bottom"}))?;
+    run.wait_for("docked at the bottom", WAIT, |s| {
+        s["term"]["place"] == "bottom" && s["term"]["docked"] == true
+    })?;
+    run.cmd(json!({"do": "settings"}))?;
+    std::thread::sleep(Duration::from_millis(300));
+    let s = run.wait_for("the settings page", WAIT, |s| s["settings"]["any"] == true)?;
+    let (_, page_bottom) = page_end(&s);
+    let (it, step) = (&s["settings"]["nav_item"], &s["settings"]["nav_step"]);
+    let last = f(&it[1]) + f(&step[1]) * 4.0 + f(&it[3]);
+    check(
+        s["settings"]["across"] == true && last <= page_bottom + SLACK,
+        &format!(
+            "a page {} tall lists the sections along the top (across {}), the last ending at {last}, the page at {page_bottom}",
+            f(&lay(&s)["page"][3]),
+            s["settings"]["across"]
+        ),
+        &s,
+    )?;
+    shot(&mut run, &dir, "fit-settings-short", "colours", true)?;
     run.quit()
 }
 

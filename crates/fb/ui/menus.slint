@@ -123,6 +123,18 @@ export component TabMenu inherits Rectangle {
     }
 }
 
+// Where a [`ListMenu`]'s panel sits in a window `win-h` tall: never out of it, at most its height less 4 px a side,
+// its rows scrolled when there are more than fit (audit 2026-12-07, finding 12: many folders, or a short window, put
+// the top rows out of reach). A global, so the window's layout facts give the e2e the same numbers.
+export global MenuFit {
+    pure public function panel-h(rows: int, win-h: length) -> length {
+        return min(rows * 28px + 8px, max(36px, win-h - 8px));
+    }
+    pure public function panel-y(at-y: length, h: length, win-h: length) -> length {
+        return max(4px, min(at-y, win-h - h - 4px));
+    }
+}
+
 // A menu of text rows (the bookmark menu): the same panel as the tab menu, its rows given by Rust.
 export component ListMenu inherits Rectangle {
     in property <length> at-x;
@@ -135,10 +147,10 @@ export component ListMenu inherits Rectangle {
         clicked => { root.dismissed(); }
     }
     panel := Rectangle {
-        width: 208px;
-        height: root.items.length * 28px + 8px;
-        x: Px.snap(min(root.at-x, root.width - self.width - 4px));
-        y: Px.snap(min(root.at-y, root.height - self.height - 4px));
+        width: min(208px, root.width - 8px);
+        height: MenuFit.panel-h(root.items.length, root.height);
+        x: Px.snap(max(4px, min(root.at-x, root.width - self.width - 4px)));
+        y: Px.snap(MenuFit.panel-y(root.at-y, self.height, root.height));
         background: Theme.side-flat;
         border-radius: 7px;
         border-width: Px.hair();
@@ -147,29 +159,36 @@ export component ListMenu inherits Rectangle {
         drop-shadow-blur: 18px;
         drop-shadow-color: #0000008c;
         TouchArea { }
-        for item[i] in root.items: Rectangle {
-            x: 4px;
-            y: 4px + i * 28px;
-            width: parent.width - 8px;
-            height: 28px;
-            border-radius: Theme.radius-button;
-            background: ita.has-hover ? Theme.hover-hi : transparent;
-            accessible-role: button;
-            accessible-label: item;
-            accessible-action-default => { root.picked(i); }
-            Text {
-                x: 12px;
-                width: parent.width - 20px;
-                height: parent.height;
-                text: item;
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: ita.has-hover ? Theme.text : Theme.text-soft;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            ita := TouchArea {
-                clicked => { root.picked(i); }
+        rows := Flickable {
+            x: 0px;
+            y: 4px;
+            width: parent.width;
+            height: parent.height - 8px;
+            content-height: root.items.length * 28px;
+            for item[i] in root.items: Rectangle {
+                x: 4px;
+                y: i * 28px;
+                width: parent.width - 8px;
+                height: 28px;
+                border-radius: Theme.radius-button;
+                background: ita.has-hover ? Theme.hover-hi : transparent;
+                accessible-role: button;
+                accessible-label: item;
+                accessible-action-default => { root.picked(i); }
+                Text {
+                    x: 12px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: item;
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    color: ita.has-hover ? Theme.text : Theme.text-soft;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                ita := TouchArea {
+                    clicked => { root.picked(i); }
+                }
             }
         }
     }

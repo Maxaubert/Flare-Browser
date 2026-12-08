@@ -4,7 +4,7 @@
 // ready, and when it could not go on. The page under it is covered by its still and dimmed (spec section 3).
 // Escape cancels; Enter does nothing, so a key meant for the page never adds an extension.
 //
-// And the bubble under the toolbar's extensions button once an extension was added; it goes by itself.
+// And the bubble under the title bar's cog once an extension was added; it goes by itself.
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { TextButton, Icon, Ink } from "page.slint";
@@ -303,7 +303,7 @@ export component ExtDialog inherits Rectangle {
     }
 }
 
-// "<name> was added", under the toolbar's extensions button. It goes by itself (the shell's timer), or at once on
+// "<name> was added", under the title bar's cog (the settings page). It goes by itself (the shell's timer), or at once on
 // a click on it or on the page, a key, a toolbar button or another tab in front.
 export component ExtAddedBubble inherits Rectangle {
     in property <string> name;
@@ -377,7 +377,9 @@ export component ExtAddedBubble inherits Rectangle {
                     wrap: word-wrap;
                 }
                 Text {
-                    text: "Its button is in the toolbar. Manage it from the extensions button.";
+                    // There is no extensions button since PR 28, and the toolbar may not show the new one's button
+                    // (audit 2026-12-07, finding 28): the place to manage it is always the settings page.
+                    text: "Manage it in Settings, under Extensions.";
                     font-family: Theme.font-ui;
                     font-size: 12px;
                     color: Theme.dim;

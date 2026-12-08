@@ -1576,6 +1576,12 @@ impl Shell {
         }
     }
 
+    /// The press ended with no release (the grab was lost, audit 2026-12-07, finding 20): nothing moves and the
+    /// carry ends.
+    pub fn drag_cancel(&mut self) {
+        self.drag.cancel();
+    }
+
     /// The tab ids in the sidebar's order.
     fn tab_ids(&self) -> Vec<String> {
         self.tabs.tabs().iter().map(|t| t.id.clone()).collect()
@@ -5764,6 +5770,26 @@ mod tests {
         s.drag_move(top - 100.0);
         s.drag_release();
         assert_eq!(order(&s), ["t1", "t3", "t2"]);
+    }
+
+    /// Audit 2026-12-07, finding 20: a carry whose press is cancelled (the grab lost mid-drag) ends with nothing moved,
+    /// so the sidebar is not left carrying; a later release does nothing.
+    #[test]
+    fn a_cancelled_press_ends_the_carry_where_it_began() {
+        let (mut s, _, _) = three();
+        let pitch = f64::from(fb_tabs::sidebar::ROW_PITCH);
+        let top = 50.0;
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        assert!(s.dragging());
+        s.drag_cancel();
+        assert!(!s.dragging(), "the carry ended");
+        assert!(
+            s.view().rows.iter().all(|r| r.offset.abs() < 1e-6),
+            "no row is moved"
+        );
+        s.drag_release();
+        assert_eq!(order(&s), ["t1", "t2", "t3"]);
     }
 
     /// Audit 2026-12-06, 46: a tab that opens or closes while another is carried cancels the carry: its slot was
