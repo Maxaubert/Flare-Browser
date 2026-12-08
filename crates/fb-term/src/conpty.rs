@@ -8,7 +8,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-pub const CONPTY_VERSION: &str = "1.25.260303002-preview";
 pub const CONPTY_DLL_SHA256: &str =
     "3319b484b80bb53d1f4d0a9eb0ea60fd0f61da69db7280ca43b84215f19245ff";
 pub const OPENCONSOLE_SHA256: &str =
