@@ -21,6 +21,23 @@ pub const START_COMMAND: &[u8] = b"claude\r";
 /// The tool's name on the terminal's loading cover for that start.
 pub const START_NAME: &str = "Claude";
 
+/// How long after an "Other" pick its text goes (the picker opens its field first).
+pub const OTHER_AFTER: Duration = Duration::from_millis(150);
+
+/// The key a question card's pick types into Claude Code's picker: the option's number, 1 to 9 (the picker's own
+/// number keys; checked against the hooks reference only, not a live Claude Code). None for any other number.
+pub fn pick_key(n: usize) -> Option<Vec<u8>> {
+    (1..=9)
+        .contains(&n)
+        .then(|| vec![b'0' + u8::try_from(n).unwrap_or(0)])
+}
+
+/// A question card may type its pick: a question menu waits, and the tab in front is there, not starting and not
+/// ended, with the AI tool's bracketed paste on (so a digit never lands in a bare shell).
+pub fn may_pick(t: &TabFacts, s: &SessionFacts) -> bool {
+    s.waiting && ready(t)
+}
+
 /// The paste's bytes: the text with its line ends as CR and no control characters (so no escape in it can end the
 /// paste early), between the bracketed-paste marks.
 pub fn paste(text: &str) -> Vec<u8> {
@@ -186,6 +203,32 @@ mod tests {
             loading: true,
             ..READY
         }));
+    }
+
+    #[test]
+    fn a_pick_is_one_digit_and_only_while_a_menu_waits() {
+        assert_eq!(pick_key(1), Some(b"1".to_vec()));
+        assert_eq!(pick_key(9), Some(b"9".to_vec()));
+        assert_eq!(pick_key(0), None);
+        assert_eq!(pick_key(10), None);
+        let waiting = SessionFacts {
+            waiting: true,
+            ..IDLE
+        };
+        assert!(may_pick(&READY, &waiting));
+        // No menu waits: a digit would be typed into the prompt.
+        assert!(!may_pick(&READY, &IDLE));
+        // A bare shell or an ended tab never gets one.
+        let shell = TabFacts {
+            bracketed: false,
+            ..READY
+        };
+        assert!(!may_pick(&shell, &waiting));
+        let ended = TabFacts {
+            ended: true,
+            ..READY
+        };
+        assert!(!may_pick(&ended, &waiting));
     }
 
     #[test]

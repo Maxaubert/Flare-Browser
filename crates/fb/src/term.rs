@@ -1143,6 +1143,19 @@ impl Panel {
         }
     }
 
+    /// A question card's pick: `key` as typed keys (no paste marks) into the tab in front, only when
+    /// [`crate::quick_send::ready`] holds. Gives the tab's id.
+    pub fn send_key(&mut self, key: &[u8]) -> Option<u64> {
+        if key.is_empty() || !crate::quick_send::ready(&self.send_facts()) {
+            return None;
+        }
+        let tab = self.tabs.get(self.active)?;
+        tab.emu().sel_clear();
+        tab.write(key.to_vec());
+        tab.mark_dirty();
+        Some(tab.id)
+    }
+
     /// Types `start` into the tab in front's shell, which waits behind its loading cover again (the card's "Start
     /// Claude"). False when there is no live tab.
     pub fn start_in_front(&mut self, start: StartCmd) -> bool {
@@ -1629,6 +1642,22 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// A question card's pick: the digit as a typed key, only into a program that asked for bracketed paste.
+    #[test]
+    fn a_question_pick_types_its_key_with_no_paste_marks() {
+        let mut p = Panel::new(1.0, true);
+        assert_eq!(p.send_key(b"1"), None, "no tab");
+        let (tab, rx) = TermTab::listened(3);
+        p.tabs.push(tab);
+        p.active = 0;
+        assert_eq!(p.send_key(b"1"), None, "a bare shell");
+        assert!(rx.try_recv().is_err());
+        p.tabs[0].emu().feed(b"\x1b[?2004h");
+        assert_eq!(p.send_key(b""), None);
+        assert_eq!(p.send_key(b"2"), Some(3));
+        assert_eq!(rx.try_recv().unwrap(), b"2".to_vec());
     }
 
     /// The quick message bar's send (docs/quick-message.md 2.1): only into a program that asked for bracketed paste,
