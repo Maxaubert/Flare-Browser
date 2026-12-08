@@ -22,7 +22,6 @@ const QUICK_PINCH_LABEL: Duration = Duration::from_millis(1020);
 const SENT_KEPT: usize = 8;
 
 /// A reply's mood on a card (the faces of `faces.slint`).
-#[allow(dead_code)] // The reply cards (plan steps 7 and 8) use the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mood {
     Happy,
@@ -40,6 +39,54 @@ impl Mood {
             Mood::Lots => "lots",
         }
     }
+
+    pub fn from_word(w: &str) -> Option<Self> {
+        Some(match w {
+            "happy" => Mood::Happy,
+            "excited" => Mood::Excited,
+            "sad" => Mood::Sad,
+            "lots" => Mood::Lots,
+            _ => return None,
+        })
+    }
+}
+
+/// What a card is: a reply (gist, and its body for Read all), a question of Claude's, or a short notice (a refused
+/// send, a prompt that waits for the person).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardKind {
+    Reply,
+    Question,
+    Notice,
+}
+
+impl CardKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            CardKind::Reply => "reply",
+            CardKind::Question => "question",
+            CardKind::Notice => "notice",
+        }
+    }
+}
+
+/// One option of a question: its number in Claude's picker (from 1), label, description, and whether Claude
+/// recommends it (its label ended in "(Recommended)": the card says "Suggested").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionOption {
+    pub n: usize,
+    pub label: String,
+    pub description: String,
+    pub suggested: bool,
+}
+
+/// One question of Claude's (`AskUserQuestion`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub text: String,
+    pub header: String,
+    pub multi: bool,
+    pub options: Vec<QuestionOption>,
 }
 
 /// A card's one button.
@@ -60,43 +107,212 @@ impl CardAction {
     }
 }
 
-/// A card for the corner card window: the face, a short title, a one or two line verdict, and its button.
+/// A card for the corner card window: the face, a short title, a one or two line verdict, a small table, the body for
+/// Read all, the questions of a question card, and its button. All text in it is cleaned (`helper::clean_text`,
+/// `helper::clean_body`) before it gets here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardModel {
+    pub kind: CardKind,
     pub mood: Mood,
     pub title: String,
     pub verdict: String,
+    pub table: Vec<Vec<String>>,
+    pub body: Option<String>,
+    pub questions: Vec<Question>,
     pub action: Option<CardAction>,
 }
 
 impl CardModel {
+    /// A notice: a face, a title, a verdict and one button.
+    fn notice(mood: Mood, title: &str, verdict: &str, action: Option<CardAction>) -> Self {
+        CardModel {
+            kind: CardKind::Notice,
+            mood,
+            title: title.into(),
+            verdict: verdict.into(),
+            table: Vec::new(),
+            body: None,
+            questions: Vec::new(),
+            action,
+        }
+    }
+
     /// The sad card of a refused send (docs/quick-message.md 2.1).
     pub fn refused(why: Refusal) -> Self {
         match why {
-            Refusal::Waiting => CardModel {
-                mood: Mood::Sad,
-                title: "Claude is waiting for you".into(),
-                verdict: "A question or a permission prompt is open in the terminal. Your message was not sent."
-                    .into(),
-                action: Some(CardAction::OpenTerminal),
-            },
-            Refusal::NotRunning => CardModel {
-                mood: Mood::Sad,
-                title: "Claude is not running".into(),
-                verdict: "The terminal has only a shell, so your message was not sent there.".into(),
-                action: Some(CardAction::StartClaude),
-            },
+            Refusal::Waiting => Self::notice(
+                Mood::Sad,
+                "Claude is waiting for you",
+                "A question or a permission prompt is open in the terminal. Your message was not sent.",
+                Some(CardAction::OpenTerminal),
+            ),
+            Refusal::NotRunning => Self::notice(
+                Mood::Sad,
+                "Claude is not running",
+                "The terminal has only a shell, so your message was not sent there.",
+                Some(CardAction::StartClaude),
+            ),
         }
+    }
+
+    /// A prompt in the terminal waits for the person (a permission prompt): the panel is hidden, so the turn would
+    /// hang unseen.
+    pub fn needs_you(message: &str) -> Self {
+        let verdict = if message.is_empty() {
+            "A prompt in the terminal waits for your answer."
+        } else {
+            message
+        };
+        Self::notice(
+            Mood::Sad,
+            "Claude needs you",
+            verdict,
+            Some(CardAction::OpenTerminal),
+        )
+    }
+
+    /// The reply card `show_card` asked for, from its request (checked and cleaned again here: the pipe is the
+    /// boundary).
+    pub fn from_card(params: &serde_json::Value) -> Result<Self, String> {
+        let p = crate::helper::card_params(params)?;
+        let mood = p["mood"]
+            .as_str()
+            .and_then(Mood::from_word)
+            .unwrap_or(Mood::Happy);
+        let table = p["table"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                row.as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|c| c.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .collect();
+        Ok(CardModel {
+            kind: CardKind::Reply,
+            mood,
+            title: p["title"].as_str().unwrap_or_default().to_string(),
+            verdict: p["verdict"].as_str().unwrap_or_default().to_string(),
+            table,
+            body: p["body"].as_str().map(str::to_string),
+            questions: Vec::new(),
+            action: None,
+        })
+    }
+
+    /// The card of a turn from the bar that ended with no `show_card` (an older session, or Claude forgot): Claude's
+    /// last message, its first line as the title, the next as the verdict, all after the first line as the body for
+    /// Read all. With no message, the card says the reply is in the terminal.
+    pub fn from_reply(message: &str) -> Self {
+        let message = crate::helper::clean_body(message, crate::helper::CARD_BODY_MAX);
+        let mut lines = message.lines().filter(|l| !l.trim().is_empty());
+        let Some(first) = lines.next() else {
+            return Self::notice(
+                Mood::Happy,
+                "Claude replied",
+                "The reply is in the terminal.",
+                Some(CardAction::OpenTerminal),
+            );
+        };
+        let title =
+            match crate::helper::clean_text(plain_line(first), crate::helper::CARD_TITLE_MAX) {
+                t if t.is_empty() => "Claude replied".to_string(),
+                t => t,
+            };
+        let verdict = lines
+            .next()
+            .map(|l| crate::helper::clean_text(plain_line(l), crate::helper::CARD_VERDICT_MAX))
+            .unwrap_or_default();
+        let rest = message
+            .split_once('\n')
+            .map(|(_, r)| r.trim())
+            .unwrap_or_default();
+        CardModel {
+            kind: CardKind::Reply,
+            mood: Mood::Happy,
+            title,
+            verdict,
+            table: Vec::new(),
+            body: (!rest.is_empty()).then(|| rest.to_string()),
+            questions: Vec::new(),
+            action: None,
+        }
+    }
+
+    /// The question card, from the question hook's request (read again through `helper::question_params`).
+    pub fn question(params: &serde_json::Value) -> Option<Self> {
+        let p = crate::helper::question_params(&serde_json::json!({ "tool_input": params }))?;
+        let questions: Vec<Question> = p["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|q| Question {
+                text: q["question"].as_str().unwrap_or_default().to_string(),
+                header: q["header"].as_str().unwrap_or_default().to_string(),
+                multi: q["multi"] == true,
+                options: q["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|o| QuestionOption {
+                        n: o["n"].as_u64().unwrap_or(0) as usize,
+                        label: o["label"].as_str().unwrap_or_default().to_string(),
+                        description: o["description"].as_str().unwrap_or_default().to_string(),
+                        suggested: o["suggested"] == true,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let title = questions
+            .first()
+            .map(|q| q.text.clone())
+            .unwrap_or_default();
+        Some(CardModel {
+            kind: CardKind::Question,
+            mood: Mood::Happy,
+            title,
+            verdict: String::new(),
+            table: Vec::new(),
+            body: None,
+            questions,
+            action: Some(CardAction::OpenTerminal),
+        })
     }
 
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
+            "kind": self.kind.word(),
             "mood": self.mood.word(),
             "title": self.title,
             "verdict": self.verdict,
+            "table": self.table,
+            "body": self.body,
+            "questions": self.questions.iter().map(|q| serde_json::json!({
+                "question": q.text,
+                "header": q.header,
+                "multi": q.multi,
+                "options": q.options.iter().map(|o| serde_json::json!({
+                    "n": o.n,
+                    "label": o.label,
+                    "description": o.description,
+                    "suggested": o.suggested,
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
             "action": self.action.map(CardAction::label),
         })
     }
+}
+
+/// A markdown line as plain text for a title or verdict: its heading, quote or list mark and its bold marks gone.
+fn plain_line(l: &str) -> &str {
+    l.trim()
+        .trim_start_matches(['#', '>', '-', '*', '+'])
+        .trim_start()
+        .trim_end_matches(['*', '_'])
+        .trim_start_matches(['*', '_'])
 }
 
 /// A text held until its session is ready.
@@ -115,8 +331,15 @@ pub struct QuickUi {
     held: Option<Held>,
     /// The text of the last refused send, for the card's "Start Claude".
     refused: Option<String>,
-    /// A permission prompt or a question menu waits in the terminal (set by the helper's hooks, plan step 7).
+    /// A permission prompt or a question menu waits in the terminal (set by the helper's hooks). Cleared late, never
+    /// early: by the question's answer, the next prompt, the turn's end or the shell's end (a stale flag costs one
+    /// refused send; an early clear would paste the text into the menu).
     pub waiting: bool,
+    /// The texts the bar wrote, waiting for their prompt hook's match (docs/quick-message.md 2.3).
+    bar: crate::helper::BarSends,
+    /// The turn under way came from the bar, and whether its `show_card` came.
+    pub bar_turn: bool,
+    carded: bool,
     /// The last card asked for (the card window shows it, plan step 8).
     pub card: Option<CardModel>,
     /// The last texts written, oldest first, and the cards asked for (e2e).
@@ -133,10 +356,85 @@ impl QuickUi {
             held: None,
             refused: None,
             waiting: false,
+            bar: crate::helper::BarSends::default(),
+            bar_turn: false,
+            carded: false,
             card: None,
             sent: Vec::new(),
             cards: 0,
         }
+    }
+
+    /// A turn began (the prompt hook, `prompt` its key when the hook had one): whether the bar wrote its prompt. No
+    /// menu waits once a prompt was submitted.
+    fn turn_start(&mut self, prompt: Option<&str>, now: Instant) -> bool {
+        self.waiting = false;
+        self.bar_turn = self.bar.take(prompt, now);
+        self.carded = false;
+        self.bar_turn
+    }
+
+    /// A turn ended (the stop hook's `params`): a turn from the bar that showed no card gets one from Claude's last
+    /// message. A stop of a turn a stop hook continued (`again`) makes no card.
+    fn turn_stop(&mut self, params: &serde_json::Value) -> Option<CardModel> {
+        let card = (self.bar_turn && !self.carded && params["again"] != true)
+            .then(|| CardModel::from_reply(params["message"].as_str().unwrap_or_default()));
+        self.waiting = false;
+        self.bar_turn = false;
+        self.carded = false;
+        card
+    }
+
+    /// The card in the corner is a question.
+    fn asking(&self) -> bool {
+        self.card
+            .as_ref()
+            .is_some_and(|c| c.kind == CardKind::Question)
+    }
+
+    /// Claude asks (`phase` "open": a menu waits in the terminal, the question card shows) or its question was
+    /// answered (`phase` "done": the question card goes).
+    fn question(&mut self, params: &serde_json::Value) -> Result<Option<CardModel>, String> {
+        match params["phase"].as_str() {
+            Some("open") => {
+                let card = CardModel::question(params).ok_or("give questions")?;
+                self.waiting = true;
+                Ok(Some(card))
+            }
+            Some("done") => {
+                self.waiting = false;
+                if self.asking() {
+                    self.card = None;
+                }
+                Ok(None)
+            }
+            _ => Err("phase is open or done".to_string()),
+        }
+    }
+
+    /// Claude Code's notification: a permission prompt or a dialog waits in the terminal, so a send is refused until
+    /// it is answered, and the card says so (not over a question card, which says it already). Other kinds, such as
+    /// Claude idle after its reply, change nothing: an idle prompt takes a send.
+    fn notice(&mut self, params: &serde_json::Value) -> Option<CardModel> {
+        if !waits_for_you(params["kind"].as_str().unwrap_or_default()) {
+            return None;
+        }
+        self.waiting = true;
+        if self.asking() {
+            return None;
+        }
+        let message = crate::helper::clean_text(
+            params["message"].as_str().unwrap_or_default(),
+            crate::helper::CARD_VERDICT_MAX,
+        );
+        Some(CardModel::needs_you(&message))
+    }
+
+    /// The session's shell ended: no turn runs and no menu waits.
+    pub fn session_ended(&mut self) {
+        self.waiting = false;
+        self.bar_turn = false;
+        self.carded = false;
     }
 
     /// A text waits for its session.
@@ -150,6 +448,8 @@ impl QuickUi {
             "sent": self.sent,
             "held": self.held.as_ref().map(|h| h.text.clone()),
             "waiting": self.waiting,
+            "bar_turn": self.bar_turn,
+            "bar_sends": self.bar.len(),
             "card": self.card.as_ref().map(CardModel::to_json),
             "cards": self.cards,
         })
@@ -348,6 +648,8 @@ impl Ctl {
         let Some(id) = self.term.panel.as_mut().and_then(|p| p.send_text(text)) else {
             return false;
         };
+        // Its prompt hook will say the turn came from the bar (the note asks for the card).
+        self.quick.bar.sent(text, Instant::now());
         self.quick.sent.push(text.to_string());
         if self.quick.sent.len() > SENT_KEPT {
             self.quick.sent.remove(0);
@@ -432,6 +734,47 @@ impl Ctl {
         self.write_state();
     }
 
+    /// A turn of Claude's began (the prompt hook): whether its prompt is one the bar wrote (`prompt`: its key, when
+    /// the hook had one). No menu waits once a prompt was submitted.
+    pub(crate) fn quick_turn_start(&mut self, prompt: Option<&str>) -> bool {
+        let quick = self.quick.turn_start(prompt, Instant::now());
+        self.write_state();
+        quick
+    }
+
+    /// A turn of Claude's ended (the stop hook's `params`): see [`QuickUi::turn_stop`].
+    pub(crate) fn quick_turn_stop(&mut self, params: &serde_json::Value) {
+        match self.quick.turn_stop(params) {
+            Some(c) => self.show_card(c),
+            None => self.write_state(),
+        }
+    }
+
+    /// The helper's `card` request (`show_card`): the reply card.
+    pub(crate) fn helper_card(&mut self, params: &serde_json::Value) -> Result<(), String> {
+        let card = CardModel::from_card(params)?;
+        self.quick.carded = true;
+        self.show_card(card);
+        Ok(())
+    }
+
+    /// The helper's `question` request: see [`QuickUi::question`].
+    pub(crate) fn helper_question(&mut self, params: &serde_json::Value) -> Result<(), String> {
+        match self.quick.question(params)? {
+            Some(c) => self.show_card(c),
+            None => self.write_state(),
+        }
+        Ok(())
+    }
+
+    /// The helper's `notice` request: see [`QuickUi::notice`].
+    pub(crate) fn helper_notice(&mut self, params: &serde_json::Value) {
+        match self.quick.notice(params) {
+            Some(c) => self.show_card(c),
+            None => self.write_state(),
+        }
+    }
+
     /// The card's button.
     #[allow(dead_code)] // The card window (plan step 8) calls it.
     pub(crate) fn card_action(&mut self, action: CardAction) {
@@ -507,6 +850,14 @@ pub fn wire_quick(app: &AppWindow) {
     app.on_quick_blurred(|| with_ctl(Ctl::quick_blurred));
 }
 
+/// The notification kinds that mean a prompt in the terminal waits for the person's answer.
+fn waits_for_you(kind: &str) -> bool {
+    matches!(
+        kind,
+        "permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog"
+    )
+}
+
 /// A held text and a new one, as one message (at most [`shell::QUICK_TEXT_MAX`] characters).
 fn join_held(old: &str, new: &str) -> String {
     format!("{old}\n\n{new}")
@@ -544,5 +895,145 @@ mod tests {
         assert_eq!(c.title, "Claude is not running");
         assert_eq!(c.action.map(CardAction::label), Some("Start Claude"));
         assert_eq!(c.to_json()["action"], "Start Claude");
+        assert_eq!(c.to_json()["kind"], "notice");
+    }
+
+    #[test]
+    fn show_card_s_request_becomes_a_reply_card() {
+        let c = CardModel::from_card(&serde_json::json!({
+            "mood": "excited", "title": "Found\u{200B} it", "verdict": "Kjell, 189 kr.",
+            "table": [["Shop", "Price"], ["Kjell", "189 kr"]], "body": "## All\n\n- one"
+        }))
+        .unwrap();
+        assert_eq!(c.kind, CardKind::Reply);
+        assert_eq!(c.mood, Mood::Excited);
+        assert_eq!(c.title, "Found it");
+        assert_eq!(
+            c.table,
+            vec![vec!["Shop", "Price"], vec!["Kjell", "189 kr"]]
+        );
+        assert_eq!(c.body.as_deref(), Some("## All\n\n- one"));
+        assert_eq!(c.action, None);
+        // Checked again in the app: the pipe is the boundary.
+        assert!(
+            CardModel::from_card(
+                &serde_json::json!({"mood": "upset", "title": "t", "verdict": "v"})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_turn_with_no_card_gets_one_from_claude_s_last_message() {
+        let c = CardModel::from_reply(
+            "**Kjell is cheapest**\n\nAt 189 kr, in stock.\n\n| a | b |\n|---|---|\n",
+        );
+        assert_eq!(c.kind, CardKind::Reply);
+        assert_eq!(c.mood, Mood::Happy);
+        assert_eq!(c.title, "Kjell is cheapest");
+        assert_eq!(c.verdict, "At 189 kr, in stock.");
+        assert_eq!(
+            c.body.as_deref(),
+            Some("At 189 kr, in stock.\n\n| a | b |\n|---|---|")
+        );
+        // One line only: a title, no body.
+        let c = CardModel::from_reply("# Done.");
+        assert_eq!(
+            (c.title.as_str(), c.verdict.as_str(), c.body),
+            ("Done.", "", None)
+        );
+        // No message: the reply is in the terminal.
+        let c = CardModel::from_reply(" \n ");
+        assert_eq!(c.title, "Claude replied");
+        assert_eq!(c.action, Some(CardAction::OpenTerminal));
+        // A title of marks only.
+        assert_eq!(CardModel::from_reply("---\ntext").title, "Claude replied");
+    }
+
+    #[test]
+    fn the_bar_s_turn_gets_one_card() {
+        let t0 = Instant::now();
+        let mut q = QuickUi::new();
+        // A prompt the bar did not write: no card at its end.
+        assert!(!q.turn_start(Some("typed"), t0));
+        assert_eq!(
+            q.turn_stop(&serde_json::json!({"phase": "stop", "message": "Hi"})),
+            None
+        );
+        // The bar's prompt with no show_card: the card from the last message.
+        q.bar.sent("find a cable", t0);
+        assert!(q.turn_start(Some(&crate::helper::prompt_key("find a cable")), t0));
+        let c = q
+            .turn_stop(&serde_json::json!({"phase": "stop", "message": "Kjell, 189 kr."}))
+            .unwrap();
+        assert_eq!(c.title, "Kjell, 189 kr.");
+        assert!(!q.bar_turn);
+        // A second stop (a stop hook continued the turn) makes none.
+        assert_eq!(
+            q.turn_stop(&serde_json::json!({"phase": "stop", "again": true})),
+            None
+        );
+        // The bar's prompt with show_card: no second card.
+        q.bar.sent("again", t0);
+        assert!(q.turn_start(Some("again"), t0));
+        q.carded = true;
+        assert_eq!(
+            q.turn_stop(&serde_json::json!({"phase": "stop", "message": "x"})),
+            None
+        );
+        // A continued turn's stop of a bar turn with no card: none either (the first stop made it).
+        q.bar.sent("third", t0);
+        assert!(q.turn_start(Some("third"), t0));
+        assert_eq!(
+            q.turn_stop(&serde_json::json!({"phase": "stop", "again": true})),
+            None
+        );
+    }
+
+    #[test]
+    fn a_question_or_a_permission_prompt_makes_the_bar_wait() {
+        let mut q = QuickUi::new();
+        let open = serde_json::json!({"phase": "open", "questions": [
+            {"question": "Which?", "header": "Pick", "multi": false, "options": [
+                {"n": 1, "label": "A", "description": "", "suggested": true}, {"n": 2, "label": "B"}
+            ]}
+        ]});
+        let card = q.question(&open).unwrap().unwrap();
+        assert!(q.waiting);
+        assert_eq!(card.kind, CardKind::Question);
+        assert_eq!(card.title, "Which?");
+        assert_eq!(card.questions[0].options[0].n, 1);
+        assert!(card.questions[0].options[0].suggested);
+        assert!(!card.questions[0].options[1].suggested);
+        assert_eq!(card.to_json()["questions"][0]["options"][1]["label"], "B");
+        q.card = Some(card);
+        // A permission notification for the same wait does not cover the question card.
+        let perm = serde_json::json!({"kind": "permission_prompt", "message": "Claude needs your permission to use Bash"});
+        assert_eq!(q.notice(&perm), None);
+        assert!(q.waiting);
+        // Answered: the question card goes, the bar sends again.
+        assert_eq!(q.question(&serde_json::json!({"phase": "done"})), Ok(None));
+        assert!(!q.waiting && q.card.is_none());
+        assert!(q.question(&serde_json::json!({"phase": "open"})).is_err());
+        assert!(q.question(&serde_json::json!({})).is_err());
+        // A permission prompt alone: the "Claude needs you" card.
+        let c = q.notice(&perm).unwrap();
+        assert!(q.waiting);
+        assert_eq!(c.title, "Claude needs you");
+        assert_eq!(c.verdict, "Claude needs your permission to use Bash");
+        assert_eq!(c.action, Some(CardAction::OpenTerminal));
+        // The next prompt, the turn's end or the shell's end clears the wait.
+        q.turn_start(None, Instant::now());
+        assert!(!q.waiting);
+        q.notice(&perm);
+        q.turn_stop(&serde_json::json!({"phase": "stop"}));
+        assert!(!q.waiting);
+        q.notice(&perm);
+        q.session_ended();
+        assert!(!q.waiting);
+        // Claude idle after its reply: no wait, no card (a send goes into an idle prompt).
+        let idle = serde_json::json!({"kind": "idle_prompt", "message": "Claude is waiting for your input"});
+        assert_eq!(q.notice(&idle), None);
+        assert!(!q.waiting);
     }
 }

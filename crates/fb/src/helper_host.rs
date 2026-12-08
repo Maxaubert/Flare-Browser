@@ -132,9 +132,13 @@ fn save_helper_switch(settings: &Path, key: &str, on: bool) -> Result<(), String
     crate::settings_file::update(settings, "helper", helper)
 }
 
-/// The requests that do not count as Claude at work: the hook's own (`hello`, `page`, `turn`).
+/// The requests that do not count as Claude at work: the hooks' own (`hello`, `page`, `turn`, `question`, `notice`)
+/// and the reply card (`card`), which is no work on a page.
 fn quiet(method: &str) -> bool {
-    matches!(method, "hello" | "page" | "turn")
+    matches!(
+        method,
+        "hello" | "page" | "turn" | "card" | "question" | "notice"
+    )
 }
 
 /// The requests answered at once (no job, nothing waited for): they grow the glow for a moment
@@ -654,20 +658,27 @@ impl Ctl {
                 }
                 let on = host.glow.on();
                 self.glow_kick();
+                if params["phase"] == "stop" {
+                    // The quick message bar's turn ends: its card from Claude's last message when none came.
+                    self.quick_turn_stop(params);
+                }
                 helper::answer_ok(json!({ "glow": on }))
             }
             "page" => {
                 // The prompt hook's one request (review of PR 25): `turn: "start"` begins Claude's turn as the
                 // `turn` method does, so the hook waits for one answer, not two.
                 let host = &mut self.helper;
-                if params["turn"] == "start" {
+                let start = params["turn"] == "start";
+                if start {
                     host.turn_on = true;
                 }
-                if params["turn"] == "start" && host.show_glow {
+                if start && host.show_glow {
                     let now = host.glow_now();
                     host.glow.turn_start(now);
                     self.glow_kick();
                 }
+                // Whether the quick message bar sent this prompt: its note then asks for the card.
+                let quick = start && self.quick_turn_start(params["prompt"].as_str());
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
@@ -676,7 +687,20 @@ impl Ctl {
                     "loading": p.loading,
                     "internal": internal,
                     "actions": actions,
+                    "quick": quick,
                 }))
+            }
+            "card" => match self.helper_card(params) {
+                Ok(()) => helper::answer_ok(json!({ "shown": true })),
+                Err(e) => helper::answer_err(&e),
+            },
+            "question" => match self.helper_question(params) {
+                Ok(()) => helper::answer_ok(json!({})),
+                Err(e) => helper::answer_err(&e),
+            },
+            "notice" => {
+                self.helper_notice(params);
+                helper::answer_ok(json!({}))
             }
             "tabs" => helper::answer_ok(json!({ "tabs": self.helper_tabs() })),
             "page_text" | "screenshot" => {

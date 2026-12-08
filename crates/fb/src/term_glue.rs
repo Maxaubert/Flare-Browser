@@ -677,8 +677,9 @@ impl Ctl {
         };
         let mut changed = panel.drop_ended();
         if changed && panel.tabs.is_empty() {
-            // The session ended with its shell: no turn of it runs any more.
+            // The session ended with its shell: no turn of it runs any more, and no menu of it waits.
             self.helper.turn_on = false;
+            self.quick.session_ended();
         }
         // A tab waiting for its tool (PR 30): its cover goes once the tool drew (looked at hidden too, at the slow rate).
         if panel.any_loading() && panel.loading_tick(now) {
