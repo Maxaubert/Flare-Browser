@@ -9,8 +9,7 @@ use std::path::PathBuf;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 #[cfg(windows)]
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData,
-    FOLDERID_Profile, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    FOLDERID_Downloads, FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
 #[cfg(windows)]
 use windows_sys::core::GUID;
@@ -32,24 +31,6 @@ fn resolve(known: Option<PathBuf>, env: Option<String>, home: Option<PathBuf>) -
     known
         .or_else(|| env.filter(|s| !s.is_empty()).map(PathBuf::from))
         .or_else(|| home.map(|h| h.join("AppData").join("Local")))
-}
-
-/// The folders the new-tab menu offers while it has few recents (2026-10-27): Documents, Downloads, Desktop and
-/// the user folder, in that order, those that exist. Each is Windows' known folder, so a redirected Documents
-/// (OneDrive) is the one Explorer shows. It looks at the disk: call it on a worker, never on the UI thread (rule 34).
-#[cfg(windows)]
-pub fn starter_folders() -> Vec<PathBuf> {
-    [
-        &FOLDERID_Documents,
-        &FOLDERID_Downloads,
-        &FOLDERID_Desktop,
-        &FOLDERID_Profile,
-    ]
-    .into_iter()
-    .filter_map(known_folder)
-    // sync-ok: the existence check runs on the caller's worker thread, never on the UI thread
-    .filter(|p| p.is_dir())
-    .collect()
 }
 
 /// The user's Downloads folder, Windows' known folder (a moved Downloads is the one Explorer shows), where a plugin
@@ -197,15 +178,6 @@ mod tests {
         let got = known_local_app_data().expect("Windows knows its LocalAppData folder");
         let text = got.to_string_lossy().to_ascii_lowercase();
         assert!(text.ends_with(r"appdata\local"), "got {text}");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_starter_folders_exist_and_end_with_the_user_folder() {
-        let got = starter_folders();
-        assert!(got.iter().all(|p| p.is_dir()), "{got:?}");
-        let home = known_folder(&FOLDERID_Profile).expect("Windows knows the user folder");
-        assert_eq!(got.last(), Some(&home), "{got:?}");
     }
 
     #[cfg(windows)]

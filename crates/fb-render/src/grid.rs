@@ -1,6 +1,7 @@
 //! The terminal grid model: cells with a base character, combining marks, colours and flags.
 
 use crate::color::Color;
+#[cfg(test)]
 use unicode_width::UnicodeWidthChar;
 
 /// Combining marks one cell keeps. A longer run is output nobody reads (a stack of 16 is already
@@ -177,6 +178,7 @@ impl Grid {
     /// Width 0 appends to the previous cell's combining marks, width 1 takes one cell, width 2 takes
     /// a WIDE cell plus a WIDE_SPACER cell after it (stops if it would not fit). Stops at the row end.
     /// Control characters are skipped. A `col` at or past the row end writes nothing.
+    #[cfg(test)]
     pub fn put_str(
         &mut self,
         col: usize,

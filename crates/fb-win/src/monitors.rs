@@ -8,14 +8,11 @@
 use std::mem::size_of;
 
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT, TRUE};
+use windows_sys::Win32::Foundation::{LPARAM, RECT, TRUE};
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
-#[cfg(windows)]
-use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 #[cfg(windows)]
 use windows_sys::core::BOOL;
 
@@ -80,26 +77,6 @@ unsafe extern "system" fn monitor_proc(
     TRUE
 }
 
-/// The effective DPI of the monitor holding the point, divided by 96. 1.0 on any failure.
-#[cfg(windows)]
-pub fn scale_at(x: i32, y: i32) -> f64 {
-    let pt = POINT { x, y };
-    // SAFETY: MonitorFromPoint takes the point by value and returns a monitor handle or null.
-    let hmon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
-    if hmon.is_null() {
-        return 1.0;
-    }
-    let mut dpi_x: u32 = 0;
-    let mut dpi_y: u32 = 0;
-    // SAFETY: `hmon` is a handle just returned by MonitorFromPoint; both out-pointers are valid u32s.
-    let hr = unsafe { GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
-    if hr == 0 && dpi_x > 0 {
-        f64::from(dpi_x) / 96.0
-    } else {
-        1.0
-    }
-}
-
 /// The work areas in the space a window of scale `scale` reports its position in. Windows has one
 /// device-pixel space for every monitor, so `scale` changes nothing there.
 pub fn work_areas_at(scale: f64) -> Vec<Area> {
@@ -116,7 +93,5 @@ mod tests {
         for a in work_areas() {
             assert!(a.width > 0 && a.height > 0, "{a:?}");
         }
-        let s = scale_at(0, 0);
-        assert!(s >= 1.0, "scale {s}");
     }
 }

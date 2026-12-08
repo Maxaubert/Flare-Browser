@@ -106,6 +106,7 @@ impl Localizer {
     }
 
     /// Message tables given as they are (tests).
+    #[cfg(test)]
     pub fn of_tables(tables: Vec<HashMap<String, String>>) -> Self {
         Self { tables }
     }
