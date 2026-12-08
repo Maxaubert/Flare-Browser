@@ -128,8 +128,6 @@ pub struct Emulator {
     find_recount: bool,
     find_hits: Vec<FindMatch>,
     find_active: Option<FindMatch>,
-    /// The search Enter, the arrows or typing started, walked a slice at a time; None when none runs.
-    search: Option<StepJob>,
     links: LinkScanner,
     /// The marks of the last `link_marks` call; None before the first scan.
     link_last: Option<Vec<LinkMark>>,
@@ -145,9 +143,6 @@ pub struct FindView {
     pub index: Option<usize>,
     /// True when the count has walked the whole buffer.
     pub done: bool,
-    /// True while a search (Enter, the arrows, typing) is walking; the active match changes only
-    /// when it lands, so the readout keeps its text until then.
-    pub searching: bool,
 }
 
 /// alacritty answers DA1 with `ESC[?6c`; xterm.js (and the e2e parity check) say `ESC[?1;2c`.
@@ -184,7 +179,6 @@ impl Emulator {
             find_recount: false,
             find_hits: Vec::new(),
             find_active: None,
-            search: None,
             links: LinkScanner::new(),
             link_last: None,
         }
@@ -919,8 +913,7 @@ impl Emulator {
     }
 
     /// A new query: forgets the counted matches and starts a new count, but keeps the active
-    /// match, so the incremental search that follows starts at it. No scroll, no selection. A
-    /// search still walking for the old query is cancelled.
+    /// match, so the incremental search that follows starts at it. No scroll, no selection.
     pub fn find_set(&mut self, query: &str) {
         if query.is_empty() {
             self.find_clear();
@@ -929,7 +922,6 @@ impl Emulator {
         self.find_query = query.to_string();
         self.find_hits.clear();
         self.find_recount = false;
-        self.search = None;
         self.find_restart();
     }
 
@@ -974,27 +966,15 @@ impl Emulator {
         self.find_land(found)
     }
 
-    /// Whether the count or a search still has slices to run.
+    /// Whether the count still has slices to run.
     pub fn find_busy(&self) -> bool {
-        self.search.is_some() || self.find_job.as_ref().is_some_and(|j| !j.done())
+        self.find_job.as_ref().is_some_and(|j| !j.done())
     }
 
-    /// Runs ONE slice: the running search's, else the count job's, so one UI turn holds one slice.
-    /// Returns the scroll that a search landing asks for (`scroll_view(-scroll)`), None when
-    /// nothing landed or none is needed.
+    /// Runs ONE slice of the count job, so one UI turn holds one slice. A search runs whole in
+    /// `find_next` and `find_prev`, so nothing lands here and the answer is always None.
     pub fn find_step(&mut self, now: &dyn Fn() -> f64) -> Option<i32> {
         let cols = self.cols();
-        if self.search.is_some() {
-            let slice = {
-                let b = TermBuf::all(&self.term);
-                self.search
-                    .as_mut()
-                    .and_then(|search| search.step(&b, cols, now))
-            };
-            let found = slice?;
-            self.search = None;
-            return self.find_land(found).and_then(|(_, scroll)| scroll);
-        }
         if let Some(job) = self.find_job.as_mut() {
             let done = {
                 let b = TermBuf::all(&self.term);
@@ -1010,15 +990,11 @@ impl Emulator {
         None
     }
 
-    /// A fresh count after output or a resize, WITHOUT scrolling or moving the active match. A
-    /// search that runs starts again from its anchor, as the count does.
+    /// A fresh count after output or a resize, WITHOUT scrolling or moving the active match.
     pub fn find_refresh(&mut self) {
         if !self.find_query.is_empty() {
             self.find_recount = true;
             self.find_restart();
-            if let Some(search) = self.search.as_mut() {
-                search.restart();
-            }
         }
     }
 
@@ -1026,7 +1002,6 @@ impl Emulator {
     pub fn find_clear(&mut self) {
         self.find_query.clear();
         self.find_job = None;
-        self.search = None;
         self.find_recount = false;
         self.find_hits.clear();
         self.find_active = None;
@@ -1039,7 +1014,6 @@ impl Emulator {
             count: self.find_hits.len(),
             index: self.find_active.and_then(|a| index_of(&self.find_hits, &a)),
             done: self.find_job.as_ref().is_none_or(|j| j.done()),
-            searching: self.search.is_some(),
         }
     }
 
@@ -2413,6 +2387,39 @@ mod tests {
         assert_eq!(marks(&mut e).len(), 1);
         e.feed(b"\rplain");
         assert!(marks(&mut e).is_empty());
+    }
+
+    /// The spec's case (2026-11-11): Claude Code cut a marked path at its own width and indented the rest.
+    #[test]
+    fn a_marked_path_broken_by_hand_and_indented_is_one_link() {
+        let mut e = Emulator::new(14, 4);
+        e.feed(native_text("see \u{27E6}C:\\t\\scra\r\n  tch\\a.rs:7\u{27E7}").as_bytes());
+        let m = e.link_marks(None, 1);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(
+            m[0].target,
+            LinkTarget::Path {
+                text: native_text("C:\\t\\scratch\\a.rs"),
+                line: Some(7),
+                col: None,
+                alts: vec![native_text("C:\\t\\scra tch\\a.rs")],
+            }
+        );
+        assert_eq!(
+            m[0].pieces,
+            vec![
+                Piece {
+                    row: 0,
+                    col: 4,
+                    width: 10
+                },
+                Piece {
+                    row: 1,
+                    col: 2,
+                    width: 11
+                }
+            ]
+        );
     }
 
     #[test]
