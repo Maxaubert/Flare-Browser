@@ -288,6 +288,19 @@ impl Ctl {
         (tab, session)
     }
 
+    /// What a send with no session starts: `claude`, whatever new terminal tabs start with. Under the e2e only the
+    /// test's own stand-in (its "New terminal tabs start with" command), never the person's real tool; none when
+    /// it set none.
+    fn quick_start_cmd(&self) -> Option<StartCmd> {
+        if self.e2e {
+            return self.term.prefs.start_cmd();
+        }
+        Some(StartCmd {
+            bytes: quick_send::START_COMMAND.to_vec(),
+            name: Some(quick_send::START_NAME.to_string()),
+        })
+    }
+
     /// The bar's text to the terminal's AI session, through the gates: written now, held while a session starts
     /// (one is started hidden when there is none), or refused with a card.
     pub(crate) fn quick_send(&mut self, text: &str) -> Sent {
@@ -302,11 +315,10 @@ impl Ctl {
                 }
             }
             Verdict::Start => {
-                let start = StartCmd {
-                    bytes: quick_send::START_COMMAND.to_vec(),
-                    name: Some(quick_send::START_NAME.to_string()),
-                };
-                if self.start_terminal_hidden(start) {
+                let started = self
+                    .quick_start_cmd()
+                    .is_some_and(|start| self.start_terminal_hidden(start));
+                if started {
                     self.quick_hold(text);
                     Sent::Held
                 } else {
@@ -429,16 +441,17 @@ impl Ctl {
                 }
             }
             CardAction::StartClaude => {
-                let start = StartCmd {
-                    bytes: quick_send::START_COMMAND.to_vec(),
-                    name: Some(quick_send::START_NAME.to_string()),
+                let started = match self.quick_start_cmd() {
+                    Some(start) => {
+                        let typed = self
+                            .term
+                            .panel
+                            .as_mut()
+                            .is_some_and(|p| p.start_in_front(start.clone()));
+                        typed || self.start_terminal_hidden(start)
+                    }
+                    None => false,
                 };
-                let typed = self
-                    .term
-                    .panel
-                    .as_mut()
-                    .is_some_and(|p| p.start_in_front(start.clone()));
-                let started = typed || self.start_terminal_hidden(start);
                 match self.quick.refused.take() {
                     Some(text) if started => self.quick_hold(&text),
                     Some(text) => self.quick_refuse(Refusal::NotRunning, &text),

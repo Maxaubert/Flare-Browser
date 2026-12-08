@@ -37,19 +37,21 @@ component Ring inherits Rectangle {
     Image { x: root.width - root.r; y: 0; width: root.r; height: root.r; source: @image-url("quick/ring-tr.svg"); }
     Image { x: root.width - root.r; y: root.height - root.r; width: root.r; height: root.r; source: @image-url("quick/ring-br.svg"); }
     Image { x: 0; y: root.height - root.r; width: root.r; height: root.r; source: @image-url("quick/ring-bl.svg"); }
-    if root.mid-w > 0: Rectangle {
-        x: root.r;
-        y: 0;
-        width: root.mid-w;
+    // The straight edges, each a run of two-colour gradients (the software renderer drew only the first part of one
+    // gradient with more stops).
+    for seg in [
+        { from: 0, to: 0.36, a: #ffb03a, b: #4fe08a, top: true },
+        { from: 0.36, to: 0.7, a: #4fe08a, b: #4f8bff, top: true },
+        { from: 0.7, to: 1, a: #4f8bff, b: #7a6cff, top: true },
+        { from: 0, to: 0.45, a: #ff8f62, b: #ff6b8b, top: false },
+        { from: 0.45, to: 1, a: #ff6b8b, b: #e45cff, top: false },
+    ]: Rectangle {
+        x: root.r + root.mid-w * seg.from;
+        y: seg.top ? 0 : root.height - root.t;
+        width: root.mid-w * (seg.to - seg.from);
         height: root.t;
-        background: @linear-gradient(90deg, #ffb03a 0%, #4fe08a 36%, #4f8bff 70%, #7a6cff 100%);
-    }
-    if root.mid-w > 0: Rectangle {
-        x: root.r;
-        y: root.height - root.t;
-        width: root.mid-w;
-        height: root.t;
-        background: @linear-gradient(90deg, #ff8f62 0%, #ff6b8b 45%, #e45cff 100%);
+        visible: root.mid-w > 0;
+        background: @linear-gradient(90deg, seg.a 0%, seg.b 100%);
     }
     if root.mid-h > 0: Rectangle {
         x: 0;

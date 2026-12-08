@@ -7,6 +7,8 @@
 //!   over a blurred still: the blur is made once, its cover goes over the page area before the view hides
 //!   ("covered"), and the bar shows. Set back to Dim on the settings card (saved to `settings.json`), the next open
 //!   makes no blur. Shots of both (`backdrop-blur.png`, `backdrop-dim.png`).
+//! - `quick-bar-probe` (plan steps 5 and 6): the quick message bar's look, its lines, Escape, and the send's gates
+//!   with no session and with a bare shell (see [`bar_probe`]).
 
 use std::time::{Duration, Instant};
 
@@ -177,6 +179,141 @@ pub fn backdrop_blur(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("the bar closed again", WAIT, |s| {
         s["omni"]["state"] == "closed" && s["overlay"]["phase"] == "live"
     })?;
+    check_park(&s)?;
+    run.quit()
+}
+
+fn quick_shown(s: &Value) -> bool {
+    let q = &s["quick"];
+    q["state"] == "open"
+        && q["drawn"] == true
+        && s["overlay"]["phase"] == "still"
+        && q["shown"].as_f64().unwrap_or(0.0) >= 0.999
+}
+
+fn quick_closed(s: &Value) -> bool {
+    s["quick"]["state"] == "closed" && s["overlay"]["phase"] == "live"
+}
+
+fn card_title(s: &Value) -> String {
+    s["quick"]["card"]["title"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// `quick-bar-probe`: Ctrl+Space through the window's own key path opens the quick message bar over the still with
+/// its field holding the keys (shot `quick-bar.png`); Shift+Enter makes new lines and the pill grows to 4 lines at
+/// most (`quick-bar-lines.png`); Escape closes it and the page is live. With no session and no stand-in to start, a
+/// send asks for the "not running" card and writes nothing. In a bare shell (no bracketed paste) a send writes
+/// nothing either: the text never runs as a command.
+pub fn bar_probe(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
+        std::fs::write(
+            p.join("settings.json"),
+            json!({"overlay_backdrop": {"search": "dim", "quick": "dim"}}).to_string(),
+        )
+    })?;
+    let s = run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    check_park(&s)?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    run.wait_for("the quick bar over the still", WAIT, |s| {
+        s["quick"]["state"] == "open" && s["overlay"]["phase"] == "still"
+    })?;
+    let s = shot_until(ctx, &mut run, "quick-bar", quick_shown)?;
+    check(s["quick"]["focused"] == true, "its field has the keys", &s)?;
+    let b = &s["quick"]["box"];
+    let h = b[3].as_f64().unwrap_or(0.0);
+    check(
+        (h - 52.0).abs() < 1.0 && b[2].as_f64().unwrap_or(0.0) > 300.0,
+        &format!("a one-line pill ({b})"),
+        &s,
+    )?;
+    check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
+    run.cmd(json!({"do": "type-here", "text": "Find this cheaper"}))?;
+    for line in ["two", "three", "four", "five"] {
+        run.cmd(json!({"do": "chord", "key": "shift+enter"}))?;
+        run.cmd(json!({"do": "type-here", "text": line}))?;
+    }
+    let s = shot_until(ctx, &mut run, "quick-bar-lines", |s| {
+        s["quick"]["text"]
+            .as_str()
+            .is_some_and(|t| t.ends_with("five"))
+    })?;
+    let text = s["quick"]["text"].as_str().unwrap_or_default().to_string();
+    check(
+        text.lines().count() == 5 && s["quick"]["state"] == "open",
+        &format!("Shift+Enter made new lines and sent nothing ({text:?})"),
+        &s,
+    )?;
+    let h = s["quick"]["box"][3].as_f64().unwrap_or(0.0);
+    check(
+        h > 100.0 && h < 115.0,
+        &format!("the pill grew to 4 lines and no more ({h})"),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    let s = run.wait_for("the bar closed, the page live", WAIT, quick_closed)?;
+    check(
+        s["quick"]["sent"].as_array().is_some_and(Vec::is_empty),
+        "Escape sent nothing",
+        &s,
+    )?;
+    // No session and no stand-in: the card, nothing written, no terminal made.
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    let s = shot_until(ctx, &mut run, "quick-bar-again", quick_shown)?;
+    check(s["quick"]["text"] == "", "it opens empty", &s)?;
+    run.cmd(json!({"do": "type-here", "text": "hello"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("the card, the page live", WAIT, |s| {
+        quick_closed(s) && card_title(s) == "Claude is not running"
+    })?;
+    check(
+        s["quick"]["sent"].as_array().is_some_and(Vec::is_empty) && s["term"]["made"] == false,
+        "nothing written and no terminal started",
+        &s,
+    )?;
+    // A bare shell: no bracketed paste, so a send writes nothing.
+    run.key("ctrl+`")?;
+    let s = run.wait_for("the shell's prompt", Duration::from_secs(90), |s| {
+        crate::term::shell_ready(s)
+    })?;
+    let tab = &s["term"]["panel"]["tabs"][0];
+    println!("  a bare shell's bracketed paste: {}", tab["bracketed"]);
+    check(
+        tab["bracketed"] == false,
+        &format!(
+            "a bare shell prompt has no bracketed paste ({})",
+            tab["bracketed"]
+        ),
+        &s,
+    )?;
+    run.key("ctrl+`")?;
+    run.wait_for("the panel hidden", WAIT, |s| s["term"]["open"] == false)?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    shot_until(ctx, &mut run, "quick-bar-shell", quick_shown)?;
+    run.cmd(json!({"do": "type-here", "text": "echo fb-quick-bad"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("the card again", WAIT, |s| {
+        quick_closed(s) && s["quick"]["cards"].as_u64().unwrap_or(0) >= 2
+    })?;
+    check(
+        card_title(&s) == "Claude is not running"
+            && s["quick"]["sent"].as_array().is_some_and(Vec::is_empty),
+        "the shell got nothing",
+        &s,
+    )?;
+    std::thread::sleep(Duration::from_millis(600));
+    let s = run.wait_for("a state", WAIT, |_| true)?;
+    check(
+        !crate::term::screen(&s)
+            .iter()
+            .any(|r| r.contains("fb-quick-bad")),
+        "the text never reached the shell",
+        &s,
+    )?;
     check_park(&s)?;
     run.quit()
 }
