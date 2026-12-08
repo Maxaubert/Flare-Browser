@@ -1838,9 +1838,9 @@ Known gaps:
   them or cut them in a later PR.
 - The oracle fixtures of the deleted fb-theme tests stay in `crates/fb-theme/tests/fixtures` (a test checks they
   are all there). `StepJob::step` and `restart` in `find.rs` are now reached only by their tests.
-- Two timing tests failed once each in a loaded run and passed on every rerun: the unit test
-  `pty::tests::exit_is_reported_without_an_eof` and the e2e `layout-small` (the install prompt's 30 s wait). This PR
-  does not touch either path.
+- Three timing tests failed once each in a loaded run and passed on every rerun: the unit test
+  `pty::tests::exit_is_reported_without_an_eof`, and the e2e `layout-small` (the install prompt's 30 s wait) and
+  `omni-bar` (a still cover's time-out). This PR does not touch their paths.
 
 Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite.
