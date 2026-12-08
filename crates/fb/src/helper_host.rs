@@ -288,6 +288,9 @@ pub struct Host {
     /// `settings.json` `helper.show_work`, on by default).
     pub glow: glow::Glow,
     pub show_glow: bool,
+    /// A turn of Claude's runs: from its prompt hook to its stop hook, whatever the glow's switch says and with no
+    /// idle end (the glow's turn has both). The quick message bar says "Queued" for a text sent meanwhile.
+    pub turn_on: bool,
     /// Claude's pointer (device px of the page area) and where it is asked to go next (CSS px, a press).
     pub pointer: glow::Pointer,
     pointer_goes: Vec<(f64, f64, bool)>,
@@ -305,6 +308,7 @@ impl Host {
         Self {
             glow: glow::Glow::new(glow::reduced_motion()),
             show_glow: glow_allowed(&file),
+            turn_on: false,
             pointer: glow::Pointer::default(),
             pointer_goes: Vec::new(),
             pointer_asks: HashMap::new(),
@@ -632,9 +636,13 @@ impl Ctl {
                 let host = &mut self.helper;
                 let now = host.glow_now();
                 match params["phase"].as_str() {
-                    Some("start") if host.show_glow => host.glow.turn_start(now),
-                    Some("start") => {}
+                    Some("start") if host.show_glow => {
+                        host.turn_on = true;
+                        host.glow.turn_start(now);
+                    }
+                    Some("start") => host.turn_on = true,
                     Some("stop") => {
+                        host.turn_on = false;
                         host.glow.turn_stop(now, "stop");
                         // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
                         host.pointer_goes.clear();
@@ -652,6 +660,9 @@ impl Ctl {
                 // The prompt hook's one request (review of PR 25): `turn: "start"` begins Claude's turn as the
                 // `turn` method does, so the hook waits for one answer, not two.
                 let host = &mut self.helper;
+                if params["turn"] == "start" {
+                    host.turn_on = true;
+                }
                 if params["turn"] == "start" && host.show_glow {
                     let now = host.glow_now();
                     host.glow.turn_start(now);

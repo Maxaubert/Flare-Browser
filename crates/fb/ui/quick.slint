@@ -1,0 +1,366 @@
+// The quick message bar (docs/quick-message.md 2.2; the look is docs/mockups/2026-12-08-quick-send-flow.html, Max's
+// picks of 2026-12-08): Ctrl+Space opens a pill at the foot of the page area with a rainbow ring and a soft purple
+// glow, the same for every AI. Type, Enter: the text goes to the AI session in the terminal panel, which stays closed.
+// Shift+Enter is a new line (the pill grows to 4 lines, then scrolls). Escape or a click outside closes it.
+//
+// As the centered bar (`omni.slint`), it shows only once the page is covered by its still (`covered`). It opens by
+// "Unfold" (the pill grows from its middle, the field fades in) and a send leaves by "Pinch to a dot" (the pill narrows
+// to a dot, which lights up, shrinks and fades; "Queued" shows under it when the AI is busy). Escape fades it back to
+// its middle. Without Windows' animation effects there is no motion.
+//
+// The software renderer draws a gradient in a rounded box with square corners, so the ring is four corner arcs (SVG,
+// drawn by resvg) joined by straight gradient strips: the pill can take any width and height.
+import { Theme, Px, Motion } from "theme.slint";
+
+export global QuickLook {
+    // The pill's widest, its height on one line, how far it sits above the page area's foot, a line's height and the
+    // most lines shown before the text scrolls.
+    out property <length> max-w: 560px;
+    out property <length> h: 52px;
+    out property <length> foot: 26px;
+    out property <length> line-h: 20px;
+    out property <int> max-lines: 4;
+    // The ring's colours where its parts meet (the corner arcs' SVGs end in the same colours).
+    out property <color> left: #ffa64a;
+    out property <color> right: #a964ff;
+    // The soft glow's tint.
+    out property <color> glow: #7a6cff;
+}
+
+// The rainbow ring around a box `width` by `height` with round ends 26 px wide.
+component Ring inherits Rectangle {
+    property <length> r: QuickLook.h / 2;
+    property <length> t: 1.5px;
+    property <length> mid-w: max(0px, root.width - 2 * root.r);
+    property <length> mid-h: max(0px, root.height - 2 * root.r);
+    Image { x: 0; y: 0; width: root.r; height: root.r; source: @image-url("quick/ring-tl.svg"); }
+    Image { x: root.width - root.r; y: 0; width: root.r; height: root.r; source: @image-url("quick/ring-tr.svg"); }
+    Image { x: root.width - root.r; y: root.height - root.r; width: root.r; height: root.r; source: @image-url("quick/ring-br.svg"); }
+    Image { x: 0; y: root.height - root.r; width: root.r; height: root.r; source: @image-url("quick/ring-bl.svg"); }
+    if root.mid-w > 0: Rectangle {
+        x: root.r;
+        y: 0;
+        width: root.mid-w;
+        height: root.t;
+        background: @linear-gradient(90deg, #ffb03a 0%, #4fe08a 36%, #4f8bff 70%, #7a6cff 100%);
+    }
+    if root.mid-w > 0: Rectangle {
+        x: root.r;
+        y: root.height - root.t;
+        width: root.mid-w;
+        height: root.t;
+        background: @linear-gradient(90deg, #ff8f62 0%, #ff6b8b 45%, #e45cff 100%);
+    }
+    if root.mid-h > 0: Rectangle {
+        x: 0;
+        y: root.r;
+        width: root.t;
+        height: root.mid-h;
+        background: QuickLook.left;
+    }
+    if root.mid-h > 0: Rectangle {
+        x: root.width - root.t;
+        y: root.r;
+        width: root.t;
+        height: root.mid-h;
+        background: QuickLook.right;
+    }
+}
+
+export component QuickBar inherits Rectangle {
+    // The bar is open (false while it fades out or pinches), the page is covered by its still (it may show now), and
+    // the bar left by a send (it pinches to a dot instead of fading).
+    in property <bool> open;
+    in property <bool> covered;
+    in property <bool> sent;
+    // What shows under the dot as it goes ("Queued", or nothing).
+    in property <string> label;
+    in-out property <string> text;
+    // The page area (window coordinates): the bar sits at its foot, and it dims behind the bar.
+    in property <length> dim-x;
+    in property <length> dim-y;
+    in property <length> dim-w;
+    in property <length> dim-h;
+    // What it draws over the page behind it: 0 off (the default), 1 dim, 2 blur, 3 both (`backdrop_prefs.rs`).
+    in property <int> backdrop: 0;
+    out property <bool> input-has-focus: input.has-focus;
+    // The pill's box in the window and how far its entrance and its pinch have come (1: fully shown, fully gone), for
+    // the e2e.
+    out property <length> box-x: pill.absolute-position.x;
+    out property <length> box-y: pill.absolute-position.y;
+    out property <length> box-w: pill.width;
+    out property <length> box-h: pill.height;
+    out property <float> shown: root.grow;
+    out property <float> pinched: root.pinch;
+    callback submit(string);
+    callback escape();
+    // A click outside the bar.
+    callback dismissed();
+    // Its field lost the keys while it is open: the window decides whether that closes it.
+    callback blurred();
+    // It closed with the keys still in its field: the window takes them, so the hidden field holds none.
+    callback let-go();
+    // Opens empty, the keys in its field.
+    public function show() {
+        root.text = "";
+        root.scroll = 0px;
+        input.focus();
+    }
+    // Open already (Ctrl+Space again): the keys come back to its field; its text stays.
+    public function refocus() {
+        input.focus();
+    }
+
+    changed open => {
+        if (!root.open && input.has-focus) {
+            root.let-go();
+        }
+    }
+
+    // 0: gone, 1: fully shown. It heads for 1 once the page's still covers the page, and back to 0 on a close by
+    // Escape; a send keeps it at 1 while the pinch plays. Before the still covers the page nothing of it can be seen
+    // (the page's view is above it), so it moves at once then: a reopen starts from nothing.
+    property <float> grow: (root.open && root.covered) || root.sent ? 1 : 0;
+    animate grow {
+        duration: !root.covered || Motion.reduce ? 0ms : root.open ? 260ms : 160ms;
+        easing: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    // The pinch after a send: 0 to 1 in about 360 ms (see the parts below).
+    property <float> pinch: root.sent ? 1 : 0;
+    animate pinch {
+        duration: root.sent && root.covered && !Motion.reduce ? 360ms : 0ms;
+        easing: linear;
+    }
+    // The label's own beat after a send: in, held, out (longer than the pinch; the window waits for it).
+    property <float> said: root.sent && root.label != "" ? 1 : 0;
+    animate said {
+        duration: root.sent && root.covered && !Motion.reduce ? 1000ms : 0ms;
+        easing: linear;
+    }
+    // Made always (its field keeps the keys from the first moment), drawn only while open, fading or pinching.
+    visible: root.open || (root.sent ? root.pinch < 0.999 || (root.label != "" && root.said < 0.999) : root.grow > 0.001);
+
+    // The pinch's parts: the content goes first, the pill narrows to a dot, the dot lights up, then shrinks and fades.
+    property <float> content-out: min(1, root.pinch / 0.3);
+    property <float> narrow: root.pinch < 0.55 ? root.ease-in-out(root.pinch / 0.55) : 1;
+    property <float> lit: max(0, min(1, (root.pinch - 0.4) / 0.2));
+    property <float> vanish: root.pinch < 0.6 ? 0 : (root.pinch - 0.6) / 0.4;
+    pure function ease-in-out(t: float) -> float {
+        return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
+    }
+    // How much of the page's dim shows: with the bar's entrance, and out with the pinch.
+    property <float> dim-share: root.sent ? 1 - root.content-out : root.grow;
+
+    // A click on the page area outside the bar closes it. The window's chrome stays outside it and takes its own
+    // clicks. Only while the bar shows: a bar on its way out takes no clicks from the window under it.
+    TouchArea {
+        x: root.dim-x;
+        y: root.dim-y;
+        width: root.dim-w;
+        height: root.dim-h;
+        enabled: root.open && root.covered;
+        clicked => {
+            if (root.open) {
+                root.dismissed();
+            }
+        }
+    }
+    // Dim and Both of the settings page's "Quick message bar background" (Blur is the still itself, blurred by the
+    // window; Off draws nothing).
+    Rectangle {
+        x: root.dim-x;
+        y: root.dim-y;
+        width: root.dim-w;
+        height: root.dim-h;
+        background: #000000.with-alpha((root.backdrop == 1 || root.backdrop == 3 ? 0.32 : 0) * root.dim-share);
+    }
+
+    // The pill's size: its full width (narrower on a small page area), its height from its lines.
+    property <length> full-w: max(QuickLook.h, min(QuickLook.max-w, root.dim-w - 48px));
+    property <length> text-h: min(max(QuickLook.line-h, input.preferred-height), QuickLook.line-h * QuickLook.max-lines);
+    property <length> full-h: max(QuickLook.h, root.text-h + 32px);
+    // The unfold grows it from a dot in its middle; the pinch narrows it back to one.
+    property <length> open-w: QuickLook.h + (root.full-w - QuickLook.h) * root.grow;
+    property <length> pill-w: root.open-w - (root.open-w - QuickLook.h) * root.narrow;
+    property <length> pill-h: root.sent ? QuickLook.h + (root.full-h - QuickLook.h) * (1 - root.narrow) : root.full-h;
+    property <float> pill-opacity: root.sent ? 1 - root.vanish : min(1, root.grow * 3);
+    // Where the pill's middle and foot sit.
+    property <length> mid-x: root.dim-x + root.dim-w / 2;
+    property <length> foot-y: root.dim-y + root.dim-h - QuickLook.foot;
+
+    // The soft purple glow under the pill, drawn as layers (the software renderer draws no blur).
+    for layer[i] in [
+        { grow: 2px, drop: 4px, alpha: 0.10 },
+        { grow: 5px, drop: 7px, alpha: 0.07 },
+        { grow: 9px, drop: 10px, alpha: 0.05 },
+        { grow: 14px, drop: 13px, alpha: 0.035 },
+        { grow: 20px, drop: 15px, alpha: 0.02 },
+    ]: Rectangle {
+        x: pill.x - layer.grow;
+        y: pill.y - layer.grow + layer.drop;
+        width: pill.width + layer.grow * 2;
+        height: pill.height + layer.grow * 2;
+        border-radius: QuickLook.h / 2 + layer.grow;
+        background: QuickLook.glow.with-alpha(layer.alpha * root.pill-opacity * (1 - root.lit));
+    }
+    pill := Rectangle {
+        width: Px.snap(root.pill-w);
+        height: Px.snap(root.pill-h);
+        x: Px.snap(root.mid-x - self.width / 2);
+        y: Px.snap(root.foot-y - self.height);
+        opacity: root.pill-opacity;
+        border-radius: QuickLook.h / 2;
+        background: Theme.side-flat;
+        // Clicks on the bar stay on it.
+        TouchArea {
+            enabled: root.open;
+        }
+        Ring {
+            width: parent.width;
+            height: parent.height;
+        }
+        // The content: the mark, the field and the send button. It fades in late in the unfold, and squeezes out
+        // first in the pinch.
+        content := Rectangle {
+            width: parent.width;
+            height: parent.height;
+            clip: true;
+            opacity: root.sent ? 1 - root.content-out : max(0, min(1, (root.grow - 0.45) / 0.55));
+            Image {
+                x: Px.snap(18px);
+                y: Px.snap((QuickLook.h - 18px) / 2);
+                width: 18px;
+                height: 18px;
+                source: @image-url("quick/mark.svg");
+            }
+            field := Rectangle {
+                x: Px.snap(47px);
+                y: Px.snap((parent.height - root.text-h) / 2);
+                width: max(0px, parent.width - self.x - 32px - 21px);
+                height: root.text-h;
+                clip: true;
+                FocusScope {
+                    capture-key-pressed(event) => {
+                        // Closed: the keys do nothing more here (a guard only: `let-go` takes the keys from the field
+                        // as it closes).
+                        if (!root.open) {
+                            return accept;
+                        }
+                        // Enter sends; Shift+Enter is a new line (the field takes it).
+                        if (event.text == Key.Return && !event.modifiers.shift) {
+                            if (input.text != "") {
+                                root.submit(input.text);
+                            }
+                            return accept;
+                        }
+                        if (event.text == Key.Escape) {
+                            root.escape();
+                            return accept;
+                        }
+                        reject
+                    }
+                    input := TextInput {
+                        y: root.scroll;
+                        width: field.width;
+                        height: max(field.height, self.preferred-height);
+                        text <=> root.text;
+                        font-family: Theme.font-ui;
+                        font-size: 15px;
+                        color: Theme.text;
+                        selection-background-color: #7a6cff66;
+                        single-line: false;
+                        wrap: word-wrap;
+                        accessible-role: text-input;
+                        accessible-label: "Message Claude";
+                        cursor-position-changed(p) => {
+                            // The line with the cursor stays in view (more than 4 lines scroll).
+                            if (p.y + root.scroll < 0px) {
+                                root.scroll = -p.y;
+                            } else if (p.y + QuickLook.line-h + root.scroll > field.height) {
+                                root.scroll = field.height - p.y - QuickLook.line-h;
+                            }
+                        }
+                        changed has-focus => {
+                            if (!self.has-focus && root.open) {
+                                root.blurred();
+                            }
+                        }
+                    }
+                }
+                if input.text == "": Text {
+                    width: parent.width;
+                    height: QuickLook.line-h;
+                    text: "Message Claude...";
+                    font-family: Theme.font-ui;
+                    font-size: 15px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            // The send button: grey and dim while the field is empty, the rainbow once there is text.
+            send := Rectangle {
+                x: parent.width - Px.snap(10px) - 32px;
+                y: parent.height - Px.snap((QuickLook.h - 32px) / 2) - 32px;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                property <bool> on: input.text != "";
+                background: self.on ? transparent : Theme.hover;
+                accessible-role: button;
+                accessible-label: "Send";
+                accessible-action-default => { root.submit(input.text); }
+                if send.on: Image {
+                    width: 32px;
+                    height: 32px;
+                    source: @image-url("quick/send-on.svg");
+                }
+                Path {
+                    x: (32px - 16px) / 2 - self.stroke-width / 2;
+                    y: (32px - 16px) / 2 - self.stroke-width / 2;
+                    width: 16px + self.stroke-width;
+                    height: 16px + self.stroke-width;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M12 19V5M6 11l6-6 6 6";
+                    fill: transparent;
+                    stroke: send.on ? #ffffff : Theme.dim;
+                    stroke-width: 2.2 * 16px / 24;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                TouchArea {
+                    enabled: root.open && send.on;
+                    mouse-cursor: pointer;
+                    clicked => { root.submit(input.text); }
+                }
+            }
+        }
+        // The dot the pinch ends in: it lights up as the pill becomes round, then shrinks and fades.
+        Image {
+            property <length> s: QuickLook.h * (1 - root.vanish * 0.9);
+            x: (parent.width - self.s) / 2;
+            y: (parent.height - self.s) / 2;
+            width: self.s;
+            height: self.s;
+            visible: root.sent && root.lit > 0;
+            opacity: root.lit;
+            source: @image-url("quick/dot.svg");
+        }
+    }
+    // "Queued": under the dot, while the AI finishes its turn first.
+    if root.sent && root.label != "": Text {
+        x: root.mid-x - 60px;
+        y: root.foot-y - QuickLook.h / 2 + 34px;
+        width: 120px;
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #b9a8ff;
+        horizontal-alignment: center;
+        opacity: root.said < 0.25 ? root.said / 0.25 : root.said < 0.75 ? 1 : (1 - root.said) / 0.25;
+    }
+    // How far the field's text is scrolled up (more than 4 lines).
+    property <length> scroll: 0px;
+}

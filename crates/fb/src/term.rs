@@ -208,8 +208,14 @@ impl TermTab {
     /// A tab with no shell and nothing new to paint (tests: the panel's frame logic).
     #[cfg(test)]
     fn idle(id: u64) -> Self {
-        let (tx, _rx) = channel::<Vec<u8>>();
-        Self {
+        Self::listened(id).0
+    }
+
+    /// A tab with no shell whose writes the test reads.
+    #[cfg(test)]
+    fn listened(id: u64) -> (Self, std::sync::mpsc::Receiver<Vec<u8>>) {
+        let (tx, rx) = channel::<Vec<u8>>();
+        let tab = Self {
             id,
             shared: Arc::new(Shared {
                 emu: Mutex::new(Emulator::new(20, 5)),
@@ -228,7 +234,8 @@ impl TermTab {
             worker: None,
             writer: None,
             loading: None,
-        }
+        };
+        (tab, rx)
     }
 
     pub fn pid(&self) -> u32 {
@@ -1092,6 +1099,64 @@ impl Panel {
         tab.write(paste_bytes(&text, bracketed));
     }
 
+    /// What the quick message bar's send needs to know of the tab in front (`quick_send.rs`).
+    pub fn send_facts(&self) -> crate::quick_send::TabFacts {
+        match self.active_tab() {
+            None => crate::quick_send::TabFacts::default(),
+            Some(t) => crate::quick_send::TabFacts {
+                tab: true,
+                ended: t.ended(),
+                loading: t.loading.is_some(),
+                bracketed: t.emu().mode().bracketed_paste,
+            },
+        }
+    }
+
+    /// The quick message bar's text into the tab in front, as one bracketed paste with no Enter (the caller sends
+    /// [`crate::quick_send::SUBMIT`] a moment later, [`Panel::send_enter`]): only to a program that asked for
+    /// bracketed paste, in a tab that is not starting or ended (`quick_send::ready`), so the text can never run as a
+    /// shell command. The selection ends and the view comes back to the prompt, as typing does. Gives the tab's id.
+    pub fn send_text(&mut self, text: &str) -> Option<u64> {
+        if !crate::quick_send::ready(&self.send_facts()) {
+            return None;
+        }
+        let tab = self.tabs.get(self.active)?;
+        {
+            let mut emu = tab.emu();
+            emu.sel_clear();
+            emu.scroll_to_bottom();
+        }
+        tab.write(crate::quick_send::paste(text));
+        tab.mark_dirty();
+        Some(tab.id)
+    }
+
+    /// The Enter after a send, into the tab `id` (not another one that came to the front since, and not one whose
+    /// shell ended). True when it was written.
+    pub fn send_enter(&self, id: u64) -> bool {
+        match self.tabs.iter().find(|t| t.id == id) {
+            Some(t) if !t.ended() => {
+                t.write(crate::quick_send::SUBMIT.to_vec());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Types `start` into the tab in front's shell, which waits behind its loading cover again (the card's "Start
+    /// Claude"). False when there is no live tab.
+    pub fn start_in_front(&mut self, start: StartCmd) -> bool {
+        let Some(tab) = self.tabs.get_mut(self.active).filter(|t| !t.ended()) else {
+            return false;
+        };
+        tab.loading = start
+            .name
+            .as_deref()
+            .map(|n| crate::term_ready::Loading::new(&start.bytes, n, Instant::now()));
+        tab.write(start.bytes);
+        true
+    }
+
     /// A pointer event on the body at (x, y) device pixels: a press, move or release of `button` (None: a move with
     /// no button, or a button the terminal does not know) with the modifiers. When the program asked for the mouse
     /// (and Shift is not held) it goes to the program as a report ([`crate::term_mouse`]); else the left button
@@ -1407,6 +1472,8 @@ impl Panel {
                     "title": t.title(),
                     // Its loading cover (PR 30): the tool's name while it waits.
                     "loading": t.loading.as_ref().map(|l| l.name.clone()),
+                    // The program asked for bracketed paste (the quick message bar sends only then).
+                    "bracketed": t.emu().mode().bracketed_paste,
                 })
             })
             .collect();
@@ -1562,6 +1629,62 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// The quick message bar's send (docs/quick-message.md 2.1): only into a program that asked for bracketed paste,
+    /// as one paste with the selection ended and the view at the prompt; the Enter goes apart, to the same tab only.
+    #[test]
+    fn the_quick_send_writes_one_bracketed_paste_then_enter_apart() {
+        let mut p = Panel::new(1.0, true);
+        assert_eq!(p.send_text("hi"), None, "no tab");
+        let (tab, rx) = TermTab::listened(7);
+        p.tabs.push(tab);
+        p.active = 0;
+        // A bare shell prompt: no bracketed paste, nothing written.
+        assert_eq!(p.send_text("dir"), None);
+        assert!(rx.try_recv().is_err());
+        // The program turns bracketed paste on; the view is scrolled back and text is selected.
+        {
+            let mut emu = p.tabs[0].emu();
+            emu.feed(b"\x1b[?2004h");
+            for i in 0..40 {
+                emu.feed(format!("line {i}\r\n").as_bytes());
+            }
+            emu.scroll_view(5);
+            emu.sel_cells((0, 0), (0, 3));
+            assert!(emu.has_selection() && emu.display_offset() > 0);
+        }
+        assert_eq!(p.send_text("find this\ncheaper"), Some(7));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            b"\x1b[200~find this\rcheaper\x1b[201~".to_vec()
+        );
+        assert!(rx.try_recv().is_err(), "no Enter in the paste's write");
+        {
+            let emu = p.tabs[0].emu();
+            assert!(!emu.has_selection() && emu.display_offset() == 0);
+        }
+        // The Enter: to that tab only.
+        assert!(p.send_enter(7));
+        assert_eq!(rx.try_recv().unwrap(), b"\r".to_vec());
+        assert!(!p.send_enter(8));
+        assert!(rx.try_recv().is_err());
+        // A tab waiting for its tool: held, nothing written.
+        p.tabs[0].loading = Some(crate::term_ready::Loading::new(
+            b"claude\r",
+            "Claude",
+            Instant::now(),
+        ));
+        assert_eq!(p.send_text("x"), None);
+        assert!(rx.try_recv().is_err());
+        // "Start Claude" types the command and waits again.
+        p.tabs[0].loading = None;
+        assert!(p.start_in_front(StartCmd {
+            bytes: b"claude\r".to_vec(),
+            name: Some("Claude".into()),
+        }));
+        assert_eq!(rx.try_recv().unwrap(), b"claude\r".to_vec());
+        assert!(p.send_facts().loading);
     }
 
     /// Audit 2026-12-06, 11: closing a tab left of the one in front keeps that one in front (it used to bring the

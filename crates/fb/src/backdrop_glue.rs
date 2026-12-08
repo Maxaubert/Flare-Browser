@@ -94,9 +94,11 @@ impl Ctl {
         app.set_backdrop_note(self.backdrop.note.clone().unwrap_or_default().into());
     }
 
-    /// The still shown now should be blurred: a bar set to Blur or Both is open (or fading).
+    /// The still shown now should be blurred: a bar set to Blur or Both is open (or fading): the centered address bar
+    /// by the search row, the quick message bar by its own.
     pub(crate) fn still_wants_blur(&self) -> bool {
-        self.shell.omni() != shell::Omni::Closed && self.backdrop.prefs.search.blurs()
+        (self.shell.omni() != shell::Omni::Closed && self.backdrop.prefs.search.blurs())
+            || (self.shell.quick() != shell::Omni::Closed && self.backdrop.prefs.quick.blurs())
     }
 
     /// Starts the blur of the still `generation` unless it is made or running.

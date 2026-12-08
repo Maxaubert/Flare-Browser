@@ -33,6 +33,8 @@ mod library;
 mod page_look;
 mod png_image;
 mod popup_frame;
+mod quick_glue;
+mod quick_send;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
 #[cfg(test)]
@@ -535,6 +537,8 @@ struct Ctl {
     glow_frames: u64,
     /// The centered bar's fade-out (PR 13): its end brings the live page back.
     omni_timer: slint::Timer,
+    /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
+    quick: quick_glue::QuickUi,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
     front: Option<String>,
     /// The last e2e command done.
@@ -822,6 +826,11 @@ impl Ctl {
                         app.set_ext_dialog_open(true);
                         app.invoke_focus_ext_dialog();
                     }
+                }
+                UiAct::FocusQuick => self.focus_quick(true),
+                UiAct::RefocusQuick => self.focus_quick(false),
+                UiAct::QuickSend(text) => {
+                    self.quick_send(&text);
                 }
             }
         }
@@ -1745,6 +1754,7 @@ impl Ctl {
         }
         app.set_show_still(show_still);
         app.set_omni_open(v.omni);
+        self.show_quick(&app, v.quick);
         app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
@@ -2209,6 +2219,8 @@ impl Ctl {
             "wanted": self.still_wants_blur(),
         });
         state["face_look"] = serde_json::json!(app.get_face_look());
+        // The quick message bar and its sends (docs/quick-message.md).
+        state["quick"] = self.quick_json(&app);
         // PR 30: the toolbar's pins, its menu and the Toolbar section's rows and boxes.
         state["toolbar"]["pins"] = self.toolbar_json(&app);
         state["toolbar"]["cog"] = serde_json::json!([
@@ -3747,6 +3759,7 @@ fn wire_records(app: &AppWindow) {
     app.on_omni_escape(close);
     app.on_omni_dismissed(close);
     app.on_omni_blurred(|| with_ctl(Ctl::omni_blurred));
+    quick_glue::wire_quick(app);
     app.on_omni_picked(|i| {
         with_ctl(move |c| {
             let i = row_index(i);
@@ -4375,6 +4388,7 @@ fn start(
         glow_failed: false,
         glow_frames: 0,
         omni_timer: slint::Timer::default(),
+        quick: quick_glue::QuickUi::new(),
         front: None,
         cmd_done: 0,
         store,

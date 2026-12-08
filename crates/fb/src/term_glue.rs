@@ -313,9 +313,14 @@ impl Ctl {
     }
 
     /// The panel, its first tab, the helper and the timer, made once: at the first open, or at launch in the
-    /// background ([`Ctl::prestart_terminal`]). `body` is the body's size in device pixels the first tab's grid
-    /// takes (None: the open sizes it).
-    fn make_terminal(&mut self, app: &AppWindow, body: Option<(u32, u32)>) {
+    /// background ([`Ctl::prestart_terminal`]), or hidden by the quick message bar. `body` is the body's size in device
+    /// pixels the first tab's grid takes (None: the open sizes it); `start` what the first tab types first.
+    fn make_terminal(
+        &mut self,
+        app: &AppWindow,
+        body: Option<(u32, u32)>,
+        start: Option<crate::term::StartCmd>,
+    ) {
         let t0 = Instant::now();
         // The helper first: the first shell gets its environment.
         self.helper.start();
@@ -323,7 +328,7 @@ impl Ctl {
         if let Some((w, h)) = body {
             panel.set_body(w, h);
         }
-        if let Err(e) = panel.new_tab(self.term.prefs.start_cmd()) {
+        if let Err(e) = panel.new_tab(start) {
             log::warn!("the terminal: {e}");
         }
         self.term.panel = Some(panel);
@@ -340,11 +345,35 @@ impl Ctl {
     /// hidden, so the tool is up when the panel first opens. The shell only starts nothing (spec 10.1, lever 5). The
     /// panel stays closed: nothing is placed, nothing takes the keys, no window is made.
     pub(crate) fn prestart_terminal(&mut self) {
-        if self.term.panel.is_some() || self.term.prefs.start_cmd().is_none() || self.ending {
+        if self.term.panel.is_some() || self.ending {
             return;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(start) = self.term.prefs.start_cmd() else {
             return;
+        };
+        if self.start_terminal_hidden(start) {
+            self.term.prestarted = true;
+            self.write_state();
+        }
+    }
+
+    /// A tab that types `start` first, made with the panel hidden: the panel too when there is none yet (sized as it
+    /// would open), else a new tab in front (the panel's tabs all ended). Nothing is placed, nothing takes the keys.
+    /// The quick message bar's send with no session (docs/quick-message.md 2.1). False when nothing could start.
+    pub(crate) fn start_terminal_hidden(&mut self, start: crate::term::StartCmd) -> bool {
+        if self.ending {
+            return false;
+        }
+        if let Some(panel) = self.term.panel.as_mut() {
+            if let Err(e) = panel.new_tab(Some(start)) {
+                log::warn!("the terminal: {e}");
+                return false;
+            }
+            self.set_tick_rate();
+            return true;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return false;
         };
         let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
         let (lw, lh) = self.term.dock.body_when_open(area);
@@ -354,10 +383,9 @@ impl Ctl {
             (lh * scale).round().max(0.0) as u32,
         );
         log::info!("the terminal starts in the background ({body:?} device px)");
-        self.make_terminal(&app, Some(body));
-        self.term.prestarted = true;
+        self.make_terminal(&app, Some(body), Some(start));
         self.set_tick_rate();
-        self.write_state();
+        self.term.panel.as_ref().is_some_and(|p| !p.tabs.is_empty())
     }
 
     fn show_terminal(&mut self) {
@@ -365,7 +393,8 @@ impl Ctl {
             return;
         };
         if self.term.panel.is_none() {
-            self.make_terminal(&app, None);
+            let start = self.term.prefs.start_cmd();
+            self.make_terminal(&app, None, start);
         } else if self.term.panel.as_ref().is_some_and(|p| p.tabs.is_empty())
             && let Some(p) = self.term.panel.as_mut()
             && let Err(e) = p.new_tab(self.term.prefs.start_cmd())
@@ -383,14 +412,15 @@ impl Ctl {
     }
 
     /// The timer runs fast while the panel shows or something is due (a settings write, the e2e state, the
-    /// detached window's styles), else slowly.
-    fn set_tick_rate(&self) {
+    /// detached window's styles, a quick message held until its session is ready), else slowly.
+    pub(crate) fn set_tick_rate(&self) {
         let Some(timer) = self.term.timer.as_ref() else {
             return;
         };
         let fast = self.term.dock.open
             || self.term.settings_due.is_some()
             || self.term.state_owed
+            || self.quick.holding()
             || (self.term.window.is_some() && !self.term.window_styled);
         let want = if fast { TICK } else { IDLE_TICK };
         if timer.interval() != want {
@@ -628,6 +658,8 @@ impl Ctl {
     /// the magnifiers' caret follows the cursor.
     pub(crate) fn term_tick(&mut self) {
         self.term_tick_inner();
+        // A quick message held until its session is ready goes now, or gives up (its loading cover was looked at).
+        self.quick_hold_tick();
         self.sync_caret();
     }
 
@@ -644,6 +676,10 @@ impl Ctl {
             return;
         };
         let mut changed = panel.drop_ended();
+        if changed && panel.tabs.is_empty() {
+            // The session ended with its shell: no turn of it runs any more.
+            self.helper.turn_on = false;
+        }
         // A tab waiting for its tool (PR 30): its cover goes once the tool drew (looked at hidden too, at the slow rate).
         if panel.any_loading() && panel.loading_tick(now) {
             changed = true;

@@ -95,6 +95,8 @@ pub const OWN_SCRIPTS: u64 = 1 << 48;
 /// The browsing helper's scripts and stills (PR 18) have ids and tokens from here up: their answers are kept for the
 /// window to hand on ([`Shell::take_helper`]), never seen by the e2e's answers or the still's phases.
 pub const HELPER_IDS: u64 = 1 << 56;
+/// The longest text the quick message bar sends (characters; the rest is cut).
+pub const QUICK_TEXT_MAX: usize = 20_000;
 /// A scroll read that does not come back within this goes on without it (a hung page still sleeps).
 pub const SCROLL_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// The script that reads a page's scroll position (its answer: `[x, y]`).
@@ -146,6 +148,13 @@ pub enum UiAct {
     FocusPopup,
     /// The extensions' dialog takes the keys (Escape cancels it; Enter does not confirm, PR 14).
     FocusDialog,
+    /// The quick message bar opens (Ctrl+Space) and takes the keys, its field empty.
+    FocusQuick,
+    /// Ctrl+Space with the quick message bar open: the keys come back to its field; its text stays.
+    RefocusQuick,
+    /// Enter in the quick message bar: the text goes to the AI session in the terminal panel, which stays closed
+    /// (`quick_glue.rs`).
+    QuickSend(String),
 }
 
 /// The find bar.
@@ -568,10 +577,13 @@ pub struct ShellView {
     pub ext_bubble: Option<String>,
     /// The centered address bar is open (Ctrl+L, PR 13); false while it fades out.
     pub omni: bool,
+    /// The quick message bar is open (Ctrl+Space); false while it fades out or pinches to a dot.
+    pub quick: bool,
 }
 
 /// The centered address bar (Ctrl+L, PR 13). It covers the page with its still while it is open, and while it fades
-/// out: the page comes back live only once the fade is over, so the fade is seen.
+/// out: the page comes back live only once the fade is over, so the fade is seen. The quick message bar (Ctrl+Space)
+/// has the same three states.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Omni {
     #[default]
@@ -793,6 +805,9 @@ pub struct Shell {
     helper_done: Vec<HelperDone>,
     /// The centered address bar (PR 13).
     omni: Omni,
+    /// The quick message bar (Ctrl+Space, docs/quick-message.md): open, closed, or fading out (or pinching to a dot
+    /// after a send) over the still, as the centered bar.
+    quick: Omni,
     /// The last shows and hides of the tabs' views (see [Shell::shown_log]), and their count in the run.
     shown_log: Vec<(u64, String, bool)>,
     shown_seq: u64,
@@ -888,6 +903,7 @@ impl Shell {
             own_seq: OWN_SCRIPTS,
             helper_done: Vec::new(),
             omni: Omni::Closed,
+            quick: Omni::Closed,
             shown_log: Vec::new(),
             hide_log: Vec::new(),
             uncovered_hide: false,
@@ -1262,6 +1278,7 @@ impl Shell {
             ext_dialog: self.exts.dialog(),
             ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
             omni: self.omni == Omni::Open,
+            quick: self.quick == Omni::Open,
         }
     }
 
@@ -1461,8 +1478,10 @@ impl Shell {
         // the new front page is not left hidden under them.
         self.lib.close_history();
         self.lib.end_suggest();
-        // The centered bar belonged to the page before too (a tab it switched to, Ctrl+T from it).
+        // The centered bar belonged to the page before too (a tab it switched to, Ctrl+T from it), and so did the
+        // quick message bar.
         self.omni = Omni::Closed;
+        self.quick = Omni::Closed;
         // The internal pages are pages of the tab before (PR 16): another tab shows its own page.
         self.close_pages_quiet();
         // The dialog belonged to the page before (its store page): it is cancelled. The added bubble goes too: it
@@ -1691,6 +1710,7 @@ impl Shell {
     fn overlay_names(&self) -> Vec<&'static str> {
         [
             (self.omni != Omni::Closed, "centered bar"),
+            (self.quick != Omni::Closed, "quick message bar"),
             (self.menu.is_some(), "menu"),
             (self.lib.suggesting(), "suggestions"),
             (self.lib.history_open(), "history"),
@@ -1711,6 +1731,7 @@ impl Shell {
     /// An overlay other than the added bubble is open.
     fn other_overlay_open(&self) -> bool {
         self.omni != Omni::Closed
+            || self.quick != Omni::Closed
             || self.menu.is_some()
             || self.lib.suggesting()
             || self.lib.history_open()
@@ -3012,12 +3033,16 @@ impl Shell {
         }
         // A key ends the added bubble, so the page it covers comes back.
         self.dismiss_bubble();
-        // Another chord from the centered bar closes it at once (no fade: the chord's own result shows), and the
-        // page takes the keys unless the chord gives them to something else.
-        if chord == Chord::Address || self.omni == Omni::Closed {
+        // Another chord from the centered bar or the quick message bar closes it at once (no fade: the chord's own
+        // result shows), and the page takes the keys unless the chord gives them to something else. A bar's own key
+        // gives it the keys again.
+        let own = (chord == Chord::Address && self.omni != Omni::Closed)
+            || (chord == Chord::QuickMessage && self.quick != Omni::Closed);
+        if own || (self.omni == Omni::Closed && self.quick == Omni::Closed) {
             return self.on_chord(chord);
         }
         self.omni = Omni::Closed;
+        self.quick = Omni::Closed;
         self.lib.end_suggest();
         let mut acts = self.on_chord(chord);
         self.follow_overlay(Instant::now());
@@ -3053,8 +3078,7 @@ impl Shell {
             Chord::Downloads => return self.toggle_downloads(),
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
             Chord::Settings => return self.toggle_settings(),
-            // The bar comes with step 5 of docs/quick-message.md; until then the key is only taken from the page.
-            Chord::QuickMessage => {}
+            Chord::QuickMessage => return self.open_quick(),
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.find.open || self.find.query.is_empty() {
@@ -3713,6 +3737,7 @@ impl Shell {
         self.lib.end_suggest();
         self.close_menu();
         self.close_bookmark_menu();
+        self.quick = Omni::Closed;
         self.omni = Omni::Open;
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusOmni]
@@ -3815,6 +3840,69 @@ impl Shell {
         } else {
             acts
         }
+    }
+
+    // ---- the quick message bar (Ctrl+Space, docs/quick-message.md) ----
+
+    /// The quick message bar now.
+    pub fn quick(&self) -> Omni {
+        self.quick
+    }
+
+    /// Ctrl+Space: the quick message bar opens over the page (its still), its field empty and holding the keys. Open
+    /// already, it stays and its field takes the keys again, its text kept. The centered bar, the inline list and the
+    /// menus close; the pages over the page area stay under it.
+    pub fn open_quick(&mut self) -> Vec<UiAct> {
+        if self.active().is_none() {
+            return Vec::new();
+        }
+        if self.quick == Omni::Open {
+            return vec![UiAct::RefocusQuick];
+        }
+        self.lib.end_suggest();
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.omni = Omni::Closed;
+        self.quick = Omni::Open;
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusQuick]
+    }
+
+    /// Escape or a click outside it: the quick message bar closes. `fade`: it fades out over the still first (the
+    /// window calls [`Shell::finish_quick`] when the motion is over); else the page comes back live now.
+    pub fn close_quick(&mut self, fade: bool) -> Vec<UiAct> {
+        if self.quick != Omni::Open {
+            return Vec::new();
+        }
+        self.quick = Omni::Closing;
+        if fade {
+            return Vec::new();
+        }
+        self.finish_quick()
+    }
+
+    /// The quick message bar's motion out is over: the page comes back live and what is in front takes the keys
+    /// (as after the centered bar). Nothing when it was opened again (or closed another way) in the meantime.
+    pub fn finish_quick(&mut self) -> Vec<UiAct> {
+        if self.quick != Omni::Closing {
+            return Vec::new();
+        }
+        self.quick = Omni::Closed;
+        self.follow_overlay(Instant::now());
+        vec![self.focus_under_omni()]
+    }
+
+    /// Enter in the quick message bar: a text with more than blanks in it goes to the terminal's AI session
+    /// ([`UiAct::QuickSend`], at most [`QUICK_TEXT_MAX`] characters) and the bar closes (`fade`: it pinches to a dot
+    /// over the still first). A blank text does nothing.
+    pub fn submit_quick(&mut self, text: &str, fade: bool) -> Vec<UiAct> {
+        if self.quick != Omni::Open || text.trim().is_empty() {
+            return Vec::new();
+        }
+        let text: String = text.trim().chars().take(QUICK_TEXT_MAX).collect();
+        let mut acts = vec![UiAct::QuickSend(text)];
+        acts.extend(self.close_quick(fade));
+        acts
     }
 
     /// The address field let the keys go (or Enter, or Escape): the suggestions close.
@@ -5225,6 +5313,113 @@ mod tests {
         assert!(visible(&fake, "t3"));
         // Closed already: nothing.
         assert!(s.close_omni(true).is_empty());
+    }
+
+    // ---- the quick message bar (docs/quick-message.md) ----
+
+    #[test]
+    fn ctrl_space_opens_the_quick_bar_over_the_still_and_its_fade_ends_live() {
+        let (mut s, fake, seen) = three();
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+        assert!(s.view().quick && !s.view().omni);
+        assert_eq!(s.quick(), Omni::Open);
+        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(s.view().show_still && !visible(&fake, "t3"));
+        // A held Ctrl+Space does not act again; pressed again, the field takes the keys back.
+        assert!(s.on_key(&ctrl(vk::SPACE), true).is_empty());
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::RefocusQuick]);
+        assert_eq!(s.quick(), Omni::Open);
+        // Escape: it fades out over the still, the page still hidden, then the page is live and takes the keys.
+        assert!(s.close_quick(true).is_empty());
+        assert_eq!(s.quick(), Omni::Closing);
+        assert!(!s.view().quick);
+        assert_eq!(s.phase(), Phase::Still);
+        assert_eq!(s.finish_quick(), [UiAct::FocusPage]);
+        assert_eq!((s.quick(), s.phase()), (Omni::Closed, Phase::Live));
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        assert!(s.finish_quick().is_empty());
+        // No fade (Windows' animations off): the page comes back at once. Closed already: nothing.
+        s.open_quick();
+        drain(&mut s, &seen);
+        assert_eq!(s.close_quick(false), [UiAct::FocusPage]);
+        assert_eq!((s.quick(), s.phase()), (Omni::Closed, Phase::Live));
+        assert!(s.close_quick(true).is_empty());
+    }
+
+    #[test]
+    fn enter_in_the_quick_bar_sends_its_text_and_pinches_over_the_still() {
+        let (mut s, fake, seen) = three();
+        s.open_quick();
+        drain(&mut s, &seen);
+        // Blanks only: nothing is sent and the bar stays.
+        assert!(s.submit_quick("  \n ", true).is_empty());
+        assert_eq!(s.quick(), Omni::Open);
+        // A text: it goes, trimmed, and the bar pinches out over the still.
+        assert_eq!(
+            s.submit_quick("  find this cheaper\nplease ", true),
+            [UiAct::QuickSend("find this cheaper\nplease".into())]
+        );
+        assert_eq!((s.quick(), s.phase()), (Omni::Closing, Phase::Still));
+        assert!(!visible(&fake, "t3"));
+        // Closing already: a second Enter sends nothing.
+        assert!(s.submit_quick("again", true).is_empty());
+        assert_eq!(s.finish_quick(), [UiAct::FocusPage]);
+        assert_eq!(s.phase(), Phase::Live);
+        // Without the motion the page is back at once, after the send.
+        s.open_quick();
+        drain(&mut s, &seen);
+        assert_eq!(
+            s.submit_quick("hi", false),
+            [UiAct::QuickSend("hi".into()), UiAct::FocusPage]
+        );
+        assert_eq!((s.quick(), s.phase()), (Omni::Closed, Phase::Live));
+        // A long text is cut.
+        s.open_quick();
+        let long = "x".repeat(QUICK_TEXT_MAX + 50);
+        match s.submit_quick(&long, false).first() {
+            Some(UiAct::QuickSend(t)) => assert_eq!(t.chars().count(), QUICK_TEXT_MAX),
+            other => panic!("no send: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_quick_bar_and_the_centered_bar_never_show_together() {
+        let (mut s, _fake, seen) = three();
+        s.open_quick();
+        drain(&mut s, &seen);
+        // Ctrl+L from the quick bar: it closes at once and the centered bar opens.
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::FocusOmni]);
+        assert_eq!((s.quick(), s.omni()), (Omni::Closed, Omni::Open));
+        // Ctrl+Space from the centered bar: the same the other way.
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+        assert_eq!((s.quick(), s.omni()), (Omni::Open, Omni::Closed));
+        assert_eq!(s.phase(), Phase::Still);
+        // Another chord closes the quick bar at once; the chord's own result shows.
+        assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+        assert_eq!(s.quick(), Omni::Closed);
+    }
+
+    #[test]
+    fn the_quick_bar_reopens_while_it_fades_and_goes_with_its_tab() {
+        let (mut s, _fake, seen) = three();
+        s.open_quick();
+        drain(&mut s, &seen);
+        s.close_quick(true);
+        // Opened again in its fade: open, and the fade's end does nothing.
+        assert_eq!(s.open_quick(), [UiAct::FocusQuick]);
+        assert!(s.finish_quick().is_empty());
+        assert_eq!((s.quick(), s.phase()), (Omni::Open, Phase::Still));
+        assert!(s.overlay_names().contains(&"quick message bar"));
+        // Another tab in front: the bar belonged to the page before.
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert_eq!((s.quick(), s.phase()), (Omni::Closed, Phase::Live));
+        // No tab: nothing opens.
+        let (mut empty, _f, _seen) = shell();
+        assert!(empty.open_quick().is_empty());
+        assert_eq!(empty.quick(), Omni::Closed);
     }
 
     // ---- the still drawn before the view hides (PR 15) ----
