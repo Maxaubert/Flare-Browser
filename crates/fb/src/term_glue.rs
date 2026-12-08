@@ -1366,9 +1366,7 @@ pub fn wire_term(app: &AppWindow) {
     app.on_split_drag(|x, y| with_ctl(move |c| c.split_drag(x, y)));
     app.on_term_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
     app.on_term_pick_tab(|i| with_ctl(move |c| c.term_pick_tab(usize::try_from(i).unwrap_or(0))));
-    app.on_term_close_tab(|i| {
-        with_ctl(move |c| c.term_close_tab(usize::try_from(i).unwrap_or(usize::MAX)))
-    });
+    app.on_term_close_tab(|i| with_ctl(move |c| c.term_close_tab(crate::row_index(i))));
     app.on_term_new_tab(|| with_ctl(Ctl::term_new_tab));
     app.on_term_dock(|i| with_ctl(move |c| c.term_dock(i)));
     app.on_term_menu_shown(|_| with_ctl(|c| c.write_state()));
@@ -1453,9 +1451,7 @@ impl Ctl {
 fn wire_term_window(w: &TermWindow) {
     w.on_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
     w.on_pick_tab(|i| with_ctl(move |c| c.term_pick_tab(usize::try_from(i).unwrap_or(0))));
-    w.on_close_tab(|i| {
-        with_ctl(move |c| c.term_close_tab(usize::try_from(i).unwrap_or(usize::MAX)))
-    });
+    w.on_close_tab(|i| with_ctl(move |c| c.term_close_tab(crate::row_index(i))));
     w.on_new_tab(|| with_ctl(Ctl::term_new_tab));
     w.on_dock(|i| with_ctl(move |c| c.term_dock(i)));
     w.on_menu_shown(|_| with_ctl(|c| c.write_state()));

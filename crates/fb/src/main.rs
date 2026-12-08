@@ -474,6 +474,12 @@ fn rgb_of(c: slint::Color) -> [u8; 3] {
     [c.red(), c.green(), c.blue()]
 }
 
+/// A row index from a Slint callback (an `i32`) as a list index. A negative one becomes `usize::MAX`, which no list
+/// has, so the callee finds no row (one rule for every callback, audit 2026-12-07 finding 30).
+fn row_index(i: i32) -> usize {
+    usize::try_from(i).unwrap_or(usize::MAX)
+}
+
 /// Two boxes (x, y, width, height) share some area.
 fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
@@ -3501,11 +3507,9 @@ fn wire_tabs(app: &AppWindow) {
         with_ctl(move |c| {
             c.hide_tip();
             let top = c.app.upgrade().map_or(0.0, |a| a.get_list_top());
-            let acts = c.shell.drag_press(
-                usize::try_from(i).unwrap_or(usize::MAX),
-                f64::from(y),
-                f64::from(top),
-            );
+            let acts = c
+                .shell
+                .drag_press(row_index(i), f64::from(y), f64::from(top));
             c.apply(acts);
         })
     });
@@ -3530,15 +3534,11 @@ fn wire_tabs(app: &AppWindow) {
     app.on_tab_close(|i| {
         with_ctl(move |c| {
             c.hide_tip();
-            let acts = c
-                .shell
-                .close_index(usize::try_from(i).unwrap_or(usize::MAX));
+            let acts = c.shell.close_index(row_index(i));
             c.apply(acts);
         })
     });
-    app.on_tab_menu(|i, x, y| {
-        with_ctl(move |c| c.open_menu(usize::try_from(i).unwrap_or(usize::MAX), x, y))
-    });
+    app.on_tab_menu(|i, x, y| with_ctl(move |c| c.open_menu(row_index(i), x, y)));
     app.on_new_tab(|| {
         with_ctl(|c| {
             c.hide_tip();
@@ -3647,9 +3647,7 @@ fn wire_records(app: &AppWindow) {
     });
     app.on_suggest_picked(|i| {
         with_ctl(move |c| {
-            let acts = c
-                .shell
-                .pick_suggestion(usize::try_from(i).unwrap_or(usize::MAX));
+            let acts = c.shell.pick_suggestion(row_index(i));
             c.apply(acts);
         })
     });
@@ -3676,7 +3674,7 @@ fn wire_records(app: &AppWindow) {
     app.on_omni_blurred(|| with_ctl(Ctl::omni_blurred));
     app.on_omni_picked(|i| {
         with_ctl(move |c| {
-            let i = usize::try_from(i).unwrap_or(usize::MAX);
+            let i = row_index(i);
             let acts = c.shell.pick_omni(i, c.omni_fade());
             c.omni_closed(acts);
         })
@@ -3704,16 +3702,13 @@ fn wire_records(app: &AppWindow) {
     app.on_history_delete(|i| {
         with_ctl(move |c| {
             c.hide_tip();
-            c.shell
-                .history_delete(usize::try_from(i).unwrap_or(usize::MAX));
+            c.shell.history_delete(row_index(i));
             c.sync();
         })
     });
     app.on_history_open_row(|i| {
         with_ctl(move |c| {
-            let acts = c
-                .shell
-                .history_open_row(usize::try_from(i).unwrap_or(usize::MAX));
+            let acts = c.shell.history_open_row(row_index(i));
             c.apply(acts);
         })
     });
@@ -3745,9 +3740,7 @@ fn wire_records(app: &AppWindow) {
     app.on_bookmark_clicked(|i| {
         with_ctl(move |c| {
             c.hide_tip();
-            let acts = c
-                .shell
-                .bookmark_click(usize::try_from(i).unwrap_or(usize::MAX));
+            let acts = c.shell.bookmark_click(row_index(i));
             c.apply(acts);
         })
     });
@@ -3755,8 +3748,7 @@ fn wire_records(app: &AppWindow) {
         with_ctl(move |c| {
             c.hide_tip();
             c.bookmark_menu_at = (x, y);
-            c.shell
-                .open_bookmark_menu(usize::try_from(i).unwrap_or(usize::MAX));
+            c.shell.open_bookmark_menu(row_index(i));
             c.sync();
         })
     });
@@ -3769,9 +3761,7 @@ fn wire_records(app: &AppWindow) {
     });
     app.on_bookmark_menu_picked(|i| {
         with_ctl(move |c| {
-            let acts = c
-                .shell
-                .bookmark_menu_pick(usize::try_from(i).unwrap_or(usize::MAX));
+            let acts = c.shell.bookmark_menu_pick(row_index(i));
             c.apply(acts);
         })
     });
@@ -3977,33 +3967,29 @@ fn wire_extensions(app: &AppWindow) {
     });
     app.on_ext_toggle(|i| {
         with_ctl(move |c| {
-            c.shell.ext_toggle(usize::try_from(i).unwrap_or(usize::MAX));
+            c.shell.ext_toggle(row_index(i));
             c.sync();
         })
     });
     app.on_ext_pin(|i| {
         with_ctl(move |c| {
-            c.shell.ext_pin(usize::try_from(i).unwrap_or(usize::MAX));
+            c.shell.ext_pin(row_index(i));
             c.sync();
         })
     });
     app.on_ext_remove(|i| {
         with_ctl(move |c| {
-            c.shell.ext_remove(usize::try_from(i).unwrap_or(usize::MAX));
+            c.shell.ext_remove(row_index(i));
             c.sync();
         })
     });
     app.on_ext_options(|i| {
         with_ctl(move |c| {
-            let acts = c
-                .shell
-                .ext_options(usize::try_from(i).unwrap_or(usize::MAX));
+            let acts = c.shell.ext_options(row_index(i));
             c.apply(acts);
         })
     });
-    app.on_ext_action(|i, x, y, w, h| {
-        with_ctl(move |c| c.ext_action(usize::try_from(i).unwrap_or(usize::MAX), x, y, w, h))
-    });
+    app.on_ext_action(|i, x, y, w, h| with_ctl(move |c| c.ext_action(row_index(i), x, y, w, h)));
 }
 
 /// The installed extensions and their threads: the list as saved, the probe's runs keeping what they add, and the
@@ -4545,6 +4531,17 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finding 30: a Slint row index is a list index, and a negative one names no row.
+    #[test]
+    fn a_negative_row_index_names_no_row() {
+        assert_eq!(row_index(0), 0);
+        assert_eq!(row_index(7), 7);
+        assert_eq!(row_index(i32::MAX), 2_147_483_647);
+        assert_eq!(row_index(-1), usize::MAX);
+        assert_eq!(row_index(i32::MIN), usize::MAX);
+        assert!([1, 2, 3].get(row_index(-1)).is_none());
+    }
 
     #[test]
     fn a_tooltip_sits_under_its_box_inside_the_window() {
