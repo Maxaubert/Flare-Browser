@@ -1799,8 +1799,9 @@ Scope:
   stays (live).
 - 7 and 15: the emulator's `context_at`, `click_caret_plan`, `alt_click_plan`, `selection_delete_plan`, the five
   accessors with no caller and the eleven test-only ones deleted with their tests; their orphans too (the unread
-  selection generation, `plain_link_at`, `cursor_abs`, `text_below`, the SGR helpers). The m5 benchmark selects
-  through `sel_cells` in place of `term_mut`.
+  selection generation, `plain_link_at`, `cursor_abs`, `text_below`, the SGR helpers, and the stepped search that
+  only `find_start` set, with `FindView::searching`). The m5 benchmark selects through `sel_cells` in place of
+  `term_mut`.
 - 21: fb-term's test-only helpers deleted with their tests (the scan plan keeps only `SLICE_MS`); `matches_in`,
   `repaints_done` and `verify_bundled` gated `#[cfg(test)]` (tests use them to look at live code). The integration
   test that ran `verify_bundled` duplicated a unit test and is gone.
@@ -1809,11 +1810,13 @@ Scope:
 - 23: the test-only helpers in fb-win, fb-web, fb-render and fb-shells deleted with their tests, or gated
   `#[cfg(test)]` where tests use them as fixtures (`for_current_thread`, `put_str`, `face_count`,
   `has_family_loaded`, `env_has`, `idle_for`, `of_tables`). Kept: `cell_metrics` (fb's caret tests use it from
-  another crate) and `TestKey::new_ecdsa` (the audit said keep).
+  another crate) and `TestKey::new_ecdsa` (the audit said keep). unicode-width is a dev-dependency of fb-render now
+  (only `put_str` used it).
 - 38: fb-render's `fallback.rs` reads cmaps with skrifa 0.44.0 (the copy Slint builds); ttf-parser is out of
   fb-render and the workspace pins. It stays in the tree through cosmic-text 0.19.0 (fontdb 0.23), so the
-  `deny.toml` ignore stays with a corrected comment. An A/B over every font in `C:\Windows\Fonts` matched except
-  where ttf-parser listed code points that map to no glyph.
+  `deny.toml` ignore stays with a corrected comment. An A/B over all 574 fonts in `C:\Windows\Fonts`: 437 give the
+  same ranges; in the other 137 the skrifa ranges are a subset, no code point that maps to a glyph is lost, and no
+  font's ranges go empty (ttf-parser merged every Unicode subtable and listed points that map to no glyph).
 - 24: `CLAUDE.md` and this plan give the target folder as `<repo>/target`; the test strings use
   `C:\Users\user1\Documents\Coding` (same length, so the wraps the tests check do not move).
 - 26: the README lists the features as built, says pre-release with no installer, and has the app icon's line at
@@ -1823,8 +1826,8 @@ Tests:
 - Unit (new): `fallback.rs` `the_ranges_hold_what_the_cmap_maps_and_nothing_else`,
   `every_face_of_a_collection_is_read`, `a_symbol_only_map_and_a_missing_file_add_nothing`; `path_open.rs`
   `a_click_never_opens_a_page` (the live part of a deleted test).
-- Deleted: the tests of deleted code only. Tests that also covered live code keep that part (`ground_mode`, the
-  web note's privacy test).
+- Deleted: the tests of deleted code only. Each deleted test was read; where it also covered live code, that part
+  stays (`ground_mode`, the web note's privacy test, the marked path broken by hand, a click never opens a page).
 
 Known gaps:
 - Deleting the named code left more code that nothing in the app reaches. It was not named by the audit and is not
@@ -1834,7 +1837,10 @@ Known gaps:
   most of fb-theme (only `reports`, `marks::ground_mode`, `edges`, `ground` and `num` are used). Max to say: wire
   them or cut them in a later PR.
 - The oracle fixtures of the deleted fb-theme tests stay in `crates/fb-theme/tests/fixtures` (a test checks they
-  are all there).
+  are all there). `StepJob::step` and `restart` in `find.rs` are now reached only by their tests.
+- Two timing tests failed once each in a loaded run and passed on every rerun: the unit test
+  `pty::tests::exit_is_reported_without_an_eof` and the e2e `layout-small` (the install prompt's 30 s wait). This PR
+  does not touch either path.
 
 Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite.
