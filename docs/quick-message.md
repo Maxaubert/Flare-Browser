@@ -1,0 +1,139 @@
+# Quick message: spec and plan
+
+Branch `feat/quick-message`, base `feat/term-one-tab` (PR 51). Mockups in `docs/mockups/2026-12-08-*` (the settled
+flow: `quick-send-flow.html`; the faces: `faces-final.html` and `faces/final/*.svg`). Code map from 2026-12-08 (four
+readers over helper, terminal, overlays, keys and tests) is folded in below with file refs.
+
+## 1. What Max asked for (settled picks, 2026-12-08)
+
+- Ctrl+Space opens a pill bar over the page. Type, press Enter: the text goes to the Claude session in the terminal
+  panel. The panel stays closed.
+- The bar looks like style 2 with the rainbow ring (the same for every AI). Opening: "Unfold". Sending: "Pinch to a
+  dot".
+- Settings: two rows, Off / Dim / Blur / Both: "Search bar background" (default Dim, today's look) and "Quick message
+  bar background" (default Off).
+- Replies never open in the middle of the window. They come as a gist card in the bottom-right corner, over the live
+  page: a face, a short title and a one or two line verdict. A small table fits in the card; a big answer gets only its
+  tag line plus "Read all".
+- "Read all" (combo 1: an outline pill that fills with a purple wave on hover and squashes on press) opens the full
+  reply in the same corner, with a reply field under it. It stays until a click outside it.
+- A question from Claude (AskUserQuestion) shows as a question card: keycap numbers, a "Suggested" label on the
+  recommended option.
+- Faces, speech bubble style: happy (green), excited (green, three sparkles that pulse and glow in turn), sad (blue),
+  lots (yellow, wide eyes: "a big answer, read all"). No upset: a failure is sad.
+
+## 2. How it works
+
+### 2.1 Sending (no panel, no MCP)
+- `Chord::QuickMessage`, Ctrl+Space, fixed, no repeat (`fb-tabs/src/keymap.rs`). `Shell::on_chord` opens the bar.
+  A focused terminal keeps Ctrl+Space (it sends NUL there, as now). A saved terminal key of Ctrl+Space is refused from
+  now on and falls back to Ctrl+` (the existing `TermPrefs::from_json` path); the settings page notes it once.
+- Enter returns `UiAct::QuickSend(text)`. The glue writes it into the terminal's tab with a new
+  `Panel::send_text(text)` (next to `Panel::paste`, `term.rs`): clear the selection, scroll to the bottom, write
+  `paste_bytes(text, true)` (bracketed paste), then a separate `\r` 80 ms later from a `slint::Timer`, so Claude's
+  input box reads it as submit and not as a newline in the paste.
+- Safety gates. Text is only written when all hold, else a sad card says why and offers one button:
+  - the tab exists, has not ended and is not loading (`term_ready`);
+  - the program asked for bracketed paste (DECSET 2004). Claude Code does; a bare PowerShell prompt does not, so text
+    never runs as a shell command;
+  - no permission prompt or question menu is waiting (the hook state in 2.3). If one is, the card says "Claude is
+    waiting for you" with "Open terminal".
+- No session yet: the send makes the panel hidden (the `prestart_terminal` path, `term_glue.rs`) with `claude`, and
+  holds the text until the tab is ready (up to 15 s), whatever "New terminal tabs start with" says. A tab with only a
+  shell (Claude exited) gets the card "Claude is not running" with "Start Claude" (types `claude` and Enter, then
+  sends).
+- Claude busy (a turn running): the text is still sent (Claude Code queues it); the bar says "Queued" in the pinch.
+
+### 2.2 The bar
+- An overlay over the page's still, like the centered address bar (`omni.slint`, `Shell::open_omni`): the same still,
+  cover, click guard, focus path and fade. New `Shell::quick` state (Closed, Open, Closing) joins `overlay_names`.
+- Backgrounds: Off draws nothing over the still; Dim is the omni's black at 0.32; Blur is the still's pixels blurred in
+  Rust (scale down 4x, three box blur passes, scale up) on a worker thread, cached per still, and handed to both the
+  cover and the Slint image so nothing pops; Both is Blur plus Dim. The same setting drives the address bar.
+- Motion: "Unfold" on open (the pill grows from its middle, the field fades in), "Pinch to a dot" on send (the pill
+  narrows to a dot, which shrinks and fades; about 360 ms). `Motion.reduce` skips both.
+- Esc or a click outside closes it. Empty Enter does nothing. Shift+Enter is a new line (the bar grows to 4 lines,
+  then scrolls). The bar keeps no history in this PR.
+
+### 2.3 Replies and questions (helper bridge)
+- New MCP tool `show_card` (always listed, pre-allowed so it never prompts, `quiet()` so it does not light the glow):
+  `mood` (happy, excited, sad, lots), `title` (up to 80 characters), `verdict` (up to 240), optional `table` (up to 4
+  columns by 6 rows, cells up to 40), `body` (markdown, up to 48 KiB, the full reply for Read all).
+- Claude is told to call it only for prompts from the bar: the `UserPromptSubmit` hook's note (fresh each turn, so it
+  works in a session that is already running) adds a short rule when the prompt was sent by the bar. The host knows
+  this with a one-shot flag set by the send and the prompt's text matched. The system prompt gets one line too.
+- Fallback: the `Stop` hook reads its stdin (capped at 256 KiB, 2 s deadline; `stop_hook_active` respected) and sends
+  `last_assistant_message`, or the last assistant text from the tail of `transcript_path` when that field is missing.
+  If a bar turn ends with no `show_card`, the card shows the message's first line as the title, mood happy, the rest
+  as the body with Read all. Nothing prints on the hook's stdout.
+- Questions: a new `PreToolUse` hook with matcher `AskUserQuestion` sends the questions (text, header, options with
+  labels and descriptions, multiSelect) and returns no decision, so Claude's own picker still works in the panel. The
+  card shows each option with its keycap number and "Suggested" on an option whose label ends in "(Recommended)". A
+  click (or the number key while the card has focus) types the option's number into the terminal; "Other" opens the
+  card's field and types the text and Enter. A first live check confirms the picker's keys on the installed Claude
+  Code; if they differ, the card falls back to "Open terminal".
+- A `Notification` hook (permission prompts, idle prompts) shows a small card "Claude needs you" with "Open terminal",
+  because a hidden panel would otherwise hang the turn unseen.
+- Every text from Claude goes through `clean_text` before Slint shows it.
+
+### 2.4 The corner card
+- Its own Slint window owned by the main window (the detached terminal's pattern, `term_glue.rs:537`): borderless,
+  rounded (DWM round corners; transparent window if winit allows it on the software renderer, else an opaque card on
+  the page colour), placed at the page area's bottom-right, 16 px in, re-placed on every move and resize. It shows
+  without taking focus (gist mode never steals the caret from a page form) and above the glow windows.
+- Gist: the rainbow ring, the face at 28 px top right, title, verdict, a small table if given, Read all when there is
+  a body. It stays until closed by its x, by a click on the page, or after 20 s with no hover (the timer pauses on
+  hover). A new card replaces the old one.
+- Full: the card grows upward to at most 70 % of the page height, scrolls the body (markdown: paragraphs, lists,
+  bold, code, tables), and has a reply field at the bottom. The card takes focus here; it closes when it loses focus
+  (a click on the page or anywhere else). A reply goes through the same send path as the bar.
+- Question: as described in 2.3.
+- The window gets the main window's `Theme`, `Px.scale` and `Motion.reduce` on every change.
+- Faces: the four SVGs from `docs/mockups/faces/final`, rendered by Slint (PNG at 1x, 2x, 3x made by a script if the
+  build's Slint has no SVG support). The excited face's sparkles are separate small images animated in Slint (scale
+  and opacity in turn, 1.6 s), still when motion is reduced.
+- Read all button: an outline pill; on hover a purple fill rises with a moving wave edge (two offset sine paths) and
+  the label turns white where the fill covers it; on press it squashes (x 1.06, y 0.9) and springs back.
+
+### 2.5 Settings
+- `backdrop_prefs.rs` (copy of `term_prefs.rs`'s shape): `settings.json` key `overlay_backdrop`,
+  `{"search": "dim", "quick": "off"}`; a broken or missing value keeps the default.
+- Settings page, General: a "Backgrounds" card with the two rows (`Choice` buttons). No "Claude" in its words (the
+  existing test checks it): "Quick message bar background".
+
+## 3. Plan (one PR, in this order)
+
+1. Faces and look: the SVG files into `crates/fb/ui/faces/`, a `faces.slint` (Face, Sparkles, ReadAllButton) and a
+   card look test page under `--e2e` shots.
+2. Keys: `Chord::QuickMessage`, its tests, `e2e::parse_key` learns `space`.
+3. Settings: `backdrop_prefs.rs`, the two rows, wiring, the address bar uses its row.
+4. Blur: the still blur (worker, cache, cover and image share it), unit tests on a small image.
+5. The bar: `quick.slint`, `Shell::quick`, unfold and pinch, `UiAct::QuickSend`, shell tests with the fake backend.
+6. Sending: `Panel::send_text`, the gates, the hidden start, the delayed Enter, unit tests on the bytes.
+7. Helper: `show_card` (METHODS, tools, PRE_ALLOWED, call_tool, host arm, quiet), the hook note rule, the Stop hook's
+   stdin read and fallback, the `PreToolUse` and `Notification` hooks, tests for each.
+8. Corner card window: gist, full with reply, question, need-you; placement, focus, close rules.
+9. E2E (all headless, parked windows, nothing takes the foreground):
+   - `quick-bar`: Ctrl+Space through the real key path opens the bar over the still; each background mode gives its
+     shot; Esc and an outside click close it; the panel stays closed.
+   - `quick-send`: a stand-in for Claude (a tiny script that turns on bracketed paste and prints each line it reads)
+     as the start command; the text arrives as one submit; a shell without bracketed paste gets the sad card and no
+     text.
+   - `quick-card`: a fake reply injected through the same host path as `show_card` shows a gist card at the corner
+     over the live page (the view stays shown); Read all opens the full card with the field; a page click closes it;
+     a question card types the picked number.
+10. Docs: spec section 4.2 and plan PR entry, README line, version bump, CLAUDE.md layout line.
+11. Gates of build rule 11, then build and install on this PC for Max to try, then the PR and the merge question.
+
+## 4. Risks and open points
+
+- Ctrl+Space is taken from pages, like Ctrl+L. Web apps that use it (some editors' autocomplete) lose it.
+- The still takes 0.3 to 1.5 s on a busy 4K page. Keys typed before the bar shows are kept (as the address bar does).
+- The paste and Enter timing and AskUserQuestion's keys depend on the Claude Code version. Both are checked live once
+  during the build; the fallbacks are the Stop-hook card and "Open terminal".
+- One helper token is shared by all shells; with one terminal tab this is fine. If tabs come back, cards need
+  `FB_TERM_ID` in the requests.
+- A transparent owned window on the software renderer may not work; the fallback is an opaque card with DWM round
+  corners (it looks the same on the dark page colour, not over a light page).
+- Claude sessions started before this build do not know `show_card` until restarted (the hook note still asks for
+  it, the tool just is not there): those turns use the Stop-hook fallback card.

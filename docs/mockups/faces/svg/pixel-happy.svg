@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-labelledby="title">
+  <title id="title">Pixel happy face</title>
+  <rect width="16" height="16" rx="3.5" fill="#6fd391"/>
+  <g fill="#0f2016" shape-rendering="crispEdges">
+    <rect x="4" y="6" width="2" height="2"/>
+    <rect x="10" y="6" width="2" height="2"/>
+    <rect x="4" y="10" width="2" height="1"/>
+    <rect x="10" y="10" width="2" height="1"/>
+    <rect x="5" y="11" width="6" height="1"/>
+    <rect x="6" y="12" width="4" height="1"/>
+  </g>
+</svg>
