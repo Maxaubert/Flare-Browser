@@ -1099,6 +1099,24 @@ impl Panel {
         tab.write(paste_bytes(&text, bracketed));
     }
 
+    /// A hash of what the e2e state says of the tab in front (its last rows, its bracketed paste) and of the tab count:
+    /// it changes when the state would.
+    pub fn state_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.tabs.len().hash(&mut h);
+        if let Some(t) = self.tabs.get(self.active) {
+            let emu = t.emu();
+            let rows = emu.view_rows();
+            for r in rows.saturating_sub(STATE_ROWS)..rows {
+                emu.row_text(i32::try_from(r).unwrap_or(0)).hash(&mut h);
+            }
+            emu.mode().bracketed_paste.hash(&mut h);
+            t.loading.is_some().hash(&mut h);
+        }
+        h.finish()
+    }
+
     /// What the quick message bar's send needs to know of the tab in front (`quick_send.rs`).
     pub fn send_facts(&self) -> crate::quick_send::TabFacts {
         match self.active_tab() {

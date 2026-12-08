@@ -63,6 +63,8 @@ pub struct TermUi {
     custom_save: slint::Timer,
     /// The panel was made at launch, hidden (PR 30), for the e2e.
     pub prestarted: bool,
+    /// What the e2e state last said of a hidden panel's tab ([`crate::term::Panel::state_key`]).
+    hidden_key: u64,
 }
 
 /// How long the command field rests before its text is written to `settings.json`.
@@ -136,6 +138,7 @@ impl TermUi {
             custom_unsaved: false,
             custom_save: slint::Timer::default(),
             prestarted: false,
+            hidden_key: 0,
         }
     }
 }
@@ -708,6 +711,15 @@ impl Ctl {
             ),
         };
         let showing = self.term.dock.open;
+        // Nothing paints a hidden panel, so under the e2e its tab's change (a hidden session's output, the quick
+        // message's send) is looked for here: the state the runner reads follows it.
+        if !showing && self.hook.is_some() {
+            let key = panel.state_key();
+            if self.term.hidden_key != key {
+                self.term.hidden_key = key;
+                changed = true;
+            }
+        }
         if showing && panel.find_tick(now) {
             changed = true;
         }
