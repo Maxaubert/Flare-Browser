@@ -3956,7 +3956,7 @@ impl Shell {
         self.follow_overlay(Instant::now());
     }
 
-    /// The toolbar's menu closes (a press outside it, Escape).
+    /// The toolbar's menu closes (a press outside it or a pick).
     pub fn close_tool_menu(&mut self) {
         if self.tool_menu.take().is_some() {
             self.follow_overlay(Instant::now());

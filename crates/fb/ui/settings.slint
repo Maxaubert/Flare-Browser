@@ -428,7 +428,7 @@ export component SettingsPage inherits Rectangle {
                             title: "Start with";
                             line-error: root.start-note != "";
                             line: root.start-note != "" ? root.start-note
-                                : root.term-start == 1 ? "Each new tab runs claude in its shell with the browser's helper, so the AI can read and use the page in front."
+                                : root.term-start == 1 ? "Each new tab starts this tool in its shell with the browser's helper, so the AI can read and use the page in front."
                                 : root.term-start == 2 ? "Each new tab runs codex in its shell."
                                 : root.term-start == 3 ? "Each new tab runs agy, Google's Antigravity command line, in its shell."
                                 : root.term-start == 4 ? "Each new tab runs this command in its shell, as if you typed it."

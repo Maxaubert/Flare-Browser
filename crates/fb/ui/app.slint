@@ -219,7 +219,7 @@ export component AppWindow inherits Window {
     // The extensions (PR 9): the toolbar buttons, the extensions page, its prompt and its rows.
     in property <[ExtButtonItem]> ext-buttons;
     in property <bool> extensions-open;
-    // The settings page (PR 24, Ctrl+,) and its switch: Claude in the terminal may act in pages.
+    // The settings page (PR 24, Ctrl+,) and its switch: the AI in the terminal may act in pages.
     in property <bool> settings-open;
     in property <bool> helper-actions: true;
     in property <bool> helper-glow: true;
@@ -993,7 +993,7 @@ export component AppWindow inherits Window {
                     find-query <=> root.term-find-query;
                     find-readout: root.term-find-readout;
                     status: root.term-status;
-        loading: root.term-loading;
+                    loading: root.term-loading;
                     key(t, c, s, a) => { return root.term-key(t, c, s, a); }
                     pick-tab(i) => { root.term-pick-tab(i); }
                     close-tab(i) => { root.term-close-tab(i); }

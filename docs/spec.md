@@ -327,7 +327,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - Dark first, driven by the `fb-theme` token engine, so a later restyle is a preset change and not a rewrite.
 - Custom title bar, merged with the address row. Window buttons at the top right.
 - Icon-only controls get tooltips. Labelled controls get none.
-- No animations longer than 150 ms, except Claude's glow (PR 25, Max's own timings) and the sidebar's slide between the rail and the full width: 240 ms on Flare's curve, as Max asked (PR 11, 2026-12-05). No blur effects that cost GPU memory.
+- No animations longer than 150 ms, except Claude's glow (PR 25, Max's own timings) and the sidebar's slide between the rail and the full width: 240 ms on Flare's curve, as Max asked (PR 11, 2026-12-05), and the terminal's loading ring (PR 30), which stands still when Windows' animation effects are off. No blur effects that cost GPU memory.
 - The toolbar's tools sit at the top row's right end, next to the window buttons (PR 11): pinned extension buttons, downloads, terminal and, since PR 28, one settings cog in place of the extensions and shield buttons (their pages are sections of the settings page). Since PR 30 a right click on a tool opens a small menu to unpin it, and the settings page's Toolbar section has a check box per tool to pin it back (`settings.json` `toolbar`; an extension's pin stays in `extensions.json`). The cog cannot be unpinned.
 - Any UI change after the first skeleton starts with mockups that Max picks from.
 

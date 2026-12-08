@@ -448,6 +448,11 @@ impl Ctl {
             (None, true) => 3,
             (None, false) => self.term.dock.last_side.index(),
         });
+        if !self.term.dock.open || detached {
+            // The docked body's cover is only kept up to date while it shows (review of PR 30): a hidden or detached
+            // panel drops it, so its ring's timer stops; the next show sets it again.
+            app.set_term_loading("".into());
+        }
         self.layout_terminal();
         if let Some(p) = self.term.panel.as_ref()
             && let Some(t) = p.active_tab()

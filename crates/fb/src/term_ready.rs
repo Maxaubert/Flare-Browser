@@ -54,14 +54,24 @@ impl Loading {
     }
 }
 
-/// The command's first word, as the shell echoes it (an empty command: none, so only the timeout or a failure ends
-/// the wait).
+/// The command's line, as the shell echoes it after its prompt (an empty command: none, so only the timeout or a
+/// failure ends the wait).
 pub fn echo_word(command: &[u8]) -> String {
-    String::from_utf8_lossy(command)
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_string()
+    String::from_utf8_lossy(command).trim().to_string()
+}
+
+/// The most rows one echo is looked for over: a long command wraps in a narrow (side) dock.
+const ECHO_ROWS: usize = 6;
+
+/// The last row of the command's echo: the first row where the screen's text, joined with the rows above it (a
+/// wrapped line goes on in the next row), ends with the whole command. A banner or a profile line that only holds the
+/// command's word (`ai` in "available") is not the echo, and a wrapped echo's tail is not the tool's output (review
+/// of PR 30).
+fn echo_end(rows: &[String], line: &str) -> Option<usize> {
+    (0..rows.len()).find(|&j| {
+        (j.saturating_sub(ECHO_ROWS - 1)..=j)
+            .any(|i| rows[i..=j].concat().trim_end().ends_with(line))
+    })
 }
 
 /// The readiness rule over the screen's rows (top to bottom): `seen` is whether the echo was seen at an earlier look.
@@ -70,9 +80,9 @@ pub fn step(seen: bool, rows: &[String], word: &str, alt_screen: bool) -> (bool,
     if word.is_empty() {
         return (seen, false);
     }
-    // The first row with the word: a fresh tab's screen holds the prompt and the echo first, and the tool's own output
-    // (an error that names the command) comes below it.
-    let echo = rows.iter().position(|r| r.contains(word));
+    // The echo: a fresh tab's screen holds the prompt and the echo first, and the tool's own output (an error that
+    // names the command) comes below it.
+    let echo = echo_end(rows, word);
     let seen = seen || echo.is_some();
     if !seen {
         return (false, false);
@@ -101,9 +111,44 @@ mod tests {
         assert_eq!(echo_word(b"claude\r"), "claude");
         assert_eq!(
             echo_word(b"Start-Sleep -Milliseconds 2500; Write-Output ok\r"),
-            "Start-Sleep"
+            "Start-Sleep -Milliseconds 2500; Write-Output ok"
         );
         assert_eq!(echo_word(b"  \r"), "");
+    }
+
+    #[test]
+    fn a_wrapped_echo_s_tail_is_not_the_tool_s_output() {
+        let cmd = "Start-Sleep -Milliseconds 2500; Write-Output ok";
+        let r = rows(&[
+            "PS C:\\Users\\me> Start-Sleep -Millis",
+            "econds 2500; Write-Output ok",
+            "",
+            "",
+        ]);
+        assert_eq!(
+            step(false, &r, cmd, false),
+            (true, false),
+            "the tail is the echo"
+        );
+        let r = rows(&[
+            "PS C:\\Users\\me> Start-Sleep -Millis",
+            "econds 2500; Write-Output ok",
+            "ok",
+            "",
+        ]);
+        assert_eq!(step(false, &r, cmd, false), (true, true));
+    }
+
+    #[test]
+    fn a_line_that_only_holds_the_word_is_not_the_echo() {
+        let r = rows(&["Help is available online.", "PS C:\\Users\\me> ", ""]);
+        assert_eq!(step(false, &r, "ai", false), (false, false), "a banner");
+        let r = rows(&["Help is available online.", "PS C:\\Users\\me> ai", "", ""]);
+        assert_eq!(
+            step(false, &r, "ai", false),
+            (true, false),
+            "the echo, nothing below yet"
+        );
     }
 
     #[test]

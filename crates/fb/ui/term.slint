@@ -2,7 +2,7 @@
 // while it is open, and the body, the grid as Rust paints it (the CPU painter, one image per frame). The same panel
 // sits in the browser window (docked right, bottom or left) or in its own window (detached). A skeleton in the
 // copied style; the visual design comes later through mockups.
-import { Theme, Px } from "theme.slint";
+import { Theme, Px, Motion } from "theme.slint";
 import { IconButton, Icon } from "page.slint";
 import { Glyphs } from "glyphs.slint";
 import { Tip } from "tip.slint";
@@ -468,7 +468,8 @@ export component TermPanel inherits Rectangle {
                 property <angle> turn;
                 Timer {
                     interval: 40ms;
-                    running: true;
+                    // A still ring when Windows' animation effects are off; the cover's ring is spec 13's exception.
+                    running: !Motion.reduce;
                     triggered => { parent.turn = parent.turn + 18deg; }
                 }
                 Rectangle {

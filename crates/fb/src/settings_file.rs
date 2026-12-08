@@ -152,7 +152,7 @@ mod tests {
         for (name, src) in files {
             for s in slint_strings(src) {
                 seen += 1;
-                if s.contains("Claude") {
+                if s.to_lowercase().contains("claude") {
                     assert_eq!(s, "Claude", "{name}: {s:?}");
                 }
             }
