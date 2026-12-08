@@ -811,10 +811,19 @@ pub const RIPPLE_R: f32 = 18.0;
 /// claude a bigger cursor the current one is too small, make it at least 3x bigger"). Applied on top of the window's
 /// scale, after its clamp, so it is 3 times at every DPI.
 pub const POINTER_SIZE: f32 = 3.0;
+/// How big the pointer's "Claude" label is drawn, apart from the arrow (PR 30; Max, 2026-12-07, verbatim: "the label
+/// on the claude cursor is too big the cursor size is fine though"): the tooltip's own size, as before PR 27's 3x.
+pub const LABEL_SIZE: f32 = 1.0;
 
 /// The pointer's drawing scale: the window's scale (clamped as the rings' is) times [`POINTER_SIZE`].
 pub fn pointer_scale(scale: f32) -> f32 {
     scale_of(scale) * POINTER_SIZE
+}
+
+/// The label's drawing scale: the window's scale (clamped as the rings' is) times [`LABEL_SIZE`]. Its place stays
+/// at [`CHIP_AT`] times [`pointer_scale`], below right of the big arrow.
+pub fn label_scale(scale: f32) -> f32 {
+    scale_of(scale) * LABEL_SIZE
 }
 
 /// Claude's pointer: where it is, where it glides to, and a press to show when it gets there. Points are device px

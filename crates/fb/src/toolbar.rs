@@ -1,0 +1,284 @@
+//! The toolbar's pins (PR 30; Max, 2026-12-07, verbatim: "let me right click stuff in the toolbar to pin or unpin
+//! them, and there should always be a way to pin them back in maybe a toolbar tab in settings for example where i can
+//! check off things").
+//!
+//! The title bar's tools are the pinned extensions' buttons, Downloads, Terminal and the settings cog. A right click
+//! on one opens a small menu ([`menu`]); Unpin takes it off the toolbar. The settings page's Toolbar section lists
+//! every tool with a check box to pin it back ([`rows`]). The cog is always there: it is the way back to that section.
+//!
+//! Downloads' and Terminal's pins are kept in `settings.json` under their own key, `toolbar`
+//! (`{"downloads": true, "terminal": true}`); a missing or broken value is pinned. An extension's pin is its own,
+//! in `extensions.json` as before (the extensions section's Pin does the same). Their keys (Ctrl+J, the terminal's
+//! key) work with the buttons unpinned.
+
+use serde_json::{Value, json};
+
+/// The `settings.json` key.
+pub const SETTINGS_KEY: &str = "toolbar";
+
+/// A tool of the toolbar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Downloads,
+    Terminal,
+    /// The settings cog: never unpinned.
+    Settings,
+    /// An extension's button, by the extension's id.
+    Ext(String),
+}
+
+/// What a row of a tool's menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuAct {
+    /// Takes the tool off the toolbar.
+    Unpin,
+    /// Opens the settings page's Toolbar section.
+    ToolbarSettings,
+    /// Opens the settings page's Extensions section (an extension's button).
+    Manage,
+}
+
+/// The rows of `tool`'s menu: what each does and its words.
+pub fn menu(tool: &Tool) -> Vec<(MenuAct, &'static str)> {
+    match tool {
+        Tool::Downloads | Tool::Terminal => vec![
+            (MenuAct::Unpin, "Unpin from the toolbar"),
+            (MenuAct::ToolbarSettings, "Toolbar settings"),
+        ],
+        // The cog stays: its menu only leads to the section that pins the others back.
+        Tool::Settings => vec![(MenuAct::ToolbarSettings, "Toolbar settings")],
+        Tool::Ext(_) => vec![
+            (MenuAct::Unpin, "Unpin from the toolbar"),
+            (MenuAct::Manage, "Manage in Settings"),
+        ],
+    }
+}
+
+/// The built-in tools' pins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pins {
+    pub downloads: bool,
+    pub terminal: bool,
+}
+
+impl Default for Pins {
+    fn default() -> Self {
+        Self {
+            downloads: true,
+            terminal: true,
+        }
+    }
+}
+
+impl Pins {
+    /// Pins or unpins a built-in tool. False when it cannot change (the cog, an extension).
+    pub fn set(&mut self, tool: &Tool, on: bool) -> bool {
+        match tool {
+            Tool::Downloads => self.downloads = on,
+            Tool::Terminal => self.terminal = on,
+            Tool::Settings | Tool::Ext(_) => return false,
+        }
+        true
+    }
+
+    pub fn to_json(self) -> Value {
+        json!({"downloads": self.downloads, "terminal": self.terminal})
+    }
+
+    /// The pins `settings.json`'s object holds; a missing or broken value is pinned. There is no key for the cog: a
+    /// hand-written one is not read.
+    pub fn from_json(v: &Value) -> Self {
+        Self {
+            downloads: v["downloads"].as_bool().unwrap_or(true),
+            terminal: v["terminal"].as_bool().unwrap_or(true),
+        }
+    }
+}
+
+/// The pins as `settings.json` at `file` holds them.
+pub fn read(file: &std::path::Path) -> Pins {
+    Pins::from_json(&crate::settings_file::read(file).get(SETTINGS_KEY))
+}
+
+/// Writes them to `settings.json` at `file`, every other key kept.
+pub fn save(file: &std::path::Path, p: Pins) -> Result<(), String> {
+    crate::settings_file::update(file, SETTINGS_KEY, p.to_json())
+}
+
+/// An extension the Toolbar section lists: one with a toolbar button (an action in its manifest).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtTool {
+    pub id: String,
+    pub name: String,
+    pub pinned: bool,
+    pub enabled: bool,
+    pub icon: Option<std::path::PathBuf>,
+}
+
+/// One row of the Toolbar section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub tool: Tool,
+    pub title: String,
+    pub line: String,
+    pub on: bool,
+    /// The box cannot be unchecked (the cog).
+    pub locked: bool,
+    pub icon: Option<std::path::PathBuf>,
+}
+
+/// The Toolbar section's rows, in the toolbar's order: the extensions' buttons, Downloads, Terminal, Settings.
+/// `term_key` is the terminal's key's name.
+pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
+    let mut out: Vec<Row> = exts
+        .iter()
+        .map(|e| Row {
+            tool: Tool::Ext(e.id.clone()),
+            title: e.name.clone(),
+            line: if e.enabled {
+                "An extension's button: a click opens its popup.".to_string()
+            } else {
+                "An extension's button. The extension is turned off, so it shows once it is on."
+                    .to_string()
+            },
+            on: e.pinned,
+            locked: false,
+            icon: e.icon.clone(),
+        })
+        .collect();
+    out.push(Row {
+        tool: Tool::Downloads,
+        title: "Downloads".into(),
+        line: "The downloads list, and how far downloads are. Ctrl+J opens it without the button."
+            .into(),
+        on: pins.downloads,
+        locked: false,
+        icon: None,
+    });
+    out.push(Row {
+        tool: Tool::Terminal,
+        title: "Terminal".into(),
+        line: format!("Opens and hides the terminal panel. {term_key} does it without the button."),
+        on: pins.terminal,
+        locked: false,
+        icon: None,
+    });
+    out.push(Row {
+        tool: Tool::Settings,
+        title: "Settings".into(),
+        line: "Always in the toolbar, so these settings can always be reached.".into(),
+        on: true,
+        locked: true,
+        icon: None,
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pins_default_to_on_and_round_trip() {
+        let p = Pins::default();
+        assert!(p.downloads && p.terminal);
+        assert_eq!(Pins::from_json(&Value::Null), p);
+        let off = Pins {
+            downloads: false,
+            terminal: true,
+        };
+        assert_eq!(Pins::from_json(&off.to_json()), off);
+        assert_eq!(
+            Pins::from_json(&json!({"downloads": "no", "terminal": false, "settings": false})),
+            Pins {
+                downloads: true,
+                terminal: false
+            },
+            "a broken value is pinned, and a key for the cog is not read"
+        );
+    }
+
+    #[test]
+    fn the_cog_cannot_be_unpinned() {
+        let mut p = Pins::default();
+        assert!(!p.set(&Tool::Settings, false));
+        assert!(!p.set(&Tool::Ext("x".into()), false));
+        assert_eq!(p, Pins::default());
+        assert!(p.set(&Tool::Terminal, false));
+        assert!(!p.terminal && p.downloads);
+        assert!(
+            !menu(&Tool::Settings)
+                .iter()
+                .any(|(a, _)| *a == MenuAct::Unpin)
+        );
+        let r = rows(p, &[], "Ctrl+`");
+        let cog = r.iter().find(|r| r.tool == Tool::Settings).expect("a row");
+        assert!(cog.on && cog.locked);
+    }
+
+    #[test]
+    fn each_tool_has_its_menu() {
+        let words = |t: &Tool| menu(t).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
+        assert_eq!(
+            words(&Tool::Downloads),
+            ["Unpin from the toolbar", "Toolbar settings"]
+        );
+        assert_eq!(
+            words(&Tool::Ext("x".into())),
+            ["Unpin from the toolbar", "Manage in Settings"]
+        );
+        assert_eq!(words(&Tool::Settings), ["Toolbar settings"]);
+    }
+
+    #[test]
+    fn the_rows_list_every_tool_in_the_toolbar_s_order() {
+        let exts = [ExtTool {
+            id: "abc".into(),
+            name: "Probe".into(),
+            pinned: false,
+            enabled: true,
+            icon: None,
+        }];
+        let r = rows(
+            Pins {
+                downloads: false,
+                terminal: true,
+            },
+            &exts,
+            "Ctrl+Shift+K",
+        );
+        let tools: Vec<&Tool> = r.iter().map(|r| &r.tool).collect();
+        assert_eq!(
+            tools,
+            [
+                &Tool::Ext("abc".into()),
+                &Tool::Downloads,
+                &Tool::Terminal,
+                &Tool::Settings
+            ]
+        );
+        assert!(!r[0].on && !r[1].on && r[2].on);
+        assert!(r[2].line.contains("Ctrl+Shift+K"));
+        assert!(
+            r.iter()
+                .all(|r| !r.title.contains("Claude") && !r.line.contains("Claude"))
+        );
+    }
+
+    #[test]
+    fn saving_keeps_the_other_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("settings.json");
+        std::fs::write(&f, r#"{"terminal": {"place": "left"}}"#).unwrap();
+        let p = Pins {
+            downloads: false,
+            terminal: false,
+        };
+        save(&f, p).unwrap();
+        assert_eq!(read(&f), p);
+        assert_eq!(
+            crate::settings_file::read(&f).get("terminal"),
+            json!({"place": "left"})
+        );
+    }
+}

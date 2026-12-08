@@ -160,7 +160,7 @@ pub enum Cmd {
     ShieldClose,
     /// The shield page scrolled to its foot, where the About block is (PR 21).
     ShieldScrollEnd,
-    /// The settings page (Ctrl+,; PR 24): it opens or closes, its "Let Claude act in pages" switch, its Close.
+    /// The settings page (Ctrl+,; PR 24): it opens or closes, its "Let AI act in tabs" switch, its Close.
     Settings,
     SettingsActions,
     SettingsClose,
@@ -250,10 +250,12 @@ pub enum Cmd {
     /// A left click through the window at a logical point (`"x"`, `"y"`), whatever is drawn there: its TouchArea and
     /// callback run as for the person's click, then the pointer leaves the window (review of PR 20). With `"stay":
     /// true` the pointer stays on the point (review of PR 28: a list closed with the pointer still on its button).
+    /// With `"button": "right"` it is a right click (PR 30: the toolbar's menu).
     ClickAt {
         x: i32,
         y: i32,
         stay: bool,
+        right: bool,
     },
     /// The pointer onto the window's point (x, y), logical pixels, resting there (a tooltip comes), no click: it leaves
     /// the window first, as `ext-hover` does (PR 23).
@@ -273,7 +275,7 @@ pub enum Cmd {
     /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
     /// these). The answer's state has `snapshot` with the size and how many colours the shot has.
     Snapshot(String),
-    /// The settings page's switch "Show when Claude works in a page", as its click does (PR 25).
+    /// The settings page's switch "Show when AI works in a page", as its click does (PR 25).
     SettingsGlow,
     /// A key with its modifiers pressed through a window, as the person's fingers do (PR 28): the modifier keys go
     /// down, then the key, then all come up. `"key"` as `ctrl+shift+k`; `"in": "detached"` sends it to the detached
@@ -588,6 +590,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             x: i32::try_from(v["x"].as_i64()?).ok()?,
             y: i32::try_from(v["y"].as_i64()?).ok()?,
             stay: v["stay"].as_bool().unwrap_or(false),
+            right: v["button"].as_str() == Some("right"),
         },
         "hover-at" => Cmd::HoverAt {
             x: i32::try_from(v["x"].as_i64()?).ok()?,
@@ -613,7 +616,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "term-start" => Cmd::TermStart {
             index: i32::try_from(v["index"].as_i64()?)
                 .ok()
-                .filter(|i| (0..=3).contains(i))?,
+                .filter(|i| (0..=4).contains(i))?,
             command: v["command"].as_str().map(str::to_string),
         },
         "detached-pointer" => Cmd::DetachedPointer {
@@ -1575,18 +1578,20 @@ mod tests {
                 Cmd::ClickAt {
                     x: 10,
                     y: -4,
-                    stay: false
+                    stay: false,
+                    right: false
                 }
             ))
         );
         assert_eq!(
-            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":4,"stay":true}"#),
+            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":4,"stay":true,"button":"right"}"#),
             Some((
                 3,
                 Cmd::ClickAt {
                     x: 10,
                     y: 4,
-                    stay: true
+                    stay: true,
+                    right: true
                 }
             ))
         );
@@ -1712,16 +1717,16 @@ mod tests {
         );
         assert_eq!(chord_parts("f13"), None);
         assert_eq!(
-            parse_cmd(r#"{"id":6,"do":"term-start","index":3,"command":"echo hi"}"#),
+            parse_cmd(r#"{"id":6,"do":"term-start","index":4,"command":"echo hi"}"#),
             Some((
                 6,
                 Cmd::TermStart {
-                    index: 3,
+                    index: 4,
                     command: Some("echo hi".into())
                 }
             ))
         );
-        assert_eq!(parse_cmd(r#"{"id":6,"do":"term-start","index":4}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":6,"do":"term-start","index":5}"#), None);
         assert_eq!(
             parse_cmd(r#"{"id":6,"do":"term-key-reset"}"#),
             Some((6, Cmd::TermKeyReset))

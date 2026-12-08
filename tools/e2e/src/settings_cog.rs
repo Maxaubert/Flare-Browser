@@ -372,10 +372,10 @@ pub fn term_start(ctx: &Ctx) -> Result<(), String> {
     // A tab open before the change: left as it is.
     open(&mut run)?;
     let mark = "fb-started-28";
-    run.cmd(json!({"do": "term-start", "index": 3, "command": format!("echo {mark}")}))?;
+    run.cmd(json!({"do": "term-start", "index": 4, "command": format!("echo {mark}")}))?;
     let s = terminal_section(&mut run)?;
     check(
-        settings(&s)["term_start"] == 3 && settings(&s)["term_command"] == format!("echo {mark}"),
+        settings(&s)["term_start"] == 4 && settings(&s)["term_command"] == format!("echo {mark}"),
         &format!("the page shows the custom start ({})", settings(&s)),
         &s,
     )?;
@@ -407,7 +407,7 @@ pub fn term_start(ctx: &Ctx) -> Result<(), String> {
     })?;
     // A command that is not found: it is typed (the shell's error names it), and the shell stays and answers.
     let missing = "fb-no-such-command-28";
-    run.cmd(json!({"do": "term-start", "index": 3, "command": missing}))?;
+    run.cmd(json!({"do": "term-start", "index": 4, "command": missing}))?;
     run.cmd(json!({"do": "term-new-tab"}))?;
     // Two rows name it: the line it was typed on and the shell's error under it.
     run.wait_for(
@@ -422,8 +422,19 @@ pub fn term_start(ctx: &Ctx) -> Result<(), String> {
     run_line(&mut run, "echo fb-still-here", "fb-still-here")?;
     // Shell only again, with a custom command that would print a mark of its own still saved: a new tab runs
     // nothing, given time to have run it.
+    // PR 30: Antigravity is a choice of its own, saved as `agy` (not run here: it would start a real session).
+    let s = run.cmd(json!({"do": "term-start", "index": 3}))?;
+    let saved: Value = std::fs::read_to_string(run.profile().join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    check(
+        saved["terminal_options"]["start_with"] == "agy",
+        &format!("Antigravity is saved ({})", saved["terminal_options"]),
+        &s,
+    )?;
     let plain_mark = "fb-plain-28";
-    run.cmd(json!({"do": "term-start", "index": 3, "command": format!("echo {plain_mark}")}))?;
+    run.cmd(json!({"do": "term-start", "index": 4, "command": format!("echo {plain_mark}")}))?;
     run.cmd(json!({"do": "term-start", "index": 0}))?;
     run.cmd(json!({"do": "term-new-tab"}))?;
     run.wait_for("a fourth tab, plain", SHELL_WAIT, |s| {

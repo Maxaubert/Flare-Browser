@@ -1,9 +1,9 @@
 //! The terminal's settings on the settings page (PR 28): the key that opens and hides the panel, and what a new
-//! terminal tab starts with (the shell only, Claude, Codex or a command of the person's own).
+//! terminal tab starts with (the shell only, Claude, Codex, Antigravity since PR 30, or a command of the person's own).
 //!
 //! Kept in `settings.json` under its own key, `terminal_options`, apart from the dock's `terminal` object (which
-//! the dock writes whole): `toggle_key` (the key's name, as `Ctrl+Shift+K`), `start_with` (`shell`, `claude`, `codex`
-//! or `custom`) and `custom_command`. A missing or broken value keeps its default; a key the settings page would
+//! the dock writes whole): `toggle_key` (the key's name, as `Ctrl+Shift+K`), `start_with` (`shell`, `claude`, `codex`,
+//! `agy` or `custom`) and `custom_command`. A missing or broken value keeps its default; a key the settings page would
 //! refuse is not used.
 
 use fb_tabs::keymap::{self, DEFAULT_TERMINAL_KEY, Key};
@@ -24,15 +24,20 @@ pub enum StartWith {
     Claude,
     /// `codex`, as it is.
     Codex,
+    /// `agy`, Google's Antigravity command line (PR 30, Max: "support agy out of the box"), as it is. On Windows its
+    /// installer puts `agy.exe` in `%LOCALAPPDATA%\agy\bin` on the PATH (seen 2026-12-07), so the shell finds it; when
+    /// it is not installed the shell says so and stays usable.
+    Agy,
     /// The person's own command.
     Custom,
 }
 
 impl StartWith {
-    pub const ALL: [StartWith; 4] = [
+    pub const ALL: [StartWith; 5] = [
         StartWith::Shell,
         StartWith::Claude,
         StartWith::Codex,
+        StartWith::Agy,
         StartWith::Custom,
     ];
 
@@ -41,6 +46,7 @@ impl StartWith {
             StartWith::Shell => "shell",
             StartWith::Claude => "claude",
             StartWith::Codex => "codex",
+            StartWith::Agy => "agy",
             StartWith::Custom => "custom",
         }
     }
@@ -49,13 +55,26 @@ impl StartWith {
         Self::ALL.into_iter().find(|s| s.word() == w)
     }
 
-    /// The number the settings page's choice takes (0 shell, 1 Claude, 2 Codex, 3 custom).
+    /// The number the settings page's choice takes (0 shell, 1 Claude, 2 Codex, 3 Antigravity, 4 custom: the order
+    /// of `SettingsSections.start-labels`).
     pub fn index(self) -> i32 {
         match self {
             StartWith::Shell => 0,
             StartWith::Claude => 1,
             StartWith::Codex => 2,
-            StartWith::Custom => 3,
+            StartWith::Agy => 3,
+            StartWith::Custom => 4,
+        }
+    }
+
+    /// The tool's name for "Starting <name>..." while a new terminal tab waits for it (PR 30); None for the shell.
+    pub fn tool_name(self) -> Option<&'static str> {
+        match self {
+            StartWith::Shell => None,
+            StartWith::Claude => Some("Claude"),
+            StartWith::Codex => Some("Codex"),
+            StartWith::Agy => Some("Antigravity"),
+            StartWith::Custom => Some("your command"),
         }
     }
 
@@ -101,6 +120,7 @@ impl TermPrefs {
             StartWith::Shell => None,
             StartWith::Claude => Some("claude".to_string()),
             StartWith::Codex => Some("codex".to_string()),
+            StartWith::Agy => Some("agy".to_string()),
             StartWith::Custom => Some(clean_command(&self.custom)).filter(|c| !c.is_empty()),
         }
     }
@@ -108,6 +128,14 @@ impl TermPrefs {
     /// The bytes a new tab sends its shell: the command and Enter.
     pub fn start_bytes(&self) -> Option<Vec<u8>> {
         self.command().map(|c| format!("{c}\r").into_bytes())
+    }
+
+    /// What a new tab starts with, with the tool's name for its loading cover (PR 30).
+    pub fn start_cmd(&self) -> Option<crate::term::StartCmd> {
+        self.start_bytes().map(|bytes| crate::term::StartCmd {
+            bytes,
+            name: self.start.tool_name().map(str::to_string),
+        })
     }
 
     /// The key's name as the page shows it.
@@ -177,6 +205,8 @@ mod tests {
         assert_eq!(p.start_bytes(), Some(b"claude\r".to_vec()));
         p.start = StartWith::Codex;
         assert_eq!(p.command().as_deref(), Some("codex"));
+        p.start = StartWith::Agy;
+        assert_eq!(p.start_bytes(), Some(b"agy\r".to_vec()));
         p.start = StartWith::Custom;
         assert_eq!(p.command(), None, "an empty custom command types nothing");
         p.custom = "  aider --model x \r\n".into();
@@ -187,6 +217,23 @@ mod tests {
             Some(b"echo a echo b\r".to_vec()),
             "one line only: a line break cannot run a second command"
         );
+    }
+
+    #[test]
+    fn the_start_names_its_tool_for_the_loading_cover() {
+        let mut p = TermPrefs::default();
+        assert_eq!(p.start_cmd(), None, "the shell only: no start, no cover");
+        p.start = StartWith::Agy;
+        let s = p.start_cmd().expect("a start");
+        assert_eq!(
+            (s.bytes, s.name.as_deref()),
+            (b"agy\r".to_vec(), Some("Antigravity"))
+        );
+        p.start = StartWith::Claude;
+        assert_eq!(p.start_cmd().unwrap().name.as_deref(), Some("Claude"));
+        p.start = StartWith::Custom;
+        p.custom = "aider".into();
+        assert_eq!(p.start_cmd().unwrap().name.as_deref(), Some("your command"));
     }
 
     #[test]
@@ -218,6 +265,27 @@ mod tests {
             assert_eq!(StartWith::from_word(s.word()), Some(s));
         }
         assert_eq!(StartWith::from_index(9), None);
+        assert_eq!(StartWith::from_index(3), Some(StartWith::Agy));
+        assert_eq!(StartWith::from_index(4), Some(StartWith::Custom));
+        // The page's labels are in the same order (`SettingsSections.start-labels`).
+        let ui = include_str!("../ui/settings.slint");
+        let line = ui
+            .lines()
+            .find(|l| l.contains("start-labels:"))
+            .expect("the labels");
+        let order = [
+            "Shell only",
+            "Claude",
+            "Codex",
+            "Antigravity (agy)",
+            "Custom",
+        ];
+        let mut at = 0;
+        for (i, label) in order.iter().enumerate() {
+            let found = line[at..].find(&format!("\"{label}\"")).map(|p| p + at);
+            assert!(found.is_some(), "label {i} {label} in {line}");
+            at = found.unwrap_or(0) + 1;
+        }
     }
 
     #[test]

@@ -91,12 +91,22 @@ pub struct StartOpts {
     pub rows: u16,
 }
 
+/// What a new tab types into its shell first (PR 28), and the tool's name for its loading cover (PR 30; None: no
+/// cover).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartCmd {
+    pub bytes: Vec<u8>,
+    pub name: Option<String>,
+}
+
 /// One terminal tab.
 pub struct TermTab {
     pub id: u64,
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
     writer: Option<JoinHandle<()>>,
+    /// A start command's wait (PR 30): the loading cover shows over the tab until it ends.
+    pub loading: Option<crate::term_ready::Loading>,
 }
 
 /// The shell a tab starts: PowerShell 7 when it is installed, else Windows PowerShell (`fb_shells`). The first
@@ -171,6 +181,7 @@ impl TermTab {
             shared,
             worker: Some(worker),
             writer: Some(writer),
+            loading: None,
         })
     }
 
@@ -196,6 +207,7 @@ impl TermTab {
             }),
             worker: None,
             writer: None,
+            loading: None,
         }
     }
 
@@ -756,7 +768,7 @@ impl Panel {
     /// A new tab in front, its shell starting. `start` (PR 28, the settings page's "New terminal tabs start with") is
     /// typed into the shell as soon as its pipe exists, as if the person typed it first: a command that is not found
     /// leaves the shell's own error and its prompt.
-    pub fn new_tab(&mut self, start: Option<Vec<u8>>) -> Result<(), String> {
+    pub fn new_tab(&mut self, start: Option<StartCmd>) -> Result<(), String> {
         let (cols, rows) = if self.body.0 > 0 && self.body.1 > 0 {
             self.view.dims(self.body.0, self.body.1)
         } else {
@@ -773,13 +785,57 @@ impl Panel {
             },
         )
         .map_err(|e| format!("a terminal tab: {e}"))?;
-        if let Some(bytes) = start {
+        let mut tab = tab;
+        if let Some(s) = start {
+            // A named tool (PR 30): the loading cover shows until it has drawn its first screen.
+            tab.loading = s
+                .name
+                .as_deref()
+                .map(|n| crate::term_ready::Loading::new(&s.bytes, n, Instant::now()));
             // Held by the writer until the shell's pipe exists, then written before anything typed later.
-            tab.write(bytes);
+            tab.write(s.bytes);
         }
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         Ok(())
+    }
+
+    /// Looks at each waiting tab's screen (PR 30, `term_ready`): true when a wait ended.
+    pub fn loading_tick(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        for t in &mut self.tabs {
+            let Some(l) = t.loading.as_mut() else {
+                continue;
+            };
+            let failed = t.shared.ended.load(Ordering::SeqCst) || lk(&t.shared.error).is_some();
+            let (rows, alt) = {
+                let e = lk(&t.shared.emu);
+                let n = e.view_rows();
+                let rows: Vec<String> = (0..n)
+                    .map(|r| e.row_text(i32::try_from(r).unwrap_or(0)))
+                    .collect();
+                (rows, e.mode().alt_screen)
+            };
+            if l.done(&rows, alt, failed, now) {
+                t.loading = None;
+                t.mark_dirty();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The loading cover's text for the tab in front ("" when none).
+    pub fn loading_label(&self) -> String {
+        self.active_tab()
+            .and_then(|t| t.loading.as_ref())
+            .map(crate::term_ready::Loading::label)
+            .unwrap_or_default()
+    }
+
+    /// A tab is waiting for its start command.
+    pub fn any_loading(&self) -> bool {
+        self.tabs.iter().any(|t| t.loading.is_some())
     }
 
     pub fn pick(&mut self, index: usize) {
@@ -1278,6 +1334,8 @@ impl Panel {
                     "ended": t.ended(),
                     "error": t.error(),
                     "title": t.title(),
+                    // Its loading cover (PR 30): the tool's name while it waits.
+                    "loading": t.loading.as_ref().map(|l| l.name.clone()),
                 })
             })
             .collect();

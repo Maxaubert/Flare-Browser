@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Twenty-seven PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 28 on 2026-12-07; PR 26 was dropped the same day). Each one is a branch stacked on the one before it.
+Twenty-nine PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 30 on 2026-12-07; PR 26 was dropped the same day). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -67,6 +67,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 27 | `fix/glow-pointer-caret` | The glow a fade with no opaque bar; Claude's pointer three times bigger; a hidden system caret in the terminal so magnifiers follow typing. |
 | 28 | `feat/settings-cog` | A settings page with sections (General, Terminal, Extensions, Ad blocking) behind one cog in the title bar; the terminal's key remappable; new terminal tabs can start Claude, Codex or a command; one dock button with a list (Right, Bottom, Left, Detached) in place of the four chips. |
 | 29 | `fix/glow-match-ref` | The glow drawn as Max's CSS draws it (checked against Chromium), then twice as big, three times the growth, stronger, still a fade with no solid bar. |
+| 30 | `feat/pins-ai-ready` | The pointer's label at the tooltip's size; toolbar buttons unpinned and pinned back by a right click or the settings page's Toolbar section; no "Claude" in the settings words; Antigravity (`agy`) as a start choice; the AI's terminal tab started in the background at launch, with a loading cover on new tabs. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1633,6 +1634,78 @@ Acceptance checks:
 - Max: the glow while Claude works is clearly bigger and easier to see, looks like his UI Lexicon glow (the same
   colours, spins and soft rings), grows clearly while Claude acts and shrinks between, and shows no solid bar.
 
+### PR 30: `feat/pins-ai-ready`
+
+Base: `fix/glow-match-ref`. Max, 2026-12-07, verbatim: "also the label on the claude cursor is too big the cursor size
+is fine though. also let me right click stuff in the toolbar to pin or unpin them, and there should always be a way to
+pin them back in maybe a toolbar tab in settings for example where i can check off things. never refer to claude in
+settings, dont say let claude act in tabs, instead let ai act in tabs. also support agy out of the box, and when i now
+open the terminal with claude it still shows me the empty terminal then loads claude i want it to have claude open
+immediately when i open the terminal, maybe open it in the background immediately on browser launch and for new tabs
+maybe show a loading icon instead of the blank terminal until its loaded". `agy` is Google's Antigravity CLI. Built
+straight in code (Max: no mockups for this one); headless shots were looked at.
+
+Scope:
+- The pointer's label: `glow::LABEL_SIZE` 1.0, the tooltip's size (it was the arrow's 3x). The arrow and the ripple
+  keep `POINTER_SIZE` 3. The e2e state has `label_size`.
+- Toolbar pins (`toolbar.rs`, `toolbar_glue.rs`): a right click on Downloads or Terminal gives "Unpin from the
+  toolbar" and "Toolbar settings"; on an extension's button "Unpin from the toolbar" and "Manage in Settings"; on the
+  cog only "Toolbar settings" (the cog is never unpinned: it is the way back). The menu is a `ListMenu` over the page
+  under its still, like the bookmark menu. Downloads' and Terminal's pins are saved in `settings.json` under `toolbar`
+  (`{"downloads": true, "terminal": true}`, a missing or broken value pinned); an extension's pin stays in
+  `extensions.json`. Their keys (Ctrl+J, the terminal's key) work with the buttons gone.
+- The settings page has a fifth section, Toolbar (last in the list, so the other sections keep their numbers): a row
+  per tool (the extensions with a button, Downloads, Terminal, Settings) with its icon, a line and a check box; the
+  cog's box is checked and locked.
+- No "Claude" in the settings page's words: "AI in the terminal", "Let AI act in tabs", "Show when AI works in a
+  page". The one exception is the start choice named Claude (the tool's name). A unit test reads every string of
+  `settings.slint`, `extensions.slint` and `shield.slint` and allows only that one.
+- "New terminal tabs start with" adds "Antigravity (agy)" (`settings.json` word `agy`, command `agy`). On this PC
+  `agy` is an `.exe` on `PATH` (`%LOCALAPPDATA%\agy\bin\agy.exe`), so PowerShell finds it as typed. Custom is index 4.
+- The AI ready at once (`term_ready.rs`): when new tabs start a tool, the panel and its first tab are made hidden 1.5 s
+  after launch (`Ctl::prestart_terminal`), at the body size the panel will open at (`Dock::body_when_open`), so the
+  tool draws once at the right size. Nothing is placed or focused, no window is made. The shell-only choice (the
+  default) starts nothing until the first open, as before (spec 10.1, lever 5, now with this exception).
+- A tab that starts a tool shows a cover over its body, a turning ring and "Starting Claude..." (Codex, Antigravity,
+  "your command"), in the docked panel and the detached window, until the tool drew: text below the echoed command,
+  the alternate screen, or a cleared screen redrawn after the echo. The newline after Enter is not enough. A shell that
+  failed shows its error at once; after 15 s the cover goes whatever happened.
+
+Tests:
+- Unit: `glow_window.rs` `the_label_is_a_small_dark_bubble` (changed: 1x bounds, 2x DPI, smaller than the arrow);
+  `toolbar.rs` (5: defaults and round trip, the cog cannot be unpinned, each tool's menu, the rows' order, saving
+  keeps other keys); `shell.rs` `the_toolbar_menu_covers_the_page_and_hands_back_its_pick`; `settings_file.rs`
+  `the_settings_page_names_no_claude`; `term_prefs.rs` (agy's bytes and index, the labels' order,
+  `the_start_names_its_tool_for_the_loading_cover`); `term_ready.rs` (8: the echo word, blank or prompt only is not
+  ready, the newline is not ready, text below is ready, the alternate screen only after the echo, a cleared and
+  redrawn screen, failure and timeout, the echo kept once seen); `dock.rs`
+  `the_body_at_the_next_open_is_the_panel_less_its_header`; `e2e.rs` (the right-button click, term-start 0 to 4).
+- E2E `toolbar-pins` (new): a right click on Terminal opens its menu over the page's still; Unpin takes the button away
+  (the cog stays, the tools' left end moves by one button) and saves it; the terminal's key still works; Downloads'
+  menu opens the Toolbar section, which lists Downloads, Terminal (off) and Settings (on, locked); Terminal's box pins
+  it back (saved), the cog's box does nothing, Downloads' box unpins it; the cog's menu has only "Toolbar settings"
+  and a press outside closes it.
+- E2E `term-ai-ready` (new): with a custom start command that prints after 2.5 s, the panel is made at launch while
+  closed, unfocused and parked, its tab waiting and sized; opened, it shows "Starting your command..." and not the
+  output; the cover goes only once the output row is there; a new tab shows the cover again, then not.
+- E2E changed: `term-glow` (the label's size), `settings-cog` (Antigravity saved as `agy`, custom at index 4).
+
+Known gaps:
+- No e2e right-clicks an extension's button: only its menu's rows are unit-tested (`toolbar.rs`).
+- The readiness rule looks for the command's first word on screen. A prompt that already holds that word (a home
+  folder named `claude`) makes the echo count early; the rule then still waits for text below it.
+- A tool that draws nothing for 15 s loses its cover then. Keys typed while the cover shows go to the shell, which
+  passes them to the tool once it runs.
+- The background start runs the person's PowerShell profile at launch, 1.5 s after the window shows, while the first
+  page loads.
+- `layout-small` failed once in a batch run ("the bar's text one letter shorter") and passed alone, on the same build.
+
+Acceptance checks:
+- The gates of build rule 11 pass, with `toolbar-pins` and `term-ai-ready` in the suite.
+- Max: the pointer's label is the tooltip's size and the arrow is unchanged; a right click unpins a toolbar button and
+  the Toolbar section pins it back; the settings page never says Claude except the start choice; Antigravity starts
+  from the choice; with Claude as the choice, the first Ctrl+` after launch shows Claude ready, and a new tab shows the
+  cover instead of the empty shell.
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1661,7 +1734,11 @@ Acceptance checks:
   take them from every page: Max to say if they should be refused too (review of PR 28, 3). A panel too narrow for
   "+" (under 100 px of header slot) has no New-tab control, and the Hide chip is gone (the close button and the key
   remain): Max to say if that stands.
-
+- PR 30: the Toolbar section, the toolbar menus and the loading cover were built in code, not through mockups: Max to
+  say if the look stands. The start choice is still named "Claude" on the settings page (the tool's name, the one
+  "Claude" left there): Max to say if it should read otherwise. The pointer's label is now exactly the tooltip's size
+  (`glow::LABEL_SIZE` 1.0). Toolbar is the last section of the settings page. The background start begins 1.5 s after
+  launch (`PRESTART_AFTER`).
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 

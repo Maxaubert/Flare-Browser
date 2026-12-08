@@ -13,12 +13,12 @@ import { FindBar } from "find.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
-import { SettingsPage, SettingsNav, SettingsSections } from "settings.slint";
+import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settings.slint";
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel, TermTabItem } from "term.slint";
 import { OmniBar } from "omni.slint";
 
-export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, TermTabItem, ExtButtonItem, ExtRowItem }
+export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, TermTabItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { Motion, Theme } from "theme.slint";
 
@@ -219,15 +219,17 @@ export component AppWindow inherits Window {
     // The extensions (PR 9): the toolbar buttons, the extensions page, its prompt and its rows.
     in property <[ExtButtonItem]> ext-buttons;
     in property <bool> extensions-open;
-    // The settings page (PR 24, Ctrl+,) and its switch: Claude in the terminal may act in pages.
+    // The settings page (PR 24, Ctrl+,) and its switch: the AI in the terminal may act in pages.
     in property <bool> settings-open;
     in property <bool> helper-actions: true;
     in property <bool> helper-glow: true;
     // The settings page's sections (PR 28): the extensions and shield pages are two of them, so it shows while any of
-    // the three is open. `settings-sub` is the settings page's own section (0 General, 1 Terminal).
+    // the three is open. `settings-sub` is the settings page's own section (0 General, 1 Terminal, 2 Toolbar since
+    // PR 30); in the list Toolbar is the fifth (4), after the two pages.
     in-out property <int> settings-sub: 0;
     out property <bool> settings-any: root.settings-open || root.shield-open || root.extensions-open;
-    out property <int> settings-current: root.shield-open ? 3 : root.extensions-open ? 2 : root.settings-sub;
+    out property <int> settings-current: root.shield-open ? 3 : root.extensions-open ? 2
+        : root.settings-sub == 2 ? 4 : root.settings-sub;
     // The section list along the top when the page area is narrow, else a column at its left.
     out property <bool> settings-across: page.width < SettingsSections.across-below;
     property <length> section-x: root.settings-any && !root.settings-across ? SettingsSections.column-w : 0px;
@@ -253,7 +255,8 @@ export component AppWindow inherits Window {
     callback start-picked(int);
     callback command-edited(string);
     callback command-done(string);
-    // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking), and the title bar's cog.
+    // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the title
+    // bar's cog.
     callback settings-section(int);
     callback settings-clicked();
     // The terminal key's Change button (window coordinates), for the e2e.
@@ -307,6 +310,31 @@ export component AppWindow inherits Window {
     out property <length> cog-w: tools.cog-w;
     out property <length> cog-h: tools.cog-h;
     out property <length> window-buttons-x: buttons.absolute-position.x;
+    // The toolbar's pins (PR 30): Downloads and Terminal shown, a right click on a tool (0 Downloads, 1 Terminal,
+    // 2 the cog, 100 + i an extension's button, with its box), the menu it opens ("" rows: closed) and its place,
+    // and a row picked or the menu dismissed. The Downloads and Terminal buttons' boxes, for the e2e.
+    in property <bool> show-downloads: true;
+    in property <bool> show-terminal: true;
+    callback tool-menu(int, length, length, length, length);
+    in property <[string]> tool-menu-items;
+    in property <length> tool-menu-x;
+    in property <length> tool-menu-y;
+    callback tool-menu-picked(int);
+    callback tool-menu-dismissed();
+    out property <length> dl-btn-x: tools.dl-x;
+    out property <length> dl-btn-y: tools.dl-y;
+    out property <length> dl-btn-w: tools.dl-w;
+    out property <length> term-btn-x: tools.term-x;
+    out property <length> term-btn-y: tools.term-y;
+    out property <length> term-btn-w: tools.term-w;
+    // The settings page's Toolbar section (PR 30): its rows, a row's box flipped, and the first box's place and the
+    // step to the next (window coordinates), for the e2e's clicks.
+    in property <[ToolbarItem]> toolbar-items;
+    callback toolbar-toggled(int);
+    out property <length> toolbar-check-x: settings.check-x;
+    out property <length> toolbar-check-y: settings.check-y;
+    out property <length> toolbar-check-w: settings.check-w;
+    out property <length> toolbar-row-step: settings.row-step;
     out property <LayoutFacts> layout-facts: {
         side-right: side.width,
         tab-list-h: side.list-h,
@@ -394,6 +422,8 @@ export component AppWindow inherits Window {
     in-out property <string> term-find-query;
     in property <string> term-find-readout;
     in property <string> term-status;
+    // The terminal's loading cover (PR 30): "Starting <tool>...", "" for none.
+    in property <string> term-loading;
     in property <length> page-box-x;
     in property <length> page-box-y;
     in property <length> page-box-w: 100px;
@@ -726,6 +756,9 @@ export component AppWindow inherits Window {
                         ext-buttons: root.ext-buttons;
                         settings-open: root.settings-any;
                         settings => { root.settings-clicked(); }
+                        show-downloads: root.show-downloads;
+                        show-terminal: root.show-terminal;
+                        tool-menu(i, x, y, w, h) => { root.tool-menu(i, x, y, w, h); }
                         ext-action(i, x, y, w, h) => { root.ext-action(i, x, y, w, h); }
                         terminal => { root.terminal-clicked(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
@@ -912,6 +945,8 @@ export component AppWindow inherits Window {
                         helper-actions-toggled => { root.helper-actions-toggled(); }
                         helper-glow: root.helper-glow;
                         helper-glow-toggled => { root.helper-glow-toggled(); }
+                        toolbar-items: root.toolbar-items;
+                        toolbar-toggled(i) => { root.toolbar-toggled(i); }
                         close => { root.settings-close(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
@@ -958,6 +993,7 @@ export component AppWindow inherits Window {
                     find-query <=> root.term-find-query;
                     find-readout: root.term-find-readout;
                     status: root.term-status;
+                    loading: root.term-loading;
                     key(t, c, s, a) => { return root.term-key(t, c, s, a); }
                     pick-tab(i) => { root.term-pick-tab(i); }
                     close-tab(i) => { root.term-close-tab(i); }
@@ -1018,6 +1054,17 @@ export component AppWindow inherits Window {
         items: root.bookmark-menu-items;
         picked(i) => { root.bookmark-menu-picked(i); }
         dismissed => { root.bookmark-menu-dismissed(); }
+    }
+
+    // The toolbar's menu (PR 30): a right click on a tool. It reaches over the page, so the page is under its still.
+    if root.tool-menu-items.length > 0: ListMenu {
+        width: root.width;
+        height: root.height;
+        at-x: root.tool-menu-x;
+        at-y: root.tool-menu-y;
+        items: root.tool-menu-items;
+        picked(i) => { root.tool-menu-picked(i); }
+        dismissed => { root.tool-menu-dismissed(); }
     }
 
     if root.menu-open: TabMenu {
