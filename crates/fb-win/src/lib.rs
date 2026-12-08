@@ -23,6 +23,8 @@ pub mod names;
 pub mod paths;
 pub mod popup_look;
 pub mod private_file;
+#[cfg(windows)]
+pub mod proc_watch;
 pub mod resize_edges;
 pub mod session_end;
 pub mod shell_open;

@@ -833,6 +833,8 @@ impl Ctl {
             if text == "\u{1b}" && !ctrl && !shift && !alt {
                 // Escape closes the AI's menu or stops its turn (no stop hook comes then): the quick bar sends again.
                 self.quick.escaped();
+                // Nor is a send after it "Queued" behind a turn that no longer runs.
+                self.helper.turn_on = false;
             }
         }
         if panel.find_open && !was_find {

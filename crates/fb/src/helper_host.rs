@@ -132,12 +132,12 @@ fn save_helper_switch(settings: &Path, key: &str, on: bool) -> Result<(), String
     crate::settings_file::update(settings, "helper", helper)
 }
 
-/// The requests that do not count as Claude at work: the hooks' own (`hello`, `page`, `turn`, `question`, `notice`)
-/// and the reply card (`card`), which is no work on a page.
+/// The requests that do not count as Claude at work: the hooks' own (`hello`, `page`, `turn`, `question`, `notice`),
+/// the MCP server's `session` and the reply card (`card`), which is no work on a page.
 fn quiet(method: &str) -> bool {
     matches!(
         method,
-        "hello" | "page" | "turn" | "card" | "question" | "notice"
+        "hello" | "page" | "turn" | "card" | "question" | "notice" | "session"
     )
 }
 
@@ -702,6 +702,10 @@ impl Ctl {
                 self.helper_notice(params);
                 helper::answer_ok(json!({}))
             }
+            "session" => match self.helper_session(params) {
+                Ok(()) => helper::answer_ok(json!({})),
+                Err(e) => helper::answer_err(&e),
+            },
             "tabs" => helper::answer_ok(json!({ "tabs": self.helper_tabs() })),
             "page_text" | "screenshot" => {
                 let tab = match self.helper_front(front, internal) {
@@ -1515,7 +1519,7 @@ mod tests {
     /// PR 25: the hook's own requests are not Claude at work; the requests answered at once grow the glow a moment.
     #[test]
     fn which_requests_count_as_work() {
-        for m in ["hello", "page", "turn"] {
+        for m in ["hello", "page", "turn", "session"] {
             assert!(quiet(m), "{m}");
         }
         for m in ["snapshot", "click", "page_text", "screenshot", "navigate"] {

@@ -3,9 +3,11 @@
 //!
 //! The text is written into the terminal tab as one bracketed paste, then Enter apart a moment later, so the AI
 //! tool's input box reads the Enter as a submit and not as a new line in the paste. It is written only when all hold:
-//! the tab is there, has not ended and is not starting its tool; the program asked for bracketed paste (DECSET 2004:
-//! Claude Code does, a bare shell prompt does not, so the text never runs as a shell command); and no permission
-//! prompt or question menu waits (the helper's hooks say so). Else a card says why.
+//! the tab is there, has not ended and is not starting its tool; a Claude Code session runs in it (the helper's MCP
+//! server, which Claude Code starts and which ends with it, said it runs in this tab and still runs); the program asked
+//! for bracketed paste (DECSET 2004); and no permission prompt or question menu waits (the helper's hooks say so).
+//! Else a card says why. Bracketed paste alone is no proof of Claude: bash, zsh, fish and Python's prompt turn it on
+//! too, and there an Enter would run the text as a command.
 
 use std::time::Duration;
 
@@ -24,16 +26,21 @@ pub const START_NAME: &str = "Claude";
 /// How long after an "Other" pick its text goes (the picker opens its field first).
 pub const OTHER_AFTER: Duration = Duration::from_millis(150);
 
+/// Whether the question card's picks were checked against a live Claude Code: that a digit both selects and submits
+/// an option in its picker, and that Other is the number after the options. Not yet (docs/quick-message.md 2.3): until
+/// it is, a question card offers no picks, only "Open terminal".
+pub const PICKER_KEYS_CONFIRMED: bool = false;
+
 /// The key a question card's pick types into Claude Code's picker: the option's number, 1 to 9 (the picker's own
-/// number keys; checked against the hooks reference only, not a live Claude Code). None for any other number.
+/// number keys, see [`PICKER_KEYS_CONFIRMED`]). None for any other number.
 pub fn pick_key(n: usize) -> Option<Vec<u8>> {
     (1..=9)
         .contains(&n)
         .then(|| vec![b'0' + u8::try_from(n).unwrap_or(0)])
 }
 
-/// A question card may type its pick: a question menu waits, and the tab in front is there, not starting and not
-/// ended, with the AI tool's bracketed paste on (so a digit never lands in a bare shell).
+/// A question card may type its pick: a question menu waits, and the tab in front is ready (a Claude Code session
+/// runs in it, with bracketed paste on), so a digit never lands in a bare shell.
 pub fn may_pick(t: &TabFacts, s: &SessionFacts) -> bool {
     s.waiting && ready(t)
 }
@@ -55,6 +62,8 @@ pub struct TabFacts {
     pub loading: bool,
     /// The program in it asked for bracketed paste.
     pub bracketed: bool,
+    /// A Claude Code session runs in it: the helper's MCP server said so and still runs (`Panel::ai_started`).
+    pub live: bool,
 }
 
 /// What the rest of the window knows of the session.
@@ -68,14 +77,24 @@ pub struct SessionFacts {
 
 /// The tab can take the paste now.
 pub fn ready(t: &TabFacts) -> bool {
-    t.tab && !t.ended && !t.loading && t.bracketed
+    t.tab && !t.ended && !t.loading && t.live && t.bracketed
+}
+
+/// The card's "Start Claude" may type the start command into the tab's shell: a live tab with no session and no
+/// tool starting, and no program in it that asked for bracketed paste (that may be Claude whose helper is not
+/// connected, which would take the word as a prompt).
+pub fn may_type_start(t: &TabFacts) -> bool {
+    t.tab && !t.ended && !t.loading && !t.live && !t.bracketed
 }
 
 /// Why a text was not sent: the card the window shows, with its one button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A shell with no AI tool in it (the tool exited, or another program runs): "Start Claude".
+    /// A shell with no AI tool in it (the tool exited): "Start Claude".
     NotRunning,
+    /// A program that asked for bracketed paste runs, but no Claude Code session said it runs there (another program,
+    /// a shell such as bash that turns bracketed paste on, or Claude started without the helper): "Open terminal".
+    NotLinked,
     /// A permission prompt or question waits in the terminal: "Open terminal".
     Waiting,
 }
@@ -104,24 +123,26 @@ pub fn decide(t: &TabFacts, s: &SessionFacts) -> Verdict {
     if s.waiting {
         return Verdict::Refuse(Refusal::Waiting);
     }
-    if !t.bracketed {
-        return Verdict::Refuse(Refusal::NotRunning);
+    match (t.live, t.bracketed) {
+        (true, true) => Verdict::Send { queued: s.busy },
+        // Claude Code runs but has not drawn its input box yet.
+        (true, false) => Verdict::Hold,
+        (false, true) => Verdict::Refuse(Refusal::NotLinked),
+        (false, false) => Verdict::Refuse(Refusal::NotRunning),
     }
-    Verdict::Send { queued: s.busy }
 }
 
 /// One look at a held text, `held` after it was held: write it, keep holding, or give up with a card. The tool may
-/// turn bracketed paste on a moment after its first screen, so a tab that is ready but has no bracketed paste is
-/// waited for too, up to [`HOLD_MAX`]. A tab that went away while held is not started again.
+/// say it runs, or turn bracketed paste on, a moment after its first screen, so a tab that is not ready yet is waited
+/// for, up to [`HOLD_MAX`]. A tab that went away while held is not started again.
 pub fn held(t: &TabFacts, s: &SessionFacts, held: Duration) -> Verdict {
     match decide(t, s) {
         Verdict::Send { queued } => Verdict::Send { queued },
         Verdict::Refuse(Refusal::Waiting) => Verdict::Refuse(Refusal::Waiting),
         Verdict::Start => Verdict::Refuse(Refusal::NotRunning),
-        Verdict::Hold | Verdict::Refuse(Refusal::NotRunning) if held < HOLD_MAX => Verdict::Hold,
-        Verdict::Hold | Verdict::Refuse(Refusal::NotRunning) => {
-            Verdict::Refuse(Refusal::NotRunning)
-        }
+        _ if held < HOLD_MAX => Verdict::Hold,
+        Verdict::Refuse(why) => Verdict::Refuse(why),
+        Verdict::Hold => Verdict::Refuse(Refusal::NotRunning),
     }
 }
 
@@ -134,6 +155,7 @@ mod tests {
         ended: false,
         loading: false,
         bracketed: true,
+        live: true,
     };
     const IDLE: SessionFacts = SessionFacts {
         waiting: false,
@@ -169,10 +191,40 @@ mod tests {
     fn a_bare_shell_never_gets_the_text() {
         let shell = TabFacts {
             bracketed: false,
+            live: false,
             ..READY
         };
         assert!(!ready(&shell));
         assert_eq!(decide(&shell, &IDLE), Verdict::Refuse(Refusal::NotRunning));
+        assert!(may_type_start(&shell));
+    }
+
+    /// Review of PR 34: bash (readline 8.1+), zsh, fish and Python's prompt turn bracketed paste on too, so a WSL
+    /// tab back at its bash prompt after Claude exited must not get the text, nor the start command.
+    #[test]
+    fn a_shell_with_bracketed_paste_but_no_session_never_gets_the_text() {
+        let bash = TabFacts {
+            live: false,
+            ..READY
+        };
+        assert!(!ready(&bash));
+        assert_eq!(decide(&bash, &IDLE), Verdict::Refuse(Refusal::NotLinked));
+        let busy = SessionFacts { busy: true, ..IDLE };
+        assert_eq!(decide(&bash, &busy), Verdict::Refuse(Refusal::NotLinked));
+        let waiting = SessionFacts {
+            waiting: true,
+            ..IDLE
+        };
+        assert!(!may_pick(&bash, &waiting));
+        assert!(!may_type_start(&bash));
+        // Claude Code runs (its server said so) but has not turned bracketed paste on yet: held, not refused.
+        let starting = TabFacts {
+            bracketed: false,
+            ..READY
+        };
+        assert_eq!(decide(&starting, &IDLE), Verdict::Hold);
+        assert!(!may_type_start(&starting));
+        assert!(!may_type_start(&READY));
     }
 
     #[test]
@@ -193,12 +245,15 @@ mod tests {
         };
         assert_eq!(decide(&ended, &IDLE), Verdict::Start);
         assert!(!ready(&ended));
+        assert!(!may_type_start(&ended));
         let loading = TabFacts {
             loading: true,
             bracketed: false,
+            live: false,
             ..READY
         };
         assert_eq!(decide(&loading, &IDLE), Verdict::Hold);
+        assert!(!may_type_start(&loading));
         assert!(!ready(&TabFacts {
             loading: true,
             ..READY
@@ -237,6 +292,7 @@ mod tests {
         let loading = TabFacts {
             loading: true,
             bracketed: false,
+            live: false,
             ..READY
         };
         assert_eq!(held(&loading, &IDLE, s), Verdict::Hold);
@@ -246,6 +302,12 @@ mod tests {
             ..READY
         };
         assert_eq!(held(&early, &IDLE, s), Verdict::Hold);
+        // Bracketed paste on, but its session has not said it runs yet: still held.
+        let unlinked = TabFacts {
+            live: false,
+            ..READY
+        };
+        assert_eq!(held(&unlinked, &IDLE, s), Verdict::Hold);
         assert_eq!(held(&READY, &IDLE, s), Verdict::Send { queued: false });
         // The wait is over: the card.
         assert_eq!(
@@ -254,6 +316,19 @@ mod tests {
         );
         assert_eq!(
             held(&loading, &IDLE, HOLD_MAX),
+            Verdict::Refuse(Refusal::NotRunning)
+        );
+        assert_eq!(
+            held(&unlinked, &IDLE, HOLD_MAX),
+            Verdict::Refuse(Refusal::NotLinked)
+        );
+        let shell = TabFacts {
+            bracketed: false,
+            live: false,
+            ..READY
+        };
+        assert_eq!(
+            held(&shell, &IDLE, HOLD_MAX),
             Verdict::Refuse(Refusal::NotRunning)
         );
         // The tab went away: not started again.

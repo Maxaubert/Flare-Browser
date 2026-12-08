@@ -152,6 +152,13 @@ impl CardModel {
                 "The terminal has only a shell, so your message was not sent there.",
                 Some(CardAction::StartClaude),
             ),
+            Refusal::NotLinked => Self::notice(
+                Mood::Sad,
+                "Claude is not connected",
+                "Another program runs in the terminal, or Claude was started without Flare Browser. Your message was \
+                 not sent.",
+                Some(CardAction::OpenTerminal),
+            ),
         }
     }
 
@@ -306,6 +313,12 @@ impl CardModel {
     }
 }
 
+/// The notification hook's `params` say Claude is idle at its prompt: no turn runs (an interrupted one has no stop
+/// hook) and no menu waits.
+fn ends_turn(params: &serde_json::Value) -> bool {
+    params["kind"] == "idle_prompt"
+}
+
 /// A markdown line as plain text for a title or verdict: its heading, quote or list mark and its bold marks gone.
 fn plain_line(l: &str) -> &str {
     l.trim()
@@ -383,6 +396,8 @@ impl QuickUi {
         self.waiting = false;
         self.bar_turn = false;
         self.carded = false;
+        // The texts queued behind this turn become prompts now.
+        self.bar.stopped(Instant::now());
         card
     }
 
@@ -420,7 +435,7 @@ impl QuickUi {
     /// so this ends a wait it left). Other kinds change nothing.
     fn notice(&mut self, params: &serde_json::Value) -> Option<CardModel> {
         let kind = params["kind"].as_str().unwrap_or_default();
-        if kind == "idle_prompt" {
+        if ends_turn(params) {
             self.waiting = false;
             return None;
         }
@@ -669,7 +684,9 @@ impl Ctl {
             return false;
         };
         // Its prompt hook will say the turn came from the bar (the note asks for the card).
-        self.quick.bar.sent(text, Instant::now());
+        self.quick
+            .bar
+            .sent(text, Instant::now(), self.helper.turn_on);
         self.quick.sent.push(text.to_string());
         if self.quick.sent.len() > SENT_KEPT {
             self.quick.sent.remove(0);
@@ -791,8 +808,31 @@ impl Ctl {
         Ok(())
     }
 
+    /// The helper's `session` request: its MCP server (`pid`), started by a Claude Code session in terminal tab `term`
+    /// (its `FB_TERM_ID`), runs. The bar sends to that tab for as long as the process runs.
+    pub(crate) fn helper_session(&mut self, params: &serde_json::Value) -> Result<(), String> {
+        let (term, pid) = crate::helper::session_params(params).ok_or("give term and pid")?;
+        let known = self
+            .term
+            .panel
+            .as_mut()
+            .is_some_and(|p| p.ai_started(term, pid));
+        if !known {
+            return Err("no such terminal tab or process".to_string());
+        }
+        log::info!("an AI session runs in terminal tab {term}");
+        // A text held for this session may go now.
+        self.quick_hold_tick();
+        self.write_state();
+        Ok(())
+    }
+
     /// The helper's `notice` request: see [`QuickUi::notice`].
     pub(crate) fn helper_notice(&mut self, params: &serde_json::Value) {
+        if ends_turn(params) {
+            // An interrupted turn has no stop hook: Claude idle ends it, so a send is not "Queued" for nothing.
+            self.helper.turn_on = false;
+        }
         match self.quick.notice(params) {
             Some(c) => self.show_card(c),
             None => self.write_state(),
@@ -809,16 +849,23 @@ impl Ctl {
                 }
             }
             CardAction::StartClaude => {
-                let started = match self.quick_start_cmd() {
-                    Some(start) => {
-                        let typed = self
-                            .term
-                            .panel
-                            .as_mut()
-                            .is_some_and(|p| p.start_in_front(start.clone()));
-                        typed || self.start_terminal_hidden(start)
+                let (tab, _) = self.quick_facts();
+                let started = if tab.tab && !tab.ended && !quick_send::may_type_start(&tab) {
+                    // Since the card came, the tool started (or is starting, or a program with bracketed paste
+                    // runs): the start command would land in its input box as a prompt. The text waits for it.
+                    true
+                } else {
+                    match self.quick_start_cmd() {
+                        Some(start) => {
+                            let typed = self
+                                .term
+                                .panel
+                                .as_mut()
+                                .is_some_and(|p| p.start_in_front(start.clone()));
+                            typed || self.start_terminal_hidden(start)
+                        }
+                        None => false,
                     }
-                    None => false,
                 };
                 match self.quick.refused.take() {
                     Some(text) if started => self.quick_hold(&text),
@@ -920,6 +967,10 @@ mod tests {
         assert_eq!(c.action.map(CardAction::label), Some("Start Claude"));
         assert_eq!(c.to_json()["action"], "Start Claude");
         assert_eq!(c.to_json()["kind"], "notice");
+        // A program with bracketed paste but no session: nothing is typed into it, the terminal opens.
+        let c = CardModel::refused(Refusal::NotLinked);
+        assert_eq!(c.title, "Claude is not connected");
+        assert_eq!(c.action, Some(CardAction::OpenTerminal));
     }
 
     #[test]
@@ -985,7 +1036,7 @@ mod tests {
             None
         );
         // The bar's prompt with no show_card: the card from the last message.
-        q.bar.sent("find a cable", t0);
+        q.bar.sent("find a cable", t0, false);
         assert!(q.turn_start(Some(&crate::helper::prompt_key("find a cable")), t0));
         let c = q
             .turn_stop(&serde_json::json!({"phase": "stop", "message": "Kjell, 189 kr."}))
@@ -998,7 +1049,7 @@ mod tests {
             None
         );
         // The bar's prompt with show_card: no second card.
-        q.bar.sent("again", t0);
+        q.bar.sent("again", t0, false);
         assert!(q.turn_start(Some("again"), t0));
         q.carded = true;
         assert_eq!(
@@ -1006,7 +1057,7 @@ mod tests {
             None
         );
         // A continued turn's stop of a bar turn with no card: none either (the first stop made it).
-        q.bar.sent("third", t0);
+        q.bar.sent("third", t0, false);
         assert!(q.turn_start(Some("third"), t0));
         assert_eq!(
             q.turn_stop(&serde_json::json!({"phase": "stop", "again": true})),
@@ -1057,6 +1108,8 @@ mod tests {
         assert!(!q.waiting);
         // Claude idle after its reply: no wait, no card (a send goes into an idle prompt).
         let idle = serde_json::json!({"kind": "idle_prompt", "message": "Claude is waiting for your input"});
+        // It also ends the turn the glue keeps (`helper.turn_on`); the others do not.
+        assert!(ends_turn(&idle) && !ends_turn(&perm));
         assert_eq!(q.notice(&idle), None);
         assert!(!q.waiting);
         // An interrupted turn has no stop hook: Claude idle ends the wait it left, with no card.

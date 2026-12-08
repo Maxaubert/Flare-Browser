@@ -174,6 +174,14 @@ fn transcript_tail(path: &str) -> Option<String> {
 /// The MCP server: JSON-RPC, one message per line, on stdin and stdout, until stdin ends.
 pub fn mcp() -> u8 {
     let link = Link::from_env();
+    // The app is told this process runs in its terminal tab: it lives exactly as long as the Claude Code session that
+    // started it, which is the quick message bar's proof that Claude (not a bare shell) runs there.
+    if let Some(l) = &link {
+        let term = std::env::var(names::ENV_TERM_ID).ok();
+        if let Some(params) = helper::session_request(term.as_deref(), std::process::id()) {
+            let _ = l.ask("session", params, HOOK_WAIT);
+        }
+    }
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut out = std::io::stdout().lock();

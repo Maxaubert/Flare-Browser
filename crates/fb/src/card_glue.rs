@@ -178,10 +178,17 @@ fn body_blocks(body: &str) -> Vec<CardBlock> {
         .collect()
 }
 
-/// Whether the question card's options may type into the terminal: one question, one choice (the picker's number
-/// keys; several questions or a multi-choice one are answered in the terminal).
+/// Whether the question card's options may type into the terminal: only once the picker's keys are confirmed on a
+/// live Claude Code ([`quick_send::PICKER_KEYS_CONFIRMED`]); until then the card shows "Open terminal" only.
 fn pickable(card: &CardModel) -> bool {
-    card.kind == CardKind::Question
+    pickable_with(card, quick_send::PICKER_KEYS_CONFIRMED)
+}
+
+/// [`pickable`] with the keys `confirmed` or not: one question, one choice (the picker's number keys; several
+/// questions or a multi-choice one are answered in the terminal).
+fn pickable_with(card: &CardModel, confirmed: bool) -> bool {
+    confirmed
+        && card.kind == CardKind::Question
         && card.questions.len() == 1
         && !card.questions[0].multi
         && card.questions[0].options.len() < 9
@@ -189,7 +196,11 @@ fn pickable(card: &CardModel) -> bool {
 
 /// The Other option's number in the picker (after the options), when the card offers it.
 fn other_number(card: &CardModel) -> Option<usize> {
-    pickable(card).then(|| card.questions[0].options.len() + 1)
+    other_number_with(card, quick_send::PICKER_KEYS_CONFIRMED)
+}
+
+fn other_number_with(card: &CardModel, confirmed: bool) -> Option<usize> {
+    pickable_with(card, confirmed).then(|| card.questions[0].options.len() + 1)
 }
 
 /// The card's place on the screen (device px) for a page area at `page` (x, y, w, h, on the screen), a card of
@@ -712,8 +723,8 @@ impl Ctl {
         self.write_state();
     }
 
-    /// Other's text: its number opens the picker's own field, then the text goes as one paste and Enter apart (the
-    /// key sequence of Claude Code's picker is not checked live).
+    /// Other's text: its number opens the picker's own field, then the text goes as one paste and Enter apart (only
+    /// once the picker's keys are confirmed, [`quick_send::PICKER_KEYS_CONFIRMED`]).
     fn card_other(&mut self, text: &str) {
         let Some(n) = self.quick.card.as_ref().and_then(other_number) else {
             return;
@@ -941,10 +952,11 @@ mod tests {
 
     #[test]
     fn only_one_single_choice_question_types_its_pick() {
+        let pickable = |c: &CardModel| pickable_with(c, true);
         assert!(pickable(&question(3, false)));
-        assert_eq!(other_number(&question(3, false)), Some(4));
+        assert_eq!(other_number_with(&question(3, false), true), Some(4));
         assert!(!pickable(&question(3, true)));
-        assert_eq!(other_number(&question(3, true)), None);
+        assert_eq!(other_number_with(&question(3, true), true), None);
         let mut two = question(2, false);
         two.questions.push(two.questions[0].clone());
         assert!(!pickable(&two));
@@ -953,6 +965,13 @@ mod tests {
         let mut reply = question(2, false);
         reply.kind = CardKind::Reply;
         assert!(!pickable(&reply));
+        // Until the picker's keys are confirmed on a live Claude Code, no card types a pick.
+        assert!(!pickable_with(&question(3, false), false));
+        assert_eq!(other_number_with(&question(3, false), false), None);
+        assert_eq!(
+            super::pickable(&question(3, false)),
+            quick_send::PICKER_KEYS_CONFIRMED
+        );
     }
 
     #[test]

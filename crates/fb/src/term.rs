@@ -54,6 +54,8 @@ fn count_burst(emu: &mut Emulator) {
 const FIND_REFRESH_GAP: Duration = Duration::from_millis(200);
 /// The rows of the screen the e2e state carries (the last ones of the live screen).
 const STATE_ROWS: usize = 60;
+/// The most AI sessions a tab keeps watched (`Panel::ai_started`).
+const AI_KEPT: usize = 4;
 /// After a shell exits on its own, how long its last output has to arrive before the console host is closed.
 const EXIT_GRACE: Duration = Duration::from_millis(150);
 /// A shell that fails within this time of its start failed to start (a broken profile script): its tab stays.
@@ -127,6 +129,10 @@ pub struct TermTab {
     writer: Option<JoinHandle<()>>,
     /// A start command's wait (PR 30): the loading cover shows over the tab until it ends.
     pub loading: Option<crate::term_ready::Loading>,
+    /// The helper's MCP servers that said they run in this tab (the `session` request). Each lives exactly as long as
+    /// the Claude Code session that started it, so one still running means Claude runs in this tab
+    /// (docs/quick-message.md 2.1).
+    ai: Vec<fb_win::proc_watch::ProcWatch>,
 }
 
 /// The shell a tab starts: PowerShell 7 when it is installed, else Windows PowerShell (`fb_shells`). The first
@@ -202,6 +208,7 @@ impl TermTab {
             worker: Some(worker),
             writer: Some(writer),
             loading: None,
+            ai: Vec::new(),
         })
     }
 
@@ -234,6 +241,7 @@ impl TermTab {
             worker: None,
             writer: None,
             loading: None,
+            ai: Vec::new(),
         };
         (tab, rx)
     }
@@ -1126,14 +1134,38 @@ impl Panel {
                 ended: t.ended(),
                 loading: t.loading.is_some(),
                 bracketed: t.emu().mode().bracketed_paste,
+                live: t.ai.iter().any(fb_win::proc_watch::ProcWatch::alive),
             },
         }
     }
 
+    /// The helper's MCP server `pid` says it runs in tab `id` (its `FB_TERM_ID`): Claude Code runs there for as long
+    /// as that process does. Ended ones are dropped. False when there is no such tab or the process is gone.
+    pub fn ai_started(&mut self, id: u64, pid: u32) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && !t.ended()) else {
+            return false;
+        };
+        tab.ai.retain(fb_win::proc_watch::ProcWatch::alive);
+        if tab.ai.iter().any(|w| w.pid() == pid) {
+            return true;
+        }
+        match fb_win::proc_watch::ProcWatch::open(pid) {
+            Some(w) => {
+                // A few at most (Claude started inside Claude); a flood of requests cannot grow it.
+                if tab.ai.len() >= AI_KEPT {
+                    tab.ai.remove(0);
+                }
+                tab.ai.push(w);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The quick message bar's text into the tab in front, as one bracketed paste with no Enter (the caller sends
-    /// [`crate::quick_send::SUBMIT`] a moment later, [`Panel::send_enter`]): only to a program that asked for
-    /// bracketed paste, in a tab that is not starting or ended (`quick_send::ready`), so the text can never run as a
-    /// shell command. The selection ends and the view comes back to the prompt, as typing does. Gives the tab's id.
+    /// [`crate::quick_send::SUBMIT`] a moment later, [`Panel::send_enter`]): only to a Claude Code session that runs in
+    /// the tab ([`Panel::ai_started`]) and asked for bracketed paste, in a tab that is not starting or ended
+    /// (`quick_send::ready`), so the text can never run as a shell command. The selection ends and the view comes back to the prompt, as typing does. Gives the tab's id.
     pub fn send_text(&mut self, text: &str) -> Option<u64> {
         if !crate::quick_send::ready(&self.send_facts()) {
             return None;
@@ -1505,6 +1537,8 @@ impl Panel {
                     "loading": t.loading.as_ref().map(|l| l.name.clone()),
                     // The program asked for bracketed paste (the quick message bar sends only then).
                     "bracketed": t.emu().mode().bracketed_paste,
+                    // A Claude Code session runs in it (its helper MCP server said so and still runs).
+                    "live": t.ai.iter().any(fb_win::proc_watch::ProcWatch::alive),
                 })
             })
             .collect();
@@ -1673,6 +1707,8 @@ mod tests {
         assert_eq!(p.send_key(b"1"), None, "a bare shell");
         assert!(rx.try_recv().is_err());
         p.tabs[0].emu().feed(b"\x1b[?2004h");
+        assert_eq!(p.send_key(b"1"), None, "bracketed paste but no AI session");
+        assert!(p.ai_started(3, std::process::id()));
         assert_eq!(p.send_key(b""), None);
         assert_eq!(p.send_key(b"2"), Some(3));
         assert_eq!(rx.try_recv().unwrap(), b"2".to_vec());
@@ -1701,6 +1737,17 @@ mod tests {
             emu.sel_cells((0, 0), (0, 3));
             assert!(emu.has_selection() && emu.display_offset() > 0);
         }
+        // Bracketed paste alone is no proof: bash, zsh, fish and Python's prompt turn it on too. Nothing is written
+        // until the helper's MCP server of a Claude Code session in this tab said so (a running process stands in).
+        assert!(!p.send_facts().live);
+        assert_eq!(p.send_text("echo hi"), None);
+        assert!(rx.try_recv().is_err());
+        assert!(!p.ai_started(8, std::process::id()), "another tab");
+        assert!(!p.ai_started(7, 0), "no such process");
+        assert!(p.ai_started(7, std::process::id()));
+        assert!(p.ai_started(7, std::process::id()), "once only");
+        assert_eq!(p.tabs[0].ai.len(), 1);
+        assert!(p.send_facts().live);
         assert_eq!(p.send_text("find this\ncheaper"), Some(7));
         assert_eq!(
             rx.try_recv().unwrap(),
@@ -1732,6 +1779,35 @@ mod tests {
         }));
         assert_eq!(rx.try_recv().unwrap(), b"claude\r".to_vec());
         assert!(p.send_facts().loading);
+    }
+
+    /// Claude exits back to a shell that keeps bracketed paste on (bash): its MCP server ends with it, so the tab is
+    /// no longer live and nothing is written.
+    #[test]
+    fn an_ended_ai_session_is_not_live_any_more() {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut p = Panel::new(1.0, true);
+        let (tab, rx) = TermTab::listened(5);
+        p.tabs.push(tab);
+        p.active = 0;
+        p.tabs[0].emu().feed(b"\x1b[?2004h");
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("ping starts");
+        assert!(p.ai_started(5, child.id()));
+        assert!(p.send_facts().live);
+        // Ended by its handle (its PID), never by name.
+        child.kill().expect("ended");
+        child.wait().expect("waited");
+        let facts = p.send_facts();
+        assert!(facts.bracketed && !facts.live);
+        assert_eq!(p.send_text("ls"), None);
+        assert_eq!(p.send_key(b"1"), None);
+        assert!(rx.try_recv().is_err());
     }
 
     /// Audit 2026-12-06, 11: closing a tab left of the one in front keeps that one in front (it used to bring the

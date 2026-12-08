@@ -87,14 +87,16 @@ pub const PRE_ALLOWED: [&str; 10] = [
 ];
 
 /// The wire's methods. `card`, `question` and `notice` are the quick message bar's (docs/quick-message.md 2.3): the
-/// reply card, a question of Claude's, and a prompt that waits for the person.
-pub const METHODS: [&str; 19] = [
+/// reply card, a question of Claude's, and a prompt that waits for the person; `session` is the MCP server's word at
+/// its start that a Claude Code session runs in its terminal tab (the bar's gate, docs/quick-message.md 2.1).
+pub const METHODS: [&str; 20] = [
     "hello",
     "page",
     "turn",
     "card",
     "question",
     "notice",
+    "session",
     "page_text",
     "tabs",
     "screenshot",
@@ -1381,6 +1383,10 @@ const PASTED_KEY: &str = "[Pastedtext#";
 /// How long a text the bar wrote waits for its prompt hook, and how many wait at most.
 const BAR_SENT_MAX: Duration = Duration::from_secs(600);
 const BAR_SENT_KEPT: usize = 4;
+/// How long after it is due (written to an idle Claude, or the turn it was queued behind stopped) a text the bar wrote
+/// may match a prompt hook with no prompt or with a long paste's line, which says nothing of its text. Later, such a
+/// prompt is more likely one the person typed or pasted in the terminal.
+const BAR_GUESS_MAX: Duration = Duration::from_secs(10);
 
 /// `s` cut to at most `max` bytes on a character's edge; a cut ends in `...` (within the `max`).
 fn cut_bytes(s: &mut String, max: usize) {
@@ -1518,31 +1524,75 @@ pub fn prompt_params(input: &Value) -> Value {
     p
 }
 
+/// The MCP server's `session` request at its start: the terminal tab it runs in (`term`, its `FB_TERM_ID`) and its
+/// own process id. Claude Code starts the server and ends it with the session, so the app knows Claude runs in that
+/// tab while the process does. None with no tab id (not a shell of the panel).
+pub fn session_request(term: Option<&str>, pid: u32) -> Option<Value> {
+    let term: u64 = term?.trim().parse().ok()?;
+    Some(json!({"term": term, "pid": pid}))
+}
+
+/// The `session` request's tab id and process id, as the app reads them.
+pub fn session_params(params: &Value) -> Option<(u64, u32)> {
+    let term = params["term"].as_u64()?;
+    let pid = u32::try_from(params["pid"].as_u64()?).ok()?;
+    (pid != 0).then_some((term, pid))
+}
+
 /// The texts the quick message bar wrote, by their prompt keys, waiting for their prompt hook. Each is matched once;
 /// more than one can wait (a text sent while Claude works is queued and submitted later).
 #[derive(Default)]
 pub struct BarSends {
-    list: Vec<(String, std::time::Instant)>,
+    list: Vec<BarSent>,
+}
+
+/// One text the bar wrote: its prompt key, when, and when it was due to become a prompt (None while it waits
+/// behind a turn).
+struct BarSent {
+    key: String,
+    at: std::time::Instant,
+    due: Option<std::time::Instant>,
 }
 
 impl BarSends {
-    /// The bar wrote `text`.
-    pub fn sent(&mut self, text: &str, now: std::time::Instant) {
+    /// The bar wrote `text`; `queued`: a turn runs, so Claude Code takes it when that turn stops.
+    pub fn sent(&mut self, text: &str, now: std::time::Instant, queued: bool) {
         self.prune(now);
-        self.list.push((prompt_key(text), now));
+        self.list.push(BarSent {
+            key: prompt_key(text),
+            at: now,
+            due: (!queued).then_some(now),
+        });
         if self.list.len() > BAR_SENT_KEPT {
             self.list.remove(0);
         }
     }
 
+    /// A turn stopped: the texts queued behind it are due now.
+    pub fn stopped(&mut self, now: std::time::Instant) {
+        for s in &mut self.list {
+            s.due.get_or_insert(now);
+        }
+    }
+
     /// Whether the prompt whose key is `key` is one the bar wrote; a match is used up. With no key (a Claude Code
-    /// whose hook input has no prompt) or the line Claude Code shows for a long paste, the oldest text waiting matches.
+    /// whose hook input has no prompt) or the line Claude Code shows for a long paste, the oldest text waiting
+    /// matches, but only within [`BAR_GUESS_MAX`] of when it was due.
     pub fn take(&mut self, key: Option<&str>, now: std::time::Instant) -> bool {
         self.prune(now);
+        let guess = || {
+            self.list.iter().position(|s| {
+                s.due
+                    .is_some_and(|d| now.saturating_duration_since(d) < BAR_GUESS_MAX)
+            })
+        };
         let at = match key {
-            None => (!self.list.is_empty()).then_some(0),
-            Some(k) if k.starts_with(PASTED_KEY) => (!self.list.is_empty()).then_some(0),
-            Some(k) => self.list.iter().position(|(s, _)| !s.is_empty() && s == k),
+            None => guess(),
+            Some(k) if k.starts_with(PASTED_KEY) => guess(),
+            Some(k) => self
+                .list
+                .iter()
+                .position(|s| !s.key.is_empty() && s.key == k),
         };
         at.map(|i| self.list.remove(i)).is_some()
     }
@@ -1554,7 +1604,7 @@ impl BarSends {
 
     fn prune(&mut self, now: std::time::Instant) {
         self.list
-            .retain(|(_, t)| now.saturating_duration_since(*t) < BAR_SENT_MAX);
+            .retain(|s| now.saturating_duration_since(s.at) < BAR_SENT_MAX);
     }
 }
 
@@ -2387,7 +2437,7 @@ mod tests {
         let mut b = BarSends::default();
         assert!(!b.take(Some("hi"), t0));
         assert!(!b.take(None, t0));
-        b.sent("find me\r\na  cable", t0);
+        b.sent("find me\r\na  cable", t0, false);
         // The terminal turns line ends and spaces around: the key drops them.
         assert_eq!(prompt_key("find me\na cable"), "findmeacable");
         assert!(!b.take(Some(&prompt_key("something else")), t0));
@@ -2396,25 +2446,25 @@ mod tests {
         // Once only.
         assert!(!b.take(Some(&prompt_key("find me\na cable")), t0));
         // Two waiting (one queued while Claude worked): each its own.
-        b.sent("one", t0);
-        b.sent("two", t0);
+        b.sent("one", t0, false);
+        b.sent("two", t0, false);
         assert!(b.take(Some("two"), t0));
         assert!(b.take(Some("one"), t0));
         // No prompt in the hook's input, or a long paste's line: the oldest.
-        b.sent("old", t0);
-        b.sent("new", t0);
+        b.sent("old", t0, false);
+        b.sent("new", t0, false);
         assert!(b.take(None, t0));
         assert!(b.take(Some("[Pastedtext#1+40lines]"), t0));
         assert_eq!(b.len(), 0);
         // A long text: its first 400 characters.
         let long = "z".repeat(5000);
-        b.sent(&long, t0);
+        b.sent(&long, t0, false);
         assert!(b.take(Some(&prompt_key(&long)), t0));
         // Old ones go; at most four wait.
-        b.sent("late", t0);
+        b.sent("late", t0, false);
         assert!(!b.take(Some("late"), t0 + BAR_SENT_MAX));
         for i in 0..6 {
-            b.sent(&format!("n{i}"), t0);
+            b.sent(&format!("n{i}"), t0, false);
         }
         assert_eq!(b.len(), BAR_SENT_KEPT);
         assert!(!b.take(Some("n0"), t0));
@@ -2422,6 +2472,52 @@ mod tests {
         let p = prompt_params(&json!({"prompt": "a b\nc", "session_id": "s"}));
         assert_eq!(p, json!({"turn": "start", "prompt": "abc"}));
         assert_eq!(prompt_params(&Value::Null), json!({"turn": "start"}));
+    }
+
+    /// Review of PR 34: a prompt that says nothing of its text (no key, or a long paste's line) is taken for the bar's
+    /// only soon after the bar's text was due, so a paste the person makes in the terminal later gets no card.
+    #[test]
+    fn a_guess_at_the_bar_s_text_is_short_lived() {
+        let t0 = std::time::Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
+        let pasted = Some("[Pastedtext#1+40lines]");
+        let mut b = BarSends::default();
+        // Written to an idle Claude but never a prompt of its own: a paste a minute later is not it.
+        b.sent("lost", t0, false);
+        assert!(!b.take(pasted, s(60)));
+        assert!(!b.take(None, s(60)));
+        // Its own text still matches (the key says so).
+        assert!(b.take(Some("lost"), s(60)));
+        // Soon after the write: the guess holds.
+        b.sent("long text", s(100), false);
+        assert!(b.take(pasted, s(102)));
+        // Queued behind a long turn: due when that turn stops, however long after the write.
+        b.sent("queued", s(200), true);
+        assert!(!b.take(pasted, s(201)), "not due while the turn runs");
+        b.stopped(s(500));
+        assert!(b.take(pasted, s(503)));
+        b.sent("queued again", s(600), true);
+        b.stopped(s(700));
+        assert!(!b.take(None, s(700) + BAR_GUESS_MAX));
+        assert_eq!(b.len(), 1);
+    }
+
+    #[test]
+    fn the_session_request_names_the_tab_and_the_process() {
+        let p = session_request(Some("7"), 4242).unwrap();
+        assert_eq!(p, json!({"term": 7, "pid": 4242}));
+        assert_eq!(session_params(&p), Some((7, 4242)));
+        // Not a shell of the panel: nothing to say.
+        assert_eq!(session_request(None, 1), None);
+        assert_eq!(session_request(Some("x"), 1), None);
+        // The app reads it again: the pipe is the boundary.
+        assert_eq!(session_params(&json!({"term": 7, "pid": 0})), None);
+        assert_eq!(session_params(&json!({"term": "7", "pid": 1})), None);
+        assert_eq!(
+            session_params(&json!({"term": 7, "pid": 5_000_000_000u64})),
+            None
+        );
+        assert_eq!(session_params(&Value::Null), None);
     }
 
     #[test]
