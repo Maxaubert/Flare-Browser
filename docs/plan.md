@@ -1937,8 +1937,10 @@ Scope:
 - The bar (`ui/quick.slint`, `quick_glue.rs`, `Shell::quick`): unfold, pinch to a dot ("Queued" when the AI is busy
   or the session is starting), Shift+Enter lines up to 4, Escape and a click outside close it.
 - Sending (`quick_send.rs`, `Panel::send_text`, `send_enter`): one bracketed paste, Enter 80 ms later; the gates (a
-  ready tab, bracketed paste on, no menu waiting); no session starts `claude` hidden and holds the text up to 15 s;
-  refusals are sad cards ("Claude is not running" with Start Claude, "Claude is waiting for you" with Open terminal).
+  ready tab, a live Claude Code session in it, bracketed paste on, no menu waiting); no session starts `claude` hidden
+  and holds the text up to 15 s; refusals are sad cards ("Claude is not running" with Start Claude, "Claude is not
+  connected" and "Claude is waiting for you" with Open terminal). Live: the helper's MCP server sends `session` (its
+  `FB_TERM_ID` and pid) at its start, and the app watches that process by its handle (`fb_win::proc_watch`).
   Under `--e2e` only the test's own start command starts, never a real tool.
 - Helper: `show_card` (always listed, pre-allowed, quiet), the bar's rule in the prompt hook's note (the prompt hook
   sends a key of the prompt; `BarSends` matches it), the stop hook's stdin read and fallback card, `PreToolUse` and
@@ -1957,7 +1959,9 @@ Changes from the spec (each is in the commits):
 - The card window is opaque with Windows' 8 px round corners (the software renderer presents with no alpha); no outer
   glow, no DWM border. The x sits under the face. A click on the page is read from the left button's state on the
   50 ms tick (the page's own focus event would close new cards). Only the first question shows; picks work for one
-  single-choice question with under 9 options, once per card. Question cards and cards with a button do not time out.
+  single-choice question with under 9 options, once per card, and only once the picker's keys are confirmed on a live
+  Claude Code (`PICKER_KEYS_CONFIRMED`, false for now: the card shows Open terminal only). Question cards and cards
+  with a button do not time out.
 - Extra hooks: `PostToolUse` on `AskUserQuestion` ends the wait; `PermissionRequest` sets it at once (the permission
   notification comes about 6 s later). An idle prompt only ends a wait, with no card. Escape in the terminal ends one.
 - The fallback card also has a verdict (the message's second line); bodies keep their lines (`clean_body`).
@@ -1969,24 +1973,26 @@ Tests:
   `quick_glue` (cards, the bar's turn, the wait), `card_body` (7), `card_glue` (place, size, picks, modes).
 - E2E, headless: `quick-bar` (four background shots, lines, Escape, a click outside, a send with no session),
   `quick-send` (no session: the stand-in starts hidden, the text is held, then read as `ESC[200~text ESC[201~` and a
-  separate CR; a second text at once; a bare shell gets the card and nothing), `quick-card` (gist at the corner over
-  the live page, Read all at most 70 % high, a page click, a question's pick typed once, the waiting refusal, a reply
-  from the full card, the notice and its button).
+  separate CR; a second text at once; a bare shell gets the card and nothing; a prompt with bracketed paste on and no
+  session gets "not connected" and nothing), `quick-card` (gist at the corner over the live page, Read all at most
+  70 % high, a page click, a question card with no picks while its keys are unconfirmed, the waiting refusal, a reply
+  from the full card, the notice and its button). The stand-ins start the build's own `--helper-mcp`.
 
 Known gaps:
 - Nothing was checked against a real Claude Code: the paste and Enter timing, the prompt field for a queued or
   collapsed paste, `last_assistant_message`, whether `PermissionRequest` fires for `AskUserQuestion`, `idle_prompt`
   after an interrupt, and the picker's keys (a digit, Other's digit then text then Enter).
-- Bracketed paste on does not prove an AI tool runs: bash and zsh (WSL, ssh, Git Bash) turn it on too, and the Enter
-  would then run the text as a command. A second signal (helper traffic from that tab) is not done.
+- Bracketed paste on does not prove an AI tool runs: bash and zsh (WSL, ssh, Git Bash) turn it on too. Fixed after
+  review: the helper's MCP server process is the second signal (see Sending). It is tested with stand-ins only; a real
+  Claude Code whose MCP server does not start makes the bar refuse ("not connected"), never write into a shell.
 - The card's on-screen paths ran only under `--e2e` (parked): its place on screen, the round corners, the
   no-activate toggle and Read all's activation, the full card's close on focus loss, the left-button poll (the e2e
   calls its handler; a tap under 50 ms is missed) and the raise above the glow windows. The hover pause of the gist's
   20 s is off under the e2e.
 - A wait lasts until the turn's stop after an answered permission prompt (or Escape, the next prompt, an idle prompt,
   the shell's end); sends in that time are refused. A question card stays after Escape or the shell's end, and a card
-  with a button after its prompt is answered, until its x or the next card. An interrupted turn leaves "Queued" until
-  the next prompt.
+  with a button after its prompt is answered, until its x or the next card. An interrupted turn's "Queued" ends at
+  Escape in the terminal or Claude's idle notification.
 - Pages lose Ctrl+Space (some editors' autocomplete, the IME toggle on CJK layouts). The blur strength is fixed (about
   10 device px) whatever the scale. Sessions started before this build lack `show_card` until restarted (the stop
   hook's card covers them).
@@ -2037,9 +2043,9 @@ Acceptance checks:
   modules in fb-term, most of fb-theme): wire them or cut them in a later PR.
 - PR 33: the updated [arch-split-plan.md](arch-split-plan.md) (issue #44): approve the order (C1, C2, then the shell
   split, then `url.rs`), say whether the `Ctl` groups (D1, `E2eFacts` first) are wanted, and when to start.
-- PR 34: whether Ctrl+Space may be taken from pages (editors, the CJK IME toggle); whether a second signal beyond
-  bracketed paste is needed before a send (a bash or zsh prompt turns it on too); the opaque card on light pages; the
-  card's 20 s and the 900 ms blur wait.
+- PR 34: whether Ctrl+Space may be taken from pages (editors, the CJK IME toggle); the opaque card on light pages; the
+  card's 20 s and the 900 ms blur wait; the live check of Claude Code's picker keys (docs/quick-message.md 2.3), by
+  hand, before question cards may pick.
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 

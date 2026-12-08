@@ -143,12 +143,13 @@ Toolchain, copied from Flare: Rust 1.99 (`rust-toolchain.toml`), Slint 1.18.1, `
   - The quick message (PR 34, full design in [quick-message.md](quick-message.md)): Ctrl+Space opens a pill bar over
     the page's still (backgrounds Off, Dim, Blur or Both, `settings.json` `overlay_backdrop`, which also sets the
     centered address bar's). Enter writes the text into the terminal's tab as one bracketed paste and a separate Enter
-    80 ms later, with the panel closed, and only when the tab is ready, its program turned bracketed paste on (a bare
-    shell prompt does not) and no question or permission prompt waits; else a sad card says why. With no session the
+    80 ms later, with the panel closed, and only when the tab is ready, a Claude Code session runs in it (the helper's
+    MCP server said so at its start and its process still runs; bracketed paste alone is no proof, bash turns it on
+    too), its program turned bracketed paste on and no question or permission prompt waits; else a sad card says why. With no session the
     bar starts `claude` hidden and holds the text up to 15 s. The prompt hook tells the host when a prompt came from
     the bar, and its note then asks Claude for `show_card` (mood, title, verdict, a small table, a markdown body);
     a bar turn that ends with no card gets one from the stop hook's last message. Replies, questions (keycap picks
-    typed into the picker) and "Claude needs you" notices show in a corner card: its own Slint window owned by the
+    typed into the picker, once its keys are confirmed live; until then Open terminal) and "Claude needs you" notices show in a corner card: its own Slint window owned by the
     main window, at the page area's bottom right, over the live page, shown without activation (`card_glue.rs`).
   - The pipe closes at the quit, after the shells end.
 

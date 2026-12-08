@@ -34,14 +34,21 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   input box reads it as submit and not as a newline in the paste.
 - Safety gates. Text is only written when all hold, else a sad card says why and offers one button:
   - the tab exists, has not ended and is not loading (`term_ready`);
-  - the program asked for bracketed paste (DECSET 2004). Claude Code does; a bare PowerShell prompt does not, so text
-    never runs as a shell command;
+  - a Claude Code session runs in the tab (review of PR 34, 2026-12-08). Bracketed paste alone is no proof: bash
+    (readline 8.1+), zsh, fish and Python's prompt turn it on too, so a WSL tab back at bash after Claude exited would
+    run the text as a command. The helper's MCP server (`--helper-mcp`, which Claude Code starts and ends with the
+    session) sends a `session` request at its start with its `FB_TERM_ID` and its pid; the app keeps a handle to that
+    process (`fb_win::proc_watch`, `Panel::ai_started`) and the tab is live only while it runs. A crash ends it too.
+    A WSL Claude gets no helper (its shell has no `FB_HELPER_*`), so it is never live: the bar refuses there;
+  - the program asked for bracketed paste (DECSET 2004), so the paste reaches Claude's input box whole;
   - no permission prompt or question menu is waiting (the hook state in 2.3). If one is, the card says "Claude is
     waiting for you" with "Open terminal".
 - No session yet: the send makes the panel hidden (the `prestart_terminal` path, `term_glue.rs`) with `claude`, and
   holds the text until the tab is ready (up to 15 s), whatever "New terminal tabs start with" says. A tab with only a
-  shell (Claude exited) gets the card "Claude is not running" with "Start Claude" (types `claude` and Enter, then
-  sends).
+  shell (Claude exited, no bracketed paste) gets the card "Claude is not running" with "Start Claude" (types `claude`
+  and Enter, then sends). A tab with bracketed paste but no session (another program, bash, or Claude started without
+  the shim) gets "Claude is not connected" with "Open terminal": nothing is typed into it. "Start Claude" types the
+  command only into a tab that is not loading, has no session and no bracketed paste; else it holds the text again.
 - Claude busy (a turn running): the text is still sent (Claude Code queues it); the bar says "Queued" in the pinch.
 
 ### 2.2 The bar
@@ -72,6 +79,14 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   click (or the number key while the card has focus) types the option's number into the terminal; "Other" opens the
   card's field and types the text and Enter. A first live check confirms the picker's keys on the installed Claude
   Code; if they differ, the card falls back to "Open terminal".
+- Status (2026-12-08): the live check is NOT done yet. It needs the logged-in Claude Code (2.1.339 on Max's PC), which
+  writes under `~/.claude` and spends the account, so it is a step for Max by hand. Until it is done,
+  `quick_send::PICKER_KEYS_CONFIRMED` is false: a question card lists the options with "Suggested" but offers no
+  picks and no Other, only "Open terminal" ("Answer in the terminal."). The pick code stays, tested with the flag on.
+  The check: in the terminal panel run `claude`, ask it to use AskUserQuestion with one single-choice question of 3
+  options, and confirm that (1) pressing `2` selects and submits option 2 at once (no Enter needed), and (2) Other is
+  option 4 (`3` options + 1), and that pressing `4` opens its text field. If both hold, set the flag to true and
+  update `quick-card`'s question part; if not, leave it false.
 - A `Notification` hook (permission prompts, idle prompts) shows a small card "Claude needs you" with "Open terminal",
   because a hidden panel would otherwise hang the turn unseen.
 - Every text from Claude goes through `clean_text` before Slint shows it.
@@ -117,11 +132,12 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
    - `quick-bar`: Ctrl+Space through the real key path opens the bar over the still; each background mode gives its
      shot; Esc and an outside click close it; the panel stays closed.
    - `quick-send`: a stand-in for Claude (a tiny script that turns on bracketed paste and prints each line it reads)
-     as the start command; the text arrives as one submit; a shell without bracketed paste gets the sad card and no
-     text.
+     as the start command, which also starts the build's `--helper-mcp` so its tab is live; the text arrives as one
+     submit; a shell without bracketed paste gets the sad card and no text; a shell prompt with bracketed paste on and
+     no session gets "Claude is not connected" and no text.
    - `quick-card`: a fake reply injected through the same host path as `show_card` shows a gist card at the corner
      over the live page (the view stays shown); Read all opens the full card with the field; a page click closes it;
-     a question card types the picked number.
+     a question card offers no picks while the picker's keys are not confirmed (a pick types nothing).
 10. Docs: spec section 4.2 and plan PR entry, README line, version bump, CLAUDE.md layout line.
 11. Gates of build rule 11, then build and install on this PC for Max to try, then the PR and the merge question.
 
@@ -129,8 +145,14 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 
 - Ctrl+Space is taken from pages, like Ctrl+L. Web apps that use it (some editors' autocomplete) lose it.
 - The still takes 0.3 to 1.5 s on a busy 4K page. Keys typed before the bar shows are kept (as the address bar does).
-- The paste and Enter timing and AskUserQuestion's keys depend on the Claude Code version. Both are checked live once
-  during the build; the fallbacks are the Stop-hook card and "Open terminal".
+- The paste and Enter timing and AskUserQuestion's keys depend on the Claude Code version. Both are to be checked live
+  once by hand (see the status line in 2.3: the picker's keys are not confirmed yet, so picks are off); the fallbacks
+  are the Stop-hook card and "Open terminal".
+- The bar's live-session gate is tested with stand-ins only (they start the build's own `--helper-mcp`). If a real
+  Claude Code starts its MCP servers late, the text waits up to 15 s; if the server does not start at all (MCP turned
+  off, a failed start), the bar refuses with "Claude is not connected". It fails closed, never into a shell.
+- A prompt hook with no prompt, or with Claude Code's "[Pasted text #...]" line, is taken for the bar's text only
+  within 10 s of when that text was due (written to an idle Claude, or the turn it was queued behind stopped).
 - One helper token is shared by all shells; with one terminal tab this is fine. If tabs come back, cards need
   `FB_TERM_ID` in the requests.
 - A transparent owned window on the software renderer may not work; the fallback is an opaque card with DWM round
