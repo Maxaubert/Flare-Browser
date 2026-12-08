@@ -590,7 +590,7 @@ fn op_of(method: &str, p: &Value) -> Result<Op, String> {
 impl Ctl {
     /// One helper request on the UI thread; the answer goes to `tx` now or when the engine answers.
     pub(crate) fn helper_request(&mut self, method: &str, params: &Value, tx: Sender<String>) {
-        let host = &mut self.term.helper;
+        let host = &mut self.helper;
         host.served += 1;
         let now = Instant::now();
         host.prune(now);
@@ -607,7 +607,7 @@ impl Ctl {
         }
         // The glow (PR 25): any request of Claude at work keeps its turn on (and starts one the prompt hook did not
         // tell of); a quick one grows the rings for a moment, a job grows them while it runs (`Host::busy`).
-        let host = &mut self.term.helper;
+        let host = &mut self.helper;
         if host.show_glow && helper::METHODS.contains(&method) && !quiet(method) {
             let now = host.glow_now();
             host.glow.request(now, instant(method));
@@ -618,7 +618,7 @@ impl Ctl {
                 helper::answer_ok(json!({"actions": actions, "product": names::PRODUCT_TITLE}))
             }
             "turn" => {
-                let host = &mut self.term.helper;
+                let host = &mut self.helper;
                 let now = host.glow_now();
                 match params["phase"].as_str() {
                     Some("start") if host.show_glow => host.glow.turn_start(now),
@@ -640,7 +640,7 @@ impl Ctl {
             "page" => {
                 // The prompt hook's one request (review of PR 25): `turn: "start"` begins Claude's turn as the
                 // `turn` method does, so the hook waits for one answer, not two.
-                let host = &mut self.term.helper;
+                let host = &mut self.helper;
                 if params["turn"] == "start" && host.show_glow {
                     let now = host.glow_now();
                     host.glow.turn_start(now);
@@ -665,7 +665,7 @@ impl Ctl {
                         return;
                     }
                 };
-                let host = &mut self.term.helper;
+                let host = &mut self.helper;
                 host.seq += 1;
                 let id = host.seq;
                 if method == "page_text" {
@@ -677,7 +677,7 @@ impl Ctl {
                         .page_of(&tab)
                         .map(|p| (p.url.clone(), p.title.clone()))
                         .unwrap_or_default();
-                    let host = &mut self.term.helper;
+                    let host = &mut self.helper;
                     host.waits
                         .insert(id, (tx, Want::Text { max, url, title }, now));
                     self.shell.helper_script(&tab, id, helper::PAGE_TEXT_JS);
@@ -698,14 +698,14 @@ impl Ctl {
                             let id = self.shell.new_tab_quiet(&url);
                             self.helper_went(&id);
                             self.sync();
-                            self.term.helper.acted += 1;
+                            self.helper.acted += 1;
                             helper::answer_ok(json!({ "url": url }))
                         } else if let Some(tab) = front.clone()
                             && self.shell.helper_navigate(&url)
                         {
                             self.helper_went(&tab);
                             self.sync();
-                            self.term.helper.acted += 1;
+                            self.helper.acted += 1;
                             helper::answer_ok(json!({ "url": url }))
                         } else {
                             helper::answer_err("no tab is open")
@@ -741,11 +741,11 @@ impl Ctl {
                             self.helper_went(tab);
                         } else {
                             // Only an internal page opened or closed over it: no navigation to wait for.
-                            self.term.helper.refs.drop_tab(tab);
+                            self.helper.refs.drop_tab(tab);
                         }
                     }
                     self.sync();
-                    self.term.helper.acted += 1;
+                    self.helper.acted += 1;
                     // The page it goes to is not there yet: the answer names none (review of PR 24, 6).
                     let mut a = json!({ "action": params["action"] });
                     if let Some(label) = now_internal {
@@ -772,7 +772,7 @@ impl Ctl {
                         // is ready.
                         self.shell.pick_quiet(&id);
                         self.sync();
-                        self.term.helper.acted += 1;
+                        self.helper.acted += 1;
                         let p = self.shell.page();
                         helper::answer_ok(json!({
                             "number": n,
@@ -849,7 +849,7 @@ impl Ctl {
             ));
             return;
         }
-        if self.term.helper.jobs.iter().any(|j| j.tab == tab) {
+        if self.helper.jobs.iter().any(|j| j.tab == tab) {
             let _ = tx.send(helper::answer_err(
                 "another action is still running on this page; wait for it",
             ));
@@ -892,7 +892,7 @@ impl Ctl {
             .page_of(tab)
             .map(|p| (p.doc_gen, p.committed.clone()))
             .unwrap_or_default();
-        let host = &mut self.term.helper;
+        let host = &mut self.helper;
         host.refs.drop_tab(tab);
         host.navs.insert(
             tab.to_string(),
@@ -913,7 +913,7 @@ impl Ctl {
             p.loading,
             p.doc_gen,
             &p.committed,
-            self.term.helper.navs.get(tab),
+            self.helper.navs.get(tab),
             Instant::now(),
         )
     }
@@ -921,13 +921,12 @@ impl Ctl {
     /// Tells every load wait whether the window holds it.
     fn helper_hold_loads(&mut self) {
         let held: Vec<bool> = self
-            .term
             .helper
             .jobs
             .iter()
             .map(|r| r.job.waits_for_load() && self.helper_load_held(&r.tab))
             .collect();
-        for (r, h) in self.term.helper.jobs.iter_mut().zip(held) {
+        for (r, h) in self.helper.jobs.iter_mut().zip(held) {
             r.job.hold(h);
         }
     }
@@ -951,7 +950,7 @@ impl Ctl {
         local: Option<RefMap>,
     ) {
         let doc = self.helper_doc(tab);
-        let host = &mut self.term.helper;
+        let host = &mut self.helper;
         let now = host.now_ms();
         let refs = local.unwrap_or_else(|| host.refs.get(tab, doc));
         let (job, out) = Job::start(op, &refs, now, &mut Ids(&mut host.seq));
@@ -979,14 +978,14 @@ impl Ctl {
         match out {
             Out::Idle => {}
             Out::Calls(calls) => {
-                let tab = self.term.helper.jobs[at].tab.clone();
+                let tab = self.helper.jobs[at].tab.clone();
                 let input = calls.iter().any(|c| {
                     c.method.starts_with("Input.")
                         && !matches!(c.params["type"].as_str(), Some("mouseReleased" | "keyUp"))
                 });
                 if input && !self.helper_may_input(&tab) {
                     // What is not input still goes (the hit test's release), and what was pressed is let go of.
-                    let host = &mut self.term.helper;
+                    let host = &mut self.helper;
                     let mut run = host.jobs.remove(at);
                     let mut send: Vec<Call> = calls
                         .into_iter()
@@ -1006,7 +1005,7 @@ impl Ctl {
                     self.shell
                         .helper_cdp(&tab, c.id, &c.method, &c.params.to_string());
                 }
-                let host = &mut self.term.helper;
+                let host = &mut self.helper;
                 if host.show_glow && host.glow.on() {
                     host.pointer_goes.extend(goes);
                     for node in focus {
@@ -1020,9 +1019,9 @@ impl Ctl {
                 }
             }
             Out::Done(r) => {
-                let mut run = self.term.helper.jobs.remove(at);
+                let mut run = self.helper.jobs.remove(at);
                 let refs = run.job.take_refs();
-                let release = run.job.release_calls(&mut Ids(&mut self.term.helper.seq));
+                let release = run.job.release_calls(&mut Ids(&mut self.helper.seq));
                 for c in release {
                     self.shell
                         .helper_cdp(&run.tab, c.id, &c.method, &c.params.to_string());
@@ -1047,7 +1046,7 @@ impl Ctl {
             (After::ClickText { .. }, refs) => refs,
             (_, Some(refs)) => {
                 let live = self.shell.tabs().ids();
-                let host = &mut self.term.helper;
+                let host = &mut self.helper;
                 host.refs.keep(&live);
                 host.navs.retain(|t, _| live.contains(t));
                 host.refs.put(tab, doc, refs);
@@ -1115,7 +1114,7 @@ impl Ctl {
                 self.helper_start(tab, op, after, tx, refs);
             }
             (Ok(mut v), After::Clicked { r, role, name }) => {
-                self.term.helper.acted += 1;
+                self.helper.acted += 1;
                 v["ref"] = json!(r);
                 v["role"] = json!(role);
                 v["name"] = json!(name);
@@ -1128,7 +1127,7 @@ impl Ctl {
                     v["url"] = json!(url);
                     v["title"] = json!(title);
                 } else {
-                    self.term.helper.acted += 1;
+                    self.helper.acted += 1;
                 }
                 let _ = tx.send(helper::answer_ok(v));
             }
@@ -1137,14 +1136,14 @@ impl Ctl {
 
     /// The actions' clock: a wait may be due to look again, a job past its time ends.
     pub(crate) fn helper_tick(&mut self) {
-        if self.term.helper.jobs.is_empty() {
+        if self.helper.jobs.is_empty() {
             return;
         }
-        let now = self.term.helper.now_ms();
+        let now = self.helper.now_ms();
         self.helper_hold_loads();
         let mut i = 0;
-        while i < self.term.helper.jobs.len() {
-            let host = &mut self.term.helper;
+        while i < self.helper.jobs.len() {
+            let host = &mut self.helper;
             let out = host.jobs[i].job.on_tick(now, &mut Ids(&mut host.seq));
             let done = matches!(out, Out::Done(_));
             self.helper_out(i, out);
@@ -1174,24 +1173,24 @@ impl Ctl {
             HelperDone::Script(id, _) | HelperDone::Still(id, _) => *id,
             HelperDone::Cdp(id, result) => {
                 // The box of a field typed into, asked for Claude's pointer: no job's call.
-                if let Some((tab, _)) = self.term.helper.pointer_asks.remove(id) {
+                if let Some((tab, _)) = self.helper.pointer_asks.remove(id) {
                     // Only for the tab still in front: the pointer is drawn over the front page.
                     let front = self.shell.active() == Some(tab.as_str());
                     if let Some((x, y)) = result.as_deref().ok().and_then(quad_middle)
                         && front
                     {
-                        let host = &mut self.term.helper;
+                        let host = &mut self.helper;
                         if host.glow.on() {
                             host.pointer_goes.push((x, y, false));
                         }
                     }
                     return;
                 }
-                let now = self.term.helper.now_ms();
+                let now = self.helper.now_ms();
                 self.helper_hold_loads();
                 let mut i = 0;
-                while i < self.term.helper.jobs.len() {
-                    let host = &mut self.term.helper;
+                while i < self.helper.jobs.len() {
+                    let host = &mut self.helper;
                     let out = host.jobs[i].job.on_reply(
                         *id,
                         result.clone(),
@@ -1209,7 +1208,7 @@ impl Ctl {
                 return;
             }
         };
-        let Some((tx, want, _)) = self.term.helper.waits.remove(&id) else {
+        let Some((tx, want, _)) = self.helper.waits.remove(&id) else {
             return;
         };
         match (done, want) {
@@ -1253,7 +1252,7 @@ impl Ctl {
                 if let Err(e) = &r {
                     log::warn!("e2e: the glow's picture: {e}");
                 }
-                self.term.helper.glow_shot = Some(json!({
+                self.helper.glow_shot = Some(json!({
                     "path": path.to_string_lossy(),
                     "ok": r.is_ok(),
                     "error": r.err(),
@@ -1275,7 +1274,7 @@ impl Ctl {
         pointer: Option<(f64, f64)>,
         scale: f32,
     ) {
-        let host = &mut self.term.helper;
+        let host = &mut self.helper;
         host.glow_shot = None;
         let Some(tab) = self.shell.active().map(str::to_string) else {
             host.glow_shot = Some(json!({"path": path, "ok": false, "error": "no tab"}));

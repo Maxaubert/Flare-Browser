@@ -567,6 +567,10 @@ struct Ctl {
     shield_lists: String,
     /// The terminal panel (PR 8): nothing of it exists before the first Ctrl+`.
     term: term_glue::TermUi,
+    /// The browsing helper (PR 18; started with the terminal panel, which passes its environment to the shells): its
+    /// pipe server, jobs, refs and glow model, next to the glow's windows and timer it drives (audit 2026-12-07,
+    /// finding 33: it was a field of the terminal's UI state).
+    helper: helper_host::Host,
     /// The toolbar's pins and its right-click menu (PR 30).
     toolbar: toolbar_glue::ToolbarUi,
     /// The extensions' thread (None when it could not start).
@@ -1195,11 +1199,11 @@ impl Ctl {
     /// The glow's frames run while it shows (PR 25): started by a turn or a request, stopped by the frame that finds
     /// it gone.
     pub(crate) fn glow_kick(&mut self) {
-        if self.glow_timer.running() || !self.term.helper.glow.visible() {
+        if self.glow_timer.running() || !self.helper.glow.visible() {
             return;
         }
         // Windows' animation setting, read again at each glow (it can change while the app runs).
-        self.term.helper.glow.set_reduced(glow::reduced_motion());
+        self.helper.glow.set_reduced(glow::reduced_motion());
         self.glow_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
@@ -1213,7 +1217,7 @@ impl Ctl {
     /// hide and the frames stop.
     fn glow_frame(&mut self) {
         self.glow_frames += 1;
-        let host = &mut self.term.helper;
+        let host = &mut self.helper;
         // Waits and pointer asks whose answer never came (a tab closed, a view gone) end here too, so a lost one
         // cannot keep the rings grown (and the frames running) for good.
         host.prune(Instant::now());
@@ -1237,7 +1241,7 @@ impl Ctl {
         let p = page_rect(&app);
         let scale = app.window().scale_factor();
         let s = f64::from(scale);
-        let host = &mut self.term.helper;
+        let host = &mut self.helper;
         for (x, y, press) in host.take_pointer_goes() {
             // A first point comes in from the right edge's middle, where the glow comes in.
             let enter = (f64::from(p.w) - 1.0, f64::from(p.h) / 2.0);
@@ -1272,7 +1276,7 @@ impl Ctl {
                 .window
                 .as_ref()
                 .and_then(|t| term_glue::hwnd_of_window(t.window()));
-            let host = &mut self.term.helper;
+            let host = &mut self.helper;
             if let Some(w) = self.glow_win.as_mut() {
                 w.keep_below(detached);
                 let area = (p.x, p.y, p.w, p.h);
@@ -1294,7 +1298,7 @@ impl Ctl {
 
     /// The glow's facts for the e2e: the model and the windows.
     fn glow_facts(&self) -> serde_json::Value {
-        let mut v = self.term.helper.glow_json();
+        let mut v = self.helper.glow_json();
         v["windows"] = self
             .glow_win
             .as_ref()
@@ -1708,8 +1712,8 @@ impl Ctl {
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
         self.show_term_prefs(&app, v.settings_open);
-        app.set_helper_actions(self.term.helper.actions());
-        app.set_helper_glow(self.term.helper.show_glow);
+        app.set_helper_actions(self.helper.actions());
+        app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
         self.show_records(&app, &v);
         self.dispatch_ext();
@@ -4319,6 +4323,7 @@ fn start(
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
+        helper: helper_host::Host::new(profile),
         toolbar: toolbar_glue::ToolbarUi::new(profile),
         ext_worker,
         ext_shown: None,
