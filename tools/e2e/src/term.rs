@@ -768,6 +768,13 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
     if second == shell {
         return Err("the second tab has the first tab's shell".into());
     }
+    // Audit 2026-12-07, finding 11: find stays open across tabs and counts in the tab in front.
+    run_line(&mut run, "echo fb-sel", "fb-sel")?;
+    find_reads(&mut run, "the second tab's find count", " of 2")?;
+    run.cmd(json!({"do": "term-pick-tab", "index": 0}))?;
+    find_reads(&mut run, "the first tab's find count again", " of 6")?;
+    run.cmd(json!({"do": "term-pick-tab", "index": 1}))?;
+    find_reads(&mut run, "the second tab's find count again", " of 2")?;
     run.cmd(json!({"do": "term-close-tab", "index": 1}))?;
     let s = run.wait_for("the second tab closed", WAIT, |s| {
         panel(s)["tabs"].as_array().map_or(0, Vec::len) == 1
@@ -785,7 +792,67 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    find_reads(
+        &mut run,
+        "the first tab's find count after the close",
+        " of 6",
+    )?;
+
+    // Audit 2026-12-07, finding 1: `exit` typed in a tab closes that tab; the other shell stays.
+    run.cmd(json!({"do": "term-new-tab"}))?;
+    let s = run.wait_for("a third terminal tab", SHELL_WAIT, |s| {
+        panel(s)["tabs"].as_array().map_or(0, Vec::len) == 2
+            && panel(s)["active"] == 1
+            && shell_ready(s)
+    })?;
+    let third = shell_pid(&s);
+    run.cmd(json!({"do": "term-focus"}))?;
+    run.cmd(json!({"do": "type-here", "text": "exit"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run
+        .wait_for("the exited tab closed on its own", WAIT, |s| {
+            panel(s)["tabs"].as_array().map_or(0, Vec::len) == 1
+        })
+        .map_err(|e| {
+            format!(
+                "{e}\n  tabs: {}",
+                run.state()
+                    .map(|s| panel(&s)["tabs"].clone())
+                    .unwrap_or_default()
+            )
+        })?;
+    if shell_pid(&s) != shell {
+        return Err(format!(
+            "after the exit the shell in front is {}, not {shell}",
+            shell_pid(&s)
+        ));
+    }
+    let t0 = Instant::now();
+    while pid_alive(u32::try_from(third).unwrap_or(0)) {
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("the exited tab's shell {third} still runs"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     run.quit()
+}
+
+/// Waits until the terminal's find readout ends with `tail` (" of 6").
+fn find_reads(run: &mut Run, what: &str, tail: &str) -> Result<Value, String> {
+    run.wait_for(what, WAIT, |s| {
+        panel(s)["find_open"] == true
+            && panel(s)["find_readout"]
+                .as_str()
+                .is_some_and(|r| r.ends_with(tail))
+    })
+    .map_err(|e| {
+        format!(
+            "{e}\n  readout: {}",
+            run.state()
+                .map(|s| panel(&s)["find_readout"].clone())
+                .unwrap_or_default()
+        )
+    })
 }
 
 // ---- PR 18: xterm mouse reporting and the panel's close button ----

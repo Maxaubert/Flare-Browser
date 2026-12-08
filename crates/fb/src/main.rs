@@ -2575,6 +2575,7 @@ impl Ctl {
             Cmd::TermNewTab => self.term_new_tab(),
             Cmd::TermButton => app.invoke_terminal_clicked(),
             Cmd::TermCloseTab(i) => self.term_close_tab(i),
+            Cmd::TermPickTab(i) => self.term_pick_tab(i),
             Cmd::TermHide => self.toggle_terminal(),
             Cmd::TermFocus => self.focus_terminal(),
             Cmd::TermPointer {

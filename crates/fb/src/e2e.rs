@@ -192,6 +192,8 @@ pub enum Cmd {
     /// The bar's terminal button, through its Slint callback.
     TermButton,
     TermCloseTab(usize),
+    /// A press on a terminal tab's label (`"index"`), through its Slint callback's handler.
+    TermPickTab(usize),
     TermHide,
     /// The terminal's body takes the keys (the person's click on it).
     TermFocus,
@@ -534,6 +536,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "term-new-tab" => Cmd::TermNewTab,
         "term-button" => Cmd::TermButton,
         "term-close-tab" => Cmd::TermCloseTab(index("index")?),
+        "term-pick-tab" => Cmd::TermPickTab(index("index")?),
         "term-hide" => Cmd::TermHide,
         "term-focus" => Cmd::TermFocus,
         "term-pointer" => Cmd::TermPointer {
@@ -1554,6 +1557,10 @@ mod tests {
         assert_eq!(
             parse_cmd(r#"{"id":7,"do":"term-close-tab","index":0}"#),
             Some((7, Cmd::TermCloseTab(0)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"term-pick-tab","index":1}"#),
+            Some((7, Cmd::TermPickTab(1)))
         );
         for (word, cmd) in [
             ("term-new-tab", Cmd::TermNewTab),

@@ -44,6 +44,8 @@ const FIND_BURST: Duration = Duration::from_millis(8);
 const FIND_REFRESH_GAP: Duration = Duration::from_millis(200);
 /// The rows of the screen the e2e state carries (the last ones of the live screen).
 const STATE_ROWS: usize = 60;
+/// After a shell exits on its own, how long its last output has to arrive before the console host is closed.
+const EXIT_GRACE: Duration = Duration::from_millis(150);
 
 fn lk<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -394,6 +396,29 @@ fn run_shell(
             let _ = pty.resize(now.0, now.1);
         }
     }
+    // The shell may exit on its own (`exit`): ConPTY sends the reader no end-of-file then, so the console host is
+    // closed here, which ends the read (audit 2026-12-07, finding 1: the tab stayed, dead, until closed by hand).
+    let on_exit = Arc::clone(&sh);
+    pty.on_exit(Box::new(move |code| {
+        if on_exit.closing.load(Ordering::SeqCst) {
+            return;
+        }
+        log::info!("terminal {id}: the shell exited ({code:?})");
+        // Not on this thread: the pty's drop joins the waiter thread this runs on.
+        let spawned = std::thread::Builder::new()
+            .name("fb-term-exit".into())
+            .spawn(move || {
+                // A moment for the last output to be read first.
+                std::thread::sleep(EXIT_GRACE); // sync-ok: a thread of its own
+                let pty = lk(&on_exit.pty).take();
+                drop(pty);
+                on_exit.ended.store(true, Ordering::SeqCst);
+                on_exit.dirty.store(true, Ordering::SeqCst);
+            });
+        if let Err(e) = spawned {
+            log::warn!("terminal {id}: the exit thread: {e}");
+        }
+    }));
     *lk(&sh.pty) = Some(pty);
     // Closed while it started: it ends now.
     if sh.closing.load(Ordering::SeqCst)
@@ -797,6 +822,7 @@ impl Panel {
         }
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
+        self.find_again();
         Ok(())
     }
 
@@ -844,6 +870,17 @@ impl Panel {
             self.anchor = None;
             self.mouse.reset();
             self.tabs[index].mark_dirty();
+            self.find_again();
+        }
+    }
+
+    /// The find row is open with a query and another tab came to the front: the query is searched in that tab
+    /// (audit 2026-12-07, finding 11: the matches are each tab's own, so the row said "No results" and nothing was
+    /// marked after a switch).
+    fn find_again(&mut self) {
+        if self.find_open && !self.find_query.is_empty() {
+            let query = self.find_query.clone();
+            self.find(&query, None);
         }
     }
 
@@ -862,6 +899,7 @@ impl Panel {
         if let Some(t) = self.tabs.get(self.active) {
             t.mark_dirty();
         }
+        self.find_again();
     }
 
     /// A closed tab's threads end on their own; the tab is dropped on a thread of its own so its joins never
@@ -1410,10 +1448,10 @@ fn active_after_close(active: usize, closed: usize, left: usize) -> usize {
 }
 
 /// Lines the view scrolls for `dy` logical pixels (up positive), with `acc` lines not yet scrolled from before:
-/// about three lines a notch of 40 px. Gives the whole lines and the rest, so a touchpad's many small steps add up
-/// instead of each rounding to nothing.
+/// three lines a wheel notch (`term_mouse::NOTCH_PX`, 60 px in Slint's winit backend). Gives the whole lines and
+/// the rest, so a touchpad's many small steps add up instead of each rounding to nothing.
 fn take_lines(acc: f32, dy: f32) -> (i32, f32) {
-    let total = acc + dy / 40.0 * 3.0;
+    let total = acc + dy / crate::term_mouse::NOTCH_PX * 3.0;
     if !total.is_finite() {
         return (0, 0.0);
     }
@@ -1541,17 +1579,18 @@ mod tests {
     fn small_wheel_steps_add_up_to_lines() {
         let mut acc = 0.0;
         let mut lines = 0;
-        // 4 px a step: 0.3 lines each, which used to round to 0 every time.
+        // 6 px a step: 0.3 lines each, which used to round to 0 every time.
         for _ in 0..10 {
-            let (n, rest) = take_lines(acc, 4.0);
+            let (n, rest) = take_lines(acc, 6.0);
             lines += n;
             acc = rest;
         }
-        assert_eq!(lines, 3, "ten 4 px steps are three lines");
+        assert_eq!(lines, 3, "ten 6 px steps are three lines");
         assert!(acc.abs() < 1e-3, "{acc}");
-        // A notch is still three lines, down as up.
-        assert_eq!(take_lines(0.0, 40.0), (3, 0.0));
-        assert_eq!(take_lines(0.0, -40.0), (-3, 0.0));
+        // A notch (60 px) is three lines, down as up. Audit 2026-12-07, finding 27: it was 4.5.
+        assert_eq!(take_lines(0.0, 60.0), (3, 0.0));
+        assert_eq!(take_lines(0.0, -60.0), (-3, 0.0));
+        assert_eq!(take_lines(0.0, 40.0).0, 2);
         // Steps down take back what steps up left.
         let (n, rest) = take_lines(0.0, 6.0);
         assert_eq!(n, 0);
@@ -1592,6 +1631,28 @@ mod tests {
         assert!(p.frame(false, false).is_none(), "and then nothing is new");
         p.set_body(900, 400);
         assert!(p.frame(false, false).is_some(), "a new body is painted");
+    }
+
+    /// Audit 2026-12-07, finding 11: with find open, the tab brought to the front (picked, or after a close) is
+    /// searched for the query too; it used to say "No results" and mark nothing.
+    #[test]
+    fn find_follows_the_tab_in_front() {
+        let mut p = Panel::new(1.0, true);
+        for id in [1, 2, 3] {
+            let t = TermTab::idle(id);
+            t.emu().feed(b"fb-x\r\nfb-x fb-x\r\n");
+            p.tabs.push(t);
+        }
+        p.active = 0;
+        p.find_open = true;
+        p.find("fb-x", None);
+        assert!(p.find_readout().ends_with(" of 3"), "{}", p.find_readout());
+        p.pick(1);
+        assert!(p.find_readout().ends_with(" of 3"), "{}", p.find_readout());
+        // The tab in front closes: the one after it (never searched yet) comes to the front, searched.
+        p.close_tab(1);
+        assert_eq!((p.active, p.tabs[1].id), (1, 3));
+        assert!(p.find_readout().ends_with(" of 3"), "{}", p.find_readout());
     }
 
     /// Audit 2026-12-06, 19: a cell only a lazily found fallback font covers is drawn blank at first; when the font
