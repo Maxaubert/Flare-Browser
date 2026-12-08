@@ -13,6 +13,9 @@ use fb_win::names;
 
 /// How long the hook waits for the app: a prompt must never hang on it.
 const HOOK_WAIT: Duration = Duration::from_millis(1000);
+/// How many times the MCP server tries to tell the app its session (once at its start, then before its next
+/// messages until the app answered).
+const SESSION_TRIES: u32 = 4;
 /// The largest message the MCP server reads from Claude Code.
 const LINE_MAX: usize = 1024 * 1024;
 
@@ -175,17 +178,30 @@ fn transcript_tail(path: &str) -> Option<String> {
 pub fn mcp() -> u8 {
     let link = Link::from_env();
     // The app is told this process runs in its terminal tab: it lives exactly as long as the Claude Code session that
-    // started it, which is the quick message bar's proof that Claude (not a bare shell) runs there.
-    if let Some(l) = &link {
+    // started it, which is the quick message bar's proof that Claude (not a bare shell) runs there. A busy app may
+    // miss the first word, so it is said again before the next messages, a few times at most.
+    let session = link.as_ref().and_then(|_| {
         let term = std::env::var(names::ENV_TERM_ID).ok();
-        if let Some(params) = helper::session_request(term.as_deref(), std::process::id()) {
-            let _ = l.ask("session", params, HOOK_WAIT);
+        helper::session_request(term.as_deref(), std::process::id())
+    });
+    let mut tries = 0;
+    let mut tell = || {
+        let (Some(l), Some(params)) = (&link, &session) else {
+            return;
+        };
+        if tries < SESSION_TRIES {
+            tries += 1;
+            if l.ask("session", params.clone(), HOOK_WAIT).is_ok() {
+                tries = SESSION_TRIES;
+            }
         }
-    }
+    };
+    tell();
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut out = std::io::stdout().lock();
     let mut handle = |msg: &Value| {
+        tell();
         let mut ask = |method: &str, params: Value| match &link {
             Some(l) => {
                 let wait = helper::tool_wait(method, &params);

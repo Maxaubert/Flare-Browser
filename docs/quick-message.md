@@ -39,7 +39,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     run the text as a command. The helper's MCP server (`--helper-mcp`, which Claude Code starts and ends with the
     session) sends a `session` request at its start with its `FB_TERM_ID` and its pid; the app keeps a handle to that
     process (`fb_win::proc_watch`, `Panel::ai_started`) and the tab is live only while it runs. A crash ends it too.
-    A WSL Claude gets no helper (its shell has no `FB_HELPER_*`), so it is never live: the bar refuses there;
+    A WSL Claude is expected to get no helper (its shell gets no `FB_HELPER_*` unless `WSLENV` passes them), so it is
+    never live and the bar refuses there (expected, not checked). The Enter after the paste is not written either if
+    the session ended in those 80 ms;
   - the program asked for bracketed paste (DECSET 2004), so the paste reaches Claude's input box whole;
   - no permission prompt or question menu is waiting (the hook state in 2.3). If one is, the card says "Claude is
     waiting for you" with "Open terminal".

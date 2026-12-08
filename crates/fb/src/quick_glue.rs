@@ -437,6 +437,8 @@ impl QuickUi {
         let kind = params["kind"].as_str().unwrap_or_default();
         if ends_turn(params) {
             self.waiting = false;
+            // A turn that ended with no stop hook: the texts queued behind it are due now.
+            self.bar.stopped(Instant::now());
             return None;
         }
         if kind == crate::helper::PERMISSION_ASKED {
@@ -463,6 +465,7 @@ impl QuickUi {
         self.waiting = false;
         self.bar_turn = false;
         self.carded = false;
+        self.bar.stopped(Instant::now());
     }
 
     /// The session's shell ended: no turn runs and no menu waits.
@@ -1112,10 +1115,19 @@ mod tests {
         assert!(ends_turn(&idle) && !ends_turn(&perm));
         assert_eq!(q.notice(&idle), None);
         assert!(!q.waiting);
-        // An interrupted turn has no stop hook: Claude idle ends the wait it left, with no card.
+        // An interrupted turn has no stop hook: Claude idle ends the wait it left, with no card, and a long text queued
+        // behind it is due now (its paste line is taken for it).
+        let pasted = Some("[Pastedtext#1+40lines]");
+        q.bar.sent("queued", Instant::now(), true);
         q.notice(&perm);
         assert_eq!(q.notice(&idle), None);
         assert!(!q.waiting);
+        assert!(q.bar.take(pasted, Instant::now()));
+        // Escape does the same.
+        q.bar.sent("queued", Instant::now(), true);
+        assert!(!q.bar.take(pasted, Instant::now()), "not due yet");
+        q.escaped();
+        assert!(q.bar.take(pasted, Instant::now()));
         // The permission hook comes at once: the wait, no card (the notification's card comes later if unanswered).
         let asked = serde_json::json!({"kind": crate::helper::PERMISSION_ASKED});
         assert_eq!(q.notice(&asked), None);

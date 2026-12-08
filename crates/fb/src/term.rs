@@ -1185,7 +1185,8 @@ impl Panel {
     /// shell ended). True when it was written.
     pub fn send_enter(&self, id: u64) -> bool {
         match self.tabs.iter().find(|t| t.id == id) {
-            Some(t) if !t.ended() => {
+            // Its session ended since the paste: the Enter would run the text in the shell left behind.
+            Some(t) if !t.ended() && t.ai.iter().any(fb_win::proc_watch::ProcWatch::alive) => {
                 t.write(crate::quick_send::SUBMIT.to_vec());
                 true
             }
@@ -1800,11 +1801,15 @@ mod tests {
             .expect("ping starts");
         assert!(p.ai_started(5, child.id()));
         assert!(p.send_facts().live);
+        assert_eq!(p.send_text("x"), Some(5));
+        assert!(rx.try_recv().is_ok());
         // Ended by its handle (its PID), never by name.
         child.kill().expect("ended");
         child.wait().expect("waited");
         let facts = p.send_facts();
         assert!(facts.bracketed && !facts.live);
+        // The paste's Enter, due a moment later, is not written into the shell left behind.
+        assert!(!p.send_enter(5));
         assert_eq!(p.send_text("ls"), None);
         assert_eq!(p.send_key(b"1"), None);
         assert!(rx.try_recv().is_err());
