@@ -230,12 +230,16 @@ impl Surface {
         }
     }
 
-    /// The window is above other in the z-order (the windows under it are walked).
+    /// The window is above other in the z-order (the windows under it are walked, at most 4096: a z-order that
+    /// changes during the walk can make it loop; review of PR 31, 9).
     fn above(&self, other: isize) -> bool {
-        // SAFETY: plain queries on window handles; the walk ends at the top (a null window).
+        // SAFETY: plain queries on window handles; the walk ends at the bottom (a null window) or the cap.
         unsafe {
             let mut w = GetWindow(self.hwnd, GW_HWNDNEXT);
-            while !w.is_null() {
+            for _ in 0..4096 {
+                if w.is_null() {
+                    break;
+                }
                 if w as isize == other {
                     return true;
                 }

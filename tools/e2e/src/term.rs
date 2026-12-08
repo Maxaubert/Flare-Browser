@@ -770,11 +770,11 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
     }
     // Audit 2026-12-07, finding 11: find stays open across tabs and counts in the tab in front.
     run_line(&mut run, "echo fb-sel", "fb-sel")?;
-    find_reads(&mut run, "the second tab's find count", " of 2")?;
+    find_reads(&mut run, "the second tab's find count", " of 2", true)?;
     run.cmd(json!({"do": "term-pick-tab", "index": 0}))?;
-    find_reads(&mut run, "the first tab's find count again", " of 6")?;
+    find_reads(&mut run, "the first tab's find count again", " of 6", false)?;
     run.cmd(json!({"do": "term-pick-tab", "index": 1}))?;
-    find_reads(&mut run, "the second tab's find count again", " of 2")?;
+    find_reads(&mut run, "the second tab's find count again", " of 2", true)?;
     run.cmd(json!({"do": "term-close-tab", "index": 1}))?;
     let s = run.wait_for("the second tab closed", WAIT, |s| {
         panel(s)["tabs"].as_array().map_or(0, Vec::len) == 1
@@ -796,6 +796,7 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
         &mut run,
         "the first tab's find count after the close",
         " of 6",
+        false,
     )?;
 
     // Audit 2026-12-07, finding 1: `exit` typed in a tab closes that tab; the other shell stays.
@@ -837,15 +838,15 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// Waits until the terminal's find readout counts `tail` (" of 6"): "3 of 6", or "6" alone when the matches
-/// came in after the search ran (a tab searched while it was still empty has no current match yet).
-fn find_reads(run: &mut Run, what: &str, tail: &str) -> Result<Value, String> {
+/// Waits until the terminal's find readout counts `tail` (" of 6"): "3 of 6". With `bare_ok`, "6" alone passes too:
+/// a tab brought to the front while find is open is counted, and has no current match until Enter.
+fn find_reads(run: &mut Run, what: &str, tail: &str, bare_ok: bool) -> Result<Value, String> {
     let total = tail.trim_start_matches(" of ").to_string();
     run.wait_for(what, WAIT, |s| {
         panel(s)["find_open"] == true
             && panel(s)["find_readout"]
                 .as_str()
-                .is_some_and(|r| r.ends_with(tail) || r == total)
+                .is_some_and(|r| r.ends_with(tail) || (bare_ok && r == total))
     })
     .map_err(|e| {
         format!(

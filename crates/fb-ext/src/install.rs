@@ -111,12 +111,17 @@ fn made_key(source: &Source) -> Vec<u8> {
 }
 
 /// Writes the made key into the staged copy at `folder` and reads its manifest again. The answer is the
-/// manifest and the id (the made id, which the key gives).
+/// manifest and the id (the made id, which the key gives). Called only when the manifest has no valid key: an
+/// empty or not valid `"key"` is replaced, so the engine's id is the made one too (review of PR 31, 8).
 fn keyed(folder: &Path, source: &Source) -> Result<(Manifest, String), String> {
     let key = made_key(source);
-    crate::crx::add_key(folder, &key).map_err(|e| e.to_string())?;
+    crate::crx::set_key(folder, &key).map_err(|e| e.to_string())?;
     let m = Manifest::read_dir(folder).map_err(|e| e.to_string())?;
-    Ok((m, id_from_key(&key)))
+    let id = id_from_key(&key);
+    if key_id(&m).as_deref() != Some(id.as_str()) {
+        return Err("the extension's key could not be written".into());
+    }
+    Ok((m, id))
 }
 
 /// The id the manifest's key gives, when it has a valid one.
@@ -515,6 +520,18 @@ mod tests {
         assert_ne!(z.id, s.id);
         discard(root.path(), &z.folder);
         discard(root.path(), &again.folder);
+        // Review of PR 31, 8: a `"key"` that gives no id (empty, or not base64) is replaced by the made one.
+        for bad in ["", "not base64 !"] {
+            let m = format!(r#"{{"manifest_version":3,"name":"k","version":"2","key":"{bad}"}}"#);
+            let src = folder_with(&[("manifest.json", &m)]);
+            let b = stage_folder(root.path(), src.path()).unwrap();
+            assert_eq!(
+                key_id(&b.manifest).as_deref(),
+                Some(b.id.as_str()),
+                "{bad:?}"
+            );
+            discard(root.path(), &b.folder);
+        }
     }
 
     #[test]

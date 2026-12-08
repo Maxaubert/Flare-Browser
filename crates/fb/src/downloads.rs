@@ -508,6 +508,7 @@ impl Downloads {
             return false;
         }
         let item = self.items.remove(index);
+        self.gone.remove(&item.id);
         self.ops
             .push(StoreOp::Write(Write::RemoveDownload(item.id)));
         self.changed();

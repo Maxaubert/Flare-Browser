@@ -189,8 +189,9 @@ pub struct Extensions {
     /// old version whose folder then goes.
     removing: BTreeMap<String, Option<(PathBuf, Option<String>)>>,
     /// New versions added over the engine's copy of the same id (its saved data stays): the folder asked for,
-    /// with the entry and the old version whose folder goes once the engine has the new one.
-    replacing: BTreeMap<PathBuf, (String, String)>,
+    /// with the old entry: its version's folder goes once the engine has the new one, and it is put back if the
+    /// engine refuses the new one.
+    replacing: BTreeMap<PathBuf, Entry>,
     /// Engine ids of the start's removals of unknown extensions.
     stray: Vec<String>,
     /// The start's calls not answered yet.
@@ -450,12 +451,21 @@ impl Extensions {
         result: &Result<LoadedExtension, String>,
     ) -> Option<bool> {
         let id = self.adding.remove(Path::new(folder))?;
-        // A new version added over the old copy: the old version's folder goes once the engine has the new one
-        // (after a failed add the engine may still run the old files, so they stay).
-        if let Some((rid, v)) = self.replacing.remove(Path::new(folder))
-            && result.is_ok()
-        {
-            self.jobs.push(ExtJob::RemoveVersion(rid, v));
+        // A new version added over the old copy: the old version's folder goes once the engine has the new one.
+        // After a failed add the engine still runs the old files: they stay, the list shows the old version again
+        // and the new folder goes (review of PR 31, 7: the row showed a version the engine did not run).
+        if let Some(old) = self.replacing.remove(Path::new(folder)) {
+            if result.is_ok() {
+                self.jobs.push(ExtJob::RemoveVersion(old.id, old.version));
+            } else if self.reg.get(&id).is_some() {
+                if let Some(new) = self.reg.put(old)
+                    && let Some(e) = self.reg.get(&id)
+                    && new.version != e.version
+                {
+                    self.jobs.push(ExtJob::RemoveVersion(new.id, new.version));
+                }
+                self.save();
+            }
         }
         let op = StartOp::Add(PathBuf::from(folder));
         let of_start = self.start_ops.contains(&op);
@@ -876,7 +886,7 @@ impl Extensions {
         match old {
             Some(old) => {
                 let old_version = (old.version != m.version).then(|| old.version.clone());
-                match old.engine_id {
+                match old.engine_id.clone() {
                     // The engine's id is the folder id (the manifest has a key, made if need be): the new copy is
                     // added over the old one, so the engine keeps the extension's saved data. A remove first would
                     // wipe it. The old version's folder goes once the engine has the new one.
@@ -884,8 +894,8 @@ impl Extensions {
                         if let Some(e) = self.reg.get_mut(&s.id) {
                             e.engine_id = Some(eid);
                         }
-                        if let Some(v) = old_version {
-                            self.replacing.insert(folder.clone(), (s.id.clone(), v));
+                        if old_version.is_some() {
+                            self.replacing.insert(folder.clone(), old.clone());
                         }
                         self.adding.insert(folder.clone(), s.id.clone());
                         self.engine_ops.push(EngineOp::Add(folder));
@@ -1456,12 +1466,20 @@ mod tests {
         assert_eq!(x.take_engine_ops(), vec![EngineOp::Add(folder.clone())]);
         x.take_jobs();
         x.on_added(folder.to_str().unwrap(), &Err("no".into()));
-        assert!(
-            !x.take_jobs()
-                .iter()
-                .any(|j| matches!(j, ExtJob::RemoveVersion(..)))
+        // Review of PR 31, 7: the list shows the version the engine still runs, and the refused folder goes.
+        assert_eq!(
+            x.take_jobs()
+                .into_iter()
+                .filter(|j| matches!(j, ExtJob::RemoveVersion(..)))
+                .collect::<Vec<_>>(),
+            vec![ExtJob::RemoveVersion(A.into(), "1.2".into())]
         );
         assert!(x.replacing.is_empty());
+        let e = x.registry().get(A).unwrap();
+        assert_eq!(
+            (e.version.as_str(), e.engine_id.as_deref()),
+            ("1.1", Some(A))
+        );
     }
 
     #[test]

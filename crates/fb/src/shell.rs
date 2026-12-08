@@ -135,10 +135,11 @@ pub enum UiAct {
     FocusExtensions,
     /// The settings page takes the keys (Escape closes it; PR 24).
     FocusSettings,
-    /// Opens a downloaded file with its app (never under the e2e).
-    OpenFile(PathBuf),
-    /// Shows a downloaded file in its folder (never under the e2e).
-    ShowInFolder(PathBuf),
+    /// Opens the list row's downloaded file with its app (never under the e2e). The launch worker checks that the
+    /// file is there, and marks the row gone when it is not ([`Shell::download_gone`]).
+    OpenFile(i64, PathBuf),
+    /// Shows the list row's downloaded file in its folder (never under the e2e); checked as for `OpenFile`.
+    ShowInFolder(i64, PathBuf),
     /// Ctrl+`: the terminal panel opens, or hides (PR 8; the panel lives in the window's glue).
     ToggleTerminal,
     /// The toolbar popup takes the keys (it is ready): Escape and typing go to it, not to the page under it.
@@ -4093,29 +4094,27 @@ impl Shell {
         }
     }
 
-    /// Open on the list's row `id`: a finished download's file opens with its app.
-    /// A file moved or deleted since is not handed to the opener: its row says so (audit 2026-12-07, finding 19).
+    /// Open on the list's row `id`: a finished download's file opens with its app. The disk is not looked at here
+    /// (a network share or a removed drive could hold the UI): the launch worker does, and a file moved or deleted
+    /// since comes back as [`Shell::download_gone`] (audit 2026-12-07, finding 19; review of PR 31, 6).
     pub fn download_open(&mut self, id: i64) -> Vec<UiAct> {
-        match self.downloads.open_target(id) {
-            Some(p) if p.is_file() => vec![UiAct::OpenFile(p)],
-            Some(_) => {
-                self.downloads.mark_gone(id);
-                Vec::new()
-            }
-            None => Vec::new(),
-        }
+        self.downloads
+            .open_target(id)
+            .map(|p| vec![UiAct::OpenFile(id, p)])
+            .unwrap_or_default()
     }
 
-    /// Show in folder on the list's row `id`, as Open for a file that is gone.
+    /// Show in folder on the list's row `id`, checked by the worker as for Open.
     pub fn download_show(&mut self, id: i64) -> Vec<UiAct> {
-        match self.downloads.folder_target(id) {
-            Some(p) if p.exists() => vec![UiAct::ShowInFolder(p)],
-            Some(_) => {
-                self.downloads.mark_gone(id);
-                Vec::new()
-            }
-            None => Vec::new(),
-        }
+        self.downloads
+            .folder_target(id)
+            .map(|p| vec![UiAct::ShowInFolder(id, p)])
+            .unwrap_or_default()
+    }
+
+    /// The launch worker found no file for the row `id`: the row says so and offers only Remove.
+    pub fn download_gone(&mut self, id: i64) {
+        self.downloads.mark_gone(id);
     }
 
     /// Remove from the list on the row `id` (the file stays).
@@ -6284,7 +6283,7 @@ mod tests {
         std::fs::write(dir.path().join("first.bin"), b"12345").unwrap();
         assert_eq!(
             s.download_open(first),
-            [UiAct::OpenFile(dir.path().join("first.bin"))]
+            [UiAct::OpenFile(first, dir.path().join("first.bin"))]
         );
         s.download_control(first, DownloadControl::Cancel);
         assert!(
@@ -6319,8 +6318,14 @@ mod tests {
         });
         let id = row(&s, 0);
         let before = s.downloads().generation();
-        // Never written: the file is not there.
-        assert!(s.download_open(id).is_empty());
+        // Never written: the file is not there. The press does not look at the disk (review of PR 31, 6); the
+        // launch worker does, and says so.
+        assert_eq!(
+            s.download_open(id),
+            [UiAct::OpenFile(id, dir.path().join("a.zip"))]
+        );
+        assert!(!s.downloads().is_gone(id));
+        s.download_gone(id);
         assert!(s.downloads().is_gone(id));
         assert!(
             s.downloads().generation() > before,
@@ -6328,10 +6333,10 @@ mod tests {
         );
         let item = s.downloads().items()[0].clone();
         assert_eq!(s.downloads().text_of(&item), crate::downloads::GONE_TEXT);
-        assert!(s.download_show(id).is_empty());
-        // The row can still be removed.
+        // The row can still be removed, and its mark goes with it.
         s.download_remove(id);
         assert!(s.downloads().items().is_empty());
+        assert!(!s.downloads().is_gone(id));
     }
 
     #[test]
@@ -6382,11 +6387,11 @@ mod tests {
         std::fs::write(dir.path().join("big.iso"), b"iso").unwrap();
         assert_eq!(
             s.download_open(row(&s, 0)),
-            [UiAct::OpenFile(dir.path().join("big.iso"))]
+            [UiAct::OpenFile(row(&s, 0), dir.path().join("big.iso"))]
         );
         assert_eq!(
             s.download_show(row(&s, 0)),
-            [UiAct::ShowInFolder(dir.path().join("big.iso"))]
+            [UiAct::ShowInFolder(row(&s, 0), dir.path().join("big.iso"))]
         );
         let states: Vec<String> = s
             .take_store_ops()

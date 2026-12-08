@@ -40,12 +40,32 @@ use crate::term_mouse::{MouseModes, MouseRouter, PtrIn, Route, take_notches, whe
 pub const PASTE_MAX: usize = 1 << 20;
 /// How long a find keystroke may count matches on the UI thread before the tick takes over.
 const FIND_BURST: Duration = Duration::from_millis(8);
+
+/// The find count walks in time-boxed slices: a few now (a panel this size usually finishes in them), the rest one
+/// per tick ([`Panel::find_tick`]), so a long scrollback never holds the UI thread or the reader.
+fn count_burst(emu: &mut Emulator) {
+    let clock = Instant::now();
+    let now = move || clock.elapsed().as_secs_f64() * 1000.0;
+    while emu.find_busy() && clock.elapsed() < FIND_BURST {
+        if let Some(scroll) = emu.find_step(&now) {
+            emu.scroll_view(-scroll);
+        }
+    }
+}
 /// The shortest gap between two recounts of the find matches while output arrives.
 const FIND_REFRESH_GAP: Duration = Duration::from_millis(200);
 /// The rows of the screen the e2e state carries (the last ones of the live screen).
 const STATE_ROWS: usize = 60;
 /// After a shell exits on its own, how long its last output has to arrive before the console host is closed.
 const EXIT_GRACE: Duration = Duration::from_millis(150);
+/// A shell that fails within this time of its start failed to start (a broken profile script): its tab stays.
+const EARLY_EXIT: Duration = Duration::from_secs(2);
+
+/// Pure: a shell's exit keeps its tab, with the reason, when it failed (any code but 0, or none) soon after its
+/// start. An `exit` the person typed later (any code) closes the tab (review of PR 31, 3: the error text vanished).
+fn early_failure(code: Option<u32>, lived: Duration) -> bool {
+    code != Some(0) && lived < EARLY_EXIT
+}
 
 fn lk<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -404,16 +424,29 @@ fn run_shell(
             return;
         }
         log::info!("terminal {id}: the shell exited ({code:?})");
+        let kept = early_failure(code, t0.elapsed());
         // Not on this thread: the pty's drop joins the waiter thread this runs on.
         let spawned = std::thread::Builder::new()
             .name("fb-term-exit".into())
             .spawn(move || {
                 // A moment for the last output to be read first.
                 std::thread::sleep(EXIT_GRACE); // sync-ok: a thread of its own
+                if kept {
+                    // The tab stays with what the shell printed (review of PR 31, 3); set before `ended`, so
+                    // `drop_ended` never sees the tab without it.
+                    let msg = match code {
+                        Some(c) => format!("The shell ended at once (code {c})."),
+                        None => "The shell ended at once.".to_string(),
+                    };
+                    lk(&on_exit.emu).feed(format!("\r\n  {msg}\r\n").as_bytes());
+                    *lk(&on_exit.error) = Some(msg);
+                }
                 let pty = lk(&on_exit.pty).take();
-                drop(pty);
+                // Told first: the drop ends the shell's leftover children (`start /b`), but the tab must not
+                // wait on it (review of PR 31, 2).
                 on_exit.ended.store(true, Ordering::SeqCst);
                 on_exit.dirty.store(true, Ordering::SeqCst);
+                drop(pty);
             });
         if let Err(e) = spawned {
             log::warn!("terminal {id}: the exit thread: {e}");
@@ -874,14 +907,24 @@ impl Panel {
         }
     }
 
-    /// The find row is open with a query and another tab came to the front: the query is searched in that tab
+    /// The find row is open with a query and another tab came to the front: the query is counted in that tab
     /// (audit 2026-12-07, finding 11: the matches are each tab's own, so the row said "No results" and nothing was
-    /// marked after a switch).
+    /// marked after a switch). Only counted: no match is landed, so the tab's own selection and scroll stay (review
+    /// of PR 31, 1). A tab searched before keeps its current match; Enter lands one in a tab that has none.
     fn find_again(&mut self) {
-        if self.find_open && !self.find_query.is_empty() {
-            let query = self.find_query.clone();
-            self.find(&query, None);
+        if !self.find_open || self.find_query.is_empty() {
+            return;
         }
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let mut emu = tab.emu();
+        emu.find_set(&self.find_query);
+        count_burst(&mut emu);
+        drop(emu);
+        self.find_seen = tab.output_count();
+        self.find_refresh_at = None;
+        tab.mark_dirty();
     }
 
     /// Closes the tab at `index` (its shell ends). A tab in front that was not closed stays in front; closing the
@@ -1221,15 +1264,7 @@ impl Panel {
         if let Some((_, Some(scroll))) = found {
             emu.scroll_view(-scroll);
         }
-        // The count walks in time-boxed slices: a few now (a panel this size usually finishes in them), the rest
-        // one per tick ([`Panel::find_tick`]), so a long scrollback never holds the UI thread or the reader.
-        let clock = Instant::now();
-        let now = move || clock.elapsed().as_secs_f64() * 1000.0;
-        while emu.find_busy() && clock.elapsed() < FIND_BURST {
-            if let Some(scroll) = emu.find_step(&now) {
-                emu.scroll_view(-scroll);
-            }
-        }
+        count_burst(&mut emu);
         drop(emu);
         self.find_seen = tab.output_count();
         self.find_refresh_at = None;
@@ -1272,9 +1307,11 @@ impl Panel {
         changed
     }
 
+    /// Closes find in every tab: a tab visited while find was open has matches and maybe a current match of its
+    /// own (review of PR 31, 1: its selection was left, so Ctrl+C copied it instead of interrupting the program).
     pub fn find_close(&mut self) {
         self.find_open = false;
-        if let Some(tab) = self.tabs.get(self.active) {
+        for tab in &self.tabs {
             tab.emu().find_close();
             tab.mark_dirty();
         }
@@ -1647,12 +1684,61 @@ mod tests {
         p.find_open = true;
         p.find("fb-x", None);
         assert!(p.find_readout().ends_with(" of 3"), "{}", p.find_readout());
+        // A tab brought to the front is counted, not landed on (review of PR 31, 1): no selection, no scroll.
         p.pick(1);
+        assert_eq!(p.find_readout(), "3");
+        assert!(!p.tabs[1].emu().has_selection());
+        // The first tab keeps its own current match.
+        p.pick(0);
         assert!(p.find_readout().ends_with(" of 3"), "{}", p.find_readout());
-        // The tab in front closes: the one after it (never searched yet) comes to the front, searched.
+        // The tab in front closes: the one after it (never searched yet) comes to the front, counted.
+        p.pick(1);
         p.close_tab(1);
         assert_eq!((p.active, p.tabs[1].id), (1, 3));
-        assert!(p.find_readout().ends_with(" of 3"), "{}", p.find_readout());
+        assert_eq!(p.find_readout(), "3");
+    }
+
+    /// Review of PR 31, 3: a shell that fails at its start keeps its tab; a later exit, or a clean one, closes it.
+    #[test]
+    fn only_an_early_failure_keeps_the_tab() {
+        let ms = Duration::from_millis;
+        assert!(early_failure(Some(1), ms(300)));
+        assert!(early_failure(None, ms(300)));
+        assert!(!early_failure(Some(0), ms(300)));
+        assert!(!early_failure(Some(1), ms(5000)));
+        assert!(!early_failure(Some(0), ms(5000)));
+    }
+
+    /// Review of PR 31, 1: closing find clears every tab, not only the one in front. A tab that was searched keeps
+    /// no current match, no matches and no selection the match put there.
+    #[test]
+    fn closing_find_clears_every_tab() {
+        let mut p = Panel::new(1.0, true);
+        for id in [1, 2] {
+            let t = TermTab::idle(id);
+            t.emu().feed(b"fb-x\r\nfb-x fb-x\r\n");
+            p.tabs.push(t);
+        }
+        p.active = 0;
+        p.find_open = true;
+        p.find("fb-x", None);
+        p.pick(1);
+        // Enter in the second tab lands a match there and selects it.
+        p.find("fb-x", Some(true));
+        assert!(p.tabs[1].emu().has_selection());
+        p.pick(0);
+        assert!(p.tabs[0].emu().has_selection());
+        p.find_close();
+        for t in &p.tabs {
+            let e = t.emu();
+            let v = e.find_view();
+            assert!(!e.has_selection(), "tab {}: a selection is left", t.id);
+            assert!(
+                v.active.is_none() && v.matches.is_empty(),
+                "tab {}: a find view is left",
+                t.id
+            );
+        }
     }
 
     /// Audit 2026-12-06, 19: a cell only a lazily found fallback font covers is drawn blank at first; when the font

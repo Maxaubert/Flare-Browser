@@ -6,7 +6,7 @@
 import { Theme, Px } from "theme.slint";
 import { Sidebar, TabRow, BookmarkItem } from "sidebar.slint";
 import { WebBar, ToolRow, ExtButtonItem } from "bar.slint";
-import { TabMenu, ListMenu, MenuFit } from "menus.slint";
+import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
@@ -100,11 +100,12 @@ export struct LayoutFacts {
     badge-y: length,
     badge-w: length,
     badge-h: length,
-    // Audit 2026-12-07: the bookmark menu's panel (top, height, its rows' full height; finding 12) and the address
-    // field's suggestion list (left end, width; finding 29).
+    // Audit 2026-12-07: the bookmark menu's panel (top, height, its rows' full height and their scroll area's height,
+    // read from the panel itself; finding 12) and the address field's suggestion list (left end, width; finding 29).
     bmenu-y: length,
     bmenu-h: length,
     bmenu-rows-h: length,
+    bmenu-view-h: length,
     suggest-x: length,
     suggest-w: length,
 }
@@ -347,6 +348,11 @@ export component AppWindow inherits Window {
     out property <length> toolbar-check-y: settings.check-y;
     out property <length> toolbar-check-w: settings.check-w;
     out property <length> toolbar-row-step: settings.row-step;
+    // The bookmark menu's real panel, written by the menu while it is open (review of PR 31, 4).
+    property <length> bmenu-fact-y;
+    property <length> bmenu-fact-h;
+    property <length> bmenu-fact-rows-h;
+    property <length> bmenu-fact-view-h;
     out property <LayoutFacts> layout-facts: {
         side-right: side.width,
         tab-list-h: side.list-h,
@@ -413,9 +419,10 @@ export component AppWindow inherits Window {
         badge-y: shield.badge-y,
         badge-w: shield.badge-w,
         badge-h: shield.badge-h,
-        bmenu-y: MenuFit.panel-y(root.bookmark-menu-y, MenuFit.panel-h(root.bookmark-menu-items.length, root.height), root.height),
-        bmenu-h: MenuFit.panel-h(root.bookmark-menu-items.length, root.height),
-        bmenu-rows-h: root.bookmark-menu-items.length * 28px + 8px,
+        bmenu-y: root.bmenu-fact-y,
+        bmenu-h: root.bmenu-fact-h,
+        bmenu-rows-h: root.bmenu-fact-rows-h,
+        bmenu-view-h: root.bmenu-fact-view-h,
         suggest-x: root.suggest-x,
         suggest-w: root.suggest-w,
     };
@@ -1076,6 +1083,16 @@ export component AppWindow inherits Window {
         at-x: root.bookmark-menu-x;
         at-y: root.bookmark-menu-y;
         items: root.bookmark-menu-items;
+        init => {
+            root.bmenu-fact-y = self.panel-top;
+            root.bmenu-fact-h = self.panel-height;
+            root.bmenu-fact-rows-h = self.rows-content-h;
+            root.bmenu-fact-view-h = self.rows-view-h;
+        }
+        changed panel-top => { root.bmenu-fact-y = self.panel-top; }
+        changed panel-height => { root.bmenu-fact-h = self.panel-height; }
+        changed rows-content-h => { root.bmenu-fact-rows-h = self.rows-content-h; }
+        changed rows-view-h => { root.bmenu-fact-view-h = self.rows-view-h; }
         picked(i) => { root.bookmark-menu-picked(i); }
         dismissed => { root.bookmark-menu-dismissed(); }
     }

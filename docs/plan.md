@@ -1724,7 +1724,7 @@ Scope:
 - 27, the terminal wheel moved 4.5 lines a notch: `take_lines` uses `term_mouse::NOTCH_PX` (60 px a notch, 3 lines).
 - 5, `hold_tab` was never cleared: `release_held` takes it, so a later page is never held.
 - 18, a toolbar popup opened over the settings page: `ext_action` closes the settings page first.
-- 40, sizes at a unit's edge read "1024 KB": `size_text` rounds to the shown precision before it picks the unit.
+- 40, sizes at a unit's edge read "1000 KB": `size_text` rounds to the shown precision before it picks the unit.
 - 17, a store that failed to open looked empty: a failed answer ends the history and bookmarks waits with the reason.
   The history page shows "History is not available", the sidebar "Bookmarks are not available.".
 - 19, Open or Show on a moved or deleted download did nothing: the row says "Moved or deleted" and offers only

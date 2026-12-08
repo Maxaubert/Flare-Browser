@@ -365,7 +365,7 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "term_menu_across": f.menu_across,
         "term_menu_item": [f.menu_item_w, f.menu_item_h],
         "badge": [f.badge_x, f.badge_y, f.badge_w, f.badge_h],
-        "bookmark_menu": [f.bmenu_y, f.bmenu_h, f.bmenu_rows_h],
+        "bookmark_menu": [f.bmenu_y, f.bmenu_h, f.bmenu_rows_h, f.bmenu_view_h],
         "suggest": [f.suggest_x, f.suggest_w],
     });
     if let (Some(a), Some(b)) = (v.as_object_mut(), more.as_object()) {
@@ -784,8 +784,8 @@ impl Ctl {
                         app.invoke_focus_settings();
                     }
                 }
-                UiAct::OpenFile(path) => self.launch("open", path),
-                UiAct::ShowInFolder(path) => self.launch("show", path),
+                UiAct::OpenFile(id, path) => self.launch("open", id, path),
+                UiAct::ShowInFolder(id, path) => self.launch("show", id, path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
                 UiAct::FocusPopup => {
                     if self.real_focus {
@@ -813,16 +813,34 @@ impl Ctl {
     }
 
     /// Opens a downloaded file, or shows it in its folder, on a worker (the shell's call may wait on the app it
-    /// starts). Never under the e2e: it is only noted there.
-    fn launch(&mut self, what: &'static str, path: std::path::PathBuf) {
-        if self.e2e {
-            self.launched
-                .push(format!("{what} {}", path.to_string_lossy()));
-            return;
-        }
+    /// starts). The worker first looks for the file (a network share or a removed drive can take seconds; review of
+    /// PR 31, 6): one moved or deleted since marks the list row `id` gone. Never launched under the e2e: it is only
+    /// noted there.
+    fn launch(&mut self, what: &'static str, id: i64, path: std::path::PathBuf) {
+        let e2e = self.e2e;
         let spawned = std::thread::Builder::new()
             .name("fb-open".into())
             .spawn(move || {
+                // sync-ok: a worker of its own
+                let there = if what == "open" {
+                    path.is_file()
+                } else {
+                    path.exists()
+                };
+                if !there || e2e {
+                    let note = format!("{what} {}", path.to_string_lossy());
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctl(move |c| {
+                            if there {
+                                c.launched.push(note);
+                            } else {
+                                c.shell.download_gone(id);
+                            }
+                            c.sync();
+                        })
+                    });
+                    return;
+                }
                 let what_open = if what == "open" {
                     fb_win::detached::Open::File
                 } else {

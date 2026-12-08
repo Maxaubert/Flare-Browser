@@ -926,13 +926,17 @@ pub fn fit(ctx: &Ctx) -> Result<(), String> {
         .and_then(|b| b.iter().position(|r| r["folder"] == false))
         .ok_or_else(|| format!("no page bookmark: {}", s["records"]["bookmarks"]))?;
     run.cmd(json!({"do": "bookmark-menu", "index": page_row}))?;
-    let s = run.wait_for("the bookmark menu", WAIT, |s| {
+    run.wait_for("the bookmark menu", WAIT, |s| {
         s["records"]["bookmark_menu"]
             .as_array()
             .is_some_and(|m| m.len() >= 17)
     })?;
+    // Read from the menu's own panel and its rows' scroll area (review of PR 31, 4), not worked out again.
+    let s = run.wait_for("the bookmark menu's box", WAIT, |s| {
+        f(&lay(s)["bookmark_menu"][1]) > 0.0
+    })?;
     let m = &lay(&s)["bookmark_menu"];
-    let (y, h, rows_h) = (f(&m[0]), f(&m[1]), f(&m[2]));
+    let (y, h, rows_h, view_h) = (f(&m[0]), f(&m[1]), f(&m[2]), f(&m[3]));
     check(
         y >= 4.0 - SLACK && y + h <= lh - 4.0 + SLACK,
         &format!(
@@ -942,8 +946,10 @@ pub fn fit(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check(
-        rows_h > h,
-        &format!("its rows ({rows_h}) are taller than it ({h}), so they scroll"),
+        view_h > 0.0 && view_h <= h + SLACK && rows_h > view_h + SLACK,
+        &format!(
+            "its rows ({rows_h}) are taller than their scroll area ({view_h}, in a panel {h} tall), so they scroll"
+        ),
         &s,
     )?;
     shot(&mut run, &dir, "fit-bookmark-menu", "colours", true)?;

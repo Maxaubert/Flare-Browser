@@ -125,8 +125,8 @@ export component TabMenu inherits Rectangle {
 
 // Where a [`ListMenu`]'s panel sits in a window `win-h` tall: never out of it, at most its height less 4 px a side,
 // its rows scrolled when there are more than fit (audit 2026-12-07, finding 12: many folders, or a short window, put
-// the top rows out of reach). A global, so the window's layout facts give the e2e the same numbers.
-export global MenuFit {
+// the top rows out of reach).
+global MenuFit {
     pure public function panel-h(rows: int, win-h: length) -> length {
         return min(rows * 28px + 8px, max(36px, win-h - 8px));
     }
@@ -140,6 +140,11 @@ export component ListMenu inherits Rectangle {
     in property <length> at-x;
     in property <length> at-y;
     in property <[string]> items;
+    // The panel's real box and its rows' scroll area, for the e2e's layout facts (review of PR 31, 4).
+    out property <length> panel-top: panel.y;
+    out property <length> panel-height: panel.height;
+    out property <length> rows-view-h: rows.height;
+    out property <length> rows-content-h: rows.content-height;
     callback picked(int);
     callback dismissed();
 
