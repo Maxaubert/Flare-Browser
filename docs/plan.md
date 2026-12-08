@@ -1922,7 +1922,7 @@ Acceptance checks:
   scenarios check the overlay windows' facts).
 - Max: read [arch-split-plan.md](arch-split-plan.md) and say yes, or what to change.
 
-### PR 34: `feat/quick-message`
+### PR 36: `feat/quick-message`
 
 Base: `feat/term-one-tab`. Max's settled picks of 2026-12-08 (mockups `docs/mockups/2026-12-08-*`). Spec and plan:
 [quick-message.md](quick-message.md); spec section 4.2 has the short form.
@@ -2043,7 +2043,7 @@ Acceptance checks:
   modules in fb-term, most of fb-theme): wire them or cut them in a later PR.
 - PR 33: the updated [arch-split-plan.md](arch-split-plan.md) (issue #44): approve the order (C1, C2, then the shell
   split, then `url.rs`), say whether the `Ctl` groups (D1, `E2eFacts` first) are wanted, and when to start.
-- PR 34: whether Ctrl+Space may be taken from pages (editors, the CJK IME toggle); the opaque card on light pages; the
+- PR 36: whether Ctrl+Space may be taken from pages (editors, the CJK IME toggle); the opaque card on light pages; the
   card's 20 s and the 900 ms blur wait; the live check of Claude Code's picker keys (docs/quick-message.md 2.3), by
   hand, before question cards may pick.
 

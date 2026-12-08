@@ -199,7 +199,7 @@ mod tests {
         assert!(may_type_start(&shell));
     }
 
-    /// Review of PR 34: bash (readline 8.1+), zsh, fish and Python's prompt turn bracketed paste on too, so a WSL
+    /// Review of PR 36: bash (readline 8.1+), zsh, fish and Python's prompt turn bracketed paste on too, so a WSL
     /// tab back at its bash prompt after Claude exited must not get the text, nor the start command.
     #[test]
     fn a_shell_with_bracketed_paste_but_no_session_never_gets_the_text() {

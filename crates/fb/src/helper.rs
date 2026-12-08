@@ -2474,7 +2474,7 @@ mod tests {
         assert_eq!(prompt_params(&Value::Null), json!({"turn": "start"}));
     }
 
-    /// Review of PR 34: a prompt that says nothing of its text (no key, or a long paste's line) is taken for the bar's
+    /// Review of PR 36: a prompt that says nothing of its text (no key, or a long paste's line) is taken for the bar's
     /// only soon after the bar's text was due, so a paste the person makes in the terminal later gets no card.
     #[test]
     fn a_guess_at_the_bar_s_text_is_short_lived() {

@@ -1,6 +1,6 @@
 # Quick message: spec and plan
 
-Branch `feat/quick-message`, base `feat/term-one-tab` (PR 51). Mockups in `docs/mockups/2026-12-08-*` (the settled
+Branch `feat/quick-message`, base `feat/term-one-tab` (GitHub #51). Mockups in `docs/mockups/2026-12-08-*` (the settled
 flow: `quick-send-flow.html`; the faces: `faces-final.html` and `faces/final/*.svg`). Code map from 2026-12-08 (four
 readers over helper, terminal, overlays, keys and tests) is folded in below with file refs.
 
@@ -34,7 +34,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   input box reads it as submit and not as a newline in the paste.
 - Safety gates. Text is only written when all hold, else a sad card says why and offers one button:
   - the tab exists, has not ended and is not loading (`term_ready`);
-  - a Claude Code session runs in the tab (review of PR 34, 2026-12-08). Bracketed paste alone is no proof: bash
+  - a Claude Code session runs in the tab (review of PR 36, 2026-12-08). Bracketed paste alone is no proof: bash
     (readline 8.1+), zsh, fish and Python's prompt turn it on too, so a WSL tab back at bash after Claude exited would
     run the text as a command. The helper's MCP server (`--helper-mcp`, which Claude Code starts and ends with the
     session) sends a `session` request at its start with its `FB_TERM_ID` and its pid; the app keeps a handle to that

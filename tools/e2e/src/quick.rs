@@ -529,7 +529,7 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
     unlinked_shell(ctx)
 }
 
-/// `quick-send`'s last part (review of PR 34): bash (readline 8.1+), zsh, fish and Python's prompt turn bracketed
+/// `quick-send`'s last part (review of PR 36): bash (readline 8.1+), zsh, fish and Python's prompt turn bracketed
 /// paste on too, so it is no proof that Claude runs. A shell whose start command turned it on and went back to the
 /// prompt, with no helper session, gets nothing: the "not connected" card, whose button only opens the terminal.
 fn unlinked_shell(ctx: &Ctx) -> Result<(), String> {

@@ -81,7 +81,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   environment), all copied from Flare with the agent, remote and macOS parts cut. App side: `crates/fb/src/term.rs` (tabs,
   keys, painter frames), `term_glue.rs` (Ctrl+`, dock, detached window, splitter), `dock.rs` (the layout maths),
   `ui/term.slint`. Nothing starts before the first Ctrl+`. The dock is saved in `<profile>\settings.json`.
-- Quick message (PR 34, [docs/quick-message.md](docs/quick-message.md)): Ctrl+Space bar `ui/quick.slint` +
+- Quick message (PR 36, [docs/quick-message.md](docs/quick-message.md)): Ctrl+Space bar `ui/quick.slint` +
   `quick_glue.rs` (gates in `quick_send.rs`, sends via `Panel::send_text`; a tab is live only while the helper MCP
   server that sent `session` from it runs, never on bracketed paste alone); corner card `card_glue.rs`, `ui/card.slint`;
   `show_card` and the hooks in `helper.rs`. A hidden panel writes the e2e state through `Panel::state_key`. e2e
