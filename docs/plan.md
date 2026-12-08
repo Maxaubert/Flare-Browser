@@ -1922,6 +1922,80 @@ Acceptance checks:
   scenarios check the overlay windows' facts).
 - Max: read [arch-split-plan.md](arch-split-plan.md) and say yes, or what to change.
 
+### PR 34: `feat/quick-message`
+
+Base: `feat/term-one-tab`. Max's settled picks of 2026-12-08 (mockups `docs/mockups/2026-12-08-*`). Spec and plan:
+[quick-message.md](quick-message.md); spec section 4.2 has the short form.
+
+Scope:
+- Keys: `Chord::QuickMessage` (Ctrl+Space, fixed, no repeat). A saved Ctrl+Space terminal key falls back to Ctrl+`
+  and the settings page says so once. A focused terminal still gets NUL for Ctrl+Space.
+- Settings: `backdrop_prefs.rs`, `settings.json` `overlay_backdrop {search: dim, quick: off}`, a "Backgrounds" card
+  in General. Blur is the still shrunk 4x, three box-blur passes and scaled back (`still_blur.rs`, its own thread),
+  one per still, shared by the cover and the Slint image (`backdrop_glue.rs`); the view waits up to 900 ms for it.
+- Faces and look (`ui/faces.slint`, `ui/faces/*.svg`): happy, excited (three sparkles), sad, lots; the Read all pill.
+- The bar (`ui/quick.slint`, `quick_glue.rs`, `Shell::quick`): unfold, pinch to a dot ("Queued" when the AI is busy
+  or the session is starting), Shift+Enter lines up to 4, Escape and a click outside close it.
+- Sending (`quick_send.rs`, `Panel::send_text`, `send_enter`): one bracketed paste, Enter 80 ms later; the gates (a
+  ready tab, bracketed paste on, no menu waiting); no session starts `claude` hidden and holds the text up to 15 s;
+  refusals are sad cards ("Claude is not running" with Start Claude, "Claude is waiting for you" with Open terminal).
+  Under `--e2e` only the test's own start command starts, never a real tool.
+- Helper: `show_card` (always listed, pre-allowed, quiet), the bar's rule in the prompt hook's note (the prompt hook
+  sends a key of the prompt; `BarSends` matches it), the stop hook's stdin read and fallback card, `PreToolUse` and
+  `PostToolUse` on `AskUserQuestion`, `Notification` and `PermissionRequest` hooks.
+- The corner card (`card_glue.rs`, `card_body.rs`, `ui/card.slint`): gist, full with a reply field, question with
+  keycap picks and Other, notices.
+- E2E: `quick-face-look`, `backdrop-blur`, `quick-bar`, `quick-send` (a Node stand-in for the AI tool) and
+  `quick-card`; a hidden terminal's change now writes the e2e state (`Panel::state_key`).
+
+Changes from the spec (each is in the commits):
+- The ring is SVG corner arcs and two-colour strips: the software renderer drew only the first part of a gradient
+  with more than two stops. No burst ring after the pinch. A refused send fades instead of pinching. Ctrl+Space on an
+  open bar gives its field the keys back (`RefocusQuick`).
+- The Read all fill is solid #8f73ff with a plain gloss bar (no gradient in a rounded box); the excited face's glow is
+  a second, larger star at low opacity; the sparkles grow and fade but do not rotate. The look test is an e2e-only panel.
+- The card window is opaque with Windows' 8 px round corners (the software renderer presents with no alpha); no outer
+  glow, no DWM border. The x sits under the face. A click on the page is read from the left button's state on the
+  50 ms tick (the page's own focus event would close new cards). Only the first question shows; picks work for one
+  single-choice question with under 9 options, once per card. Question cards and cards with a button do not time out.
+- Extra hooks: `PostToolUse` on `AskUserQuestion` ends the wait; `PermissionRequest` sets it at once (the permission
+  notification comes about 6 s later). An idle prompt only ends a wait, with no card. Escape in the terminal ends one.
+- The fallback card also has a verdict (the message's second line); bodies keep their lines (`clean_body`).
+
+Tests:
+- Unit: the keymap, `term_prefs` fallback, `backdrop_prefs`, `still_blur` (6), the shell's quick states (fake
+  backend), `quick_send` (the gates, the hold, the paste bytes), helper (`show_card`'s checks and caps, the pipe fit,
+  the note rule, `BarSends`, the hooks' requests and silent stdout, bounded stdin reads, the transcript tail),
+  `quick_glue` (cards, the bar's turn, the wait), `card_body` (7), `card_glue` (place, size, picks, modes).
+- E2E, headless: `quick-bar` (four background shots, lines, Escape, a click outside, a send with no session),
+  `quick-send` (no session: the stand-in starts hidden, the text is held, then read as `ESC[200~text ESC[201~` and a
+  separate CR; a second text at once; a bare shell gets the card and nothing), `quick-card` (gist at the corner over
+  the live page, Read all at most 70 % high, a page click, a question's pick typed once, the waiting refusal, a reply
+  from the full card, the notice and its button).
+
+Known gaps:
+- Nothing was checked against a real Claude Code: the paste and Enter timing, the prompt field for a queued or
+  collapsed paste, `last_assistant_message`, whether `PermissionRequest` fires for `AskUserQuestion`, `idle_prompt`
+  after an interrupt, and the picker's keys (a digit, Other's digit then text then Enter).
+- Bracketed paste on does not prove an AI tool runs: bash and zsh (WSL, ssh, Git Bash) turn it on too, and the Enter
+  would then run the text as a command. A second signal (helper traffic from that tab) is not done.
+- The card's on-screen paths ran only under `--e2e` (parked): its place on screen, the round corners, the
+  no-activate toggle and Read all's activation, the full card's close on focus loss, the left-button poll (the e2e
+  calls its handler; a tap under 50 ms is missed) and the raise above the glow windows. The hover pause of the gist's
+  20 s is off under the e2e.
+- A wait lasts until the turn's stop after an answered permission prompt (or Escape, the next prompt, an idle prompt,
+  the shell's end); sends in that time are refused. A question card stays after Escape or the shell's end, and a card
+  with a button after its prompt is answered, until its x or the next card. An interrupted turn leaves "Queued" until
+  the next prompt.
+- Pages lose Ctrl+Space (some editors' autocomplete, the IME toggle on CJK layouts). The blur strength is fixed (about
+  10 device px) whatever the scale. Sessions started before this build lack `show_card` until restarted (the stop
+  hook's card covers them).
+- `quick-send` needs Node on PATH (its stand-in; the CI's Windows image has it).
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite.
+- Max: Ctrl+Space on a page, a message to Claude, the card in the corner; say if the look and the timing stand.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1963,6 +2037,9 @@ Acceptance checks:
   modules in fb-term, most of fb-theme): wire them or cut them in a later PR.
 - PR 33: the updated [arch-split-plan.md](arch-split-plan.md) (issue #44): approve the order (C1, C2, then the shell
   split, then `url.rs`), say whether the `Ctl` groups (D1, `E2eFacts` first) are wanted, and when to start.
+- PR 34: whether Ctrl+Space may be taken from pages (editors, the CJK IME toggle); whether a second signal beyond
+  bracketed paste is needed before a send (a bash or zsh prompt turns it on too); the opaque card on light pages; the
+  card's 20 s and the 900 ms blur wait.
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 
