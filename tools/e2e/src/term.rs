@@ -1434,12 +1434,13 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         .and_then(|v| v["result"]["tools"].as_array().cloned())
         .unwrap_or_default();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    if names.len() != 12
+    if names.len() != 13
         || names[..4] != ["current_page", "list_tabs", "screenshot", "snapshot"]
         || ![
             "navigate",
             "open_tab",
             "switch_tab",
+            "close_tab",
             "click",
             "type",
             "press",
@@ -1889,6 +1890,28 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
     if !tabs.contains("1. (front) \"fb-e2e shop results cable\"") {
         return Err(format!("list_tabs after switch_tab 1: {tabs:?}"));
     }
+
+    // close_tab (2026-12-08): a number that is not there closes nothing; tab 2 closes and tab 1 stays in front.
+    let calls5: Vec<(&str, Value)> = vec![
+        ("close_tab", json!({"numbers": [2, 9]})), // 2
+        ("close_tab", json!({"numbers": [2]})),    // 3
+        ("list_tabs", json!({})),                  // 4
+    ];
+    let names5: Vec<&str> = calls5.iter().map(|(n, _)| *n).collect();
+    let d = mcp_run(&mut run, &dir, &calls5)?;
+    all_ok(&d, &[3, 4], &names5)?;
+    let (none, err) = answer(&d, 2);
+    if err != Some(true) || !none.contains("nothing was closed") {
+        return Err(format!("close_tab with a missing number: {none:?}"));
+    }
+    let (closed, _) = answer(&d, 3);
+    if !closed.contains("closed 1 tab(s); 1 open now") {
+        return Err(format!("close_tab 2: {closed:?}"));
+    }
+    let (tabs, _) = answer(&d, 4);
+    if !tabs.contains("1. (front) \"fb-e2e shop results cable\"") || tabs.contains("2. ") {
+        return Err(format!("list_tabs after close_tab 2: {tabs:?}"));
+    }
     let s = run.state().ok_or("no state")?;
     if term(&s)["focused"] != true {
         return Err(format!(
@@ -2009,14 +2032,14 @@ fn glow(s: &Value) -> &Value {
 }
 
 /// How deep the glow's windows are at `scale` (the app's `glow::band`: the wide haze's width grown and three of its
-/// blur's standard deviations, at the app's sizes, 164 logical px since PR 29), cut to half the area.
+/// blur's standard deviations, at the app's sizes, 140 logical px since 2026-12-08), cut to half the area.
 fn glow_band(scale: f64, w: i64, h: i64) -> i64 {
     let s = if scale.is_finite() && scale > 0.0 {
         (scale as f32).min(4.0)
     } else {
         1.0
     };
-    let b = ((16.0f32 * 2.0 + 12.0 * 3.0 + 3.0 * 16.0 * 2.0) * s).ceil() as i64;
+    let b = ((16.0f32 * 2.0 + 12.0 * 1.0 + 3.0 * 16.0 * 2.0) * s).ceil() as i64;
     b.min(w / 2).min(h / 2).max(0)
 }
 

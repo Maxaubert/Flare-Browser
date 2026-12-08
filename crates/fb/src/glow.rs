@@ -72,13 +72,14 @@ pub const LAYERS: [Layer; 2] = [
 /// How big the glow is at rest against Max's CSS: its widths and blurs times this (PR 29: "bigger and more
 /// noticeable"). 1 is the CSS's own size. At 2 the haze reaches about 70 logical px in at rest (10 % alpha).
 pub const SIZE: f32 = 2.0;
-/// How much the level (an action running) widens the hazes against the CSS's `--v` term: times this. At 3 the wide
-/// haze (`l3`) is 68 logical px wide grown (the CSS's 28), reaching about 108 px in.
-pub const GROW_SIZE: f32 = 3.0;
+/// How much the level (an action running) widens the hazes against the CSS's `--v` term: times this. At 1 the wide
+/// haze (`l3`) is 44 logical px wide grown (32 at rest): working looks like the rest a little wider and stronger
+/// (Max, 2026-12-08: the 3x grow was too big; working should look like the in-between "but slightly more").
+pub const GROW_SIZE: f32 = 1.0;
 /// The stacked hazes' alpha is kept as is up to [`KNEE`] and eased toward [`PEAK`] above it, so the glow grown is
 /// never a near-solid bar (the CSS's two hazes reach 0.9 grown; at rest they peak at 0.7, under the knee).
 /// Tuning these four: the e2e's `glow_band` (`tools/e2e/src/term.rs`) repeats [`SIZE`] and [`GROW_SIZE`], and the unit
-/// tests `the_strips_cover_the_edges_once` (164 px) and `the_glow_is_bigger_than_the_css` (90 to 130 px) hold their sizes.
+/// tests `the_strips_cover_the_edges_once` (140 px) and `the_glow_is_bigger_than_the_css` (8 to 25 px past the rest) hold their sizes.
 pub const KNEE: f32 = 0.70;
 pub const PEAK: f32 = 0.85;
 
@@ -454,7 +455,7 @@ impl Glow {
 // ---- the rings' pixels ----
 
 /// How far in from the page area's edge the glow can reach, device px: the widest haze grown, plus three of its
-/// blur's standard deviations (164 logical px at [`SIZE`] 2 and [`GROW_SIZE`] 3).
+/// blur's standard deviations (140 logical px at [`SIZE`] 2 and [`GROW_SIZE`] 1).
 pub fn band(scale: f32) -> i32 {
     let (width, blur) = Sizes::LOOK.layer(&LAYERS[1], 1.0);
     ((width + 3.0 * blur) * scale_of(scale)).ceil() as i32
@@ -1497,13 +1498,13 @@ mod tests {
             rest as f32 >= 1.8 * css_rest as f32,
             "rest {rest}, CSS {css_rest}"
         );
-        assert!(grown >= rest + 30, "grown {grown}, rest {rest}");
+        // Working is the rest a little more (2026-12-08): 70 px at rest, 83 grown.
         assert!(
-            (90..=130).contains(&grown),
-            "grown reaches {grown} logical px"
+            (rest + 8..=rest + 25).contains(&grown),
+            "grown {grown}, rest {rest}"
         );
         assert!(
-            rest_peak + 3 >= css_peak && grown_peak > rest_peak,
+            rest_peak + 3 >= css_peak && grown_peak >= rest_peak + 15,
             "{css_peak} {rest_peak} {grown_peak}"
         );
     }
@@ -1730,8 +1731,8 @@ mod tests {
         let st = strips(w, h, 1.0);
         let b = band(1.0);
         assert_eq!(
-            b, 164,
-            "l3 grown (32 + 36 px) and three of its blurs (32 px)"
+            b, 140,
+            "l3 grown (32 + 12 px) and three of its blurs (32 px)"
         );
         let mut hit = vec![0u8; (w * h) as usize];
         for s in st {
