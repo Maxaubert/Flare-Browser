@@ -1394,7 +1394,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fb"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "embed-resource",
@@ -1421,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "fb-adblock"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adblock",
  "fb-guard",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "fb-e2e"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-ext",
  "fb-win",
@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "fb-ext"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-guard",
  "serde",
@@ -1461,11 +1461,11 @@ dependencies = [
 
 [[package]]
 name = "fb-guard"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "fb-ram"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-win",
  "serde_json",
@@ -1475,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "fb-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text",
  "log",
@@ -1487,11 +1487,11 @@ dependencies = [
 
 [[package]]
 name = "fb-shells"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "fb-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "rusqlite",
@@ -1500,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "fb-tabs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-win",
  "log",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "fb-term"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1531,14 +1531,14 @@ dependencies = [
 
 [[package]]
 name = "fb-theme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "fb-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-win",
  "log",
@@ -1551,7 +1551,7 @@ dependencies = [
 
 [[package]]
 name = "fb-win"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-theme",
  "log",
