@@ -475,7 +475,8 @@ fn rgb_of(c: slint::Color) -> [u8; 3] {
 }
 
 /// A row index from a Slint callback (an `i32`) as a list index. A negative one becomes `usize::MAX`, which no list
-/// has, so the callee finds no row (one rule for every callback, audit 2026-12-07 finding 30).
+/// has, so the callee finds no row (one rule for the row callbacks, audit 2026-12-07 finding 30). The terminal's
+/// `term_pick_tab` keeps its own rule (a negative index picks the first tab), unchanged by that finding.
 fn row_index(i: i32) -> usize {
     usize::try_from(i).unwrap_or(usize::MAX)
 }

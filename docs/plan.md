@@ -1886,10 +1886,13 @@ Scope:
   no weight).
 - 14: `bookmark_cols()` and `bookmark_of`, shared by `load` and `matching`.
 - 30: `row_index(i32) -> usize` at the 19 call sites in `main.rs`, `term_glue.rs` and `toolbar_glue.rs` (the audit
-  counted 17).
+  counted 17). The two `term_pick_tab` callbacks keep their own rule (a negative index picks the first tab).
 - 31: `fb_win::test_proc::{alive, end_pid}` behind a new `test-util` feature, used by fb-win's tests, fb-term's unit
   and integration tests (dev-dependency with the feature) and the e2e runner. fb-term's `end_pid` ran `taskkill /F
-  /PID`; it now opens the process by its PID and ends it, as the others did (still by PID only).
+  /PID`; it now opens the process by its PID and ends it, as the others did (still by PID only). The e2e runner's
+  own `pid_alive` is now `test_proc::alive` too. Left for a later cleanup: `pty.rs` still runs `taskkill /F /T
+  /PID` (tree kills, by PID) in two tests and `taskkill /F /FI "WINDOWTITLE eq <tag>*"` (a tag unique to the test)
+  in one.
 - 32: one `helper::is_ref` for the tools' `ref` argument and the snapshot's lines.
 - 33: `helper_host::Host` moves from `TermUi::helper` to `Ctl::helper`, next to the glow's windows and timer; the
   terminal still starts and stops it, and the e2e state still reports it under the terminal's `"helper"` key.

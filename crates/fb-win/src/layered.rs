@@ -6,7 +6,7 @@
 //! no clicks (`WS_EX_TRANSPARENT`), no keys and never the focus (`WS_EX_NOACTIVATE`), and stays off the taskbar
 //! (`WS_EX_TOOLWINDOW`). It is made hidden; its owner shows it without activation.
 
-use windows_sys::Win32::Foundation::{HWND, POINT, SIZE};
+use windows_sys::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, POINT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP,
@@ -23,9 +23,9 @@ pub const OVERLAY_EX_STYLE: u32 =
     WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
 
 /// Makes a hidden overlay window of the class `class` (a NUL-terminated UTF-16 name; registered here at the first
-/// call, a second register fails harmlessly) owned by the window
-/// `owner` (its handle as a number), at `(x, y)` with the size `(w, h)` in screen px.
-/// None when the name is not NUL-terminated or the window could not be made.
+/// call, a second register fails harmlessly), owned by the window `owner` (its handle as a number), at `(x, y)`
+/// with the size `(w, h)` in screen px. None when the name is not NUL-terminated or the window could not be made.
+/// A register that fails for another reason than "already registered" is logged.
 pub fn create_overlay(
     class: &[u16],
     owner: isize,
@@ -44,7 +44,12 @@ pub fn create_overlay(
             lpszClassName: class.as_ptr(),
             ..std::mem::zeroed()
         };
-        RegisterClassW(&raw const wc);
+        if RegisterClassW(&raw const wc) == 0 {
+            let err = GetLastError();
+            if err != ERROR_CLASS_ALREADY_EXISTS {
+                log::warn!("could not register an overlay window class (error {err})");
+            }
+        }
         CreateWindowExW(
             OVERLAY_EX_STYLE,
             class.as_ptr(),
@@ -173,6 +178,7 @@ pub fn put_pixels(hwnd: isize, at: POINT, w: i32, h: i32, px: &[u8]) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Graphics::Gdi::{BITMAP, GetObjectW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowRect,
         IsWindowVisible,
@@ -203,15 +209,20 @@ mod tests {
     }
 
     #[test]
-    fn a_dib_has_room_for_every_pixel_and_an_empty_size_makes_none() {
+    fn a_dib_is_the_size_and_depth_asked_for_and_an_empty_size_makes_none() {
         // SAFETY: a memory DC made and let go here; the DIB is deleted once, never selected.
         unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             assert!(!dc.is_null());
             let (bmp, bits) = dib32(dc, 7, 5).expect("a DIB");
-            // The whole `7 * 5 * 4` bytes are the DIB's: the last pixel can be written and read back.
-            *bits.add(7 * 5 * 4 - 1) = 0xAB;
-            assert_eq!(*bits.add(7 * 5 * 4 - 1), 0xAB);
+            // The bitmap GDI made is 7 x 5 at 32 bits, and its pixels are the ones handed back.
+            let mut info: BITMAP = std::mem::zeroed();
+            let len = i32::try_from(std::mem::size_of::<BITMAP>()).expect("a small struct");
+            let got = GetObjectW(bmp as HGDIOBJ, len, (&raw mut info).cast());
+            assert_eq!(got, len);
+            assert_eq!((info.bmWidth, info.bmHeight), (7, 5));
+            assert_eq!((info.bmBitsPixel, info.bmWidthBytes), (32, 7 * 4));
+            assert_eq!(info.bmBits.cast::<u8>(), bits);
             DeleteObject(bmp as HGDIOBJ);
             assert!(dib32(dc, 0, 5).is_none());
             assert!(dib32(dc, 5, -1).is_none());

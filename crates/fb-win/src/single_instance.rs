@@ -831,7 +831,13 @@ mod tests {
             assert_eq!(back.as_deref(), Some(s));
         }
         let me = current_identity().expect("this process's identity");
-        assert!(me.sid.starts_with("S-1-5-"), "{}", me.sid);
+        // A local or domain user is S-1-5-..., an Entra ID (Azure AD) user S-1-12-1-...: any S-1- form will do.
+        let rest = me.sid.strip_prefix("S-1-").unwrap_or_default();
+        assert!(
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '-'),
+            "{}",
+            me.sid
+        );
     }
 
     /// Audit 2026-12-06, 28: a launch while the first instance quits (no pipe, the lock still held) waits for the
