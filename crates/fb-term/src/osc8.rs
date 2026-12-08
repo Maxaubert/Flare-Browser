@@ -12,20 +12,6 @@ use crate::web_url::is_web_url;
 /// Spans kept for one terminal by default.
 pub const OSC8_CAP: usize = 300;
 
-/// The uri an OSC 8 sequence carries (empty is the close), taken after the first `;`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Osc8Uri {
-    pub uri: String,
-}
-
-/// Parses an OSC 8 payload ("params;uri"). `None` when there is no `;` at all.
-pub fn parse_osc8(data: &str) -> Option<Osc8Uri> {
-    let at = data.find(';')?;
-    Some(Osc8Uri {
-        uri: data[at + 1..].to_string(),
-    })
-}
-
 /// Only http and https links are opened.
 pub fn is_web_link(uri: &str) -> bool {
     is_web_url(uri)
@@ -75,10 +61,6 @@ impl Anchor {
 
     pub fn line(&self) -> i64 {
         self.0.line.get()
-    }
-
-    pub fn set_line(&self, line: i64) {
-        self.0.line.set(line);
     }
 
     pub fn dispose(&self) {
@@ -223,16 +205,6 @@ pub fn span_rows(span: &Osc8Span, cols: usize) -> Vec<RowPiece> {
         .collect()
 }
 
-/// True when any piece shares a cell with any taken piece (a URL match inside an OSC 8 link
-/// is that link, painted once).
-pub fn pieces_overlap(pieces: &[RowPiece], taken: &[RowPiece]) -> bool {
-    pieces.iter().any(|p| {
-        taken
-            .iter()
-            .any(|t| t.line == p.line && t.x < p.x + p.width && p.x < t.x + t.width)
-    })
-}
-
 /// The char range of the text that cells `from` to `to` of a row cover (a wide character is
 /// two cells and one character).
 pub fn span_text_range(row: &[CellInfo], from: usize, to: usize) -> (usize, usize) {
@@ -331,38 +303,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_osc8_reads_the_uri() {
-        assert_eq!(
-            parse_osc8("id=x;https://a.b/c").map(|o| o.uri),
-            Some("https://a.b/c".to_string())
-        );
-        assert_eq!(
-            parse_osc8(";https://a.b/c").map(|o| o.uri),
-            Some("https://a.b/c".to_string())
-        );
-    }
-
-    #[test]
-    fn parse_osc8_keeps_semicolons_in_the_uri() {
-        assert_eq!(
-            parse_osc8(";https://a.b/c?x=1;y=2").map(|o| o.uri),
-            Some("https://a.b/c?x=1;y=2".to_string())
-        );
-    }
-
-    #[test]
-    fn parse_osc8_empty_uri_is_the_close() {
-        assert_eq!(parse_osc8(";").map(|o| o.uri), Some(String::new()));
-        assert_eq!(parse_osc8("id=x;").map(|o| o.uri), Some(String::new()));
-    }
-
-    #[test]
-    fn parse_osc8_not_osc8_is_none() {
-        assert_eq!(parse_osc8("garbage"), None);
-        assert_eq!(parse_osc8(""), None);
-    }
-
-    #[test]
     fn is_web_link_http_https_only() {
         assert!(is_web_link("https://a.b"));
         assert!(is_web_link("HTTP://a.b"));
@@ -395,17 +335,6 @@ mod tests {
         assert!(spans.at(6, 4, false).is_none());
         assert_eq!(spans.overlapping(6, 6, false).len(), 1);
         assert_eq!(spans.overlapping(7, 9, false).len(), 0);
-    }
-
-    #[test]
-    fn spans_follow_the_anchor() {
-        let mut spans = Osc8Spans::new(OSC8_CAP);
-        let sp = span(500, 0, 0, 5, false, "x");
-        let anchor = sp.anchor.clone();
-        spans.add(sp);
-        anchor.set_line(400);
-        assert!(spans.at(400, 2, false).is_some());
-        assert!(spans.at(500, 2, false).is_none());
     }
 
     #[test]
@@ -563,83 +492,4 @@ mod tests {
         assert_eq!(span_text_range(&row, 3, 10), (2, 9));
     }
 
-    #[test]
-    fn pieces_overlap_true_on_a_shared_cell() {
-        let span_pieces = vec![
-            RowPiece {
-                line: 4,
-                x: 70,
-                width: 10,
-            },
-            RowPiece {
-                line: 5,
-                x: 0,
-                width: 12,
-            },
-        ];
-        assert!(pieces_overlap(
-            &[RowPiece {
-                line: 4,
-                x: 70,
-                width: 10
-            }],
-            &span_pieces
-        ));
-        assert!(pieces_overlap(
-            &[RowPiece {
-                line: 5,
-                x: 11,
-                width: 4
-            }],
-            &span_pieces
-        ));
-    }
-
-    #[test]
-    fn pieces_overlap_false_beside() {
-        let span_pieces = vec![
-            RowPiece {
-                line: 4,
-                x: 70,
-                width: 10,
-            },
-            RowPiece {
-                line: 5,
-                x: 0,
-                width: 12,
-            },
-        ];
-        assert!(!pieces_overlap(
-            &[RowPiece {
-                line: 4,
-                x: 60,
-                width: 10
-            }],
-            &span_pieces
-        ));
-        assert!(!pieces_overlap(
-            &[RowPiece {
-                line: 5,
-                x: 12,
-                width: 8
-            }],
-            &span_pieces
-        ));
-        assert!(!pieces_overlap(
-            &[RowPiece {
-                line: 6,
-                x: 0,
-                width: 12
-            }],
-            &span_pieces
-        ));
-        assert!(!pieces_overlap(
-            &[RowPiece {
-                line: 4,
-                x: 70,
-                width: 10
-            }],
-            &[]
-        ));
-    }
 }

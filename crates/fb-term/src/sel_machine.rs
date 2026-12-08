@@ -273,40 +273,12 @@ impl SelMachine {
         }
     }
 
-    /// Every DRAG_SCROLL_MS while dragging: the lines to scroll (positive = toward newer).
-    pub fn scroll_lines(&self) -> i32 {
-        if self.dragging { self.scroll } else { 0 }
-    }
-
-    /// After the caller scrolled: the end moves to the last (or first) visible row, column `cols`
-    /// (or 0); a block selection keeps its end column.
-    pub fn after_scroll(&mut self, env: &dyn SelEnv, view: &ViewBox) -> SelOut {
-        if !self.dragging || self.mode == Mode::None || self.scroll == 0 {
-            return SelOut::Nothing;
-        }
-        let cols = env.cols();
-        let (row, edge) = if self.scroll > 0 {
-            (view.top + view.rows.saturating_sub(1), cols)
-        } else {
-            (view.top, 0)
-        };
-        let b = if self.block {
-            self.last_end.map_or(edge, |a| a.b)
-        } else {
-            edge
-        };
-        self.extend_to(env, row, b, None)
-    }
-
     /// Ends the drag.
     pub fn release(&mut self) {
         self.dragging = false;
         self.scroll = 0;
     }
 
-    pub fn is_dragging(&self) -> bool {
-        self.dragging
-    }
 }
 
 /// Counts presses like a browser's `detail`.
@@ -569,14 +541,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fourth_click_does_nothing() {
-        let e = env();
-        let mut m = SelMachine::new();
-        assert_eq!(m.press(&e, &press(1, 1, 4), false), SelOut::Nothing);
-        assert!(!m.is_dragging());
-    }
-
-    #[test]
     fn shift_extends_an_existing_selection() {
         let e = env();
         let mut m = SelMachine::new();
@@ -599,30 +563,6 @@ mod tests {
     }
 
     #[test]
-    fn past_the_bottom_sets_the_end_to_the_row_end_and_a_scroll_amount() {
-        let e = env();
-        let mut m = SelMachine::new();
-        m.press(&e, &press(1, 2, 1), false);
-        let d = Drag {
-            row: 7,
-            col: 3,
-            right: false,
-            past_css_px: 20.0,
-        };
-        let s = set(&m.drag(&e, &d));
-        assert_eq!(s.end.b, 10);
-        assert_eq!(m.scroll_lines(), drag_scroll_amount(20.0));
-        assert!(m.scroll_lines() > 0);
-
-        let mut m = SelMachine::new();
-        let mut p = press(1, 2, 1);
-        p.alt = true;
-        m.press(&e, &p, false);
-        let s = set(&m.drag(&e, &d));
-        assert_eq!(s.end.b, 3);
-    }
-
-    #[test]
     fn drag_scroll_amounts_follow_xterm() {
         for (px, want) in [
             (0.0, 0),
@@ -636,59 +576,6 @@ mod tests {
         ] {
             assert_eq!(drag_scroll_amount(px), want, "{px}");
         }
-    }
-
-    #[test]
-    fn after_a_scroll_the_end_follows_the_viewport_edge() {
-        let mut e = FakeEnv::new(vec![]);
-        e.total = 200;
-        let view = ViewBox { top: 100, rows: 24 };
-        let mut m = SelMachine::new();
-        m.press(&e, &press(110, 2, 1), false);
-        m.drag(
-            &e,
-            &Drag {
-                row: 124,
-                col: 3,
-                right: false,
-                past_css_px: 10.0,
-            },
-        );
-        let s = set(&m.after_scroll(&e, &view));
-        assert_eq!(s.end, a(123, 10));
-
-        let mut m = SelMachine::new();
-        m.press(&e, &press(110, 2, 1), false);
-        m.drag(
-            &e,
-            &Drag {
-                row: 99,
-                col: 3,
-                right: false,
-                past_css_px: -10.0,
-            },
-        );
-        let s = set(&m.after_scroll(&e, &view));
-        assert_eq!(s.end, a(100, 0));
-    }
-
-    #[test]
-    fn release_stops_the_drag_and_the_scroll() {
-        let e = env();
-        let mut m = SelMachine::new();
-        m.press(&e, &press(1, 2, 1), false);
-        m.drag(
-            &e,
-            &Drag {
-                row: 7,
-                col: 3,
-                right: false,
-                past_css_px: 20.0,
-            },
-        );
-        m.release();
-        assert!(!m.is_dragging());
-        assert_eq!(m.scroll_lines(), 0);
     }
 
     #[test]

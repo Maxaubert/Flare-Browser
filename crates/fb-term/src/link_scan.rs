@@ -108,6 +108,7 @@ impl LinkScanner {
     }
 
     /// Cache drops actually done (a test reads it).
+    #[cfg(test)]
     pub fn repaints_done(&self) -> usize {
         self.repaints
     }

@@ -245,12 +245,15 @@ pub fn loaded_module_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
 }
 
+#[cfg(test)]
 fn norm(p: &Path) -> String {
     let s = p.to_string_lossy().to_lowercase();
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
-/// The startup check: load, hash both files, and confirm the module in use is the bundled one.
+/// Load (which checks both hashes) and confirm the module in use is the bundled one. Only tests call it;
+/// the app loads through [`load_bundled`].
+#[cfg(test)]
 pub fn verify_bundled() -> Result<Bundled, ConptyError> {
     let b = load_bundled()?;
     check_hashes(&b)?;

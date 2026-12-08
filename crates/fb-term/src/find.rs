@@ -121,6 +121,7 @@ impl Finder {
     }
 
     /// The matches that START in logical lines overlapping rows `first..=last`, in reading order.
+    #[cfg(test)]
     pub fn matches_in(
         &self,
         b: &dyn BufferLike,

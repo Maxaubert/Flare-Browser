@@ -32,10 +32,6 @@ struct Press {
     before: Option<Option<String>>,
 }
 
-struct Selection {
-    before: Option<String>,
-}
-
 /// One look at the clipboard, checked at `start + COPY_LOOKS_MS[step]`.
 struct Look {
     epoch: u64,
@@ -47,7 +43,8 @@ struct Look {
 pub struct AppCopyWatch<D: AppCopyDeps> {
     deps: D,
     press: Option<Press>,
-    selection: Option<Selection>,
+    /// The program's own selection stands.
+    selection: bool,
     epoch: u64,
     looks: Vec<Look>,
 }
@@ -57,7 +54,7 @@ impl<D: AppCopyDeps> AppCopyWatch<D> {
         Self {
             deps,
             press: None,
-            selection: None,
+            selection: false,
             epoch: 0,
             looks: Vec::new(),
         }
@@ -67,7 +64,7 @@ impl<D: AppCopyDeps> AppCopyWatch<D> {
     /// the mouse. The clipboard is read here only for a double or triple click (known to select).
     pub fn down(&mut self, x: f64, y: f64, clicks: u32, _now_ms: u64) {
         self.epoch += 1;
-        self.selection = None;
+        self.selection = false;
         self.press = if self.deps.program_has_mouse() {
             let before = if clicks >= 2 {
                 Some(self.deps.read())
@@ -114,26 +111,18 @@ impl<D: AppCopyDeps> AppCopyWatch<D> {
             Some(b) => b,
             None => self.deps.read(),
         };
-        self.look_from(before.clone(), now_ms);
-        self.selection = Some(Selection { before });
-    }
-
-    /// Ctrl+C: when a selection stands, it was the program's copy; the selection is taken and a
-    /// look is scheduled from the clipboard it had at the press.
-    pub fn copy_key(&mut self, now_ms: u64) {
-        if let Some(s) = self.selection.take() {
-            self.look_from(s.before, now_ms);
-        }
+        self.look_from(before, now_ms);
+        self.selection = true;
     }
 
     /// Any other key: the program's selection is over.
     pub fn other_key(&mut self) {
-        self.selection = None;
+        self.selection = false;
     }
 
     /// The program's own selection stands (a selecting release since the last press, key or copy).
     pub fn selecting(&self) -> bool {
-        self.selection.is_some()
+        self.selection
     }
 
     /// Runs every look that is due at `now_ms`, in the order they were scheduled. A look from an
@@ -321,22 +310,6 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_c_on_a_selection_shows_the_badge_after_the_copy() {
-        let (mut w, st) = rig(true);
-        w.down(10.0, 10.0, 2, 0);
-        w.up(10.0, 10.0, 0);
-        w.advance(150);
-        w.advance(500);
-        w.advance(1000);
-        assert_eq!(announced(&st), 0);
-        w.copy_key(1000);
-        assert!(!w.selecting());
-        set(&st, "the word");
-        w.advance(1150);
-        assert_eq!(announced(&st), 1);
-    }
-
-    #[test]
     fn a_plain_click_reads_no_clipboard_a_drag_reads_on_release() {
         let (mut w, st) = rig(true);
         for _ in 0..5 {
@@ -348,17 +321,6 @@ mod tests {
         assert_eq!(reads(&st), 0);
         w.up(80.0, 10.0, 0);
         assert_eq!(reads(&st), 1);
-    }
-
-    #[test]
-    fn ctrl_c_without_a_selection_looks_at_nothing() {
-        let (mut w, st) = rig(true);
-        w.copy_key(0);
-        set(&st, "something");
-        w.advance(150);
-        w.advance(500);
-        w.advance(1000);
-        assert_eq!(announced(&st), 0);
     }
 
     #[test]
