@@ -360,19 +360,48 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
 /// What the stand-in prints once it runs.
 const READY: &str = "stand-in ready";
 
-/// The stand-in for the AI tool in `quick-send`, typed into the panel's shell as its start command. Like Claude Code
-/// it is a Node program that reads its input raw from its start and turns bracketed paste on; it says it is ready 2 s
-/// later (the tool starting), then prints each line it reads (up to a CR) as `got <n>: <line>`, the escape character
-/// shown as `^[`, so the paste's marks show. Its marks are built from two halves, so the echoed command never reads as
-/// them. Node is on the CI's Windows image; [`send`] says so when it is missing.
-const LINES: &str = "node -e \"process.stdin.setRawMode(true); let n = 0, b = ''; \
-    process.stdin.on('data', d => { for (const c of d.toString()) { if (c === '\\r') { n++; \
-    console.log('go' + 't ' + n + ': ' + b.split(String.fromCharCode(27)).join('^[')); b = ''; } else { b += c; } } }); \
-    process.stdout.write(String.fromCharCode(27) + '[?2004h'); setTimeout(() => console.log('stand' + '-in ready'), 2000);\"";
+/// The build under test as an absolute path with forward slashes, for a stand-in's command line.
+fn exe_path(ctx: &Ctx) -> String {
+    std::path::absolute(&ctx.exe)
+        .unwrap_or_else(|_| ctx.exe.clone())
+        .to_string_lossy()
+        .replace('\\', "/")
+}
 
-/// The stand-in in `quick-card`: bracketed paste on at once, then each key it reads as `key <code>`.
-const KEYS: &str = "$e = [char]27; [Console]::Write($e + '[?2004h'); 'stand' + '-in ready'; \
-    while ($true) { $k = [Console]::ReadKey($true); 'ke' + 'y ' + [int]$k.KeyChar }";
+/// The stand-in for the AI tool in `quick-send`, typed into the panel's shell as its start command. Like Claude Code
+/// it is a Node program that reads its input raw from its start, starts the helper's MCP server (the build's own
+/// `--helper-mcp`, which tells the app a session runs in this tab and lives as long as the stand-in) and turns
+/// bracketed paste on; it says it is ready 2 s later (the tool starting), then prints each line it reads (up to a CR)
+/// as `got <n>: <line>`, the escape character shown as `^[`, so the paste's marks show. Its marks are built from two
+/// halves, so the echoed command never reads as them. Node is on the CI's Windows image; [`send`] says so when it is
+/// missing.
+fn lines(ctx: &Ctx) -> String {
+    format!(
+        "node -e \"process.stdin.setRawMode(true); let n = 0, b = ''; \
+    globalThis.mcp = require('child_process').spawn('{}', ['--helper-mcp'], {{ stdio: ['pipe', 'ignore', 'ignore'] }}); \
+    process.stdin.on('data', d => {{ for (const c of d.toString()) {{ if (c === '\\r') {{ n++; \
+    console.log('go' + 't ' + n + ': ' + b.split(String.fromCharCode(27)).join('^[')); b = ''; }} else {{ b += c; }} }} }}); \
+    process.stdout.write(String.fromCharCode(27) + '[?2004h'); setTimeout(() => console.log('stand' + '-in ready'), 2000);\"",
+        exe_path(ctx)
+    )
+}
+
+/// The stand-in in `quick-card`: the helper's MCP server started (see [`lines`]), bracketed paste on at once, then
+/// each key it reads as `key <code>`.
+fn keys(ctx: &Ctx) -> String {
+    format!(
+        "$i = [Diagnostics.ProcessStartInfo]::new('{}', '--helper-mcp'); $i.UseShellExecute = $false; \
+    $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true; \
+    $mcp = [Diagnostics.Process]::Start($i); \
+    $e = [char]27; [Console]::Write($e + '[?2004h'); 'stand' + '-in ready'; \
+    while ($true) {{ $k = [Console]::ReadKey($true); 'ke' + 'y ' + [int]$k.KeyChar }}",
+        exe_path(ctx)
+    )
+}
+
+/// A stand-in that is no AI tool: it turns bracketed paste on (as bash, zsh, fish and Python's prompt do) and goes
+/// back to the shell's prompt, with no helper session.
+const UNLINKED: &str = "[Console]::Write([char]27 + '[?2004h'); 'stand' + '-in ready'";
 
 /// The row the line-reading stand-in printed for its `n`th line.
 fn got(s: &Value, n: usize) -> Option<String> {
@@ -406,12 +435,13 @@ fn wait_got(run: &mut Run, n: usize, text: &str) -> Result<(Value, String), Stri
 }
 
 /// `quick-send`: new terminal tabs are set (after the launch, so nothing starts in the background) to start a
-/// stand-in for the AI tool (see [`LINES`]). The first send finds no session: the terminal starts hidden with the
-/// stand-in, the text is held ("Queued" under the dot) and goes once the stand-in turned bracketed paste on; it
-/// reaches the stand-in as one line holding only the text (one paste, then Enter apart). A second text goes at once
-/// (the pinch, shot `quick-send-pinch.png`). The panel stays closed and the page live. Then, in a fresh profile with a
-/// bare shell (no bracketed paste), a send writes nothing and shows the "not running" card; its "Start Claude" starts
-/// nothing under the e2e (no stand-in set), so the card comes again and the shell still got nothing.
+/// stand-in for the AI tool (see [`lines`]). The first send finds no session: the terminal starts hidden with the
+/// stand-in, the text is held ("Queued" under the dot) and goes once the stand-in's helper session runs and it turned
+/// bracketed paste on; it reaches the stand-in as one line holding only the text (one paste, then Enter apart). A
+/// second text goes at once (the pinch, shot `quick-send-pinch.png`). The panel stays closed and the page live. Then,
+/// in a fresh profile with a bare shell (no bracketed paste), a send writes nothing and shows the "not running" card;
+/// its "Start Claude" starts nothing under the e2e (no stand-in set), so the card comes again and the shell still got
+/// nothing. Last, a shell prompt with bracketed paste on but no helper session (bash's case) gets nothing either.
 pub fn send(ctx: &Ctx) -> Result<(), String> {
     const FIRST: &str = "find a usb-c cable under 200 kr";
     const SECOND: &str = "and one that is 2 m long";
@@ -427,7 +457,7 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
         front_title(s, "fb-e2e nav 1")
     })?;
     // New tabs start the stand-in from now on (set after the launch, so nothing started it in the background).
-    let s = run.cmd(json!({"do": "term-start", "index": 4, "command": LINES}))?;
+    let s = run.cmd(json!({"do": "term-start", "index": 4, "command": lines(ctx)}))?;
     check(
         s["term"]["made"] == false,
         "no session before the first send",
@@ -460,6 +490,14 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check(
+        tab(&s)["live"] == true,
+        &format!(
+            "the stand-in's helper session runs in the tab ({})",
+            tab(&s)
+        ),
+        &s,
+    )?;
+    check(
         s["quick"]["held"].is_null() && s["term"]["open"] != true && quick_closed(&s),
         "sent with the panel closed and the page live",
         &s,
@@ -487,7 +525,66 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
     )?;
     check_park(&s)?;
     run.quit()?;
-    bare_shell(ctx)
+    bare_shell(ctx)?;
+    unlinked_shell(ctx)
+}
+
+/// `quick-send`'s last part (review of PR 34): bash (readline 8.1+), zsh, fish and Python's prompt turn bracketed
+/// paste on too, so it is no proof that Claude runs. A shell whose start command turned it on and went back to the
+/// prompt, with no helper session, gets nothing: the "not connected" card, whose button only opens the terminal.
+fn unlinked_shell(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
+        std::fs::write(
+            p.join("settings.json"),
+            json!({"terminal_options": {"start_with": "custom", "custom_command": UNLINKED}})
+                .to_string(),
+        )
+    })?;
+    run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    let s = run.wait_for(
+        "the prompt back, bracketed paste on",
+        Duration::from_secs(90),
+        |s| {
+            tab(s)["bracketed"] == true
+                && tab(s)["loading"].is_null()
+                && crate::term::has_row(s, READY)
+        },
+    )?;
+    check(
+        tab(&s)["live"] == false && s["term"]["open"] != true,
+        &format!("no helper session, the panel hidden ({})", tab(&s)),
+        &s,
+    )?;
+    open_bar(ctx, &mut run, "quick-send-unlinked")?;
+    run.cmd(json!({"do": "type-here", "text": "echo fb-quick-unlinked"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("the not-connected card", WAIT, |s| {
+        quick_closed(s) && card_title(s) == "Claude is not connected"
+    })?;
+    check(
+        sent(&s).is_empty() && s["quick"]["held"].is_null(),
+        "nothing written, nothing held",
+        &s,
+    )?;
+    check(
+        s["quick"]["card"]["action"] == "Open terminal",
+        &format!("its button opens the terminal ({})", s["quick"]["card"]),
+        &s,
+    )?;
+    std::thread::sleep(Duration::from_millis(600));
+    // A command's answer is a state written now, its screen read from the emulator (not the panel's last tick).
+    let s = fresh_state(&mut run)?;
+    check(
+        !crate::term::screen(&s)
+            .iter()
+            .any(|r| r.contains("fb-quick-unlinked")),
+        "the text never reached the shell",
+        &s,
+    )?;
+    check_park(&s)?;
+    run.quit()
 }
 
 /// `quick-send`'s second half: a bare shell prompt has no bracketed paste, so a send writes nothing there.
@@ -607,21 +704,22 @@ fn reply() -> Value {
     })
 }
 
-/// `quick-card`: with a stand-in for the AI tool running hidden (see [`KEYS`]), a reply injected through the same host
+/// `quick-card`: with a stand-in for the AI tool running hidden (see [`keys`]), a reply injected through the same host
 /// path as `show_card` shows a gist card at the page area's bottom right, 16 px in, over the live page (the view
 /// stays shown; the card never takes the keys or the foreground; shot `quick-card-gist.png`). Read all makes it the
 /// full card: the body's blocks, its reply field with the keys, at most 70 % of the page's height
 /// (`quick-card-full.png`). A click on the page closes it (the handler the button poll calls: the poll itself is off
 /// under the e2e). A question card (`quick-card-question.png`) shows the options with "Suggested" on the recommended
-/// one; a click on the page leaves it; a pick types its number into the terminal once, a second pick types nothing;
-/// a send from the bar meanwhile is refused with "Claude is waiting for you". A reply from the full card's field goes
+/// one; a click on the page leaves it; while the picker's keys are not confirmed on a live Claude Code
+/// (`quick_send::PICKER_KEYS_CONFIRMED`) it offers no picks, only "Open terminal", and a pick types nothing; a send
+/// from the bar meanwhile is refused with "Claude is waiting for you". A reply from the full card's field goes
 /// through the bar's send. A permission notice shows "Claude needs you" (`quick-card-notice.png`), and its button
 /// opens the terminal.
 pub fn card(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
         std::fs::write(
             p.join("settings.json"),
-            json!({"terminal_options": {"start_with": "custom", "custom_command": KEYS}})
+            json!({"terminal_options": {"start_with": "custom", "custom_command": keys(ctx)}})
                 .to_string(),
         )
     })?;
@@ -629,7 +727,10 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
         front_title(s, "fb-e2e nav 1")
     })?;
     let s = run.wait_for("the stand-in ready, hidden", WAIT, |s| {
-        tab(s)["bracketed"] == true && tab(s)["loading"].is_null() && crate::term::has_row(s, READY)
+        tab(s)["bracketed"] == true
+            && tab(s)["live"] == true
+            && tab(s)["loading"].is_null()
+            && crate::term::has_row(s, READY)
     })?;
     check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
     check_park(&s)?;
@@ -741,12 +842,13 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
         &format!("the options, Clas Ohlson suggested ({o})"),
         &s,
     )?;
+    // The picker's keys are not confirmed on a live Claude Code: no picks, the terminal's button only.
     check(
-        s["quick"]["waiting"] == true && s["card"]["can_pick"] == true && s["card"]["other_n"] == 4,
-        &format!(
-            "the menu waits, the options can be picked, Other is 4 ({})",
-            s["card"]
-        ),
+        s["quick"]["waiting"] == true
+            && s["card"]["can_pick"] == false
+            && s["card"]["other_n"] == 0
+            && s["card"]["action"] == "Open terminal",
+        &format!("the menu waits, no picks, Open terminal ({})", s["card"]),
         &s,
     )?;
     let s = run.cmd(json!({"do": "card-press", "what": "page"}))?;
@@ -756,19 +858,6 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     run.cmd(json!({"do": "card-press", "what": "pick", "n": 2}))?;
-    let s = run
-        .wait_for("the pick's 2 typed into the terminal", WAIT, |s| {
-            crate::term::has_row(s, "key 50")
-        })
-        .map_err(|e| {
-            let last = run
-                .state()
-                .map(|s| crate::term::screen(&s))
-                .unwrap_or_default();
-            format!("{e}\n  screen: {last:#?}")
-        })?;
-    check(s["card"]["picked"] == 2, "the card shows the pick", &s)?;
-    run.cmd(json!({"do": "card-press", "what": "pick", "n": 3}))?;
     std::thread::sleep(Duration::from_millis(500));
     // A command's answer is a state written now, its screen read from the emulator (not the panel's last tick).
     let s = fresh_state(&mut run)?;
@@ -777,8 +866,11 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
         .filter(|r| r.trim().starts_with("key "))
         .count();
     check(
-        s["card"]["picked"] == 2 && typed == 1,
-        &format!("a second pick typed nothing ({typed} keys)"),
+        typed == 0 && (s["card"]["picked"].is_null() || s["card"]["picked"] == 0),
+        &format!(
+            "a pick typed nothing ({typed} keys, {})",
+            s["card"]["picked"]
+        ),
         &s,
     )?;
     // The menu still waits: a send from the bar is refused and writes nothing.
