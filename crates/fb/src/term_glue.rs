@@ -6,15 +6,14 @@
 //! are read from `settings.json` at start (a small capped file) and written back when they change.
 
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Model};
+use slint::ComponentHandle;
 
 use crate::dock::{self, Dock, Place, Side};
 use crate::settings_file::{self, Settings};
 use crate::term::{Panel, PointerKind};
-use crate::{AppWindow, Ctl, TermTabItem, TermWindow, with_ctl};
+use crate::{AppWindow, Ctl, TermWindow, with_ctl};
 use fb_term::mouse_report::{MouseButton, MouseMods};
 
 /// How often the panel looks for output while it is open.
@@ -37,7 +36,6 @@ pub struct TermUi {
     timer: Option<slint::Timer>,
     /// A splitter drag: where it was pressed (logical, window) and the size then.
     split: Option<(f32, f32, f32)>,
-    tabs_model: Rc<slint::VecModel<TermTabItem>>,
     settings_file: PathBuf,
     settings_due: Option<Instant>,
     last_state: Option<Instant>,
@@ -114,7 +112,6 @@ impl TermUi {
             window: None,
             timer: None,
             split: None,
-            tabs_model: Rc::new(slint::VecModel::default()),
             settings_file,
             settings_due: None,
             last_state: None,
@@ -326,7 +323,6 @@ impl Ctl {
             with_ctl(Ctl::term_tick);
         });
         self.term.timer = Some(timer);
-        app.set_term_tabs(slint::ModelRc::from(Rc::clone(&self.term.tabs_model)));
     }
 
     /// At launch (PR 30; Max, 2026-12-07: "maybe open it in the background immediately on browser launch"): when new
@@ -552,7 +548,6 @@ impl Ctl {
         let (lw, lh) = self.term.dock.detached;
         w.window()
             .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(lw, lh)));
-        w.set_tabs(slint::ModelRc::from(Rc::clone(&self.term.tabs_model)));
         wire_term_window(&w);
         if let Err(e) = w.show() {
             log::warn!("the terminal window could not show: {e}");
@@ -694,7 +689,7 @@ impl Ctl {
         self.set_tick_rate();
     }
 
-    /// The tab row, the status line and the find readout, from the panel.
+    /// The status line and the find readout, from the panel.
     fn term_rows(&mut self) {
         let Some(app) = self.app.upgrade() else {
             return;
@@ -702,24 +697,6 @@ impl Ctl {
         let Some(panel) = self.term.panel.as_ref() else {
             return;
         };
-        let items: Vec<TermTabItem> = panel
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(i, t)| TermTabItem {
-                title: tab_title(&t.title(), t.id).into(),
-                active: i == panel.active,
-            })
-            .collect();
-        let model = &self.term.tabs_model;
-        if model.row_count() != items.len()
-            || items
-                .iter()
-                .enumerate()
-                .any(|(i, it)| model.row_data(i).as_ref() != Some(it))
-        {
-            model.set_vec(items);
-        }
         let status = match panel.active_tab() {
             Some(t) => match t.error() {
                 Some(e) => e,
@@ -1340,16 +1317,6 @@ impl PanelWindow {
     }
 }
 
-/// A tab's name: the shell's title, else "Terminal <n>".
-fn tab_title(title: &str, id: u64) -> String {
-    let t = title.trim();
-    if t.is_empty() {
-        format!("Terminal {id}")
-    } else {
-        t.chars().take(60).collect()
-    }
-}
-
 /// The docked panel's callbacks.
 pub fn wire_term(app: &AppWindow) {
     app.on_content_moved(|| with_ctl(Ctl::layout_terminal));
@@ -1362,9 +1329,6 @@ pub fn wire_term(app: &AppWindow) {
     app.on_split_press(|x, y| with_ctl(move |c| c.split_press(x, y)));
     app.on_split_drag(|x, y| with_ctl(move |c| c.split_drag(x, y)));
     app.on_term_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
-    app.on_term_pick_tab(|i| with_ctl(move |c| c.term_pick_tab(usize::try_from(i).unwrap_or(0))));
-    app.on_term_close_tab(|i| with_ctl(move |c| c.term_close_tab(crate::row_index(i))));
-    app.on_term_new_tab(|| with_ctl(Ctl::term_new_tab));
     app.on_term_dock(|i| with_ctl(move |c| c.term_dock(i)));
     app.on_term_menu_shown(|_| with_ctl(|c| c.write_state()));
     app.on_term_hide(|| with_ctl(Ctl::toggle_terminal));
@@ -1447,9 +1411,6 @@ impl Ctl {
 /// The detached window's callbacks: the same as the docked panel's, and its own close.
 fn wire_term_window(w: &TermWindow) {
     w.on_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
-    w.on_pick_tab(|i| with_ctl(move |c| c.term_pick_tab(usize::try_from(i).unwrap_or(0))));
-    w.on_close_tab(|i| with_ctl(move |c| c.term_close_tab(crate::row_index(i))));
-    w.on_new_tab(|| with_ctl(Ctl::term_new_tab));
     w.on_dock(|i| with_ctl(move |c| c.term_dock(i)));
     w.on_menu_shown(|_| with_ctl(|c| c.write_state()));
     w.on_hide_panel(|| with_ctl(Ctl::toggle_terminal));

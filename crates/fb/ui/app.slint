@@ -15,10 +15,10 @@ import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
 import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settings.slint";
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
-import { TermPanel, TermTabItem } from "term.slint";
+import { TermPanel } from "term.slint";
 import { OmniBar } from "omni.slint";
 
-export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, TermTabItem, ExtButtonItem, ExtRowItem, ToolbarItem }
+export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { Motion, Theme } from "theme.slint";
 
@@ -441,7 +441,6 @@ export component AppWindow inherits Window {
     in property <bool> term-docked;
     in property <int> term-side;
     in property <image> term-frame;
-    in property <[TermTabItem]> term-tabs;
     in property <bool> term-find-open;
     in-out property <string> term-find-query;
     in property <string> term-find-readout;
@@ -640,9 +639,6 @@ export component AppWindow inherits Window {
     callback split-drag(length, length);
     // The terminal panel's own (see term.slint).
     callback term-key(string, bool, bool, bool) -> bool;
-    callback term-pick-tab(int);
-    callback term-close-tab(int);
-    callback term-new-tab();
     callback term-dock(int);
     callback term-menu-shown(bool);
     callback term-hide();
@@ -1018,7 +1014,6 @@ export component AppWindow inherits Window {
                     height: root.term-docked ? root.panel-box-h : 0px;
                     visible: root.term-docked;
                     frame: root.term-frame;
-                    tabs: root.term-tabs;
                     place: root.term-side;
                     find-open: root.term-find-open;
                     find-query <=> root.term-find-query;
@@ -1026,9 +1021,6 @@ export component AppWindow inherits Window {
                     status: root.term-status;
                     loading: root.term-loading;
                     key(t, c, s, a) => { return root.term-key(t, c, s, a); }
-                    pick-tab(i) => { root.term-pick-tab(i); }
-                    close-tab(i) => { root.term-close-tab(i); }
-                    new-tab => { root.term-new-tab(); }
                     dock(i) => { root.term-dock(i); }
                     hide-panel => { root.term-hide(); }
                     mouse-owned: root.term-mouse-owned;
