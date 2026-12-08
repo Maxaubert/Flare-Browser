@@ -52,6 +52,9 @@ pub struct TermUi {
     /// The settings page is waiting for a new terminal key (PR 28), and its line under the key.
     pub recording: bool,
     pub key_note: Option<(String, bool)>,
+    /// The saved key was refused at the start (Ctrl+Space, taken by the quick message bar since): the line the
+    /// Terminal section shows the first time it is opened.
+    pub refused_note: Option<String>,
     /// A failed save of what new tabs start with: the line under "Start with" (review of PR 28, 10).
     pub start_note: Option<String>,
     /// The command field's text is not written yet: it is saved a moment after the last keystroke, on Enter, and
@@ -107,11 +110,10 @@ impl TermUi {
         let (prefs, refused) = crate::term_prefs::read_noting(&settings_file);
         fb_tabs::keymap::set_terminal_key(prefs.key);
         // A saved key the browser took since (Ctrl+Space): Ctrl+` is saved in its place, so the page says it once.
-        let key_note = refused.map(|note| {
+        let refused_note = refused.inspect(|_| {
             if let Err(e) = crate::term_prefs::save(&settings_file, &prefs) {
                 log::warn!("the terminal's settings: {e}");
             }
-            (note, true)
         });
         Self {
             panel: None,
@@ -128,7 +130,8 @@ impl TermUi {
             caret: CaretGlue::default(),
             prefs,
             recording: false,
-            key_note,
+            key_note: None,
+            refused_note,
             start_note: None,
             custom_unsaved: false,
             custom_save: slint::Timer::default(),

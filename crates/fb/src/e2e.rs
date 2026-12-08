@@ -304,6 +304,15 @@ pub enum Cmd {
         index: i32,
         command: Option<String>,
     },
+    /// A choice on the settings page's Backgrounds card (`"row"`: `search` or `quick`; `"index"`: 0 off, 1 dim, 2
+    /// blur, 3 both), as its callback runs.
+    Backdrop {
+        quick: bool,
+        index: i32,
+    },
+    /// The faces and the Read all button drawn over the window for a snapshot (`"on"`), the quick message's look
+    /// check (`faces.slint`).
+    FaceLook(bool),
     /// A picture of the front page with the glow at `level` percent and, when `pointer` is given (CSS px of the
     /// page), Claude's pointer there with its label, written as a PNG to `path` (PR 25: the look is checked by eye
     /// from these; the e2e window is off the screen, so the app draws the picture itself from the page's still and
@@ -623,6 +632,17 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
                 .filter(|i| (0..=4).contains(i))?,
             command: v["command"].as_str().map(str::to_string),
         },
+        "backdrop" => Cmd::Backdrop {
+            quick: match v["row"].as_str()? {
+                "search" => false,
+                "quick" => true,
+                _ => return None,
+            },
+            index: i32::try_from(v["index"].as_i64()?)
+                .ok()
+                .filter(|i| (0..=3).contains(i))?,
+        },
+        "face-look" => Cmd::FaceLook(v["on"].as_bool()?),
         "detached-pointer" => Cmd::DetachedPointer {
             x: i32::try_from(v["x"].as_i64().unwrap_or(0)).ok()?,
             y: i32::try_from(v["y"].as_i64().unwrap_or(0)).ok()?,
@@ -1741,6 +1761,38 @@ mod tests {
             ))
         );
         assert_eq!(parse_cmd(r#"{"id":6,"do":"term-start","index":5}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"backdrop","row":"quick","index":3}"#),
+            Some((
+                7,
+                Cmd::Backdrop {
+                    quick: true,
+                    index: 3
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"backdrop","row":"search","index":0}"#),
+            Some((
+                7,
+                Cmd::Backdrop {
+                    quick: false,
+                    index: 0
+                }
+            ))
+        );
+        for bad in [
+            r#"{"id":7,"do":"backdrop","row":"quick","index":4}"#,
+            r#"{"id":7,"do":"backdrop","row":"page","index":1}"#,
+            r#"{"id":7,"do":"backdrop","index":1}"#,
+        ] {
+            assert_eq!(parse_cmd(bad), None, "{bad}");
+        }
+        assert_eq!(
+            parse_cmd(r#"{"id":8,"do":"face-look","on":true}"#),
+            Some((8, Cmd::FaceLook(true)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":8,"do":"face-look"}"#), None);
         assert_eq!(
             parse_cmd(r#"{"id":6,"do":"term-key-reset"}"#),
             Some((6, Cmd::TermKeyReset))

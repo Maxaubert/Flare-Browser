@@ -24,6 +24,7 @@ mod omni;
 mod pages;
 mod pages_nav;
 mod popup_size;
+mod quick;
 mod server;
 mod session;
 mod settings_cog;
@@ -180,6 +181,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tabs-nav", tabs::navigate, Needs::Nothing),
     ("omni-bar", omni::bar, Needs::Nothing),
     ("omni-first-open", omni::first_open, Needs::Nothing),
+    ("backdrop-blur", quick::backdrop_blur, Needs::Nothing),
+    ("quick-face-look", quick::face_look, Needs::Nothing),
     ("omni-cover", omni::cover, Needs::Nothing),
     ("tabs-popup", tabs::popup, Needs::Nothing),
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),

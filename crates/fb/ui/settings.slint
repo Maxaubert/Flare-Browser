@@ -17,6 +17,8 @@ export global SettingsSections {
     out property <[string]> names: ["General", "Terminal", "Extensions", "Ad blocking", "Toolbar"];
     // "New terminal tabs start with", in `term_prefs::StartWith::index` order.
     out property <[string]> start-labels: ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
+    // What the centered bars draw over the page behind them, in `backdrop_prefs::Backdrop::index` order.
+    out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
     // The list's width as a column, and the row's height along the top.
     out property <length> column-w: 200px;
     out property <length> row-h: 44px;
@@ -241,6 +243,31 @@ component StackRow inherits Rectangle {
     }
 }
 
+// A row of the Backgrounds card: Off, Dim, Blur, Both. Four short labels fit in a row on the narrowest page.
+component BackdropRow inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    in property <bool> divider;
+    in property <int> chosen;
+    callback picked(int);
+    StackRow {
+        title: root.title;
+        line: root.line;
+        line-error: root.line-error;
+        divider: root.divider;
+        HorizontalLayout {
+            spacing: 4px;
+            for label[i] in SettingsSections.backdrop-labels: Choice {
+                horizontal-stretch: 1;
+                label: label;
+                on: root.chosen == i;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     // The section shown: 0 General, 1 Terminal.
     in property <int> section;
@@ -262,6 +289,13 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> term-command;
     // A failed save of the start choice, said under "Start with" in red ("" when none).
     in property <string> start-note;
+    // The Backgrounds card (General): what the search bar and the quick message bar draw over the page behind them
+    // (0 off, 1 dim, 2 blur, 3 both), and a failed save of either, in red under the card ("" when none).
+    in property <int> search-backdrop: 1;
+    in property <int> quick-backdrop: 0;
+    in property <string> backdrop-note;
+    callback search-backdrop-picked(int);
+    callback quick-backdrop-picked(int);
     // The Toolbar section (PR 30): every tool with its box, and a box flipped (its row).
     in property <[ToolbarItem]> toolbar-items;
     callback toolbar-toggled(int);
@@ -357,6 +391,33 @@ export component SettingsPage inherits Rectangle {
                                 : "No glow and no pointer: the AI works in pages without a mark.";
                             checked: root.helper-glow;
                             toggled => { root.helper-glow-toggled(); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    padding-top: 28px;
+                    padding-bottom: 10px;
+                    Section { text: "Backgrounds"; }
+                }
+                Rectangle {
+                    background: Ink.surface;
+                    border-radius: 10px;
+                    border-width: Px.hair();
+                    border-color: Theme.divider;
+                    VerticalLayout {
+                        BackdropRow {
+                            title: "Search bar background";
+                            line: root.backdrop-note != "" ? root.backdrop-note : "Behind the centered address bar (Ctrl+L).";
+                            line-error: root.backdrop-note != "";
+                            chosen: root.search-backdrop;
+                            picked(i) => { root.search-backdrop-picked(i); }
+                        }
+                        BackdropRow {
+                            divider: true;
+                            title: "Quick message bar background";
+                            line: "Behind the quick message bar (Ctrl+Space).";
+                            chosen: root.quick-backdrop;
+                            picked(i) => { root.quick-backdrop-picked(i); }
                         }
                     }
                 }

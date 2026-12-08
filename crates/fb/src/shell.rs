@@ -687,6 +687,9 @@ struct Airspace {
     held: Vec<(Instant, String, u64, Option<Vec<u8>>)>,
     /// When the still was given to the window to draw under the view (for its time-out, PR 15).
     drawn: Option<Instant>,
+    /// The window needs longer than [`COVER_TIMEOUT_MS`] to take this still (it blurs it first,
+    /// [`Shell::cover_wait`]).
+    cover_wait: Option<Duration>,
     still: Option<Vec<u8>>,
     /// Counts the stills, so the window decodes each once.
     still_gen: u64,
@@ -841,6 +844,7 @@ impl Shell {
                 hold: None,
                 held: Vec::new(),
                 drawn: None,
+                cover_wait: None,
                 still: None,
                 still_gen: 0,
             },
@@ -1839,6 +1843,7 @@ impl Shell {
             self.air.phase = phase;
             self.air.asked = None;
             self.air.drawn = matches!(phase, Phase::Covering(_)).then_some(now);
+            self.air.cover_wait = None;
             self.air.still = png;
             self.air.still_gen += 1;
             if phase == Phase::Still {
@@ -1856,6 +1861,15 @@ impl Shell {
         match self.air.phase {
             Phase::Covering(t) => Some(t),
             _ => None,
+        }
+    }
+
+    /// The window is still making the still `token`'s picture (a blurred background, `still_blur.rs`): the view waits
+    /// up to `wait` from the still's arrival, not [`COVER_TIMEOUT_MS`], before it hides anyway. An older still, or
+    /// none in wait, changes nothing.
+    pub fn cover_wait(&mut self, token: u64, wait: Duration) {
+        if self.air.phase == Phase::Covering(token) {
+            self.air.cover_wait = Some(wait);
         }
     }
 
@@ -3158,8 +3172,9 @@ impl Shell {
                 );
             }
         }
+        let cover_wait = (self.air.cover_wait).unwrap_or(Duration::from_millis(COVER_TIMEOUT_MS));
         if let (Phase::Covering(t), Some(at)) = (self.air.phase, self.air.drawn)
-            && now.saturating_duration_since(at) >= Duration::from_millis(COVER_TIMEOUT_MS)
+            && now.saturating_duration_since(at) >= cover_wait
         {
             log::info!("the window did not take the still in time: the page hidden anyway");
             if self.hide_over_still(t, "timeout") {
@@ -5270,6 +5285,45 @@ mod tests {
         // The window draws the page area again after this hide too, once.
         assert!(s.take_uncovered_hide());
         assert!(!s.take_uncovered_hide());
+    }
+
+    /// A blurred background takes the window longer: the view waits the time it asked for, then hides anyway.
+    #[test]
+    fn a_still_being_blurred_keeps_the_view_up_for_the_wait_asked() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        let t = s.covering().expect("covering");
+        // An older token asks for nothing.
+        s.cover_wait(t + 1, Duration::from_secs(5));
+        let now = Instant::now();
+        s.cover_wait(t, Duration::from_millis(900));
+        s.tick(now + Duration::from_millis(COVER_TIMEOUT_MS));
+        assert!(s.covering().is_some() && visible(&fake, "t3"));
+        // The blur came: the window covers and hides as always.
+        assert!(s.hide_behind_still(t, true));
+        assert!(!visible(&fake, "t3"));
+        // The next still waits the usual time again.
+        assert_eq!(s.close_omni(false), [UiAct::FocusPage]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        assert!(s.covering().is_some());
+        assert!(s.tick(Instant::now() + Duration::from_millis(COVER_TIMEOUT_MS)));
+        assert_eq!(s.hide_log().last().map(|h| h.1), Some("timeout"));
+    }
+
+    #[test]
+    fn a_still_being_blurred_hides_the_view_when_its_wait_ends() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        let t = s.covering().expect("covering");
+        s.cover_wait(t, Duration::from_millis(900));
+        assert!(s.tick(Instant::now() + Duration::from_millis(900)));
+        assert!(!visible(&fake, "t3"));
+        assert_eq!(s.hide_log().last().map(|h| h.1), Some("timeout"));
     }
 
     #[test]

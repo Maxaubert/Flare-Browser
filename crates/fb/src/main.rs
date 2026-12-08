@@ -17,6 +17,8 @@
 mod act_job;
 mod act_web;
 mod args;
+mod backdrop_glue;
+mod backdrop_prefs;
 mod dock;
 mod downloads;
 mod e2e;
@@ -41,6 +43,7 @@ mod shield;
 mod side_slide;
 mod site_icons;
 mod sleep_settings;
+mod still_blur;
 mod still_cover;
 mod store_page;
 mod term;
@@ -514,6 +517,8 @@ struct Ctl {
     bookmark_model: Rc<slint::VecModel<BookmarkItem>>,
     /// The decoded still, by its count.
     still: (u64, Option<slint::Image>),
+    /// The bars' backgrounds and the blurred still (`backdrop_glue`).
+    backdrop: backdrop_glue::BackdropUi,
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
@@ -924,6 +929,8 @@ impl Ctl {
             self.term.recording = false;
             self.term.key_note = None;
             self.term.start_note = None;
+        } else if let Some(note) = self.term.refused_note.take() {
+            self.term.key_note = Some((note, true));
         }
         let p = &self.term.prefs;
         app.set_term_key_label(p.key_label().into());
@@ -1638,34 +1645,65 @@ impl Ctl {
             app.set_menu_can_sleep(v.rows.get(i).is_some_and(|r| r.can_sleep));
             app.set_menu_keep_awake(v.rows.get(i).is_some_and(|r| r.keep_awake));
         }
+        // A bar set to Blur or Both shows the still blurred (`backdrop_glue`): made once per still on a thread of its
+        // own; the view stays up until it comes (the shell waits for it), and the sharp still is decoded only when
+        // the blurred one is not wanted, could not be made, or is late after the view hid anyway.
+        let blur = self.still_wants_blur();
+        let covering = self.shell.covering();
         let (png, generation) = self.shell.still();
+        let has_png = png.is_some();
+        let blurred = if blur && has_png {
+            self.backdrop.blurred(generation).map(|b| b.cloned())
+        } else {
+            None
+        };
+        let blur_waiting = blur && has_png && self.backdrop.waiting(generation);
+        let mut blur_png = None;
         if png.is_none() {
             // No still (the overlay closed): its pixels are let go, here and in the window.
             if self.still.1.is_some() {
                 self.still = (generation, None);
                 app.set_still(slint::Image::default());
             }
-        } else if self.still.0 != generation {
-            self.still = (
-                generation,
-                png.and_then(|b| slint_image(b, png_image::STILL_MAX_PIXELS)),
-            );
+            self.backdrop.forget();
+        } else {
+            if blur && blurred.is_none() && !blur_waiting {
+                blur_png = png.map(<[u8]>::to_vec);
+            }
+            let sharp_needed =
+                !blur || matches!(blurred, Some(None)) || (blur_waiting && covering.is_none());
+            if sharp_needed && self.still.0 != generation {
+                self.still = (
+                    generation,
+                    png.and_then(|b| slint_image(b, png_image::STILL_MAX_PIXELS)),
+                );
+            }
         }
-        let picture = png.is_some() && self.still.1.is_some();
+        let sharp = self.still.1.clone().filter(|_| self.still.0 == generation);
+        let shown = match blurred {
+            Some(Some(img)) => Some(img),
+            _ => sharp,
+        };
+        if let Some(bytes) = blur_png {
+            self.start_blur(generation, &bytes);
+        }
+        let blur_waiting = blur && has_png && self.backdrop.waiting(generation);
+        let picture = has_png && shown.is_some();
         app.set_has_still(picture);
-        if let Some(img) = self.still.1.clone().filter(|_| picture) {
+        if let Some(img) = shown.clone().filter(|_| picture) {
             app.set_still(img);
         }
         // The still arrived and is decoded (PR 15): its cover goes over the page area first, then the view is told
         // to hide and the window draws the still in its place, in the frames that follow; the cover goes once the
         // view's window is really hidden and the window has drawn since (`still_cover`).
         let mut show_still = v.show_still;
-        if let Some(token) = self.shell.covering() {
+        if let Some(token) = covering.filter(|_| blur_waiting) {
+            // The blurred still is being made: the view stays up a little longer for it.
+            self.shell.cover_wait(token, backdrop_glue::BLUR_WAIT);
+        } else if let Some(token) = covering {
             let r = page_rect(&app);
             let tab = self.shell.active().unwrap_or_default().to_string();
-            let cover = self
-                .still
-                .1
+            let cover = shown
                 .as_ref()
                 .filter(|_| picture)
                 .and_then(still_cover::StillPixels::of)
@@ -1713,6 +1751,7 @@ impl Ctl {
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
         self.show_term_prefs(&app, v.settings_open);
+        self.show_backdrop(&app, v.settings_open);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -2159,6 +2198,17 @@ impl Ctl {
         state["settings"]["key_note_error"] = serde_json::json!(app.get_key_note_error());
         state["settings"]["term_start"] = serde_json::json!(app.get_term_start());
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
+        // The Backgrounds card as the page shows it, and the blurred stills made.
+        state["settings"]["backdrop"] = serde_json::json!({
+            "search": app.get_search_backdrop(),
+            "quick": app.get_quick_backdrop(),
+            "note": app.get_backdrop_note().to_string(),
+        });
+        state["still_blur"] = serde_json::json!({
+            "made": self.backdrop.made,
+            "wanted": self.still_wants_blur(),
+        });
+        state["face_look"] = serde_json::json!(app.get_face_look());
         // PR 30: the toolbar's pins, its menu and the Toolbar section's rows and boxes.
         state["toolbar"]["pins"] = self.toolbar_json(&app);
         state["toolbar"]["cog"] = serde_json::json!([
@@ -2768,6 +2818,11 @@ impl Ctl {
                 }
                 self.set_term_start(index);
             }
+            Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
+            Cmd::FaceLook(on) => {
+                app.set_face_look(on);
+                self.sync();
+            }
             Cmd::DetachedSnapshot(path) => {
                 self.snapshot = match self.term.window.as_ref() {
                     Some(w) => window_snapshot(w.window(), Path::new(&path)),
@@ -3109,7 +3164,22 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
             )
         })
         .flatten();
+    // The faces' look check (`face-look`): how many pixels of each face's colour and of the Read all button's purples
+    // the window drew (device pixels; the faces are SVGs, so this says the renderer drew them).
+    let faces = app.get_face_look().then(|| {
+        let count = |rgb, tol| png_image::count_near(&shot, rgb, tol);
+        serde_json::json!({
+            "green": count([0x6f, 0xd3, 0x91], 6),
+            "blue": count([0x7f, 0xa6, 0xec], 6),
+            "yellow": count([0xff, 0xdf, 0x4f], 6),
+            // The sparkles fade in and out: lit most of their beat, over their green glow.
+            "sparkle": count([0xf2, 0xff, 0xf6], 24),
+            "edge": count([0x6f, 0x5a, 0xe0], 6),
+            "fill": count([0x8f, 0x73, 0xff], 6),
+        })
+    });
     serde_json::json!({
+        "faces": faces,
         "logo_ink": logo.as_ref().map_or(0, png_image::ink),
         "logo_colours": logo.as_ref().map_or(0, |b| png_image::colours(b, 4096)),
         "path": path.to_string_lossy(),
@@ -3920,6 +3990,8 @@ fn wire_settings(app: &AppWindow) {
     app.on_key_record(|on| with_ctl(move |c| c.term_key_record(on)));
     app.on_key_reset(|| with_ctl(|c| c.term_key_reset()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
+    app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
+    app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
     app.on_command_edited(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.set_term_custom(&t))
@@ -4324,6 +4396,7 @@ fn start(
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
+        backdrop: backdrop_glue::BackdropUi::new(profile),
         helper: helper_host::Host::new(profile),
         toolbar: toolbar_glue::ToolbarUi::new(profile),
         ext_worker,

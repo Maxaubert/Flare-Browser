@@ -169,11 +169,6 @@ impl TermPrefs {
     }
 }
 
-/// The settings as `settings.json` at `file` holds them.
-pub fn read(file: &std::path::Path) -> TermPrefs {
-    TermPrefs::from_json(&crate::settings_file::read(file).get(SETTINGS_KEY))
-}
-
 /// The line the settings page shows when the saved key is one the browser took since (Ctrl+Space, the quick message
 /// bar's key) or one it refuses: why, and that Ctrl+` is the key again. None when the saved key is fine or missing.
 pub fn refused_note(v: &Value) -> Option<String> {
@@ -185,7 +180,7 @@ pub fn refused_note(v: &Value) -> Option<String> {
     ))
 }
 
-/// The settings as [`read`] gives them, and the [`refused_note`] for the saved key.
+/// The settings as `settings.json` at `file` holds them, and the [`refused_note`] for the saved key.
 pub fn read_noting(file: &std::path::Path) -> (TermPrefs, Option<String>) {
     let v = crate::settings_file::read(file).get(SETTINGS_KEY);
     (TermPrefs::from_json(&v), refused_note(&v))
@@ -342,7 +337,7 @@ mod tests {
             ..TermPrefs::default()
         };
         save(&f, &p).unwrap();
-        assert_eq!(read(&f), p);
+        assert_eq!(read_noting(&f), (p, None));
         let s = crate::settings_file::read(&f);
         assert_eq!(s.get("terminal"), json!({"place": "left"}));
         assert_eq!(s.get("helper"), json!({"x": 1}));

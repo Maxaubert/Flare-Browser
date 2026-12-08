@@ -17,6 +17,7 @@ import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settin
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { OmniBar } from "omni.slint";
+import { FaceLook } from "faces.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
@@ -268,6 +269,12 @@ export component AppWindow inherits Window {
     callback start-picked(int);
     callback command-edited(string);
     callback command-done(string);
+    // The Backgrounds card (General): see SettingsPage. `search-backdrop` also drives the centered address bar.
+    in property <int> search-backdrop: 1;
+    in property <int> quick-backdrop: 0;
+    in property <string> backdrop-note;
+    callback search-backdrop-picked(int);
+    callback quick-backdrop-picked(int);
     // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the title
     // bar's cog.
     callback settings-section(int);
@@ -968,6 +975,11 @@ export component AppWindow inherits Window {
                         command-edited(t) => { root.command-edited(t); }
                         command-done(t) => { root.command-done(t); }
                         start-note: root.start-note;
+                        search-backdrop: root.search-backdrop;
+                        quick-backdrop: root.quick-backdrop;
+                        backdrop-note: root.backdrop-note;
+                        search-backdrop-picked(i) => { root.search-backdrop-picked(i); }
+                        quick-backdrop-picked(i) => { root.quick-backdrop-picked(i); }
                         helper-actions: root.helper-actions;
                         helper-actions-toggled => { root.helper-actions-toggled(); }
                         helper-glow: root.helper-glow;
@@ -1045,6 +1057,7 @@ export component AppWindow inherits Window {
             height: root.height;
             open: root.omni-open;
             covered: root.show-still;
+            backdrop: root.search-backdrop;
             rows: root.omni-open ? root.suggestions : [];
             dim-x: page.absolute-position.x;
             dim-y: page.absolute-position.y;
@@ -1156,5 +1169,13 @@ export component AppWindow inherits Window {
         at-y: root.tip-y;
         visible-tip: root.tip-shown;
         side: 0;
+    }
+
+    // The quick message's faces and Read all button, for the e2e's look check (`face-look`): over everything, in a
+    // snapshot only (the e2e window is parked off the screen).
+    in property <bool> face-look;
+    if root.face-look: FaceLook {
+        x: 16px;
+        y: 16px;
     }
 }

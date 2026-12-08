@@ -183,9 +183,32 @@ pub fn colours(img: &Rgba, cap: usize) -> usize {
     seen.len()
 }
 
+/// How many pixels are within `tol` of the colour `rgb` in each channel (the e2e's look checks: a face's colour is
+/// drawn).
+pub fn count_near(img: &Rgba, rgb: [u8; 3], tol: u8) -> usize {
+    img.pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| (0..3).all(|c| p[c].abs_diff(rgb[c]) <= tol))
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colours_near_one_are_counted() {
+        let img = Rgba {
+            width: 3,
+            height: 1,
+            pixels: vec![111, 211, 145, 255, 115, 208, 147, 255, 0, 0, 0, 255],
+        };
+        assert_eq!(count_near(&img, [111, 211, 145], 0), 1);
+        assert_eq!(count_near(&img, [111, 211, 145], 4), 2);
+        assert_eq!(count_near(&img, [255, 255, 255], 10), 0);
+    }
 
     #[test]
     fn an_encoded_image_decodes_to_the_same_pixels() {
