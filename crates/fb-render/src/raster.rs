@@ -302,18 +302,8 @@ impl Rasterizer {
         if key.text.chars().next().is_some_and(is_private_use) {
             return self.rasterize_private_use(key);
         }
-        let px = font_px_for(self.base_px, self.scale);
         let family = self.family.clone();
-        let mut attrs = Attrs::new().family(Family::Name(&family));
-        if key.bold {
-            attrs = attrs.weight(Weight::BOLD);
-        }
-        if key.italic {
-            attrs = attrs.style(Style::Italic);
-        }
-        let mut buffer = Buffer::new_empty(Metrics::new(px, px));
-        buffer.set_text(&key.text, &attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.fs, false);
+        let buffer = self.shaped(&key.text, key, &family);
         // A glyph id of 0 is the missing-glyph box. The family that covers it is found on the
         // worker (audit M2): until it answers the cell stays blank, and the paint goes on.
         if let Some(missing) = missing_char(&buffer) {
@@ -357,19 +347,24 @@ impl Rasterizer {
             }
         }
 
-        // Every glyph of the first run, with its physical position and rasterised image.
-        let mut images: Vec<(i32, i32, SwashImage)> = Vec::new();
-        for glyph in run.glyphs.iter() {
-            let physical = glyph.physical((0.0, 0.0), 1.0);
-            if let Some(image) = self
-                .swash
-                .get_image(&mut self.fs, physical.cache_key)
-                .clone()
-            {
-                images.push((physical.x, physical.y, image));
-            }
+        compose(&images_of(&mut self.swash, &mut self.fs, run.glyphs))
+    }
+
+    /// `text` shaped in `family` at the cell's size, bold and italic as `key` asks: one setup for the stack's
+    /// cluster and for a single family's (audit 2026-12-07, finding 13).
+    fn shaped(&mut self, text: &str, key: &GlyphKey, family: &str) -> Buffer {
+        let px = font_px_for(self.base_px, self.scale);
+        let mut attrs = Attrs::new().family(Family::Name(family));
+        if key.bold {
+            attrs = attrs.weight(Weight::BOLD);
         }
-        compose(&images)
+        if key.italic {
+            attrs = attrs.style(Style::Italic);
+        }
+        let mut buffer = Buffer::new_empty(Metrics::new(px, px));
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.fs, false);
+        buffer
     }
 
     /// `text` shaped in `name` alone: the images of its glyphs when that loaded family has every
@@ -383,17 +378,7 @@ impl Rasterizer {
         if !has_family(&self.fs, name) {
             return None;
         }
-        let px = font_px_for(self.base_px, self.scale);
-        let mut attrs = Attrs::new().family(Family::Name(name));
-        if key.bold {
-            attrs = attrs.weight(Weight::BOLD);
-        }
-        if key.italic {
-            attrs = attrs.style(Style::Italic);
-        }
-        let mut buffer = Buffer::new_empty(Metrics::new(px, px));
-        buffer.set_text(text, &attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.fs, false);
+        let buffer = self.shaped(text, key, name);
         let run = buffer.layout_runs().next()?;
         let own =
             run.glyphs.iter().all(|g| {
@@ -405,19 +390,25 @@ impl Rasterizer {
         if !own {
             return None;
         }
-        let mut images: Vec<(i32, i32, SwashImage)> = Vec::new();
-        for glyph in run.glyphs.iter() {
-            let physical = glyph.physical((0.0, 0.0), 1.0);
-            if let Some(image) = self
-                .swash
-                .get_image(&mut self.fs, physical.cache_key)
-                .clone()
-            {
-                images.push((physical.x, physical.y, image));
-            }
-        }
-        Some(images)
+        Some(images_of(&mut self.swash, &mut self.fs, run.glyphs))
     }
+}
+
+/// Every glyph of a shaped run, with its physical position (from the pen at the baseline) and its rasterised image;
+/// a glyph with no image (a space) is left out. One loop for every path that draws a cluster (finding 13).
+fn images_of(
+    swash: &mut SwashCache,
+    fs: &mut FontSystem,
+    glyphs: &[cosmic_text::LayoutGlyph],
+) -> Vec<(i32, i32, SwashImage)> {
+    glyphs
+        .iter()
+        .filter_map(|glyph| {
+            let physical = glyph.physical((0.0, 0.0), 1.0);
+            let image = swash.get_image(fs, physical.cache_key).clone()?;
+            Some((physical.x, physical.y, image))
+        })
+        .collect()
 }
 
 /// A colour emoji face (Apple Color Emoji), told by its PostScript name as cosmic-text does.
@@ -897,6 +888,35 @@ mod tests {
                 eprintln!("skipped: no Segoe UI Emoji on this machine");
             }
         }
+    }
+
+    /// Finding 13: the stack's path and a single family's path shape and collect a cluster through the same code, so
+    /// a cluster the first face has comes out pixel for pixel the same both ways, bold and italic too.
+    #[test]
+    fn the_stack_and_a_single_family_draw_a_cluster_the_same() {
+        let mut r = Rasterizer::new(DEFAULT_FAMILIES, 1.5);
+        let family = r.family().to_string();
+        for k in [
+            key("M"),
+            bold_key("g"),
+            GlyphKey {
+                text: "Wy".into(),
+                bold: false,
+                italic: true,
+            },
+        ] {
+            let stack = r.glyph(&k).cloned().expect("the stack draws it");
+            let images = r
+                .own_images(&k.text, &k, &family)
+                .expect("the first face has it");
+            assert_eq!(images.len(), k.text.chars().count(), "{:?}", k.text);
+            assert_eq!(compose(&images), Some(stack), "{:?}", k.text);
+        }
+        // A space has no image: it is left out, not drawn empty.
+        let space = r
+            .own_images("a b", &key("a b"), &family)
+            .expect("the first face has it");
+        assert_eq!(space.len(), 2);
     }
 
     #[test]
