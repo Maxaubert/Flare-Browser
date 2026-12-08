@@ -87,8 +87,8 @@ are in this plan. Moving them behind one `E2eLogs` field is a separate, optional
 | New file | What moves there |
 |---|---|
 | `e2e_ctl.rs` (child of `main.rs`) | An `impl Ctl` block with `run_cmd`, `write_state` and `download_id`, and the free functions only they use: `snapshot`, `window_snapshot`, `write_shot`, `key_event`, `key_event_in`, `chord_in`, `pointer_in`, `hover_at`, `click_at`, `click_at_with`, `layout_json`, `edges_facts`. `e2e.rs` (the hook's files and the `Cmd` parse) stays as it is. |
-| `wiring.rs` | `place_window`, `Reapply` and every `wire_*` function. |
-| `startup.rs` | `start`, `set_window_mode`, `watch_session_end`, `serve_hand_off`, `start_timers`, `start_extensions`, `adblock_config`, `start_adblock`, `make_folder_on_worker`, `ext_plan`, `row_id`, `ctrl_held`, the `Live` struct, `run`, `wait_for_engine`, `pump_messages`. |
+| `wiring.rs` | `place_window`, `Reapply`, every `wire_*` function and `row_id` (only `wire_find_downloads` uses it). |
+| `startup.rs` | `start`, `set_window_mode`, `watch_session_end`, `serve_hand_off`, `start_timers`, `start_extensions`, `adblock_config`, `start_adblock`, `make_folder_on_worker`, `ext_plan`, `ctrl_held`, the `Live` struct, `run`, `wait_for_engine`, `pump_messages`. |
 | `main.rs` | `main`, `init_log`, `hand_off`, the window attribute helpers, the `Ctl` struct and its controller methods (`on_event`, `apply`, `sync`, the `show_*` methods, the slide, the cover, the omni and tip methods, `persist`, `observe_window`, `handed_off`, `shut_down`), `with_ctl`, `row_index` and the `CTL` and `LIVE` thread locals. |
 
 `main.rs` then holds about 2400 lines, of which the controller is most. The 2026-12-07 audit asks for the e2e driver
