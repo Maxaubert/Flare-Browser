@@ -27,7 +27,7 @@ windows-sys.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 # The app's job, for the test that a window app started from a shell outlives the app.
-fb-win = { path = "../fb-win" }
+fb-win = { path = "../fb-win", features = ["test-util"] }
 
 [lints]
 workspace = true

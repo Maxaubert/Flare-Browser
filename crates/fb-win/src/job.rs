@@ -426,6 +426,7 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_proc::{alive, end_pid};
     use std::process::{Command, Stdio};
 
     /// A child that waits about a minute, started hidden (no console window flashes).
@@ -485,35 +486,6 @@ mod tests {
                 .expect("waited"),
             0
         );
-    }
-
-    fn alive(pid: u32) -> bool {
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        // SAFETY: plain values; a null handle is checked; the handle is closed once.
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() {
-                return false;
-            }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(h, &mut code);
-            CloseHandle(h);
-            ok != 0 && code == 259
-        }
-    }
-
-    fn end_pid(pid: u32) {
-        use windows_sys::Win32::System::Threading::TerminateProcess;
-        // SAFETY: plain values; a null handle is checked; the handle is closed once.
-        unsafe {
-            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-            if !h.is_null() {
-                TerminateProcess(h, 1);
-                CloseHandle(h);
-            }
-        }
     }
 
     fn wait_file(path: &std::path::Path, limit: Duration) -> Option<String> {

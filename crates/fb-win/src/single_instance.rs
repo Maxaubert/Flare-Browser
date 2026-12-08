@@ -150,25 +150,36 @@ fn token_sid_string(process: windows_sys::Win32::Foundation::HANDLE) -> Option<S
         }
         // SAFETY: the call above filled `buf` with a TOKEN_USER.
         let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
-        let mut text: *mut u16 = std::ptr::null_mut();
-        // SAFETY: the SID is valid for the life of `buf`; `text` receives a LocalAlloc'd string.
-        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 || text.is_null() {
-            return None;
-        }
-        let mut n = 0;
-        // SAFETY: `text` is NUL-terminated, as ConvertSidToStringSidW promises.
-        while unsafe { *text.add(n) } != 0 {
-            n += 1;
-        }
-        // SAFETY: `n` units were just walked.
-        let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, n) });
-        // SAFETY: freeing the string the call allocated, once.
-        unsafe { LocalFree(text.cast()) };
-        Some(s)
+        // SAFETY: the SID is valid for the life of `buf`.
+        unsafe { sid_to_string(user.User.Sid) }
     })();
     // SAFETY: the token came from OpenProcessToken and is closed once.
     unsafe { CloseHandle(token) };
     result
+}
+
+/// A SID in its string form (`S-1-5-...`), or None when Windows cannot convert it. One copy for the token's user
+/// here and the ACL entries `private_file` reads (audit 2026-12-07, finding 6).
+///
+/// # Safety
+/// `sid` must point to a valid SID that lives for the call.
+#[cfg(windows)]
+pub(crate) unsafe fn sid_to_string(sid: windows_sys::Win32::Security::PSID) -> Option<String> {
+    let mut text: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the caller promises a valid SID; `text` receives a LocalAlloc'd string.
+    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 || text.is_null() {
+        return None;
+    }
+    let mut n = 0;
+    // SAFETY: `text` is NUL-terminated, as ConvertSidToStringSidW promises.
+    while unsafe { *text.add(n) } != 0 {
+        n += 1;
+    }
+    // SAFETY: `n` units were just walked.
+    let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, n) });
+    // SAFETY: freeing the string the call allocated, once.
+    unsafe { LocalFree(text.cast()) };
+    Some(s)
 }
 
 /// The server is trusted only when it runs as the same user in the same session.
@@ -800,6 +811,34 @@ mod tests {
     /// How long the server thread waits before its first `ConnectNamedPipe` (tests only; each
     /// nextest test is its own process, so one test setting it touches no other).
     pub(super) static FIRST_CONNECT_DELAY_MS: AtomicU64 = AtomicU64::new(0);
+
+    /// Finding 6: the one SID conversion gives back the string a SID was made from, and the current user's SID (the
+    /// token's path) has the same form.
+    #[cfg(windows)]
+    #[test]
+    fn a_sid_converts_back_to_its_string() {
+        use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+        for s in ["S-1-5-18", "S-1-1-0", "S-1-5-32-544"] {
+            let wide: Vec<u16> = s.encode_utf16().chain(Some(0)).collect();
+            let mut sid: windows_sys::Win32::Security::PSID = std::ptr::null_mut();
+            // SAFETY: a NUL-terminated string and an out-pointer that outlives the call; the SID is freed below.
+            let made = unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) };
+            assert_ne!(made, 0, "{s}");
+            // SAFETY: the SID was just made and lives until the free below.
+            let back = unsafe { sid_to_string(sid) };
+            // SAFETY: the SID came from ConvertStringSidToSidW (LocalAlloc'd) and is freed once.
+            unsafe { LocalFree(sid.cast()) };
+            assert_eq!(back.as_deref(), Some(s));
+        }
+        let me = current_identity().expect("this process's identity");
+        // A local or domain user is S-1-5-..., an Entra ID (Azure AD) user S-1-12-1-...: any S-1- form will do.
+        let rest = me.sid.strip_prefix("S-1-").unwrap_or_default();
+        assert!(
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '-'),
+            "{}",
+            me.sid
+        );
+    }
 
     /// Audit 2026-12-06, 28: a launch while the first instance quits (no pipe, the lock still held) waits for the
     /// lock and runs as the first, instead of giving up.

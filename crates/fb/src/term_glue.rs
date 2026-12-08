@@ -47,8 +47,6 @@ pub struct TermUi {
     window_styled: bool,
     /// The frame painted last goes to the detached window (true) or the docked panel.
     painted_detached: Option<bool>,
-    /// The browsing helper (PR 18): started at the first open.
-    pub helper: crate::helper_host::Host,
     /// The hidden system caret magnifiers follow (PR 27).
     caret: CaretGlue,
     /// The terminal's key and what a new tab starts with (PR 28, the settings page).
@@ -123,7 +121,6 @@ impl TermUi {
             state_owed: false,
             window_styled: false,
             painted_detached: None,
-            helper: crate::helper_host::Host::new(profile),
             caret: CaretGlue::default(),
             prefs,
             recording: false,
@@ -160,16 +157,16 @@ pub(crate) fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
 impl Ctl {
     /// The settings page's "Let AI act in tabs" switch (PR 24; named so since PR 30): flipped, saved, and in force at once.
     pub(crate) fn toggle_helper_actions(&mut self) {
-        let on = !self.term.helper.actions();
-        self.term.helper.set_actions(on);
+        let on = !self.helper.actions();
+        self.helper.set_actions(on);
         self.sync();
     }
 
     /// The settings page's "Show when AI works in a page" switch (PR 25): flipped, saved, in force at once (off
     /// takes a glow that shows away now).
     pub(crate) fn toggle_helper_glow(&mut self) {
-        let on = !self.term.helper.show_glow;
-        self.term.helper.set_show_glow(on);
+        let on = !self.helper.show_glow;
+        self.helper.set_show_glow(on);
         self.glow_kick();
         self.sync();
     }
@@ -314,7 +311,7 @@ impl Ctl {
     fn make_terminal(&mut self, app: &AppWindow, body: Option<(u32, u32)>) {
         let t0 = Instant::now();
         // The helper first: the first shell gets its environment.
-        self.term.helper.start();
+        self.helper.start();
         let mut panel = Panel::new(app.window().scale_factor(), self.e2e);
         if let Some((w, h)) = body {
             panel.set_body(w, h);
@@ -937,7 +934,7 @@ impl Ctl {
         }
         c.cell = None;
         c.rect = None;
-        self.term.helper.stop();
+        self.helper.stop();
     }
 
     /// The hidden system caret at the cursor's cell, in the window that shows the panel, while the terminal has the
@@ -1296,7 +1293,7 @@ impl Ctl {
                 Some(w) => w.get_loading().to_string(),
                 None => app.get_term_loading().to_string(),
             },
-            "helper": self.term.helper.json(),
+            "helper": self.helper.json(),
             "open": self.term.dock.open,
             "place": self.term.dock.place.word(),
             "docked": app.get_term_docked(),
@@ -1366,9 +1363,7 @@ pub fn wire_term(app: &AppWindow) {
     app.on_split_drag(|x, y| with_ctl(move |c| c.split_drag(x, y)));
     app.on_term_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
     app.on_term_pick_tab(|i| with_ctl(move |c| c.term_pick_tab(usize::try_from(i).unwrap_or(0))));
-    app.on_term_close_tab(|i| {
-        with_ctl(move |c| c.term_close_tab(usize::try_from(i).unwrap_or(usize::MAX)))
-    });
+    app.on_term_close_tab(|i| with_ctl(move |c| c.term_close_tab(crate::row_index(i))));
     app.on_term_new_tab(|| with_ctl(Ctl::term_new_tab));
     app.on_term_dock(|i| with_ctl(move |c| c.term_dock(i)));
     app.on_term_menu_shown(|_| with_ctl(|c| c.write_state()));
@@ -1453,9 +1448,7 @@ impl Ctl {
 fn wire_term_window(w: &TermWindow) {
     w.on_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
     w.on_pick_tab(|i| with_ctl(move |c| c.term_pick_tab(usize::try_from(i).unwrap_or(0))));
-    w.on_close_tab(|i| {
-        with_ctl(move |c| c.term_close_tab(usize::try_from(i).unwrap_or(usize::MAX)))
-    });
+    w.on_close_tab(|i| with_ctl(move |c| c.term_close_tab(crate::row_index(i))));
     w.on_new_tab(|| with_ctl(Ctl::term_new_tab));
     w.on_dock(|i| with_ctl(move |c| c.term_dock(i)));
     w.on_menu_shown(|_| with_ctl(|c| c.write_state()));

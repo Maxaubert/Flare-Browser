@@ -139,6 +139,7 @@ fn wait_exit(child: &mut Child, wait: Duration) -> Option<i32> {
 mod tests {
     use super::*;
     use crate::job::Job;
+    use crate::test_proc::{alive, end_pid};
 
     #[test]
     fn the_copy_takes_exactly_a_known_word_and_a_path() {
@@ -161,39 +162,6 @@ mod tests {
     fn open_refuses_a_path_that_is_not_whole_before_starting_anything() {
         let exe = std::env::current_exe().unwrap();
         assert!(open(&exe, Open::File, Path::new("x.zip"), Duration::from_secs(1)).is_err());
-    }
-
-    fn alive(pid: u32) -> bool {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        // SAFETY: plain values; a null handle is checked; the handle is closed once.
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() {
-                return false;
-            }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(h, &mut code);
-            CloseHandle(h);
-            ok != 0 && code == 259
-        }
-    }
-
-    fn end_pid(pid: u32) {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{
-            OpenProcess, PROCESS_TERMINATE, TerminateProcess,
-        };
-        // SAFETY: plain values; a null handle is checked; the handle is closed once.
-        unsafe {
-            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-            if !h.is_null() {
-                TerminateProcess(h, 1);
-                CloseHandle(h);
-            }
-        }
     }
 
     /// The helper half: runs only when the parent test sets the variable. In the app's kind of job, it starts two

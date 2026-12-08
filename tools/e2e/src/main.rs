@@ -42,6 +42,8 @@ use std::process::{Child, Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use fb_win::job::Job;
+// Is the process still running? (By PID; one copy for every test, audit 2026-12-07 finding 31.)
+use fb_win::test_proc::alive as pid_alive;
 use serde_json::Value;
 
 use fb_win::names::{
@@ -904,22 +906,4 @@ fn fail_exit(ctx: &Ctx) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Err("the app did not end within 30 s of a failed start".into())
-}
-
-/// Is the process `pid` still running? (By PID: open it and ask whether it has ended.)
-fn pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-    };
-    // SAFETY: a plain open by id; a null answer means no such process (or none we may see).
-    let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-    if h.is_null() {
-        return false;
-    }
-    // SAFETY: `h` is a live process handle, closed once below.
-    let running = unsafe { WaitForSingleObject(h, 0) } == WAIT_TIMEOUT;
-    // SAFETY: `h` came from OpenProcess above.
-    unsafe { CloseHandle(h) };
-    running
 }

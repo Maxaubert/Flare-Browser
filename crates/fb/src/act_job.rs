@@ -290,6 +290,24 @@ enum Stage {
     },
 }
 
+impl Stage {
+    /// The stage waits for no answer with this id: it stays as it is. Only the stages whose answer is one call (or
+    /// a fixed few) are told here; the stages that gather many answers (`LookB`, `PrepA`, `PrepB`, `Metrics`, `Focus`)
+    /// and the wait's poll look at the id themselves (audit 2026-12-07, finding 9: one check in place of a copy per
+    /// stage that rebuilt the stage to hand it back).
+    fn ignores(&self, id: u64) -> bool {
+        match self {
+            Stage::LookA { layout, ax, enable } => id != layout.0 && id != ax.0 && id != *enable,
+            Stage::HitFrame { id: want, .. }
+            | Stage::HitWorld { id: want, .. }
+            | Stage::HitNode { id: want, .. }
+            | Stage::HitCheck { id: want, .. }
+            | Stage::Seq { cur: want, .. } => id != *want,
+            _ => false,
+        }
+    }
+}
+
 /// What `type` inserts, and how.
 struct Typing {
     text: String,
@@ -662,7 +680,6 @@ impl Job {
         out
     }
 
-    #[allow(clippy::too_many_lines)]
     fn step(
         &mut self,
         stage: Stage,
@@ -671,65 +688,12 @@ impl Job {
         now_ms: u64,
         ids: &mut Ids<'_>,
     ) -> (Option<Stage>, Out) {
+        if stage.ignores(id) {
+            return (Some(stage), Out::Idle);
+        }
         match stage {
-            Stage::LookA {
-                mut layout,
-                mut ax,
-                enable,
-            } => {
-                if id == layout.0 {
-                    layout.1 = Some(r);
-                } else if id == ax.0 {
-                    ax.1 = Some(r);
-                } else if id != enable {
-                    return (Some(Stage::LookA { layout, ax, enable }), Out::Idle);
-                }
-                let (Some(l), Some(a)) = (layout.1.clone(), ax.1.clone()) else {
-                    return (Some(Stage::LookA { layout, ax, enable }), Out::Idle);
-                };
-                let Some(vp) = l.ok().and_then(|v| viewport_of(&v)) else {
-                    return done(err(
-                        Fail::Unavailable,
-                        "the page's size could not be read; is a page open and loaded?",
-                    ));
-                };
-                let tree = match a {
-                    Ok(v) => v,
-                    Err(e) => {
-                        return done(err(
-                            Fail::Unavailable,
-                            format!(
-                                "the page could not be read: {}",
-                                crate::helper::clean_text(&e, 200)
-                            ),
-                        ));
-                    }
-                };
-                let (cands, truncated) = web::candidates(&tree);
-                let mut calls = Vec::with_capacity(cands.len());
-                let mut boxes = Vec::with_capacity(cands.len());
-                for c in &cands {
-                    let q = call(
-                        ids,
-                        "DOM.getContentQuads",
-                        json!({"backendNodeId": c.backend_id}),
-                    );
-                    boxes.push(slot(&q));
-                    calls.push(q);
-                }
-                if calls.is_empty() {
-                    let result = self.finish_look(&vp, Vec::new(), truncated, &[]);
-                    return (None, Out::Done(Ok(result)));
-                }
-                (
-                    Some(Stage::LookB {
-                        vp,
-                        cands,
-                        truncated,
-                        boxes,
-                    }),
-                    Out::Calls(calls),
-                )
+            Stage::LookA { layout, ax, enable } => {
+                self.look_answered(layout, ax, enable, id, r, ids)
             }
             Stage::LookB {
                 vp,
@@ -846,21 +810,7 @@ impl Job {
                     then => pointer_then(then, x, y, ids),
                 }
             }
-            Stage::HitFrame {
-                id: want,
-                backend,
-                click,
-            } => {
-                if id != want {
-                    return (
-                        Some(Stage::HitFrame {
-                            id: want,
-                            backend,
-                            click,
-                        }),
-                        Out::Idle,
-                    );
-                }
+            Stage::HitFrame { backend, click, .. } => {
                 // A page that cannot say is clicked as it always was.
                 let Some(frame) = r.ok().as_ref().and_then(web::main_frame) else {
                     return self.press(click, None, ids);
@@ -875,21 +825,7 @@ impl Job {
                     Out::Calls(vec![c]),
                 )
             }
-            Stage::HitWorld {
-                id: want,
-                backend,
-                click,
-            } => {
-                if id != want {
-                    return (
-                        Some(Stage::HitWorld {
-                            id: want,
-                            backend,
-                            click,
-                        }),
-                        Out::Idle,
-                    );
-                }
+            Stage::HitWorld { backend, click, .. } => {
                 let Some(ctx) = r.ok().as_ref().and_then(web::world_context) else {
                     return self.press(click, None, ids);
                 };
@@ -903,10 +839,7 @@ impl Job {
                     Out::Calls(vec![c]),
                 )
             }
-            Stage::HitNode { id: want, click } => {
-                if id != want {
-                    return (Some(Stage::HitNode { id: want, click }), Out::Idle);
-                }
+            Stage::HitNode { click, .. } => {
                 let object = r.ok().and_then(|v| {
                     v.pointer("/object/objectId")
                         .and_then(Value::as_str)
@@ -929,21 +862,7 @@ impl Job {
                     Out::Calls(vec![c]),
                 )
             }
-            Stage::HitCheck {
-                id: want,
-                object,
-                click,
-            } => {
-                if id != want {
-                    return (
-                        Some(Stage::HitCheck {
-                            id: want,
-                            object,
-                            click,
-                        }),
-                        Out::Idle,
-                    );
-                }
+            Stage::HitCheck { object, click, .. } => {
                 let release = release_object(ids, &object);
                 let answer = r.ok();
                 if let Some(what) = answer.as_ref().and_then(web::covered_by) {
@@ -983,54 +902,11 @@ impl Job {
                 }
             }
             Stage::Seq {
-                mut queue,
-                cur,
+                queue,
                 cur_call,
                 result,
-            } => {
-                if id != cur {
-                    return (
-                        Some(Stage::Seq {
-                            queue,
-                            cur,
-                            cur_call,
-                            result,
-                        }),
-                        Out::Idle,
-                    );
-                }
-                if let Err(e) = r {
-                    // What the sequence pressed is let go of all the same: the releases still queued, and the one
-                    // that just failed (a press went out, its release did not).
-                    self.release = releases_of(&queue, ids);
-                    if is_release(&cur_call.params) {
-                        self.release
-                            .insert(0, call(ids, &cur_call.method, cur_call.params.clone()));
-                    }
-                    return done(err(
-                        Fail::Internal,
-                        format!(
-                            "the page refused the input: {}",
-                            crate::helper::clean_text(&e, 200)
-                        ),
-                    ));
-                }
-                match queue.pop_front() {
-                    Some((method, params)) => {
-                        let c = call(ids, method, params);
-                        (
-                            Some(Stage::Seq {
-                                queue,
-                                cur: c.id,
-                                cur_call: c.clone(),
-                                result,
-                            }),
-                            Out::Calls(vec![c]),
-                        )
-                    }
-                    None => (None, Out::Done(Ok(result))),
-                }
-            }
+                ..
+            } => self.seq_answered(queue, &cur_call, result, r, ids),
             Stage::Focus {
                 typing,
                 enable,
@@ -1138,6 +1014,113 @@ impl Job {
                     }
                 }
             }
+        }
+    }
+
+    /// A snapshot's first answers (the layout and the accessibility tree; DOM.enable's does not matter): once both
+    /// are in, the boxes of the chosen elements are asked for (finding 9: moved out of `step` as it was).
+    fn look_answered(
+        &mut self,
+        mut layout: Slot,
+        mut ax: Slot,
+        enable: u64,
+        id: u64,
+        r: Result<Value, String>,
+        ids: &mut Ids<'_>,
+    ) -> (Option<Stage>, Out) {
+        if id == layout.0 {
+            layout.1 = Some(r);
+        } else if id == ax.0 {
+            ax.1 = Some(r);
+        }
+        let (Some(l), Some(a)) = (layout.1.clone(), ax.1.clone()) else {
+            return (Some(Stage::LookA { layout, ax, enable }), Out::Idle);
+        };
+        let Some(vp) = l.ok().and_then(|v| viewport_of(&v)) else {
+            return done(err(
+                Fail::Unavailable,
+                "the page's size could not be read; is a page open and loaded?",
+            ));
+        };
+        let tree = match a {
+            Ok(v) => v,
+            Err(e) => {
+                return done(err(
+                    Fail::Unavailable,
+                    format!(
+                        "the page could not be read: {}",
+                        crate::helper::clean_text(&e, 200)
+                    ),
+                ));
+            }
+        };
+        let (cands, truncated) = web::candidates(&tree);
+        let mut calls = Vec::with_capacity(cands.len());
+        let mut boxes = Vec::with_capacity(cands.len());
+        for c in &cands {
+            let q = call(
+                ids,
+                "DOM.getContentQuads",
+                json!({"backendNodeId": c.backend_id}),
+            );
+            boxes.push(slot(&q));
+            calls.push(q);
+        }
+        if calls.is_empty() {
+            let result = self.finish_look(&vp, Vec::new(), truncated, &[]);
+            return (None, Out::Done(Ok(result)));
+        }
+        (
+            Some(Stage::LookB {
+                vp,
+                cands,
+                truncated,
+                boxes,
+            }),
+            Out::Calls(calls),
+        )
+    }
+
+    /// The input event in flight (`cur_call`) was answered: the next one goes, or the sequence is done. A refused
+    /// one ends it, and what it pressed is let go of (finding 9: moved out of `step` as it was).
+    fn seq_answered(
+        &mut self,
+        mut queue: VecDeque<(&'static str, Value)>,
+        cur_call: &Call,
+        result: Value,
+        r: Result<Value, String>,
+        ids: &mut Ids<'_>,
+    ) -> (Option<Stage>, Out) {
+        if let Err(e) = r {
+            // What the sequence pressed is let go of all the same: the releases still queued, and the one that just
+            // failed (a press went out, its release did not).
+            self.release = releases_of(&queue, ids);
+            if is_release(&cur_call.params) {
+                self.release
+                    .insert(0, call(ids, &cur_call.method, cur_call.params.clone()));
+            }
+            return done(err(
+                Fail::Internal,
+                format!(
+                    "the page refused the input: {}",
+                    crate::helper::clean_text(&e, 200)
+                ),
+            ));
+        }
+        match queue.pop_front() {
+            Some((method, params)) => {
+                let c = call(ids, method, params);
+                (
+                    Some(Stage::Seq {
+                        queue,
+                        cur: c.id,
+                        cur_call: c.clone(),
+                        result,
+                    }),
+                    Out::Calls(vec![c]),
+                )
+            }
+            None => (None, Out::Done(Ok(result))),
         }
     }
 
@@ -1422,6 +1405,9 @@ mod tests {
         ids: u64,
         now: u64,
         log: Vec<(String, Value)>,
+        /// Before each real answer, an answer for a call the job never made is handed in first: it must leave
+        /// the job where it was (finding 9's one check for every stage).
+        stray: bool,
     }
 
     impl Rig {
@@ -1430,6 +1416,7 @@ mod tests {
                 ids: 0,
                 now: 1_000,
                 log: Vec::new(),
+                stray: false,
             }
         }
 
@@ -1463,6 +1450,20 @@ mod tests {
                             self.log.push((c.method.clone(), c.params.clone()));
                             let reply = respond(&c.method, &c.params);
                             self.now += 3;
+                            if self.stray {
+                                let o = job.as_mut().expect("calls need a job").on_reply(
+                                    u64::MAX - 7,
+                                    Ok("{}".into()),
+                                    self.now,
+                                    &mut Ids(&mut self.ids),
+                                );
+                                assert_eq!(
+                                    o,
+                                    Out::Idle,
+                                    "a stray answer to {} moved the job",
+                                    c.method
+                                );
+                            }
                             let o = job.as_mut().expect("calls need a job").on_reply(
                                 c.id,
                                 reply,
@@ -1863,6 +1864,84 @@ mod tests {
             Out::Idle
         );
         assert_eq!(job.op(), "snapshot");
+    }
+
+    /// Finding 9: an answer for a call the job did not make leaves every stage as it was. Each kind of job (a
+    /// snapshot, a click by ref with its hit test, typing, a scroll, a wait that makes its world again) is run with
+    /// a stray answer before each real one, and ends with the same result after the same calls as without.
+    #[test]
+    fn a_stray_answer_leaves_every_stage_as_it_was() {
+        let ops = |refs: &RefMap| -> Vec<(Op, RefMap)> {
+            vec![
+                (Op::Look, RefMap::default()),
+                (
+                    Op::Click {
+                        target: Target::Ref("e2".into()),
+                        button: Button::Left,
+                        double: true,
+                    },
+                    refs.clone(),
+                ),
+                (
+                    Op::Click {
+                        target: Target::Point(5.0, 5.0),
+                        button: Button::Right,
+                        double: false,
+                    },
+                    RefMap::default(),
+                ),
+                (
+                    Op::Type {
+                        text: "charger".into(),
+                        target: Some("e1".into()),
+                        clear: true,
+                        submit: true,
+                    },
+                    refs.clone(),
+                ),
+                (
+                    Op::Scroll {
+                        dx: 0.0,
+                        dy: 400.0,
+                        target: Some("e1".into()),
+                    },
+                    refs.clone(),
+                ),
+                (
+                    Op::Wait {
+                        what: WaitFor::Text("Results".into()),
+                        timeout_ms: 5_000,
+                    },
+                    RefMap::default(),
+                ),
+            ]
+        };
+        let (_, refs) = snapshot(&mut Rig::new());
+        let run = |stray: bool| {
+            let mut out = Vec::new();
+            for (op, refs) in ops(&refs) {
+                let mut rig = Rig::new();
+                rig.stray = stray;
+                let mut polls = 0;
+                let (r, _) = rig.run(op, &refs, |m, p| {
+                    if m == "Runtime.evaluate" {
+                        polls += 1;
+                        // The first check finds the world gone: the frame and the world are asked for again.
+                        if polls == 1 {
+                            return Err("Cannot find context with specified id".into());
+                        }
+                        return Ok(json!({"result": {"value": polls >= 3}}).to_string());
+                    }
+                    browser(m, p)
+                });
+                let methods: Vec<String> = rig.methods().iter().map(|m| (*m).to_string()).collect();
+                out.push((format!("{r:?}"), methods));
+            }
+            out
+        };
+        let plain = run(false);
+        assert!(plain.iter().all(|(r, _)| r.starts_with("Ok(")), "{plain:?}");
+        assert_eq!(run(true), plain);
     }
 
     /// Runs a load wait whose page always says `complete`; the window holds it for the first `held_ticks` ticks.
