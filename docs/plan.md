@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. The design is in [spec.md](spec.md).
 
-Thirty PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 30 on 2026-12-07, PR 31 on 2026-12-08; PR 26 was dropped on 2026-12-07). Each one is a branch stacked on the one before it.
+Thirty-one PRs (PR 11, PR 12 and PR 13 added 2026-12-05 at Max's request, PR 14 to PR 21 on 2026-12-06, PR 22 to PR 30 on 2026-12-07, PR 31 and PR 32 on 2026-12-08; PR 26 was dropped on 2026-12-07). Each one is a branch stacked on the one before it.
 Each one leaves an app that builds, runs and passes headless tests.
 
 ## How the stack works
@@ -69,6 +69,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 29 | `fix/glow-match-ref` | The glow drawn as Max's CSS draws it (checked against Chromium), then twice as big, three times the growth, stronger, still a fade with no solid bar. |
 | 30 | `feat/pins-ai-ready` | The pointer's label at the tooltip's size; toolbar buttons unpinned and pinned back by a right click or the settings page's Toolbar section; no "Claude" in the settings words; Antigravity (`agy`) as a start choice; the AI's terminal tab started in the background at launch, with a loading cover on new tabs. |
 | 31 | `fix/audit2-bugs` | The bug findings of the 2026-12-07 audit (issue #38): `exit` closes its terminal tab, find follows the tab in front, three lines a wheel notch; an unkeyed extension keeps its id and saved data across versions; menus, suggestions and the settings list fit small windows; failures of the store and of a gone download file are shown; smaller fixes. |
+| 32 | `chore/audit2-cleanup` | The personal, gaps, bloat and dead findings of the 2026-12-07 audit (issues #39 to #42): dead code out or gated to tests, fb-render's font fallback on skrifa (ttf-parser out of fb-render), no home folder path in docs or tests, the README's features as built. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1782,6 +1783,63 @@ Acceptance checks:
 - Max: `exit` in a terminal tab closes it; find in the terminal counts the tab in front; a wheel notch moves 3 lines;
   in a small window the bookmark menu, the suggestions and the settings list stay inside it; an unpacked extension
   updated from its folder keeps its settings; the glow never covers the detached terminal.
+
+### PR 32: `chore/audit2-cleanup`
+
+Base: `fix/audit2-bugs`. Issues #39 (personal), #40 (gaps), #41 (bloat) and #42 (dead) of the 2026-12-07 audit
+(`research/audit/2026-12-07-Flare-Browser.md`, numbers from its `.findings.json`): findings 7, 15, 16, 21, 22, 23,
+24, 25, 26 and 38. Each was checked against the code first (the audit ran on PR 28); none was already fixed. Max was
+away: no mockups and no questions. Nothing in the UI changes.
+
+Scope:
+- 25: `CONPTY_VERSION`, `ALT_CLICK_MS` and `CARRY_SLIDE_MS` deleted. `BRIGHT_BLACK` and `BRIGHT_WHITE` stay: they
+  complete the 16-entry ANSI index table.
+- 16: `wheel_lines_action`, `link_click_needs_ctrl`, `resolve_html_file`, `xtversion_asked`, `bell_gate` and
+  `mode_params` deleted with their tests and orphans (`Param`, `BELL_GAP_MS`, `may_show_as_app`). `click_action`
+  stays (live).
+- 7 and 15: the emulator's `context_at`, `click_caret_plan`, `alt_click_plan`, `selection_delete_plan`, the five
+  accessors with no caller and the eleven test-only ones deleted with their tests; their orphans too (the unread
+  selection generation, `plain_link_at`, `cursor_abs`, `text_below`, the SGR helpers). The m5 benchmark selects
+  through `sel_cells` in place of `term_mut`.
+- 21: fb-term's test-only helpers deleted with their tests (the scan plan keeps only `SLICE_MS`); `matches_in`,
+  `repaints_done` and `verify_bundled` gated `#[cfg(test)]` (tests use them to look at live code). The integration
+  test that ran `verify_bundled` duplicated a unit test and is gone.
+- 22: fb-theme's seventeen test-only helpers deleted with their tests; the `look` and `agent_colours` modules held
+  nothing else and go whole.
+- 23: the test-only helpers in fb-win, fb-web, fb-render and fb-shells deleted with their tests, or gated
+  `#[cfg(test)]` where tests use them as fixtures (`for_current_thread`, `put_str`, `face_count`,
+  `has_family_loaded`, `env_has`, `idle_for`, `of_tables`). Kept: `cell_metrics` (fb's caret tests use it from
+  another crate) and `TestKey::new_ecdsa` (the audit said keep).
+- 38: fb-render's `fallback.rs` reads cmaps with skrifa 0.44.0 (the copy Slint builds); ttf-parser is out of
+  fb-render and the workspace pins. It stays in the tree through cosmic-text 0.19.0 (fontdb 0.23), so the
+  `deny.toml` ignore stays with a corrected comment. An A/B over every font in `C:\Windows\Fonts` matched except
+  where ttf-parser listed code points that map to no glyph.
+- 24: `CLAUDE.md` and this plan give the target folder as `<repo>/target`; the test strings use
+  `C:\Users\user1\Documents\Coding` (same length, so the wraps the tests check do not move).
+- 26: the README lists the features as built, says pre-release with no installer, and has the app icon's line at
+  the top (the same line as `feat/app-icon`, so the two merge cleanly; the picture shows once that PR is in).
+
+Tests:
+- Unit (new): `fallback.rs` `the_ranges_hold_what_the_cmap_maps_and_nothing_else`,
+  `every_face_of_a_collection_is_read`, `a_symbol_only_map_and_a_missing_file_add_nothing`; `path_open.rs`
+  `a_click_never_opens_a_page` (the live part of a deleted test).
+- Deleted: the tests of deleted code only. Tests that also covered live code keep that part (`ground_mode`, the
+  web note's privacy test).
+
+Known gaps:
+- Deleting the named code left more code that nothing in the app reaches. It was not named by the audit and is not
+  cut here: fb-term's `alt_click`, `selection_edit`, the caret gates in `click_caret`, the selection machine and
+  `TermSelEnv`, `word_at`, `menu_link` and `app_copy` (Flare's click-to-move caret, Alt+click, selection delete,
+  word and link selection, the "Copied" notice for a program's selection: copied but never wired in this app);
+  most of fb-theme (only `reports`, `marks::ground_mode`, `edges`, `ground` and `num` are used). Max to say: wire
+  them or cut them in a later PR.
+- The oracle fixtures of the deleted fb-theme tests stay in `crates/fb-theme/tests/fixtures` (a test checks they
+  are all there).
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite.
+- Max: none by hand (no UI change); the README reads right on GitHub.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1819,6 +1877,8 @@ Acceptance checks:
   to the stable one): Max to say if that is fine or if a one-time copy of its storage is wanted. The new wording of the
   added bubble ("Manage it in Settings, under Extensions.") and the "not available" lines for a failed store were
   written in code: Max to say if they stand.
+- PR 32: the code left unreached by the audit's deletions (Flare's caret, Alt+click, selection and copy-notice
+  modules in fb-term, most of fb-theme): wire them or cut them in a later PR.
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 
