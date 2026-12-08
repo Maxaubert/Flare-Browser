@@ -215,7 +215,7 @@ impl Surface {
     /// finding 39).
     fn restack(&self) {
         if let Some(b) = self.below {
-            // SAFETY: our own window, placed after another window of this app in the z-order; a gone  fails.
+            // SAFETY: our own window, placed after another window of this app in the z-order; a gone window fails.
             unsafe {
                 SetWindowPos(
                     self.hwnd,
