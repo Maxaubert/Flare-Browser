@@ -27,6 +27,9 @@ pub mod shell_open;
 pub mod single_instance;
 #[cfg(windows)]
 pub mod system_caret;
+/// Process helpers for tests (the `test-util` feature).
+#[cfg(all(windows, any(test, feature = "test-util")))]
+pub mod test_proc;
 #[cfg(target_arch = "x86_64")]
 pub mod thread_stack;
 pub mod tip_look;
