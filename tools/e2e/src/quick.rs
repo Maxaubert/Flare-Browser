@@ -216,6 +216,12 @@ fn sent(s: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A state written now: a harmless command (the look panel stays off) is answered with the state written right
+/// after it, so a hidden terminal's screen in it is read from the emulator at that moment.
+fn fresh_state(run: &mut Run) -> Result<Value, String> {
+    run.cmd(json!({"do": "face-look", "on": false}))
+}
+
 /// The terminal's one tab.
 fn tab(s: &Value) -> &Value {
     &s["term"]["panel"]["tabs"][0]
@@ -434,7 +440,7 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     // No session: one starts hidden, and the text waits for it ("Queued" under the dot).
     let s = run.wait_for("the session started and the text held", WAIT, |s| {
-        s["quick"]["held"] == FIRST && s["term"]["made"] == true
+        s["quick"]["held"] == FIRST && s["term"]["made"] == true && s["quick"]["label"] == "Queued"
     })?;
     check(
         s["quick"]["label"] == "Queued" && sent(&s).is_empty() && tab(&s)["loading"].is_string(),
@@ -527,7 +533,8 @@ fn bare_shell(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     std::thread::sleep(Duration::from_millis(600));
-    let s = run.wait_for("a state", WAIT, |_| true)?;
+    // A command's answer is a state written now, its screen read from the emulator (not the panel's last tick).
+    let s = fresh_state(&mut run)?;
     check(
         !crate::term::screen(&s)
             .iter()
@@ -763,7 +770,8 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
     check(s["card"]["picked"] == 2, "the card shows the pick", &s)?;
     run.cmd(json!({"do": "card-press", "what": "pick", "n": 3}))?;
     std::thread::sleep(Duration::from_millis(500));
-    let s = run.wait_for("a state", WAIT, |_| true)?;
+    // A command's answer is a state written now, its screen read from the emulator (not the panel's last tick).
+    let s = fresh_state(&mut run)?;
     let typed = crate::term::screen(&s)
         .iter()
         .filter(|r| r.trim().starts_with("key "))
