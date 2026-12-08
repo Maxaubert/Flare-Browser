@@ -2349,6 +2349,42 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     }
     println!("  the stop hook ends it: faded out, its windows let go");
 
+    // Audit 2026-12-07, finding 39: with the terminal detached, a new turn's glow windows (made after the terminal's
+    // window) are kept under it, so they never draw over the terminal.
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the terminal detached", WAIT, |s| {
+        term(s)["place"] == "detached" && term(s)["window"]["hwnd"].as_i64().unwrap_or(0) != 0
+    })?;
+    hook_run(&mut run, &dir, "", "hook-detached.out")?;
+    let s = run.wait_for("the glow with the terminal detached", WAIT, |s| {
+        let g = glow(s);
+        g["on"] == true
+            && g["shown"] == true
+            && g["windows"]["edges"]
+                .as_array()
+                .is_some_and(|e| e.iter().all(|e| e["visible"] == true))
+    })?;
+    let edges = glow(&s)["windows"]["edges"].clone();
+    let over: Vec<&Value> = edges
+        .as_array()
+        .map(|e| e.iter().filter(|e| e["above_term"] != false).collect())
+        .unwrap_or_default();
+    if !over.is_empty() {
+        return Err(format!(
+            "glow windows above the detached terminal's: {over:?}"
+        ));
+    }
+    hook_run(&mut run, &dir, "stop", "stop-detached.out")?;
+    run.wait_for("the glow gone again", WAIT, |s| {
+        glow(s)["visible"] == false && glow(s)["shown"] == false
+    })?;
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the terminal docked again", WAIT, |s| {
+        term(s)["docked"] == true && term(s)["window"].is_null()
+    })?;
+    println!("  with the terminal detached, the glow's windows sit under its window");
+    let turns = glow(&run.state().ok_or("no state")?)["turns"].clone();
+
     // The settings page's switch: off, a prompt shows no glow; saved in settings.json.
     run.cmd(json!({"do": "settings-glow"}))?;
     run.wait_for("the glow's switch off", WAIT, |s| {
@@ -2362,7 +2398,7 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     hook_run(&mut run, &dir, "", "hook2.out")?;
     std::thread::sleep(Duration::from_millis(400));
     let s = run.state().ok_or("no state")?;
-    if glow(&s)["visible"] != false || glow(&s)["turns"] != 1 {
+    if glow(&s)["visible"] != false || glow(&s)["turns"] != turns {
         return Err(format!("a glow with the switch off: {}", glow(&s)));
     }
     println!("  the settings switch turns it off (saved)");

@@ -21,9 +21,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow,
-    GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible, RegisterClassW, SW_HIDE,
-    SW_SHOWNOACTIVATE, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT, GW_OWNER, GWL_EXSTYLE,
+    GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
+    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -49,6 +50,8 @@ struct Surface {
     w: i32,
     h: i32,
     shown: bool,
+    /// The window the surface is kept just under (the detached terminal's), when there is one.
+    below: Option<isize>,
 }
 
 impl Surface {
@@ -95,6 +98,7 @@ impl Surface {
                 w: 0,
                 h: 0,
                 shown: false,
+                below: None,
             })
         }
     }
@@ -201,8 +205,44 @@ impl Surface {
             // SAFETY: our own window; shown without activation.
             unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
             self.shown = true;
+            self.restack();
         }
         ok
+    }
+
+    /// Puts the window just under [Surface::below] (no move, no size, no activation). A window made after the
+    /// detached terminal's sits above it, so the glow drew over the terminal where they met (audit 2026-12-07,
+    /// finding 39).
+    fn restack(&self) {
+        if let Some(b) = self.below {
+            // SAFETY: our own window, placed after another window of this app in the z-order; a gone  fails.
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    b as HWND,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+        }
+    }
+
+    /// The window is above other in the z-order (the windows under it are walked).
+    fn above(&self, other: isize) -> bool {
+        // SAFETY: plain queries on window handles; the walk ends at the top (a null window).
+        unsafe {
+            let mut w = GetWindow(self.hwnd, GW_HWNDNEXT);
+            while !w.is_null() {
+                if w as isize == other {
+                    return true;
+                }
+                w = GetWindow(w, GW_HWNDNEXT);
+            }
+        }
+        false
     }
 
     fn hide(&mut self) {
@@ -239,6 +279,7 @@ impl Surface {
                 "no_activate": ex & WS_EX_NOACTIVATE != 0,
                 "tool": ex & WS_EX_TOOLWINDOW != 0,
                 "foreground": GetForegroundWindow() == self.hwnd,
+                "above_term": self.below.map(|b| self.above(b)),
             })
         }
     }
@@ -501,6 +542,22 @@ impl GlowWindows {
         });
         self.pointer_at = ok.then_some(place);
         ok
+    }
+
+    /// The detached terminal's window (None while it is docked): the glow's windows are kept just under it.
+    pub fn keep_below(&mut self, top: Option<isize>) {
+        for s in self
+            .edges
+            .iter_mut()
+            .chain(std::iter::once(&mut self.pointer))
+        {
+            if s.below != top {
+                s.below = top;
+                if s.shown {
+                    s.restack();
+                }
+            }
+        }
     }
 
     /// Hides every window (they stay made).

@@ -1243,8 +1243,14 @@ impl Ctl {
                     }
                 }
             }
+            let detached = self
+                .term
+                .window
+                .as_ref()
+                .and_then(|t| term_glue::hwnd_of_window(t.window()));
             let host = &mut self.term.helper;
             if let Some(w) = self.glow_win.as_mut() {
+                w.keep_below(detached);
                 let area = (p.x, p.y, p.w, p.h);
                 let pointer = if host.pointer.shown() {
                     let k = host.pointer.ripple(now);
