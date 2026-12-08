@@ -13,19 +13,16 @@
 //! parallel, then handed to the system (`UpdateLayeredWindow`). The pointer is a small fifth window, made last so it
 //! sits above the rings.
 
+use fb_win::layered;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC,
-    HGDIOBJ, SelectObject,
+    ClientToScreen, CreateCompatibleDC, DeleteDC, DeleteObject, HBITMAP, HDC, HGDIOBJ, SelectObject,
 };
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDNEXT, GW_OWNER, GWL_EXSTYLE,
-    GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
-    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-    SWP_NOSIZE, SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    DestroyWindow, GW_HWNDNEXT, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, ShowWindow, ULW_ALPHA,
+    UpdateLayeredWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 use crate::glow::{self, Look, Pic, Strip};
@@ -56,34 +53,9 @@ struct Surface {
 
 impl Surface {
     fn new(owner: isize) -> Option<Surface> {
-        // SAFETY: a plain window made here and owned by our own live window; a memory DC made here, let go in `Drop`.
+        let hwnd = layered::create_overlay(CLASS, owner, (0, 0, 1, 1))?;
+        // SAFETY: a memory DC made here, let go in `Drop`; the window made above is ours.
         unsafe {
-            let inst = GetModuleHandleW(std::ptr::null());
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
-                hInstance: inst,
-                lpszClassName: CLASS.as_ptr(),
-                ..std::mem::zeroed()
-            };
-            // A second register fails harmlessly (the class exists).
-            RegisterClassW(&raw const class);
-            let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                CLASS.as_ptr(),
-                std::ptr::null(),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                owner as HWND,
-                std::ptr::null_mut(),
-                inst,
-                std::ptr::null(),
-            );
-            if hwnd.is_null() {
-                return None;
-            }
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             if dc.is_null() {
                 DestroyWindow(hwnd);
@@ -114,34 +86,12 @@ impl Surface {
         // SAFETY: the old DIB is let go before a new one is made; the new one is selected into our own DC.
         unsafe {
             self.free_dib();
-            let mut bi: BITMAPINFO = std::mem::zeroed();
-            bi.bmiHeader = BITMAPINFOHEADER {
-                biSize: u32::try_from(std::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or(40),
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            };
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bmp = CreateDIBSection(
-                self.dc,
-                &raw const bi,
-                DIB_RGB_COLORS,
-                &raw mut bits,
-                std::ptr::null_mut(),
-                0,
-            );
-            if bmp.is_null() || bits.is_null() {
-                if !bmp.is_null() {
-                    DeleteObject(bmp as HGDIOBJ);
-                }
+            let Some((bmp, bits)) = layered::dib32(self.dc, w, h) else {
                 return false;
-            }
+            };
             self.old = SelectObject(self.dc, bmp as HGDIOBJ);
             self.bmp = bmp;
-            self.bits = bits.cast::<u8>();
+            self.bits = bits;
             (self.w, self.h) = (w, h);
             true
         }
@@ -181,12 +131,7 @@ impl Surface {
             cy: self.h,
         };
         let src = POINT { x: 0, y: 0 };
-        let blend = BLENDFUNCTION {
-            BlendOp: u8::try_from(AC_SRC_OVER).unwrap_or(0),
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: u8::try_from(AC_SRC_ALPHA).unwrap_or(1),
-        };
+        let blend = layered::alpha_blend();
         // SAFETY: our own window and DC; every pointer is to a live local.
         let ok = unsafe {
             UpdateLayeredWindow(

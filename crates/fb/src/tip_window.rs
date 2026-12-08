@@ -20,21 +20,19 @@
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, ClientToScreen,
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET,
-    DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT, DT_EDITCONTROL, DT_NOPREFIX, DT_WORDBREAK,
-    DeleteDC, DeleteObject, DrawTextW, FW_NORMAL, FillRect, GdiFlush, GetDC, GetTextMetricsW, HDC,
-    HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
-    TEXTMETRICW, TRANSPARENT,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, ClientToScreen, CreateCompatibleDC, CreateFontW,
+    CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CALCRECT, DT_EDITCONTROL, DT_NOPREFIX,
+    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FW_NORMAL, FillRect, GdiFlush, GetDC,
+    GetTextMetricsW, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkMode,
+    SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE,
-    GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
-    RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    DestroyWindow, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SW_SHOWNOACTIVATE, ShowWindow,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
+use fb_win::layered;
 use fb_win::tip_look::{self, PAD_X, PAD_Y, Rgb, Rgba, TEXT_MAX_W};
 
 /// A tooltip may show (or stay): the app is in front, its window `main` or one it owns (a popup's frame, a dialog)
@@ -221,26 +219,7 @@ impl Bubble {
             let (px, py) = ((PAD_X * s).round() as i32, (PAD_Y * s).round() as i32);
             let (w, h) = (tw + 2 * px, th + 2 * py);
             let mut out = None;
-            let mut bi: BITMAPINFO = std::mem::zeroed();
-            bi.bmiHeader = BITMAPINFOHEADER {
-                biSize: u32::try_from(std::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or(40),
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            };
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bmp = CreateDIBSection(
-                dc,
-                &raw const bi,
-                DIB_RGB_COLORS,
-                &raw mut bits,
-                std::ptr::null_mut(),
-                0,
-            );
-            if !bmp.is_null() && !bits.is_null() {
+            if let Some((bmp, bits)) = layered::dib32(dc, w, h) {
                 let old_bmp = SelectObject(dc, bmp as HGDIOBJ);
                 let brush = CreateSolidBrush(colorref(look.fill));
                 let all = RECT {
@@ -262,8 +241,9 @@ impl Bubble {
                 DrawTextW(dc, chars.as_mut_ptr(), n, &raw mut at, flags);
                 GdiFlush();
                 let len = usize::try_from(w).unwrap_or(0) * usize::try_from(h).unwrap_or(0) * 4;
-                let inner = std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec();
+                let inner = std::slice::from_raw_parts(bits, len).to_vec();
                 SelectObject(dc, old_bmp);
+                DeleteObject(bmp as HGDIOBJ);
                 out = Some(Bubble {
                     w,
                     h,
@@ -273,9 +253,6 @@ impl Bubble {
                     #[cfg(test)]
                     shown: String::from_utf16_lossy(&chars),
                 });
-            }
-            if !bmp.is_null() {
-                DeleteObject(bmp as HGDIOBJ);
             }
             SelectObject(dc, old_font);
             DeleteObject(f as HGDIOBJ);
@@ -341,33 +318,9 @@ impl TipWindow {
                 x: origin.x + x - m,
                 y: origin.y + y - m,
             };
-            let inst = GetModuleHandleW(std::ptr::null());
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
-                hInstance: inst,
-                lpszClassName: CLASS.as_ptr(),
-                ..std::mem::zeroed()
-            };
-            // A second register fails harmlessly (the class exists).
-            RegisterClassW(&raw const class);
-            let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                CLASS.as_ptr(),
-                std::ptr::null(),
-                WS_POPUP,
-                at.x,
-                at.y,
-                fw,
-                fh,
-                owner_h,
-                std::ptr::null_mut(),
-                inst,
-                std::ptr::null(),
-            );
-            if hwnd.is_null() {
-                return Err("no-window");
-            }
-            if let Err(e) = crate::popup_frame::layered(hwnd, at, fw, fh, &px) {
+            let hwnd =
+                layered::create_overlay(CLASS, owner, (at.x, at.y, fw, fh)).ok_or("no-window")?;
+            if let Err(e) = layered::put_pixels(hwnd as isize, at, fw, fh, &px) {
                 DestroyWindow(hwnd);
                 return Err(e);
             }

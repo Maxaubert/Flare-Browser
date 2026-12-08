@@ -15,6 +15,8 @@ pub mod helper_pipe;
 pub mod job;
 pub mod keyboard;
 pub mod languages;
+#[cfg(windows)]
+pub mod layered;
 pub mod mem;
 pub mod monitors;
 pub mod names;
