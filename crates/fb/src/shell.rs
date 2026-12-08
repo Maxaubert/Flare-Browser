@@ -1350,6 +1350,13 @@ impl Shell {
         });
     }
 
+    /// Closes the tab `id` for the browsing helper; the keys stay where they are (Ctrl+Shift+T brings it back).
+    pub fn close_tab_quiet(&mut self, id: &str) {
+        self.quietly(|s| {
+            let _ = s.close_tab(id);
+        });
+    }
+
     /// Closes the tab `id` and its view. The last tab is replaced by a fresh one first, so the window
     /// keeps a page.
     pub fn close_tab(&mut self, id: &str) -> Vec<UiAct> {

@@ -70,15 +70,17 @@ pub const LAYERS: [Layer; 2] = [
 ];
 
 /// How big the glow is at rest against Max's CSS: its widths and blurs times this (PR 29: "bigger and more
-/// noticeable"). 1 is the CSS's own size. At 2 the haze reaches about 70 logical px in at rest (10 % alpha).
-pub const SIZE: f32 = 2.0;
-/// How much the level (an action running) widens the hazes against the CSS's `--v` term: times this. At 3 the wide
-/// haze (`l3`) is 68 logical px wide grown (the CSS's 28), reaching about 108 px in.
-pub const GROW_SIZE: f32 = 3.0;
+/// noticeable"), then halved (Max, 2026-12-08: "make it 50% smaller but keep the opacity"; widths and blurs shrink
+/// together, so the alpha stays). 1 is the CSS's own size: the haze reaches about 34 logical px in at rest (10 % alpha).
+pub const SIZE: f32 = 1.0;
+/// How much the level (an action running) widens the hazes against the CSS's `--v` term: times this. At 0.5 the wide
+/// haze (`l3`) is 22 logical px wide grown (16 at rest): working looks like the rest a little wider and stronger
+/// (Max, 2026-12-08: the 3x grow was too big; working should look like the in-between "but slightly more").
+pub const GROW_SIZE: f32 = 0.5;
 /// The stacked hazes' alpha is kept as is up to [`KNEE`] and eased toward [`PEAK`] above it, so the glow grown is
 /// never a near-solid bar (the CSS's two hazes reach 0.9 grown; at rest they peak at 0.7, under the knee).
 /// Tuning these four: the e2e's `glow_band` (`tools/e2e/src/term.rs`) repeats [`SIZE`] and [`GROW_SIZE`], and the unit
-/// tests `the_strips_cover_the_edges_once` (164 px) and `the_glow_is_bigger_than_the_css` (90 to 130 px) hold their sizes.
+/// tests `the_strips_cover_the_edges_once` (70 px) and `the_glow_is_bigger_than_the_css` (8 to 25 px past the rest) hold their sizes.
 pub const KNEE: f32 = 0.70;
 pub const PEAK: f32 = 0.85;
 
@@ -454,7 +456,7 @@ impl Glow {
 // ---- the rings' pixels ----
 
 /// How far in from the page area's edge the glow can reach, device px: the widest haze grown, plus three of its
-/// blur's standard deviations (164 logical px at [`SIZE`] 2 and [`GROW_SIZE`] 3).
+/// blur's standard deviations (70 logical px at [`SIZE`] 1 and [`GROW_SIZE`] 0.5).
 pub fn band(scale: f32) -> i32 {
     let (width, blur) = Sizes::LOOK.layer(&LAYERS[1], 1.0);
     ((width + 3.0 * blur) * scale_of(scale)).ceil() as i32
@@ -810,7 +812,7 @@ pub const RIPPLE_R: f32 = 18.0;
 /// How big Claude's pointer is drawn: the arrow, its label and the ripple, together (Max, 2026-12-07, verbatim: "give
 /// claude a bigger cursor the current one is too small, make it at least 3x bigger"). Applied on top of the window's
 /// scale, after its clamp, so it is 3 times at every DPI.
-pub const POINTER_SIZE: f32 = 3.0;
+pub const POINTER_SIZE: f32 = 2.0;
 /// How big the pointer's "Claude" label is drawn, apart from the arrow (PR 30; Max, 2026-12-07, verbatim: "the label
 /// on the claude cursor is too big the cursor size is fine though"): the tooltip's own size, as before PR 27's 3x.
 pub const LABEL_SIZE: f32 = 1.0;
@@ -1493,17 +1495,15 @@ mod tests {
         let (css_rest, css_peak) = depth(0.0, Sizes::CSS);
         let (rest, rest_peak) = depth(0.0, Sizes::LOOK);
         let (grown, grown_peak) = depth(1.0, Sizes::LOOK);
+        // At rest the CSS's own size (Max, 2026-12-08: "50% smaller but keep the opacity").
+        assert!(rest.abs_diff(css_rest) <= 2, "rest {rest}, CSS {css_rest}");
+        // Working is the rest a little more.
         assert!(
-            rest as f32 >= 1.8 * css_rest as f32,
-            "rest {rest}, CSS {css_rest}"
-        );
-        assert!(grown >= rest + 30, "grown {grown}, rest {rest}");
-        assert!(
-            (90..=130).contains(&grown),
-            "grown reaches {grown} logical px"
+            (rest + 3..=rest + 15).contains(&grown),
+            "grown {grown}, rest {rest}"
         );
         assert!(
-            rest_peak + 3 >= css_peak && grown_peak > rest_peak,
+            rest_peak + 3 >= css_peak && grown_peak >= rest_peak + 10,
             "{css_peak} {rest_peak} {grown_peak}"
         );
     }
@@ -1717,7 +1717,7 @@ mod tests {
         };
         let (rest, rc) = reach(0.0);
         let (grown, gc) = reach(1.0);
-        assert!(grown > rest + 8, "rest {rest}, grown {grown}");
+        assert!(grown > rest + 3, "rest {rest}, grown {grown}");
         // The edge itself is lit both ways (a haze, not a bar), the inside of the page untouched.
         assert!(rc[0] > 80 && gc[0] >= rc[0], "{} {}", rc[0], gc[0]);
         assert!(gc[20] > rc[20]);
@@ -1729,10 +1729,7 @@ mod tests {
         let (w, h) = (300, 200);
         let st = strips(w, h, 1.0);
         let b = band(1.0);
-        assert_eq!(
-            b, 164,
-            "l3 grown (32 + 36 px) and three of its blurs (32 px)"
-        );
+        assert_eq!(b, 70, "l3 grown (16 + 6 px) and three of its blurs (16 px)");
         let mut hit = vec![0u8; (w * h) as usize];
         for s in st {
             for y in s.y..s.y + s.h {
@@ -1828,31 +1825,34 @@ mod tests {
         assert_eq!(&pic.px[i..i + 4], &[40, 30, 20, 255]);
     }
 
-    /// PR 27 (Max: "make it at least 3x bigger"): the arrow is three times its old size at every scale, and past the
-    /// rings' DPI clamp (4) it stays the clamp's size; the ripple grows with it.
+    /// PR 27 made the arrow 3x; 2026-12-08 (Max: "a bit too big make it 33 % smaller") it is [`POINTER_SIZE`] (2x) its
+    /// old size at every scale, and past the rings' DPI clamp (4) it stays the clamp's size; the ripple grows with it.
     #[test]
-    fn the_pointer_is_three_times_bigger_at_every_scale() {
+    fn the_pointer_is_its_size_at_every_scale() {
         for scale in [1.0f32, 1.25, 1.5, 2.0, 3.0, 4.0] {
             let (a, pad) = arrow(scale);
             // The arrow's outline is 13 by 20.5 logical px at size 1.
             let body_w = a.w - 2 * pad;
             let body_h = a.h - 2 * pad;
             assert!(
-                body_w as f32 >= 13.0 * 3.0 * scale - 1.0
-                    && body_h as f32 >= 20.5 * 3.0 * scale - 1.0,
+                body_w as f32 >= 13.0 * POINTER_SIZE * scale - 1.0
+                    && body_h as f32 >= 20.5 * POINTER_SIZE * scale - 1.0,
                 "scale {scale}: {body_w} x {body_h}"
             );
         }
         let (at4, at5) = (arrow(4.0).0, arrow(5.0).0);
         assert_eq!((at5.w, at5.h), (at4.w, at4.h), "clamped at 4");
-        // The ripple's widest ring is three times as far out.
+        // The ripple's widest ring grows with it.
         let mut big = Pic::new(400, 400);
         ripple(&mut big, 200.0, 200.0, 0.9, 1.0);
         let lit = (0..400)
             .filter(|&x| big.px[((200 * 400 + x) * 4 + 3) as usize] > 0)
             .min();
         let r = 200 - lit.expect("a ring");
-        assert!(r as f32 >= 0.9 * RIPPLE_R * 3.0 - 2.0, "ripple radius {r}");
+        assert!(
+            r as f32 >= 0.9 * RIPPLE_R * POINTER_SIZE - 2.0,
+            "ripple radius {r}"
+        );
     }
 
     /// PR 27 review: the 3x pointer near the page's bottom right corner is cut to the page, so its label and ripple
