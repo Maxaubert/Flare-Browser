@@ -688,6 +688,10 @@ impl Ctl {
             // The session ended with its shell: no turn of it runs any more, and no menu of it waits.
             self.helper.turn_on = false;
             self.quick.session_ended();
+            // A send dot that waits for that session fades (at the next turn of the loop: the panel is borrowed).
+            slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                with_ctl(Ctl::quick_dot_turn_over);
+            });
         }
         // A tab waiting for its tool (PR 30): its cover goes once the tool drew (looked at hidden too, at the slow rate).
         if panel.any_loading() && panel.loading_tick(now) {
@@ -840,6 +844,10 @@ impl Ctl {
                 self.quick.escaped();
                 // Nor is a send after it "Queued" behind a turn that no longer runs.
                 self.helper.turn_on = false;
+                // A send dot that waits for that turn fades (at the next turn of the loop: the panel is borrowed).
+                slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                    crate::with_ctl(Ctl::quick_dot_turn_over);
+                });
             }
         }
         if panel.find_open && !was_find {

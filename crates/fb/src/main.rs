@@ -35,6 +35,7 @@ mod library;
 mod page_look;
 mod png_image;
 mod popup_frame;
+mod quick_dot;
 mod quick_glue;
 mod quick_key_glue;
 mod quick_prefs;
@@ -565,6 +566,8 @@ struct Ctl {
     card: card_glue::CardUi,
     /// The quick message bar's own window over the live page (`quick_window`).
     qwin: quick_window::QuickWin,
+    /// The send dot after a quick message (`quick_dot`).
+    qdot: quick_dot::DotUi,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
     front: Option<String>,
     /// The last e2e command done.
@@ -1799,7 +1802,6 @@ impl Ctl {
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
-        self.show_card_close(&app, v.settings_open);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -2248,7 +2250,6 @@ impl Ctl {
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
         state["settings"]["quick_key"] = self.quick_key_json(&app);
         // The Backgrounds card as the page shows it, and the blurred stills made.
-        state["settings"]["card_close"] = self.card_close_json(&app);
         state["settings"]["backdrop"] = serde_json::json!({
             "search": app.get_search_backdrop(),
             "quick": app.get_quick_backdrop(),
@@ -2261,6 +2262,7 @@ impl Ctl {
         state["face_look"] = serde_json::json!(app.get_face_look());
         // The quick message bar and its sends (docs/quick-message.md).
         state["quick"] = self.quick_json(&app);
+        state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
         state["page_keys"] = serde_json::json!({
@@ -2889,13 +2891,19 @@ impl Ctl {
                 self.set_term_start(index);
             }
             Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
-            Cmd::CardClose(index) => self.set_card_close(index),
             Cmd::Card { method, params } => {
                 let done = match method.as_str() {
                     "card" => self.helper_card(&params),
                     "question" => self.helper_question(&params),
                     "notice" => {
                         self.helper_notice(&params);
+                        Ok(())
+                    }
+                    // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
+                    // send dot).
+                    m @ ("tabs" | "hello" | "page" | "turn") => {
+                        let (tx, _answer) = std::sync::mpsc::channel();
+                        self.helper_request(m, &params, tx);
                         Ok(())
                     }
                     _ => {
@@ -2910,6 +2918,8 @@ impl Ctl {
             Cmd::CardPress { what, n, text } => self.card_press(&what, n, &text),
             Cmd::CardSnapshot(path) => self.snapshot = self.card_snapshot(Path::new(&path)),
             Cmd::QuickSnapshot(path) => self.snapshot = self.quick_snapshot(Path::new(&path)),
+            Cmd::QuickDotWait(ms) => self.qdot.dot.wait = Duration::from_millis(ms),
+            Cmd::MotionReduce(on) => app.global::<Motion>().set_reduce(on),
             Cmd::FaceLook(on) => {
                 app.set_face_look(on);
                 self.sync();
@@ -4137,7 +4147,6 @@ fn wire_settings(app: &AppWindow) {
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
-    app.on_card_close_picked(|i| with_ctl(move |c| c.set_card_close(i)));
     app.on_command_edited(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.set_term_custom(&t))
@@ -4526,8 +4535,9 @@ fn start(
         omni_timer: slint::Timer::default(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
-        card: card_glue::CardUi::new(profile),
+        card: card_glue::CardUi::new(),
         qwin: quick_window::QuickWin::new(),
+        qdot: quick_dot::DotUi::new(),
         front: None,
         cmd_done: 0,
         store,
@@ -4705,6 +4715,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.card_tick();
                 // The quick bar's window, made ahead.
                 c.quick_win_tick();
+                c.quick_dot_tick();
                 c.stamp_bar();
                 if c.shell.tick(Instant::now()) {
                     c.sync();

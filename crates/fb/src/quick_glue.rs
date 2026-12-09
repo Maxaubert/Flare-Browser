@@ -114,20 +114,11 @@ pub struct CardModel {
     pub body: Option<String>,
     pub questions: Vec<Question>,
     pub action: Option<CardAction>,
-    /// It waits for an answer (a refused send, "Claude needs you", a question): never closed by its time. A reply,
-    /// even one with a button, goes by itself.
-    pub waits: bool,
 }
 
 impl CardModel {
-    /// A notice: a face, a title, a verdict and one button; it `waits` for an answer or goes by its time.
-    fn notice(
-        mood: Mood,
-        title: &str,
-        verdict: &str,
-        action: Option<CardAction>,
-        waits: bool,
-    ) -> Self {
+    /// A notice: a face, a title, a verdict and one button.
+    fn notice(mood: Mood, title: &str, verdict: &str, action: Option<CardAction>) -> Self {
         CardModel {
             kind: CardKind::Notice,
             mood,
@@ -137,7 +128,6 @@ impl CardModel {
             body: None,
             questions: Vec::new(),
             action,
-            waits,
         }
     }
 
@@ -149,14 +139,12 @@ impl CardModel {
                 "Claude is waiting for you",
                 "A question or a permission prompt is open in the terminal. Your message was not sent.",
                 Some(CardAction::OpenTerminal),
-                true,
             ),
             Refusal::NotRunning => Self::notice(
                 Mood::Sad,
                 "Claude is not running",
                 "The terminal has only a shell, so your message was not sent there.",
                 Some(CardAction::StartClaude),
-                true,
             ),
             Refusal::NotLinked => Self::notice(
                 Mood::Sad,
@@ -164,7 +152,6 @@ impl CardModel {
                 "Another program runs in the terminal, or Claude was started without Flare Browser. Your message was \
                  not sent.",
                 Some(CardAction::OpenTerminal),
-                true,
             ),
         }
     }
@@ -182,7 +169,6 @@ impl CardModel {
             "Claude needs you",
             verdict,
             Some(CardAction::OpenTerminal),
-            true,
         )
     }
 
@@ -215,7 +201,6 @@ impl CardModel {
             body: p["body"].as_str().map(str::to_string),
             questions: Vec::new(),
             action: None,
-            waits: false,
         })
     }
 
@@ -231,17 +216,25 @@ impl CardModel {
                 "Claude replied",
                 "The reply is in the terminal.",
                 Some(CardAction::OpenTerminal),
-                false,
             );
         };
-        let title =
-            match crate::helper::clean_text(plain_line(first), crate::helper::CARD_TITLE_MAX) {
-                t if t.is_empty() => "Claude replied".to_string(),
-                t => t,
-            };
+        // The title is plain text (a link keeps its words); the verdict keeps its links.
+        let title = match crate::helper::clean_text(
+            &crate::card_body::plain(plain_line(first)),
+            crate::helper::CARD_TITLE_MAX,
+        ) {
+            t if t.is_empty() => "Claude replied".to_string(),
+            t => t,
+        };
         let verdict = lines
             .next()
-            .map(|l| crate::helper::clean_text(plain_line(l), crate::helper::CARD_VERDICT_MAX))
+            .map(|l| {
+                crate::card_body::cut_words(
+                    &crate::card_body::cut_raw(plain_line(l), crate::helper::CARD_RAW_MAX),
+                    crate::helper::CARD_VERDICT_MAX,
+                    crate::helper::VERDICT_LINKS,
+                )
+            })
             .unwrap_or_default();
         let rest = message
             .split_once('\n')
@@ -256,7 +249,6 @@ impl CardModel {
             body: (!rest.is_empty()).then(|| rest.to_string()),
             questions: Vec::new(),
             action: None,
-            waits: false,
         }
     }
 
@@ -297,7 +289,6 @@ impl CardModel {
             body: None,
             questions,
             action: Some(CardAction::OpenTerminal),
-            waits: true,
         })
     }
 
@@ -608,6 +599,12 @@ impl Ctl {
             let queued = matches!(sent, Some(Sent::Now { queued: true } | Sent::Held));
             self.quick_window_out(pinch, queued);
         }
+        if matches!(sent, Some(Sent::Now { .. } | Sent::Held)) {
+            // The send dot follows the pinch (or comes at once with no motion, where the bar closes at once) and
+            // waits for Claude to start (`quick_dot.rs`). A text queued behind a turn that runs takes no events of
+            // that turn for its own.
+            self.quick_dot_sent(!self.helper.turn_on);
+        }
         if sent.is_some() {
             self.quick_give_keys(had_keys);
         }
@@ -794,6 +791,8 @@ impl Ctl {
         self.quick.card = Some(card);
         self.quick.cards += 1;
         self.sync_card();
+        // A send dot that waits goes into the card's corner (the card is placed by now).
+        self.quick_dot_card();
         self.write_state();
     }
 
@@ -801,15 +800,23 @@ impl Ctl {
     /// the hook had one). No menu waits once a prompt was submitted.
     pub(crate) fn quick_turn_start(&mut self, prompt: Option<&str>) -> bool {
         let quick = self.quick.turn_start(prompt, Instant::now());
+        if quick {
+            // The bar's own prompt began its turn: the send dot takes this turn's events.
+            self.quick_dot_arm();
+        }
         self.write_state();
         quick
     }
 
-    /// A turn of Claude's ended (the stop hook's `params`): see [`QuickUi::turn_stop`].
+    /// A turn of Claude's ended (the stop hook's `params`): see [`QuickUi::turn_stop`]. With no card, a send dot
+    /// that waits fades.
     pub(crate) fn quick_turn_stop(&mut self, params: &serde_json::Value) {
         match self.quick.turn_stop(params) {
             Some(c) => self.show_card(c),
-            None => self.write_state(),
+            None => {
+                self.quick_dot_turn_over();
+                self.write_state();
+            }
         }
     }
 
@@ -854,13 +861,20 @@ impl Ctl {
 
     /// The helper's `notice` request: see [`QuickUi::notice`].
     pub(crate) fn helper_notice(&mut self, params: &serde_json::Value) {
-        if ends_turn(params) {
+        let ends = ends_turn(params);
+        if ends {
             // An interrupted turn has no stop hook: Claude idle ends it, so a send is not "Queued" for nothing.
             self.helper.turn_on = false;
         }
+        // The card first: a send dot that waits goes into it; with no card it fades as the turn ended.
         match self.quick.notice(params) {
             Some(c) => self.show_card(c),
-            None => self.write_state(),
+            None => {
+                if ends {
+                    self.quick_dot_turn_over();
+                }
+                self.write_state();
+            }
         }
     }
 
@@ -985,11 +999,6 @@ mod tests {
         let c = CardModel::refused(Refusal::NotLinked);
         assert_eq!(c.title, "Claude is not connected");
         assert_eq!(c.action, Some(CardAction::OpenTerminal));
-        // A refused send and "Claude needs you" wait for an answer: never closed by time.
-        for why in [Refusal::Waiting, Refusal::NotRunning, Refusal::NotLinked] {
-            assert!(CardModel::refused(why).waits);
-        }
-        assert!(CardModel::needs_you("").waits);
     }
 
     #[test]
@@ -1008,7 +1017,6 @@ mod tests {
         );
         assert_eq!(c.body.as_deref(), Some("## All\n\n- one"));
         assert_eq!(c.action, None);
-        assert!(!c.waits);
         // Checked again in the app: the pipe is the boundary.
         assert!(
             CardModel::from_card(
@@ -1041,10 +1049,6 @@ mod tests {
         let c = CardModel::from_reply(" \n ");
         assert_eq!(c.title, "Claude replied");
         assert_eq!(c.action, Some(CardAction::OpenTerminal));
-        // It is a reply, so it goes by its time even with its button (Max: reply cards go by themselves).
-        assert!(!c.waits);
-        assert!(!CardModel::from_reply("").waits);
-        assert!(!CardModel::from_reply("# Done.").waits);
         // A title of marks only.
         assert_eq!(CardModel::from_reply("---\ntext").title, "Claude replied");
     }

@@ -9,12 +9,12 @@
 //!   makes no blur. Shots of both (`backdrop-blur.png`, `backdrop-dim.png`).
 //! - `quick-bar`: the quick message bar in its four backgrounds, its lines, Escape, a click outside, and a send with
 //!   no session (see [`bar`]).
-//! - `quick-send`: the send into a stand-in for the AI tool, held while it starts, and the refusal in a bare shell
-//!   (see [`send`]).
+//! - `quick-send`: the send into a stand-in for the AI tool, held while it starts, the send dot and its endings, and
+//!   the refusal in a bare shell (see [`send`]).
 //! - `quick-card`: the corner card: a gist, Read all, a click on the page, a question's pick, a reply, a notice (see
 //!   [`card`]).
-//! - `quick-card-time`: the card goes by a click or by its time, never a question or a card with a button; Off keeps
-//!   it (see [`card_time`]).
+//! - `quick-card-click`: no card goes by time; a click on it or in the main window closes it, a question keeps its
+//!   rule, and a link in a card opens in the front tab with the card kept (see [`card_click`]).
 
 use std::time::{Duration, Instant};
 
@@ -778,9 +778,266 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)?;
+    send_dot(ctx, &mut run)?;
     run.quit()?;
     bare_shell(ctx)?;
     unlinked_shell(ctx)
+}
+
+/// The send dot's part of the e2e state.
+fn dot(s: &Value) -> &Value {
+    &s["quick"]["dot"]
+}
+
+/// The send dot came for a send and waits: on the screen (frames put), click-through and never activated.
+fn dot_waits(s: &Value) -> bool {
+    let d = dot(s);
+    d["phase"] == "waiting" && d["shown"] == true && d["frames"].as_u64().unwrap_or(0) > 0
+}
+
+/// The send dot went, for `why`, and its window is hidden.
+fn dot_gone(s: &Value, why: &str) -> bool {
+    let d = dot(s);
+    d["phase"] == "idle" && d["ended"] == why && d["shown"] == false
+}
+
+/// Opens the bar, sends `text` as the stand-in's line `n` and waits for the send dot.
+fn send_for_dot(ctx: &Ctx, run: &mut Run, n: usize, text: &str) -> Result<Value, String> {
+    send_for_dot_as(ctx, run, n, text, true)
+}
+
+/// [`send_for_dot`], the dot `armed` (it takes the turn's events) or not (its text was queued behind a turn).
+fn send_for_dot_as(
+    ctx: &Ctx,
+    run: &mut Run,
+    n: usize,
+    text: &str,
+    armed: bool,
+) -> Result<Value, String> {
+    open_bar(ctx, run, &format!("quick-send-dot-{n}"))?;
+    run.cmd(json!({"do": "type-here", "text": text}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    wait_got(run, n, text)?;
+    let s = run.wait_for(&format!("the send dot after line {n}"), WAIT, dot_waits)?;
+    check(
+        dot(&s)["armed"] == armed && dot(&s)["pointer_through"] == true,
+        &format!(
+            "the dot takes this turn's events ({armed}) and lets the pointer through ({})",
+            dot(&s)
+        ),
+        &s,
+    )?;
+    Ok(s)
+}
+
+/// A helper request through the helper's whole path (the e2e's `card` command).
+fn helper(run: &mut Run, method: &str, params: Value) -> Result<Value, String> {
+    run.cmd(json!({"do": "card", "method": method, "params": params}))
+}
+
+/// `quick-send`'s send dot (Max's pick of 2026-12-09, docs/quick-message.md 2.2 "After the send"): after the second
+/// send's pinch the dot waits, click-through and never activated, in the bar's middle; Claude's first browser action
+/// (a `tabs` request through the helper's path) bursts it into the glow. A third send's dot goes to the reply card's
+/// corner when `show_card` comes. With a short wait a fourth send's dot fades by itself; a fifth fades when the turn
+/// ends with no card; a sixth goes at once when the bar opens again.
+fn send_dot(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    // The second send's dot.
+    let s = run.wait_for("the send dot after the second send", WAIT, dot_waits)?;
+    let bar = &s["quick"]["window"];
+    println!("  the send dot: {} (bar window {})", dot(&s), bar["at"]);
+    check(
+        dot(&s)["pointer_through"] == true && dot(&s)["armed"] == true,
+        &format!("the dot is click-through and armed ({})", dot(&s)),
+        &s,
+    )?;
+    check(
+        dot(&s)["seen"]
+            .as_array()
+            .is_some_and(|a| a.first().is_some_and(|p| p == "waiting")),
+        &format!("it waits from its start ({})", dot(&s)["seen"]),
+        &s,
+    )?;
+    // Claude's first browser action: it bursts into the glow and goes.
+    let s = run.cmd(json!({"do": "card", "method": "tabs", "params": {}}))?;
+    check(
+        dot(&s)["ended"] == "work" && dot(&s)["phase"] != "waiting",
+        &format!("the first action ends its wait ({})", dot(&s)),
+        &s,
+    )?;
+    let s = run.wait_for("the dot gone into the glow", WAIT, |s| dot_gone(s, "work"))?;
+    println!(
+        "  the dot's costliest frame (the burst): {} ms",
+        dot(&s)["frame_ms_max"]
+    );
+    check(
+        dot(&s)["seen"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|p| p == "burst")),
+        &format!("it burst out ({})", dot(&s)["seen"]),
+        &s,
+    )?;
+    // A reply card: the dot goes to its bottom-left corner as the card comes.
+    send_for_dot(ctx, run, 3, "which one is cheapest")?;
+    let s = run.cmd(json!({"do": "card", "method": "card", "params": {
+        "mood": "happy", "title": "The cheapest", "verdict": "The 1 m one at 99 kr."
+    }}))?;
+    check(
+        dot(&s)["phase"] == "to_card" && s["card"]["shown"] == true,
+        &format!(
+            "the dot goes to the card ({}, card {})",
+            dot(&s),
+            s["card"]["shown"]
+        ),
+        &s,
+    )?;
+    let to = &dot(&s)["to"];
+    let placed = &s["card"]["box"];
+    // The order of the windows is printed only: the e2e parks the card and never has the foreground, so the dot's
+    // raise (only while one of the app's windows is in front) does not run here.
+    println!(
+        "  the dot goes to {to} (the card's box {placed}; above the card: {})",
+        dot(&s)["above_card"]
+    );
+    if let (Some(t), Some(b)) = (to.as_array(), placed.as_array()) {
+        let (tx, ty) = (num(&t[0]), num(&t[1]));
+        let (bx, by, bw, bh) = (num(&b[0]), num(&b[1]), num(&b[2]), num(&b[3]));
+        check(
+            tx > bx && tx < bx + bw / 2.0 && ty > by + bh / 2.0 && ty < by + bh,
+            "its target is in the card's bottom-left corner",
+            &s,
+        )?;
+    }
+    run.wait_for("the dot gone into the card", WAIT, |s| dot_gone(s, "card"))?;
+    // Nothing comes: with a short wait the dot fades by itself.
+    run.cmd(json!({"do": "quick-dot-wait", "ms": 1500}))?;
+    let t0 = Instant::now();
+    send_for_dot(ctx, run, 4, "anything in stock")?;
+    let s = run.wait_for("the dot faded after its wait", WAIT, |s| {
+        dot_gone(s, "timeout")
+    })?;
+    check(
+        t0.elapsed() >= Duration::from_millis(1500)
+            && dot(&s)["seen"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|p| p == "fade")),
+        &format!(
+            "it waited, then faded ({:?}, {})",
+            t0.elapsed(),
+            dot(&s)["seen"]
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "quick-dot-wait", "ms": 60000}))?;
+    // The turn ends with no card (not a turn from the bar's prompt hook here): the dot fades.
+    send_for_dot(ctx, run, 5, "thanks")?;
+    run.cmd(json!({"do": "card", "method": "stop", "params": {}}))?;
+    run.wait_for("the dot faded at the turn's end", WAIT, |s| {
+        dot_gone(s, "turn")
+    })?;
+    // The bar opens again while a dot waits: the dot goes at once.
+    send_for_dot(ctx, run, 6, "one more")?;
+    let s = open_bar(ctx, run, "quick-send-dot-reopen")?;
+    check(
+        dot_gone(&s, "reopen"),
+        &format!("the dot went as the bar opened ({})", dot(&s)),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed", WAIT, quick_closed)?;
+    send_dot_more(ctx, run)
+}
+
+/// `quick-send`'s send dot, the rest (review of PR 52): quiet requests do not end the wait and an idle notice does;
+/// an ending that comes while the pinch still hands over is played as soon as the dot is there; a text queued behind
+/// a turn takes none of that turn's events and is armed by its own prompt hook; without animation effects the dot is
+/// still (drawn once) and goes at once.
+fn send_dot_more(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    // The hook's and the card's own requests are quiet: the dot still waits. Claude idle ends the turn: it fades.
+    send_for_dot(ctx, run, 7, "is the 2 m one in stock")?;
+    helper(run, "hello", json!({}))?;
+    helper(run, "page", json!({}))?;
+    let s = helper(run, "notice", json!({"kind": "auth_success"}))?;
+    check(
+        dot(&s)["phase"] == "waiting",
+        &format!("quiet requests leave it waiting ({})", dot(&s)),
+        &s,
+    )?;
+    helper(run, "notice", json!({"kind": "idle_prompt"}))?;
+    run.wait_for("the dot faded as Claude went idle", WAIT, |s| {
+        dot_gone(s, "turn")
+    })?;
+    // The first action comes while the pinch still hands over: the dot comes and bursts at once, it does not wait.
+    let dots = fresh_state(run)?["quick"]["dot"]["dots"]
+        .as_u64()
+        .unwrap_or(0);
+    open_bar(ctx, run, "quick-send-dot-8")?;
+    run.cmd(json!({"do": "type-here", "text": "and a 3 m one"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = helper(run, "tabs", json!({}))?;
+    println!(
+        "  an action during the hand-over: pending {}",
+        dot(&s)["pending"]
+    );
+    let t0 = Instant::now();
+    let s = run.wait_for("the early action's dot gone", WAIT, |s| {
+        dot_gone(s, "work") && dot(s)["dots"].as_u64().unwrap_or(0) > dots
+    })?;
+    check(
+        t0.elapsed() < Duration::from_secs(5),
+        &format!("it did not wait ({:?}, {})", t0.elapsed(), dot(&s)),
+        &s,
+    )?;
+    wait_got(run, 8, "and a 3 m one")?;
+    // A text queued behind another turn: that turn's action and end are not its own; its own prompt arms it.
+    helper(
+        run,
+        "page",
+        json!({"turn": "start", "prompt": "somethingtypedintheterminal"}),
+    )?;
+    const QUEUED: &str = "after that, the cheapest one";
+    send_for_dot_as(ctx, run, 9, QUEUED, false)?;
+    helper(run, "tabs", json!({}))?;
+    let s = helper(run, "turn", json!({"phase": "stop", "again": true}))?;
+    check(
+        dot(&s)["phase"] == "waiting" && dot(&s)["armed"] == false,
+        &format!("the turn before it did not end it ({})", dot(&s)),
+        &s,
+    )?;
+    // The hook sends the prompt's key: its text with no white space (`helper::prompt_key`).
+    let key: String = QUEUED.split_whitespace().collect();
+    let s = helper(run, "page", json!({"turn": "start", "prompt": key}))?;
+    check(
+        dot(&s)["phase"] == "waiting" && dot(&s)["armed"] == true,
+        &format!("its own turn armed it ({})", dot(&s)),
+        &s,
+    )?;
+    helper(run, "tabs", json!({}))?;
+    run.wait_for("the queued text's dot gone into the glow", WAIT, |s| {
+        dot_gone(s, "work")
+    })?;
+    helper(run, "turn", json!({"phase": "stop", "again": true}))?;
+    // No animation effects: a still dot, drawn once, that goes at once.
+    run.cmd(json!({"do": "motion-reduce", "on": true}))?;
+    let s = send_for_dot(ctx, run, 10, "no motion please")?;
+    let frames = dot(&s)["frames"].as_u64().unwrap_or(0);
+    std::thread::sleep(Duration::from_millis(500));
+    let s = fresh_state(run)?;
+    check(
+        dot(&s)["phase"] == "waiting" && dot(&s)["frames"].as_u64() == Some(frames),
+        &format!("a still dot is not drawn again ({frames}, {})", dot(&s)),
+        &s,
+    )?;
+    let s = helper(run, "tabs", json!({}))?;
+    run.cmd(json!({"do": "motion-reduce", "on": false}))?;
+    check(
+        dot_gone(&s, "work")
+            && !dot(&s)["seen"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|p| p == "burst")),
+        &format!("it went at once, no burst ({})", dot(&s)),
+        &s,
+    )?;
+    Ok(())
 }
 
 /// `quick-send`'s last part (review of PR 36): bash (readline 8.1+), zsh, fish and Python's prompt turn bracketed
@@ -868,6 +1125,12 @@ fn bare_shell(ctx: &Ctx) -> Result<(), String> {
         quick_closed(s) && card_title(s) == "Claude is not running"
     })?;
     check(sent(&s).is_empty(), "the shell got nothing", &s)?;
+    // A refused send makes no send dot (the bar plays its open backward, no pinch).
+    check(
+        dot(&s)["dots"] == 0 && dot(&s)["phase"] == "idle" && dot(&s)["pending"] == false,
+        &format!("no send dot for a refused send ({})", dot(&s)),
+        &s,
+    )?;
     let cards = s["quick"]["cards"].as_u64().unwrap_or(0);
     // Its button: under the e2e nothing is set to start, so nothing starts and the card says so again.
     run.cmd(json!({"do": "card-press", "what": "act"}))?;
@@ -1185,8 +1448,7 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// Real clicks on the card (pointer events into its window, so Slint picks the touch area; with Off, so nothing goes
-/// by time meanwhile): Read all and a question's option take their click and the card stays (the card's own
+/// Real clicks on the card (pointer events into its window, so Slint picks the touch area): Read all and a question's option take their click and the card stays (the card's own
 /// click-to-close area under them does not fire); a click on a reply's text or a question's header closes it.
 fn real_taps(run: &mut Run) -> Result<(), String> {
     // Settle a moment after each tap: the card's callbacks run once the command is done.
@@ -1261,32 +1523,229 @@ fn short_reply(title: &str) -> Value {
     json!({"mood": "happy", "title": title, "verdict": "Done."})
 }
 
-/// `quick-card-time` (Max, 2026-12-09: no close button; a reply goes by itself after 15 s, a click on it closes it,
-/// the time can be changed or turned off): with `settings.json` setting 1 s by hand (no choice of the page, so none
-/// is lit and the line says where it came from), a reply's card comes in (its motion), then goes by its time and fades
-/// out before its window hides. A question and a "Claude needs you" notice stay past the time (they wait for an
-/// answer) and go on a click on them, the question's wait kept. Off on the settings card (saved) keeps a reply past
-/// the time; a click on it closes it. The card's window was made ahead, so the first card only shows it (its timing
-/// is printed).
-pub fn card_time(ctx: &Ctx) -> Result<(), String> {
+/// The links of a card (Max, 2026-12-09: "the names in the tables could be links and it would open the page in the tab
+/// that im currently in, and the message should not disappear"): real clicks into the card's window on a link in the
+/// verdict and on a table cell's link each open their page in the front tab (no new tab) and keep the card; a click on
+/// the verdict's words that is no link (a `StyledText` takes it, so the card tells it apart after the fact) closes it.
+/// A refused address (`javascript:`) opens nothing. In the full reply a link (pressed through its callback) opens
+/// its page and the full card stays.
+fn link_taps(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    let settle = |run: &mut Run| -> Result<Value, String> {
+        std::thread::sleep(Duration::from_millis(400));
+        fresh_state(run)
+    };
+    let nav1 = format!("{}/nav-1", ctx.base);
+    let nav2 = format!("{}/nav-2", ctx.base);
+    let tabs_before = crate::tabs::tabs(&fresh_state(run)?).len();
+    run.cmd(json!({"do": "card", "method": "card", "params": {
+        "mood": "happy",
+        "title": "Two pages",
+        "verdict": format!("[Nav two]({nav2}) is the one."),
+        "table": [["Page", "Note"], [format!("[Nav one]({nav1})"), "first"]],
+        "body": format!("## Both\n\nSee [nav one]({nav1}) and [this](javascript:alert(1)).\n\n| Page |\n|---|\n| [Nav two]({nav2}) |\n"),
+    }}))?;
+    let s = card_shot(ctx, run, "quick-card-links", |s| {
+        s["card"]["shown"] == true && card_title(s) == "Two pages" && s["card"]["box"].is_array()
+    })?;
+    check(
+        s["quick"]["card"]["verdict"] == format!("[Nav two]({nav2}) is the one.").as_str()
+            && s["quick"]["card"]["table"][1][0] == format!("[Nav one]({nav1})").as_str(),
+        &format!("the links kept in the card ({})", s["quick"]["card"]),
+        &s,
+    )?;
+    let opened = |s: &Value| s["card"]["links_opened"].as_u64().unwrap_or(0);
+    let n0 = opened(&s);
+
+    // The verdict's link: the front tab goes to nav 2, the card stays.
+    run.cmd(json!({"do": "card-press", "what": "tap-link"}))?;
+    let s = run.wait_for("the front tab at nav 2 by the verdict's link", WAIT, |s| {
+        front_title(s, "fb-e2e nav 2")
+    })?;
+    check(
+        s["card"]["shown"] == true
+            && card_title(&s) == "Two pages"
+            && opened(&s) == n0 + 1
+            && s["card"]["last_link"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("/nav-2")),
+        &format!(
+            "a click on the verdict's link opened it and kept the card ({}, {})",
+            s["card"]["shown"], s["card"]["last_link"]
+        ),
+        &s,
+    )?;
+    check(
+        crate::tabs::tabs(&s).len() == tabs_before,
+        "the link opened in the tab in front, not a new one",
+        &s,
+    )?;
+
+    // The table's link: back to nav 1, the card stays.
+    run.cmd(json!({"do": "card-press", "what": "tap-cell"}))?;
+    let s = run.wait_for("the front tab at nav 1 by the table's link", WAIT, |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    check(
+        s["card"]["shown"] == true && opened(&s) == n0 + 2,
+        &format!(
+            "a click on the table's link opened it and kept the card ({}, {})",
+            s["card"]["shown"], s["card"]["last_link"]
+        ),
+        &s,
+    )?;
+
+    // A refused address opens nothing.
+    run.cmd(json!({"do": "card-press", "what": "link", "text": "javascript:alert(1)"}))?;
+    run.cmd(json!({"do": "card-press", "what": "link", "text": "file:///C:/Windows/win.ini"}))?;
+    let s = settle(run)?;
+    check(
+        s["card"]["shown"] == true && opened(&s) == n0 + 2 && front_title(&s, "fb-e2e nav 1"),
+        "javascript: and file: links open nothing",
+        &s,
+    )?;
+
+    // The full reply: its body's link opens in the front tab, the full card stays.
+    run.cmd(json!({"do": "card-press", "what": "read-all"}))?;
+    let s = run.wait_for("the full card", WAIT, |s| s["card"]["mode"] == "full")?;
+    check(
+        s["card"]["blocks"].as_u64().unwrap_or(0) >= 3,
+        &format!("the full card's blocks ({})", s["card"]["blocks"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "link", "text": nav2}))?;
+    let s = run.wait_for("the front tab at nav 2 from the full card", WAIT, |s| {
+        front_title(s, "fb-e2e nav 2")
+    })?;
+    check(
+        s["card"]["shown"] == true && s["card"]["mode"] == "full" && opened(&s) == n0 + 3,
+        "a link in the full reply opened and the full card stays",
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "close"}))?;
+
+    // A click on the verdict's words that is no link closes the card.
+    run.cmd(json!({"do": "card", "method": "card", "params": {
+        "mood": "happy", "title": "Words", "verdict": format!("[Nav one]({nav1}) wins.")
+    }}))?;
+    run.wait_for("the card with a verdict", WAIT, |s| {
+        s["card"]["shown"] == true && card_title(s) == "Words"
+    })?;
+    run.cmd(json!({"do": "card-press", "what": "tap-words"}))?;
+    let s = run.wait_for("a click on the verdict's words closes it", WAIT, |s| {
+        s["card"]["shown"] == false
+    })?;
+    check(
+        opened(&s) == n0 + 3 && front_title(&s, "fb-e2e nav 2"),
+        "a click on words opened no link",
+        &s,
+    )?;
+    Ok(())
+}
+
+/// Clicks through the card window's own mouse messages (`card-press post-*`: a move, a press and a release posted to
+/// its HWND), so winit, the window's hook and its zero timer run as for the person's click: a verdict's link and a
+/// table's link open in the front tab and keep the card, a click on the verdict's words closes it. A notice's address
+/// is no link: a click on it closes the notice and opens nothing.
+fn posted_clicks(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    let nav1 = format!("{}/nav-1", ctx.base);
+    let nav2 = format!("{}/nav-2", ctx.base);
+    let opened = |s: &Value| s["card"]["links_opened"].as_u64().unwrap_or(0);
+    run.cmd(json!({"do": "card", "method": "card", "params": {
+        "mood": "happy",
+        "title": "Posted",
+        "verdict": format!("[Nav one]({nav1}) is the one."),
+        "table": [["Page", "Note"], [format!("[Nav two]({nav2})"), "second"]],
+    }}))?;
+    let s = run.wait_for("the card for posted clicks", WAIT, |s| {
+        s["card"]["shown"] == true && card_title(s) == "Posted" && s["card"]["motion"] == "still"
+    })?;
+    let n0 = opened(&s);
+    let at_nav2 = front_title(&s, "fb-e2e nav 2");
+    check(at_nav2, "the front tab starts at nav 2", &s)?;
+
+    run.cmd(json!({"do": "card-press", "what": "post-link"}))?;
+    let s = run.wait_for("the front tab at nav 1 by a posted click", WAIT, |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    check(
+        s["card"]["shown"] == true && opened(&s) == n0 + 1,
+        &format!(
+            "a posted click on the verdict's link opened it and kept the card ({}, {})",
+            s["card"]["shown"],
+            opened(&s)
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "post-cell"}))?;
+    let s = run.wait_for("the front tab at nav 2 by a posted click", WAIT, |s| {
+        front_title(s, "fb-e2e nav 2")
+    })?;
+    // The zero timer has run by now: the card stays.
+    std::thread::sleep(Duration::from_millis(300));
+    let s2 = fresh_state(run)?;
+    check(
+        s2["card"]["shown"] == true && opened(&s2) == n0 + 2,
+        &format!(
+            "a posted click on the table's link opened it and kept the card ({}, {})",
+            s2["card"]["shown"],
+            opened(&s2)
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "post-words"}))?;
+    let s = run.wait_for(
+        "a posted click on the verdict's words closes it",
+        WAIT,
+        |s| s["card"]["shown"] == false,
+    )?;
+    check(
+        opened(&s) == n0 + 2 && front_title(&s, "fb-e2e nav 2"),
+        "a posted click on words opened no link",
+        &s,
+    )?;
+
+    // A notice whose text starts with an address: a click on it closes the notice and opens nothing.
+    run.cmd(json!({"do": "card", "method": "notice", "params": {
+        "kind": "permission_prompt", "message": format!("{nav1} is what Claude wants to fetch")
+    }}))?;
+    run.wait_for("the notice with an address", WAIT, |s| {
+        s["card"]["shown"] == true
+            && card_title(s) == "Claude needs you"
+            && s["card"]["motion"] == "still"
+    })?;
+    run.cmd(json!({"do": "card-press", "what": "post-link"}))?;
+    let s = run.wait_for("a click on the notice's address closes it", WAIT, |s| {
+        s["card"]["shown"] == false
+    })?;
+    check(
+        opened(&s) == n0 + 2 && front_title(&s, "fb-e2e nav 2"),
+        "the notice's address opened nothing",
+        &s,
+    )?;
+    Ok(())
+}
+
+/// `quick-card-click` (Max, 2026-12-09: "not time based but you remove them by clicking them or clicking something on
+/// the site otherwise assume the user is reading the message"): `settings.json` still holds an older build's card
+/// time (1 s), which is read no more. The card's window was made ahead (hidden, parked, layered for good). A reply
+/// comes in (its motion) and stays long past that second; a click in the main window (`card-press page`, the handler
+/// the button poll calls) closes it with its fade, and its window hides at the fade's end. A click on a reply closes
+/// it too. A question stays on a page click and goes on a click on it, its wait kept; so does a "Claude needs you"
+/// notice. Then the real clicks ([`real_taps`]) and the links ([`link_taps`]).
+pub fn card_click(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
         std::fs::write(
             p.join("settings.json"),
-            json!({"quick_message": {"card_close_s": 1}}).to_string(),
+            json!({"quick_message": {"key": "Ctrl+Space", "card_close_s": 1}}).to_string(),
         )
     })?;
     let s = run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
         front_title(s, "fb-e2e nav 1")
     })?;
     check_park(&s)?;
-    let c = &s["settings"]["card_close"];
     check(
-        c["secs"] == 1
-            && c["chosen"] == -1
-            && c["line"]
-                .as_str()
-                .is_some_and(|l| l.contains("1 s (set in settings.json)")),
-        &format!("the time set by hand is read ({c})"),
+        s["settings"]["card_close"].is_null(),
+        "no card time on the settings page any more",
         &s,
     )?;
     // The window is made ahead, out of sight, a second after the start.
@@ -1311,10 +1770,8 @@ pub fn card_time(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
 
-    // A reply: it comes in, then goes by its time and fades out.
-    let t0 = Instant::now();
-    let s =
-        run.cmd(json!({"do": "card", "method": "card", "params": short_reply("One second")}))?;
+    // A reply: it comes in and stays.
+    let s = run.cmd(json!({"do": "card", "method": "card", "params": short_reply("Stays")}))?;
     check(
         s["card"]["shown"] == true && s["card"]["motion"] == "in",
         &format!(
@@ -1332,25 +1789,31 @@ pub fn card_time(ctx: &Ctx) -> Result<(), String> {
     );
     check(
         s["card"]["timing"]["steps"].get("made").is_none()
-            && s["card"]["window"]["visible"] == true,
-        "no window was made for it, it only showed",
+            && s["card"]["window"]["visible"] == true
+            && s["card"]["window"]["layered"] == true
+            && s["card"]["alpha"] == 255,
+        "no window was made for it, it only showed, fully seen and still layered",
         &s,
     )?;
+    std::thread::sleep(Duration::from_millis(3000));
+    let s = fresh_state(&mut run)?;
     check(
-        s["card"]["window"]["layered"] == true && s["card"]["alpha"] == 255,
-        &format!(
-            "still: still layered, fully seen (alpha {})",
-            s["card"]["alpha"]
-        ),
+        s["card"]["shown"] == true && card_title(&s) == "Stays",
+        "the reply stays past the old file's second (no time)",
         &s,
     )?;
-    let s = run.wait_for("the card gone by its time", WAIT, |s| {
+    // A click in the main window closes it, with its fade; its window hides at the fade's end. The press goes
+    // through the tick's own look (`page-tick`), as the person's does.
+    run.cmd(json!({"do": "card-press", "what": "page-tick"}))?;
+    let s = run.wait_for("a click in the main window closes the reply", WAIT, |s| {
         s["card"]["shown"] == false
     })?;
-    let after = t0.elapsed();
     check(
-        after >= Duration::from_millis(900) && s["quick"]["card"].is_null(),
-        &format!("it went after its second ({after:?})"),
+        s["quick"]["card"].is_null(),
+        &format!(
+            "a click in the main window closed the reply, with its fade ({})",
+            s["card"]["motion"]
+        ),
         &s,
     )?;
     let s = run.wait_for("its window hidden after the fade", WAIT, |s| {
@@ -1364,17 +1827,32 @@ pub fn card_time(ctx: &Ctx) -> Result<(), String> {
         ),
         &s,
     )?;
+    // A click on a reply closes it.
+    run.cmd(json!({"do": "card", "method": "card", "params": short_reply("Click me")}))?;
+    run.wait_for("the reply", WAIT, |s| {
+        s["card"]["shown"] == true && card_title(s) == "Click me"
+    })?;
+    let s = run.cmd(json!({"do": "card-press", "what": "click"}))?;
+    check(
+        s["card"]["shown"] == false,
+        "a click on the reply closed it",
+        &s,
+    )?;
 
-    // A question stays past the time; a click on it closes it, and the wait for its answer stays.
+    // A question stays on a page click; a click on it closes it, and the wait for its answer stays.
     run.cmd(json!({"do": "card", "method": "question", "params": {"phase": "open", "questions": [{
         "question": "Which one?", "header": "Pick", "multiSelect": false,
         "options": [{"label": "A", "description": ""}, {"label": "B (Recommended)", "description": ""}]
     }]}}))?;
-    std::thread::sleep(Duration::from_millis(1800));
+    run.wait_for("the question", WAIT, |s| {
+        s["card"]["shown"] == true && s["quick"]["card"]["kind"] == "question"
+    })?;
+    run.cmd(json!({"do": "card-press", "what": "page-tick"}))?;
+    std::thread::sleep(Duration::from_millis(300));
     let s = fresh_state(&mut run)?;
     check(
-        s["card"]["shown"] == true && s["quick"]["card"]["kind"] == "question",
-        "a question stays past the time",
+        s["card"]["shown"] == true,
+        "a click in the main window leaves a question",
         &s,
     )?;
     let s = run.cmd(json!({"do": "card-press", "what": "click"}))?;
@@ -1385,59 +1863,26 @@ pub fn card_time(ctx: &Ctx) -> Result<(), String> {
     )?;
     run.cmd(json!({"do": "card", "method": "question", "params": {"phase": "done"}}))?;
 
-    // "Claude needs you" stays past the time too.
+    // "Claude needs you" goes on a click on it too.
     run.cmd(json!({"do": "card", "method": "notice", "params": {
         "kind": "permission_prompt", "message": "Claude needs your permission to use Bash"
     }}))?;
-    std::thread::sleep(Duration::from_millis(1800));
-    let s = fresh_state(&mut run)?;
-    check(
-        s["card"]["shown"] == true && card_title(&s) == "Claude needs you",
-        "a permission notice stays past the time",
-        &s,
-    )?;
+    run.wait_for("the notice", WAIT, |s| {
+        s["card"]["shown"] == true && card_title(s) == "Claude needs you"
+    })?;
     let s = run.cmd(json!({"do": "card-press", "what": "click"}))?;
     check(s["card"]["shown"] == false, "a click closed the notice", &s)?;
 
-    // Off: a reply stays until it is clicked.
-    let s = run.cmd(json!({"do": "card-close", "index": 0}))?;
-    let c = &s["settings"]["card_close"];
-    check(
-        c["secs"] == 0 && c["chosen"] == 0 && c["error"] == false,
-        &format!("Off is picked ({c})"),
-        &s,
-    )?;
+    real_taps(&mut run)?;
+    link_taps(ctx, &mut run)?;
+    posted_clicks(ctx, &mut run)?;
+    // The old time is still in the file, untouched and unread.
     let saved = std::fs::read_to_string(run.profile().join("settings.json"))
         .map_err(|e| format!("settings.json: {e}"))?;
     let saved: Value = serde_json::from_str(&saved).map_err(|e| format!("settings.json: {e}"))?;
     check(
-        saved["quick_message"]["card_close_s"] == 0,
-        &format!("Off is saved ({saved})"),
-        &s,
-    )?;
-    run.cmd(json!({"do": "card", "method": "card", "params": short_reply("Stays")}))?;
-    std::thread::sleep(Duration::from_millis(2200));
-    let s = fresh_state(&mut run)?;
-    check(
-        s["card"]["shown"] == true && card_title(&s) == "Stays",
-        "with Off the reply stays",
-        &s,
-    )?;
-    let s = run.cmd(json!({"do": "card-press", "what": "click"}))?;
-    check(
-        s["card"]["shown"] == false && s["card"]["motion"] == "out",
-        &format!(
-            "a click on it closes it, with its fade ({})",
-            s["card"]["motion"]
-        ),
-        &s,
-    )?;
-    real_taps(&mut run)?;
-    // Back to the default 15 s, saved.
-    let s = run.cmd(json!({"do": "card-close", "index": 3}))?;
-    check(
-        s["settings"]["card_close"]["secs"] == 15 && s["settings"]["card_close"]["chosen"] == 3,
-        "15 s is picked again",
+        saved["quick_message"]["card_close_s"] == 1,
+        &format!("the old time is left in the file ({saved})"),
         &s,
     )?;
     let s = run.wait_for("the window hidden", WAIT, |s| {

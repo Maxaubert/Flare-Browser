@@ -57,6 +57,9 @@ sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
 png = "=0.18.1"
+# A card's markdown read as Slint's StyledText reads it (fb card_body: no link, tag or image the card did not mean).
+# The version Slint already pulls in, default features off as Slint has it.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 # History, bookmarks and downloads (fb-store): SQLite, built from the bundled C source so no system library is
 # needed. Default features off (no statement cache, no wasm build).
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }

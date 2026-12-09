@@ -664,9 +664,17 @@ impl Ctl {
         }
         // The glow (PR 25): any request of Claude at work in the browser brings the glow in (the turn's first one,
         // Max 2026-12-09) or keeps it on; a quick one grows the rings for a moment, a job grows them while it runs
-        // (`Host::busy`).
+        // (`Host::busy`). A look at the tab list alone is no action on a page, so it ends no send dot either.
+        let works = helper::METHODS.contains(&method) && !quiet(method) && !tabs_only(method);
+        let glow = self.helper.show_glow;
         if self.helper.glow_request(method) {
             self.glow_kick();
+        }
+        // Claude's first browser action after a quick message: its send dot bursts into the glow (or fades with
+        // the glow turned off). Like the glow, it is not tied to a session: the helper's requests carry no tab, so a
+        // second Claude tab at work in the browser also ends an armed dot's wait (docs/quick-message.md 2.2).
+        if works {
+            self.quick_dot_work(glow);
         }
         let answer = match method {
             "hello" => {
@@ -1603,7 +1611,10 @@ mod tests {
     /// PR 25: the hook's own requests are not Claude at work; the requests answered at once grow the glow a moment.
     #[test]
     fn which_requests_count_as_work() {
-        for m in ["hello", "page", "turn", "session"] {
+        // Nor do they end the send dot's wait (the card, the question and the notice end it their own way).
+        for m in [
+            "hello", "page", "turn", "session", "card", "question", "notice",
+        ] {
             assert!(quiet(m), "{m}");
         }
         for m in ["snapshot", "click", "page_text", "screenshot", "navigate"] {

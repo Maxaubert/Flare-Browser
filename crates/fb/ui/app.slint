@@ -21,7 +21,7 @@ import { FaceLook } from "faces.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
-export { CardWindow, CardRow, CardOption, CardBlock } from "card.slint";
+export { CardWindow, CardRow, CardCell, CardOption, CardBlock } from "card.slint";
 export { QuickWindow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
@@ -279,11 +279,6 @@ export component AppWindow inherits Window {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
-    // The Quick message card (General): how long a reply's corner card stays (see SettingsPage).
-    in property <int> card-close: 3;
-    in property <string> card-close-line;
-    in property <bool> card-close-error;
-    callback card-close-picked(int);
     // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the title
     // bar's cog.
     callback settings-section(int);
@@ -1017,10 +1012,6 @@ export component AppWindow inherits Window {
                         backdrop-note: root.backdrop-note;
                         search-backdrop-picked(i) => { root.search-backdrop-picked(i); }
                         quick-backdrop-picked(i) => { root.quick-backdrop-picked(i); }
-                        card-close: root.card-close;
-                        card-close-line: root.card-close-line;
-                        card-close-error: root.card-close-error;
-                        card-close-picked(i) => { root.card-close-picked(i); }
                         helper-actions: root.helper-actions;
                         helper-actions-toggled => { root.helper-actions-toggled(); }
                         helper-glow: root.helper-glow;

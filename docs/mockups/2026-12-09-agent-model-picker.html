@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick message: agent and model picker</title>
+<style>
+  :root {
+    --ground: #171717; --side: #131313; --side-flat: #1f1f1e; --field: #ffffff0a;
+    --text: #dedacf; --text-soft: #c2bfb5; --dim: #929089; --dim2: #716f6a;
+    --hover: #ffffff0f; --hover-hi: #ffffff1c; --divider: #ffffff12;
+    --accent: #fe8f34; --accent-hi: #f6a25b; --surface: #ffffff08; --line: #ffffff0f;
+    --ui: "Segoe UI", system-ui, sans-serif; --mono: Consolas, monospace;
+    --ring: conic-gradient(from 20deg, #4f8bff, #7a6cff, #e45cff, #ff6b8b, #ffb03a, #4fe08a, #4f8bff);
+    --gem: linear-gradient(135deg, #4f8bff, #a35cff, #ff6b8b);
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  * { box-sizing: border-box; }
+  ::selection { background: rgba(122,108,255,.4); color: var(--text); }
+  body { margin: 0; background: #0d0d0d; color: var(--text); font: 14px/1.45 var(--ui); }
+  button, input, textarea { font-family: var(--ui); }
+  button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid #7a6cff; outline-offset: 2px; }
+  kbd { font: 11.5px var(--mono); background: var(--hover-hi); border-radius: 4px; padding: 1px 5px; color: var(--text); }
+  header.top { max-width: 1240px; margin: 28px auto 10px; padding: 0 20px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; }
+  .lead { color: var(--dim); margin: 0 0 12px; max-width: 96ch; }
+  .how { background: #1b1b1a; border: 1px solid var(--divider); border-radius: 10px; padding: 12px 16px; color: var(--text-soft); font-size: 13px; max-width: 1200px; }
+  .how ul { margin: 6px 0 0; padding-left: 18px; } .how li { margin: 3px 0; }
+  .how b { color: var(--text); font-weight: 600; }
+  main { max-width: 1240px; margin: 0 auto; padding: 14px 20px 60px; display: flex; flex-direction: column; gap: 22px; }
+  h3.part { font-size: 13px; font-weight: 600; color: var(--dim); margin: 14px 0 -8px; letter-spacing: .2px; }
+
+  .card { display: grid; grid-template-columns: 800px 1fr; gap: 18px; padding: 14px; border-radius: 14px; background: #121212; border: 1px solid var(--divider); }
+  .card .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--hover-hi); font-weight: 600; font-size: 13px; margin-right: 8px; flex: none; }
+  .card h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; display: flex; align-items: center; }
+  .card .one { color: var(--text-soft); font-size: 13px; margin: 0 0 8px; }
+  .card .keys { color: var(--dim); font-size: 12.5px; margin: 0 0 10px; }
+  .card .keys ul { margin: 0; padding-left: 16px; } .card .keys li { margin: 2px 0; }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .btn { font-size: 12.5px; color: var(--text-soft); background: var(--field); border: 1px solid var(--divider); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+  .btn:hover { background: var(--hover-hi); color: var(--text); }
+  .term { font: 12px/1.5 var(--mono); background: #0b0b0b; border: 1px solid var(--divider); border-radius: 8px; padding: 8px 10px; color: var(--dim); min-height: 90px; }
+  .term .ttl { font: 11px var(--ui); color: var(--dim2); margin-bottom: 3px; }
+  .term .l { color: var(--text-soft); white-space: pre-wrap; word-break: break-word; }
+  .term .l.cmd { color: #b9a8ff; }
+  .term .l.rs { color: var(--accent-hi); }
+  .term .l.next { color: var(--dim2); font-style: italic; }
+
+  /* The browser frame at real size: sidebar 168, page area 632, the pill at its widest (560). */
+  .frame { position: relative; width: 800px; height: 430px; border-radius: 10px; overflow: hidden; background: var(--ground); border: 1px solid #ffffff10; box-shadow: 0 18px 44px rgba(0,0,0,.5); }
+  .fside { position: absolute; left: 0; top: 0; bottom: 0; width: 168px; background: var(--side); padding: 8px; }
+  .fside .head { height: 28px; display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; }
+  .fside .dt { width: 11px; height: 11px; border-radius: 50%; background: #ffffff1a; }
+  .fside .row { height: 30px; border-radius: 6px; display: flex; align-items: center; gap: 8px; padding: 0 8px; color: var(--text-soft); font-size: 12.5px; white-space: nowrap; overflow: hidden; }
+  .fside .row.on { background: var(--hover-hi); color: var(--text); }
+  .fside .mk { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+  .fbar { position: absolute; left: 168px; right: 0; top: 0; height: 36px; display: flex; align-items: center; padding: 0 10px; }
+  .fbar .addr { flex: 1; height: 26px; border-radius: 6px; background: var(--field); color: var(--dim); font-size: 12.5px; display: flex; align-items: center; padding: 0 10px; }
+  .fpage { position: absolute; left: 168px; right: 0; top: 36px; bottom: 0; background: #f4f2ee; color: #2a2a28; overflow: hidden; border-top-left-radius: 8px; }
+  .fpage .h { padding: 20px 28px 10px; } .fpage .h b { font-size: 19px; color: #1d1d1b; } .fpage .h span { display: block; color: #6a6860; font-size: 12.5px; }
+  .fpage .g { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 0 28px; }
+  .fpage .g div { height: 150px; border-radius: 8px; background: #e4e0d8; position: relative; }
+  .fpage .g div::after { content: ""; position: absolute; left: 10px; right: 30px; bottom: 12px; height: 8px; border-radius: 4px; background: #d3cec4; }
+  .keycap { position: absolute; left: 180px; top: 46px; z-index: 20; font: 600 13px var(--mono); color: #fff; background: #000000c0; border: 1px solid #ffffff30; border-radius: 7px; padding: 5px 10px; opacity: 0; transform: translateY(-4px); transition: opacity .12s, transform .12s; pointer-events: none; }
+  .keycap.on { opacity: 1; transform: none; }
+
+  /* The quick bar. */
+  .qwrap { position: absolute; left: 204px; width: 560px; bottom: 26px; z-index: 5; display: flex; flex-direction: column; align-items: center; }
+  .pill { position: relative; width: 100%; min-height: 52px; display: flex; align-items: flex-end; gap: 8px; padding: 10px 10px 10px 10px; border-radius: 26px; background: var(--side-flat);
+    box-shadow: 0 4px 10px rgba(122,108,255,.10), 0 10px 28px rgba(122,108,255,.16); transition: width .2s var(--ease), opacity .2s ease-out, transform .2s var(--ease); }
+  .pill::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; background: var(--ring); pointer-events: none;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .pill.sent { width: 52px; padding: 0; } .pill.sent > * { opacity: 0; } .pill.gone { opacity: 0; transform: scale(.4); }
+  .pill > * { transition: opacity .08s; }
+  .ls, .rs { flex: none; height: 32px; display: flex; align-items: center; gap: 6px; position: relative; }
+  .ls { align-self: flex-start; } .rs { align-self: flex-end; }
+  .pill textarea { all: unset; flex: 1; min-width: 0; font: 15px/20px var(--ui); color: var(--text); caret-color: #a98bff; padding: 6px 0 6px 2px; height: 32px; box-sizing: border-box; resize: none; overflow-y: auto; white-space: pre-wrap; word-wrap: break-word; }
+  .pill textarea { scrollbar-width: thin; scrollbar-color: #ffffff2a transparent; }
+  .pill textarea::placeholder { color: var(--dim); }
+  .send { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; background: var(--hover); color: var(--dim); transition: background .09s, color .09s; }
+  .has-text .send { background: var(--gem); color: #fff; }
+
+  /* Left: the agent's icon only. */
+  .agent { position: relative; width: 32px; height: 32px; border-radius: 50%; border: 0; padding: 0; background: transparent; display: grid; place-items: center; cursor: pointer; transition: background .1s; }
+  .agent:hover, .agent.open { background: var(--hover-hi); }
+  .agent.pending { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
+  .agent svg { width: 18px; height: 18px; display: block; }
+  .tip { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--side-flat); color: var(--text); white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.5), inset 0 0 0 1px #ffffff12; opacity: 0; pointer-events: none; transition: opacity .1s; z-index: 9; }
+  .tip kbd { font-size: 10.5px; padding: 0 4px; background: #ffffff12; color: var(--dim); margin-left: 6px; }
+  .agent:hover .tip { opacity: 1; transition-delay: .35s; }
+  .agent.open .tip, .tipoff .tip { opacity: 0 !important; }
+  .letter { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; font: 700 11px var(--ui); color: #171717; background: #c2bfb5; }
+
+  /* Right: the model's name as a small text chip. */
+  .chip { height: 28px; max-width: 150px; border-radius: 14px; padding: 0 9px 0 11px; display: inline-flex; align-items: center; gap: 5px; background: #ffffff0a; border: 0; color: var(--text-soft); font: 12.5px var(--ui); cursor: pointer; box-shadow: inset 0 0 0 1px #ffffff12; white-space: nowrap; transition: background .1s, box-shadow .1s; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; }
+  .chip:hover, .chip.open { background: var(--hover-hi); color: var(--text); }
+  .chip.chg { color: var(--text); box-shadow: inset 0 0 0 1px rgba(122,108,255,.6); background: rgba(122,108,255,.12); }
+  .chip svg { opacity: .6; flex: none; }
+
+  /* The drop-up menus: names and a check, nothing else. */
+  .menu { position: absolute; bottom: calc(100% + 12px); min-width: 176px; background: var(--side-flat); border-radius: 10px; padding: 4px; box-shadow: 0 16px 44px rgba(0,0,0,.6); border: 1px solid #dedacf1a; animation: pop .14s var(--ease); z-index: 8; }
+  .menu.l { left: -2px; } .menu.r { right: -2px; }
+  .menu .it { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border-radius: 6px; font-size: 13px; color: var(--text-soft); cursor: pointer; white-space: nowrap; }
+  .menu .it:hover { background: var(--hover); }
+  .menu .it.hi { background: var(--hover-hi); color: var(--text); }
+  .menu.kb .it.hi { box-shadow: inset 0 0 0 1px rgba(122,108,255,.55); }
+  .menu .it .nm { flex: 1; }
+  .menu .it.on .nm { color: var(--text); font-weight: 600; }
+  .menu .it .ck { width: 14px; flex: none; color: var(--accent); display: grid; place-items: center; }
+  .menu .it.dimrow .nm { color: var(--dim); font-style: italic; }
+  .menu .sep { height: 1px; background: var(--divider); margin: 4px 6px; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+
+  /* Under the pill after another agent is picked. */
+  .note { margin-top: 8px; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-soft); padding: 3px 11px; border-radius: 12px; background: #1b1b1af0; box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px #ffffff10; animation: pop .14s var(--ease); }
+  .note i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .note button { all: unset; color: var(--dim); cursor: pointer; margin-left: 4px; font-size: 11.5px; }
+  .note button:hover { color: var(--text); text-decoration: underline; }
+
+  /* The Settings mockup (settings.slint: a list on the left, the page's column, groups as surfaces). */
+  .set { display: grid; grid-template-columns: 200px 1fr; width: 100%; min-height: 640px; border-radius: 10px; overflow: hidden; background: var(--ground); border: 1px solid #ffffff10; box-shadow: 0 18px 44px rgba(0,0,0,.5); }
+  .snav { background: var(--side); border-right: 1px solid var(--divider); padding: 24px 8px; }
+  .snav .t { font-size: 18px; font-weight: 600; padding: 0 12px; height: 38px; display: flex; align-items: center; margin-bottom: 12px; }
+  .snav .n { height: 34px; border-radius: 6px; display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 13px; color: var(--text-soft); margin-bottom: 2px; }
+  .snav .n svg { width: 15px; height: 15px; color: var(--dim); }
+  .snav .n.on { background: var(--hover-hi); color: var(--text); font-weight: 600; } .snav .n.on svg { color: var(--accent); }
+  .sbody { padding: 24px 32px 40px; overflow: auto; }
+  .scol { max-width: 640px; margin: 0 auto; }
+  .shead { display: flex; align-items: center; gap: 12px; }
+  .shead .gl { width: 36px; height: 36px; border-radius: 9px; background: var(--hover); display: grid; place-items: center; color: var(--accent); }
+  .shead b { font-size: 18px; font-weight: 600; display: block; } .shead span { color: var(--dim); font-size: 12.5px; }
+  .sec { font-size: 12px; font-weight: 600; color: var(--dim); letter-spacing: .2px; padding: 24px 0 10px; }
+  .grp { background: var(--surface); border: 1px solid var(--divider); border-radius: 10px; }
+  .srow { padding: 14px 14px 14px 16px; position: relative; }
+  .srow + .srow::before { content: ""; position: absolute; left: 16px; right: 0; top: 0; height: 1px; background: var(--line); }
+  .srow .st { font-size: 13px; font-weight: 600; color: var(--text); }
+  .srow .sl { font-size: 12px; color: var(--dim); margin-top: 2px; }
+  .srow .ctl2 { margin-top: 10px; }
+  .choices { display: flex; gap: 4px; }
+  .choice { flex: 1; height: 30px; border-radius: 6px; border: 0; background: transparent; color: var(--text-soft); font-size: 12.5px; cursor: pointer; }
+  .choice:hover { background: var(--hover); }
+  .choice.on { background: var(--hover-hi); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(254,143,52,.55); }
+  .fl { display: grid; grid-template-columns: 150px 1fr; gap: 10px 14px; align-items: start; }
+  .fl label { font-size: 12.5px; color: var(--text-soft); padding-top: 8px; }
+  .fl label small { display: block; color: var(--dim); font-size: 11.5px; }
+  .inp { width: 100%; height: 34px; border-radius: 6px; background: var(--field); border: 1px solid var(--divider); color: var(--text); font: 13px var(--ui); padding: 0 10px; }
+  .inp.mono { font-family: var(--mono); font-size: 12.5px; }
+  textarea.inp { height: 92px; padding: 7px 10px; resize: vertical; line-height: 1.5; }
+  .inp:focus { outline: none; border-color: rgba(254,143,52,.7); background: rgba(254,143,52,.06); }
+  .inp.short { width: 54px; text-align: center; font-weight: 700; }
+  .help { font-size: 11.5px; color: var(--dim); margin-top: 6px; }
+  .help code { font: 11.5px var(--mono); color: var(--text-soft); }
+  .preview { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
+  .preview .letter { width: 22px; height: 22px; font-size: 12px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition-duration: .001s !important; transition-delay: 0s !important; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="agy" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#3186ff"/><stop offset=".35" stop-color="#34a853"/><stop offset=".65" stop-color="#fbbc04"/><stop offset="1" stop-color="#ea4335"/></linearGradient>
+</defs></svg>
+<header class="top">
+  <h1>Quick message: pick the agent on the left, the model on the right</h1>
+  <p class="lead">Max's choices of 2026-12-09. The pill shows only the agent's icon on the left. Click it (or <kbd>Alt+A</kbd>) for a drop-up menu of names. Next to the send button, a small chip shows the model's name. Click it (or <kbd>Ctrl+M</kbd>) for a drop-up menu of model names, with a check next to the one in use. No icons in the model menu. Every frame is live: click, type, use the keys, press Enter to send.</p>
+  <div class="how"><b>How it works</b>
+    <ul>
+      <li><b>One terminal, one agent.</b> Picking another agent restarts that terminal with the new agent, then sends the message. Until you send, a line under the pill says so. Escape or "Undo" puts the old agent back.</li>
+      <li><b>The model list follows the agent.</b> Claude: Default, Opus, Sonnet, Haiku. Codex and Antigravity: their own models (read from this PC, see the foot of the page). Custom: the models typed in Settings, or no chip at all.</li>
+      <li><b>Default</b> means "no change": the session keeps what it runs now. A model that differs from the running one gets a soft purple outline, and is set before the message on Enter.</li>
+      <li><b>Keys</b> stay inside the bar: <kbd>Alt+A</kbd> agent menu, <kbd>Ctrl+M</kbd> model menu, <kbd>Up</kbd> <kbd>Down</kbd> move, <kbd>Enter</kbd> picks, <kbd>Escape</kbd> closes the menu (a second Escape closes the bar). The other menu's key switches to it.</li>
+      <li>The "Terminal gets" box beside each frame shows what would be written to the terminal.</li>
+    </ul>
+  </div>
+</header>
+<main id="main"></main>
+
+<script>
+const ICON = {
+  claude: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#d97757" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>',
+  codex: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#e8e6df" d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>',
+  agy: '<svg viewBox="0 0 180 180" aria-hidden="true"><path fill="url(#agy)" d="M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z"/></svg>',
+};
+const CHEV = '<svg width="9" height="9" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHECK = '<svg width="14" height="14" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ARROW = '<svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const MSG = 'Find me a USB-C charger, 100 W or more';
+const LONG = 'Find me a USB-C charger, at least 100 W, two ports, under 600 kr, that ships to Norway this week. Compare four and pick one, and say why the others lost. Put the names in a table as links.';
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* The custom agent, as Settings defines it (the Settings mockup below edits this). */
+const CUSTOM = { name: 'Aider', letter: 'A', cmd: 'aider', models: ['sonnet', 'gpt-6.1-sol', 'gemini-4-neon-medium'], how: 'flag', tpl: '--model {model}' };
+const customDefined = () => CUSTOM.name.trim() !== '' && CUSTOM.cmd.trim() !== '';
+
+/* The agents. Model lists: Claude per Max; Codex from ~/.codex/models_cache.json (visible ones); agy from `agy models`. */
+const AG = {
+  claude: { n: 'Claude', cmd: 'claude', start: m => `claude --model ${m}`, sw: m => `/model ${m}`,
+    models: () => [['default', 'Default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']] },
+  codex: { n: 'Codex', cmd: 'codex', start: m => `codex -m ${m}`, sw: m => `/model ${m}`,
+    models: () => [['default', 'Default'], ['gpt-6.2-sol', 'GPT-6.2-Sol'], ['gpt-6.2-astra', 'GPT-6.2-Astra'], ['gpt-6.1-terra', 'GPT-6.1 Terra'], ['gpt-6.1-sol', 'GPT-6.1-Sol'], ['gpt-6-astra', 'GPT-6-Astra'], ['gpt-6-sol', 'GPT-6-Sol'], ['gpt-6-luna', 'GPT-6-Luna'], ['gpt-5.6-luna', 'GPT-5.6-Luna']] },
+  agy: { n: 'Antigravity', cmd: 'agy', start: m => `agy --model ${m}`, sw: m => `agy --continue --model ${m}`, swRestart: true,
+    models: () => [['default', 'Default'], ['gemini-4-neon-medium', 'Gemini 4 Neon'], ['gemini-4-carbon-medium', 'Gemini 4 Carbon'], ['gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen'], ['claude-opus-5-5-medium', 'Claude Opus 5.5'], ['claude-sonnet-5-5-medium', 'Claude Sonnet 5.5']] },
+  custom: { get n() { return CUSTOM.name.trim() || 'Custom'; }, get cmd() { return CUSTOM.cmd.trim(); },
+    start: m => CUSTOM.how === 'flag' ? `${CUSTOM.cmd} ${CUSTOM.tpl.replace('{model}', m)}` : CUSTOM.cmd,
+    sw: m => CUSTOM.how === 'flag' ? `${CUSTOM.cmd} ${CUSTOM.tpl.replace('{model}', m)}` : CUSTOM.tpl.replace('{model}', m),
+    get swRestart() { return CUSTOM.how === 'flag'; },
+    models: () => CUSTOM.models.length ? [['default', 'Default'], ...CUSTOM.models.map(m => [m, m])] : [] },
+};
+const AGENTS = ['claude', 'codex', 'agy', 'custom'];
+function icon(a) {
+  if (a !== 'custom') return ICON[a];
+  return `<span class="letter">${esc((CUSTOM.letter || CUSTOM.name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`;
+}
+const mname = (a, id) => (AG[a].models().find(m => m[0] === id) || [id, id])[1];
+
+/* The states shown, each a live frame. */
+const CARDS = [
+  { t: 'Closed', one: 'Claude runs in the terminal. Left: only its icon (hover it for the name and key). Right: the model chip, then send.',
+    keys: ['Hover the icon: "Claude  Alt+A"', 'The chip says Default: the session keeps its model'],
+    s: {} },
+  { t: 'Agent menu open', one: 'A click on the icon (or Alt+A) opens a short drop-up list of names. The check marks the one in use. The custom entry shows its name from Settings.',
+    keys: ['<kbd>Up</kbd> <kbd>Down</kbd> move, <kbd>Enter</kbd> picks, <kbd>Escape</kbd> closes', 'Pick Codex here to see the restart line'],
+    s: { menu: 'agent' } },
+  { t: 'Model menu open', one: 'The chip opens a drop-up list of model names over the send button, right-aligned. Names and a check, nothing more.',
+    keys: ['<kbd>Ctrl+M</kbd> opens and closes it', 'Opus is picked here: the chip is outlined, and Enter writes /model opus first'],
+    s: { model: 'opus', menu: 'model' } },
+  { t: 'Keys in a menu (Codex, its longest list)', one: 'Codex runs on GPT-6.1-Sol (the check). The keyboard ring sits on GPT-6.2-Sol after two presses of Down; Enter would pick it.',
+    keys: ['The ring shows where Enter lands; the check shows what is in use', '<kbd>Home</kbd> <kbd>End</kbd> jump to the ends'],
+    s: { running: 'codex', agent: 'codex', runModel: 'gpt-6.1-sol', model: 'gpt-6.1-sol', menu: 'model', kb: true, hiId: 'gpt-6.2-sol' } },
+  { t: 'Long text, a long model name', one: 'Antigravity on Claude Sonnet 5.5. The pill grows to 4 lines, then scrolls. The icon stays at the top, the chip and send at the foot. A long name is cut short with an ellipsis.',
+    keys: ['The chip is at most 150 px wide'],
+    s: { running: 'agy', agent: 'agy', runModel: 'claude-sonnet-5-5-medium', model: 'claude-sonnet-5-5-medium', text: LONG } },
+  { t: 'Just after picking another agent', one: 'Claude runs; Codex was picked. The icon is Codex with an orange ring, the chip lists Codex models, and a line under the pill says what Enter will do.',
+    keys: ['Enter: the terminal restarts with codex, then gets the message', 'Undo (or Escape) goes back to Claude'],
+    s: { agent: 'codex', model: 'default', text: MSG } },
+  { t: 'Custom agent from Settings', one: 'The custom entry runs what Settings holds: its letter as the icon, its models in the chip. Edit the Settings mockup below and this frame follows.',
+    keys: ['Empty model list in Settings: no chip, only send', 'No custom entry yet: the menu row reads "Custom (set up in Settings)"'],
+    s: { running: 'custom', agent: 'custom', runModel: 'default', model: 'default' } },
+];
+
+const frames = [];
+const main = document.getElementById('main');
+const h3 = document.createElement('h3'); h3.className = 'part'; h3.textContent = 'THE BAR, STATE BY STATE'; main.appendChild(h3);
+
+CARDS.forEach((c, idx) => {
+  const card = document.createElement('section');
+  card.className = 'card';
+  card.innerHTML = `
+    <div class="frame">
+      <div class="fside"><div class="head"><span class="dt"></span><span class="dt"></span><span class="dt"></span></div>
+        <div class="row on"><span class="mk" style="background:#c9a36a"></span>Chargers 100 W</div>
+        <div class="row"><span class="mk" style="background:#6a8fc9"></span>Kjell: USB-C</div>
+        <div class="row"><span class="mk" style="background:#7fb07a"></span>Mail</div></div>
+      <div class="fbar"><div class="addr">shop.example.com/chargers/usb-c?w=100</div></div>
+      <div class="fpage"><div class="h"><b>USB-C chargers, 100 W and up</b><span>24 products, sorted by popularity</span></div>
+        <div class="g"><div></div><div></div><div></div><div></div></div></div>
+      <div class="keycap"></div>
+      <div class="qwrap">
+        <div class="pill">
+          <div class="ls"></div>
+          <textarea rows="1" spellcheck="false"></textarea>
+          <div class="rs"></div>
+        </div>
+        <div class="below"></div>
+      </div>
+    </div>
+    <div class="notes">
+      <h2><span class="num">${idx + 1}</span>${c.t}</h2>
+      <p class="one">${c.one}</p>
+      <div class="keys"><ul>${c.keys.map(k => `<li>${k}</li>`).join('')}</ul></div>
+      <div class="ctl"><button class="btn" data-c="reset">Reset this state</button></div>
+      <div class="term"><div class="ttl">Terminal gets (running: <span class="sess"></span>)</div><div class="lines"></div></div>
+    </div>`;
+  main.appendChild(card);
+
+  const q = sel => card.querySelector(sel);
+  const ta = q('textarea'), pill = q('.pill'), ls = q('.ls'), rs = q('.rs'), below = q('.below');
+  let s;
+
+  function init() {
+    const d = c.s;
+    s = { running: d.running || 'claude', agent: d.agent || d.running || 'claude', runModel: d.runModel || 'default',
+      model: d.model || 'default', menu: d.menu || null, hi: 0, kb: !!d.kb, text: d.text || '', log: [] };
+    if (s.menu) s.hi = d.hiId ? list().findIndex(r => r.id === d.hiId) : selIndex();
+    ta.value = s.text; pill.classList.remove('sent', 'gone');
+    render();
+  }
+  /* The rows of the open menu: { id, name, on, dim }. */
+  function list() {
+    if (s.menu === 'agent') return AGENTS.map(a => a === 'custom' && !customDefined()
+      ? { id: a, name: 'Custom (set up in Settings)', on: false, dim: true }
+      : { id: a, name: AG[a].n, on: s.agent === a });
+    return AG[s.agent].models().map(([id, name]) => ({ id, name, on: s.model === id }));
+  }
+  const selIndex = () => Math.max(0, list().findIndex(r => r.on));
+  const changedModel = () => s.agent === s.running ? (s.model !== 'default' && s.model !== s.runModel) : s.model !== 'default';
+  function menuHtml(side) {
+    const rows = list();
+    return `<div class="menu ${side} ${s.kb ? 'kb' : ''}" role="listbox" aria-label="${s.menu === 'agent' ? 'Agent' : 'Model'}">${rows.map((r, i) =>
+      `<div class="it ${i === s.hi ? 'hi' : ''} ${r.on ? 'on' : ''} ${r.dim ? 'dimrow' : ''}" role="option" aria-selected="${r.on}" data-act="pick:${r.id}"><span class="nm">${esc(r.name)}</span><span class="ck">${r.on ? CHECK : ''}</span></div>`).join('')}</div>`;
+  }
+  function render() {
+    const a = s.agent, pending = a !== s.running, ms = AG[a].models();
+    ls.innerHTML = `<button class="agent ${s.menu === 'agent' ? 'open' : ''} ${pending ? 'pending' : ''}" data-act="agent" aria-label="Agent: ${esc(AG[a].n)} (Alt+A)" aria-haspopup="listbox" aria-expanded="${s.menu === 'agent'}">${icon(a)}<span class="tip">${esc(AG[a].n)}<kbd>Alt+A</kbd></span></button>${s.menu === 'agent' ? menuHtml('l') : ''}`;
+    rs.innerHTML = (ms.length ? `<button class="chip ${changedModel() ? 'chg' : ''} ${s.menu === 'model' ? 'open' : ''}" data-act="model" aria-haspopup="listbox" aria-expanded="${s.menu === 'model'}" aria-label="Model: ${esc(mname(a, s.model))}"><span>${esc(mname(a, s.model))}</span>${CHEV}</button>` : '')
+      + `<button class="send" data-act="send" aria-label="Send">${ARROW}</button>` + (s.menu === 'model' ? menuHtml('r') : '');
+    below.innerHTML = pending ? `<div class="note"><i></i>Restarts the terminal with ${esc(AG[a].n)}<button data-act="undo">Undo</button></div>` : '';
+    ta.placeholder = `Message ${AG[a].n}...`;
+    ta.setAttribute('aria-label', `Message ${AG[a].n}`);
+    q('.qwrap').style.bottom = pending ? '14px' : '26px';
+    q('.sess').textContent = AG[s.running].n + (s.runModel !== 'default' ? ', ' + mname(s.running, s.runModel) : '');
+    const L = s.log.slice(-4).map(([k, l]) => `<div class="l ${k}">${esc(l)}</div>`).join('');
+    const plan = planFor();
+    q('.lines').innerHTML = L + (plan.length ? `<div class="l next">On Enter: ${plan.map(p => esc(p[1])).join(', then ')}, then the message</div>` : (s.log.length ? '' : '<div class="l next">On Enter: the message only</div>'));
+    ta.style.height = '32px';
+    ta.style.height = Math.min(ta.scrollHeight, 92) + 'px';
+    pill.classList.toggle('has-text', s.text.trim() !== '');
+  }
+  /* What Enter writes before the message. */
+  function planFor() {
+    const a = s.agent, A = AG[a];
+    if (a !== s.running) return [['rs', 'restart the terminal: ' + (s.model !== 'default' ? A.start(s.model) : A.cmd)]];
+    if (changedModel()) return [[A.swRestart ? 'rs' : 'cmd', (A.swRestart ? 'restart: ' : '') + A.sw(s.model)]];
+    return [];
+  }
+  function openMenu(m) { s.menu = s.menu === m ? null : m; s.kb = false; if (s.menu) s.hi = selIndex(); render(); }
+  function pick(id) {
+    if (s.menu === 'agent') {
+      if (id === 'custom' && !customDefined()) { s.menu = null; render(); document.getElementById('settings').scrollIntoView({ behavior: RM ? 'auto' : 'smooth' }); return; }
+      if (id !== s.agent) { s.agent = id; s.model = id === s.running ? s.runModel : 'default'; }
+    } else s.model = id;
+    s.menu = null; render(); ta.focus();
+  }
+  function send() {
+    if (!s.text.trim()) return;
+    planFor().forEach(p => s.log.push(p));
+    s.log.push(['', s.text.trim().length > 70 ? s.text.trim().slice(0, 68) + '...' : s.text.trim()]);
+    s.running = s.agent; s.runModel = s.model; s.menu = null;
+    pill.classList.add('sent');
+    setTimeout(() => pill.classList.add('gone'), 260);
+    setTimeout(() => { s.text = ''; ta.value = ''; pill.classList.remove('sent', 'gone'); render(); }, RM ? 50 : 900);
+  }
+  function showKey(label) {
+    const kc = q('.keycap'); kc.textContent = label;
+    kc.classList.add('on'); clearTimeout(kc._t); kc._t = setTimeout(() => kc.classList.remove('on'), 700);
+  }
+  ta.addEventListener('keydown', e => {
+    if (['Control', 'Alt', 'Shift'].includes(e.key)) return;
+    const k = e.key;
+    let done = true;
+    if (e.altKey && k.toLowerCase() === 'a') { showKey('Alt+A'); openMenu('agent'); s.kb = true; render(); }
+    else if (e.ctrlKey && k.toLowerCase() === 'm') { if (!AG[s.agent].models().length) return; showKey('Ctrl+M'); openMenu('model'); s.kb = true; render(); }
+    else if (s.menu && (k === 'ArrowDown' || k === 'ArrowUp')) { const n = list().length; s.hi = (s.hi + (k === 'ArrowDown' ? 1 : n - 1)) % n; s.kb = true; showKey(k === 'ArrowDown' ? 'Down' : 'Up'); render(); }
+    else if (s.menu && (k === 'Home' || k === 'End')) { s.hi = k === 'Home' ? 0 : list().length - 1; s.kb = true; render(); }
+    else if (s.menu && k === 'Enter') { showKey('Enter'); pick(list()[s.hi].id); }
+    else if (k === 'Escape') { showKey('Escape'); if (s.menu) { s.menu = null; render(); } else if (s.agent !== s.running) { s.agent = s.running; s.model = s.runModel; render(); } }
+    else if (k === 'Enter' && !e.shiftKey) send();
+    else done = false;
+    if (done) e.preventDefault();
+  });
+  ta.addEventListener('input', () => { s.text = ta.value; render(); });
+  q('.qwrap').addEventListener('mousedown', e => { if (e.target.closest('[data-act]')) e.preventDefault(); });
+  q('.qwrap').addEventListener('click', e => {
+    e.stopPropagation(); // the render below detaches e.target, so the frame's outside-click check would misfire
+    const b = e.target.closest('[data-act]');
+    if (!b) { ta.focus(); return; }
+    const act = b.dataset.act;
+    if (act === 'agent') openMenu('agent');
+    else if (act === 'model') openMenu('model');
+    else if (act === 'send') send();
+    else if (act === 'undo') { s.agent = s.running; s.model = s.runModel; render(); }
+    else if (act.startsWith('pick:')) pick(act.slice(5));
+    ta.focus();
+  });
+  q('.frame').addEventListener('click', e => { if (!e.target.closest('.qwrap') && s.menu) { s.menu = null; render(); } });
+  q('[data-c="reset"]').addEventListener('click', init);
+  init();
+  frames.push({ render: () => { if (s.agent === 'custom' && !AG.custom.models().some(m => m[0] === s.model)) s.model = 'default'; render(); } });
+});
+
+/* The Settings mockup. */
+const set = document.createElement('section');
+set.id = 'settings';
+const h3b = document.createElement('h3'); h3b.className = 'part'; h3b.textContent = 'SETTINGS: THE CUSTOM AGENT'; main.appendChild(h3b);
+const G = {
+  sl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+  te: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>',
+  pz: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M9 4h4v3a2 2 0 1 0 4 0V4h3v6h-3a2 2 0 1 0 0 4h3v6H4V4h5"/></svg>',
+  sh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>',
+  pn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M8 3h8l-1 6 3 4H6l3-4z"/></svg>',
+};
+set.innerHTML = `<div class="set">
+  <nav class="snav"><div class="t">Settings</div>
+    <div class="n">${G.sl}General</div><div class="n on">${G.te}Terminal</div><div class="n">${G.pz}Extensions</div><div class="n">${G.sh}Ad blocking</div><div class="n">${G.pn}Toolbar</div></nav>
+  <div class="sbody"><div class="scol">
+    <div class="shead"><div class="gl">${G.te}</div><div><b>Terminal</b><span>Changes are saved at once.</span></div></div>
+    <div class="sec">Quick message agent</div>
+    <div class="grp">
+      <div class="srow"><div class="st">Custom agent</div>
+        <div class="sl">The fourth choice in the quick message bar's agent menu. Picking it there restarts the terminal with this command.</div>
+        <div class="ctl2 fl">
+          <label for="cn">Name<small>Shown in the menu</small></label><input class="inp" id="cn" value="">
+          <label for="cl">Icon letter<small>Shown in the bar</small></label><div class="preview"><input class="inp short" id="cl" maxlength="1" value=""><span class="letter" id="clp"></span><span>How it looks in the bar</span></div>
+          <label for="cc">Command to start<small>As you would type it</small></label><input class="inp mono" id="cc" value="" placeholder="for example aider or gemini">
+          <label for="cm">Models<small>One per line, optional</small></label><div><textarea class="inp mono" id="cm" spellcheck="false"></textarea><div class="help">Leave it empty and the bar shows no model chip.</div></div>
+        </div>
+      </div>
+      <div class="srow"><div class="st">How a model is chosen</div>
+        <div class="sl" id="howline"></div>
+        <div class="ctl2"><div class="choices"><button class="choice" data-how="flag">Start flag</button><button class="choice" data-how="cmd">Command in the session</button></div>
+          <div style="margin-top:10px"><input class="inp mono" id="ct" value=""></div>
+          <div class="help"><code>{model}</code> is replaced by the model you pick. Example: <code id="cx"></code></div></div>
+      </div>
+    </div>
+    <div class="help" style="margin-top:10px">Claude, Codex and Antigravity need nothing here: their models come from their own command lines.</div>
+  </div></div></div>`;
+main.appendChild(set);
+const $ = id => document.getElementById(id);
+function syncSet() {
+  $('cn').value = CUSTOM.name; $('cl').value = CUSTOM.letter; $('cc').value = CUSTOM.cmd; $('cm').value = CUSTOM.models.join('\n'); $('ct').value = CUSTOM.tpl;
+  setDerived();
+}
+function setDerived() {
+  $('clp').textContent = (CUSTOM.letter || CUSTOM.name || '?').charAt(0).toUpperCase() || '?';
+  set.querySelectorAll('.choice').forEach(b => b.classList.toggle('on', b.dataset.how === CUSTOM.how));
+  $('howline').textContent = CUSTOM.how === 'flag' ? 'A model change restarts the command with this flag added.' : 'A model change is typed into the running session before the message.';
+  const m = CUSTOM.models[0] || 'sonnet';
+  $('cx').textContent = CUSTOM.how === 'flag' ? `${CUSTOM.cmd || 'aider'} ${CUSTOM.tpl.replace('{model}', m)}` : CUSTOM.tpl.replace('{model}', m);
+  frames.forEach(f => f.render());
+}
+$('cn').addEventListener('input', e => { CUSTOM.name = e.target.value; setDerived(); });
+$('cl').addEventListener('input', e => { CUSTOM.letter = e.target.value; setDerived(); });
+$('cc').addEventListener('input', e => { CUSTOM.cmd = e.target.value; setDerived(); });
+$('cm').addEventListener('input', e => { CUSTOM.models = e.target.value.split('\n').map(x => x.trim()).filter(Boolean); setDerived(); });
+$('ct').addEventListener('input', e => { CUSTOM.tpl = e.target.value; setDerived(); });
+set.querySelectorAll('.choice').forEach(b => b.addEventListener('click', () => {
+  CUSTOM.how = b.dataset.how;
+  CUSTOM.tpl = CUSTOM.how === 'flag' ? '--model {model}' : '/model {model}';
+  $('ct').value = CUSTOM.tpl; setDerived();
+}));
+syncSet();
+
+const foot = document.createElement('div');
+foot.className = 'how';
+foot.innerHTML = `<b>Where the model names come from (read on this PC, 2026-12-09)</b><ul>
+  <li><b>Codex</b> (codex-cli 0.162.1): the models Codex lists in <code>~/.codex/models_cache.json</code> (hidden ones left out). This PC's config uses GPT-6.1-Sol. Codex starts with <code>codex -m &lt;model&gt;</code> (from <code>codex --help</code>); in a running session, <code>/model</code> (assumed, not checked).</li>
+  <li><b>Antigravity</b>: <code>agy models</code>. It lists each model per effort (Low, Medium, High, XHigh); the menu shows one name per model and starts it at Medium. Effort could be a later choice (<code>agy --effort</code>). A model change restarts with <code>agy --continue --model &lt;id&gt;</code>, so the conversation goes on.</li>
+  <li><b>Logos</b>: Claude and OpenAI from simple-icons 16.40; the Antigravity arch from antigravity.google's own SVG (its colour photo fill drawn as a gradient here).</li>
+</ul>`;
+main.appendChild(foot);
+
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+</script>
+</body>
+</html>
