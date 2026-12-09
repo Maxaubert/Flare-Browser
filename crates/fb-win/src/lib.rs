@@ -10,6 +10,8 @@ pub mod clipboard;
 pub mod debounce;
 #[cfg(windows)]
 pub mod detached;
+#[cfg(windows)]
+pub mod dim_window;
 pub mod dwm;
 pub mod front_key;
 #[cfg(windows)]

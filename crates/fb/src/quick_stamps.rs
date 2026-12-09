@@ -2,11 +2,14 @@
 //! docs/quick-message.md 2.6). Each open notes the ms from its start (the key press, or the card asked for) to each
 //! step, writes one log line when it ends, and the e2e reads the last one in the state.
 //!
-//! The bar's steps: `still` (the page's still came), `hidden` (the view hid behind it), `unveiled` (nothing covers
-//! the main window's page area any more: the bar can be seen) and `frame` (the main window's first frame after that).
+//! The bar's steps (it is a window of its own over the live page, `quick_window.rs`): `drawn` (its first frame was
+//! made and handed to Windows), `shown` (its window shown: the frame is on the screen at the next compose),
+//! `focused` (its field took the keys, real focus only), `open` (its open's motion ended) and `ready` (the line's end:
+//! at `open`, and with Blur or Both once also `still`, the page's still came, and `hidden`, the view hid behind it).
+//! The bar's frames are its own snapshots, so they are made and timed under the e2e too.
 //! The card's: `made` (its window was made, the first card only), `shown` (shown by its HWND), `styled` (its HWND
 //! styled) and `frame` (its window's first frame). A parked e2e window draws only when it is asked for a shot, so
-//! under the e2e the `frame` step is missing and the line is written at the step before it.
+//! under the e2e the card's `frame` step is missing and the line is written at the step before it.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -111,29 +114,9 @@ impl Stamps {
 }
 
 thread_local! {
-    /// The window whose next frame is waited for: the main window's, the card's.
-    static MAIN_WAIT: Cell<bool> = const { Cell::new(false) };
-    static MAIN_DREW: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Whether the card's window's next frame is waited for, and when it came.
     static CARD_WAIT: Cell<bool> = const { Cell::new(false) };
     static CARD_DREW: Cell<Option<Instant>> = const { Cell::new(None) };
-}
-
-/// The main window's next frame is to be noted.
-pub fn wait_main_frame() {
-    MAIN_WAIT.set(true);
-    MAIN_DREW.set(None);
-}
-
-/// A frame of the main window begins (its `RedrawRequested` hook; never borrows the app's state).
-pub fn main_frame() {
-    if MAIN_WAIT.replace(false) {
-        MAIN_DREW.set(Some(Instant::now()));
-    }
-}
-
-/// When the main window drew the frame waited for (once).
-pub fn take_main_frame() -> Option<Instant> {
-    MAIN_DREW.take()
 }
 
 /// The card window's next frame is to be noted.
@@ -192,12 +175,8 @@ mod tests {
 
     #[test]
     fn a_frame_is_noted_only_when_waited_for() {
-        main_frame();
-        assert_eq!(take_main_frame(), None);
-        wait_main_frame();
-        main_frame();
-        assert!(take_main_frame().is_some());
-        assert_eq!(take_main_frame(), None);
+        card_frame();
+        assert_eq!(take_card_frame(), None);
         wait_card_frame();
         card_frame();
         assert!(take_card_frame().is_some());

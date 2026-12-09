@@ -17,12 +17,12 @@ import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settin
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { OmniBar } from "omni.slint";
-import { QuickBar } from "quick.slint";
 import { FaceLook } from "faces.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { CardWindow, CardRow, CardOption, CardBlock } from "card.slint";
+export { QuickWindow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
 
@@ -197,24 +197,7 @@ export component AppWindow inherits Window {
     callback omni-picked(int);
     // The centered bar's field lost the keys while it was open.
     callback omni-blurred();
-    // The quick message bar (Ctrl+Space): open (false while it fades or pinches), left by a send, the label under its
-    // dot, and for the e2e its field, whether it is drawn, its entrance and pinch, and its box.
-    in property <bool> quick-open;
-    in property <bool> quick-sent;
-    in property <string> quick-label;
-    out property <bool> quick-focused: quick.input-has-focus;
-    out property <string> quick-text: quick.text;
-    out property <bool> quick-drawn: quick.visible;
-    out property <float> quick-shown: quick.shown;
-    out property <float> quick-pinched: quick.pinched;
-    out property <length> quick-x: quick.box-x;
-    out property <length> quick-y: quick.box-y;
-    out property <length> quick-w: quick.box-w;
-    out property <length> quick-h: quick.box-h;
-    callback quick-submit(string);
-    callback quick-escape();
-    callback quick-dismissed();
-    callback quick-blurred();
+    // The quick message bar (Ctrl+Space) is drawn in a window of its own (`QuickWindow`, `quick_window.rs`).
     // The history page.
     in property <bool> history-open;
     in property <[HistRow]> history-rows;
@@ -710,9 +693,6 @@ export component AppWindow inherits Window {
     public function focus-omni() { omni.show(root.url); }
     // Ctrl+L with the centered bar open: the keys back in its field, its text selected; text and list stay.
     public function reselect-omni() { omni.reselect(); }
-    // The quick message bar takes the keys, its field empty; or, open already, takes them back, its text kept.
-    public function focus-quick() { quick.show(); }
-    public function refocus-quick() { quick.refocus(); }
     // The tab in front changed: the address field shows its address.
     public function show-address() { bar.show-address(); }
     // Lets the address field go (the page takes the keys back).
@@ -1131,29 +1111,6 @@ export component AppWindow inherits Window {
             move(d) => { root.suggest-move(d); }
             picked(i) => { root.omni-picked(i); }
             blurred => { root.omni-blurred(); }
-            let-go => { keys.focus(); }
-        }
-
-        // The quick message bar, inside the keys' scope too, so the app's chords work from its field.
-        quick := QuickBar {
-            x: 0px;
-            y: 0px;
-            width: root.width;
-            height: root.height;
-            open: root.quick-open;
-            sent: root.quick-sent;
-            label: root.quick-label;
-            covered: root.show-still;
-            bare: root.page-bare;
-            backdrop: root.quick-backdrop;
-            dim-x: page.absolute-position.x;
-            dim-y: page.absolute-position.y;
-            dim-w: page.width;
-            dim-h: page.height;
-            submit(t) => { root.quick-submit(t); }
-            escape => { root.quick-escape(); }
-            dismissed => { root.quick-dismissed(); }
-            blurred => { root.quick-blurred(); }
             let-go => { keys.focus(); }
         }
     }

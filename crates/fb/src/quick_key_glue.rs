@@ -81,6 +81,10 @@ fn on_front_event(e: front_key::Event) {
                     c.quick_keys.plan.dropped();
                 }
                 c.sync_quick_key();
+                if active {
+                    // Back from another app with the quick bar open: its field takes the keys again.
+                    c.quick_main_active();
+                }
             }
         })
     });
@@ -122,7 +126,8 @@ impl Ctl {
             // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
             let front =
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-            let in_front = front as isize == self.hwnd;
+            // The main window, or the quick bar's own window (it holds the keys while it is open).
+            let in_front = front_key::is_ours(front as isize);
             for op in self.quick_keys.plan.step(want.filter(|_| in_front)) {
                 match op {
                     Op::Register(c) => {
@@ -140,7 +145,7 @@ impl Ctl {
         }
     }
 
-    /// The key came from Windows: the bar opens (or its field takes the keys back), as the key does from a page.
+    /// The key came from Windows: the bar opens (or closes, when it is open), as the key does from a page.
     fn quick_key_pressed(&mut self) {
         let Some(app) = self.app.upgrade() else {
             return;
@@ -153,7 +158,7 @@ impl Ctl {
             // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
             let front =
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-            if front as isize != self.hwnd {
+            if !front_key::is_ours(front as isize) {
                 self.sync_quick_key();
                 return;
             }

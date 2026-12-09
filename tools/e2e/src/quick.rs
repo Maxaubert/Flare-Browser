@@ -189,12 +189,51 @@ pub fn backdrop_blur(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// The bar is open and fully drawn in its own window: over the page's still with Blur and Both (backgrounds 2 and
+/// 3), over the live page with Off and Dim.
 fn quick_shown(s: &Value) -> bool {
     let q = &s["quick"];
+    let blur = q["backdrop"].as_i64().unwrap_or(0) >= 2;
+    let phase = if blur { "still" } else { "live" };
     q["state"] == "open"
         && q["drawn"] == true
-        && s["overlay"]["phase"] == "still"
+        && s["overlay"]["phase"] == phase
         && q["shown"].as_f64().unwrap_or(0.0) >= 0.999
+}
+
+/// How many times the page's view was hidden behind a still in this run.
+fn hides(s: &Value) -> usize {
+    s["overlay"]["hides"].as_array().map_or(0, Vec::len)
+}
+
+/// Takes the bar window's shot `name` (its own window, with its alpha) until `done` holds for its state.
+fn quick_shot_until(
+    ctx: &Ctx,
+    run: &mut Run,
+    name: &str,
+    done: impl Fn(&Value) -> bool,
+) -> Result<Value, String> {
+    let path = shots_dir(ctx, run)?.join(format!("{name}.png"));
+    let want = path.to_string_lossy().to_string();
+    let t0 = Instant::now();
+    loop {
+        let s = run.cmd(json!({"do": "quick-snapshot", "path": want}))?;
+        check(
+            s["snapshot"]["error"].is_null() && s["snapshot"]["path"] == want.as_str(),
+            &format!("the bar's shot {name} written ({})", s["snapshot"]),
+            &s,
+        )?;
+        if done(&s) {
+            return Ok(s);
+        }
+        if t0.elapsed() > SETTLE {
+            return Err(format!(
+                "the bar's shot {name} did not show what it should within {SETTLE:?}: {}",
+                s["quick"]
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
 }
 
 fn quick_closed(s: &Value) -> bool {
@@ -235,15 +274,22 @@ const MODES: [&str; 4] = ["off", "dim", "blur", "both"];
 /// Opens the bar through the window's own key path and waits until it is drawn whole (shot `name`).
 fn open_bar(ctx: &Ctx, run: &mut Run, name: &str) -> Result<Value, String> {
     run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
-    shot_until(ctx, run, name, quick_shown)
+    quick_shot_until(ctx, run, name, quick_shown)
 }
 
-/// `quick-bar`: Ctrl+Space through the window's own key path opens the quick message bar over the page's still, with
-/// its field holding the keys, in each of its four backgrounds (picked on the settings card; shots
-/// `quick-bar-off.png`, `-dim`, `-blur`, `-both`): Blur and Both make one blurred still, Off and Dim none. Shift+Enter
-/// makes new lines and the pill grows to 4 lines at most (`quick-bar-lines.png`). Escape and a click outside it close
-/// it and send nothing, and the page is live again. With no session and no stand-in to start (the e2e never starts a
-/// real tool), a send shows the "not running" card and writes nothing. The terminal panel stays closed throughout.
+/// `quick-bar`: Ctrl+Space through the window's own key path opens the quick message bar in its own window, with its
+/// field holding the keys, in each of its four backgrounds (picked on the settings card; shots of the bar's window
+/// `quick-bar-off.png`, `-dim`, `-blur`, `-both`). Off and Dim open over the live page: no still is asked for, the
+/// view never hides, and the bar's first frame goes to the screen in the key's own turn; Dim shows its dim window.
+/// Blur and Both make one blurred still under the bar. The window's pixels carry their alpha (its corner is
+/// see-through, the pill is not), and the open is a dot that expands to the pill (its first frame is the dot). Its
+/// key toggles it: pressed in the bar's own window (Slint's key path) and as the key from Windows (`WM_HOTKEY`), it
+/// closes the bar. Shift+Enter makes new lines and the pill grows to 4 lines at most (`quick-bar-lines.png`). Escape
+/// and a click outside it close it and send nothing, and the page is live again. With no session and no stand-in to
+/// start (the e2e never starts a real tool), a send shows the "not running" card and writes nothing. The terminal
+/// panel stays closed throughout. Each open's times are printed. Only the pill takes the pointer (the window's
+/// shape; nothing once it goes), its hidden window has the main window's scale, and a resize while it is open places
+/// it again.
 pub fn bar(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
         std::fs::write(
@@ -255,6 +301,31 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         front_title(s, "fb-e2e nav 1")
     })?;
     check_park(&s)?;
+    // The bar's window is made ahead, out of sight, under a second after the start: the opens below are the usual
+    // ones (a key in that first second shows the bar once the window is ready).
+    let s = run.wait_for("the bar's window made ahead", WAIT, |s| {
+        s["quick"]["window"]["styled"] == true
+    })?;
+    check(
+        s["quick"]["window"]["shown"] == false
+            && s["quick"]["window"]["presents"] == 1
+            && s["quick"]["window"]["born_hooked"] == 1,
+        &format!(
+            "made ahead hidden by the attributes hook (once), its first frame drawn out of sight ({})",
+            s["quick"]["window"]
+        ),
+        &s,
+    )?;
+    // Its hidden window went to the page area with the main window: it has the main window's scale (both are on one
+    // monitor here; a move to a monitor with another scale is not tested headless).
+    check(
+        s["quick"]["window"]["scale_match"] == true,
+        &format!(
+            "the bar's window has the main window's scale ({} and {})",
+            s["quick"]["window"]["scale"], s["quick"]["window"]["main_scale"]
+        ),
+        &s,
+    )?;
     for (i, mode) in MODES.iter().enumerate() {
         let s = run.cmd(json!({"do": "backdrop", "row": "quick", "index": i}))?;
         check(
@@ -263,27 +334,84 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
             &s,
         )?;
         let before = made(&s);
+        let hid_before = hides(&s);
         let blur = i >= 2;
         run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
-        run.wait_for(
-            &format!("the quick bar over the still ({mode})"),
-            WAIT,
-            |s| {
-                s["quick"]["state"] == "open"
-                    && s["overlay"]["phase"] == "still"
-                    && (!blur || made(s) == before + 1)
-            },
+        run.wait_for(&format!("the quick bar open ({mode})"), WAIT, |s| {
+            s["quick"]["state"] == "open"
+                && (!blur || (s["overlay"]["phase"] == "still" && made(s) == before + 1))
+        })?;
+        let shot = quick_shot_until(ctx, &mut run, &format!("quick-bar-{mode}"), quick_shown)?;
+        check(
+            shot["snapshot"]["corner_alpha"] == 0 && shot["snapshot"]["pill_alpha"] == 255,
+            &format!(
+                "the window's pixels carry their alpha: a see-through corner, an opaque pill ({})",
+                shot["snapshot"]
+            ),
+            &shot,
         )?;
-        let s = shot_until(ctx, &mut run, &format!("quick-bar-{mode}"), quick_shown)?;
+        let s = run.wait_for(&format!("the bar's open timed ({mode})"), WAIT, |s| {
+            s["quick"]["timing"]["done"] == true
+        })?;
+        let steps = &s["quick"]["timing"]["steps"];
         println!(
-            "  {mode}: the bar's open took {}",
-            s["quick"]["timing"]["steps"]
+            "  {mode}: the bar's open took {steps} (a frame costs {} ms)",
+            s["quick"]["window"]["present_ms"]
         );
+        // Its first frame went to its window in the key's own turn, and the open's motion (a dot expanding to the
+        // pill, 200 ms) played after it.
+        let drawn = steps["drawn"].as_u64().unwrap_or(u64::MAX);
+        let open = steps["open"].as_u64().unwrap_or(0);
+        check(
+            drawn <= 30 && steps["shown"].as_u64().is_some_and(|v| v <= 30) && open >= drawn + 150,
+            &format!("the first frame at once, then the open's motion ({mode}: {steps})"),
+            &s,
+        )?;
         check(
             s["quick"]["backdrop"] == i,
             &format!("the bar draws {mode} ({})", s["quick"]["backdrop"]),
             &s,
         )?;
+        let w = &s["quick"]["window"];
+        check(
+            w["window"]["owned"] == true
+                && w["window"]["layered"] == true
+                && w["window"]["visible"] == true
+                && w["window"]["problems"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty),
+            &format!("the bar's window is owned, layered, shown and parked ({w})"),
+            &s,
+        )?;
+        check(
+            w["dim_visible"] == (i == 1 || i == 3),
+            &format!("the dim window only for Dim and Both ({mode}: {w})"),
+            &s,
+        )?;
+        if blur {
+            // The still's cover (and the click guard) came over the page after the bar showed: the bar was raised
+            // over them, its picture on top, then its window, then the dim.
+            check(
+                w["raised_over"] == true,
+                &format!("the bar went over the still's cover ({mode}: {w})"),
+                &s,
+            )?;
+        }
+        if !blur {
+            // Off and Dim: no still was asked for and the view never hid.
+            check(
+                s["overlay"]["phase"] == "live"
+                    && hides(&s) == hid_before
+                    && s["quick"]["timing"]["steps"].get("still").is_none(),
+                &format!(
+                    "opens without a still over the live page ({mode}: phase {}, hides {} then {})",
+                    s["overlay"]["phase"],
+                    hid_before,
+                    hides(&s)
+                ),
+                &s,
+            )?;
+        }
         check(
             s["still_blur"]["wanted"] == blur && (blur || made(&s) == before),
             &format!(
@@ -302,6 +430,25 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
                 &format!("a one-line pill ({b})"),
                 &s,
             )?;
+            // Only the pill takes the pointer: the room above a one-line pill (for more lines) and the glow are the
+            // page's (the window's shape).
+            let hit = &s["quick"]["window"]["hit"];
+            check(
+                hit["shaped"] == true && hit["above_pill"] == false && hit["in_pill"] == true,
+                &format!("the window takes the pointer only on the pill ({hit})"),
+                &s,
+            )?;
+            println!(
+                "  Windows' window at a point above the pill is the bar's: {}; at its middle: {}",
+                hit["from_point_above_is_bar"], hit["from_point_mid_is_bar"]
+            );
+            // Windows' own hit test (it looks at parked windows too, seen 2026-12-09): the bar at the pill's middle,
+            // not above it.
+            check(
+                hit["from_point_mid_is_bar"] == true && hit["from_point_above_is_bar"] == false,
+                &format!("Windows' hit test finds the bar on the pill only ({hit})"),
+                &s,
+            )?;
         }
         if *mode == "both" {
             run.cmd(json!({"do": "type-here", "text": "Find this cheaper"}))?;
@@ -309,10 +456,12 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
                 run.cmd(json!({"do": "chord", "key": "shift+enter"}))?;
                 run.cmd(json!({"do": "type-here", "text": line}))?;
             }
-            let s = shot_until(ctx, &mut run, "quick-bar-lines", |s| {
+            // What is typed reaches the screen: the picture put on it is what Slint draws now.
+            let s = quick_shot_until(ctx, &mut run, "quick-bar-lines", |s| {
                 s["quick"]["text"]
                     .as_str()
                     .is_some_and(|t| t.ends_with("five"))
+                    && s["snapshot"]["on_screen"] == true
             })?;
             let text = s["quick"]["text"].as_str().unwrap_or_default().to_string();
             check(
@@ -335,7 +484,58 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         )?;
         check(sent(&s).is_empty(), "Escape sent nothing", &s)?;
     }
-    // A click outside the bar (on the page's still) closes it.
+    // Its key toggles it (Max, 2026-12-09: "make sure ctrl space closes the bar as well as opening it"), with Off.
+    run.cmd(json!({"do": "backdrop", "row": "quick", "index": 0}))?;
+    open_bar(ctx, &mut run, "quick-bar-toggle")?;
+    run.cmd(json!({"do": "type-here", "text": "a draft"}))?;
+    // Pressed in the bar's own window: Slint's key path, forwarded to the app's chords.
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    let s = run.wait_for("the bar closed by its key", WAIT, quick_closed)?;
+    check(
+        sent(&s).is_empty()
+            && s["quick"]["window"]["shown"] == false
+            && s["quick"]["window"]["last_out"] == "cancel",
+        &format!(
+            "closed by its key, the open played backward, nothing sent, its window hidden ({})",
+            s["quick"]["window"]
+        ),
+        &s,
+    )?;
+    check(
+        s["quick"]["window"]["shape_on"] == false,
+        &format!(
+            "from its close on, nothing of the bar's window takes the pointer ({})",
+            s["quick"]["window"]["hit"]
+        ),
+        &s,
+    )?;
+    // Opened again it is empty (the bar keeps no draft); its key from Windows closes it too.
+    let s = open_bar(ctx, &mut run, "quick-bar-toggle-again")?;
+    check(s["quick"]["text"] == "", "it opens empty again", &s)?;
+    let presses = s["settings"]["quick_key"]["front_presses"]
+        .as_u64()
+        .unwrap_or(0);
+    run.cmd(json!({"do": "front-key"}))?;
+    let s = run.wait_for("the bar closed by the key from Windows", WAIT, quick_closed)?;
+    check(
+        s["settings"]["quick_key"]["front_presses"].as_u64() == Some(presses + 1)
+            && sent(&s).is_empty(),
+        "the key from Windows closed it",
+        &s,
+    )?;
+    // A press while it goes opens it again (from how far it still was).
+    let s = open_bar(ctx, &mut run, "quick-bar-toggle-third")?;
+    let reopens = s["quick"]["window"]["reopens"].as_u64().unwrap_or(0);
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    let s = run.wait_for("open again", WAIT, quick_shown)?;
+    println!(
+        "  a press while it went: reopened {} time(s) from its way out",
+        s["quick"]["window"]["reopens"].as_u64().unwrap_or(0) - reopens
+    );
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed again", WAIT, quick_closed)?;
+    // A click outside the bar (on the page) closes it.
     let s = open_bar(ctx, &mut run, "quick-bar-again")?;
     check(s["quick"]["text"] == "", "it opens empty", &s)?;
     run.cmd(json!({"do": "type-here", "text": "not this"}))?;
@@ -360,6 +560,54 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)?;
+    // The window gets smaller while the bar is open: it follows the page area, narrower and in its new middle. The
+    // card still shows: the bar opens above it.
+    let s = open_bar(ctx, &mut run, "quick-bar-resize")?;
+    let w = &s["quick"]["window"];
+    check(
+        w["z"]["card"].is_null() || w["raised_over"] == true,
+        &format!("the bar opened above the card ({})", w["z"]),
+        &s,
+    )?;
+    let (at, size) = (w["at"].clone(), w["size"].clone());
+    // A page area 440 logical px wide (the window's size is in device px).
+    let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0);
+    let side = s["sidebar"]["now"].as_f64().unwrap_or(0.0);
+    let (w, h) = (
+        ((side + 440.0) * scale).round() as u64,
+        (600.0 * scale).round() as u64,
+    );
+    run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
+    let s = run
+        .wait_for("the open bar followed the smaller page area", WAIT, |s| {
+            let w = &s["quick"]["window"];
+            w["shown"] == true
+                && w["at"] != at
+                && w["size"][0].as_f64().unwrap_or(f64::MAX) < size[0].as_f64().unwrap_or(0.0)
+        })
+        .map_err(|e| {
+            let now = run.state().unwrap_or_default();
+            let w = &now["quick"]["window"];
+            format!(
+                "{}; before: at {at}, size {size}, page {}; after: at {}, size {}, page {}, window {}",
+                e.chars().take(80).collect::<String>(),
+                s["ui"]["page_rect"],
+                w["at"],
+                w["size"],
+                now["ui"]["page_rect"],
+                now["ui"]["window"]
+            )
+        })?;
+    check(
+        s["quick"]["state"] == "open" && s["quick"]["window"]["hit"]["in_pill"] == true,
+        &format!(
+            "still open, its shape on the narrower pill ({})",
+            s["quick"]["window"]["hit"]
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed after the resize", WAIT, quick_closed)?;
     run.quit()
 }
 
@@ -512,7 +760,7 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
     open_bar(ctx, &mut run, "quick-send-ready")?;
     run.cmd(json!({"do": "type-here", "text": SECOND}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
-    let s = shot_until(ctx, &mut run, "quick-send-pinch", |s| {
+    let s = quick_shot_until(ctx, &mut run, "quick-send-pinch", |s| {
         s["quick"]["sent_motion"] == true
     })?;
     check(

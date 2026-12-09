@@ -10,6 +10,10 @@
 //! unregisters the key itself as soon as the window's thread handles its deactivation (`WM_ACTIVATE`), before the app
 //! hears of it. A UI thread that is busy then keeps the key until it pumps its messages again; a press that arrives
 //! after another window came to the front is ignored by the app (it looks which window is in front).
+//!
+//! The quick message bar is a window of its own that takes the keys while it is open ([`install_companion`]): the
+//! main window's deactivation in its favour (`WM_ACTIVATE`'s `lParam` names it) keeps the key, and the bar window's
+//! own deactivation to another app drops it. [`is_ours`] says whether a window in front is one of the two.
 
 /// A key as Windows registers it: its `MOD_*` flags (`MOD_NOREPEAT` included) and its virtual-key code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +126,16 @@ mod os {
     thread_local! {
         /// The app's function for the window procedure's events (one main window per process).
         static SINK: Cell<Option<fn(Event)>> = const { Cell::new(None) };
+        /// The window the key is registered on (the main window), and the one other window of the app that counts as
+        /// it being in front (the quick message bar's own window, which takes the keys while it is open).
+        static MAIN: Cell<isize> = const { Cell::new(0) };
+        static COMPANION: Cell<isize> = const { Cell::new(0) };
+    }
+
+    /// Whether the window `other` (the one being activated as one of ours stops being active) keeps the key: the main
+    /// window or its companion. A null window (another thread's, or none) does not.
+    fn keeps_key(other: isize) -> bool {
+        other != 0 && (other == MAIN.with(Cell::get) || other == COMPANION.with(Cell::get))
     }
 
     unsafe extern "system" fn proc_(
@@ -130,7 +144,7 @@ mod os {
         w: WPARAM,
         l: LPARAM,
         _id: usize,
-        _data: usize,
+        data: usize,
     ) -> LRESULT {
         let sink = SINK.with(Cell::get);
         if msg == WM_HOTKEY && w as i32 == HOTKEY_ID {
@@ -141,13 +155,16 @@ mod os {
         }
         if msg == WM_ACTIVATE {
             let active = (w & 0xFFFF) as u32 != WA_INACTIVE;
-            if !active {
-                // At once, here: another app is in front now and must get the key.
+            // The window going inactive is told which one comes (`l`, null when it is another thread's).
+            let ours = active || keeps_key(l);
+            if !ours {
+                // At once, here: another app is in front now and must get the key. `data` is the main window, where
+                // the key is registered (this procedure runs on it and on its companion).
                 // SAFETY: our own window and id; unregistering a key that is not registered only fails.
-                unsafe { UnregisterHotKey(h, HOTKEY_ID) };
+                unsafe { UnregisterHotKey(data as HWND, HOTKEY_ID) };
             }
             if let Some(f) = sink {
-                f(Event::Active(active));
+                f(Event::Active(ours));
             }
         }
         // SAFETY: the next procedure in the chain, with the same arguments.
@@ -158,8 +175,24 @@ mod os {
     /// procedure: `sink` must not call back into the window synchronously).
     pub fn install(hwnd: isize, sink: fn(Event)) -> bool {
         SINK.with(|s| s.set(Some(sink)));
+        MAIN.with(|m| m.set(hwnd));
         // SAFETY: subclasses a window of this process from its own thread; the procedure is a plain function.
-        unsafe { SetWindowSubclass(hwnd as HWND, Some(proc_), SUBCLASS_ID, 0) != 0 }
+        unsafe { SetWindowSubclass(hwnd as HWND, Some(proc_), SUBCLASS_ID, hwnd as usize) != 0 }
+    }
+
+    /// Names the app's one other window that counts as the app in front (the quick message bar's), and listens on it
+    /// too: while it or the main window is the active window the key stays registered, and when it loses the front to
+    /// another app the key is dropped at once, as for the main window. Call after [`install`].
+    pub fn install_companion(hwnd: isize) -> bool {
+        COMPANION.with(|c| c.set(hwnd));
+        let main = MAIN.with(Cell::get);
+        // SAFETY: as in `install`; the procedure's data is the main window, where the key is registered.
+        unsafe { SetWindowSubclass(hwnd as HWND, Some(proc_), SUBCLASS_ID, main as usize) != 0 }
+    }
+
+    /// Whether `front` (the foreground window) is the app in front for the key: the main window or its companion.
+    pub fn is_ours(front: isize) -> bool {
+        keeps_key(front)
     }
 
     /// Registers the key on the window: false when Windows refused it (another program holds it).
@@ -190,7 +223,7 @@ mod os {
 }
 
 #[cfg(windows)]
-pub use os::{install, post_pressed, register, unregister, vk_of_scan};
+pub use os::{install, install_companion, is_ours, post_pressed, register, unregister, vk_of_scan};
 
 /// The calls against Windows itself, on a message-only window of the test's own thread. The key is one nobody else
 /// uses (Ctrl+Alt+Shift+F24, every modifier flag), never Ctrl+Space: a hot key belongs to the whole session, and the
@@ -293,8 +326,42 @@ mod os_tests {
         unregister(hwnd);
         // SAFETY: as above.
         assert_eq!(unsafe { UnregisterHotKey(h, HOTKEY_ID) }, 0);
-        // SAFETY: our own window.
-        unsafe { DestroyWindow(h) };
+
+        // The quick bar's own window counts as the app in front: the main window giving the front to it keeps the
+        // key; the bar's window losing the front to another app (no window of this thread) drops it.
+        let bar = message_window();
+        assert!(!bar.is_null(), "no second test window");
+        assert!(install_companion(bar as isize), "the bar window's listener");
+        assert!(is_ours(hwnd) && is_ours(bar as isize) && !is_ours(0) && !is_ours(12345));
+        assert!(register(hwnd, combo), "registered again");
+        // SAFETY: sends to our own windows on their own thread.
+        unsafe { SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, bar as isize) };
+        // SAFETY: our own window and id; it is registered again right after.
+        let kept = unsafe { UnregisterHotKey(h, HOTKEY_ID) } != 0;
+        assert!(
+            kept,
+            "the key was dropped as the bar's window took the front"
+        );
+        assert!(register(hwnd, combo), "registered again");
+        // SAFETY: as above.
+        unsafe { SendMessageW(bar, WM_ACTIVATE, WA_INACTIVE as usize, 0) };
+        // SAFETY: as above.
+        let was_there = unsafe { UnregisterHotKey(h, HOTKEY_ID) } != 0;
+        assert!(
+            !was_there,
+            "the key stayed as the bar's window lost the front"
+        );
+        let seen = SEEN.with(|s| s.borrow().clone());
+        assert_eq!(
+            seen[seen.len() - 2..],
+            [Event::Active(true), Event::Active(false)],
+            "the main window giving way to the bar is still the app in front"
+        );
+        // SAFETY: our own windows.
+        unsafe {
+            DestroyWindow(bar);
+            DestroyWindow(h);
+        }
     }
 
     #[test]

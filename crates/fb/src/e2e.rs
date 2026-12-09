@@ -306,6 +306,10 @@ pub enum Cmd {
     /// The quick message key as Windows hands it to the window in front (its `WM_HOTKEY`, posted to the window:
     /// `fb_win::front_key`; a real hot key cannot be pressed on the e2e's hidden desktop).
     FrontKey,
+    /// A click outside the open quick bar by Windows' activation (real focus only): a button held for a moment and the
+    /// main window made the active one (`Ctl::quick_click_outside_e2e`; no real input, which would reach the person's
+    /// desktop).
+    QuickClickOutside,
     /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
     /// when given, its command field's text, as their callbacks run (PR 28).
     TermStart {
@@ -340,6 +344,8 @@ pub enum Cmd {
     },
     /// The corner card's window as Slint draws it, written as a PNG to `path`.
     CardSnapshot(String),
+    /// The quick message bar's window as Slint draws it (with its alpha), written as a PNG to `path`.
+    QuickSnapshot(String),
     /// A picture of the front page with the glow at `level` percent and, when `pointer` is given (CSS px of the
     /// page), Claude's pointer there with its label, written as a PNG to `path` (PR 25: the look is checked by eye
     /// from these; the e2e window is off the screen, so the app draws the picture itself from the page's still and
@@ -656,6 +662,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "term-key-reset" => Cmd::TermKeyReset,
         "quick-key-reset" => Cmd::QuickKeyReset,
         "front-key" => Cmd::FrontKey,
+        "quick-click-outside" => Cmd::QuickClickOutside,
         "term-start" => Cmd::TermStart {
             index: i32::try_from(v["index"].as_i64()?)
                 .ok()
@@ -691,6 +698,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             text: v["text"].as_str().unwrap_or_default().to_string(),
         },
         "card-snapshot" => Cmd::CardSnapshot(v["path"].as_str()?.to_string()),
+        "quick-snapshot" => Cmd::QuickSnapshot(v["path"].as_str()?.to_string()),
         "detached-pointer" => Cmd::DetachedPointer {
             x: i32::try_from(v["x"].as_i64().unwrap_or(0)).ok()?,
             y: i32::try_from(v["y"].as_i64().unwrap_or(0)).ok()?,
@@ -1893,6 +1901,10 @@ mod tests {
         assert_eq!(
             parse_cmd(r#"{"id":8,"do":"front-key"}"#),
             Some((8, Cmd::FrontKey))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"quick-click-outside"}"#),
+            Some((9, Cmd::QuickClickOutside))
         );
         assert_eq!(
             parse_cmd(r#"{"id":4,"do":"detached-pointer","x":10,"y":20,"hover":true}"#),

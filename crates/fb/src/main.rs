@@ -40,6 +40,7 @@ mod quick_key_glue;
 mod quick_prefs;
 mod quick_send;
 mod quick_stamps;
+mod quick_window;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
 #[cfg(test)]
@@ -301,9 +302,9 @@ fn window_attributes(
     } else {
         attributes
     };
-    // The corner card (`card_glue`): shown without activation, no taskbar button, born off every screen (it is made
-    // ahead of its first card and placed when it shows).
-    let attributes = if card_glue::take_card_next() {
+    // The corner card (`card_glue`) and the quick bar's window (`quick_window`): shown without activation, no taskbar
+    // button, born off every screen (each is made ahead of its first use and placed when it shows).
+    let attributes = if card_glue::take_card_next() || quick_window::take_quick_next() {
         attributes
             .with_active(false)
             .with_skip_taskbar(true)
@@ -562,6 +563,8 @@ struct Ctl {
     quick_keys: quick_key_glue::QuickKeyUi,
     /// The corner card's window (`card_glue`): the quick message's replies, questions and notices.
     card: card_glue::CardUi,
+    /// The quick message bar's own window over the live page (`quick_window`).
+    qwin: quick_window::QuickWin,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
     front: Option<String>,
     /// The last e2e command done.
@@ -851,7 +854,7 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusQuick => self.focus_quick(true),
-                UiAct::RefocusQuick => self.focus_quick(false),
+                UiAct::CloseQuick => self.quick_close(),
                 UiAct::QuickSend(text) => {
                     self.quick_send(&text);
                 }
@@ -1230,6 +1233,8 @@ impl Ctl {
         match click_guard::ClickGuard::show(self.hwnd, area) {
             Ok(g) => {
                 self.click_guard = Some(g);
+                // The quick bar (Blur, Both) stays over the guard.
+                self.raise_quick_window();
                 self.write_state();
             }
             Err(why) => log::warn!("the page area's click guard could not show: {why}"),
@@ -1751,6 +1756,8 @@ impl Ctl {
             let covered = match cover {
                 Ok(c) => {
                     self.cover = Some(c);
+                    // The quick bar (Blur, Both) stays over the still's cover.
+                    self.raise_quick_window();
                     true
                 }
                 Err(why) => {
@@ -1782,7 +1789,7 @@ impl Ctl {
         app.set_show_still(show_still);
         app.set_page_bare(self.cover.is_none());
         app.set_omni_open(v.omni);
-        self.show_quick(&app, v.quick);
+        self.sync_quick_window();
         self.stamp_bar();
         app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
         self.show_find_and_downloads(&app, &v);
@@ -2602,10 +2609,12 @@ impl Ctl {
                 }
             }
             Cmd::TypeHere(text) => {
-                // Into the window that holds the keys: the detached terminal's while it is out.
-                let target = match self.term.window.as_ref() {
-                    Some(w) => w.window(),
-                    None => app.window(),
+                // Into the window that holds the keys: the quick bar's while it is open, the detached terminal's while
+                // it is out.
+                let target = match (self.quick_keys_window(), self.term.window.as_ref()) {
+                    (Some(q), _) => q,
+                    (None, Some(w)) => w.window(),
+                    (None, None) => app.window(),
                 };
                 for c in text.chars() {
                     key_event_in(target, slint::SharedString::from(c.to_string()));
@@ -2619,9 +2628,10 @@ impl Ctl {
                     "enter" => Key::Return,
                     _ => Key::Escape,
                 };
-                let target = match self.term.window.as_ref() {
-                    Some(w) => w.window(),
-                    None => app.window(),
+                let target = match (self.quick_keys_window(), self.term.window.as_ref()) {
+                    (Some(q), _) => q,
+                    (None, Some(w)) => w.window(),
+                    (None, None) => app.window(),
                 };
                 key_event_in(target, slint::SharedString::from(k));
             }
@@ -2863,6 +2873,7 @@ impl Ctl {
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
             Cmd::TermKeyReset => self.term_key_reset(),
             Cmd::QuickKeyReset => self.quick_key_reset(),
+            Cmd::QuickClickOutside => self.quick_click_outside_e2e(),
             Cmd::FrontKey => {
                 if !self.post_quick_key() {
                     log::warn!("e2e: the quick message key's message could not be posted");
@@ -2898,6 +2909,7 @@ impl Ctl {
             }
             Cmd::CardPress { what, n, text } => self.card_press(&what, n, &text),
             Cmd::CardSnapshot(path) => self.snapshot = self.card_snapshot(Path::new(&path)),
+            Cmd::QuickSnapshot(path) => self.snapshot = self.quick_snapshot(Path::new(&path)),
             Cmd::FaceLook(on) => {
                 app.set_face_look(on);
                 self.sync();
@@ -2909,8 +2921,14 @@ impl Ctl {
                 };
             }
             Cmd::Chord { key, detached } => {
-                let target = match (detached, self.term.window.as_ref()) {
-                    (true, Some(w)) => w.window(),
+                // The quick bar's window has the keys while it is open: its own key closes it from there.
+                let target = match (
+                    detached,
+                    self.term.window.as_ref(),
+                    self.quick_keys_window(),
+                ) {
+                    (true, Some(w), _) => w.window(),
+                    (_, _, Some(q)) => q,
                     _ => app.window(),
                 };
                 if let Some(parts) = e2e::chord_parts(&key) {
@@ -2987,6 +3005,11 @@ impl Ctl {
                         fb_win::page_key::release(&p);
                     });
                 }
+            }
+            Cmd::ClickPage if self.shell.quick() == shell::Omni::Open => {
+                // The quick bar is a window of its own over the page: a click on the page reaches the page's view (a
+                // child window the e2e never clicks into), so the handler a real click outside runs is called.
+                self.quick_close_outside();
             }
             Cmd::ClickPage => {
                 let r = page_rect(&app);
@@ -3565,7 +3588,6 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
         match ev {
             WindowEvent::RedrawRequested => {
                 still_cover::frame_began();
-                quick_stamps::main_frame();
                 if step_slide(false) {
                     w.with_winit_window(|ww| ww.request_redraw());
                 }
@@ -3584,8 +3606,9 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
-                    // The corner card follows the page area.
+                    // The corner card and the quick bar follow the page area.
                     c.place_card();
+                    c.place_quick_window();
                 });
             }
             WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
@@ -3601,6 +3624,8 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
+                    // The quick bar's window (hidden or open) goes with the page area to its monitor.
+                    c.place_quick_window();
                 });
                 if let Some(st) = reapply.take(Instant::now())
                     && !w.is_maximized()
@@ -3808,6 +3833,20 @@ fn wire_tabs(app: &AppWindow) {
     });
 }
 
+/// A key the quick bar's field did not take, from its own window: true when it is one of the app's chords, which then
+/// acts as from the main window's widgets (its own key closes the bar; Ctrl+L, Ctrl+T and the rest close it and act).
+fn window_chord(text: &str, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> bool {
+    let Some(vk) = slint_vk(text, ctrl) else {
+        return false;
+    };
+    let key = Key::new(vk, ctrl, shift, alt);
+    if !Shell::takes_key(&key) {
+        return false;
+    }
+    with_ctl(move |c| c.slint_key(vk, (ctrl, shift, alt), repeat));
+    true
+}
+
 /// The star, the suggestions, the history page and the bookmarks.
 fn wire_records(app: &AppWindow) {
     app.on_typed(|text| {
@@ -3850,7 +3889,6 @@ fn wire_records(app: &AppWindow) {
     app.on_omni_escape(close);
     app.on_omni_dismissed(close);
     app.on_omni_blurred(|| with_ctl(Ctl::omni_blurred));
-    quick_glue::wire_quick(app);
     app.on_omni_picked(|i| {
         with_ctl(move |c| {
             let i = row_index(i);
@@ -4489,6 +4527,7 @@ fn start(
         quick: quick_glue::QuickUi::new(),
         quick_keys,
         card: card_glue::CardUi::new(profile),
+        qwin: quick_window::QuickWin::new(),
         front: None,
         cmd_done: 0,
         store,
@@ -4664,6 +4703,8 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.helper_tick();
                 // The corner card: its place, its time, a click on the page.
                 c.card_tick();
+                // The quick bar's window, made ahead.
+                c.quick_win_tick();
                 c.stamp_bar();
                 if c.shell.tick(Instant::now()) {
                     c.sync();

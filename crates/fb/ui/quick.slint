@@ -1,16 +1,21 @@
 // The quick message bar (docs/quick-message.md 2.2; the look is docs/mockups/2026-12-08-quick-send-flow.html, Max's
 // picks of 2026-12-08): Ctrl+Space opens a pill at the foot of the page area with a rainbow ring and a soft purple
 // glow, the same for every AI. Type, Enter: the text goes to the AI session in the terminal panel, which stays closed.
-// Shift+Enter is a new line (the pill grows to 4 lines, then scrolls). Escape or a click outside closes it.
+// Shift+Enter is a new line (the pill grows to 4 lines, then scrolls). Escape, a click outside or its key again
+// closes it.
 //
-// As the centered bar (`omni.slint`), it shows only once the page is covered by its still (`covered`). It opens by
-// "Unfold" (the pill grows from its middle, the field fades in) and a send leaves by "Pinch to a dot" (the pill narrows
-// to a dot, which lights up, shrinks and fades; "Queued" shows under it when the AI is busy). Escape fades it back to
-// its middle. Without Windows' animation effects there is no motion.
+// It is drawn in a window of its own (`QuickWindow`, `quick_window.rs`) over the live page: a layered window whose
+// pixels are this window's snapshot with its alpha, so the pill's round ends and its glow sit on the page itself and
+// no still of the page is needed (Max, 2026-12-09: "ctrl space has a startup time, fix that so its more responsive").
+//
+// Its motions are stepped by the window's code (each step a new snapshot), not by Slint's animations: the window is
+// shown by its own pixels, so a frame is drawn exactly when it is put on the screen. Opening, a dot expands to the pill
+// (`o-*`, the reverse of the pinch: Max, "id like it to animate the opposite way of how it closes so expanding out");
+// a cancel plays the same backward; a send pinches to a dot (`pinch`, `said`).
 //
 // The software renderer draws a gradient in a rounded box with square corners, so the ring is four corner arcs (SVG,
 // drawn by resvg) joined by straight gradient strips: the pill can take any width and height.
-import { Theme, Px, Motion } from "theme.slint";
+import { Theme, Px } from "theme.slint";
 
 export global QuickLook {
     // The pill's widest, its height on one line, how far it sits above the page area's foot, a line's height and the
@@ -20,6 +25,9 @@ export global QuickLook {
     out property <length> foot: 26px;
     out property <length> line-h: 20px;
     out property <int> max-lines: 4;
+    // The room around the pill in its window for the glow (each side) and above it.
+    out property <length> side: 24px;
+    out property <length> top: 24px;
     // The ring's colours where its parts meet (the corner arcs' SVGs end in the same colours).
     out property <color> left: #ffa64a;
     out property <color> right: #a964ff;
@@ -70,85 +78,52 @@ component Ring inherits Rectangle {
 }
 
 export component QuickBar inherits Rectangle {
-    // The bar is open (false while it fades out or pinches), the page is covered by its still (it may show now), and
-    // the bar left by a send (it pinches to a dot instead of fading).
+    // The bar is open (false while it goes), and it left by a send (it pinches to a dot instead of folding back).
     in property <bool> open;
-    in property <bool> covered;
-    // No cover window is over the page area any more (the still's own cover went): what the bar draws is seen.
-    in property <bool> bare: true;
     in property <bool> sent;
     // What shows under the dot as it goes ("Queued", or nothing).
     in property <string> label;
     in-out property <string> text;
-    // The page area (window coordinates): the bar sits at its foot, and it dims behind the bar.
-    in property <length> dim-x;
-    in property <length> dim-y;
-    in property <length> dim-w;
-    in property <length> dim-h;
-    // What it draws over the page behind it: 0 off (the default), 1 dim, 2 blur, 3 both (`backdrop_prefs.rs`).
-    in property <int> backdrop: 0;
+    // How far the open has come, as the window steps it (`quick_window::open_look`): the pill's share of its full
+    // width (0: a dot), the dot's size and light, the pill's opacity and its content's. A cancel steps them back.
+    in property <float> o-wide: 1;
+    in property <float> o-dot: 1;
+    in property <float> o-lit: 0;
+    in property <float> o-alpha: 1;
+    in property <float> o-content: 1;
+    // The pinch after a send, 0 to 1 over its 360 ms, and the label's own beat (0 to 1 over 1 s), stepped by the window.
+    in property <float> pinch;
+    in property <float> said;
     out property <bool> input-has-focus: input.has-focus;
-    // The pill's box in the window and how far its entrance and its pinch have come (1: fully shown, fully gone), for
-    // the e2e.
-    out property <length> box-x: pill.absolute-position.x;
-    out property <length> box-y: pill.absolute-position.y;
+    // The pill's box in the window, for the e2e.
+    out property <length> box-x: pill.x;
+    out property <length> box-y: pill.y;
     out property <length> box-w: pill.width;
     out property <length> box-h: pill.height;
-    out property <float> shown: root.grow;
-    out property <float> pinched: root.pinch;
+    // The pill's box once fully open (its lines as typed so far): the only part of the window that takes the pointer
+    // (`quick_window.rs` gives the window that shape, so the page above and around the pill gets its clicks, wheel
+    // and hover).
+    out property <length> full-x: (root.width - root.full-w) / 2;
+    out property <length> full-y: root.foot-y - root.full-h;
+    out property <length> full-width: root.full-w;
+    out property <length> full-height: root.full-h;
     callback submit(string);
     callback escape();
-    // A click outside the bar.
+    // A click on the bar's window outside the pill (only the corners of the pill's box outside its round ends: the
+    // window's shape is that box).
     callback dismissed();
-    // Its field lost the keys while it is open: the window decides whether that closes it.
-    callback blurred();
-    // It closed with the keys still in its field: the window takes them, so the hidden field holds none.
-    callback let-go();
+    // A key the field does not take: true when it was one of the app's chords (the main window's key handler).
+    callback key(string, bool, bool, bool, bool) -> bool;
     // Opens empty, the keys in its field.
     public function show() {
         root.text = "";
         root.scroll = 0px;
         input.focus();
     }
-    // Open already (Ctrl+Space again): the keys come back to its field; its text stays.
+    // Open already: the keys come back to its field; its text stays.
     public function refocus() {
         input.focus();
     }
-
-    changed open => {
-        if (!root.open && input.has-focus) {
-            root.let-go();
-        }
-    }
-
-    // 0: gone, 1: fully shown. It heads for 1 once the page's still covers the page, and back to 0 on a close by
-    // Escape; a send keeps it at 1 while the pinch plays. Before the still covers the page nothing of it can be seen
-    // (the page's view is above it), so it moves at once then: a reopen starts from nothing.
-    // While the still's own cover window is still over the page area (`bare` false) the bar waits part way open (0.4,
-    // set at once: nothing of it is seen yet), and in the frame the cover goes it unfolds the rest in 150 ms on a sharp
-    // ease-out. So its first seen frame is already a pill (full opacity, 40 % of its width), its text and caret show
-    // about 20 ms later, and it is all but open (90 %) about 45 ms after the cover went (Max, 2026-12-09: "the open
-    // animation doesnt look nice ... it isnt super responsive"). Before, the whole unfold played under the cover and
-    // read as a jump; waiting for the cover and then playing it all (220 ms) was seen but slower.
-    property <float> grow: root.sent ? 1 : root.open && root.covered ? (root.bare ? 1 : 0.4) : 0;
-    animate grow {
-        duration: !root.covered || !root.bare || root.sent || Motion.reduce ? 0ms : root.open ? 150ms : 140ms;
-        easing: root.open ? cubic-bezier(0.22, 1, 0.36, 1) : cubic-bezier(0.4, 0, 1, 1);
-    }
-    // The pinch after a send: 0 to 1 in about 360 ms (see the parts below).
-    property <float> pinch: root.sent ? 1 : 0;
-    animate pinch {
-        duration: root.sent && root.covered && !Motion.reduce ? 360ms : 0ms;
-        easing: linear;
-    }
-    // The label's own beat after a send: in, held, out (longer than the pinch; the window waits for it).
-    property <float> said: root.sent && root.label != "" ? 1 : 0;
-    animate said {
-        duration: root.sent && root.covered && !Motion.reduce ? 1000ms : 0ms;
-        easing: linear;
-    }
-    // Made always (its field keeps the keys from the first moment), drawn only while open, fading or pinching.
-    visible: root.open || (root.sent ? root.pinch < 0.999 || (root.label != "" && root.said < 0.999) : root.grow > 0.001);
 
     // The pinch's parts: the content goes first, the pill narrows to a dot, the dot lights up, then shrinks and fades.
     property <float> content-out: min(1, root.pinch / 0.3);
@@ -158,46 +133,35 @@ export component QuickBar inherits Rectangle {
     pure function ease-in-out(t: float) -> float {
         return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
     }
-    // How much of the page's dim shows: with the bar's entrance, and out with the pinch.
-    property <float> dim-share: root.sent ? 1 - root.content-out : root.grow;
 
-    // A click on the page area outside the bar closes it. The window's chrome stays outside it and takes its own
-    // clicks. Only while the bar shows: a bar on its way out takes no clicks from the window under it.
+    // A click in the window outside the pill closes it. The window's shape is the pill's box, so only that box's
+    // corners outside the round ends get here; a click on the glow or above the pill goes to the page.
     TouchArea {
-        x: root.dim-x;
-        y: root.dim-y;
-        width: root.dim-w;
-        height: root.dim-h;
-        enabled: root.open && root.covered;
+        enabled: root.open;
         clicked => {
             if (root.open) {
                 root.dismissed();
             }
         }
     }
-    // Dim and Both of the settings page's "Quick message bar background" (Blur is the still itself, blurred by the
-    // window; Off draws nothing).
-    Rectangle {
-        x: root.dim-x;
-        y: root.dim-y;
-        width: root.dim-w;
-        height: root.dim-h;
-        background: #000000.with-alpha((root.backdrop == 1 || root.backdrop == 3 ? 0.32 : 0) * root.dim-share);
-    }
 
-    // The pill's size: its full width (narrower on a small page area), its height from its lines.
-    property <length> full-w: max(QuickLook.h, min(QuickLook.max-w, root.dim-w - 48px));
+    // The pill's size: its full width (the window is made that wide plus the glow's room), its height from its lines.
+    property <length> full-w: max(QuickLook.h, root.width - 2 * QuickLook.side);
     property <length> text-h: min(max(QuickLook.line-h, input.preferred-height), QuickLook.line-h * QuickLook.max-lines);
     property <length> full-h: max(QuickLook.h, root.text-h + 32px);
-    // The unfold grows it from a dot in its middle; the pinch narrows it back to one.
-    property <length> open-w: QuickLook.h + (root.full-w - QuickLook.h) * root.grow;
-    property <length> pill-w: root.open-w - (root.open-w - QuickLook.h) * root.narrow;
-    property <length> pill-h: root.sent ? QuickLook.h + (root.full-h - QuickLook.h) * (1 - root.narrow) : root.full-h;
-    property <float> pill-opacity: root.sent ? 1 - root.vanish : min(1, root.grow * 2.5);
-    // Where the pill's middle and foot sit; as it unfolds it also rises the last few px to its place.
-    property <length> mid-x: root.dim-x + root.dim-w / 2;
-    property <length> rise: root.sent ? 0px : 10px * (1 - root.grow);
-    property <length> foot-y: root.dim-y + root.dim-h - QuickLook.foot + root.rise;
+    // The open grows it out of a dot in its middle; the pinch narrows it back to one.
+    property <length> open-w: QuickLook.h + (root.full-w - QuickLook.h) * root.o-wide;
+    property <length> pill-w: root.sent ? root.full-w - (root.full-w - QuickLook.h) * root.narrow : root.open-w;
+    property <length> pill-h: root.sent ? QuickLook.h + (root.full-h - QuickLook.h) * (1 - root.narrow)
+        : QuickLook.h + (root.full-h - QuickLook.h) * root.o-wide;
+    property <float> pill-opacity: root.sent ? 1 - root.vanish : root.o-alpha;
+    // The dot: lit in the pinch as the pill becomes round, then it shrinks and fades; in the open it is where the bar
+    // starts, a small lit dot that grows to the pill's height and goes out as the pill widens.
+    property <float> dot-lit: root.sent ? root.lit : root.o-lit;
+    property <length> dot-s: root.sent ? QuickLook.h * (1 - root.vanish * 0.9) : QuickLook.h * root.o-dot;
+    // Where the pill's middle and foot sit.
+    property <length> mid-x: root.width / 2;
+    property <length> foot-y: root.height - QuickLook.foot;
 
     // The soft purple glow under the pill, drawn as layers (the software renderer draws no blur).
     for layer[i] in [
@@ -212,7 +176,7 @@ export component QuickBar inherits Rectangle {
         width: pill.width + layer.grow * 2;
         height: pill.height + layer.grow * 2;
         border-radius: QuickLook.h / 2 + layer.grow;
-        background: QuickLook.glow.with-alpha(layer.alpha * root.pill-opacity * (1 - root.lit));
+        background: QuickLook.glow.with-alpha(layer.alpha * root.pill-opacity * (1 - root.dot-lit));
     }
     pill := Rectangle {
         width: Px.snap(root.pill-w);
@@ -230,13 +194,13 @@ export component QuickBar inherits Rectangle {
             width: parent.width;
             height: parent.height;
         }
-        // The content: the mark, the field and the send button. It fades in late in the unfold, and squeezes out
-        // first in the pinch.
+        // The content: the mark, the field and the send button. It fades in at the end of the open, and squeezes
+        // out first in the pinch.
         content := Rectangle {
             width: parent.width;
             height: parent.height;
             clip: true;
-            opacity: root.sent ? 1 - root.content-out : max(0, min(1, (root.grow - 0.4) / 0.3));
+            opacity: root.sent ? 1 - root.content-out : root.o-content;
             Image {
                 x: Px.snap(18px);
                 y: Px.snap((QuickLook.h - 18px) / 2);
@@ -247,13 +211,12 @@ export component QuickBar inherits Rectangle {
             field := Rectangle {
                 x: Px.snap(47px);
                 y: Px.snap((parent.height - root.text-h) / 2);
-                width: max(0px, parent.width - self.x - 32px - 21px);
+                width: max(0px, root.full-w - self.x - 32px - 21px);
                 height: root.text-h;
                 clip: true;
                 FocusScope {
                     capture-key-pressed(event) => {
-                        // Closed: the keys do nothing more here (a guard only: `let-go` takes the keys from the field
-                        // as it closes).
+                        // Closed: the keys do nothing more here.
                         if (!root.open) {
                             return accept;
                         }
@@ -266,6 +229,11 @@ export component QuickBar inherits Rectangle {
                         }
                         if (event.text == Key.Escape) {
                             root.escape();
+                            return accept;
+                        }
+                        // The app's chords (its own key: it closes the bar; Ctrl+L, Ctrl+T and the rest) go to the
+                        // main window's handler, as from its own widgets.
+                        if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
                             return accept;
                         }
                         reject
@@ -289,11 +257,6 @@ export component QuickBar inherits Rectangle {
                                 root.scroll = -p.y;
                             } else if (p.y + QuickLook.line-h + root.scroll > field.height) {
                                 root.scroll = field.height - p.y - QuickLook.line-h;
-                            }
-                        }
-                        changed has-focus => {
-                            if (!self.has-focus && root.open) {
-                                root.blurred();
                             }
                         }
                     }
@@ -347,15 +310,14 @@ export component QuickBar inherits Rectangle {
                 }
             }
         }
-        // The dot the pinch ends in: it lights up as the pill becomes round, then shrinks and fades.
+        // The dot the bar starts from and the pinch ends in.
         Image {
-            property <length> s: QuickLook.h * (1 - root.vanish * 0.9);
-            x: (parent.width - self.s) / 2;
-            y: (parent.height - self.s) / 2;
-            width: self.s;
-            height: self.s;
-            visible: root.sent && root.lit > 0;
-            opacity: root.lit;
+            x: (parent.width - root.dot-s) / 2;
+            y: (parent.height - root.dot-s) / 2;
+            width: root.dot-s;
+            height: root.dot-s;
+            visible: root.dot-lit > 0;
+            opacity: root.dot-lit;
             source: @image-url("quick/dot.svg");
         }
     }
@@ -374,4 +336,69 @@ export component QuickBar inherits Rectangle {
     }
     // How far the field's text is scrolled up (more than 4 lines).
     property <length> scroll: 0px;
+}
+
+// The bar's own window: borderless, see-through (its pixels go to Windows with their alpha), owned by the main window
+// and placed over the page area's foot. Its size is the pill's full width plus the glow's room, by the pill's tallest
+// (4 lines) plus the room above it and the foot below.
+export component QuickWindow inherits Window {
+    title: "Flare Browser quick message";
+    no-frame: true;
+    background: transparent;
+    default-font-family: Theme.font-ui;
+    in property <bool> open;
+    in property <bool> sent;
+    in property <string> label;
+    in-out property <string> text <=> bar.text;
+    in property <float> o-wide;
+    in property <float> o-dot;
+    in property <float> o-lit;
+    in property <float> o-alpha;
+    in property <float> o-content;
+    in property <float> pinch;
+    in property <float> said;
+    out property <bool> focused: bar.input-has-focus;
+    out property <length> box-x: bar.box-x;
+    out property <length> box-y: bar.box-y;
+    out property <length> box-w: bar.box-w;
+    out property <length> box-h: bar.box-h;
+    out property <length> full-x: bar.full-x;
+    out property <length> full-y: bar.full-y;
+    out property <length> full-w: bar.full-width;
+    out property <length> full-h: bar.full-height;
+    // The pill's round ends' size (its height on one line).
+    out property <length> round: QuickLook.h;
+    // The window's height (logical px): the room above the pill, the pill at 4 lines, the foot below it. Its width is
+    // the pill's full width plus the glow's room on each side (`side`), set by the window's code.
+    out property <length> tallest: QuickLook.top + QuickLook.line-h * QuickLook.max-lines + 32px + QuickLook.foot;
+    out property <length> side: QuickLook.side;
+    out property <length> max-w: QuickLook.max-w;
+    out property <float> scale: 1px / 1phx;
+    changed scale => { Px.scale = root.scale; }
+    init => { Px.scale = root.scale; }
+    callback submit(string);
+    callback escape();
+    callback dismissed();
+    callback key(string, bool, bool, bool, bool) -> bool;
+    public function show-bar() { bar.show(); }
+    public function refocus() { bar.refocus(); }
+
+    bar := QuickBar {
+        width: root.width;
+        height: root.height;
+        open: root.open;
+        sent: root.sent;
+        label: root.label;
+        o-wide: root.o-wide;
+        o-dot: root.o-dot;
+        o-lit: root.o-lit;
+        o-alpha: root.o-alpha;
+        o-content: root.o-content;
+        pinch: root.pinch;
+        said: root.said;
+        submit(t) => { root.submit(t); }
+        escape => { root.escape(); }
+        dismissed => { root.dismissed(); }
+        key(t, c, s, a, r) => { return root.key(t, c, s, a, r); }
+    }
 }

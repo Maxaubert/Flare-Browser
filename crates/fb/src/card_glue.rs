@@ -81,8 +81,8 @@ enum Mode {
 /// The card window's part of the controller.
 pub struct CardUi {
     window: Option<CardWindow>,
-    /// Its HWND, once winit made it and it was styled.
-    hwnd: Option<isize>,
+    /// Its HWND, once winit made it and it was styled (the quick bar keeps above it).
+    pub(crate) hwnd: Option<isize>,
     /// It shows (its HWND is visible, or it will be once made).
     shown: bool,
     mode: Mode,
@@ -487,6 +487,8 @@ impl Ctl {
                         // SAFETY: our own window.
                         unsafe { ShowWindow(h as HWND, SW_SHOWNOACTIVATE) };
                     }
+                    // An open quick bar stays above it.
+                    self.raise_quick_window();
                 }
                 None => {
                     // Its window was made a moment ago (before the first tick could make it early): no motion, fully
@@ -786,6 +788,8 @@ impl Ctl {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                 );
             }
+            // An open quick bar stays above it.
+            self.raise_quick_window();
         }
     }
 
