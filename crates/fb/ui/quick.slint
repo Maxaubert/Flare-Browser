@@ -100,9 +100,17 @@ export component QuickBar inherits Rectangle {
     out property <length> box-y: pill.y;
     out property <length> box-w: pill.width;
     out property <length> box-h: pill.height;
+    // The pill's box once fully open (its lines as typed so far): the only part of the window that takes the pointer
+    // (`quick_window.rs` gives the window that shape, so the page above and around the pill gets its clicks, wheel
+    // and hover).
+    out property <length> full-x: (root.width - root.full-w) / 2;
+    out property <length> full-y: root.foot-y - root.full-h;
+    out property <length> full-width: root.full-w;
+    out property <length> full-height: root.full-h;
     callback submit(string);
     callback escape();
-    // A click on the bar's window outside the pill (its glow).
+    // A click on the bar's window outside the pill (only the corners of the pill's box outside its round ends: the
+    // window's shape is that box).
     callback dismissed();
     // A key the field does not take: true when it was one of the app's chords (the main window's key handler).
     callback key(string, bool, bool, bool, bool) -> bool;
@@ -126,7 +134,8 @@ export component QuickBar inherits Rectangle {
         return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
     }
 
-    // A click in the window outside the pill (on its glow, the only other pixels that take clicks) closes it.
+    // A click in the window outside the pill closes it. The window's shape is the pill's box, so only that box's
+    // corners outside the round ends get here; a click on the glow or above the pill goes to the page.
     TouchArea {
         enabled: root.open;
         clicked => {
@@ -353,6 +362,12 @@ export component QuickWindow inherits Window {
     out property <length> box-y: bar.box-y;
     out property <length> box-w: bar.box-w;
     out property <length> box-h: bar.box-h;
+    out property <length> full-x: bar.full-x;
+    out property <length> full-y: bar.full-y;
+    out property <length> full-w: bar.full-width;
+    out property <length> full-h: bar.full-height;
+    // The pill's round ends' size (its height on one line).
+    out property <length> round: QuickLook.h;
     // The window's height (logical px): the room above the pill, the pill at 4 lines, the foot below it. Its width is
     // the pill's full width plus the glow's room on each side (`side`), set by the window's code.
     out property <length> tallest: QuickLook.top + QuickLook.line-h * QuickLook.max-lines + 32px + QuickLook.foot;

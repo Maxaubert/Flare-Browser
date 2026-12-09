@@ -2873,6 +2873,7 @@ impl Ctl {
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
             Cmd::TermKeyReset => self.term_key_reset(),
             Cmd::QuickKeyReset => self.quick_key_reset(),
+            Cmd::QuickClickOutside => self.quick_click_outside_e2e(),
             Cmd::FrontKey => {
                 if !self.post_quick_key() {
                     log::warn!("e2e: the quick message key's message could not be posted");
@@ -3623,6 +3624,8 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
+                    // The quick bar's window (hidden or open) goes with the page area to its monitor.
+                    c.place_quick_window();
                 });
                 if let Some(st) = reapply.take(Instant::now())
                     && !w.is_maximized()

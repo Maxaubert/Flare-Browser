@@ -146,6 +146,98 @@ fn toggles_closed(run: &mut Run, how: Value, case: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A click outside the bar as Windows sees it: a button held and the main window made the active one, so the bar's
+/// window loses the keys and the blur check (its focus message, the button, the active window) closes it. No real
+/// input is sent (it would reach the person's own desktop), so a real click's reaching the page is not shown here.
+fn click_outside_closes(run: &mut Run) -> Result<(), String> {
+    opens_and_stays(
+        run,
+        json!({"do": "os-key", "key": "ctrl+space"}),
+        "before a click outside",
+    )?;
+    let s = run.state().ok_or("no state")?;
+    let (sent, blurs) = (
+        s["quick"]["sent"].as_array().map_or(0, Vec::len),
+        s["quick"]["blurs"].as_u64().unwrap_or(0),
+    );
+    run.cmd(json!({"do": "quick-click-outside"}))?;
+    let s = run
+        .wait_for("a click outside closed the bar", WAIT, |s| {
+            s["quick"]["state"] == "closed" && s["overlay"]["phase"] == "live"
+        })
+        .map_err(|e| {
+            let s = run.state().unwrap_or_default();
+            format!(
+                "the bar {}, {} blurs, keys at {}; {}",
+                s["quick"]["state"],
+                s["quick"]["blurs"],
+                s["quick"]["keys_at"],
+                e.chars().take(160).collect::<String>()
+            )
+        })?;
+    check(
+        s["quick"]["blurs"].as_u64().unwrap_or(0) > blurs
+            && s["quick"]["window"]["last_out"] == "cancel"
+            && s["quick"]["sent"].as_array().map_or(0, Vec::len) == sent,
+        &format!(
+            "closed by the blur check after the click, nothing sent ({})",
+            s["quick"]["window"]
+        ),
+        &s,
+    )?;
+    std::thread::sleep(Duration::from_millis(300));
+    Ok(())
+}
+
+/// Opened from the address field with Blur (the page comes back at the motion's end, which gives it the keys): the
+/// main window's own focus left the address field at the open, so at the close the page takes the keys.
+fn address_field_gives_way(run: &mut Run) -> Result<(), String> {
+    run.cmd(json!({"do": "backdrop", "row": "quick", "index": 2}))?;
+    run.cmd(json!({"do": "click-address"}))?;
+    run.wait_for("the address field has the keys", WAIT, |s| {
+        s["ui"]["address_focused"] == true
+    })?;
+    opens_and_stays(
+        run,
+        json!({"do": "front-key"}),
+        "from the address field (Blur)",
+    )?;
+    let s = run.state().ok_or("no state")?;
+    check(
+        s["ui"]["address_focused"] == false,
+        "the address field gave up the window's focus as the bar opened",
+        &s,
+    )?;
+    toggles_closed(
+        run,
+        json!({"do": "chord", "key": "ctrl+space"}),
+        "closed (Blur)",
+    )?;
+    let s = run
+        .wait_for("the page has the keys after the close", WAIT, |s| {
+            s["ui"]["address_focused"] == false
+                && s["quick"]["keys_at"]
+                    .as_str()
+                    .is_some_and(|c| c != MAIN_WINDOW_CLASS)
+        })
+        .map_err(|e| {
+            let s = run.state().unwrap_or_default();
+            format!(
+                "address focused {}, keys at {}; {}",
+                s["ui"]["address_focused"],
+                s["quick"]["keys_at"],
+                e.chars().take(160).collect::<String>()
+            )
+        })?;
+    println!(
+        "  after a close opened from the address field: keys at {}",
+        s["quick"]["keys_at"]
+    );
+    run.cmd(json!({"do": "backdrop", "row": "quick", "index": 0}))?;
+    std::thread::sleep(Duration::from_millis(300));
+    Ok(())
+}
+
 fn close_bar(run: &mut Run) -> Result<(), String> {
     // A click outside the bar (on the page): Escape would go to the field, which a caption flash can leave
     // without the keys on the hidden desktop.
@@ -381,6 +473,8 @@ pub fn page_keys(ctx: &Ctx) -> Result<(), String> {
     )?;
     opens_and_stays(&mut run, ctrl_space(), "opened again")?;
     toggles_closed(&mut run, json!({"do": "front-key"}), "the key from Windows")?;
+    click_outside_closes(&mut run)?;
+    address_field_gives_way(&mut run)?;
 
     terminal_keeps_the_key(&mut run)?;
     run.quit()?;

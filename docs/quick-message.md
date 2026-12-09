@@ -53,9 +53,20 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     them by a click (the page, the chrome): the bar closes. Another app is in front: it stays, and its field takes
     the keys again when the main window comes back (`quick_main_active`, from the main window's `WM_ACTIVATE`). Else
     nobody chose to take them (a page's script focusing its own field): the bar's window takes them back; 3 take-backs
-    in a row that do not give it the keys close the bar. When Windows already counts the bar's window as holding the
+    in a row that do not give it the keys close the bar. The count starts from 0 again once the field kept the keys
+    for 3 s since the last take-back (`TAKE_BACK_QUIET`): a page that takes them now and then over a long message does
+    not close the bar (the bar keeps no draft). When Windows already counts the bar's window as holding the
     keys, no focus message comes, so Slint is told (`WindowActiveChanged`). A close gives the keys back to the main
     window and the page at once, not after the motion. The old 250 ms watch is gone.
+  - The bar window's focus is read from its own window procedure (`WM_SETFOCUS`, `WM_KILLFOCUS`; `listen_focus`):
+    winit's `Focused` never came for this window (seen 2026-12-09, review fix: its `Moved` and `Resized` came, so the
+    blur guard above never ran before). A return to the bar's window clears the "another app was in front" mark, so a
+    later click on the page after an Alt+Tab back closes the bar instead of giving it the keys again. A click made the
+    main window active also counts when it is only the thread's active window (the e2e's hidden desktop, where none
+    of our windows is ever in front).
+  - The main window's own Slint focus moves to its neutral key scope at each open (`blur-address`), as the bar's field
+    in the main window did before: the address field, find or a page of ours no longer counts as "took the keys" at
+    the close, so with Blur and Both the page gets the keys back after Escape.
   - The key from Windows itself (`fb_win::front_key`, `quick_key_glue.rs`): while one of our windows is the foreground
     window (the main window or the bar's own, `front_key::install_companion` / `is_ours`) and neither the terminal has
     the keys nor the settings page waits for a key, the quick key is registered with `RegisterHotKey`
@@ -110,9 +121,19 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     The pill's round ends and its glow sit on the page itself. Windows refuses `UpdateLayeredWindow` on winit's
     own window (error 87, seen 2026-12-09; a window of fb-win's takes the same pixels), hence the second window.
   - Placed on the page area's foot, in its middle: the pill is the page area's width less 24 px each side, at most
-    560 px, plus 24 px of glow room each side; 162 px tall (4 lines at most). It follows the window as it moves.
-  - A click on the page or the chrome closes it (the main window takes the keys: the blur guard, 2.1). A click on
-    its glow (inside its window, outside the pill) closes it too, and does not reach the page.
+    560 px, plus 24 px of glow room each side; 162 px tall (4 lines at most). It follows the window as it moves, and
+    the page area as it changes with no move (the sidebar's slide, the terminal panel, a page gone fullscreen: looked
+    at every 50 ms). Hidden, it still goes with the page area (moved there on each move, resize or scale change), so
+    it has that monitor's scale before an open. An open whose window has another scale than the main window's waits
+    for its `ScaleFactorChanged`, at most 150 ms (`SCALE_WAIT`), then shows anyway. Minimised with the main window,
+    both its windows hide (the picture is owned by the bar's window, which Windows does not hide with its owner's);
+    they come back with it.
+  - Only the pill takes the pointer (review of 2026-12-09: the window's whole 608 x 162 box caught clicks, the wheel
+    and the hover above a one-line pill). The Slint window's shape (`SetWindowRgn`) is the pill's full box with its
+    round ends, set again as its lines grow; once the bar starts to go (a cancel, the pinch, "Queued") the shape is
+    empty and nothing of it takes the pointer. A click on the page or the chrome, the glow and the room above the pill
+    included, goes there and closes the bar (the main window takes the keys: the blur guard, 2.1).
+  - An open corner card stays under the bar (raised when the card shows or the bar opens).
 - Backgrounds (the same setting drives the address bar):
   - Off: nothing over the page. No still is made and the view never hides.
   - Dim: a black layered window over the page area (`fb_win::dim_window`, alpha 82 of 255, about the omni's 0.32)
@@ -130,7 +151,10 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     send button fade in over the last 30 %.
   - Cancel (Escape, its key again, a click outside): the open played backward in 160 ms, to nothing.
   - Send: "Pinch to a dot" as before (360 ms; with "Queued" under the dot, its 1 s beat).
-  - A press of the key while it goes opens it again from how far it still was.
+  - A press of the key while it goes opens it again from how far it still was. Below 30 % the open's dot light is
+    blended in from the cancel's (`reopen_lit`), so the dot does not flash for a frame.
+  - A key before the window is styled (about the first 0.6 s) or while it waits for its scale: the bar shows with its
+    whole open motion once it is ready; the "open" step is noted only for an open that was seen.
   - `Motion.reduce` (Windows' animation effects off): it shows and goes at once.
 - Its key toggles it (Max, 2026-12-09: "make sure ctrl space closes the bar as well as opening it"): pressed while
   it is open, `Shell::open_quick` returns `UiAct::CloseQuick` and the bar cancels as by Escape. It comes by the key
@@ -291,6 +315,12 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   draws now after typing 5 lines (`quick-snapshot`'s `on_screen`), parked and on the hidden desktop. With Blur and
   Both, the still's cover and the click guard come over the page after the bar showed; the dim, the bar's window and
   its picture are raised over each, and `quick-bar` checks the order then (`raised_over`).
+- After the review fixes (same setup, 2026-12-09: the window's shape, the scale check, the follow on page changes):
+  six parked `quick-bar` runs: Off drawn 6 to 13 shown 8 to 18, Dim 2 to 4 / 8 to 15, Blur 2 to 4 / 5 to 8, Both
+  3 to 5 / 6 to 14 ms (frames 4.4 to 7.3 ms; the higher ones in the runs right after the full test suite, a busier
+  PC); the hidden desktop `quick-page-keys`, three runs: drawn 2 to 7, shown 3 to 9, the field has the keys 5 to
+  15 ms; the open's motion ends at 200 to 226 ms. Still within the 16 to 30 ms goal; the window's shape is set without
+  a redraw (it is not seen).
 
 ## 3. Plan (one PR, in this order)
 
@@ -311,7 +341,12 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
      open's motion after it; its window is made ahead, owned, layered and parked. Its key toggles it: in the bar's
      window (Slint's key path) and from Windows (`front-key`) it closes the bar, played backward, nothing sent; it
      opens empty again; a press while it goes opens it again. Esc and an outside click close it; the panel stays
-     closed. `quick-page-keys` adds the toggle with real focus on the hidden desktop.
+     closed. Only the pill takes the pointer (a point above a one-line pill is outside the window's shape, its middle
+     inside; the shape is empty after a close); the hidden window has the main window's scale; a resize while it is
+     open places it again, narrower, in the new middle; it opens above the corner card. `quick-page-keys` adds, with
+     real focus on the hidden desktop, the toggle, a click outside by Windows' activation (a button held for the
+     controller, the main window made active: no real input, which would reach the person's desktop) and an open from
+     the address field with Blur whose close gives the page the keys.
    - `quick-send`: a stand-in for Claude (a tiny script that turns on bracketed paste and prints each line it reads)
      as the start command, which also starts the build's `--helper-mcp` so its tab is live; the text arrives as one
      submit; a shell without bracketed paste gets the sad card and no text; a shell prompt with bracketed paste on and
@@ -349,9 +384,20 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   blurred still slides in under the bar when it comes.
 - The bar's own window (2.2, 2026-12-09). Not seen on a screen yet: the e2e runs parked or on the hidden desktop,
   where nothing is composed. To check by hand with the next build: the dot-to-pill open looks right; typing and an
-  input method go to the field; a click on the page closes it and the click reaches the page; a click on its glow
-  closes it but does not reach the page; Alt+Tab away and back gives the field the keys again; the hot key toggles
-  it on komplett.no with the bar's window in front. The Slint window is layered at alpha 1 (1/255 of its own GDI
+  input method go to the field; a click on the page closes it and the click reaches the page (the glow and the room
+  above the pill included: the window's shape); the page above the pill scrolls and shows its hover while the bar is
+  open; Alt+Tab away and back gives the field the keys again; the hot key toggles
+  it on komplett.no with the bar's window in front; minimise and restore with the bar open (Win+D too).
+- Not tested headless: a real click's reaching the page (real input goes to the person's desktop; the e2e's click
+  outside runs Windows' activation with a held button for the controller), minimise, and a move to a monitor with
+  another scale (one monitor here: only that the hidden window's scale matches the main window's is checked).
+- Each open makes the main window inactive while the bar's window has the keys (`WM_NCACTIVATE(FALSE)`, Slint's
+  `WindowActiveChanged(false)`), so its frame and DWM shadow may switch to inactive and back on each open and close.
+  Not changed (review of 2026-12-09, rejected for now): keeping the frame active needs the main window's
+  `WM_NCACTIVATE` answered with TRUE when the bar's window takes the front, but that message does not reliably name
+  the window being activated, and a guess would keep the frame painted active after an Alt+Tab to another app. To
+  check by eye with the next build; if it shows, the fix is a flag set around our own `SetActiveWindow` plus an
+  inactive paint when the bar's window loses the front to another app. The Slint window is layered at alpha 1 (1/255 of its own GDI
   drawing could show; not seen as a risk). A real Ctrl+Space typed into the bar's window comes as the key from
   Windows first (it is registered while our windows are in front); the e2e checks Slint's path with the window's key
   event, since a posted key carries no Ctrl for winit (it tracks the modifiers from their own key messages).

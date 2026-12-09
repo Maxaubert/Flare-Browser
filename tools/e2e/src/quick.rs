@@ -287,7 +287,9 @@ fn open_bar(ctx: &Ctx, run: &mut Run, name: &str) -> Result<Value, String> {
 /// closes the bar. Shift+Enter makes new lines and the pill grows to 4 lines at most (`quick-bar-lines.png`). Escape
 /// and a click outside it close it and send nothing, and the page is live again. With no session and no stand-in to
 /// start (the e2e never starts a real tool), a send shows the "not running" card and writes nothing. The terminal
-/// panel stays closed throughout. Each open's times are printed.
+/// panel stays closed throughout. Each open's times are printed. Only the pill takes the pointer (the window's
+/// shape; nothing once it goes), its hidden window has the main window's scale, and a resize while it is open places
+/// it again.
 pub fn bar(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
         std::fs::write(
@@ -311,6 +313,16 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         &format!(
             "made ahead hidden by the attributes hook (once), its first frame drawn out of sight ({})",
             s["quick"]["window"]
+        ),
+        &s,
+    )?;
+    // Its hidden window went to the page area with the main window: it has the main window's scale (both are on one
+    // monitor here; a move to a monitor with another scale is not tested headless).
+    check(
+        s["quick"]["window"]["scale_match"] == true,
+        &format!(
+            "the bar's window has the main window's scale ({} and {})",
+            s["quick"]["window"]["scale"], s["quick"]["window"]["main_scale"]
         ),
         &s,
     )?;
@@ -418,6 +430,19 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
                 &format!("a one-line pill ({b})"),
                 &s,
             )?;
+            // Only the pill takes the pointer: the room above a one-line pill (for more lines) and the glow are the
+            // page's (the window's shape; Windows' own look at the screen point is printed, but a parked window is
+            // off every screen, so it finds none of ours there).
+            let hit = &s["quick"]["window"]["hit"];
+            check(
+                hit["shaped"] == true && hit["above_pill"] == false && hit["in_pill"] == true,
+                &format!("the window takes the pointer only on the pill ({hit})"),
+                &s,
+            )?;
+            println!(
+                "  the window at a point above the pill is the bar's: {}",
+                hit["from_point_above_is_bar"]
+            );
         }
         if *mode == "both" {
             run.cmd(json!({"do": "type-here", "text": "Find this cheaper"}))?;
@@ -467,6 +492,14 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         &format!(
             "closed by its key, the open played backward, nothing sent, its window hidden ({})",
             s["quick"]["window"]
+        ),
+        &s,
+    )?;
+    check(
+        s["quick"]["window"]["shape_on"] == false,
+        &format!(
+            "from its close on, nothing of the bar's window takes the pointer ({})",
+            s["quick"]["window"]["hit"]
         ),
         &s,
     )?;
@@ -521,6 +554,54 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)?;
+    // The window gets smaller while the bar is open: it follows the page area, narrower and in its new middle. The
+    // card still shows: the bar opens above it.
+    let s = open_bar(ctx, &mut run, "quick-bar-resize")?;
+    let w = &s["quick"]["window"];
+    check(
+        w["z"]["card"].is_null() || w["raised_over"] == true,
+        &format!("the bar opened above the card ({})", w["z"]),
+        &s,
+    )?;
+    let (at, size) = (w["at"].clone(), w["size"].clone());
+    // A page area 440 logical px wide (the window's size is in device px).
+    let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0);
+    let side = s["sidebar"]["now"].as_f64().unwrap_or(0.0);
+    let (w, h) = (
+        ((side + 440.0) * scale).round() as u64,
+        (600.0 * scale).round() as u64,
+    );
+    run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
+    let s = run
+        .wait_for("the open bar followed the smaller page area", WAIT, |s| {
+            let w = &s["quick"]["window"];
+            w["shown"] == true
+                && w["at"] != at
+                && w["size"][0].as_f64().unwrap_or(f64::MAX) < size[0].as_f64().unwrap_or(0.0)
+        })
+        .map_err(|e| {
+            let now = run.state().unwrap_or_default();
+            let w = &now["quick"]["window"];
+            format!(
+                "{}; before: at {at}, size {size}, page {}; after: at {}, size {}, page {}, window {}",
+                e.chars().take(80).collect::<String>(),
+                s["ui"]["page_rect"],
+                w["at"],
+                w["size"],
+                now["ui"]["page_rect"],
+                now["ui"]["window"]
+            )
+        })?;
+    check(
+        s["quick"]["state"] == "open" && s["quick"]["window"]["hit"]["in_pill"] == true,
+        &format!(
+            "still open, its shape on the narrower pill ({})",
+            s["quick"]["window"]["hit"]
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed after the resize", WAIT, quick_closed)?;
     run.quit()
 }
 

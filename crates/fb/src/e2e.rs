@@ -306,6 +306,10 @@ pub enum Cmd {
     /// The quick message key as Windows hands it to the window in front (its `WM_HOTKEY`, posted to the window:
     /// `fb_win::front_key`; a real hot key cannot be pressed on the e2e's hidden desktop).
     FrontKey,
+    /// A click outside the open quick bar by Windows' activation (real focus only): a button held for a moment and the
+    /// main window made the active one (`Ctl::quick_click_outside_e2e`; no real input, which would reach the person's
+    /// desktop).
+    QuickClickOutside,
     /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
     /// when given, its command field's text, as their callbacks run (PR 28).
     TermStart {
@@ -658,6 +662,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "term-key-reset" => Cmd::TermKeyReset,
         "quick-key-reset" => Cmd::QuickKeyReset,
         "front-key" => Cmd::FrontKey,
+        "quick-click-outside" => Cmd::QuickClickOutside,
         "term-start" => Cmd::TermStart {
             index: i32::try_from(v["index"].as_i64()?)
                 .ok()
@@ -1896,6 +1901,10 @@ mod tests {
         assert_eq!(
             parse_cmd(r#"{"id":8,"do":"front-key"}"#),
             Some((8, Cmd::FrontKey))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"quick-click-outside"}"#),
+            Some((9, Cmd::QuickClickOutside))
         );
         assert_eq!(
             parse_cmd(r#"{"id":4,"do":"detached-pointer","x":10,"y":20,"hover":true}"#),
