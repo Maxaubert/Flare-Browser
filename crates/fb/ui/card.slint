@@ -16,15 +16,16 @@
 //
 // Links (a reply's verdict, its table's cells, the full reply's text and tables) are in the link colour with a hand
 // cursor; a click on one calls `link` with its address (opened in the front tab; the card stays). A cell's link is
-// underlined on hover; a link in running text always is (`StyledText` draws it so).
+// underlined on hover and says its host at the card's top left (`link-hint`); a link in running text is always
+// underlined (`StyledText` draws it so, and tells no hover) and has its host written after it (`card_body`).
 //
 // The window is opaque with the system's round corners (the software renderer presents with no alpha), so the ring
 // runs at that radius and there is no glow around it. The rest of the look is the mockup's.
 import { Theme, Px, Motion } from "theme.slint";
 import { Mood, Face, ReadAllButton, ReadAllLook } from "faces.slint";
 
-// A table cell: its words, and the web page it opens ("" for none; `card_body::cell`).
-export struct CardCell { text: string, link: string }
+// A table cell: its words, the web page it opens and that page's host ("" for none; `card_body::cell`).
+export struct CardCell { text: string, link: string, host: string }
 
 export struct CardRow { cells: [CardCell] }
 
@@ -62,7 +63,9 @@ export global CardLook {
 }
 
 // A table cell's words; a cell with a link is in the link colour, underlined on hover, with a hand cursor, and a click
-// on it calls `link` (its touch area takes the click, so the card stays). A cell with no link takes no click.
+// on it calls `link` (its touch area takes the click, so the card stays). Only the words take it: a click on the
+// cell's room beside them closes the card as any click does. On hover it says the host it opens (`hover`), as the
+// words are Claude's and may name another shop. A cell with no link takes no click.
 component CellText inherits Rectangle {
     in property <CardCell> cell;
     in property <length> font-size: 12.5px;
@@ -70,6 +73,9 @@ component CellText inherits Rectangle {
     in property <color> ink;
     in property <TextHorizontalAlignment> align: left;
     callback link(string);
+    callback hover(string);
+    property <length> words-w: min(txt.preferred-width, root.width);
+    property <length> words-x: root.align == TextHorizontalAlignment.left ? 0px : root.width - root.words-w;
     min-width: 0px;
     preferred-width: 0px;
     height: txt.preferred-height;
@@ -84,17 +90,19 @@ component CellText inherits Rectangle {
         overflow: elide;
     }
     if root.cell.link != "" && ta.has-hover: Rectangle {
-        property <length> w: min(txt.preferred-width, root.width);
-        x: root.align == TextHorizontalAlignment.left ? 0px : root.width - self.w;
+        x: root.words-x;
         y: root.height - 2px;
-        width: self.w;
+        width: root.words-w;
         height: 1px;
         background: CardLook.link;
     }
     ta := TouchArea {
+        x: root.words-x;
+        width: root.words-w;
         enabled: root.cell.link != "";
         mouse-cursor: root.cell.link != "" ? pointer : default;
         clicked => { root.link(root.cell.link); }
+        changed has-hover => { root.hover(self.has-hover ? root.cell.host : ""); }
     }
 }
 
@@ -266,6 +274,7 @@ component OptionRow inherits Rectangle {
 component MiniTable inherits VerticalLayout {
     in property <[CardRow]> rows;
     callback link(string);
+    callback hover(string);
     spacing: 0;
     for row in root.rows: VerticalLayout {
         height: CardLook.row-h;
@@ -283,6 +292,7 @@ component MiniTable inherits VerticalLayout {
                     ink: i > 1 && i == row.cells.length - 1 ? Theme.dim : Theme.text-soft;
                     align: i == 0 ? left : right;
                     link(l) => { root.link(l); }
+                    hover(h) => { root.hover(h); }
                 }
             }
         }
@@ -375,6 +385,8 @@ export component CardWindow inherits Window {
     // The one button's label ("" for none).
     in property <string> action;
     in-out property <string> reply;
+    // The host of the table link under the pointer ("" for none), shown at the card's top left.
+    in-out property <string> link-hint;
     // The window's height as its content wants it (the window sizes itself to it, up to a cap).
     out property <length> want-h: root.mode == 1 ? full-want : root.mode == 2 ? question-lay.preferred-height
         : max(gist-lay.preferred-height, 74px);
@@ -494,6 +506,7 @@ export component CardWindow inherits Window {
                     padding-top: 6px;
                     rows: root.table;
                     link(l) => { root.link(l); }
+                    hover(h) => { root.link-hint = h; }
                 }
                 if root.has-body || root.action != "": HorizontalLayout {
                     padding-top: 8px;
@@ -592,6 +605,7 @@ export component CardWindow inherits Window {
                                         font-weight: b.head ? 600 : 400;
                                         ink: b.head ? Theme.dim : Theme.text-soft;
                                         link(l) => { root.link(l); }
+                                        hover(h) => { root.link-hint = h; }
                                     }
                                 }
                                 Rectangle { height: 1px; background: b.head ? #ffffff14 : #ffffff0a; }
@@ -730,6 +744,28 @@ export component CardWindow inherits Window {
                         clicked => { root.act(); }
                     }
                 }
+            }
+        }
+
+        // Where the table link under the pointer goes, over the card's top left (a browser's status line).
+        if root.link-hint != "": Rectangle {
+            x: 8px;
+            y: 6px;
+            width: min(hint-text.preferred-width + 16px, root.width - 16px);
+            height: 20px;
+            border-radius: 10px;
+            background: #2a2a29;
+            border-width: 1px;
+            border-color: #ffffff14;
+            hint-text := Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: "Opens " + root.link-hint;
+                font-family: Theme.font-ui;
+                font-size: 11px;
+                color: Theme.text-soft;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
     }

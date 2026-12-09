@@ -1465,9 +1465,11 @@ pub const VERDICT_LINKS: usize = 4;
 /// (`card_body::cut_words`; its address does not count).
 fn cell(v: &Value) -> String {
     match v {
-        Value::String(s) => {
-            crate::card_body::cut_words(&clean_text(s, CARD_RAW_MAX), CARD_CELL_MAX, 1)
-        }
+        Value::String(s) => crate::card_body::cut_words(
+            &crate::card_body::cut_raw(s, CARD_RAW_MAX),
+            CARD_CELL_MAX,
+            1,
+        ),
         Value::Number(n) => clean_text(&n.to_string(), CARD_CELL_MAX),
         Value::Bool(b) => b.to_string(),
         _ => String::new(),
@@ -1483,13 +1485,12 @@ pub fn card_params(args: &Value) -> Result<Value, String> {
         .map(|m| m.trim().to_ascii_lowercase())
         .filter(|m| MOODS.contains(&m.as_str()))
         .ok_or("mood is happy, excited, sad or lots")?;
-    // The title is plain text: a link in it keeps its words only.
+    // The title is plain text: a link in it keeps its words only, and its marks and escapes go.
     let title = clean_text(
-        &crate::card_body::cut_words(
-            &clean_text(args["title"].as_str().unwrap_or_default(), CARD_RAW_MAX),
+        &crate::card_body::plain(&crate::card_body::cut_raw(
+            args["title"].as_str().unwrap_or_default(),
             CARD_RAW_MAX,
-            0,
-        ),
+        )),
         CARD_TITLE_MAX,
     );
     if title.is_empty() {
@@ -1497,7 +1498,7 @@ pub fn card_params(args: &Value) -> Result<Value, String> {
     }
     // The verdict may hold links: its words are cut, never an address.
     let verdict = crate::card_body::cut_words(
-        &clean_text(args["verdict"].as_str().unwrap_or_default(), CARD_RAW_MAX),
+        &crate::card_body::cut_raw(args["verdict"].as_str().unwrap_or_default(), CARD_RAW_MAX),
         CARD_VERDICT_MAX,
         VERDICT_LINKS,
     );

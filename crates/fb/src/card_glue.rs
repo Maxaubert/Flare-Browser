@@ -10,8 +10,9 @@
 //!   (Max, 2026-12-09: "not time based but you remove them by clicking them or clicking something on the site,
 //!   otherwise assume the user is reading the message"): a click anywhere on it that is not a link or one of its
 //!   buttons closes it, so does a click in the main window, the page or the chrome (the left button's state is looked
-//!   at on the tick: a click into the page's view never reaches the window). A question keeps its own rule: a click on
-//!   the page leaves it, a click on it closes it.
+//!   at on the tick, with Windows' "pressed since" bit for a click between two looks: a click into the page's view
+//!   never reaches the window). A question keeps its own rule: a click on the page leaves it, a click on it closes it.
+//!   A notice's text is plain (no links), so any click on it closes it.
 //! - Links in a reply (its verdict, its table, the full reply's text and tables; `card_body`) open in the front tab
 //!   (`http` and `https` only, checked again at the click) and the card stays. `StyledText` takes every click in its
 //!   box, link or not, so a click on a reply's words that is no link is told apart after the fact: each release of
@@ -132,6 +133,8 @@ pub struct CardUi {
     links_opened: u64,
     /// The left button was down at the last look (a click on the page is its press).
     button_down: bool,
+    /// The e2e's press in the main window, for the next tick (`card-press page-tick`).
+    e2e_press: bool,
     /// The card took the keys (full mode, or the question's Other field): losing them closes the full card.
     had_keys: bool,
     /// The question's option typed, and the Other field is open.
@@ -177,6 +180,7 @@ impl CardUi {
             last_link: None,
             links_opened: 0,
             button_down: false,
+            e2e_press: false,
             had_keys: false,
             picked: None,
             other_open: false,
@@ -229,7 +233,14 @@ impl Default for CardUi {
     }
 }
 
-/// A press of the left button (`pressed`: down now, up at the last look) is a click in the main window that closes a
+/// The left button was pressed since the last look (50 ms ago): it is down now and was up then, or Windows says it was
+/// pressed since (`since`, the low bit of `GetAsyncKeyState`: a quick click or a tap that came and went between two
+/// looks). Another reader of that bit may take it first; the first signal still sees every press that lasts a tick.
+fn new_press(down: bool, was_down: bool, since: bool) -> bool {
+    (down && !was_down) || since
+}
+
+/// A press of the left button (`pressed`: [`new_press`]) is a click in the main window that closes a
 /// card: the pointer at `at` inside the main window's client area `window` (screen px: x, y, w, h; the page and the
 /// chrome), not over the card, with the main window in front (`front`).
 fn window_click(
@@ -269,13 +280,20 @@ fn styled(md: &str) -> slint::StyledText {
         .unwrap_or_else(|_| slint::StyledText::from_plain_text(&md))
 }
 
-/// A table's cells as the card draws them: their words, and the address each opens ("" for none).
+/// A table's cells as the card draws them: their words, and the address each opens and its host, shown on hover (""
+/// for none).
 fn cells(v: &[card_body::Cell]) -> ModelRc<CardCell> {
     ModelRc::new(VecModel::from(
         v.iter()
             .map(|c| CardCell {
                 text: c.text.as_str().into(),
                 link: c.link.as_deref().unwrap_or_default().into(),
+                host: c
+                    .link
+                    .as_deref()
+                    .and_then(card_body::link_host)
+                    .unwrap_or_default()
+                    .into(),
             })
             .collect::<Vec<_>>(),
     ))
@@ -431,6 +449,17 @@ fn cursor() -> Option<(i32, i32)> {
     (unsafe { GetCursorPos(&raw mut p) } != 0).then_some((p.x, p.y))
 }
 
+/// The left button: down now, and pressed since the last look (the low bit, which this look clears).
+fn left_button() -> (bool, bool) {
+    // SAFETY: GetAsyncKeyState only reads the button's state.
+    let s = unsafe {
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON,
+        ))
+    };
+    (s < 0, s & 1 != 0)
+}
+
 fn inside(p: (i32, i32), r: (i32, i32, i32, i32)) -> bool {
     p.0 >= r.0 && p.1 >= r.1 && p.0 < r.0 + r.2 && p.1 < r.1 + r.3
 }
@@ -477,8 +506,13 @@ impl Ctl {
             self.card.other_open = false;
             self.card.had_keys = false;
             self.card.key_timer.stop();
-            // A button held as it comes (a drag on the page) is no click on the page.
+            // A button held as it comes (a drag on the page) is no click on the page, nor a press from before it came
+            // (its low bit is cleared here: the tick does not look while no card shows).
             self.card.button_down = true;
+            self.card.e2e_press = false;
+            if !self.e2e {
+                left_button();
+            }
             fill(w, &card);
             w.set_reply(SharedString::default());
         }
@@ -884,25 +918,28 @@ impl Ctl {
             return;
         }
         self.place_card();
-        if self.e2e {
-            // The button's state is the person's own: the e2e clicks with `card-press page` instead.
-            return;
-        }
         // Where the window is now (it sits a few px low while it rises in), not only where it settles.
         let at = shown_rect(self.card.placed, self.card.at);
-        let pointer = cursor();
+        let client = self.main_client();
+        let (pressed, pointer, front) = if self.e2e {
+            // The button, the pointer and the front window are the person's own: the e2e's press (`card-press
+            // page-tick`) is a click in the middle of the main window, in front.
+            let pressed = std::mem::take(&mut self.card.e2e_press);
+            (
+                pressed,
+                client.map(|r| (r.0 + r.2 / 2, r.1 + r.3 / 2)),
+                true,
+            )
+        } else {
+            let (down, since) = left_button();
+            let pressed = new_press(down, self.card.button_down, since);
+            self.card.button_down = down;
+            // SAFETY: GetForegroundWindow only reads which window is in front.
+            let front = unsafe { GetForegroundWindow() } as isize == self.hwnd;
+            (pressed, cursor(), front)
+        };
         let over = at.zip(pointer).is_some_and(|(r, p)| inside(p, r));
-        // SAFETY: GetAsyncKeyState only reads the button's state.
-        let down = unsafe {
-            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON,
-            ))
-        } < 0;
-        let pressed = down && !self.card.button_down;
-        self.card.button_down = down;
-        // SAFETY: GetForegroundWindow only reads which window is in front.
-        let front = unsafe { GetForegroundWindow() } as isize == self.hwnd;
-        if window_click(pressed, over, front, pointer, self.main_client()) {
+        if window_click(pressed, over, front, pointer, client) {
             self.card_page_clicked();
         }
     }
@@ -1000,6 +1037,7 @@ impl Ctl {
         self.card.mode = Mode::Full;
         if let Some(w) = self.card.window.as_ref() {
             w.set_blocks(ModelRc::new(VecModel::from(body_blocks(&body))));
+            w.set_link_hint(SharedString::default());
             w.set_mode(1);
         }
         self.card_keys(true);
@@ -1205,8 +1243,15 @@ impl Ctl {
     /// verdict's first word), `tap-words` (the verdict's first line, right of its words) and `tap-cell` (the gist
     /// table's second row, first cell) are real clicks: pointer events into the card's window at those points
     /// (`card.slint`'s `tap-*`), so Slint decides which of its items takes them (its callbacks run a moment later,
-    /// once this command is done).
+    /// once this command is done). `post-*` clicks the same points through the window's own mouse messages
+    /// (`WM_LBUTTONDOWN` and up, posted), so winit, the window's hook (`wire_card`) and its zero timer run as for the
+    /// person's click. `page-tick` is a press in the main window that the next tick finds.
     pub(crate) fn card_press(&mut self, what: &str, n: usize, text: &str) {
+        if let Some(at) = what.strip_prefix("post-") {
+            self.card_post(at);
+            self.write_state();
+            return;
+        }
         if let Some(at) = what.strip_prefix("tap-") {
             self.card_tap(at);
             self.write_state();
@@ -1223,30 +1268,66 @@ impl Ctl {
             "other-text" => self.card_other(text),
             "link" => self.card_link(text),
             "page" => self.card_page_clicked(),
+            // A press of the button in the middle of the main window, which the next tick finds as it finds the
+            // person's own.
+            "page-tick" => self.card.e2e_press = true,
             _ => log::warn!("e2e: no card press {what}"),
         }
         self.write_state();
     }
 }
 
+/// One of the card's `tap-*` points (logical, in its window).
+fn tap_point(w: &CardWindow, at: &str) -> Option<(f32, f32)> {
+    Some(match at {
+        "read-all" => (w.get_tap_read_all_x(), w.get_tap_read_all_y()),
+        "text" => (w.get_tap_text_x(), w.get_tap_text_y()),
+        "option" => (w.get_tap_option_x(), w.get_tap_option_y()),
+        "link" => (w.get_tap_link_x(), w.get_tap_link_y()),
+        "words" => (w.get_tap_words_x(), w.get_tap_words_y()),
+        "cell" => (w.get_tap_cell_x(), w.get_tap_cell_y()),
+        _ => return None,
+    })
+}
+
 impl Ctl {
+    /// A left click through the card window's own mouse messages at one of its `tap-*` points (e2e): a move, a press
+    /// and a release, posted to its HWND, so they come through winit as the person's do.
+    fn card_post(&mut self, at: &str) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+        };
+        let (Some(w), Some(h)) = (self.card.window.as_ref(), self.card.hwnd) else {
+            log::warn!("e2e: no card window to click");
+            return;
+        };
+        let Some((x, y)) = tap_point(w, at) else {
+            log::warn!("e2e: no card point {at}");
+            return;
+        };
+        let scale = w.window().scale_factor();
+        let px = (x * scale).round() as i32;
+        let py = (y * scale).round() as i32;
+        let lp = ((py as u32 & 0xFFFF) << 16 | (px as u32 & 0xFFFF)) as isize;
+        // SAFETY: messages posted to our own window, with a point in its client area.
+        unsafe {
+            PostMessageW(h as HWND, WM_MOUSEMOVE, 0, lp);
+            // MK_LBUTTON: the left button is down.
+            PostMessageW(h as HWND, WM_LBUTTONDOWN, 0x0001, lp);
+            PostMessageW(h as HWND, WM_LBUTTONUP, 0, lp);
+        }
+        log::info!("e2e: card click {at} posted at ({px}, {py})");
+    }
+
     /// A left click through the card window's pointer events at one of its `tap-*` points (e2e).
     fn card_tap(&mut self, at: &str) {
         let Some(w) = self.card.window.as_ref() else {
             log::warn!("e2e: no card window to tap");
             return;
         };
-        let (x, y) = match at {
-            "read-all" => (w.get_tap_read_all_x(), w.get_tap_read_all_y()),
-            "text" => (w.get_tap_text_x(), w.get_tap_text_y()),
-            "option" => (w.get_tap_option_x(), w.get_tap_option_y()),
-            "link" => (w.get_tap_link_x(), w.get_tap_link_y()),
-            "words" => (w.get_tap_words_x(), w.get_tap_words_y()),
-            "cell" => (w.get_tap_cell_x(), w.get_tap_cell_y()),
-            _ => {
-                log::warn!("e2e: no card tap {at}");
-                return;
-            }
+        let Some((x, y)) = tap_point(w, at) else {
+            log::warn!("e2e: no card tap {at}");
+            return;
         };
         use slint::platform::{PointerEventButton, WindowEvent};
         let position = slint::LogicalPosition::new(x, y);
@@ -1269,7 +1350,13 @@ fn fill(w: &CardWindow, card: &CardModel) {
     w.set_mood(slint_mood(card.mood));
     w.set_heading(card.title.as_str().into());
     w.set_has_verdict(!card.verdict.is_empty());
-    w.set_verdict(styled(&card.verdict));
+    // A notice ("Claude needs you", a permission prompt) is plain text: an address in it (one Claude wants to fetch)
+    // is no link, so a click on it closes the notice as any click does.
+    w.set_verdict(match card.kind {
+        CardKind::Notice => slint::StyledText::from_plain_text(&card.verdict),
+        _ => styled(&card.verdict),
+    });
+    w.set_link_hint(SharedString::default());
     // A cell may be a link to a page (`show_card`'s cells are markdown).
     w.set_table(ModelRc::new(VecModel::from(
         card.table
@@ -1547,6 +1634,32 @@ mod tests {
         assert!(!window_click(true, false, true, Some((950, 400)), win));
         assert!(!window_click(true, false, true, None, win));
         assert!(!window_click(true, false, true, Some((500, 400)), None));
+    }
+
+    /// A press between two looks: a quick click or a tap that is down and up again before the next tick is still a
+    /// press (Windows' "pressed since" bit); a button held across ticks is one press, not one per tick.
+    #[test]
+    fn a_click_between_two_ticks_is_still_a_press() {
+        // Up at both looks, pressed and let go between them.
+        assert!(new_press(false, false, true));
+        // Down now, up before: a press, with or without the bit (another reader may have taken it).
+        assert!(new_press(true, false, false));
+        assert!(new_press(true, false, true));
+        // Held since the last look, nothing new.
+        assert!(!new_press(true, true, false));
+        // Let go and pressed again between two looks while it seemed held.
+        assert!(new_press(true, true, true));
+        // Up, nothing since.
+        assert!(!new_press(false, true, false));
+        assert!(!new_press(false, false, false));
+        let win = Some((100, 50, 800, 600));
+        assert!(window_click(
+            new_press(false, false, true),
+            false,
+            true,
+            Some((500, 400)),
+            win
+        ));
     }
 
     /// A release on the card is pending until Slint's callbacks for it ran: a link, a button or an option takes it

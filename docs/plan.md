@@ -1980,6 +1980,12 @@ Scope:
   link is told apart after the fact (a release pending until Slint's callbacks ran: a link, a button or an option claims
   it). `show_card`'s description asks for linked names; a link's address does not count toward a cell's 40 or the
   verdict's 240 characters and is never cut (`card_body::cut_words`, at most 512 bytes, one per cell, four per verdict).
+  After the review of 2026-12-09: the host a link opens always shows (after its words in running text, "Opens host"
+  at the card's top left over a cell); every `[` `]` the card did not write is escaped and the result is read by
+  pulldown-cmark as `StyledText` reads it (any HTML, image or refused link: plain words); the scans are bounded; a
+  kept link is written with its parsed address and a dropped one as `https\://`; the raw cut drops a link it runs
+  through; a notice's text has no links; a cell's link takes clicks on its words only; the page click also counts
+  Windows' "pressed since" bit, so a tap between two ticks closes the card.
 - After Max's third try (2026-12-09: "it still has the issue where ctrl space has a startup time ... animate the
   opposite way of how it closes so expanding out, and also make sure ctrl space closes the bar as well as opening
   it"): the bar is a window of its own over the live page (`quick_window.rs`, `QuickWindow` in `ui/quick.slint`),
@@ -2039,11 +2045,13 @@ Tests:
   a question's header close it; a click on the verdict's link and on a table cell's link each open their page in the
   front tab, no new tab, the card kept; a `javascript:` or `file:` link opens nothing; a link in the full reply opens
   and the full card stays (its focus loss is not driven: the e2e's card window never takes the keys); a click on the
-  verdict's words closes it). The
+  verdict's words closes it; the same through posted mouse messages, so winit and the window's hook run, and a
+  notice's address opens nothing; the page click through the tick's own decision, `page-tick`). The
   stand-ins start the build's own `--helper-mcp`. Unit: `quick_prefs` (an old card time ignored and kept by a save),
-  `card_body` (links in text and tables, a `|` in an address, refused schemes, escaping, bare addresses, the cut),
-  `card_glue` (the risen box, the motion curves, no close button, no time left, a click in the main window, a link's
-  click claimed), helper (`show_card` keeps links, a second check gives the same card), `quick_stamps`.
+  `card_body` (links in text and tables, a `|` in an address, refused schemes, escaping, bare addresses, the cut and
+  its second pass, CommonMark forms checked by pulldown-cmark, the host shown, long lines, the raw cut), `card_glue`
+  (the risen box, the motion curves, no close button, no time left, a click in the main window, a press between two
+  ticks, a link's click claimed), helper (`show_card` keeps links, a second check gives the same card), `quick_stamps`.
 
 Known gaps:
 - The registered hot key is not driven end to end: its plan, `combo_of`, `RegisterHotKey` with its flags on a

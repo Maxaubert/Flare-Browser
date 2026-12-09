@@ -3,15 +3,21 @@
 //! headings, code blocks, table rows and rules, which `StyledText` does not draw, are blocks of their own. Pure: the
 //! window's side is `card_glue.rs`.
 //!
-//! The text is Claude's (and so may hold a page's words): a `<` that could open an HTML tag is escaped, so the text
-//! can set no colour or tag of its own.
+//! The text is Claude's (and so may hold a page's words): a `<` that could open an HTML tag and every `[` `]` that is
+//! not part of a link this file writes are escaped, so the text can set no colour, tag or link of its own. The result
+//! is then read by the parser `StyledText` uses (pulldown-cmark, with Slint's options): a text with any HTML, image or
+//! link to an address [`link_target`] refuses shows as plain words instead ([`styled_md`]).
 //!
 //! Links (Max, 2026-12-09: "the names in the tables could be links and it would open the page in the tab that im
 //! currently in"): a markdown link `[words](address)`, an autolink `<https://...>` or a bare `https://...` address
 //! is a link in the card when its address is a web page ([`link_target`]: `http` or `https`, checked by the address
 //! field's rule). Any other link (`javascript:`, `file:`, no scheme) shows its words only. A table cell with a link
 //! is a link as a whole (its first web address). A click on one opens it in the front tab (`card_glue`, which checks
-//! the address again).
+//! the address again). The words are Claude's and may come from a page, so the host a link opens is always shown: in
+//! running text after the link's words (unless they hold it), and for a cell on hover (`card.slint`).
+//!
+//! Every scan is bounded ([`LINK_WORDS_MAX`], [`LINK_URL_MAX`]), so a long line of `[` or `)` costs little on the UI
+//! thread.
 
 /// One block of a card's body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,8 +43,13 @@ pub struct Cell {
 
 /// The most cells of a table row the card shows.
 pub const ROW_CELLS: usize = 4;
-/// The longest address a link of a card may have (bytes); a longer one shows its words only.
+/// The longest address a link of a card may have (bytes, as written and as parsed); a longer one shows its words only.
 pub const LINK_URL_MAX: usize = 512;
+/// The longest words (and title) a markdown link may have (bytes); past that the `[` is a plain bracket.
+pub const LINK_WORDS_MAX: usize = 512;
+/// How far a markdown link's address is read before the `[` is taken as a plain bracket (bytes): a longer address
+/// than [`LINK_URL_MAX`] is still read as one, so the link shows its words.
+const LINK_SCAN_MAX: usize = 4 * LINK_URL_MAX;
 
 /// The body's blocks, in order.
 pub fn blocks(md: &str) -> Vec<Block> {
@@ -182,16 +193,16 @@ pub fn cell(s: &str) -> Cell {
         .find_map(link_target);
     let words: String = segs.iter().map(|g| g.text.as_str()).collect();
     Cell {
-        text: drop_marks(&words.replace("\\|", "|")),
+        text: unescape(&drop_marks(&words)),
         link,
     }
 }
 
-/// Text with its inline marks (bold, italic, code ticks) gone and each link as its words, for the blocks Slint draws
-/// as plain text (a title, a heading).
+/// Text with its inline marks (bold, italic, code ticks) gone, its escapes undone and each link as its words, for the
+/// blocks Slint draws as plain text (a title, a heading).
 pub fn plain(s: &str) -> String {
     let words: String = segments(s).iter().map(|g| g.text.as_str()).collect();
-    drop_marks(&words)
+    unescape(&drop_marks(&words))
 }
 
 fn drop_marks(s: &str) -> String {
@@ -200,6 +211,32 @@ fn drop_marks(s: &str) -> String {
         .replace('`', "")
         .trim()
         .to_string()
+}
+
+/// A markdown escape (`\` and a mark) as the mark alone.
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(&n) = chars.peek()
+            && n.is_ascii_punctuation()
+        {
+            out.push(n);
+            chars.next();
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The host a web address opens (`shop.example`, or `127.0.0.1:8080`), shown beside a link's words.
+pub fn link_host(url: &str) -> Option<String> {
+    let url = link_target(url)?;
+    let rest = &url[url.find("://")? + 3..];
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    Some(rest[..end].to_string()).filter(|h| !h.is_empty())
 }
 
 /// Markdown for `StyledText` with every `<` that could open an HTML tag escaped (outside inline code, where an
@@ -214,8 +251,19 @@ pub fn escape(s: &str) -> String {
 }
 
 fn escape_into(out: &mut String, s: &str, in_code: &mut bool) {
-    for c in s.chars() {
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
+            // An escape stays as written: the mark after it is plain already.
+            '\\' if !*in_code => {
+                out.push(c);
+                if let Some(&n) = chars.peek()
+                    && n.is_ascii_punctuation()
+                {
+                    out.push(n);
+                    chars.next();
+                }
+            }
             '`' => {
                 *in_code = !*in_code;
                 out.push(c);
@@ -227,20 +275,42 @@ fn escape_into(out: &mut String, s: &str, in_code: &mut bool) {
             }
             '<' if !*in_code => out.push_str("\\<"),
             '>' if !*in_code => out.push_str("\\>"),
+            // A bracket here is no link of the card's (those are written by `styled_md`), so it opens none.
+            '[' if !*in_code => out.push_str("\\["),
+            ']' if !*in_code => out.push_str("\\]"),
             c => out.push(c),
         }
     }
 }
 
+/// Every mark escaped: `s` as words only, for markdown (no emphasis, code, tag or link can start in it).
+fn escape_all(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if c.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The card's markdown for `StyledText`: escaped as [`escape`] does, each link to a web page kept as a link (its
-/// address checked and its brackets percent-encoded, so it cannot end the link early), a bare or `<...>` address made
-/// a link, and every other link reduced to its words.
+/// address checked and its brackets percent-encoded, so it cannot end the link early) with the host it opens after
+/// its words, a bare or `<...>` address made a link, and every other link reduced to its words. When the parser
+/// `StyledText` uses still finds HTML, an image or a link the card did not mean in the result (a code span the scan
+/// here read otherwise), the text shows as plain words.
 pub fn styled_md(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 16);
     let mut in_code = false;
     for g in segments(s) {
         match g.url.as_deref().and_then(link_target) {
             Some(url) => {
+                // A `!` right before would make it an image.
+                if out.ends_with('!') && !out.ends_with("\\!") {
+                    out.pop();
+                    out.push_str("\\!");
+                }
                 out.push('[');
                 if g.bare {
                     // An address as its own words: no `_` or `*` in it may start an emphasis.
@@ -260,11 +330,43 @@ pub fn styled_md(s: &str) -> String {
                 out.push_str("](");
                 out.push_str(&encode_url(&url));
                 out.push(')');
+                // The host it opens, unless its words show it: words may say one shop and open another.
+                if !g.bare
+                    && let Some(host) = link_host(&url)
+                {
+                    let bare_host = host.strip_prefix("www.").unwrap_or(&host);
+                    if !g.text.to_lowercase().contains(bare_host) {
+                        out.push_str(" (");
+                        escape_into(&mut out, &host, &mut false);
+                        out.push(')');
+                    }
+                }
             }
             None => escape_into(&mut out, &g.text, &mut in_code),
         }
     }
-    out
+    if md_safe(&out) {
+        out
+    } else {
+        escape_all(&plain_words(s))
+    }
+}
+
+/// `s`'s words with its links' addresses gone (no marks dropped), for a text shown plain.
+fn plain_words(s: &str) -> String {
+    segments(s).iter().map(|g| g.text.as_str()).collect()
+}
+
+/// The markdown as `StyledText` reads it (pulldown-cmark, Slint's options) holds no HTML, no image and no link but to
+/// a web page [`link_target`] takes.
+fn md_safe(md: &str) -> bool {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    Parser::new_ext(md, Options::ENABLE_STRIKETHROUGH).all(|ev| match ev {
+        Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::Image { .. }) => false,
+        // The card writes its addresses percent-encoded, a little longer than `link_target` allows.
+        Event::Start(Tag::Link { dest_url, .. }) => web_page(&dest_url, 3 * LINK_URL_MAX).is_some(),
+        _ => true,
+    })
 }
 
 /// The characters of an address that could end a markdown link or open a tag, percent-encoded.
@@ -284,16 +386,21 @@ fn encode_url(url: &str) -> String {
 }
 
 /// The address a card's link may open: an `http` or `https` page by the address field's rule (no login, a host, at
-/// most [`LINK_URL_MAX`] bytes), in its parsed form. `javascript:`, `file:`, `about:` and text with no scheme are
-/// refused.
+/// most [`LINK_URL_MAX`] bytes as written and as parsed: parsing may encode it longer), in its parsed form.
+/// `javascript:`, `file:`, `about:` and text with no scheme are refused.
 pub fn link_target(url: &str) -> Option<String> {
+    web_page(url, LINK_URL_MAX)
+}
+
+/// [`link_target`] with its longest address `max`.
+fn web_page(url: &str, max: usize) -> Option<String> {
     let url = url.trim();
-    if url.len() > LINK_URL_MAX || !starts_web(url) {
+    if url.len() > max || !starts_web(url) {
         return None;
     }
     fb_web::url::normalize_url(url)
         .ok()
-        .filter(|u| starts_web(u))
+        .filter(|u| starts_web(u) && u.len() <= max)
 }
 
 /// `s` starts with `http://` or `https://` (any case).
@@ -396,7 +503,8 @@ pub fn segments(s: &str) -> Vec<Seg> {
 }
 
 /// A markdown link at the start of `s`: `[words](address)` or `[words](address "title")`, on one line. Its words,
-/// its address and its length in bytes.
+/// its address and its length in bytes. Its words and title are at most [`LINK_WORDS_MAX`] bytes and its address at
+/// most [`LINK_URL_MAX`], so a look costs little however long the line.
 fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     let b = s.as_bytes();
     if b.first() != Some(&b'[') {
@@ -406,6 +514,9 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     let mut depth = 0usize;
     let mut i = 1;
     let close = loop {
+        if i > LINK_WORDS_MAX {
+            return None;
+        }
         match *b.get(i)? {
             b'\\' => i += 1,
             b'\n' => return None,
@@ -422,7 +533,8 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     let start = close + 2;
     let mut j = start;
     let (url_from, url_to) = if b.get(j) == Some(&b'<') {
-        let end = start + 1 + s[start + 1..].find('>')?;
+        let window = &b[start + 1..b.len().min(start + 2 + LINK_SCAN_MAX)];
+        let end = start + 1 + window.iter().position(|&c| c == b'>')?;
         if s[start + 1..end].contains('\n') {
             return None;
         }
@@ -431,6 +543,9 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
     } else {
         let mut parens = 0usize;
         while let Some(&c) = b.get(j) {
+            if j - start > LINK_SCAN_MAX {
+                return None;
+            }
             match c {
                 b'(' => parens += 1,
                 b')' if parens == 0 => break,
@@ -447,7 +562,8 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
         j += 1;
     }
     if let Some(&q) = b.get(j).filter(|c| matches!(**c, b'"' | b'\'')) {
-        let end = j + 1 + s[j + 1..].find(q as char)?;
+        let window = &b[j + 1..b.len().min(j + 2 + LINK_WORDS_MAX)];
+        let end = j + 1 + window.iter().position(|&c| c == q)?;
         if s[j..end].contains('\n') {
             return None;
         }
@@ -463,7 +579,8 @@ fn link_at(s: &str) -> Option<(&str, &str, usize)> {
 }
 
 /// A bare address at the start of `s` (`http://` or `https://` and more, up to white space), its length in bytes:
-/// a sentence's end (`.`, `,`, `;`, `:`, `!`, `?`, a quote) and a `)` with no `(` in it stay outside.
+/// a sentence's end (`.`, `,`, `;`, `:`, `!`, `?`, a quote) and a `)` with no `(` in it stay outside. One longer than
+/// [`LINK_URL_MAX`] is cut there (it is no link: [`link_target`] refuses it), so the look stays short.
 fn bare_at(s: &str) -> Option<usize> {
     if !starts_web(s) {
         return None;
@@ -477,21 +594,30 @@ fn bare_at(s: &str) -> Option<usize> {
     } else {
         7
     };
-    let mut end = s
-        .char_indices()
-        .find(|(_, c)| c.is_whitespace() || matches!(c, '<' | '>' | '`' | '"'))
-        .map_or(s.len(), |(i, _)| i);
-    loop {
-        let t = &s[..end];
-        let Some(last) = t.chars().next_back() else {
+    let mut end = s.len();
+    for (i, c) in s.char_indices() {
+        if c.is_whitespace() || matches!(c, '<' | '>' | '`' | '"') {
+            end = i;
             break;
-        };
-        let unbalanced = last == ')' && t.matches('(').count() < t.matches(')').count();
+        }
+        if i > LINK_URL_MAX {
+            // Too long to be a link: its words as far as here.
+            return Some(i);
+        }
+    }
+    // Counted once, then kept as the end moves back (no `(` is ever taken off).
+    let opens = s[..end].matches('(').count();
+    let mut closes = s[..end].matches(')').count();
+    while let Some(last) = s[..end].chars().next_back() {
+        let unbalanced = last == ')' && opens < closes;
         if matches!(
             last,
             '.' | ',' | ';' | ':' | '!' | '?' | '\'' | ']' | '*' | '_'
         ) || unbalanced
         {
+            if last == ')' {
+                closes -= 1;
+            }
             end -= last.len_utf8();
         } else {
             break;
@@ -502,14 +628,15 @@ fn bare_at(s: &str) -> Option<usize> {
 
 /// `s` (one line, already cleaned) cut to at most `max` characters of words: an address in a link does not count and
 /// is never cut. A cut ends in `...`. At most `max_links` links to web pages ([`link_target`]) stay links; the rest,
-/// and every other link, become their words. Cutting again gives the same text (the app checks a card a second
+/// and every other link, become their words, written so no address in them is found again (`https\://`). A kept
+/// link is written with its parsed address, so cutting again gives the same text (the app checks a card a second
 /// time).
 pub fn cut_words(s: &str, max: usize, max_links: usize) -> String {
     let mut out = String::new();
     let mut left = max;
     let mut links = 0usize;
     for g in segments(s) {
-        let url = g.url.as_deref().filter(|u| link_target(u).is_some());
+        let url = g.url.as_deref().and_then(link_target);
         let keep = url.is_some() && links < max_links;
         let n = g.text.chars().count();
         let (text, cut) = if n > left {
@@ -522,15 +649,17 @@ pub fn cut_words(s: &str, max: usize, max_links: usize) -> String {
             Some(u) if keep => {
                 links += 1;
                 if g.bare && !cut {
-                    out.push_str(u);
+                    out.push_str(&g.text);
                 } else {
                     out.push('[');
                     out.push_str(&text);
                     out.push_str("](");
-                    out.push_str(u);
+                    out.push_str(&encode_url(&u));
                     out.push(')');
                 }
             }
+            // A link's words (or a bare address) as words: an address in them must not turn back into a link.
+            _ if g.url.is_some() => out.push_str(&text.replace("://", "\\://")),
             _ => out.push_str(&text),
         }
         if cut {
@@ -538,6 +667,32 @@ pub fn cut_words(s: &str, max: usize, max_links: usize) -> String {
         }
     }
     out.trim().to_string()
+}
+
+/// `s` cleaned as the helper does (`helper::clean_text`, one line) and cut to at most `max` characters as written.
+/// A link the cut runs through goes: its broken address would be a bare link to the wrong page, and its words lose
+/// their brackets.
+pub fn cut_raw(s: &str, max: usize) -> String {
+    let c = crate::helper::clean_text(s, max);
+    if c.chars().count() <= max {
+        return c;
+    }
+    let mut body = c.strip_suffix("...").unwrap_or(&c);
+    // The address at the cut (a bare one is all that a cut link's address can be read as) goes.
+    if let Some(g) = segments(body).last().filter(|g| g.bare)
+        && let Some(at) = body.rfind(g.text.as_str())
+    {
+        body = &body[..at];
+    }
+    let mut out = body.to_string();
+    // A link cut in its address: `[words](` is left; its words stay.
+    if let Some(head) = body.strip_suffix("](<").or_else(|| body.strip_suffix("]("))
+        && let Some(open) = head.rfind('[')
+    {
+        out = format!("{}{}", &head[..open], &head[open + 1..]);
+    }
+    out.push_str("...");
+    out
 }
 
 #[cfg(test)]
@@ -730,12 +885,12 @@ mod tests {
     fn styled_text_keeps_web_links_and_escapes_the_rest() {
         assert_eq!(
             styled_md("Buy [the **Anker**](https://a.example/p) <b>now</b>"),
-            "Buy [the **Anker**](https://a.example/p) \\<b\\>now\\</b\\>"
+            "Buy [the **Anker**](https://a.example/p) (a.example) \\<b\\>now\\</b\\>"
         );
         // A bracket in the address cannot end the link early; a title is dropped.
         assert_eq!(
             styled_md("[w](https://en.example/wiki/A_(b) \"t\")"),
-            "[w](https://en.example/wiki/A_%28b%29)"
+            "[w](https://en.example/wiki/A_%28b%29) (en.example)"
         );
         // Bare and `<...>` addresses become links; a sentence's end stays outside; `_` cannot start emphasis.
         assert_eq!(
@@ -745,19 +900,21 @@ mod tests {
         // In code nothing is a link, and a tag-looking word is left as is there.
         assert_eq!(
             styled_md("`[a](https://a.example) <i>` [b](https://b.example)"),
-            "`[a](https://a.example) <i>` [b](https://b.example/)"
+            "`[a](https://a.example) <i>` [b](https://b.example/) (b.example)"
         );
         // A word that only starts like an address is no link.
         assert_eq!(styled_md("xhttps://a.example"), "xhttps://a.example");
         // The link's words are escaped too.
         assert_eq!(
             styled_md("[<u>x</u>](https://a.example)"),
-            "[\\<u\\>x\\</u\\>](https://a.example/)"
+            "[\\<u\\>x\\</u\\>](https://a.example/) (a.example)"
         );
         // A text block of the body carries them.
         assert_eq!(
             blocks("Pick [Anker](https://a.example/p)."),
-            vec![Block::Text("Pick [Anker](https://a.example/p).".into())]
+            vec![Block::Text(
+                "Pick [Anker](https://a.example/p) (a.example).".into()
+            )]
         );
     }
 
@@ -827,9 +984,165 @@ mod tests {
                 99,
                 1
             ),
-            "[a](https://a.example) b c"
+            "[a](https://a.example/) b c"
         );
         let long = format!("[w](https://a.example/{})", "x".repeat(LINK_URL_MAX));
         assert_eq!(cut_words(&long, 99, 4), "w");
+    }
+
+    /// The links in `md` as `StyledText`'s parser reads them.
+    fn parsed_links(md: &str) -> Vec<String> {
+        use pulldown_cmark::{Event, Options, Parser, Tag};
+        Parser::new_ext(md, Options::ENABLE_STRIKETHROUGH)
+            .filter_map(|ev| match ev {
+                Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Forms the card's own scan does not read as CommonMark does: none may give a live link to anything but a web
+    /// page, nor a tag or an image.
+    #[test]
+    fn no_commonmark_form_slips_a_link_through() {
+        for (md, words) in [
+            // Link words over two lines.
+            ("[a\nb](javascript:x)", "a\nb"),
+            // A space before the address.
+            ("[x]( javascript:x)", "x"),
+            // Nested links: the inner one wins in CommonMark.
+            ("[[a](javascript:x)](https://ok.example)", "a"),
+            // A reference link and its definition.
+            ("[x][r]\n\n[r]: file:///C:/Windows/win.ini", "x"),
+            ("[x][r]\n[r]: javascript:alert(1)", "x"),
+            // An unclosed code tick: the scan here reads code to the line's end, CommonMark reads no code.
+            ("`[x](javascript:x) <u>y</u>", "x"),
+            ("``a` [x](javascript:x)", "x"),
+            // An image.
+            ("![x](https://a.example/i.png)", "x"),
+        ] {
+            let out = styled_md(md);
+            assert!(md_safe(&out), "{md:?} gave {out:?}");
+            for l in parsed_links(&out) {
+                assert!(link_target(&l).is_some(), "{md:?} gave a link to {l}");
+            }
+            assert!(
+                out.contains(words.split('\n').next().unwrap()),
+                "{md:?} lost its words: {out:?}"
+            );
+        }
+        // A web link next to such a form keeps working where the parser agrees.
+        let out = styled_md("[ok](https://ok.example/) and [x]( javascript:x)");
+        assert_eq!(parsed_links(&out), vec!["https://ok.example/".to_string()]);
+        // A plain bracket stays a bracket.
+        assert_eq!(styled_md("a [b] c"), "a \\[b\\] c");
+        assert_eq!(styled_md("a \\[b\\] c"), "a \\[b\\] c");
+    }
+
+    #[test]
+    fn a_link_s_host_shows_unless_its_words_hold_it() {
+        assert_eq!(
+            styled_md("[Komplett Anker 100W](https://evil.example/x)"),
+            "[Komplett Anker 100W](https://evil.example/x) (evil.example)"
+        );
+        assert_eq!(
+            styled_md("[komplett.no](https://www.komplett.no/p)"),
+            "[komplett.no](https://www.komplett.no/p)"
+        );
+        assert_eq!(
+            link_host("https://www.komplett.no/p?x=1"),
+            Some("www.komplett.no".into())
+        );
+        assert_eq!(
+            link_host("http://127.0.0.1:8080/a"),
+            Some("127.0.0.1:8080".into())
+        );
+        assert_eq!(link_host("javascript:x"), None);
+    }
+
+    #[test]
+    fn a_second_cut_keeps_an_angle_address_and_one_with_brackets() {
+        for s in [
+            "[w](<https://a.example/a b>) after",
+            "[w](https://en.example/wiki/A_(b)) after",
+            "[w](https://en.example/wiki/A_(b) after",
+            "see https://en.example/wiki/A_(b)) now",
+        ] {
+            let once = cut_words(s, 99, 4);
+            assert_eq!(cut_words(&once, 99, 4), once, "{s}");
+            assert_eq!(styled_md(&once), styled_md(&cut_words(&once, 99, 4)), "{s}");
+        }
+        // An address with a space is no web page (the address field's rule): its words stay.
+        assert_eq!(
+            cut_words("[w](<https://a.example/a b>) after", 99, 4),
+            "w after"
+        );
+        // Brackets in an address are written encoded, so the second pass reads the same address.
+        assert_eq!(
+            cut_words("[w](https://en.example/wiki/A_(b)) after", 99, 4),
+            "[w](https://en.example/wiki/A_%28b%29) after"
+        );
+    }
+
+    #[test]
+    fn bare_addresses_past_the_limit_stay_words() {
+        let s = (1..=6)
+            .map(|i| format!("https://a{i}.example/"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let cut = cut_words(&s, 999, 4);
+        assert_eq!(cut_words(&cut, 999, 4), cut);
+        assert_eq!(parsed_links(&styled_md(&cut)).len(), 4, "{cut}");
+        // A cell keeps one; the rest show as words, not with their escapes.
+        let cut = cut_words("https://a.example/ or https://b.example/", 99, 1);
+        assert_eq!(cut, "https://a.example/ or https\\://b.example/");
+        assert_eq!(parsed_links(&styled_md(&cut)).len(), 1);
+        assert_eq!(cell(&cut).text, "https://a.example/ or https://b.example/");
+        // A link's words that are an address do not turn into a link of their own.
+        let cut = cut_words("[https://evil.example](javascript:x)", 99, 4);
+        assert!(parsed_links(&styled_md(&cut)).is_empty(), "{cut}");
+        assert_eq!(plain(&cut), "https://evil.example");
+    }
+
+    #[test]
+    fn a_long_line_of_brackets_or_parens_is_quick() {
+        let t = std::time::Instant::now();
+        for s in [
+            "[".repeat(48 * 1024),
+            format!("https://a.example/{}", ")".repeat(48 * 1024)),
+            format!("[w]({}", "(".repeat(48 * 1024)),
+            "[a](\"".repeat(10 * 1024),
+            "| [".repeat(16 * 1024),
+        ] {
+            let _ = blocks(&s);
+            let _ = cut_words(&s, 300, 4);
+        }
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    fn an_address_that_grows_when_parsed_is_held_to_the_limit() {
+        // 100 non-ASCII letters: about 200 bytes as written, 600 once percent-encoded.
+        let url = format!("https://a.example/{}", "\u{e6}".repeat(200));
+        assert!(url.len() <= LINK_URL_MAX);
+        assert_eq!(link_target(&url), None);
+    }
+
+    #[test]
+    fn a_raw_cut_through_a_link_drops_its_broken_address() {
+        let s = format!("Pick [Anker](https://a.example/{}) now", "x".repeat(80));
+        let cut = cut_raw(&s, 40);
+        assert_eq!(cut, "Pick Anker...");
+        let s = format!("See https://a.example/{} now", "x".repeat(80));
+        assert_eq!(cut_raw(&s, 40), "See ...");
+        // A whole link before the cut stays.
+        let s = format!("[A](https://a.example/) {}", "w".repeat(80));
+        assert!(cut_raw(&s, 40).starts_with("[A](https://a.example/) www"));
+        // No cut: as clean_text gives it.
+        assert_eq!(cut_raw("a  b", 40), "a b");
     }
 }

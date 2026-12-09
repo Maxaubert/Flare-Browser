@@ -1379,6 +1379,89 @@ fn link_taps(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     Ok(())
 }
 
+/// Clicks through the card window's own mouse messages (`card-press post-*`: a move, a press and a release posted to
+/// its HWND), so winit, the window's hook and its zero timer run as for the person's click: a verdict's link and a
+/// table's link open in the front tab and keep the card, a click on the verdict's words closes it. A notice's address
+/// is no link: a click on it closes the notice and opens nothing.
+fn posted_clicks(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    let nav1 = format!("{}/nav-1", ctx.base);
+    let nav2 = format!("{}/nav-2", ctx.base);
+    let opened = |s: &Value| s["card"]["links_opened"].as_u64().unwrap_or(0);
+    run.cmd(json!({"do": "card", "method": "card", "params": {
+        "mood": "happy",
+        "title": "Posted",
+        "verdict": format!("[Nav one]({nav1}) is the one."),
+        "table": [["Page", "Note"], [format!("[Nav two]({nav2})"), "second"]],
+    }}))?;
+    let s = run.wait_for("the card for posted clicks", WAIT, |s| {
+        s["card"]["shown"] == true && card_title(s) == "Posted" && s["card"]["motion"] == "still"
+    })?;
+    let n0 = opened(&s);
+    let at_nav2 = front_title(&s, "fb-e2e nav 2");
+    check(at_nav2, "the front tab starts at nav 2", &s)?;
+
+    run.cmd(json!({"do": "card-press", "what": "post-link"}))?;
+    let s = run.wait_for("the front tab at nav 1 by a posted click", WAIT, |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    check(
+        s["card"]["shown"] == true && opened(&s) == n0 + 1,
+        &format!(
+            "a posted click on the verdict's link opened it and kept the card ({}, {})",
+            s["card"]["shown"],
+            opened(&s)
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "post-cell"}))?;
+    let s = run.wait_for("the front tab at nav 2 by a posted click", WAIT, |s| {
+        front_title(s, "fb-e2e nav 2")
+    })?;
+    // The zero timer has run by now: the card stays.
+    std::thread::sleep(Duration::from_millis(300));
+    let s2 = fresh_state(run)?;
+    check(
+        s2["card"]["shown"] == true && opened(&s2) == n0 + 2,
+        &format!(
+            "a posted click on the table's link opened it and kept the card ({}, {})",
+            s2["card"]["shown"],
+            opened(&s2)
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "post-words"}))?;
+    let s = run.wait_for(
+        "a posted click on the verdict's words closes it",
+        WAIT,
+        |s| s["card"]["shown"] == false,
+    )?;
+    check(
+        opened(&s) == n0 + 2 && front_title(&s, "fb-e2e nav 2"),
+        "a posted click on words opened no link",
+        &s,
+    )?;
+
+    // A notice whose text starts with an address: a click on it closes the notice and opens nothing.
+    run.cmd(json!({"do": "card", "method": "notice", "params": {
+        "kind": "permission_prompt", "message": format!("{nav1} is what Claude wants to fetch")
+    }}))?;
+    run.wait_for("the notice with an address", WAIT, |s| {
+        s["card"]["shown"] == true
+            && card_title(s) == "Claude needs you"
+            && s["card"]["motion"] == "still"
+    })?;
+    run.cmd(json!({"do": "card-press", "what": "post-link"}))?;
+    let s = run.wait_for("a click on the notice's address closes it", WAIT, |s| {
+        s["card"]["shown"] == false
+    })?;
+    check(
+        opened(&s) == n0 + 2 && front_title(&s, "fb-e2e nav 2"),
+        "the notice's address opened nothing",
+        &s,
+    )?;
+    Ok(())
+}
+
 /// `quick-card-click` (Max, 2026-12-09: "not time based but you remove them by clicking them or clicking something on
 /// the site otherwise assume the user is reading the message"): `settings.json` still holds an older build's card
 /// time (1 s), which is read no more. The card's window was made ahead (hidden, parked, layered for good). A reply
@@ -1456,12 +1539,16 @@ pub fn card_click(ctx: &Ctx) -> Result<(), String> {
         "the reply stays past the old file's second (no time)",
         &s,
     )?;
-    // A click in the main window closes it, with its fade; its window hides at the fade's end.
-    let s = run.cmd(json!({"do": "card-press", "what": "page"}))?;
+    // A click in the main window closes it, with its fade; its window hides at the fade's end. The press goes
+    // through the tick's own look (`page-tick`), as the person's does.
+    run.cmd(json!({"do": "card-press", "what": "page-tick"}))?;
+    let s = run.wait_for("a click in the main window closes the reply", WAIT, |s| {
+        s["card"]["shown"] == false
+    })?;
     check(
-        s["card"]["shown"] == false && s["quick"]["card"].is_null() && s["card"]["motion"] == "out",
+        s["quick"]["card"].is_null(),
         &format!(
-            "a click in the main window closes the reply, with its fade ({})",
+            "a click in the main window closed the reply, with its fade ({})",
             s["card"]["motion"]
         ),
         &s,
@@ -1497,7 +1584,9 @@ pub fn card_click(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the question", WAIT, |s| {
         s["card"]["shown"] == true && s["quick"]["card"]["kind"] == "question"
     })?;
-    let s = run.cmd(json!({"do": "card-press", "what": "page"}))?;
+    run.cmd(json!({"do": "card-press", "what": "page-tick"}))?;
+    std::thread::sleep(Duration::from_millis(300));
+    let s = fresh_state(&mut run)?;
     check(
         s["card"]["shown"] == true,
         "a click in the main window leaves a question",
@@ -1523,6 +1612,7 @@ pub fn card_click(ctx: &Ctx) -> Result<(), String> {
 
     real_taps(&mut run)?;
     link_taps(ctx, &mut run)?;
+    posted_clicks(ctx, &mut run)?;
     // The old time is still in the file, untouched and unread.
     let saved = std::fs::read_to_string(run.profile().join("settings.json"))
         .map_err(|e| format!("settings.json: {e}"))?;

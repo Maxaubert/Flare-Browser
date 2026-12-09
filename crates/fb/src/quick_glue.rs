@@ -230,7 +230,7 @@ impl CardModel {
             .next()
             .map(|l| {
                 crate::card_body::cut_words(
-                    &crate::helper::clean_text(plain_line(l), crate::helper::CARD_RAW_MAX),
+                    &crate::card_body::cut_raw(plain_line(l), crate::helper::CARD_RAW_MAX),
                     crate::helper::CARD_VERDICT_MAX,
                     crate::helper::VERDICT_LINKS,
                 )

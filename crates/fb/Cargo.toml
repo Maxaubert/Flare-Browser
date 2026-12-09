@@ -28,6 +28,7 @@ serde_json.workspace = true
 base64.workspace = true
 raw-window-handle.workspace = true
 png.workspace = true
+pulldown-cmark.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]

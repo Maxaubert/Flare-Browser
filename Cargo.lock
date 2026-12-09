@@ -1411,6 +1411,7 @@ dependencies = [
  "fb-win",
  "log",
  "png",
+ "pulldown-cmark",
  "raw-window-handle",
  "serde_json",
  "slint",
