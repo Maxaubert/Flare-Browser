@@ -106,7 +106,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   Now, while the cover is still up (`page-bare` false in `app.slint`, `bare` in `quick.slint`), the bar is set at once
   to 40 % of its unfold (not seen yet), and in the frame the cover goes it unfolds the rest in 150 ms on a sharp
   ease-out (`cubic-bezier(0.22, 1, 0.36, 1)`): its first seen frame is already a pill at full opacity, the field and
-  caret show about 20 ms later, it is 90 % open about 45 ms after the cover went and fully open 150 ms after. It
+  caret show about 20 ms later (a frame or so: the text is not in the first frame), it is 90 % open about 45 ms after
+  the cover went and fully open 150 ms after (these three from the curve, not measured on a screen). It
   rises its last 6 px as it unfolds. Escape fades it back in 140 ms. A send while the cover is up does not wait: the
   pinch and the "Queued" label still play (they go by `covered`, the still shown, as before), the unfold jumps to its
   end. A first try (2026-12-09, same day) waited for the cover and then played all of a 220 ms unfold: seen, but its
@@ -230,12 +231,15 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     one after the start) and its decode and cover (about 25 ms on the UI thread). It is not changed here: the bar is
     drawn by the main window, which cannot draw over the page's view, so it needs the still; a bar in a window of its
     own over the live page would show at once but moves the keys into another window (the focus path of 2.1). Open.
-- After (same setup): the bar's time to its first seen frame did NOT improve. Its steps are the same (first open
-  still 115 to 170 ms, unveiled 180 to 233; later opens still 40 to 49, hidden 69 to 120, unveiled 103 to 240, up to
-  344 once for Both, the spread being the e2e cover's wait). What changed is what that first frame shows and how
-  soon it is done: a pill at full opacity at once, its field about 20 ms later, 90 % open about 45 ms and fully open
-  150 ms after the cover went (the first try of the same day: 220 ms; before it: all but done under the cover, seen
-  as a jump). The bar is bound by the still (the engine's capture and its cover); a faster first frame needs a still
+- After (same setup, four `quick-bar` runs, 2026-12-09): the bar's time to its first seen frame did NOT improve. Its
+  steps are as before: first open (Off) still 115 to 210 ms, hidden 143 to 239, unveiled 181 to 366; later opens
+  still 44 to 54, hidden 75 to 143 (Blur and Both the higher ones: the blur's own wait), unveiled 109 to 185, with 2 of
+  16 opens at 344 and 366. Those two are the parked e2e's cover ending by its 150 ms time-out (a parked window draws
+  no frames to end it sooner) plus a late timer: hidden + 150 + 40 to 70 ms. That path is not changed here and is not
+  measured on a screen. What changed is what the first seen frame shows and how soon it is done: a pill at full
+  opacity at once, its field about 20 ms later, 90 % open about 45 ms and fully open 150 ms after the cover went
+  (from the curve; the first try of the same day: 220 ms; before it: all but done under the cover, seen as a jump).
+  The bar is bound by the still (the engine's capture and its cover); a faster first frame needs a still
   kept ready while the page is idle, or a bar in a window of its own over the live page (2.1's focus path), both
   open for Max. The card: 4 to 9 ms to shown and styled (was 49 to 60).
 
