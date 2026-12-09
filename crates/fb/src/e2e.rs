@@ -327,13 +327,16 @@ pub enum Cmd {
     FaceLook(bool),
     /// A helper request for the corner card, through the same path as the pipe's (`"method"`: `card`, `question`,
     /// `notice`, or `stop` for the stop hook's turn end; `tabs`, a browser action of Claude's that lights the glow
-    /// and ends the send dot's wait; `"params"` its parameters).
+    /// and ends the send dot's wait; `hello`, `page` (the prompt hook's) and `turn`, through the helper's whole path
+    /// as the pipe's are; `"params"` its parameters).
     Card {
         method: String,
         params: Value,
     },
     /// How long the quick message's send dot waits for Claude to start (`"ms"`, for the next dots; 60 s by default).
     QuickDotWait(u64),
+    /// Windows' animation effects off (`"on"`: true) or on for the window, as the setting would set them at the start.
+    MotionReduce(bool),
     /// A press on the corner card, through its callbacks (`"what"`: `read-all`, `click` (on the card, not a button),
     /// `close` (Escape), `act`, `other`, `pick` with `"n"`, `reply`, `other-text` and `link` with `"text"`, `page` for a
     /// click in the main window, `tap-*` for real clicks: see `Ctl::card_press`).
@@ -682,12 +685,14 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "face-look" => Cmd::FaceLook(v["on"].as_bool()?),
         "card" => Cmd::Card {
             method: match v["method"].as_str()? {
-                m @ ("card" | "question" | "notice" | "stop" | "tabs") => m.to_string(),
+                m @ ("card" | "question" | "notice" | "stop" | "tabs" | "hello" | "page"
+                | "turn") => m.to_string(),
                 _ => return None,
             },
             params: v["params"].clone(),
         },
         "quick-dot-wait" => Cmd::QuickDotWait(v["ms"].as_u64().filter(|&n| n > 0)?),
+        "motion-reduce" => Cmd::MotionReduce(v["on"].as_bool()?),
         "card-press" => Cmd::CardPress {
             what: v["what"].as_str()?.to_string(),
             n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
@@ -1877,6 +1882,21 @@ mod tests {
             Some((9, Cmd::QuickDotWait(1500)))
         );
         assert_eq!(parse_cmd(r#"{"id":9,"do":"quick-dot-wait","ms":0}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"motion-reduce","on":true}"#),
+            Some((9, Cmd::MotionReduce(true)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"motion-reduce"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"hello","params":{}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "hello".into(),
+                    params: serde_json::json!({})
+                }
+            ))
+        );
         assert_eq!(
             parse_cmd(r#"{"id":9,"do":"card-press","what":"pick","n":2}"#),
             Some((

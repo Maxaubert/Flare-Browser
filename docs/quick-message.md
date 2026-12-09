@@ -172,6 +172,10 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   - It is drawn in Rust (`quick_dot::paint`, premultiplied BGRA) into a layered window of its own, owned by the main
     window and made at the first send (`fb_win::layered::create_overlay`: click-through, never activated, off the
     taskbar), and put on the screen every 16 ms with `UpdateLayeredWindow`; the picture is clipped to the page area.
+    The window is made at the send, before the bar is told to hand over: with no window or no place for it the bar
+    keeps its own dot to the end of the pinch and no send dot comes. Once settled, the waiting dot is put on the
+    screen about 30 times a second (`WAIT_STEP`); a frame like the last is not put again (the still dot without
+    animation effects is put once); nothing is drawn while the main window is minimised (its wait still runs).
     Not Slint: the software renderer has no conic gradient or blur, and the endings go far outside the bar's window.
     A frame of the waiting dot is about 90 x 90 device px at 2.25 scale and costs about 0.3 to 1.5 ms (painted and
     put); the burst's, up to some 650 px across, worked out per 2 x 2 block once the dot is over 120 px in radius,
@@ -187,13 +191,22 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     - The turn ends with no card (the stop hook of a turn that was not the bar's, an idle prompt, Escape in the
       terminal, the session's shell ending), or 60 s pass (`WAIT_MAX`): it fades (260 ms).
     - The bar opens again (its key): the dot goes at once.
+    - An ending that comes in the 216 ms before the hand-over (an action, a card, the turn's end; for example a held
+      text refused at once) is kept and played as soon as the dot is there, so the dot never waits for a turn that
+      already ended or next to a card already shown.
+    - Like the glow, the dot is not tied to a session: the helper's requests carry no terminal tab, so a second Claude
+      tab at work in the browser also ends an armed dot's wait. Tying both to the tab the text went to needs the tab
+      in every request (a change to the MCP server's protocol); left for later.
   - A text queued behind a turn that runs ("Queued") would otherwise take that turn's actions, card and end for its
     own: its dot is armed only once the prompt hook says its own prompt began a turn. Its 60 s count from the send
     and start again at the arming, so a text queued behind a turn of more than 60 s loses its dot before its turn.
     A text held while a session starts is armed at once (no other turn runs).
   - It never takes the keys or a click: the page under it stays live. It hides with the main window when it is
     minimised (an owned window), and goes with the page area as the window moves or the page area changes (its
-    place is read again at each frame). It is raised over the card only while one of our windows is in front.
+    place is read again at each frame). It is raised over the card only while one of our windows is in front, and
+    on its glide into the card it stays above it: the card's own raise over the glow's windows (each frame of its
+    rise) leaves the dot's window out and raises the dot again after itself. A burst is raised over the glow's
+    windows the same request may just have shown.
   - Without Windows' animation effects (`Motion.reduce`; there is no pinch then): a still rainbow dot at the bar's
     middle that goes at once on any ending.
 - Its key toggles it (Max, 2026-12-09: "make sure ctrl space closes the bar as well as opening it"): pressed while
@@ -423,10 +436,15 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
      waits, shown, armed, click-through and never activated (its window's styles read back), at the bar's middle; a
      `tabs` request through the helper's own path (`card` method `tabs`) bursts it and it goes; a `show_card` takes
      it to a point in the card's bottom-left quarter; with a 1.5 s wait (`quick-dot-wait`) it fades by itself; a
-     stop with no card fades it; a new open of the bar takes it at once. Unit tests (`quick_dot`): the hand-over's
-     look, the turn and breath, each ending, a queued text's dot ignoring the turn before it and its wait counted
-     from its arming, no motion without animation effects, the picture (premultiplied, the halo, the colours
-     turning, clipped to the page area).
+     stop with no card fades it; a new open of the bar takes it at once; quiet requests (`hello`, `page`, a notice
+     that ends nothing) leave it waiting and an idle notice fades it; an action that comes before the hand-over
+     makes the dot come and burst at once; a text queued behind a turn (a `page` turn start with another prompt)
+     ignores that turn's action and stop and is armed by its own prompt; with `motion-reduce` the dot is drawn once
+     and goes at once with no burst; a refused send (the bare shell) makes no dot. Unit tests (`quick_dot`): the
+     hand-over's look, the turn and breath, each ending, an ending kept from before the hand-over, a queued text's
+     dot ignoring the turn before it and its wait counted from its arming, no motion without animation effects, the
+     fewer frames while it waits, the picture (premultiplied, the halo, the colours turning, clipped to the page
+     area).
    - `quick-card`: a fake reply injected through the same host path as `show_card` shows a gist card at the corner
      over the live page (the view stays shown); Read all opens the full card with the field; a page click closes it;
      a question card offers no picks while the picker's keys are not confirmed (a pick types nothing).
@@ -526,7 +544,10 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   check by eye with the next build: the hand-over from the pinch has no jump, the colours and the halo match the
   mockup's variant 5, the burst into the glow and the glide to the card. The armed rule for a queued text rests on
   the prompt hook; a session without it (an older shim) has its queued dot wait the full 60 s. Not tested above the
-  state machine: the path without animation effects (the e2e never sets `Motion.reduce`; its unit tests cover it),
-  and the dot following a moved window or a changed page area (its home is read from the page area at each frame).
+  state machine: the dot following a moved window or a changed page area (its home is read from the page area at
+  each frame), Escape in the terminal and the session's shell ending (the same `turn_over` as the idle notice), and
+  the real order of the windows (the dot above the card on its glide): the e2e parks the card and never has the
+  foreground, so neither raise runs there; the state's `above_card` is printed, not checked. A hidden-desktop run
+  with real placement would check it.
 - Claude sessions started before this build do not know `show_card` until restarted (the hook note still asks for
   it, the tool just is not there): those turns use the Stop-hook fallback card.

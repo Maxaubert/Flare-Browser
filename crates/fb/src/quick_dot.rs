@@ -28,9 +28,9 @@ use std::time::{Duration, Instant};
 use slint::ComponentHandle;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, HWND_TOP,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SetWindowPos, ShowWindow,
+    GA_ROOTOWNER, GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, HWND_TOP, IsIconic, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, ShowWindow,
 };
 
 use crate::{Ctl, with_ctl};
@@ -129,6 +129,46 @@ impl End {
             End::Reopen => "reopen",
         }
     }
+}
+
+/// An ending that came before the pinch handed over (the dot is not there yet): it is played as soon as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Early {
+    /// Claude's first browser action (`true`: the glow shows).
+    Work(bool),
+    Card,
+    Turn,
+}
+
+/// A dot still due from a send's pinch: whether its events are its own, and the first ending that came meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pending {
+    pub armed: bool,
+    pub early: Option<Early>,
+}
+
+impl Pending {
+    pub fn new(armed: bool) -> Self {
+        Self { armed, early: None }
+    }
+
+    /// An ending came before the dot: kept when the dot takes events (it is armed) and none came before it.
+    pub fn keep(&mut self, e: Early) -> bool {
+        if !self.armed || self.early.is_some() {
+            return false;
+        }
+        self.early = Some(e);
+        true
+    }
+}
+
+/// While the dot only waits (settled, turning and breathing), a frame at most this often: about 30 a second.
+pub const WAIT_STEP: Duration = Duration::from_millis(33);
+
+/// Whether a frame is worth putting on the screen: never one like the last (a still dot, no motion); while the dot
+/// is `calm` (it only waits) no more often than [`WAIT_STEP`].
+pub fn paint_due(calm: bool, same: bool, since: Duration) -> bool {
+    !same && (!calm || since >= WAIT_STEP)
 }
 
 /// The halo under the rainbow dot: its blur and spread (logical px, before the dot's scale), colour and alpha.
@@ -336,6 +376,11 @@ impl Dot {
 
     fn takes_events(&self) -> bool {
         self.phase == Phase::Waiting && self.armed
+    }
+
+    /// It only waits, settled: it turns and breathes, nothing else moves (fewer frames do).
+    pub fn calm(&self, now: Instant) -> bool {
+        self.phase == Phase::Waiting && now.saturating_duration_since(self.born) >= SETTLE_FOR
     }
 
     /// An ending begins (with no motion the dot is gone at once).
@@ -596,6 +641,9 @@ const DOT_CLASS: &[u16] = &[
 /// How often the dot is drawn while it moves.
 const STEP: Duration = Duration::from_millis(16);
 
+/// A frame put on the screen: its look, the page area it was clipped to (device px) and the scale.
+type Drawn = (Look, (i32, i32, i32, i32), f32);
+
 /// The dot's part of the controller.
 pub struct DotUi {
     pub dot: Dot,
@@ -603,8 +651,11 @@ pub struct DotUi {
     hwnd: Option<isize>,
     shown: bool,
     timer: slint::Timer,
-    /// A send's pinch hands over to the dot at [`HAND_OVER_AT`] (`Some(armed)` until then).
-    pub pending: Option<bool>,
+    /// A send's pinch hands over to the dot at [`HAND_OVER_AT`] (`Some` until then).
+    pub pending: Option<Pending>,
+    /// The last frame put on the screen (its look, the page area it was clipped to, the scale) and when.
+    drawn: Option<Drawn>,
+    drawn_at: Instant,
     /// Frames put on the screen, the last box, its cost (ms) and why the last one failed (e2e).
     frames: u64,
     last_box: Option<(i32, i32, i32, i32)>,
@@ -624,6 +675,8 @@ impl DotUi {
             shown: false,
             timer: slint::Timer::default(),
             pending: None,
+            drawn: None,
+            drawn_at: Instant::now(),
             frames: 0,
             last_box: None,
             frame_ms: 0.0,
@@ -632,6 +685,11 @@ impl DotUi {
             dots: 0,
             seen: Vec::new(),
         }
+    }
+
+    /// The dot's window, once made (the card's raise leaves it out: the dot goes into the card from above).
+    pub fn hwnd(&self) -> Option<isize> {
+        self.hwnd
     }
 
     fn note(&mut self) {
@@ -656,50 +714,74 @@ impl Ctl {
     /// [`HAND_OVER_AT`]; without it (no motion, or the bar was not shown) it comes now. `armed`: no turn of Claude's
     /// runs, so the next events are this text's.
     pub(crate) fn quick_dot_sent(&mut self, armed: bool) {
+        // Its window is made first: with no window or no place for it, no dot comes and the bar's pinch keeps its
+        // own dot to the end (it is not told to hand over), so a send always shows one.
+        if !self.quick_dot_ready() {
+            return;
+        }
         let pinching = matches!(self.qwin.motion, crate::quick_window::Motion::Pinch { .. });
         if pinching {
-            self.qdot.pending = Some(armed);
+            self.qdot.pending = Some(Pending::new(armed));
             self.quick_hand_off(true);
         } else {
-            self.quick_dot_start(armed);
+            self.quick_dot_start(Pending::new(armed));
         }
+    }
+
+    /// The dot's window (made at the first send) and its place are there.
+    fn quick_dot_ready(&mut self) -> bool {
+        if self.qdot.hwnd.is_none() {
+            self.qdot.hwnd = fb_win::layered::create_overlay(DOT_CLASS, self.hwnd, (0, 0, 1, 1))
+                .map(|h| h as isize);
+            if self.qdot.hwnd.is_none() {
+                log::warn!("the quick message's send dot: its window could not be made");
+            }
+        }
+        self.qdot.hwnd.is_some() && self.quick_dot_home().is_some()
     }
 
     /// The pinch moved on to `pinch` (0 to 1): the dot takes over once it is at [`HAND_OVER_AT`] (or the pinch ended).
     pub(crate) fn quick_dot_pinch(&mut self, pinch: f32) {
         if pinch >= HAND_OVER_AT
-            && let Some(armed) = self.qdot.pending.take()
+            && let Some(p) = self.qdot.pending.take()
         {
-            self.quick_dot_start(armed);
+            self.quick_dot_start(p);
         }
     }
 
-    /// The dot comes where the pinch ends: the middle of the bar's window, one dot's height above its foot.
-    fn quick_dot_start(&mut self, armed: bool) {
+    /// The dot comes where the pinch ends: the middle of the bar's window, one dot's height above its foot. An ending
+    /// that came before it is played at once.
+    fn quick_dot_start(&mut self, p: Pending) {
         self.qdot.pending = None;
         let Some(at) = self.quick_dot_home() else {
             return;
         };
         let reduce = self.dot_reduce();
-        self.qdot.dot.start(Instant::now(), at, armed, reduce);
+        self.qdot.dot.start(Instant::now(), at, p.armed, reduce);
         self.qdot.dots += 1;
         self.qdot.frame_ms_max = 0.0;
         self.qdot.seen.clear();
-        if self.qdot.hwnd.is_none() {
-            self.qdot.hwnd = fb_win::layered::create_overlay(
-                DOT_CLASS,
-                self.hwnd,
-                (at.0 as i32, at.1 as i32, 1, 1),
-            )
-            .map(|h| h as isize);
-            if self.qdot.hwnd.is_none() {
-                log::warn!("the quick message's send dot: its window could not be made");
-            }
-        }
         self.quick_dot_frame();
         self.quick_dot_raise();
         self.quick_dot_run();
         self.write_state();
+        match p.early {
+            Some(Early::Work(glow)) => self.quick_dot_work(glow),
+            Some(Early::Card) => self.quick_dot_card(),
+            Some(Early::Turn) => self.quick_dot_turn_over(),
+            None => {}
+        }
+    }
+
+    /// An ending came while the pinch still hands over: kept for the dot (true: it is not for a dot there now).
+    fn quick_dot_early(&mut self, e: Early) -> bool {
+        match self.qdot.pending.as_mut() {
+            Some(p) => {
+                p.keep(e);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Where the dot sits (device px on the screen): where the pinch ends over the page area as it is now.
@@ -738,9 +820,20 @@ impl Ctl {
 
     /// Draws the dot now (or hides its window once it is gone).
     fn quick_dot_frame(&mut self) {
+        // SAFETY: a plain query on the main window.
+        let iconic = unsafe { IsIconic(self.hwnd as HWND) } != 0;
+        // The page area's box and the scale, once a frame. Minimised, there is none (Windows hides the owned dot):
+        // the wait still runs, nothing is drawn.
+        let geo = if iconic {
+            None
+        } else {
+            self.app
+                .upgrade()
+                .map(|app| (self.page_on_screen(&app), app.window().scale_factor()))
+        };
         // It stays over the page area as the window moves or the page area changes (the sidebar, the terminal).
-        if let Some(at) = self.quick_dot_home() {
-            self.qdot.dot.follow(at);
+        if let Some((page, scale)) = geo {
+            self.qdot.dot.follow(home(page, scale));
         }
         let t0 = Instant::now();
         let look = self.qdot.dot.step(t0);
@@ -748,12 +841,23 @@ impl Ctl {
         let Some(h) = self.qdot.hwnd else {
             return;
         };
-        let pic = look.and_then(|l| {
-            let app = self.app.upgrade()?;
-            let page = self.page_on_screen(&app);
-            paint(&l, app.window().scale_factor(), page)
-        });
-        let Some(pic) = pic else {
+        let Some(l) = look else {
+            self.quick_dot_hide();
+            return;
+        };
+        let Some((page, scale)) = geo else {
+            if !iconic {
+                self.quick_dot_hide();
+            }
+            return;
+        };
+        // A frame like the last is not drawn again (a still dot); a dot that only waits is drawn some 30 times a second.
+        let same = self.qdot.shown && self.qdot.drawn == Some((l, page, scale));
+        let since = t0.saturating_duration_since(self.qdot.drawn_at);
+        if !paint_due(self.qdot.dot.calm(t0), same, since) {
+            return;
+        }
+        let Some(pic) = paint(&l, scale, page) else {
             self.quick_dot_hide();
             return;
         };
@@ -763,6 +867,8 @@ impl Ctl {
         self.qdot.frame_ms_max = self.qdot.frame_ms_max.max(self.qdot.frame_ms);
         match done {
             Ok(()) => {
+                self.qdot.drawn = Some((l, page, scale));
+                self.qdot.drawn_at = t0;
                 self.qdot.frames += 1;
                 self.qdot.last_box = Some((pic.x, pic.y, pic.w, pic.h));
                 self.qdot.error = None;
@@ -784,6 +890,7 @@ impl Ctl {
             unsafe { ShowWindow(h as HWND, SW_HIDE) };
         }
         self.qdot.shown = false;
+        self.qdot.drawn = None;
     }
 
     /// The dot stays above the corner card (it goes into it) and the main window's other windows. Only while one of
@@ -823,14 +930,21 @@ impl Ctl {
 
     /// Claude's first browser action in the turn (a helper request that is not quiet): the dot bursts into the glow.
     pub(crate) fn quick_dot_work(&mut self, glow: bool) {
+        if self.quick_dot_early(Early::Work(glow)) {
+            return;
+        }
         if self.qdot.dot.work(Instant::now(), glow) {
+            // Above the glow's windows, which the same request may just have shown.
+            if self.qdot.dot.phase == Phase::Burst {
+                self.quick_dot_raise();
+            }
             self.quick_dot_changed();
         }
     }
 
     /// A card came (its box is placed already): the dot goes to its corner.
     pub(crate) fn quick_dot_card(&mut self) {
-        if self.qdot.dot.phase != Phase::Waiting {
+        if self.quick_dot_early(Early::Card) || self.qdot.dot.phase != Phase::Waiting {
             return;
         }
         let corner = self.card_corner(CARD_IN);
@@ -840,10 +954,17 @@ impl Ctl {
         }
     }
 
+    /// The card was raised (over the glow's windows): a dot on its way into it stays above it.
+    pub(crate) fn quick_dot_over_card(&self) {
+        if self.qdot.dot.phase == Phase::ToCard {
+            self.quick_dot_raise();
+        }
+    }
+
     /// The bar's own turn began (its prompt hook): the dot takes this turn's events from now on.
     pub(crate) fn quick_dot_arm(&mut self) {
-        if let Some(armed) = self.qdot.pending.as_mut() {
-            *armed = true;
+        if let Some(p) = self.qdot.pending.as_mut() {
+            p.armed = true;
         }
         if self.qdot.dot.arm(Instant::now()) {
             self.write_state();
@@ -852,6 +973,9 @@ impl Ctl {
 
     /// The turn ended with no card, was stopped, or its session ended: the dot fades.
     pub(crate) fn quick_dot_turn_over(&mut self) {
+        if self.quick_dot_early(Early::Turn) {
+            return;
+        }
         if self.qdot.dot.turn_over(Instant::now()) {
             self.quick_dot_changed();
         }
@@ -865,6 +989,30 @@ impl Ctl {
             self.quick_dot_hide();
             self.quick_dot_run();
         }
+    }
+
+    /// Whether the dot's window is above the card's in the windows' order (none unless both show).
+    fn quick_dot_above_card(&self) -> Option<bool> {
+        let (Some(dot), Some(card)) = (self.qdot.hwnd, self.card.hwnd) else {
+            return None;
+        };
+        if !self.qdot.shown || !self.card.shown {
+            return None;
+        }
+        // SAFETY: plain queries on window handles; the walk ends at the top (a null window) or the cap.
+        unsafe {
+            let mut w = GetWindow(card as HWND, GW_HWNDPREV);
+            for _ in 0..512 {
+                if w.is_null() {
+                    return Some(false);
+                }
+                if w as isize == dot {
+                    return Some(true);
+                }
+                w = GetWindow(w, GW_HWNDPREV);
+            }
+        }
+        Some(false)
     }
 
     /// The e2e state's part: the phase, why it went last, its window (click-through, never activated) and frames.
@@ -883,6 +1031,7 @@ impl Ctl {
             "ended": d.ended.map(End::word),
             "armed": d.armed,
             "pending": self.qdot.pending.is_some(),
+            "above_card": self.quick_dot_above_card(),
             "at": [d.at.0, d.at.1],
             "to": d.to.map(|t| [t.0, t.1]),
             "wait_ms": d.wait.as_millis() as u64,
@@ -911,6 +1060,47 @@ mod tests {
         let mut d = Dot::new(t0);
         d.start(t0, (500.0, 400.0), armed, false);
         d
+    }
+
+    #[test]
+    fn an_ending_before_the_hand_over_is_kept_for_the_dot() {
+        // Its own text: the first ending that comes while the pinch still hands over is kept, later ones are not.
+        let mut p = Pending::new(true);
+        assert!(p.keep(Early::Card));
+        assert!(!p.keep(Early::Work(true)));
+        assert_eq!(p.early, Some(Early::Card));
+        // A queued text: the turn before it is not its own, until its prompt hook arms it.
+        let mut q = Pending::new(false);
+        assert!(!q.keep(Early::Turn));
+        assert_eq!(q.early, None);
+        q.armed = true;
+        assert!(q.keep(Early::Work(false)));
+        // Played as soon as the dot comes: it does not wait for its whole wait next to a card already shown.
+        let t0 = Instant::now();
+        let mut d = waiting(t0, p.armed);
+        assert!(d.card(t0, Some((900.0, 700.0))));
+        assert_eq!(d.phase, Phase::ToCard);
+        let mut d = waiting(t0, true);
+        assert!(d.turn_over(t0));
+        assert!(d.step(t0 + FADE_FOR).is_none(), "gone long before WAIT_MAX");
+    }
+
+    #[test]
+    fn a_waiting_dot_is_drawn_less_often_and_a_still_one_once() {
+        let t0 = Instant::now();
+        let d = waiting(t0, true);
+        // Settling: every frame. Settled: about 30 a second.
+        assert!(!d.calm(t0 + ms(100)));
+        assert!(d.calm(t0 + SETTLE_FOR));
+        assert!(paint_due(false, false, ms(16)));
+        assert!(!paint_due(true, false, ms(16)));
+        assert!(paint_due(true, false, WAIT_STEP));
+        // The same look again (a still dot with no motion, nothing moved): not drawn.
+        assert!(!paint_due(false, true, ms(500)));
+        // Its endings are drawn at every step.
+        let mut d = waiting(t0, true);
+        d.work(t0 + ms(1000), true);
+        assert!(!d.calm(t0 + ms(1010)));
     }
 
     #[test]

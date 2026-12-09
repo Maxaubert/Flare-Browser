@@ -124,7 +124,7 @@ pub struct CardUi {
     /// Its HWND, once winit made it and it was styled (the quick bar keeps above it).
     pub(crate) hwnd: Option<isize>,
     /// It shows (its HWND is visible, or it will be once made).
-    shown: bool,
+    pub(crate) shown: bool,
     mode: Mode,
     /// The count of the card on show (`QuickUi::cards`): a new one starts over as a gist.
     showing: u64,
@@ -417,8 +417,14 @@ fn copy_globals(app: &crate::AppWindow, w: &CardWindow) {
         .set_reduce(app.global::<crate::Motion>().get_reduce());
 }
 
-/// The window is under an own click-through window (the glow's, a tooltip's) that overlaps it.
-fn under_own_overlay(card: isize, owner: isize, rect: (i32, i32, i32, i32)) -> bool {
+/// The window is under an own click-through window (the glow's, a tooltip's) that overlaps it. `skip` is not counted:
+/// the send dot, which goes into the card from above.
+fn under_own_overlay(
+    card: isize,
+    owner: isize,
+    rect: (i32, i32, i32, i32),
+    skip: Option<isize>,
+) -> bool {
     // SAFETY: plain queries on window handles; the walk ends at the top (a null window) or the cap.
     unsafe {
         let mut w = GetWindow(card as HWND, GW_HWNDPREV);
@@ -426,7 +432,10 @@ fn under_own_overlay(card: isize, owner: isize, rect: (i32, i32, i32, i32)) -> b
             if w.is_null() {
                 return false;
             }
-            if GetWindow(w, GW_OWNER) as isize == owner && IsWindowVisible(w) != 0 {
+            if Some(w as isize) != skip
+                && GetWindow(w, GW_OWNER) as isize == owner
+                && IsWindowVisible(w) != 0
+            {
                 let ex = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32;
                 let mut r: RECT = std::mem::zeroed();
                 GetWindowRect(w, &raw mut r);
@@ -846,7 +855,7 @@ impl Ctl {
                 .set_position(slint::PhysicalPosition::new(at.0, at.1));
         }
         if let Some(h) = self.card.hwnd
-            && under_own_overlay(h, self.hwnd, rect)
+            && under_own_overlay(h, self.hwnd, rect, self.qdot.hwnd())
         {
             // Above the glow's windows (a glow shown after the card would cover it).
             // SAFETY: our own window, raised among this app's windows without activation.
@@ -861,8 +870,9 @@ impl Ctl {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                 );
             }
-            // An open quick bar stays above it.
+            // An open quick bar stays above it, and a send dot on its way into it.
             self.raise_quick_window();
+            self.quick_dot_over_card();
         }
     }
 

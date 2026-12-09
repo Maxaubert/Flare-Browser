@@ -861,14 +861,20 @@ impl Ctl {
 
     /// The helper's `notice` request: see [`QuickUi::notice`].
     pub(crate) fn helper_notice(&mut self, params: &serde_json::Value) {
-        if ends_turn(params) {
+        let ends = ends_turn(params);
+        if ends {
             // An interrupted turn has no stop hook: Claude idle ends it, so a send is not "Queued" for nothing.
             self.helper.turn_on = false;
-            self.quick_dot_turn_over();
         }
+        // The card first: a send dot that waits goes into it; with no card it fades as the turn ended.
         match self.quick.notice(params) {
             Some(c) => self.show_card(c),
-            None => self.write_state(),
+            None => {
+                if ends {
+                    self.quick_dot_turn_over();
+                }
+                self.write_state();
+            }
         }
     }
 

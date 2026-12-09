@@ -803,20 +803,36 @@ fn dot_gone(s: &Value, why: &str) -> bool {
 
 /// Opens the bar, sends `text` as the stand-in's line `n` and waits for the send dot.
 fn send_for_dot(ctx: &Ctx, run: &mut Run, n: usize, text: &str) -> Result<Value, String> {
+    send_for_dot_as(ctx, run, n, text, true)
+}
+
+/// [`send_for_dot`], the dot `armed` (it takes the turn's events) or not (its text was queued behind a turn).
+fn send_for_dot_as(
+    ctx: &Ctx,
+    run: &mut Run,
+    n: usize,
+    text: &str,
+    armed: bool,
+) -> Result<Value, String> {
     open_bar(ctx, run, &format!("quick-send-dot-{n}"))?;
     run.cmd(json!({"do": "type-here", "text": text}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     wait_got(run, n, text)?;
     let s = run.wait_for(&format!("the send dot after line {n}"), WAIT, dot_waits)?;
     check(
-        dot(&s)["armed"] == true && dot(&s)["pointer_through"] == true,
+        dot(&s)["armed"] == armed && dot(&s)["pointer_through"] == true,
         &format!(
-            "the dot takes this turn's events and lets the pointer through ({})",
+            "the dot takes this turn's events ({armed}) and lets the pointer through ({})",
             dot(&s)
         ),
         &s,
     )?;
     Ok(s)
+}
+
+/// A helper request through the helper's whole path (the e2e's `card` command).
+fn helper(run: &mut Run, method: &str, params: Value) -> Result<Value, String> {
+    run.cmd(json!({"do": "card", "method": method, "params": params}))
 }
 
 /// `quick-send`'s send dot (Max's pick of 2026-12-09, docs/quick-message.md 2.2 "After the send"): after the second
@@ -876,7 +892,12 @@ fn send_dot(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     )?;
     let to = &dot(&s)["to"];
     let placed = &s["card"]["box"];
-    println!("  the dot goes to {to} (the card's box {placed})");
+    // The order of the windows is printed only: the e2e parks the card and never has the foreground, so the dot's
+    // raise (only while one of the app's windows is in front) does not run here.
+    println!(
+        "  the dot goes to {to} (the card's box {placed}; above the card: {})",
+        dot(&s)["above_card"]
+    );
     if let (Some(t), Some(b)) = (to.as_array(), placed.as_array()) {
         let (tx, ty) = (num(&t[0]), num(&t[1]));
         let (bx, by, bw, bh) = (num(&b[0]), num(&b[1]), num(&b[2]), num(&b[3]));
@@ -923,6 +944,99 @@ fn send_dot(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     )?;
     run.cmd(json!({"do": "press", "key": "escape"}))?;
     run.wait_for("the bar closed", WAIT, quick_closed)?;
+    send_dot_more(ctx, run)
+}
+
+/// `quick-send`'s send dot, the rest (review of PR 52): quiet requests do not end the wait and an idle notice does;
+/// an ending that comes while the pinch still hands over is played as soon as the dot is there; a text queued behind
+/// a turn takes none of that turn's events and is armed by its own prompt hook; without animation effects the dot is
+/// still (drawn once) and goes at once.
+fn send_dot_more(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    // The hook's and the card's own requests are quiet: the dot still waits. Claude idle ends the turn: it fades.
+    send_for_dot(ctx, run, 7, "is the 2 m one in stock")?;
+    helper(run, "hello", json!({}))?;
+    helper(run, "page", json!({}))?;
+    let s = helper(run, "notice", json!({"kind": "auth_success"}))?;
+    check(
+        dot(&s)["phase"] == "waiting",
+        &format!("quiet requests leave it waiting ({})", dot(&s)),
+        &s,
+    )?;
+    helper(run, "notice", json!({"kind": "idle_prompt"}))?;
+    run.wait_for("the dot faded as Claude went idle", WAIT, |s| {
+        dot_gone(s, "turn")
+    })?;
+    // The first action comes while the pinch still hands over: the dot comes and bursts at once, it does not wait.
+    let dots = fresh_state(run)?["quick"]["dot"]["dots"]
+        .as_u64()
+        .unwrap_or(0);
+    open_bar(ctx, run, "quick-send-dot-8")?;
+    run.cmd(json!({"do": "type-here", "text": "and a 3 m one"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = helper(run, "tabs", json!({}))?;
+    println!(
+        "  an action during the hand-over: pending {}",
+        dot(&s)["pending"]
+    );
+    let t0 = Instant::now();
+    let s = run.wait_for("the early action's dot gone", WAIT, |s| {
+        dot_gone(s, "work") && dot(s)["dots"].as_u64().unwrap_or(0) > dots
+    })?;
+    check(
+        t0.elapsed() < Duration::from_secs(5),
+        &format!("it did not wait ({:?}, {})", t0.elapsed(), dot(&s)),
+        &s,
+    )?;
+    wait_got(run, 8, "and a 3 m one")?;
+    // A text queued behind another turn: that turn's action and end are not its own; its own prompt arms it.
+    helper(
+        run,
+        "page",
+        json!({"turn": "start", "prompt": "somethingtypedintheterminal"}),
+    )?;
+    const QUEUED: &str = "after that, the cheapest one";
+    send_for_dot_as(ctx, run, 9, QUEUED, false)?;
+    helper(run, "tabs", json!({}))?;
+    let s = helper(run, "turn", json!({"phase": "stop", "again": true}))?;
+    check(
+        dot(&s)["phase"] == "waiting" && dot(&s)["armed"] == false,
+        &format!("the turn before it did not end it ({})", dot(&s)),
+        &s,
+    )?;
+    // The hook sends the prompt's key: its text with no white space (`helper::prompt_key`).
+    let key: String = QUEUED.split_whitespace().collect();
+    let s = helper(run, "page", json!({"turn": "start", "prompt": key}))?;
+    check(
+        dot(&s)["phase"] == "waiting" && dot(&s)["armed"] == true,
+        &format!("its own turn armed it ({})", dot(&s)),
+        &s,
+    )?;
+    helper(run, "tabs", json!({}))?;
+    run.wait_for("the queued text's dot gone into the glow", WAIT, |s| {
+        dot_gone(s, "work")
+    })?;
+    helper(run, "turn", json!({"phase": "stop", "again": true}))?;
+    // No animation effects: a still dot, drawn once, that goes at once.
+    run.cmd(json!({"do": "motion-reduce", "on": true}))?;
+    let s = send_for_dot(ctx, run, 10, "no motion please")?;
+    let frames = dot(&s)["frames"].as_u64().unwrap_or(0);
+    std::thread::sleep(Duration::from_millis(500));
+    let s = fresh_state(run)?;
+    check(
+        dot(&s)["phase"] == "waiting" && dot(&s)["frames"].as_u64() == Some(frames),
+        &format!("a still dot is not drawn again ({frames}, {})", dot(&s)),
+        &s,
+    )?;
+    let s = helper(run, "tabs", json!({}))?;
+    run.cmd(json!({"do": "motion-reduce", "on": false}))?;
+    check(
+        dot_gone(&s, "work")
+            && !dot(&s)["seen"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|p| p == "burst")),
+        &format!("it went at once, no burst ({})", dot(&s)),
+        &s,
+    )?;
     Ok(())
 }
 
@@ -1011,6 +1125,12 @@ fn bare_shell(ctx: &Ctx) -> Result<(), String> {
         quick_closed(s) && card_title(s) == "Claude is not running"
     })?;
     check(sent(&s).is_empty(), "the shell got nothing", &s)?;
+    // A refused send makes no send dot (the bar plays its open backward, no pinch).
+    check(
+        dot(&s)["dots"] == 0 && dot(&s)["phase"] == "idle" && dot(&s)["pending"] == false,
+        &format!("no send dot for a refused send ({})", dot(&s)),
+        &s,
+    )?;
     let cards = s["quick"]["cards"].as_u64().unwrap_or(0);
     // Its button: under the e2e nothing is set to start, so nothing starts and the card says so again.
     run.cmd(json!({"do": "card-press", "what": "act"}))?;

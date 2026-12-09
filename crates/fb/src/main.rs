@@ -2899,10 +2899,11 @@ impl Ctl {
                         self.helper_notice(&params);
                         Ok(())
                     }
-                    // A browser action of Claude's through the helper's own path (the glow, the send dot).
-                    "tabs" => {
+                    // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
+                    // send dot).
+                    m @ ("tabs" | "hello" | "page" | "turn") => {
                         let (tx, _answer) = std::sync::mpsc::channel();
-                        self.helper_request("tabs", &params, tx);
+                        self.helper_request(m, &params, tx);
                         Ok(())
                     }
                     _ => {
@@ -2918,6 +2919,7 @@ impl Ctl {
             Cmd::CardSnapshot(path) => self.snapshot = self.card_snapshot(Path::new(&path)),
             Cmd::QuickSnapshot(path) => self.snapshot = self.quick_snapshot(Path::new(&path)),
             Cmd::QuickDotWait(ms) => self.qdot.dot.wait = Duration::from_millis(ms),
+            Cmd::MotionReduce(on) => app.global::<Motion>().set_reduce(on),
             Cmd::FaceLook(on) => {
                 app.set_face_look(on);
                 self.sync();

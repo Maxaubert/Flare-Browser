@@ -2014,6 +2014,12 @@ Scope:
   corner, the turn's end with no card or 60 s fades it, a new open of the bar takes it at once. A text queued behind
   a running turn arms its dot only when its own prompt starts a turn. Still and gone at once without animation
   effects. quick-message.md 2.2 "After the send". e2e: `quick-send`'s dot part (`card` `tabs`, `quick-dot-wait`).
+  Review fixes: the card's raise over the glow leaves the dot out and raises it again, so the dot glides in above the
+  card; an ending before the hand-over is kept and played once the dot comes; an idle notice's card comes before the
+  fade; the burst is raised over the glow; the dot's window is made before the hand-over (no window, no hand-over);
+  about 30 frames a second while it only waits, none minimised, a still dot put once. Not done: tying the dot (and the
+  glow) to the session it was sent to (the helper's requests carry no tab). e2e adds quiet requests, the idle notice,
+  an early action, a queued text, `motion-reduce` and a refused send.
 - E2E: `quick-face-look`, `backdrop-blur`, `quick-bar`, `quick-send` (a Node stand-in for the AI tool),
   `quick-card`, `quick-page-keys` (hidden desktop: keys posted into the engine's window on a page that traps every Ctrl
   key, a frame from another site, the posted hot key, a click on the terminal's body that syncs the key away and the

@@ -635,7 +635,8 @@ impl Ctl {
             self.glow_kick();
         }
         // Claude's first browser action after a quick message: its send dot bursts into the glow (or fades with
-        // the glow turned off).
+        // the glow turned off). Like the glow, it is not tied to a session: the helper's requests carry no tab, so a
+        // second Claude tab at work in the browser also ends an armed dot's wait (docs/quick-message.md 2.2).
         if works {
             self.quick_dot_work(glow);
         }
@@ -1526,7 +1527,10 @@ mod tests {
     /// PR 25: the hook's own requests are not Claude at work; the requests answered at once grow the glow a moment.
     #[test]
     fn which_requests_count_as_work() {
-        for m in ["hello", "page", "turn", "session"] {
+        // Nor do they end the send dot's wait (the card, the question and the notice end it their own way).
+        for m in [
+            "hello", "page", "turn", "session", "card", "question", "notice",
+        ] {
             assert!(quiet(m), "{m}");
         }
         for m in ["snapshot", "click", "page_text", "screenshot", "navigate"] {
