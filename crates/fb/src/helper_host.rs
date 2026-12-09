@@ -616,8 +616,9 @@ impl Ctl {
             let _ = tx.send(helper::answer_err(ACTIONS_OFF));
             return;
         }
-        // The glow (PR 25): any request of Claude at work keeps its turn on (and starts one the prompt hook did not
-        // tell of); a quick one grows the rings for a moment, a job grows them while it runs (`Host::busy`).
+        // The glow (PR 25): any request of Claude at work in the browser brings the glow in (the turn's first one,
+        // Max 2026-12-09) or keeps it on; a quick one grows the rings for a moment, a job grows them while it runs
+        // (`Host::busy`).
         let host = &mut self.helper;
         if host.show_glow && helper::METHODS.contains(&method) && !quiet(method) {
             let now = host.glow_now();
@@ -632,8 +633,11 @@ impl Ctl {
                 let host = &mut self.helper;
                 let now = host.glow_now();
                 match params["phase"].as_str() {
-                    Some("start") if host.show_glow => host.glow.turn_start(now),
-                    Some("start") => {}
+                    // A new turn starts dark (Max, 2026-12-09): the glow comes in at its first browser action.
+                    Some("start") => {
+                        host.glow.turn_reset(now);
+                        host.pointer_goes.clear();
+                    }
                     Some("stop") => {
                         host.glow.turn_stop(now, "stop");
                         // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
@@ -650,11 +654,13 @@ impl Ctl {
             }
             "page" => {
                 // The prompt hook's one request (review of PR 25): `turn: "start"` begins Claude's turn as the
-                // `turn` method does, so the hook waits for one answer, not two.
+                // `turn` method does, so the hook waits for one answer, not two. The turn starts dark (Max,
+                // 2026-12-09); its first browser action brings the glow in.
                 let host = &mut self.helper;
-                if params["turn"] == "start" && host.show_glow {
+                if params["turn"] == "start" {
                     let now = host.glow_now();
-                    host.glow.turn_start(now);
+                    host.glow.turn_reset(now);
+                    host.pointer_goes.clear();
                     self.glow_kick();
                 }
                 let p = self.shell.page();
