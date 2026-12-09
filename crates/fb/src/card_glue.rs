@@ -86,6 +86,8 @@ pub struct CardUi {
     placed: Option<(i32, i32, i32, i32)>,
     /// Its logical size as last set.
     size: (f32, f32),
+    /// How long the last card took to show (`quick_stamps`).
+    pub stamps: crate::quick_stamps::Stamps,
 }
 
 impl CardUi {
@@ -104,6 +106,7 @@ impl CardUi {
             key_timer: slint::Timer::default(),
             placed: None,
             size: (0.0, 0.0),
+            stamps: crate::quick_stamps::Stamps::new("quick card"),
         }
     }
 }
@@ -305,6 +308,9 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        if self.card.showing != self.quick.cards {
+            self.card.stamps.start(Instant::now());
+        }
         if self.card.window.is_none() {
             // Owned by the main window from birth, shown without activation (the attributes hook).
             crate::set_window_owner(self.hwnd);
@@ -319,6 +325,7 @@ impl Ctl {
                 }
             };
             wire_card(&w);
+            self.card.stamps.mark("made", Instant::now());
             self.card.window = Some(w);
             self.card.hwnd = None;
             self.card.shown = false;
@@ -360,6 +367,10 @@ impl Ctl {
                     }
                 }
             }
+            self.card.stamps.mark("shown", Instant::now());
+            if !self.e2e {
+                crate::quick_stamps::wait_card_frame();
+            }
         }
         if fresh {
             // A new card does not take the keys (a page's form keeps its caret).
@@ -367,7 +378,24 @@ impl Ctl {
         }
         self.style_card();
         self.place_card();
+        self.stamp_card();
         self.write_state();
+    }
+
+    /// Notes how far the card's show has come (`quick_stamps`): under the e2e it ends once shown and styled (a parked
+    /// window draws only for a shot), else at its window's first frame.
+    fn stamp_card(&mut self) {
+        let s = &mut self.card.stamps;
+        if !s.running() {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(at) = crate::quick_stamps::take_card_frame() {
+            s.end("frame", at);
+        } else if self.e2e && s.has("shown") && s.has("styled") {
+            s.end("ready", now);
+        }
+        s.give_up(now);
     }
 
     /// The window's styles, once winit made its HWND (a moment after its first show: the tick tries again): under the
@@ -385,6 +413,7 @@ impl Ctl {
             return;
         };
         self.card.hwnd = Some(h);
+        self.card.stamps.mark("styled", Instant::now());
         if self.e2e {
             if !self.real_focus {
                 fb_win::window_park::make_unfocusable(h);
@@ -528,6 +557,7 @@ impl Ctl {
     pub(crate) fn card_tick(&mut self) {
         // Styled even when hidden: a card gone before winit made its window gets it hidden here.
         self.style_card();
+        self.stamp_card();
         if !self.card.shown {
             return;
         }
@@ -803,6 +833,7 @@ impl Ctl {
             "blocks": w.map(|w| slint::Model::row_count(&w.get_blocks())),
             "reply": w.map(|w| w.get_reply().to_string()),
             "field_focused": w.map(CardWindow::get_field_focused),
+            "timing": self.card.stamps.json(),
             "window": window,
         })
     }
@@ -886,6 +917,9 @@ fn wire_card(w: &CardWindow) {
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
     w.window().on_winit_window_event(|_, ev| {
+        if let WindowEvent::RedrawRequested = ev {
+            crate::quick_stamps::card_frame();
+        }
         if let WindowEvent::Focused(has) = ev {
             let has = *has;
             with_ctl(move |c| c.card_focused(has));

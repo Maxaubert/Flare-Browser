@@ -273,6 +273,10 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
             },
         )?;
         let s = shot_until(ctx, &mut run, &format!("quick-bar-{mode}"), quick_shown)?;
+        println!(
+            "  {mode}: the bar's open took {}",
+            s["quick"]["timing"]["steps"]
+        );
         check(
             s["quick"]["backdrop"] == i,
             &format!("the bar draws {mode} ({})", s["quick"]["backdrop"]),
@@ -743,6 +747,7 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
             && s["card"]["box"].is_array()
     })?;
     let c = &s["card"];
+    println!("  the first card's show took {}", c["timing"]["steps"]);
     check(
         c["mode"] == "gist" && c["slint_mode"] == 0 && c["has_body"] == true && c["action"] == "",
         &format!("a gist with Read all ({c})"),

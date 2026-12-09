@@ -39,6 +39,7 @@ mod quick_glue;
 mod quick_key_glue;
 mod quick_prefs;
 mod quick_send;
+mod quick_stamps;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
 #[cfg(test)]
@@ -1580,6 +1581,7 @@ impl Ctl {
                             log::info!("the still's cover went by its time-out");
                         }
                         c.end_cover(why);
+                        c.stamp_bar();
                         c.write_state();
                     } else if let Some(app) = c.app.upgrade() {
                         app.set_still_repaint(app.get_still_repaint().wrapping_add(1));
@@ -1771,6 +1773,7 @@ impl Ctl {
         app.set_show_still(show_still);
         app.set_omni_open(v.omni);
         self.show_quick(&app, v.quick);
+        self.stamp_bar();
         app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
@@ -3549,6 +3552,7 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
         match ev {
             WindowEvent::RedrawRequested => {
                 still_cover::frame_began();
+                quick_stamps::main_frame();
                 if step_slide(false) {
                     w.with_winit_window(|ww| ww.request_redraw());
                 }
@@ -4646,6 +4650,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.helper_tick();
                 // The corner card: its place, its time, a click on the page.
                 c.card_tick();
+                c.stamp_bar();
                 if c.shell.tick(Instant::now()) {
                     c.sync();
                 } else if let Some(app) = c.app.upgrade() {

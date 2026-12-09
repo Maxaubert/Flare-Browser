@@ -366,6 +366,8 @@ pub struct QuickUi {
     /// Take-backs in a row that did not give the field the keys, and how often it lost them in all (e2e).
     take_backs: u32,
     blurs: u64,
+    /// How long the last open took to show (`quick_stamps`).
+    pub stamps: crate::quick_stamps::Stamps,
 }
 
 impl QuickUi {
@@ -387,6 +389,7 @@ impl QuickUi {
             watch_timer: slint::Timer::default(),
             take_backs: 0,
             blurs: 0,
+            stamps: crate::quick_stamps::Stamps::new("quick bar"),
         }
     }
 
@@ -530,6 +533,7 @@ impl Ctl {
             }
         }
         if fresh {
+            self.quick.stamps.start(std::time::Instant::now());
             self.quick.take_backs = 0;
             self.quick_watch_start();
             // A pinch still under way ends: the bar opens whole.
@@ -543,6 +547,47 @@ impl Ctl {
         } else {
             app.invoke_refocus_quick();
         }
+    }
+
+    /// Notes how far the bar's open has come (`quick_stamps`): the still came, the view hid, nothing covers the page
+    /// area any more, the main window's next frame. Called at each sync, at the cover's end and on the tick.
+    pub(crate) fn stamp_bar(&mut self) {
+        if !self.quick.stamps.running() {
+            return;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let still = self.shell.still().0.is_some();
+        let show_still = app.get_show_still();
+        // The still's own time, from its ask (made in the same turn as the key's open) to its arrival.
+        let still_ms = self.shell.still_times().last().map(|t| t.0);
+        let s = &mut self.quick.stamps;
+        if still {
+            match still_ms {
+                Some(ms) => s.mark_ms("still", ms),
+                None => s.mark("still", now),
+            }
+        }
+        if show_still {
+            s.mark("hidden", now);
+        }
+        if show_still && self.cover.is_none() && !s.has("unveiled") {
+            if self.e2e {
+                // A parked window draws only for a shot: its frame is no measure.
+                s.end("unveiled", now);
+                return;
+            }
+            s.mark("unveiled", now);
+            crate::quick_stamps::wait_main_frame();
+        }
+        if s.has("unveiled")
+            && let Some(at) = crate::quick_stamps::take_main_frame()
+        {
+            s.end("frame", at);
+        }
+        s.give_up(now);
     }
 
     /// Escape or a click outside the bar.
@@ -997,6 +1042,7 @@ impl Ctl {
         v["blurs"] = serde_json::json!(self.quick.blurs);
         v["take_backs"] = serde_json::json!(self.quick.take_backs);
         v["keys_at"] = serde_json::json!(fb_win::page_key::focused_class());
+        v["timing"] = self.quick.stamps.json();
         v
     }
 }
