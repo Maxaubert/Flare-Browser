@@ -230,7 +230,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   colour, hand cursor, underlined on hover; only its words take the click, the room beside them closes the card).
   The words are Claude's and may come from a page ("Komplett Anker 100W" can point anywhere), so the host a link
   opens always shows (review of 2026-12-09): in running text after the link's words, "Anker (www.komplett.no)",
-  unless the words hold it; on a cell, "Opens www.komplett.no" at the card's top left while the pointer is over it
+  unless the words hold it as a whole name ("komplett.com" does not hold `t.co`); on a cell, "Opens www.komplett.no" at the card's top left while the pointer is over it
   (`StyledText` tells no hover, so running text has the host written out). Every `[` and `]` that is not a link the
   card writes itself is escaped, and the result is then read by the parser `StyledText` uses (pulldown-cmark, Slint's
   options): a text with any HTML, image or link to an address `link_target` refuses (a form the card's own scan reads

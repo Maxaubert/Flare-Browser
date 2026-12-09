@@ -331,15 +331,12 @@ pub fn styled_md(s: &str) -> String {
                 out.push_str(&encode_url(&url));
                 out.push(')');
                 // The host it opens, unless its words show it: words may say one shop and open another.
-                if !g.bare
-                    && let Some(host) = link_host(&url)
+                if let Some(host) = link_host(&url)
+                    && !shows_host(&g.text, &host)
                 {
-                    let bare_host = host.strip_prefix("www.").unwrap_or(&host);
-                    if !g.text.to_lowercase().contains(bare_host) {
-                        out.push_str(" (");
-                        escape_into(&mut out, &host, &mut false);
-                        out.push(')');
-                    }
+                    out.push_str(" (");
+                    escape_into(&mut out, &host, &mut false);
+                    out.push(')');
                 }
             }
             None => escape_into(&mut out, &g.text, &mut in_code),
@@ -350,6 +347,30 @@ pub fn styled_md(s: &str) -> String {
     } else {
         escape_all(&plain_words(s))
     }
+}
+
+/// The link's `words` show the `host` it opens (or the host past its `www.`) as a whole name: no letter, digit, `-` or
+/// `.` right before it, nor right after it (but a sentence's closing dot). "komplett.com" does not show `t.co`.
+fn shows_host(words: &str, host: &str) -> bool {
+    let words = words.to_lowercase();
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '.'));
+    [host, host.strip_prefix("www.").unwrap_or(host)]
+        .into_iter()
+        .any(|h| {
+            words.match_indices(h).any(|(at, _)| {
+                let before = words[..at].chars().next_back();
+                let rest = &words[at + h.len()..];
+                let mut after = rest.chars();
+                let next = after.next();
+                // A dot that ends a sentence is no part of the name.
+                let next = if next == Some('.') && !part(after.next()) {
+                    None
+                } else {
+                    next
+                };
+                !part(before) && !part(next)
+            })
+        })
 }
 
 /// `s`'s words with its links' addresses gone (no marks dropped), for a text shown plain.
@@ -638,7 +659,8 @@ pub fn cut_words(s: &str, max: usize, max_links: usize) -> String {
     for g in segments(s) {
         let url = g.url.as_deref().and_then(link_target);
         let keep = url.is_some() && links < max_links;
-        let n = g.text.chars().count();
+        // The `\` this cut writes into a dropped address does not count, so a second pass counts the same.
+        let n = g.text.chars().count() - g.text.matches("\\://").count();
         let (text, cut) = if n > left {
             (g.text.chars().take(left).collect::<String>() + "...", true)
         } else {
@@ -678,11 +700,17 @@ pub fn cut_raw(s: &str, max: usize) -> String {
         return c;
     }
     let mut body = c.strip_suffix("...").unwrap_or(&c);
-    // The address at the cut (a bare one is all that a cut link's address can be read as) goes.
-    if let Some(g) = segments(body).last().filter(|g| g.bare)
-        && let Some(at) = body.rfind(g.text.as_str())
+    // An address at the cut goes: the last word (no white space) from its `http://` or `https://` on, whatever the
+    // cut left after it (a `.` or `_` the bare scan would leave outside).
+    let word = body.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    let tail = body[word..].to_ascii_lowercase();
+    if let Some(at) = tail
+        .find("http://")
+        .into_iter()
+        .chain(tail.find("https://"))
+        .min()
     {
-        body = &body[..at];
+        body = &body[..word + at];
     }
     let mut out = body.to_string();
     // A link cut in its address: `[words](` is left; its words stay.
@@ -1058,6 +1086,26 @@ mod tests {
             Some("127.0.0.1:8080".into())
         );
         assert_eq!(link_host("javascript:x"), None);
+        // Only the whole name counts: "komplett.com" does not show t.co, nor any word a one-label host.
+        assert_eq!(
+            styled_md("[Komplett.com Anker](https://t.co/x)"),
+            "[Komplett.com Anker](https://t.co/x) (t.co)"
+        );
+        assert_eq!(
+            styled_md("[Planning outings](http://an/)"),
+            "[Planning outings](http://an/) (an)"
+        );
+        assert_eq!(
+            styled_md("[See komplett.no.](https://komplett.no/)"),
+            "[See komplett.no.](https://komplett.no/)"
+        );
+        // A bare address shows its host as written; one with a non-ASCII host gets its parsed (punycode) host.
+        assert_eq!(
+            styled_md("https://a.example/x"),
+            "[https://a.example/x](https://a.example/x)"
+        );
+        let out = styled_md("https://b\u{fc}cher.example/");
+        assert!(out.ends_with("(xn--bcher-kva.example)"), "{out}");
     }
 
     #[test]
@@ -1098,6 +1146,12 @@ mod tests {
         assert_eq!(cut, "https://a.example/ or https\\://b.example/");
         assert_eq!(parsed_links(&styled_md(&cut)).len(), 1);
         assert_eq!(cell(&cut).text, "https://a.example/ or https://b.example/");
+        // Cut to exactly its words, a second pass still does not cut (the escape's `\` does not count).
+        let s = "https://a.example/ or https://b.example/";
+        let n = s.chars().count();
+        let cut = cut_words(s, n, 1);
+        assert_eq!(cut_words(&cut, n, 1), cut);
+        assert!(!cut.ends_with("..."), "{cut}");
         // A link's words that are an address do not turn into a link of their own.
         let cut = cut_words("[https://evil.example](javascript:x)", 99, 4);
         assert!(parsed_links(&styled_md(&cut)).is_empty(), "{cut}");
@@ -1139,6 +1193,15 @@ mod tests {
         assert_eq!(cut, "Pick Anker...");
         let s = format!("See https://a.example/{} now", "x".repeat(80));
         assert_eq!(cut_raw(&s, 40), "See ...");
+        // A cut right after a `.` or `_` in the address (which a bare scan leaves outside) drops it too.
+        for s in [
+            "See https://a.example/abcdefghij/index.html now",
+            "See https://a.example/abcdefghijklm_nop now",
+            "Pick [Anker 100W](https://a.example/abcdefghi_x) now",
+        ] {
+            let cut = cut_raw(s, 36);
+            assert!(!cut.contains("://"), "{s} gave {cut}");
+        }
         // A whole link before the cut stays.
         let s = format!("[A](https://a.example/) {}", "w".repeat(80));
         assert!(cut_raw(&s, 40).starts_with("[A](https://a.example/) www"));
