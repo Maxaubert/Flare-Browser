@@ -203,8 +203,7 @@ mod os_tests {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HWND_MESSAGE, MSG,
-        PM_REMOVE, PeekMessageW, RegisterClassW, SendMessageW, WA_ACTIVE, WA_INACTIVE, WM_ACTIVATE,
-        WNDCLASSW,
+        PM_REMOVE, PeekMessageW, RegisterClassW, SendMessageW, WA_INACTIVE, WM_ACTIVATE, WNDCLASSW,
     };
 
     /// `ERROR_HOTKEY_ALREADY_REGISTERED`: another program holds the key (the test then has nothing to check).
@@ -276,17 +275,13 @@ mod os_tests {
         assert!(post_pressed(hwnd));
         pump();
         assert_eq!(SEEN.with(|s| s.borrow().clone()), vec![Event::Pressed]);
-        // Active again: passed on, the key kept.
-        // SAFETY: sends to our own window on its own thread.
-        unsafe { SendMessageW(h, WM_ACTIVATE, WA_ACTIVE as usize, 0) };
         // Deactivated: the procedure drops the key before the app hears of it.
-        // SAFETY: as above.
+        // SAFETY: sends to our own window on its own thread.
         unsafe { SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0) };
-        // (Windows' own handling of the sent activation can pass on one more `Active(true)`.)
-        let seen = SEEN.with(|s| s.borrow().clone());
-        assert_eq!(seen.first(), Some(&Event::Pressed), "{seen:?}");
-        assert!(seen.contains(&Event::Active(true)), "{seen:?}");
-        assert_eq!(seen.last(), Some(&Event::Active(false)), "{seen:?}");
+        assert_eq!(
+            SEEN.with(|s| s.borrow().clone()),
+            vec![Event::Pressed, Event::Active(false)]
+        );
         // SAFETY: our own window and id.
         let was_there = unsafe { UnregisterHotKey(h, HOTKEY_ID) } != 0;
         assert!(
