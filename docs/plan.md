@@ -1938,23 +1938,45 @@ Scope:
   carried over. `Glow::request` (any helper request but the hooks' own) brings the glow in at the turn's first browser
   action, as before for a request with no turn on. It stays until the stop hook, 60 s with no request, or the switch.
   `turns` now counts lit turns only. The look (sizes, curves, fades, the pointer) is unchanged.
-- `helper_host.rs`: the `turn` method's `start` and the `page` method's `turn: "start"` call `turn_reset` (and drop
-  any pointer moves still queued), whatever the glow's switch says.
+- `helper_host.rs`: the `turn` method's `start` and the `page` method's `turn: "start"` call `Host::turn_begin`:
+  `turn_reset`, drop any pointer moves still queued, and mark the turn's start (`turn_at`), whatever the glow's switch
+  says. `Host::glow_request` decides which requests light it: not the hooks' own (`quiet`), and not `tabs`
+  (`list_tabs`, review of PR 37: it touches no page, Max said "until it does one action on it"); `tabs` still grows a
+  glow already on. `Host::busy` leaves out jobs and waits begun before `turn_at` (review of PR 37: an action
+  interrupted in the last turn no longer shows the new turn's glow fully grown or holds off the idle end).
 - Docs: the module notes of `glow.rs` and `helper.rs`, the glow paragraph in spec section 4.2.
 
 Tests:
 - Unit: `glow.rs` `the_glow_starts_at_the_first_browser_action_of_a_turn` (a prompt alone stays dark, the first
   request lights it, it stays between actions, the next prompt is dark again, one turn counted however many actions),
-  `a_prompt_ends_a_glow_left_on_and_does_not_relight_one_leaving`.
+  `a_prompt_ends_a_glow_left_on_and_does_not_relight_one_leaving`. `helper_host.rs`
+  `the_prompt_starts_dark_and_the_first_action_lights` (both prompt paths go through `turn_begin`: reset with the
+  switch on or off, the pointer queue emptied, `tabs` and the hooks' requests do not light, `snapshot` does, `turns`
+  +1), `work_from_the_last_turn_is_not_busy`.
 - E2E `term-glow` (changed): after the prompt hook the glow stays dark (sampled 0.8 s) until the first action; a second
-  prompt while it is on sends it out (`ended` "prompt") and the next turn is dark until a `list_tabs`; a whole turn
-  with no browser action never glows; the detached terminal's turn is lit by a `list_tabs`.
+  prompt while it is on sends it out (`ended` "prompt"), a `list_tabs` alone keeps it dark, and a `snapshot` lights
+  it; a whole turn with no browser action never glows; the detached terminal's turn is lit by a `snapshot`.
+
+Known edge cases (review of PR 37, both older than this PR):
+- A missed stop hook (Esc in Claude Code, a crash, a killed session) leaves the glow on until 60 s after the last
+  browser request (`IDLE_END_S`), or until the next prompt resets it.
+- A turn that uses the browser, then works more than 60 s with no browser request, loses its glow in the middle of the
+  turn (`ended` "idle"). Ending the glow when the terminal's `claude` exits, or a longer idle end once a turn has lit,
+  would fix both; not done here.
+- A request outside a turn (after the stop hook, such as a background agent, or an MCP client with no prompt hook)
+  still lights the glow until the stop or the idle end. Kept on purpose: a client with no hooks would otherwise never
+  glow at all.
+
+Flare (the side-panel browser, Max's actual report): Flare #379 still glows for every prompt. This PR changes only
+Flare Browser; the same model (the prompt hook only resets, the first `browser_*` or `device_*` tool lights, Stop
+ends it) goes to Flare in its own PR.
 
 Interaction with `feat/quick-message` (PR 36, GitHub #52, a sibling built on the same base): it edits the same
 `turn` and `page` arms of `Ctl::helper_request` (its `turn_on` field next to `turn_start`), `quiet()` (its `card`,
 `question`, `notice` and `session` are not browser actions, so they do not light the glow here either), the glow note
 in `helper.rs`, `tools/e2e/src/term.rs`, this file and `spec.md`. Whichever lands second rebases: in the `turn` and
-`page` arms keep its `turn_on = true` and call `glow.turn_reset(now)` in place of `glow.turn_start(now)`.
+`page` arms keep its `turn_on = true` and call `host.turn_begin()` in place of `glow.turn_start(now)`; its new
+methods stay in `quiet()`, and `Host::glow_request` replaces the inline check in `helper_request`.
 
 Acceptance checks:
 - The gates of build rule 11 pass, `term-glow` with the rest of the suite.

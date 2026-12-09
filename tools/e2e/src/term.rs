@@ -2377,9 +2377,9 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
         term(s)["place"] == "detached" && term(s)["window"]["hwnd"].as_i64().unwrap_or(0) != 0
     })?;
     hook_run(&mut run, &dir, "", "hook-detached.out")?;
-    // The turn's first browser action brings the glow in (a quick one).
-    let mark = mcp_begin(&mut run, &dir, &[("list_tabs", json!({}))])?;
-    run.wait_for("the list of tabs", WAIT, |s| has_row(s, &mark))?;
+    // The turn's first browser action brings the glow in (a look at the page).
+    let mark = mcp_begin(&mut run, &dir, &[("snapshot", json!({}))])?;
+    run.wait_for("the snapshot", WAIT, |s| has_row(s, &mark))?;
     let s = run.wait_for("the glow with the terminal detached", WAIT, |s| {
         let g = glow(s);
         g["on"] == true
@@ -2474,15 +2474,21 @@ fn glow_hidden_and_back(run: &mut Run, dir: &std::path::Path, ctx: &Ctx) -> Resu
         g["visible"] == false && g["ended"] == "prompt" && g["turns"] == 1
     })?;
     glow_stays_dark(run, "at the next prompt, before an action", 1)?;
+    // Review of PR 37: a list of the tabs does not touch a page, so it does not bring the glow in.
     let mark = mcp_begin(run, dir, &[("list_tabs", json!({}))])?;
     run.wait_for("the list of tabs", WAIT, |s| has_row(s, &mark))?;
+    glow_stays_dark(run, "after a list of the tabs alone", 1)?;
+    let mark = mcp_begin(run, dir, &[("snapshot", json!({}))])?;
+    run.wait_for("the snapshot", WAIT, |s| has_row(s, &mark))?;
     glow_shown(
         run,
         "the glow at the next turn's first action",
         true,
         |_| true,
     )?;
-    println!("  the next prompt starts dark again; its first browser action brings the glow back");
+    println!(
+        "  the next prompt starts dark again; a list of tabs keeps it dark; its first page action brings the glow back"
+    );
 
     run.cmd(json!({"do": "menu", "index": 0}))?;
     glow_shown(run, "the glow hidden under a menu", false, |s| {

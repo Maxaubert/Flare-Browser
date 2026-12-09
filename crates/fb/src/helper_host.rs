@@ -137,6 +137,12 @@ fn quiet(method: &str) -> bool {
     matches!(method, "hello" | "page" | "turn")
 }
 
+/// The requests that look only at the list of tabs, not at a page: they do not bring the glow in (Max, 2026-12-09:
+/// "until it does one action on it"), though they grow a glow already on for a moment.
+fn tabs_only(method: &str) -> bool {
+    method == "tabs"
+}
+
 /// The requests answered at once (no job, nothing waited for): they grow the glow for a moment
 /// ([`glow::PULSE_S`]).
 fn instant(method: &str) -> bool {
@@ -261,6 +267,8 @@ struct Running {
     doc: u64,
     job: Job,
     after: After,
+    /// When it began (a job begun before the turn's prompt does not keep the new turn's rings grown).
+    at: Instant,
 }
 
 /// The helper's part of the controller.
@@ -295,6 +303,8 @@ pub struct Host {
     pointer_asks: HashMap<u64, (String, Instant)>,
     /// The glow's clock.
     glow_t0: Instant,
+    /// When the turn began (its prompt): jobs and waits from before it are left out of [`Host::busy`].
+    turn_at: Instant,
     /// The e2e's last picture of the glow: its path and whether it was written.
     pub glow_shot: Option<Value>,
 }
@@ -309,6 +319,7 @@ impl Host {
             pointer_goes: Vec::new(),
             pointer_asks: HashMap::new(),
             glow_t0: Instant::now(),
+            turn_at: Instant::now(),
             glow_shot: None,
             profile: profile.to_path_buf(),
             server: None,
@@ -423,14 +434,41 @@ impl Host {
 
     /// Claude is at work on the page: an action runs, or a page's text or picture is waited for. A wait counts only
     /// while its request can still be answered ([`WAIT_BUSY`]): one whose answer never comes does not keep the rings
-    /// grown.
+    /// grown. Jobs and waits begun before the turn's prompt (an action interrupted in the last turn) do not count:
+    /// the new turn's first action starts from rest, and a leftover cannot hold off the idle end.
     pub fn busy(&self) -> bool {
         let now = Instant::now();
-        !self.jobs.is_empty()
+        self.jobs.iter().any(|j| j.at >= self.turn_at)
             || self
                 .waits
                 .values()
-                .any(|w| now.duration_since(w.2) < WAIT_BUSY)
+                .any(|w| w.2 >= self.turn_at && now.duration_since(w.2) < WAIT_BUSY)
+    }
+
+    /// The prompt hook (`turn` phase `start`, or `page` with `turn: "start"`): a new turn starts dark (Max,
+    /// 2026-12-09). The glow left from the last turn leaves, the pointer's queue empties, and the jobs and waits
+    /// still under way from before stop counting as work. The glow's switch does not matter here.
+    pub fn turn_begin(&mut self) {
+        let now = self.glow_now();
+        self.glow.turn_reset(now);
+        self.pointer_goes.clear();
+        self.turn_at = Instant::now();
+    }
+
+    /// A helper request for the glow: a browser action brings it in (the turn's first) or keeps it on, and grows
+    /// the rings. The hook's own requests do nothing; a list of the tabs only grows a glow already on. True when
+    /// the glow was told (the frames need a kick).
+    pub fn glow_request(&mut self, method: &str) -> bool {
+        if !self.show_glow
+            || !helper::METHODS.contains(&method)
+            || quiet(method)
+            || (tabs_only(method) && !self.glow.on())
+        {
+            return false;
+        }
+        let now = self.glow_now();
+        self.glow.request(now, instant(method));
+        true
     }
 
     /// Drops the waits and the pointer's asks whose answer did not come in [`WAIT_DROP`] (a tab closed, a view
@@ -619,10 +657,7 @@ impl Ctl {
         // The glow (PR 25): any request of Claude at work in the browser brings the glow in (the turn's first one,
         // Max 2026-12-09) or keeps it on; a quick one grows the rings for a moment, a job grows them while it runs
         // (`Host::busy`).
-        let host = &mut self.helper;
-        if host.show_glow && helper::METHODS.contains(&method) && !quiet(method) {
-            let now = host.glow_now();
-            host.glow.request(now, instant(method));
+        if self.helper.glow_request(method) {
             self.glow_kick();
         }
         let answer = match method {
@@ -634,10 +669,7 @@ impl Ctl {
                 let now = host.glow_now();
                 match params["phase"].as_str() {
                     // A new turn starts dark (Max, 2026-12-09): the glow comes in at its first browser action.
-                    Some("start") => {
-                        host.glow.turn_reset(now);
-                        host.pointer_goes.clear();
-                    }
+                    Some("start") => host.turn_begin(),
                     Some("stop") => {
                         host.glow.turn_stop(now, "stop");
                         // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
@@ -658,9 +690,7 @@ impl Ctl {
                 // 2026-12-09); its first browser action brings the glow in.
                 let host = &mut self.helper;
                 if params["turn"] == "start" {
-                    let now = host.glow_now();
-                    host.glow.turn_reset(now);
-                    host.pointer_goes.clear();
+                    host.turn_begin();
                     self.glow_kick();
                 }
                 let p = self.shell.page();
@@ -1019,6 +1049,7 @@ impl Ctl {
             doc,
             job,
             after,
+            at: Instant::now(),
         });
         let at = host.jobs.len() - 1;
         self.helper_hold_loads();
@@ -1481,6 +1512,56 @@ mod tests {
         h.prune(now + WAIT_DROP + Duration::from_secs(1));
         assert!(h.waits.is_empty() && h.pointer_asks.is_empty());
         assert!(!h.busy());
+    }
+
+    /// PR 37 (Max, 2026-12-09): the prompt hook starts the turn dark, with the glow's switch on or off: a glow left
+    /// on leaves, the pointer's queue empties, nothing is counted. The turn's first browser action brings it in; a
+    /// list of the tabs alone does not, the hook's own requests never do.
+    #[test]
+    fn the_prompt_starts_dark_and_the_first_action_lights() {
+        let d = tempfile::tempdir().unwrap();
+        let mut h = Host::new(d.path());
+        assert!(h.glow_request("click"));
+        assert!(h.glow.on());
+        h.pointer_goes.push((1.0, 2.0, true));
+        let turns = h.glow.turns();
+        h.turn_begin();
+        assert!(!h.glow.on(), "the prompt ends the glow left on");
+        assert!(h.pointer_goes.is_empty());
+        assert_eq!(h.glow.turns(), turns);
+        for m in ["hello", "page", "turn", "tabs", "no_such_method"] {
+            assert!(!h.glow_request(m), "{m}");
+            assert!(!h.glow.on(), "{m} lit the glow");
+        }
+        assert!(h.glow_request("snapshot"));
+        assert!(h.glow.on());
+        assert_eq!(h.glow.turns(), turns + 1);
+        assert!(h.glow_request("tabs"), "the tabs grow a glow already on");
+        assert_eq!(h.glow.turns(), turns + 1);
+        // With the switch off the prompt still resets, and nothing lights.
+        h.show_glow = false;
+        h.pointer_goes.push((1.0, 2.0, false));
+        h.turn_begin();
+        assert!(!h.glow.on() && h.pointer_goes.is_empty());
+        assert!(!h.glow_request("click"));
+        assert!(!h.glow.on());
+    }
+
+    /// Review of PR 37: a wait begun before the prompt (an action interrupted in the last turn) does not count as the
+    /// new turn's work; one begun after it does.
+    #[test]
+    fn work_from_the_last_turn_is_not_busy() {
+        let d = tempfile::tempdir().unwrap();
+        let mut h = Host::new(d.path());
+        let (tx, _rx) = channel::<String>();
+        h.waits.insert(1, (tx, Want::Shot, Instant::now()));
+        assert!(h.busy());
+        std::thread::sleep(Duration::from_millis(5));
+        h.turn_begin();
+        assert!(!h.busy(), "the last turn's wait is left out");
+        let (tx, _rx) = channel::<String>();
+        h.waits.insert(2, (tx, Want::Shot, Instant::now()));
+        assert!(h.busy());
     }
 
     /// PR 25: the hook's own requests are not Claude at work; the requests answered at once grow the glow a moment.

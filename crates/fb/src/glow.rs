@@ -406,7 +406,8 @@ impl Glow {
         self.last_frame = None;
     }
 
-    /// A request of the helper came (anything but `hello`, `page`, `turn`): a browser action, so the glow comes in if
+    /// A request of the helper came (anything but `hello`, `page`, `turn`, and `tabs` while the glow is off; see
+    /// `Host::glow_request`): a browser action, so the glow comes in if
     /// this is the turn's first (Max, 2026-12-09: the turn has to show it uses the browser), and the rings grow for
     /// at least [`HOLD_S`] (an action that starts and ends between two frames is still seen), a request answered at
     /// once for [`PULSE_S`].
