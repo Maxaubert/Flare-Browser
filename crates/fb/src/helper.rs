@@ -15,7 +15,8 @@
 //!   tools to read the page and, since PR 24, to use it as a browsing agent: snapshot, click, type, press, scroll,
 //!   wait, navigate, open and switch tabs. Both ask the app over the pipe with the token.
 //! - Since PR 25 the same hook in its stop form (`--helper-hook stop`, Claude Code's `Stop` event) tells the app that
-//!   Claude's turn ended, so the glow around the page (`glow.rs`) that shows Claude at work goes.
+//!   Claude's turn ended, so the glow around the page (`glow.rs`) that shows Claude at work goes. Since PR 37 the
+//!   prompt hook starts each turn dark: the glow comes in at the turn's first browser tool call, not at the prompt.
 //! - The action tools are on unless `settings.json` says `"helper": {"allow_actions": false}` (the switch on the
 //!   Settings page). The read tools always work.
 //! - Page text, titles, addresses and element names are cleaned (no control or invisible characters) and fenced as

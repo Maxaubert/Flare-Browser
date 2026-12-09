@@ -2180,7 +2180,7 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     let dir = run.profile().join("e2e-glow");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
-    // The prompt hook: the turn starts, the glow comes in and rests (nothing runs yet).
+    // The prompt hook: the turn starts dark (PR 37, Max 2026-12-09): no glow until the turn's first browser action.
     let out = hook_run(&mut run, &dir, "", "hook.out")?;
     let v: Value =
         serde_json::from_str(out.trim()).map_err(|e| format!("the hook's output {out:?}: {e}"))?;
@@ -2192,14 +2192,11 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     {
         return Err(format!("the hook's note: {note:?}"));
     }
-    let s = run.wait_for("the glow at rest after the prompt", WAIT, |s| {
-        let g = glow(s);
-        g["on"] == true && g["shown"] == true && g["target"] == 0.0 && g["turns"] == 1
-    })?;
-    glow_windows_ok(&s, false)?;
-    println!("  the prompt hook starts the turn: the glow shows in four click-through windows");
+    glow_stays_dark(&mut run, "after the prompt, before any action", 0)?;
+    println!("  the prompt hook starts the turn dark: no glow before a browser action");
 
-    // A pause of 1.5 s (a running action) then a click and a scroll: the rings grow while it runs.
+    // The turn's first browser action brings the glow in: a pause of 1.5 s (a running action) then a click and a
+    // scroll; the rings grow while it runs.
     let mark = mcp_begin(
         &mut run,
         &dir,
@@ -2212,6 +2209,7 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("the glow grown during the action", WAIT, |s| {
         let g = glow(s);
         g["busy"] == true
+            && g["turns"] == 1
             && g["target"] == 1.0
             && g["level"].as_f64().unwrap_or(0.0) > 0.8
             && g["opened"] == true
@@ -2364,6 +2362,14 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     }
     println!("  the stop hook ends it: faded out, its windows let go");
 
+    // PR 37: a turn that never uses the browser never glows (the prompt, then its stop).
+    let lit = glow(&s)["turns"].as_u64().unwrap_or(0);
+    hook_run(&mut run, &dir, "", "hook-dark.out")?;
+    glow_stays_dark(&mut run, "through a turn with no browser action", lit)?;
+    hook_run(&mut run, &dir, "stop", "stop-dark.out")?;
+    glow_stays_dark(&mut run, "after the dark turn's stop", lit)?;
+    println!("  a turn with no browser action never glows");
+
     // Audit 2026-12-07, finding 39: with the terminal detached, a new turn's glow windows (made after the terminal's
     // window) are kept under it, so they never draw over the terminal.
     run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
@@ -2371,6 +2377,9 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
         term(s)["place"] == "detached" && term(s)["window"]["hwnd"].as_i64().unwrap_or(0) != 0
     })?;
     hook_run(&mut run, &dir, "", "hook-detached.out")?;
+    // The turn's first browser action brings the glow in (a look at the page).
+    let mark = mcp_begin(&mut run, &dir, &[("snapshot", json!({}))])?;
+    run.wait_for("the snapshot", WAIT, |s| has_row(s, &mark))?;
     let s = run.wait_for("the glow with the terminal detached", WAIT, |s| {
         let g = glow(s);
         g["on"] == true
@@ -2423,7 +2432,21 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
 /// The longest one glow frame may take on the UI thread (smoothed): one frame at 60 Hz.
 const FRAME_BUDGET_MS: f64 = 16.0;
 
-/// Waits until the glow's turn is on (still the first turn) and its windows show (`shown`) or not, with `also`.
+/// PR 37: the glow stays off (not on, not visible, no windows shown, still `turns` lit turns) for a while, sampled.
+fn glow_stays_dark(run: &mut Run, what: &str, turns: u64) -> Result<(), String> {
+    let until = std::time::Instant::now() + Duration::from_millis(800);
+    while std::time::Instant::now() < until {
+        let s = run.state().ok_or("no state")?;
+        let g = glow(&s);
+        if g["on"] != false || g["visible"] != false || g["shown"] == true || g["turns"] != turns {
+            return Err(format!("a glow {what}: {g}"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// Waits until the glow's turn is on (the second lit turn) and its windows show (`shown`) or not, with `also`.
 fn glow_shown(
     run: &mut Run,
     what: &str,
@@ -2432,7 +2455,7 @@ fn glow_shown(
 ) -> Result<Value, String> {
     run.wait_for(what, WAIT, |s| {
         let g = glow(s);
-        g["on"] == true && g["shown"] == shown && g["turns"] == 1 && also(s)
+        g["on"] == true && g["shown"] == shown && g["turns"] == 2 && also(s)
     })
 }
 
@@ -2440,12 +2463,32 @@ fn glow_shown(
 /// menu's still, on an internal page (the settings page), under an extension's toolbar popup (a view above the page,
 /// the phase still live); and it goes on through a navigation.
 fn glow_hidden_and_back(run: &mut Run, dir: &std::path::Path, ctx: &Ctx) -> Result<(), String> {
-    // A new prompt (one request now, the note and the turn's start) keeps the turn on: no new turn is counted.
+    // PR 37: a new prompt (one request now, the note and the turn's start) while the glow is on ends it (its stop
+    // never came): the next turn starts dark until its first browser action.
     let out = hook_run(run, dir, "", "hook-again.out")?;
     if !out.contains("additionalContext") {
         return Err(format!("the second prompt hook's output: {out:?}"));
     }
-    glow_shown(run, "the glow after a second prompt", true, |_| true)?;
+    run.wait_for("the glow gone at the next prompt", WAIT, |s| {
+        let g = glow(s);
+        g["visible"] == false && g["ended"] == "prompt" && g["turns"] == 1
+    })?;
+    glow_stays_dark(run, "at the next prompt, before an action", 1)?;
+    // Review of PR 37: a list of the tabs does not touch a page, so it does not bring the glow in.
+    let mark = mcp_begin(run, dir, &[("list_tabs", json!({}))])?;
+    run.wait_for("the list of tabs", WAIT, |s| has_row(s, &mark))?;
+    glow_stays_dark(run, "after a list of the tabs alone", 1)?;
+    let mark = mcp_begin(run, dir, &[("snapshot", json!({}))])?;
+    run.wait_for("the snapshot", WAIT, |s| has_row(s, &mark))?;
+    glow_shown(
+        run,
+        "the glow at the next turn's first action",
+        true,
+        |_| true,
+    )?;
+    println!(
+        "  the next prompt starts dark again; a list of tabs keeps it dark; its first page action brings the glow back"
+    );
 
     run.cmd(json!({"do": "menu", "index": 0}))?;
     glow_shown(run, "the glow hidden under a menu", false, |s| {
