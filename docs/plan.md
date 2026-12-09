@@ -1935,7 +1935,9 @@ Scope:
   `settings.json` `quick_message {key}`, the terminal key's rules, the two keys refuse each other). While the window
   is in front it takes the key from Windows (`fb_win::front_key`, `RegisterHotKey` only while active, never under
   `--e2e`), and a blur of the bar's field no longer closes it unless another control or app has the keys (the blur
-  guard and watch in `quick_glue.rs`). Root cause and what was ruled out: quick-message.md 2.1.
+  guard and watch in `quick_glue.rs`). Root cause (unconfirmed: the e2e passes with the old blur-close too) and what
+  was ruled out: quick-message.md 2.1. The key follows the terminal's focus (`changed term-focused`); a press that
+  comes anyway goes to the terminal's body as typing, and one after another window came to the front does nothing.
 - Settings: `backdrop_prefs.rs`, `settings.json` `overlay_backdrop {search: dim, quick: off}`, a "Backgrounds" card
   in General. Blur is the still shrunk 4x, three box-blur passes and scaled back (`still_blur.rs`, its own thread),
   one per still, shared by the cover and the Slint image (`backdrop_glue.rs`); the view waits up to 900 ms for it.
@@ -1955,7 +1957,9 @@ Scope:
   keycap picks and Other, notices.
 - E2E: `quick-face-look`, `backdrop-blur`, `quick-bar`, `quick-send` (a Node stand-in for the AI tool),
   `quick-card`, `quick-page-keys` (hidden desktop: keys posted into the engine's window on a page that traps every Ctrl
-  key, a frame from another site, the posted hot key, a remapped key) and `settings-quick-key`; a hidden terminal's change now writes the e2e state (`Panel::state_key`).
+  key, a frame from another site, the posted hot key, a click on the terminal's body that syncs the key away and the
+  key from Windows reaching the shell as typed, a remapped key) and `settings-quick-key`; a hidden terminal's change
+  now writes the e2e state (`Panel::state_key`).
 
 Changes from the spec (each is in the commits):
 - The ring is SVG corner arcs and two-colour strips: the software renderer drew only the first part of a gradient
@@ -1986,8 +1990,10 @@ Tests:
   from the full card, the notice and its button). The stand-ins start the build's own `--helper-mcp`.
 
 Known gaps:
-- The registered hot key is not driven by any test (only its plan, what would be registered and a posted
-  `WM_HOTKEY`), and the komplett.no cause was not reproduced with a physical key: to be checked by Max on the build.
+- The registered hot key is not driven end to end: its plan, `combo_of`, `RegisterHotKey` with its flags on a
+  message-only test window (Ctrl+Alt+Shift+F24) and the drop on deactivation are unit tested, the e2e posts
+  `WM_HOTKEY`. That Windows delivers it ahead of a focused page is proven only by Max's manual check on komplett.no.
+  The komplett.no cause is unconfirmed: `quick-page-keys` passes with the old blur-close put back (2026-12-09).
   Through the engine's hook a page still gets the `keypress` of the key (not its `keydown`).
 - Nothing was checked against a real Claude Code: the paste and Enter timing, the prompt field for a queued or
   collapsed paste, `last_assistant_message`, whether `PermissionRequest` fires for `AskUserQuestion`, `idle_prompt`

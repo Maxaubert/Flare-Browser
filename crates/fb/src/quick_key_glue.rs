@@ -20,8 +20,11 @@ pub struct QuickKeyUi {
     /// What is registered with Windows, and the key wanted at the last sync (None: none; e2e).
     plan: Plan,
     want: Option<Combo>,
-    /// How often the key came from Windows (e2e).
+    /// How often the key came from Windows and opened the bar, how often it was handed to the terminal instead, and
+    /// how often the terminal's focus change synced the key (e2e).
     presses: u64,
+    handed: u64,
+    term_syncs: u64,
 }
 
 impl QuickKeyUi {
@@ -46,6 +49,8 @@ impl QuickKeyUi {
             plan: Plan::default(),
             want: None,
             presses: 0,
+            handed: 0,
+            term_syncs: 0,
         }
     }
 }
@@ -140,15 +145,54 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        // The key is registered only while the window is in front, but it stays registered until this thread handles
+        // the window's deactivation: a press that comes after another window came to the front does nothing here (and
+        // the sync drops the key). Not under the e2e: its window is never the one in front, and it posts the message.
+        #[cfg(windows)]
+        if !self.e2e {
+            // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
+            let front =
+                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            if front as isize != self.hwnd {
+                self.sync_quick_key();
+                return;
+            }
+        }
+        let k = keymap::quick_key();
         if self.quick_key_wanted(&app).is_none() {
-            // Pressed as the terminal took the keys or a key started being recorded: the next sync drops the key.
+            // Pressed just as the terminal took the keys or a key started being recorded, before the sync dropped the
+            // key: it goes where Slint would have sent it, then the sync drops it.
+            self.quick_key_hand_on(&app, &k);
             self.sync_quick_key();
             return;
         }
         self.quick_keys.presses += 1;
-        let k = keymap::quick_key();
         log::info!("the quick message key came from Windows");
         self.slint_key(k.vk, (k.ctrl, k.shift, k.alt), false);
+    }
+
+    /// The key that came from Windows while something in the window wants it as a key: the settings page waiting for a
+    /// key gets it as the key pressed, the terminal's body as typing (Ctrl+Space is NUL to the shell). The terminal's
+    /// find field gets nothing (a NUL is not text).
+    fn quick_key_hand_on(&mut self, app: &AppWindow, k: &Key) {
+        let Some(text) = keymap::slint_text_of_vk(k.vk, k.shift) else {
+            return;
+        };
+        if app.get_key_recording() {
+            self.term_key_recorded(&text, k.ctrl, k.shift, k.alt);
+        } else if self.quick_keys.recording {
+            self.quick_key_recorded(&text, k.ctrl, k.shift, k.alt);
+        } else if app.get_term_body_focused() {
+            self.quick_keys.handed += 1;
+            self.term_key(&text, k.ctrl, k.shift, k.alt);
+        }
+    }
+
+    /// The terminal took the keys or gave them up (`changed term-focused` in `app.slint`): the key Windows hands the
+    /// window follows at once, so the first press in the terminal is the terminal's.
+    pub(crate) fn quick_key_term_focus(&mut self) {
+        self.quick_keys.term_syncs += 1;
+        self.sync_quick_key();
     }
 
     /// The settings page's "Change" on the quick message key: the next key pressed in the window is the new key
@@ -251,6 +295,8 @@ impl Ctl {
             ],
             "front_key": self.quick_keys.want.map(|c| serde_json::json!({"mods": c.mods, "vk": c.vk})),
             "front_presses": self.quick_keys.presses,
+            "front_handed": self.quick_keys.handed,
+            "term_syncs": self.quick_keys.term_syncs,
         })
     }
 
@@ -263,6 +309,31 @@ impl Ctl {
         #[cfg(not(windows))]
         {
             false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fb_win::front_key::{MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
+
+    #[test]
+    fn the_keys_register_as_windows_names_them() {
+        let c = combo_of(&keymap::DEFAULT_QUICK_KEY);
+        assert_eq!((c.mods, c.vk), (MOD_CONTROL | MOD_NOREPEAT, 0x20));
+        let c = combo_of(&Key::new(0x4B, true, true, false));
+        assert_eq!(
+            (c.mods, c.vk),
+            (MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 0x4B)
+        );
+        // The key left of 1 by its place: the layout's own code for it (0xC0 on US, 0xDC on Norwegian).
+        let c = combo_of(&Key::new(keymap::vk::OEM_3, true, false, false));
+        assert_ne!(c.vk, 0);
+        #[cfg(windows)]
+        {
+            let here = front_key::vk_of_scan(keymap::BACKQUOTE_SCAN);
+            assert_eq!(c.vk, if here != 0 { here } else { keymap::vk::OEM_3 });
         }
     }
 }

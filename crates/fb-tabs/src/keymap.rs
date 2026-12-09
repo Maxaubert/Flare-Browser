@@ -542,9 +542,60 @@ pub fn vk_of_slint(text: &str) -> Option<u32> {
     }
 }
 
+/// The text Slint gives a key ([`vk_of_slint`] the other way), for a key that reached the app some other way (the
+/// quick message key from Windows) and is handed on as Slint would have handed it: a letter in upper case with Shift.
+/// Every key [`vk_name`] names has one.
+pub fn slint_text_of_vk(v: u32, shift: bool) -> Option<String> {
+    let ch = match v {
+        vk::A..=vk::Z if shift => char::from_u32(v)?,
+        vk::A..=vk::Z => char::from_u32(v + 0x20)?,
+        vk::KEY_0..=vk::KEY_9 => char::from_u32(v)?,
+        vk::F1..=vk::F24 => char::from_u32(0xF704 + (v - vk::F1))?,
+        vk::TAB => '\t',
+        vk::RETURN => '\r',
+        vk::ESCAPE => '\u{1b}',
+        vk::BACK => '\u{8}',
+        vk::DELETE => '\u{7f}',
+        vk::UP => '\u{F700}',
+        vk::DOWN => '\u{F701}',
+        vk::LEFT => '\u{F702}',
+        vk::RIGHT => '\u{F703}',
+        vk::INSERT => '\u{F727}',
+        vk::HOME => '\u{F729}',
+        vk::END => '\u{F72B}',
+        vk::PRIOR => '\u{F72C}',
+        vk::NEXT => '\u{F72D}',
+        vk::SPACE => ' ',
+        vk::OEM_3 => '`',
+        vk::OEM_COMMA => ',',
+        vk::OEM_PERIOD => '.',
+        vk::OEM_MINUS => '-',
+        _ => return None,
+    };
+    Some(ch.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_named_key_has_its_slint_text_back() {
+        for v in 0..=0xFFu32 {
+            if vk_name(v).is_none() {
+                continue;
+            }
+            for shift in [false, true] {
+                let text = slint_text_of_vk(v, shift)
+                    .unwrap_or_else(|| panic!("no Slint text for {v:#x}"));
+                assert_eq!(vk_of_slint(&text), Some(v), "{v:#x} as {text:?}");
+            }
+        }
+        assert_eq!(slint_text_of_vk(vk::SPACE, false).as_deref(), Some(" "));
+        assert_eq!(slint_text_of_vk(0x4B, true).as_deref(), Some("K"));
+        assert_eq!(slint_text_of_vk(0x4B, false).as_deref(), Some("k"));
+        assert_eq!(slint_text_of_vk(0x0C, false), None);
+    }
 
     fn ctrl(vk: u32) -> Key {
         Key::new(vk, true, false, false)

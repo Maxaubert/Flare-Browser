@@ -41,6 +41,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     gone again before the next. Most likely cause (not reproduced with a physical key): when the bar opens from the
     page path the keys move from the engine's window to ours, the bar's field gets a blur in that move, and
     `quick_blurred` closed the bar at once, since our window was in front. On about:blank the move is quicker.
+    **Unconfirmed** (checked 2026-12-09): `quick-page-keys` passes on this branch with the old blur-close put back
+    (`quick_blurred` closing at once, no watch; the build otherwise this branch's, since 72724ff has no `os-key`), so
+    the e2e does not reproduce the bug. The fix that does not rest on this cause is the key from Windows below.
   - Ruled out: the page's handlers, a focused field, a frame, the page still loading, an input method (only nb-NO is
     installed), another program's hot key on Ctrl+Space (a `RegisterHotKey` probe got it).
 - What changed:
@@ -53,8 +56,12 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   - The key from Windows itself (`fb_win::front_key`, `quick_key_glue.rs`): while the main window is the foreground
     window and neither the terminal has the keys nor the settings page waits for a key, the quick key is registered
     with `RegisterHotKey` (`MOD_NOREPEAT`) on the main window; it is unregistered at once when the window stops being
-    active (in the window procedure itself), when the terminal takes the keys, while a key is recorded, and
-    re-registered after a remap. Windows hands a hot key to its window before any input method, engine or page sees
+    active (in the window procedure itself, once the window's thread handles `WM_ACTIVATE`), when the terminal takes
+    the keys (any way: a click on its body, Tab, its find field; `changed term-focused` in `app.slint` syncs it), while
+    a key is recorded, and re-registered after a remap. A press that still comes as the key is dropped goes where Slint
+    would have sent it: to the terminal's body as typing (NUL for Ctrl+Space), to the settings page waiting for a key
+    as that key, nowhere in the terminal's find field. A press while another window is in front does nothing (the
+    thread was busy as the window lost the front). Windows hands a hot key to its window before any input method, engine or page sees
     the key, so no page can keep it, and the page gets no `keypress` either. It is never a key for the whole desktop:
     another app in front gets the key as usual. If Windows refuses (another program holds the key), the accelerator
     hook path still works and a warning is logged. Never registered under `--e2e` (a hot key belongs to the whole
@@ -186,11 +193,16 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 
 - Ctrl+Space is taken from pages, like Ctrl+L. Web apps that use it (some editors' autocomplete) lose it; the key
   can be moved on the settings page.
-- The registered key path is not tested by any e2e (a real hot key cannot be pressed on the hidden desktop and the
-  e2e never registers one): only its rules (`front_key::Plan` unit tests), what would be registered, and the posted
-  `WM_HOTKEY`. The root cause on komplett.no is the most likely one, not proven with a physical key: Max should check
-  komplett.no on the next build.
-- e2e: `quick-page-keys` (hidden desktop, `--e2e-focus`) and `settings-quick-key`.
+- The registered key path is not tested end to end (a real hot key cannot be pressed on the hidden desktop and the
+  e2e never registers one). Tested: its rules (`front_key::Plan`), the key's code (`quick_key_glue` tests:
+  `combo_of`, the key left of 1 by the layout), `RegisterHotKey` with these flags on a message-only window of the test
+  (Ctrl+Alt+Shift+F24, never Ctrl+Space, which the person's own browser may hold), the posted `WM_HOTKEY` reaching
+  the app and the key dropped on `WM_ACTIVATE(WA_INACTIVE)`. Not tested: that Windows delivers the key ahead of a
+  focused page or frame. That is proven only by Max's manual check on komplett.no with the next build.
+- The komplett.no cause in 2.1 is unconfirmed: the e2e passes with the old blur-close too.
+- e2e: `quick-page-keys` (hidden desktop, `--e2e-focus`; the terminal step: a click on the body syncs the key away,
+  `settings.quick_key.term_syncs`, and the key from Windows reaches the shell as Ctrl+Space typed there does,
+  `front_handed`) and `settings-quick-key`.
 - The still takes 0.3 to 1.5 s on a busy 4K page. Keys typed before the bar shows are kept (as the address bar does).
 - The paste and Enter timing and AskUserQuestion's keys depend on the Claude Code version. Both are to be checked live
   once by hand (see the status line in 2.3: the picker's keys are not confirmed yet, so picks are off); the fallbacks

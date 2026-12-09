@@ -7,8 +7,10 @@
 //!
 //! Each time the bar opens, keeps its field focused (the blur guard, docs/quick-message.md 2.1) and the page never
 //! sees the key. Then the key as Windows hands it to the window in front (its `WM_HOTKEY`, posted: a real hot key
-//! cannot be pressed on the hidden desktop, and the e2e never registers one), and with the terminal focused no key is
-//! wanted from Windows. A second run with a remapped key (Ctrl+Shift+K in `settings.json`): it opens the bar from the
+//! cannot be pressed on the hidden desktop, and the e2e never registers one). The terminal keeps the key: a click on its
+//! body syncs the key away, and the key from Windows that comes anyway reaches its shell as typed, the bar closed. That
+//! Windows registers the key and delivers it ahead of a focused page is not shown here (`fb_win::front_key`'s tests
+//! register a key on a message-only window; the delivery is Max's manual check). A second run with a remapped key (Ctrl+Shift+K in `settings.json`): it opens the bar from the
 //! page's field and the frame's, and Ctrl+Space is the page's again.
 
 use std::ffi::OsString;
@@ -20,9 +22,6 @@ use crate::tabs::{WAIT, check, front_title};
 use crate::{Ctx, Run};
 
 const TITLE: &str = "fb-e2e keytrap";
-
-/// The class of the main window (winit's), where the window's own keys arrive.
-const MAIN_WINDOW_CLASS: &str = "Window Class";
 
 /// How long the bar must stay open with its field focused after it opened.
 const STAYS: Duration = Duration::from_millis(1500);
@@ -83,23 +82,36 @@ fn opens_and_stays(run: &mut Run, how: Value, case: &str) -> Result<Value, Strin
         WAIT,
         |s| quick_open(s) && s["quick"]["focused"] == true,
     )?;
-    // Looked at every 100 ms: open, and the keys in the field, or at least in the main window (never in the page's
-    // engine). On the hidden desktop the window's caption flashes about once a second (it is never the desktop's
-    // window in front), and each flash takes the field's focus away for a moment and gives it back.
+    // Looked at every 100 ms: open, and the keys in the field. On the hidden desktop the window's caption flashes about
+    // once a second (it is never the desktop's window in front), and a flash can take the field's focus away for a
+    // moment and give it back: one look in a row may find the field without the keys, never two, and the field has
+    // them at the end.
     let t0 = std::time::Instant::now();
     let mut s = run.state().ok_or("no state")?;
+    let mut misses = 0;
     while t0.elapsed() < STAYS {
         s = run.state().ok_or("no state")?;
-        let keys_ok = s["quick"]["focused"] == true || s["quick"]["keys_at"] == MAIN_WINDOW_CLASS;
+        misses = if s["quick"]["focused"] == true {
+            0
+        } else {
+            misses + 1
+        };
         check(
-            quick_open(&s) && keys_ok,
+            quick_open(&s) && misses <= 1,
             &format!(
-                "{case}: the bar stays open, the keys in its field or the window ({} blurs, {} taken back, keys at {})",
+                "{case}: the bar stays open, the keys in its field ({} blurs, {} taken back, keys at {})",
                 s["quick"]["blurs"], s["quick"]["take_backs"], s["quick"]["keys_at"]
             ),
             &s,
         )?;
         std::thread::sleep(Duration::from_millis(100));
+    }
+    if misses > 0 {
+        s = run.wait_for(
+            &format!("{case}: the bar's field has the keys at the end"),
+            Duration::from_millis(500),
+            |s| quick_open(s) && s["quick"]["focused"] == true,
+        )?;
     }
     Ok(s)
 }
@@ -153,6 +165,113 @@ fn focus_frame_field(run: &mut Run) -> Result<(), String> {
     Ok(())
 }
 
+/// The shell line that reads one key and prints its character's code (`fb-key 0` for a NUL).
+const READ_KEY: &str = "$k = [Console]::ReadKey($true); 'fb-key ' + [int]$k.KeyChar";
+
+/// The rows the shell printed for [`READ_KEY`].
+fn key_rows(s: &Value) -> Vec<String> {
+    crate::term::screen(s)
+        .into_iter()
+        .map(|r| r.trim().to_string())
+        .filter(|r| r.starts_with("fb-key "))
+        .collect()
+}
+
+fn quick_key(s: &Value, name: &str) -> u64 {
+    s["settings"]["quick_key"][name].as_u64().unwrap_or(0)
+}
+
+/// The terminal keeps the key. Ctrl+Space typed into its body (the panel's own key path) is calibrated first: what the
+/// shell reads for it. Then the keys go elsewhere (the address field) and come back by a click on the body: each change
+/// syncs the key Windows hands the window (`term_syncs`), and none is wanted while the terminal has the keys. Then the
+/// key as Windows hands it (its `WM_HOTKEY`, as if the sync had not dropped it yet): the shell reads the same as typed,
+/// and the bar stays closed.
+fn terminal_keeps_the_key(run: &mut Run) -> Result<(), String> {
+    run.cmd(json!({"do": "chord", "key": "ctrl+`"}))?;
+    run.wait_for(
+        "the terminal's first prompt",
+        Duration::from_secs(90),
+        crate::term::shell_ready,
+    )?;
+    run.cmd(json!({"do": "term-focus"}))?;
+    run.cmd(json!({"do": "type-here", "text": READ_KEY}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    std::thread::sleep(Duration::from_millis(1500));
+    run.cmd(json!({"do": "term-key", "key": " ", "ctrl": true}))?;
+    let s = run
+        .wait_for("the shell read Ctrl+Space typed", WAIT, |s| {
+            !key_rows(s).is_empty()
+        })
+        .map_err(|e| {
+            let last = run
+                .state()
+                .map(|s| crate::term::screen(&s))
+                .unwrap_or_default();
+            format!("{e}\n  screen: {last:#?}")
+        })?;
+    let typed = key_rows(&s)[0].clone();
+
+    // The keys to the address field, then back by a click on the terminal's body.
+    run.cmd(json!({"do": "type-here", "text": READ_KEY}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    std::thread::sleep(Duration::from_millis(1500));
+    let syncs = quick_key(&run.state().ok_or("no state")?, "term_syncs");
+    run.cmd(json!({"do": "click-address"}))?;
+    let s = run.wait_for(
+        "the address field has the keys, the key wanted from Windows again",
+        WAIT,
+        |s| {
+            s["term"]["focused"] == false
+                && !s["settings"]["quick_key"]["front_key"].is_null()
+                && quick_key(s, "term_syncs") > syncs
+        },
+    )?;
+    let syncs = quick_key(&s, "term_syncs");
+    run.cmd(json!({"do": "term-pointer", "kind": 0, "button": 0, "x": 20, "y": 20}))?;
+    run.cmd(json!({"do": "term-pointer", "kind": 2, "button": 0, "x": 20, "y": 20}))?;
+    let s = run.wait_for(
+        "a click on the body gives the terminal the keys, and no key is wanted from Windows",
+        WAIT,
+        |s| {
+            s["term"]["focused"] == true
+                && s["settings"]["quick_key"]["front_key"].is_null()
+                && quick_key(s, "term_syncs") > syncs
+        },
+    )?;
+    let (presses, handed) = (
+        quick_key(&s, "front_presses"),
+        quick_key(&s, "front_handed"),
+    );
+    run.cmd(json!({"do": "front-key"}))?;
+    let s = run
+        .wait_for("the shell read the key from Windows", WAIT, |s| {
+            key_rows(s).len() >= 2
+        })
+        .map_err(|e| {
+            let last = run
+                .state()
+                .map(|s| crate::term::screen(&s))
+                .unwrap_or_default();
+            format!("{e}\n  screen: {last:#?}")
+        })?;
+    let rows = key_rows(&s);
+    check(
+        rows[1] == typed,
+        &format!("the shell read the key from Windows as typed ({typed}): {rows:?}"),
+        &s,
+    )?;
+    check(
+        s["quick"]["state"] == "closed"
+            && quick_key(&s, "front_presses") == presses
+            && quick_key(&s, "front_handed") == handed + 1,
+        &format!(
+            "the bar stayed closed, the key handed to the terminal ({})",
+            s["settings"]["quick_key"]
+        ),
+        &s,
+    )
+}
+
 /// `quick-page-keys`.
 pub fn page_keys(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, None)?;
@@ -199,18 +318,7 @@ pub fn page_keys(ctx: &Ctx) -> Result<(), String> {
     )?;
     close_bar(&mut run)?;
 
-    // The terminal focused keeps the key: none is wanted from Windows.
-    run.cmd(json!({"do": "chord", "key": "ctrl+`"}))?;
-    run.wait_for("the terminal open", Duration::from_secs(60), |s| {
-        s["term"]["open"] == true
-    })?;
-    run.cmd(json!({"do": "term-focus"}))?;
-    let s = run.wait_for(
-        "no key wanted from Windows while the terminal has the keys",
-        WAIT,
-        |s| s["term"]["focused"] == true && s["settings"]["quick_key"]["front_key"].is_null(),
-    )?;
-    check(s["quick"]["state"] == "closed", "the bar stayed closed", &s)?;
+    terminal_keeps_the_key(&mut run)?;
     run.quit()?;
 
     // Remapped: Ctrl+Shift+K opens the bar from the page's field and the frame's; Ctrl+Space is the page's again.

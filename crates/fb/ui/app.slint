@@ -560,6 +560,12 @@ export component AppWindow inherits Window {
     out property <int> term-body-h: round(term.body-h / 1phx);
     // Only a docked panel holds the main window's keys: once detached, its hidden body never does.
     out property <bool> term-focused: root.term-docked && (term.has-focus || term.find-focused);
+    // The docked panel's body has the keys (not its find field): a key handed to the terminal goes to its shell.
+    out property <bool> term-body-focused: root.term-docked && term.has-focus;
+    // The terminal took the keys or gave them up (a click, Tab, the find field): the quick message key Windows hands
+    // the window follows (`quick_key_glue`).
+    callback term-focus-changed();
+    changed term-focused => { root.term-focus-changed(); }
     // The program in the docked panel's tab in front owns the mouse (PR 18).
     in property <bool> term-mouse-owned;
     // The docked panel's close button (logical pixels, window coordinates) and the header's right end, for the e2e.

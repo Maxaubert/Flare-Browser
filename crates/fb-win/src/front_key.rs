@@ -7,7 +7,9 @@
 //!
 //! The rules live in [`Plan`], which only says which calls to make, so they are tested without a window. The window
 //! procedure ([`install`]) passes on `WM_HOTKEY` and the window's activation through a function the app gives; it
-//! unregisters the key itself when the window stops being active, so a busy UI thread cannot keep it.
+//! unregisters the key itself as soon as the window's thread handles its deactivation (`WM_ACTIVATE`), before the app
+//! hears of it. A UI thread that is busy then keeps the key until it pumps its messages again; a press that arrives
+//! after another window came to the front is ignored by the app (it looks which window is in front).
 
 /// A key as Windows registers it: its `MOD_*` flags (`MOD_NOREPEAT` included) and its virtual-key code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +191,124 @@ mod os {
 
 #[cfg(windows)]
 pub use os::{install, post_pressed, register, unregister, vk_of_scan};
+
+/// The calls against Windows itself, on a message-only window of the test's own thread. The key is one nobody else
+/// uses (Ctrl+Alt+Shift+F24, every modifier flag), never Ctrl+Space: a hot key belongs to the whole session, and the
+/// person's own browser may hold that one.
+#[cfg(all(test, windows))]
+mod os_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use windows_sys::Win32::Foundation::{GetLastError, HWND};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HWND_MESSAGE, MSG,
+        PM_REMOVE, PeekMessageW, RegisterClassW, SendMessageW, WA_ACTIVE, WA_INACTIVE, WM_ACTIVATE,
+        WNDCLASSW,
+    };
+
+    /// `ERROR_HOTKEY_ALREADY_REGISTERED`: another program holds the key (the test then has nothing to check).
+    const ALREADY_HELD: u32 = 1409;
+    const F24: u32 = 0x87;
+
+    thread_local! {
+        static SEEN: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn sink(e: Event) {
+        SEEN.with(|s| s.borrow_mut().push(e));
+    }
+
+    fn message_window() -> HWND {
+        let class: Vec<u16> = "FlareBrowser.FrontKeyTest\0".encode_utf16().collect();
+        // SAFETY: registers a class of this process (a repeat registration fails harmlessly) and makes a message-only
+        // window on this thread: never shown, never in front.
+        unsafe {
+            let mut wc: WNDCLASSW = std::mem::zeroed();
+            wc.lpfnWndProc = Some(DefWindowProcW);
+            wc.lpszClassName = class.as_ptr();
+            RegisterClassW(&wc);
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        }
+    }
+
+    fn pump() {
+        // SAFETY: plain message pumping on this thread's own queue.
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    #[test]
+    fn windows_takes_the_key_hands_it_on_and_drops_it_on_deactivation() {
+        let h = message_window();
+        assert!(!h.is_null(), "no test window");
+        let hwnd = h as isize;
+        assert!(install(hwnd, sink), "the window's listener");
+        let combo = Combo::new(F24, true, true, true);
+        assert_eq!(combo.mods, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT);
+        if !register(hwnd, combo) {
+            // SAFETY: reads this thread's last error.
+            let e = unsafe { GetLastError() };
+            // SAFETY: our own window.
+            unsafe { DestroyWindow(h) };
+            assert_eq!(e, ALREADY_HELD, "RegisterHotKey refused {combo:?}");
+            eprintln!("skipped: another program holds Ctrl+Alt+Shift+F24");
+            return;
+        }
+        // The key's message reaches the app's function.
+        assert!(post_pressed(hwnd));
+        pump();
+        assert_eq!(SEEN.with(|s| s.borrow().clone()), vec![Event::Pressed]);
+        // Active again: passed on, the key kept.
+        // SAFETY: sends to our own window on its own thread.
+        unsafe { SendMessageW(h, WM_ACTIVATE, WA_ACTIVE as usize, 0) };
+        // Deactivated: the procedure drops the key before the app hears of it.
+        // SAFETY: as above.
+        unsafe { SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0) };
+        // (Windows' own handling of the sent activation can pass on one more `Active(true)`.)
+        let seen = SEEN.with(|s| s.borrow().clone());
+        assert_eq!(seen.first(), Some(&Event::Pressed), "{seen:?}");
+        assert!(seen.contains(&Event::Active(true)), "{seen:?}");
+        assert_eq!(seen.last(), Some(&Event::Active(false)), "{seen:?}");
+        // SAFETY: our own window and id.
+        let was_there = unsafe { UnregisterHotKey(h, HOTKEY_ID) } != 0;
+        assert!(
+            !was_there,
+            "the key was still registered after deactivation"
+        );
+        // Free again: it registers once more, and goes.
+        assert!(register(hwnd, combo), "the key was not given back");
+        unregister(hwnd);
+        // SAFETY: as above.
+        assert_eq!(unsafe { UnregisterHotKey(h, HOTKEY_ID) }, 0);
+        // SAFETY: our own window.
+        unsafe { DestroyWindow(h) };
+    }
+
+    #[test]
+    fn the_key_left_of_one_has_a_code_on_the_layout_in_use() {
+        // Scan code 0x29 (the key left of 1). Its code is the layout's (0xC0 on US, 0xDC on Norwegian): only
+        // that it has one is checked.
+        assert_ne!(vk_of_scan(0x29), 0);
+    }
+}
 
 #[cfg(test)]
 mod tests {

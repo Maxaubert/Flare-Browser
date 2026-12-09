@@ -4078,6 +4078,7 @@ fn wire_settings(app: &AppWindow) {
     app.on_key_reset(|| with_ctl(|c| c.term_key_reset()));
     app.on_quick_key_record(|on| with_ctl(move |c| c.quick_key_record(on)));
     app.on_quick_key_reset(|| with_ctl(|c| c.quick_key_reset()));
+    app.on_term_focus_changed(|| with_ctl(|c| c.quick_key_term_focus()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
