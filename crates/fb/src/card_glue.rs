@@ -1165,6 +1165,8 @@ impl Ctl {
             "box": self.card.placed.map(|r| [r.0, r.1, r.2, r.3]),
             "size": [self.card.size.0, self.card.size.1],
             "want_h": w.map(CardWindow::get_want_h),
+            // The card's window has had the keys since it took them (full mode, the Other field).
+            "had_keys": self.card.had_keys,
             "picked": self.card.picked,
             "other_open": self.card.other_open,
             "can_pick": w.map(CardWindow::get_can_pick),

@@ -226,7 +226,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   hand cursor over it; a table cell with a link is one link as a whole (its first web address; `CellText`: link
   colour, hand cursor, underlined on hover). A click opens the page in the front tab (`Shell::helper_navigate`, the
   address checked again, so a reference link that `card_body` did not see is checked too) and the card stays, the
-  full reply too (it keeps the keys: checked with real focus on the hidden desktop). Titles and headings are plain
+  full reply too (its navigation sends no `FocusPage`; whether a page that takes the keys after its load closes the
+  full card is not checked: the e2e's card window never takes the keys). Titles and headings are plain
   text: a link there shows its words. `StyledText` takes every click in its box, link or not, so the card's own close
   area never sees a click on a reply's words: a release of the left button on the card stays pending until Slint has
   run its callbacks for it (the window's own `MouseInput` before Slint, a zero timer after); a link, a button or an
@@ -379,8 +380,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
      option keep the card, a click on a reply's title or a question's header closes it; a click on the verdict's link
      (`tap-link`) and on a table cell's link (`tap-cell`) each open their page in the front tab (no new tab) and keep
      the card; `javascript:` and `file:` links open nothing; a link in the full reply opens and the full card stays; a
-     click on the verdict's words right of the link (`tap-words`) closes it. Run on the hidden desktop too (real focus:
-     the full card keeps the keys after its link). Unit tests: `card_body` (links in text and in tables, a `|` in an
+     click on the verdict's words right of the link (`tap-words`) closes it. Not checked with real focus: a parked or hidden-desktop
+     card window never takes the keys (`had_keys` stays false), so its close on losing them is not driven. Unit tests: `card_body` (links in text and in tables, a `|` in an
      address, escaping, refused schemes, bare and `<...>` addresses, the cut that never cuts an address and holds on a
      second pass), `card_glue` (the risen box, the motion's curves, no close button, nothing of a time left, a click in
      the main window, a link's click claimed, the link callbacks in `card.slint`), helper (`show_card` keeps links, the
@@ -446,7 +447,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   rise only) and a plain window again.
 - A link inside running text is always underlined (Slint's `StyledText` draws links so), not only on hover; a table
   cell's link is underlined on hover only. Not seen on a screen yet: the hand cursor over a link, and that a page
-  that takes the keys after a link's load does not close the full card on a screen (checked on the hidden desktop).
+  that takes the keys after a link's load does not close the full card (the e2e's card window never takes the keys).
 - A transparent owned window on the software renderer may not work; the fallback is an opaque card with DWM round
   corners (it looks the same on the dark page colour, not over a light page).
 - Claude sessions started before this build do not know `show_card` until restarted (the hook note still asks for

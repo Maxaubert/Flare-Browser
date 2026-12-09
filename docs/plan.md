@@ -2038,7 +2038,8 @@ Tests:
   ahead and layered for good; real pointer clicks into the card's window: Read all and an option keep it, its text or
   a question's header close it; a click on the verdict's link and on a table cell's link each open their page in the
   front tab, no new tab, the card kept; a `javascript:` or `file:` link opens nothing; a link in the full reply opens
-  and the full card stays, also with real focus on the hidden desktop; a click on the verdict's words closes it). The
+  and the full card stays (its focus loss is not driven: the e2e's card window never takes the keys); a click on the
+  verdict's words closes it). The
   stand-ins start the build's own `--helper-mcp`. Unit: `quick_prefs` (an old card time ignored and kept by a save),
   `card_body` (links in text and tables, a `|` in an address, refused schemes, escaping, bare addresses, the cut),
   `card_glue` (the risen box, the motion curves, no close button, no time left, a click in the main window, a link's

@@ -1281,8 +1281,8 @@ fn link_taps(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         "table": [["Page", "Note"], [format!("[Nav one]({nav1})"), "first"]],
         "body": format!("## Both\n\nSee [nav one]({nav1}) and [this](javascript:alert(1)).\n\n| Page |\n|---|\n| [Nav two]({nav2}) |\n"),
     }}))?;
-    let s = run.wait_for("the card with links", WAIT, |s| {
-        s["card"]["shown"] == true && card_title(s) == "Two pages"
+    let s = card_shot(ctx, run, "quick-card-links", |s| {
+        s["card"]["shown"] == true && card_title(s) == "Two pages" && s["card"]["box"].is_array()
     })?;
     check(
         s["quick"]["card"]["verdict"] == format!("[Nav two]({nav2}) is the one.").as_str()
