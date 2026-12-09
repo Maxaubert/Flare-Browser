@@ -150,8 +150,8 @@ pub enum UiAct {
     FocusDialog,
     /// The quick message bar opens (Ctrl+Space) and takes the keys, its field empty.
     FocusQuick,
-    /// Ctrl+Space with the quick message bar open: the keys come back to its field; its text stays.
-    RefocusQuick,
+    /// Ctrl+Space with the quick message bar open: it closes (the key toggles it), as by Escape.
+    CloseQuick,
     /// Enter in the quick message bar: the text goes to the AI session in the terminal panel, which stays closed
     /// (`quick_glue.rs`).
     QuickSend(String),
@@ -806,8 +806,10 @@ pub struct Shell {
     /// The centered address bar (PR 13).
     omni: Omni,
     /// The quick message bar (Ctrl+Space, docs/quick-message.md): open, closed, or fading out (or pinching to a dot
-    /// after a send) over the still, as the centered bar.
+    /// after a send), as the centered bar. It is drawn in a window of its own over the live page
+    /// (`quick_window.rs`): only a background set to Blur or Both needs the page's still (`quick_still`).
     quick: Omni,
+    quick_still: bool,
     /// The last shows and hides of the tabs' views (see [Shell::shown_log]), and their count in the run.
     shown_log: Vec<(u64, String, bool)>,
     shown_seq: u64,
@@ -904,6 +906,7 @@ impl Shell {
             helper_done: Vec::new(),
             omni: Omni::Closed,
             quick: Omni::Closed,
+            quick_still: false,
             shown_log: Vec::new(),
             hide_log: Vec::new(),
             uncovered_hide: false,
@@ -1710,7 +1713,7 @@ impl Shell {
     fn overlay_names(&self) -> Vec<&'static str> {
         [
             (self.omni != Omni::Closed, "centered bar"),
-            (self.quick != Omni::Closed, "quick message bar"),
+            (self.quick_covers(), "quick message bar"),
             (self.menu.is_some(), "menu"),
             (self.lib.suggesting(), "suggestions"),
             (self.lib.history_open(), "history"),
@@ -1731,7 +1734,7 @@ impl Shell {
     /// An overlay other than the added bubble is open.
     fn other_overlay_open(&self) -> bool {
         self.omni != Omni::Closed
-            || self.quick != Omni::Closed
+            || self.quick_covers()
             || self.menu.is_some()
             || self.lib.suggesting()
             || self.lib.history_open()
@@ -3849,15 +3852,33 @@ impl Shell {
         self.quick
     }
 
-    /// Ctrl+Space: the quick message bar opens over the page (its still), its field empty and holding the keys. Open
-    /// already, it stays and its field takes the keys again, its text kept. The centered bar, the inline list and the
-    /// menus close; the pages over the page area stay under it.
+    /// The quick message bar's background wants the page's still (Blur or Both): only then is the bar an overlay that
+    /// hides the page's view. Off and Dim draw over the live page (the bar's own window, a dim window).
+    pub fn set_quick_still(&mut self, on: bool) {
+        if self.quick_still == on {
+            return;
+        }
+        self.quick_still = on;
+        if self.quick != Omni::Closed {
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// The quick message bar is open (or on its way out) with a background that needs the page's still.
+    fn quick_covers(&self) -> bool {
+        self.quick != Omni::Closed && self.quick_still
+    }
+
+    /// Ctrl+Space: the quick message bar opens, its field empty and holding the keys; over the live page, or over the
+    /// page's still when its background is Blur or Both. Open already, the same key closes it (Max, 2026-12-09: "make
+    /// sure ctrl space closes the bar as well as opening it"); while it goes, the key opens it again. The centered
+    /// bar, the inline list and the menus close; the pages over the page area stay under it.
     pub fn open_quick(&mut self) -> Vec<UiAct> {
         if self.active().is_none() {
             return Vec::new();
         }
         if self.quick == Omni::Open {
-            return vec![UiAct::RefocusQuick];
+            return vec![UiAct::CloseQuick];
         }
         self.lib.end_suggest();
         self.close_menu();
@@ -5320,6 +5341,8 @@ mod tests {
     #[test]
     fn ctrl_space_opens_the_quick_bar_over_the_still_and_its_fade_ends_live() {
         let (mut s, fake, seen) = three();
+        // A background set to Blur or Both: the bar needs the page's still.
+        s.set_quick_still(true);
         assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
         assert!(s.view().quick && !s.view().omni);
         assert_eq!(s.quick(), Omni::Open);
@@ -5327,9 +5350,9 @@ mod tests {
         drain(&mut s, &seen);
         assert_eq!(s.phase(), Phase::Still);
         assert!(s.view().show_still && !visible(&fake, "t3"));
-        // A held Ctrl+Space does not act again; pressed again, the field takes the keys back.
+        // A held Ctrl+Space does not act again; pressed again, it closes the bar (the key toggles it).
         assert!(s.on_key(&ctrl(vk::SPACE), true).is_empty());
-        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::RefocusQuick]);
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::CloseQuick]);
         assert_eq!(s.quick(), Omni::Open);
         // Escape: it fades out over the still, the page still hidden, then the page is live and takes the keys.
         assert!(s.close_quick(true).is_empty());
@@ -5349,8 +5372,37 @@ mod tests {
     }
 
     #[test]
+    fn with_no_blur_the_quick_bar_opens_over_the_live_page_and_its_key_closes_it() {
+        let (mut s, fake, seen) = three();
+        // Off or Dim (the default): no still is asked for, the page's view stays shown.
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+        drain(&mut s, &seen);
+        assert_eq!((s.quick(), s.phase()), (Omni::Open, Phase::Live));
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        assert!(!s.overlay_names().contains(&"quick message bar"));
+        // Its key again: the glue closes it with its motion, and the page was never hidden.
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::CloseQuick]);
+        assert!(s.close_quick(true).is_empty());
+        assert_eq!((s.quick(), s.phase()), (Omni::Closing, Phase::Live));
+        // Pressed while it goes: it opens again.
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+        assert_eq!(s.quick(), Omni::Open);
+        // Blur picked while it is open: the still is asked for now.
+        s.set_quick_still(true);
+        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Still);
+        s.set_quick_still(false);
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3"));
+        assert_eq!(s.close_quick(false), [UiAct::FocusPage]);
+    }
+
+    #[test]
     fn enter_in_the_quick_bar_sends_its_text_and_pinches_over_the_still() {
         let (mut s, fake, seen) = three();
+        s.set_quick_still(true);
         s.open_quick();
         drain(&mut s, &seen);
         // Blanks only: nothing is sent and the bar stays.
@@ -5387,6 +5439,7 @@ mod tests {
     #[test]
     fn the_quick_bar_and_the_centered_bar_never_show_together() {
         let (mut s, _fake, seen) = three();
+        s.set_quick_still(true);
         s.open_quick();
         drain(&mut s, &seen);
         // Ctrl+L from the quick bar: it closes at once and the centered bar opens.
@@ -5404,6 +5457,7 @@ mod tests {
     #[test]
     fn the_quick_bar_reopens_while_it_fades_and_goes_with_its_tab() {
         let (mut s, _fake, seen) = three();
+        s.set_quick_still(true);
         s.open_quick();
         drain(&mut s, &seen);
         s.close_quick(true);

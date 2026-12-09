@@ -105,11 +105,49 @@ fn opens_and_stays(run: &mut Run, how: Value, case: &str) -> Result<Value, Strin
         )?;
         std::thread::sleep(Duration::from_millis(100));
     }
+    println!(
+        "  {case}: the bar's open took {}",
+        s["quick"]["timing"]["steps"]
+    );
     Ok(s)
 }
 
+/// Sends the quick key by `how` with the bar open: it closes (the open played backward), sends nothing, and the page
+/// is live again.
+fn toggles_closed(run: &mut Run, how: Value, case: &str) -> Result<(), String> {
+    let s = run.state().ok_or("no state")?;
+    let sent = s["quick"]["sent"].as_array().map_or(0, Vec::len);
+    run.cmd(how)?;
+    let s = run
+        .wait_for(&format!("{case}: its key closed the bar"), WAIT, |s| {
+            s["quick"]["state"] == "closed" && s["overlay"]["phase"] == "live"
+        })
+        .map_err(|e| {
+            let s = run.state().unwrap_or_default();
+            format!(
+                "{case}: the bar {}, its text {}, the keys typed {}; {}",
+                s["quick"]["state"],
+                s["quick"]["text"],
+                s["page_keys"]["typed"],
+                e.chars().take(200).collect::<String>()
+            )
+        })?;
+    check(
+        s["quick"]["window"]["last_out"] == "cancel"
+            && s["quick"]["window"]["shown"] == false
+            && s["quick"]["sent"].as_array().map_or(0, Vec::len) == sent,
+        &format!(
+            "{case}: closed by its key, nothing sent ({})",
+            s["quick"]["window"]
+        ),
+        &s,
+    )?;
+    std::thread::sleep(Duration::from_millis(300));
+    Ok(())
+}
+
 fn close_bar(run: &mut Run) -> Result<(), String> {
-    // A click outside the bar (on the page's still): Escape would go to the field, which a caption flash can leave
+    // A click outside the bar (on the page): Escape would go to the field, which a caption flash can leave
     // without the keys on the hidden desktop.
     run.cmd(json!({"do": "click-page"}))?;
     run.wait_for("the bar closed, the page live", WAIT, |s| {
@@ -215,17 +253,34 @@ fn terminal_keeps_the_key(run: &mut Run) -> Result<(), String> {
     run.cmd(json!({"do": "type-here", "text": READ_KEY}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     std::thread::sleep(Duration::from_millis(1500));
-    let syncs = quick_key(&run.state().ok_or("no state")?, "term_syncs");
+    let before = run.state().ok_or("no state")?;
+    let syncs = quick_key(&before, "term_syncs");
+    let was = format!(
+        "before the click: terminal focused {}, keys at {}, syncs {syncs}",
+        before["term"]["focused"], before["quick"]["keys_at"]
+    );
     run.cmd(json!({"do": "click-address"}))?;
-    let s = run.wait_for(
-        "the address field has the keys, the key wanted from Windows again",
-        WAIT,
-        |s| {
-            s["term"]["focused"] == false
-                && !s["settings"]["quick_key"]["front_key"].is_null()
-                && quick_key(s, "term_syncs") > syncs
-        },
-    )?;
+    let s = run
+        .wait_for(
+            "the address field has the keys, the key wanted from Windows again",
+            WAIT,
+            |s| {
+                s["term"]["focused"] == false
+                    && !s["settings"]["quick_key"]["front_key"].is_null()
+                    && quick_key(s, "term_syncs") > syncs
+            },
+        )
+        .map_err(|e| {
+            let s = run.state().unwrap_or_default();
+            format!(
+                "{was}; after: terminal focused {}, address focused {}, keys at {}, syncs {}; {}",
+                s["term"]["focused"],
+                s["ui"]["address_focused"],
+                s["quick"]["keys_at"],
+                quick_key(&s, "term_syncs"),
+                e.chars().take(120).collect::<String>()
+            )
+        })?;
     let syncs = quick_key(&s, "term_syncs");
     run.cmd(json!({"do": "term-pointer", "kind": 0, "button": 0, "x": 20, "y": 20}))?;
     run.cmd(json!({"do": "term-pointer", "kind": 2, "button": 0, "x": 20, "y": 20}))?;
@@ -316,7 +371,16 @@ pub fn page_keys(ctx: &Ctx) -> Result<(), String> {
         "the window's own message opened it",
         &s,
     )?;
-    close_bar(&mut run)?;
+    // Its key toggles it (Max, 2026-12-09: "make sure ctrl space closes the bar as well as opening it"): in the bar's
+    // own window that has the keys (Slint's key path; a posted key carries no Ctrl for winit, which tracks the
+    // modifiers from their own key messages, so the window's key event is sent), then as the key from Windows.
+    toggles_closed(
+        &mut run,
+        json!({"do": "chord", "key": "ctrl+space"}),
+        "pressed in the bar's window",
+    )?;
+    opens_and_stays(&mut run, ctrl_space(), "opened again")?;
+    toggles_closed(&mut run, json!({"do": "front-key"}), "the key from Windows")?;
 
     terminal_keeps_the_key(&mut run)?;
     run.quit()?;

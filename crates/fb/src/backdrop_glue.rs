@@ -81,6 +81,9 @@ impl Ctl {
                     .err()
                     .map(|e| format!("Not saved: {e}"));
         }
+        // Only Blur and Both need the page's still under the quick bar (it is a window of its own over the page).
+        self.shell
+            .set_quick_still(self.backdrop.prefs.quick.blurs());
         self.sync();
     }
 
@@ -89,6 +92,8 @@ impl Ctl {
         if !settings_open {
             self.backdrop.note = None;
         }
+        self.shell
+            .set_quick_still(self.backdrop.prefs.quick.blurs());
         app.set_search_backdrop(self.backdrop.prefs.search.index());
         app.set_quick_backdrop(self.backdrop.prefs.quick.index());
         app.set_backdrop_note(self.backdrop.note.clone().unwrap_or_default().into());

@@ -1967,6 +1967,17 @@ Scope:
   under the still's cover and unfolds the rest in 150 ms from the frame the cover goes (it played under the cover).
   The bar's time to its first seen frame did not improve (bound by the still); the card's did (about 55 to 5 ms).
   Times in quick-message.md 2.6.
+- After Max's third try (2026-12-09: "it still has the issue where ctrl space has a startup time ... animate the
+  opposite way of how it closes so expanding out, and also make sure ctrl space closes the bar as well as opening
+  it"): the bar is a window of its own over the live page (`quick_window.rs`, `QuickWindow` in `ui/quick.slint`),
+  made ahead: an invisible Slint window (layered at alpha 1) holds the keys, and a pointer-through layered window it
+  owns shows its snapshots with their alpha. No still for Off and Dim; Dim is a dark layered window
+  (`fb_win::dim_window`); Blur and Both still blur the still, which comes under the bar after it shows
+  (`Shell::set_quick_still`). The first frame is on the screen 2 to 13 ms after the key, every open (was 100 to 230).
+  It opens by a dot that expands to the pill (200 ms, ease-out, stepped by Rust), a cancel plays that backward
+  (160 ms), and its key toggles it (`UiAct::CloseQuick` replaces `RefocusQuick`; the hot key, kept while the bar's
+  window is in front by `front_key::install_companion`, and the field's forwarded chords). quick-message.md 2.1,
+  2.2, 2.6 and 4.
 - E2E: `quick-face-look`, `backdrop-blur`, `quick-bar`, `quick-send` (a Node stand-in for the AI tool),
   `quick-card`, `quick-page-keys` (hidden desktop: keys posted into the engine's window on a page that traps every Ctrl
   key, a frame from another site, the posted hot key, a click on the terminal's body that syncs the key away and the
@@ -1976,7 +1987,7 @@ Scope:
 Changes from the spec (each is in the commits):
 - The ring is SVG corner arcs and two-colour strips: the software renderer drew only the first part of a gradient
   with more than two stops. No burst ring after the pinch. A refused send fades instead of pinching. Ctrl+Space on an
-  open bar gives its field the keys back (`RefocusQuick`).
+  open bar closes it (`CloseQuick`; until Max's third try it gave the field the keys back, `RefocusQuick`).
 - The Read all fill is solid #8f73ff with a plain gloss bar (no gradient in a rounded box); the excited face's glow is
   a second, larger star at low opacity; the sparkles grow and fade but do not rotate. The look test is an e2e-only panel.
 - The card window is opaque with Windows' 8 px round corners (the software renderer presents with no alpha); no outer

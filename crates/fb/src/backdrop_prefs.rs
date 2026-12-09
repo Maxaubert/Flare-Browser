@@ -58,6 +58,11 @@ impl Backdrop {
     pub fn blurs(self) -> bool {
         matches!(self, Backdrop::Blur | Backdrop::Both)
     }
+
+    /// The page is dimmed (the quick bar's own dim window; the centered bar draws its dim over the still).
+    pub fn dims(self) -> bool {
+        matches!(self, Backdrop::Dim | Backdrop::Both)
+    }
 }
 
 /// The two rows.

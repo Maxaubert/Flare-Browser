@@ -5,19 +5,13 @@
 //! The cards are drawn by the corner card window (`card_glue.rs`) from [`QuickUi::card`]: [`Ctl::show_card`] puts one there,
 //! and every change of it ends in `Ctl::sync_card`. The card's one button runs [`Ctl::card_action`].
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::quick_send::{self, Refusal, SessionFacts, Verdict};
 use crate::shell::{self, UiAct};
 use crate::term::StartCmd;
 use crate::{AppWindow, Ctl, with_ctl};
 
-/// How long the bar's fade out takes (its 160 ms motion and a frame).
-const QUICK_FADE: Duration = Duration::from_millis(180);
-/// How long its pinch to a dot takes (its 360 ms motion and a frame).
-const QUICK_PINCH: Duration = Duration::from_millis(380);
-/// The pinch with "Queued" under the dot: the label's 1 s beat.
-const QUICK_PINCH_LABEL: Duration = Duration::from_millis(1020);
 /// The texts written the e2e state keeps.
 const SENT_KEPT: usize = 8;
 
@@ -354,8 +348,6 @@ struct Held {
 
 /// The quick message bar's part of the controller.
 pub struct QuickUi {
-    /// The bar's motion out: its end brings the live page back.
-    timer: slint::Timer,
     /// The Enter after a paste, and the tab it goes to.
     enter_timer: slint::Timer,
     enter_for: Option<u64>,
@@ -377,13 +369,6 @@ pub struct QuickUi {
     sent: Vec<String>,
     /// How many cards were asked for: the card window starts a new one when it changes.
     pub cards: u64,
-    /// The field lost the keys: what happened is read when this ends ([`Ctl::quick_blur_settled`]); the open bar's
-    /// watch.
-    blur_timer: slint::Timer,
-    watch_timer: slint::Timer,
-    /// Take-backs in a row that did not give the field the keys, and how often it lost them in all (e2e).
-    take_backs: u32,
-    blurs: u64,
     /// How long the last open took to show (`quick_stamps`).
     pub stamps: crate::quick_stamps::Stamps,
 }
@@ -391,7 +376,6 @@ pub struct QuickUi {
 impl QuickUi {
     pub fn new() -> Self {
         Self {
-            timer: slint::Timer::default(),
             enter_timer: slint::Timer::default(),
             enter_for: None,
             held: None,
@@ -403,10 +387,6 @@ impl QuickUi {
             card: None,
             sent: Vec::new(),
             cards: 0,
-            blur_timer: slint::Timer::default(),
-            watch_timer: slint::Timer::default(),
-            take_backs: 0,
-            blurs: 0,
             stamps: crate::quick_stamps::Stamps::new("quick bar"),
         }
     }
@@ -538,37 +518,17 @@ pub(crate) enum Sent {
 }
 
 impl Ctl {
-    /// Ctrl+Space: the bar shows (it draws once the still covers the page) and its empty field takes the keys.
-    /// `fresh`: it was closed; else it was open, and its text stays.
+    /// Ctrl+Space: the bar shows in its own window over the live page, its field empty and holding the keys
+    /// (`quick_window.rs`). `fresh`: it was closed; else it was open, and its field takes the keys back.
     pub(crate) fn focus_quick(&mut self, fresh: bool) {
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        if self.real_focus {
-            // SAFETY: SetFocus on our own live window, from its own thread.
-            unsafe {
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.hwnd as *mut _);
-            }
-        }
-        if fresh {
-            self.quick.stamps.start(std::time::Instant::now());
-            self.quick.take_backs = 0;
-            self.quick_watch_start();
-            // A pinch still under way ends: the bar opens whole.
-            self.quick.timer.stop();
-            app.set_quick_sent(false);
-            app.set_quick_label("".into());
-        }
-        app.set_quick_open(true);
-        if fresh {
-            app.invoke_focus_quick();
-        } else {
-            app.invoke_refocus_quick();
-        }
+        self.open_quick_window(fresh);
+        self.stamp_bar();
     }
 
-    /// Notes how far the bar's open has come (`quick_stamps`): the still came, the view hid, nothing covers the page
-    /// area any more, the main window's next frame. Called at each sync, at the cover's end and on the tick.
+    /// Notes how far the bar's open has come (`quick_stamps`): its first frame was put on the screen (`drawn`), its
+    /// window shown (`shown`), its field took the keys (`focused`, real focus only), and the open's motion ended
+    /// (`open`). With Blur or Both, also the still came (`still`) and the view hid behind it (`hidden`): the open's
+    /// line is written once it is open and, for those, the view hid. Called at each sync and the motion's end.
     pub(crate) fn stamp_bar(&mut self) {
         if !self.quick.stamps.running() {
             return;
@@ -577,50 +537,63 @@ impl Ctl {
             return;
         };
         let now = std::time::Instant::now();
+        let blur = self.backdrop.prefs.quick.blurs();
         let still = self.shell.still().0.is_some();
-        let show_still = app.get_show_still();
-        // The still's own time, from its ask (made in the same turn as the key's open) to its arrival.
         let still_ms = self.shell.still_times().last().map(|t| t.0);
         let s = &mut self.quick.stamps;
-        if still {
+        if blur && still {
             match still_ms {
                 Some(ms) => s.mark_ms("still", ms),
                 None => s.mark("still", now),
             }
         }
-        if show_still {
+        if blur && app.get_show_still() {
             s.mark("hidden", now);
         }
-        if show_still && self.cover.is_none() && !s.has("unveiled") {
-            if self.e2e {
-                // A parked window draws only for a shot: its frame is no measure.
-                s.end("unveiled", now);
-                return;
-            }
-            s.mark("unveiled", now);
-            crate::quick_stamps::wait_main_frame();
-        }
-        if s.has("unveiled")
-            && let Some(at) = crate::quick_stamps::take_main_frame()
-        {
-            s.end("frame", at);
+        if s.has("open") && (!blur || s.has("hidden")) {
+            s.end("ready", now);
+            return;
         }
         s.give_up(now);
     }
 
-    /// Escape or a click outside the bar.
-    fn quick_close(&mut self) {
+    /// Escape, its key again, or a click on the bar's glow: the bar closes with its motion (the open played
+    /// backward). The keys go back to the page at once.
+    pub(crate) fn quick_close(&mut self) {
+        // Read before the bar's window hides: a hidden active window leaves this app with none.
+        let had_keys = self.quick_had_keys();
         let acts = self.shell.close_quick(self.omni_fade());
         if self.shell.quick() == shell::Omni::Closing {
-            self.quick_motion_out(false, false);
+            self.quick_window_out(false, false);
         }
+        self.quick_give_keys(had_keys);
         self.apply(acts);
+    }
+
+    /// A click outside the bar (the page, the dim, the window's chrome): it closes. A click on the page or the chrome
+    /// made the main window the active one already; a click on the dim (it never takes the keys) leaves them in the
+    /// bar's window, so they go back to the page as by Escape.
+    pub(crate) fn quick_close_outside(&mut self) {
+        self.quick_close();
+    }
+
+    /// The bar's window held the keys as it closes: the main window takes them now, and the page if it is live
+    /// (with Blur or Both the page comes back at the motion's end, which gives it the keys then).
+    fn quick_give_keys(&mut self, give: bool) {
+        if !give {
+            return;
+        }
+        self.quick_keys_back();
+        if !self.backdrop.prefs.quick.blurs() && self.shell.quick() == shell::Omni::Closing {
+            self.apply(vec![UiAct::FocusPage]);
+        }
     }
 
     /// Enter in the bar: the text is sent (or held, or refused with a card) first, then the bar leaves by the way
     /// that tells which: a pinch to a dot when it went or waits ("Queued" under the dot when the AI is busy or the
-    /// session is starting), a plain fade when it was refused.
-    fn quick_submit(&mut self, text: &str) {
+    /// session is starting), the open played backward when it was refused.
+    pub(crate) fn quick_submit(&mut self, text: &str) {
+        let had_keys = self.quick_had_keys();
         let acts = self.shell.submit_quick(text, self.omni_fade());
         let mut rest = Vec::new();
         let mut sent = None;
@@ -633,32 +606,16 @@ impl Ctl {
         if self.shell.quick() == shell::Omni::Closing {
             let pinch = matches!(sent, Some(Sent::Now { .. } | Sent::Held));
             let queued = matches!(sent, Some(Sent::Now { queued: true } | Sent::Held));
-            self.quick_motion_out(pinch, queued);
+            self.quick_window_out(pinch, queued);
+        }
+        if sent.is_some() {
+            self.quick_give_keys(had_keys);
         }
         self.apply(rest);
     }
 
-    /// The bar's motion out over the still, and the timer that brings the live page back at its end. One timer,
-    /// started again by each close: a reopen and a close within the motion leave only the last motion's end.
-    fn quick_motion_out(&mut self, pinch: bool, queued: bool) {
-        if let Some(app) = self.app.upgrade() {
-            app.set_quick_label(if queued { "Queued" } else { "" }.into());
-            app.set_quick_sent(pinch);
-        }
-        let wait = match (pinch, queued) {
-            (false, _) => QUICK_FADE,
-            (true, false) => QUICK_PINCH,
-            (true, true) => QUICK_PINCH_LABEL,
-        };
-        self.quick
-            .timer
-            .start(slint::TimerMode::SingleShot, wait, || {
-                with_ctl(Ctl::quick_faded)
-            });
-    }
-
-    /// The bar's motion out is over. When another control took the keys meanwhile, it keeps them.
-    fn quick_faded(&mut self) {
+    /// The bar's motion out is over (its window hid). When another control took the keys meanwhile, it keeps them.
+    pub(crate) fn quick_faded(&mut self) {
         let mut acts = self.shell.finish_quick();
         let taken = self.app.upgrade().is_some_and(|app| {
             app.get_address_focused()
@@ -676,88 +633,6 @@ impl Ctl {
         self.apply(acts);
     }
 
-    /// The bar's field lost the keys while it was open. With no real focus (the e2e's parked window, which has no keys
-    /// to give back) the bar closes at once. Else what happened is read a moment later ([`Ctl::quick_blur_settled`]):
-    /// the window's own focus messages (its activation, the input method's context) can take the field's focus away
-    /// and give it back as they settle, with the keys never leaving the window.
-    fn quick_blurred(&mut self) {
-        self.quick.blurs += 1;
-        if !self.real_focus {
-            self.quick_close();
-            return;
-        }
-        self.quick
-            .blur_timer
-            .start(slint::TimerMode::SingleShot, BLUR_SETTLE, || {
-                with_ctl(Ctl::quick_blur_settled)
-            });
-    }
-
-    /// Starts the open bar's watch (real focus only): every [`QUICK_WATCH`] it looks whether its field still has the
-    /// keys, as the field's focus can go and come back faster than its change is told. It stops when the bar closes.
-    fn quick_watch_start(&mut self) {
-        if !self.real_focus {
-            return;
-        }
-        self.quick
-            .watch_timer
-            .start(slint::TimerMode::Repeated, QUICK_WATCH, || {
-                with_ctl(|c| {
-                    if c.shell.quick() == shell::Omni::Open {
-                        c.quick_blur_settled();
-                    } else {
-                        c.quick.watch_timer.stop();
-                    }
-                })
-            });
-    }
-
-    /// Where the bar field's keys went. It has them: nothing to do. Another control of the window took them (the
-    /// address field, the terminal, a page of the window's own, the toolbar's popup): the bar closes. The whole window
-    /// lost them to another app: the bar stays, as the centered bar does. Else nobody chose to take them (they are in
-    /// the window itself, or in the page's view, which the bar covers and no click can reach; a page's script can focus
-    /// its own field): the field takes them back. The watch looks again; [`TAKE_BACKS`] in a row that did not give the
-    /// field the keys close the bar.
-    fn quick_blur_settled(&mut self) {
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        if self.shell.quick() != shell::Omni::Open {
-            return;
-        }
-        if app.get_quick_focused() {
-            // The field has the keys (again): a page that takes them now and then is answered each time.
-            self.quick.take_backs = 0;
-            return;
-        }
-        // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
-        let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        if front as isize != self.hwnd {
-            return;
-        }
-        let other = app.get_address_focused()
-            || app.get_find_focused()
-            || app.get_term_focused()
-            || app.get_downloads_focused()
-            || app.get_shield_focused()
-            || app.get_extensions_focused()
-            || app.get_settings_focused()
-            || app.get_omni_focused()
-            || self.shell.ext_popup().is_some();
-        let keys_at = fb_win::page_key::focused_class();
-        if other || self.quick.take_backs >= TAKE_BACKS {
-            log::info!(
-                "the quick bar closes: its field lost the keys (another control has them: {other}, the keys at {keys_at:?})"
-            );
-            self.quick_close();
-            return;
-        }
-        self.quick.take_backs += 1;
-        log::info!(
-            "the quick bar's field lost the keys to nobody (the keys at {keys_at:?}): taken back"
-        );
-        self.focus_quick(false);
-    }
     /// What the gates see now.
     pub(crate) fn quick_facts(&self) -> (quick_send::TabFacts, SessionFacts) {
         let tab = self
@@ -1028,12 +903,7 @@ impl Ctl {
         self.write_state();
     }
 
-    /// Shows the bar's state at a sync.
-    pub(crate) fn show_quick(&self, app: &AppWindow, open: bool) {
-        app.set_quick_open(open);
-    }
-
-    /// The e2e state's `quick` part: the shell's state, the bar as drawn, and the sends.
+    /// The e2e state's `quick` part: the shell's state, the bar as drawn, its window, and the sends.
     pub(crate) fn quick_json(&self, app: &AppWindow) -> serde_json::Value {
         let mut v = self.quick.json();
         v["state"] = serde_json::json!(match self.shell.quick() {
@@ -1041,48 +911,28 @@ impl Ctl {
             shell::Omni::Open => "open",
             shell::Omni::Closing => "closing",
         });
-        v["drawn"] = serde_json::json!(app.get_quick_drawn());
-        v["focused"] = serde_json::json!(app.get_quick_focused());
-        v["text"] = serde_json::json!(app.get_quick_text().to_string());
-        v["shown"] = serde_json::json!(app.get_quick_shown());
-        v["pinched"] = serde_json::json!(app.get_quick_pinched());
-        v["sent_motion"] = serde_json::json!(app.get_quick_sent());
-        v["label"] = serde_json::json!(app.get_quick_label().to_string());
-        v["box"] = serde_json::json!([
-            app.get_quick_x(),
-            app.get_quick_y(),
-            app.get_quick_w(),
-            app.get_quick_h()
-        ]);
+        let w = self.qwin.slint_window().is_some();
+        v["drawn"] = serde_json::json!(w && self.qwin.shown && self.qwin.presents > 0);
+        v["focused"] = serde_json::json!(self.qwin.focused());
+        v["text"] = serde_json::json!(self.qwin.text());
+        // How far the open is (1: fully open), and the pinch.
+        v["shown"] = serde_json::json!(if self.qwin.shown { self.qwin.t } else { 0.0 });
+        v["sent_motion"] = serde_json::json!(matches!(
+            self.qwin.motion,
+            crate::quick_window::Motion::Pinch { .. }
+        ));
+        v["label"] = serde_json::json!(self.quick_label());
+        v["box"] = self.quick_box();
         v["backdrop"] = serde_json::json!(app.get_quick_backdrop());
         v["busy"] = serde_json::json!(self.helper.turn_on);
-        // How often the field lost the keys and took them back, and the window that has the keys now.
-        v["blurs"] = serde_json::json!(self.quick.blurs);
-        v["take_backs"] = serde_json::json!(self.quick.take_backs);
+        // How often the window lost the keys and took them back, and the window that has the keys now.
+        v["blurs"] = serde_json::json!(self.qwin.blurs);
+        v["take_backs"] = serde_json::json!(self.qwin.take_backs);
         v["keys_at"] = serde_json::json!(fb_win::page_key::focused_class());
         v["timing"] = self.quick.stamps.json();
+        v["window"] = self.quick_window_json();
         v
     }
-}
-
-/// How long after the bar's field lost the keys the window looks where they went.
-const BLUR_SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
-
-/// How often the open bar looks whether its field still has the keys.
-const QUICK_WATCH: std::time::Duration = std::time::Duration::from_millis(250);
-
-/// How many take-backs in a row that leave the field without the keys close the bar.
-const TAKE_BACKS: u32 = 3;
-
-/// The bar's callbacks.
-pub fn wire_quick(app: &AppWindow) {
-    app.on_quick_submit(|text| {
-        let text = text.to_string();
-        with_ctl(move |c| c.quick_submit(&text))
-    });
-    app.on_quick_escape(|| with_ctl(Ctl::quick_close));
-    app.on_quick_dismissed(|| with_ctl(Ctl::quick_close));
-    app.on_quick_blurred(|| with_ctl(Ctl::quick_blurred));
 }
 
 /// The notification kinds that mean a prompt in the terminal waits for the person's answer.

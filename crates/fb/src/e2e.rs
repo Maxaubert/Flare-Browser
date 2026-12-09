@@ -340,6 +340,8 @@ pub enum Cmd {
     },
     /// The corner card's window as Slint draws it, written as a PNG to `path`.
     CardSnapshot(String),
+    /// The quick message bar's window as Slint draws it (with its alpha), written as a PNG to `path`.
+    QuickSnapshot(String),
     /// A picture of the front page with the glow at `level` percent and, when `pointer` is given (CSS px of the
     /// page), Claude's pointer there with its label, written as a PNG to `path` (PR 25: the look is checked by eye
     /// from these; the e2e window is off the screen, so the app draws the picture itself from the page's still and
@@ -691,6 +693,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             text: v["text"].as_str().unwrap_or_default().to_string(),
         },
         "card-snapshot" => Cmd::CardSnapshot(v["path"].as_str()?.to_string()),
+        "quick-snapshot" => Cmd::QuickSnapshot(v["path"].as_str()?.to_string()),
         "detached-pointer" => Cmd::DetachedPointer {
             x: i32::try_from(v["x"].as_i64().unwrap_or(0)).ok()?,
             y: i32::try_from(v["y"].as_i64().unwrap_or(0)).ok()?,
