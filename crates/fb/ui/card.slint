@@ -16,7 +16,7 @@
 // The window is opaque with the system's round corners (the software renderer presents with no alpha), so the ring
 // runs at that radius and there is no glow around it. The rest of the look is the mockup's.
 import { Theme, Px, Motion } from "theme.slint";
-import { Mood, Face, ReadAllButton } from "faces.slint";
+import { Mood, Face, ReadAllButton, ReadAllLook } from "faces.slint";
 
 export struct CardRow { cells: [string] }
 
@@ -325,6 +325,14 @@ export component CardWindow inherits Window {
     out property <length> want-h: root.mode == 1 ? full-want : root.mode == 2 ? question-lay.preferred-height
         : max(gist-lay.preferred-height, 74px);
     out property <bool> field-focused: reply-field.has-focus || other-field.has-focus;
+    // Points the e2e clicks through the window's own pointer events (logical, in the window): the gist's Read all
+    // button (the last row of the gist, at its left), the gist's title text, a question's first option.
+    out property <length> tap-read-all-x: 14px + ReadAllLook.w / 2;
+    out property <length> tap-read-all-y: gist-lay.preferred-height - 12px - ReadAllLook.h / 2;
+    out property <length> tap-text-x: 20px;
+    out property <length> tap-text-y: 18px;
+    out property <length> tap-option-x: 16px + 80px;
+    out property <length> tap-option-y: options-lay.y + 6px + 14px;
     out property <float> scale: 1px / 1phx;
     changed scale => { Px.scale = root.scale; }
     init => { Px.scale = root.scale; }
@@ -332,7 +340,7 @@ export component CardWindow inherits Window {
     // Escape, and a click on the card that is not on a button.
     callback dismiss();
     callback clicked();
-    // Bumped by the window to draw all of it again (its alpha style came or went).
+    // Bumped by the window to draw all of it again (it was made layered, once).
     in property <int> repaint;
     callback read-all();
     callback act();
@@ -376,11 +384,12 @@ export component CardWindow inherits Window {
             height: root.height;
             background: Math.mod(root.repaint, 2) == 0 ? CardLook.ground : CardLook.ground-alt;
         }
-        // A click anywhere that no button takes closes the card (not the full reply).
+        // A click anywhere that no button takes closes the card (not the full reply, and not a question while its
+        // Other field is open: a click by the field would lose what is typed in it).
         TouchArea {
             width: root.width;
             height: root.height;
-            enabled: root.mode != 1;
+            enabled: root.mode != 1 && !root.other-open;
             clicked => { root.clicked(); }
         }
 
@@ -571,7 +580,7 @@ export component CardWindow inherits Window {
                     color: Theme.dim;
                     wrap: word-wrap;
                 }
-                VerticalLayout {
+                options-lay := VerticalLayout {
                     padding-top: 6px;
                     spacing: 4px;
                     for o in root.options: OptionRow {

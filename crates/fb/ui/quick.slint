@@ -74,6 +74,8 @@ export component QuickBar inherits Rectangle {
     // the bar left by a send (it pinches to a dot instead of fading).
     in property <bool> open;
     in property <bool> covered;
+    // No cover window is over the page area any more (the still's own cover went): what the bar draws is seen.
+    in property <bool> bare: true;
     in property <bool> sent;
     // What shows under the dot as it goes ("Queued", or nothing).
     in property <string> label;
@@ -122,13 +124,16 @@ export component QuickBar inherits Rectangle {
     // 0: gone, 1: fully shown. It heads for 1 once the page's still covers the page, and back to 0 on a close by
     // Escape; a send keeps it at 1 while the pinch plays. Before the still covers the page nothing of it can be seen
     // (the page's view is above it), so it moves at once then: a reopen starts from nothing.
-    // `covered` holds only once nothing covers the page area (the still's own cover is gone), so the whole unfold is
-    // seen. Its curve is a soft ease-out (Max, 2026-12-09: "the open animation doesnt look nice"): the old one did nine
-    // tenths of its move in the first frames, under the cover, and read as a jump.
-    property <float> grow: (root.open && root.covered) || root.sent ? 1 : 0;
+    // While the still's own cover window is still over the page area (`bare` false) the bar waits part way open (0.4,
+    // set at once: nothing of it is seen yet), and in the frame the cover goes it unfolds the rest in 150 ms on a sharp
+    // ease-out. So its first seen frame is already a pill (full opacity, 40 % of its width), its text and caret show
+    // about 20 ms later, and it is all but open (90 %) about 45 ms after the cover went (Max, 2026-12-09: "the open
+    // animation doesnt look nice ... it isnt super responsive"). Before, the whole unfold played under the cover and
+    // read as a jump; waiting for the cover and then playing it all (220 ms) was seen but slower.
+    property <float> grow: root.sent ? 1 : root.open && root.covered ? (root.bare ? 1 : 0.4) : 0;
     animate grow {
-        duration: !root.covered || Motion.reduce ? 0ms : root.open ? 220ms : 140ms;
-        easing: root.open ? cubic-bezier(0.2, 0.8, 0.25, 1) : cubic-bezier(0.4, 0, 1, 1);
+        duration: !root.covered || !root.bare || root.sent || Motion.reduce ? 0ms : root.open ? 150ms : 140ms;
+        easing: root.open ? cubic-bezier(0.22, 1, 0.36, 1) : cubic-bezier(0.4, 0, 1, 1);
     }
     // The pinch after a send: 0 to 1 in about 360 ms (see the parts below).
     property <float> pinch: root.sent ? 1 : 0;
@@ -231,7 +236,7 @@ export component QuickBar inherits Rectangle {
             width: parent.width;
             height: parent.height;
             clip: true;
-            opacity: root.sent ? 1 - root.content-out : max(0, min(1, (root.grow - 0.35) / 0.65));
+            opacity: root.sent ? 1 - root.content-out : max(0, min(1, (root.grow - 0.4) / 0.3));
             Image {
                 x: Px.snap(18px);
                 y: Px.snap((QuickLook.h - 18px) / 2);

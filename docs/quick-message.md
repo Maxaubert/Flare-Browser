@@ -103,9 +103,14 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 - The unfold (Max, 2026-12-09: "the open animation doesnt look nice, i dont think there is one"): it used to start
   when the view hid, under the still's cover (`still_cover`, a window over the page area until the main window has
   drawn the still), with a curve that did nine tenths of its move in its first frames, so the bar seemed to jump in.
-  Now it waits for the cover to go (`page-bare` in `app.slint`) and runs 220 ms on a softer ease-out
-  (`cubic-bezier(0.2, 0.8, 0.25, 1)`): the pill grows from a dot in its middle, rises its last 10 px and fades in, the
-  field fades in from 35 % of the way. Escape fades it back in 140 ms.
+  Now, while the cover is still up (`page-bare` false in `app.slint`, `bare` in `quick.slint`), the bar is set at once
+  to 40 % of its unfold (not seen yet), and in the frame the cover goes it unfolds the rest in 150 ms on a sharp
+  ease-out (`cubic-bezier(0.22, 1, 0.36, 1)`): its first seen frame is already a pill at full opacity, the field and
+  caret show about 20 ms later, it is 90 % open about 45 ms after the cover went and fully open 150 ms after. It
+  rises its last 6 px as it unfolds. Escape fades it back in 140 ms. A send while the cover is up does not wait: the
+  pinch and the "Queued" label still play (they go by `covered`, the still shown, as before), the unfold jumps to its
+  end. A first try (2026-12-09, same day) waited for the cover and then played all of a 220 ms unfold: seen, but its
+  full open came about 220 ms after the cover went, later than before.
 - Esc or a click outside closes it. Empty Enter does nothing. Shift+Enter is a new line (the bar grows to 4 lines,
   then scrolls). The bar keeps no history in this PR.
 
@@ -150,20 +155,26 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   you click it"): no card has a close button. A click anywhere on a card that is not one of its buttons (Read all,
   Open terminal, Start Claude, the options) closes it; so does a click on the page and Escape while it has the keys.
   A reply's gist also goes by itself after the time set on the settings page (2.5; 15 s by default, Off: only a
-  click). The time stops while the pointer is over the card and starts again from the top when it leaves.
-- What does not go by time: a question and a card with a button (a refused send, "Claude needs you") wait for their
-  answer. A click on them still closes them: nothing is lost, as the question's menu still waits in the terminal and
-  the bar still refuses to send ("Claude is waiting for you") until it is answered there. A click on one of a question's
-  options does not close it (the option takes the click, even while picks are off).
+  click, on the card or on the page). The time stops while the pointer is over the card and starts again from the top
+  when it leaves (`card_glue::idle_from`). The pointer is looked at where the window is, so while it rises in, its
+  box is the risen one (`shown_rect`).
+- What does not go by time: a card that waits for an answer (`CardModel::waits`): a question, a refused send and
+  "Claude needs you". A reply always goes by time, also the one with a button (a turn with no message: "The reply is
+  in the terminal" with Open terminal). A click on a waiting card still closes it: nothing is lost, as the question's
+  menu still waits in the terminal and the bar still refuses to send ("Claude is waiting for you") until it is answered
+  there. A click on one of a question's options does not close it (the option takes the click, even while picks are
+  off). While a question's Other field is open, a click on the card does not close it (it would lose the typed text).
 - Full: the card grows upward to at most 70 % of the page height, scrolls the body (markdown: paragraphs, lists,
   bold, code, tables), and has a reply field at the bottom. The card takes focus here; it closes when it loses focus
   (a click on the page or anywhere else) or by Escape, not by a click inside it (its text and field take clicks) and
   not by time. A reply goes through the same send path as the bar.
 - Motion: the card rises 10 px to its place and fades in over 180 ms (ease-out cubic), and fades out over 120 ms
   (ease-in) before its window hides; a card shown again while it fades goes on from where it is. The fade is the
-  window's own alpha (`WS_EX_LAYERED` with `SetLayeredWindowAttributes`), set only while the card moves: the still
-  card is the plain opaque window with the system's round corners, as before. When the style comes or goes the whole
-  window is drawn again (`repaint`). Without Windows' animation effects (`Motion.reduce`) it shows and hides at once.
+  window's own alpha (`SetLayeredWindowAttributes`). The window is made layered (`WS_EX_LAYERED`) once, when it is
+  styled and still hidden, and stays so for its whole life (alpha 255 when still): each change of that style drops
+  the window's pixels until its next frame, so turning it on and off around each motion could flash a blank frame.
+  At that one change the whole window is drawn again (`repaint`). Without Windows' animation effects
+  (`Motion.reduce`) it shows and hides at once.
 - Its window is made a second after the start, out of sight (born at -32000, -32000, hidden by its HWND once styled),
   so a card only fills it and shows it: winit makes a window's HWND a moment after its first show, which made the
   first card wait for the next 50 ms tick for its styles.
@@ -192,7 +203,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   the same `quick_message` object: `{"key": "Ctrl+Space", "card_close_s": 15}`; each save sets its own field and keeps
   the other (`quick_prefs::save_field`). By hand any whole number of seconds from 0 (Off) to 600 is taken; one that is
   no choice of the page lights none and the row's line says "(set in settings.json)". Anything else (negative, a
-  fraction, a string, over 600) keeps 15 s. The row's words name no AI.
+  fraction, a string, over 600) keeps 15 s. The row's words name no AI. Off keeps a reply until a click on it or on
+  the page (the row's line says so: "stays until you click it or the page"); whether Off should keep it also past a
+  page click is Max's call (open, 4).
 
 ### 2.6 Responsiveness (Max, 2026-12-09: "it isnt super responsive")
 - Measured with timing stamps (`quick_stamps.rs`): each open writes one log line, `quick bar timing: still 40 ms,
@@ -210,15 +223,21 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 - What was slow, and what changed:
   - The card's first show waited for its window: now made ahead (2.4), the first card shows in 7 to 9 ms with its
     styles.
-  - The bar's unfold played under the still's cover and read as no motion: it now waits for the cover (2.2). This
-    adds no wait: the bar could not be seen before the cover went anyway.
+  - The bar's unfold played under the still's cover and read as no motion: it now waits part way open under the
+    cover and unfolds the rest from the frame the cover goes (2.2). Its first seen frame is no later than before (the
+    bar could not be seen before the cover went anyway), but it is no earlier either.
   - The bar's own wait is the still: the engine's capture (about 40 ms on this page area, 130 to 180 ms for the first
     one after the start) and its decode and cover (about 25 ms on the UI thread). It is not changed here: the bar is
     drawn by the main window, which cannot draw over the page's view, so it needs the still; a bar in a window of its
     own over the live page would show at once but moves the keys into another window (the focus path of 2.1). Open.
-- After (same setup): the bar's steps are the same (first open still 121 to 170 ms, unveiled 180 to 233; later opens
-  still 40 to 48, hidden 69 to 76, unveiled 103 to 240, the spread being the e2e cover's wait), now with all of its
-  unfold seen; the card 7 to 9 ms to shown and styled (was 49 to 60).
+- After (same setup): the bar's time to its first seen frame did NOT improve. Its steps are the same (first open
+  still 115 to 170 ms, unveiled 180 to 233; later opens still 40 to 49, hidden 69 to 120, unveiled 103 to 240, up to
+  344 once for Both, the spread being the e2e cover's wait). What changed is what that first frame shows and how
+  soon it is done: a pill at full opacity at once, its field about 20 ms later, 90 % open about 45 ms and fully open
+  150 ms after the cover went (the first try of the same day: 220 ms; before it: all but done under the cover, seen
+  as a jump). The bar is bound by the still (the engine's capture and its cover); a faster first frame needs a still
+  kept ready while the page is idle, or a bar in a window of its own over the live page (2.1's focus path), both
+  open for Max. The card: 4 to 9 ms to shown and styled (was 49 to 60).
 
 ## 3. Plan (one PR, in this order)
 
@@ -245,8 +264,12 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
    - `quick-card-time` (2026-12-09): the card's time set to 1 s by hand; a reply comes in, goes by its time and fades
      out before its window hides; a question and a permission notice stay past it and go on a click on them (the
      question's wait kept); Off picked on the settings card is saved and keeps a reply until a click; the window was
-     made ahead. Unit tests: what goes by time, the motion's curves, the settings line, no close button in
-     `card.slint`, the time's parse and fallbacks, the key and the time sharing `quick_message`.
+     made ahead, is layered from the start and stays layered (no style change around a motion). Real clicks (pointer
+     events into the card's window at its `tap-*` points, so Slint picks the touch area): Read all and a question's
+     option keep the card, a click on a reply's text or a question's header closes it. Unit tests: what goes by time
+     (`CardModel::waits`, a reply with a button goes too), the hover hold (`idle_from`), the risen box
+     (`shown_rect`), the motion's curves, the settings line, no close button in `card.slint`, the time's parse and
+     fallbacks, the key and the time sharing `quick_message`.
 10. Docs: spec section 4.2 and plan PR entry, README line, version bump, CLAUDE.md layout line.
 11. Gates of build rule 11, then build and install on this PC for Max to try, then the PR and the merge question.
 
@@ -275,9 +298,12 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   within 10 s of when that text was due (written to an idle Claude, or the turn it was queued behind stopped).
 - One helper token is shared by all shells; with one terminal tab this is fine. If tabs come back, cards need
   `FB_TERM_ID` in the requests.
-- The card's fade turns its window layered for its 180 ms in and 120 ms out, then plain again. Not seen on a screen
-  yet (the tests run parked): whether the system's round corners hold while it is layered, and whether the frame after
-  the style goes shows any flash. If either looks wrong, the fallback is the motion without the fade (the rise only).
+- The card's window is layered for its whole life (no style change, so no flash at a motion's start or end). Not
+  seen on a screen yet (the tests run parked or on the hidden desktop, where nothing is composed): whether the
+  system's round corners hold on a layered window. If they do not, the fallback is the motion without the fade (the
+  rise only) and a plain window again.
+- With Off, a click on the page still closes a reply (as with a time). Max said Off means "it only closes when you
+  click it"; if he means a click on the card only, the page-click close goes for Off (one line in `card_page_clicked`).
 - A transparent owned window on the software renderer may not work; the fallback is an opaque card with DWM round
   corners (it looks the same on the dark page colour, not over a light page).
 - Claude sessions started before this build do not know `show_card` until restarted (the hook note still asks for

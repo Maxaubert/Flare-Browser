@@ -11,13 +11,16 @@
 //!   left button's state is looked at on the tick: a click into the page's view never reaches the window), and a reply
 //!   goes by itself after the settings page's time (15 s by default, `quick_prefs::card_close_secs`; Off: only a
 //!   click). The time stops while the pointer is over the card and starts again from the top when it leaves. A
-//!   question and a card with a button (a refused send, "Claude needs you") never go by time: they wait for their
-//!   answer, and a click on them closes them like a reply's.
+//!   question, a refused send and "Claude needs you" never go by time (`CardModel::waits`): they wait for their
+//!   answer, and a click on them closes them like a reply's. A reply with a button (no message: "Open terminal") is
+//!   still a reply and goes by time.
 //! - Read all turns it into the full card: it takes the keys, grows up to 70 % of the page height, and closes when it
 //!   loses them (a click outside it) or by Escape. It is not on the time.
 //! - It comes in with a short motion (it rises 10 px and fades in over 180 ms, ease-out) and fades out over 120 ms
-//!   before its window hides; none when Windows' animation effects are off. The fade is the window's own alpha
-//!   (`WS_EX_LAYERED`, only while it moves: the system's round corners stay on the still card).
+//!   before its window hides; none when Windows' animation effects are off. The fade is the window's own alpha: the
+//!   window is layered (`WS_EX_LAYERED`) once, when it is styled and still hidden, and stays so for its whole life (alpha
+//!   255 when still). Each change of that style drops the window's pixels until the next frame, so turning it on and
+//!   off around each motion could flash a blank frame.
 //! - Its window is made once, out of sight, a second after the start, so the first card shows at once.
 //! - It is placed again on every move and size of the main window and on the 50 ms tick, and kept above the glow's
 //!   click-through windows. Under `--e2e` it is parked and unfocusable like every window: the box it would take is in
@@ -104,11 +107,11 @@ pub struct CardUi {
     at: Option<(i32, i32)>,
     /// How long the last card took to show (`quick_stamps`).
     pub stamps: crate::quick_stamps::Stamps,
-    /// The motion under way, its step timer, and the window's alpha as last set (None: not layered).
+    /// The motion under way, its step timer, and the window's alpha (applied once its HWND is styled).
     motion: CardMotion,
     motion_timer: slint::Timer,
-    alpha: Option<u8>,
-    /// Bumped to draw the whole window again (after its alpha style goes, Windows has none of its pixels).
+    alpha: u8,
+    /// Bumped to draw the whole window again (after its layered style came, Windows has none of its pixels).
     repaint: i32,
     /// When the controller was made: the window is made out of sight [`MAKE_AFTER`] later.
     born: Instant,
@@ -148,7 +151,7 @@ impl CardUi {
             stamps: crate::quick_stamps::Stamps::new("quick card"),
             motion: CardMotion::Still,
             motion_timer: slint::Timer::default(),
-            alpha: None,
+            alpha: 0,
             repaint: 0,
             born: Instant::now(),
             made_early: false,
@@ -190,7 +193,7 @@ fn close_from(alpha: u8) -> Duration {
 /// The settings page's line under the card's time.
 fn card_close_line(secs: u64) -> String {
     if secs == 0 {
-        return "A reply in the corner stays until you click it.".to_string();
+        return "A reply in the corner stays until you click it or the page.".to_string();
     }
     let by_hand = if crate::quick_prefs::card_close_index(secs) < 0 {
         " (set in settings.json)"
@@ -198,14 +201,16 @@ fn card_close_line(secs: u64) -> String {
         ""
     };
     format!(
-        "A reply in the corner goes after {secs} s{by_hand} with the pointer away. A click on it closes it too."
+        "A reply in the corner goes after {secs} s{by_hand} with the pointer away. A click on it or on the page \
+         closes it too."
     )
 }
 
-/// The card goes by its time: a reply's gist only (a question and a card with a button wait for an answer, the full
-/// reply for a click outside it), with a time set (None: Off), the pointer away from it for that long.
+/// The card goes by its time: a reply's gist or a plain notice (a card that waits for an answer, `CardModel::waits`,
+/// stays, the full reply waits for a click outside it), with a time set (None: Off), the pointer away from it for that
+/// long. A reply with a button (no message: "Open terminal") goes by time too.
 fn time_up(card: &CardModel, mode: Mode, life: Option<Duration>, away: Duration) -> bool {
-    let timed = card.kind != CardKind::Question && card.action.is_none() && mode == Mode::Gist;
+    let timed = !card.waits && mode == Mode::Gist;
     timed && life.is_some_and(|l| away >= l)
 }
 
@@ -395,6 +400,20 @@ fn inside(p: (i32, i32), r: (i32, i32, i32, i32)) -> bool {
     p.0 >= r.0 && p.1 >= r.1 && p.0 < r.0 + r.2 && p.1 < r.1 + r.3
 }
 
+/// The box the card's window takes now: its place's size at where the window was put last (lower while it rises in).
+fn shown_rect(
+    placed: Option<(i32, i32, i32, i32)>,
+    at: Option<(i32, i32)>,
+) -> Option<(i32, i32, i32, i32)> {
+    placed.map(|r| at.map_or(r, |a| (a.0, a.1, r.2, r.3)))
+}
+
+/// Since when a reply's time counts: the pointer over the card (or the full reply, never on the time) holds it at
+/// `now`, so the time starts again from the top when the pointer leaves; away, it keeps counting from `since`.
+fn idle_from(over: bool, full: bool, since: Instant, now: Instant) -> Instant {
+    if over || full { now } else { since }
+}
+
 impl Ctl {
     /// Shows the card `quick.card` holds (a new one as a gist, in place of the old), or hides the window when it holds
     /// none. Every change of the card ends here.
@@ -447,9 +466,9 @@ impl Ctl {
                     let fading = matches!(self.card.motion, CardMotion::Closing(_));
                     if moves {
                         let from = if fading {
-                            open_from(self.card.alpha.unwrap_or(0))
+                            open_from(self.card.alpha)
                         } else {
-                            self.set_card_alpha(Some(0));
+                            self.set_card_alpha(0);
                             Duration::ZERO
                         };
                         let now = Instant::now();
@@ -459,7 +478,7 @@ impl Ctl {
                     } else {
                         self.card.motion = CardMotion::Still;
                         self.card.motion_timer.stop();
-                        self.set_card_alpha(None);
+                        self.set_card_alpha(255);
                     }
                     // Placed before it shows, so its first frame is in its place.
                     self.place_card();
@@ -470,7 +489,9 @@ impl Ctl {
                     }
                 }
                 None => {
-                    // Its window was made a moment ago (before the first tick could make it early): no motion.
+                    // Its window was made a moment ago (before the first tick could make it early): no motion, fully
+                    // seen once it is styled and layered.
+                    self.card.alpha = 255;
                     let shown = self.card.window.as_ref().map(slint::ComponentHandle::show);
                     if let Some(Err(e)) = shown {
                         log::warn!("the card window could not show: {e}");
@@ -546,47 +567,39 @@ impl Ctl {
         self.style_card();
     }
 
-    /// The window's alpha: Some (it is layered, see through by that much) while it moves, None once it is still
-    /// (layered no more, so the system's round corners and the plain present are back). Each change of the style
-    /// draws the whole window again: Windows keeps no pixels of it across the change.
-    fn set_card_alpha(&mut self, alpha: Option<u8>) {
-        let Some(h) = self.card.hwnd else {
-            return;
-        };
+    /// The window's alpha (0 to 255: 255 when still). The window stays layered, so this changes no style.
+    fn set_card_alpha(&mut self, alpha: u8) {
         if self.card.alpha == alpha {
             return;
         }
-        let was = self.card.alpha.is_some();
         self.card.alpha = alpha;
+        if let Some(h) = self.card.hwnd {
+            // SAFETY: a plain window-manager call on our own (layered) window.
+            unsafe { SetLayeredWindowAttributes(h as HWND, 0, alpha, LWA_ALPHA) };
+        }
+    }
+
+    /// Makes the window layered, once, as it is styled (it is hidden, or out of sight, then), with its alpha. Windows
+    /// keeps none of its pixels across the change, so the whole window is drawn again.
+    fn layer_card(&mut self, h: isize) {
         // SAFETY: plain window-manager calls on our own window.
         unsafe {
             let ex = GetWindowLongPtrW(h as HWND, GWL_EXSTYLE) as u32;
-            match alpha {
-                Some(a) => {
-                    if ex & WS_EX_LAYERED == 0 {
-                        SetWindowLongPtrW(h as HWND, GWL_EXSTYLE, (ex | WS_EX_LAYERED) as isize);
-                    }
-                    SetLayeredWindowAttributes(h as HWND, 0, a, LWA_ALPHA);
-                }
-                None => {
-                    if ex & WS_EX_LAYERED != 0 {
-                        SetWindowLongPtrW(h as HWND, GWL_EXSTYLE, (ex & !WS_EX_LAYERED) as isize);
-                    }
-                    RedrawWindow(
-                        h as HWND,
-                        std::ptr::null(),
-                        std::ptr::null_mut(),
-                        RDW_INVALIDATE | RDW_FRAME,
-                    );
-                }
+            if ex & WS_EX_LAYERED == 0 {
+                SetWindowLongPtrW(h as HWND, GWL_EXSTYLE, (ex | WS_EX_LAYERED) as isize);
             }
+            SetLayeredWindowAttributes(h as HWND, 0, self.card.alpha, LWA_ALPHA);
+            RedrawWindow(
+                h as HWND,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_FRAME,
+            );
         }
-        if was != alpha.is_some() {
-            self.card.repaint = self.card.repaint.wrapping_add(1);
-            if let Some(w) = self.card.window.as_ref() {
-                w.set_repaint(self.card.repaint);
-                w.window().request_redraw();
-            }
+        self.card.repaint = self.card.repaint.wrapping_add(1);
+        if let Some(w) = self.card.window.as_ref() {
+            w.set_repaint(self.card.repaint);
+            w.window().request_redraw();
         }
     }
 
@@ -600,8 +613,8 @@ impl Ctl {
         self.card_motion_step();
     }
 
-    /// One step of the motion: in, its alpha and rise (then it is still, no longer layered); out, its alpha (then its
-    /// window hides).
+    /// One step of the motion: in, its alpha and rise (then it is still, alpha 255); out, its alpha (then its window
+    /// hides).
     fn card_motion_step(&mut self) {
         let now = Instant::now();
         match self.card.motion {
@@ -611,13 +624,12 @@ impl Ctl {
                 if t >= OPEN_FOR {
                     self.card.motion = CardMotion::Still;
                     self.card.motion_timer.stop();
-                    self.set_card_alpha(None);
+                    self.set_card_alpha(255);
                     self.place_card();
                     self.write_state();
                     return;
-                } else {
-                    self.set_card_alpha(Some(open_at(t).0));
                 }
+                self.set_card_alpha(open_at(t).0);
                 self.place_card();
             }
             CardMotion::Closing(since) => {
@@ -629,10 +641,10 @@ impl Ctl {
                         // SAFETY: our own window.
                         unsafe { ShowWindow(h as HWND, SW_HIDE) };
                     }
-                    self.set_card_alpha(None);
+                    self.set_card_alpha(0);
                     self.write_state();
                 } else {
-                    self.set_card_alpha(Some(close_at(t)));
+                    self.set_card_alpha(close_at(t));
                 }
             }
         }
@@ -665,6 +677,8 @@ impl Ctl {
             fb_win::dwm::set_border(h, &fb_win::dwm::Border::None);
             fb_win::dwm::set_immersive_dark(h, true);
         }
+        // Layered for its whole life, so no motion changes its style.
+        self.layer_card(h);
         if !self.card.shown {
             // SAFETY: our own window.
             unsafe { ShowWindow(h as HWND, SW_HIDE) };
@@ -789,14 +803,9 @@ impl Ctl {
             .is_some_and(|app| !app.global::<crate::Motion>().get_reduce());
         if let Some(h) = self.card.hwnd {
             if moves {
-                // It fades out first; the window hides at the fade's end (`card_motion_step`).
-                let from = match self.card.motion {
-                    // Still coming in: it fades from the alpha it has.
-                    CardMotion::Opening(_) => self.card.alpha.unwrap_or(255),
-                    _ => 255,
-                };
-                self.set_card_alpha(Some(from));
-                let back = close_from(from);
+                // It fades out first, from the alpha it has (255 when still, less while it still comes in); the window
+                // hides at the fade's end (`card_motion_step`).
+                let back = close_from(self.card.alpha);
                 let now = Instant::now();
                 self.card.motion = CardMotion::Closing(now.checked_sub(back).unwrap_or(now));
                 self.start_card_motion();
@@ -805,7 +814,6 @@ impl Ctl {
                 self.card.motion_timer.stop();
                 // SAFETY: our own window.
                 unsafe { ShowWindow(h as HWND, SW_HIDE) };
-                self.set_card_alpha(None);
             }
         }
         self.write_state();
@@ -846,15 +854,15 @@ impl Ctl {
         }
         self.place_card();
         let now = Instant::now();
-        let over = !self.e2e
-            && self
-                .card
-                .placed
-                .zip(cursor())
-                .is_some_and(|(r, p)| inside(p, r));
-        if over || self.card.mode == Mode::Full {
-            self.card.idle_since = now;
-        }
+        // Where the window is now (it sits a few px low while it rises in), not only where it settles.
+        let at = shown_rect(self.card.placed, self.card.at);
+        let over = !self.e2e && at.zip(cursor()).is_some_and(|(r, p)| inside(p, r));
+        self.card.idle_since = idle_from(
+            over,
+            self.card.mode == Mode::Full,
+            self.card.idle_since,
+            now,
+        );
         if !self.e2e {
             // SAFETY: GetAsyncKeyState only reads the button's state.
             let down = unsafe {
@@ -1145,6 +1153,7 @@ impl Ctl {
                 "visible": visible,
                 "owned": owned,
                 "no_activate": r.ex_style & WS_EX_NOACTIVATE != 0,
+                "layered": r.ex_style & WS_EX_LAYERED != 0,
                 "foreground": r.foreground,
                 "rect": [r.rect.0, r.rect.1, r.rect.2, r.rect.3],
                 "problems": r.problems(),
@@ -1188,8 +1197,16 @@ impl Ctl {
     }
 
     /// An e2e press on the card, through the same callbacks as the person's click: `read-all`, `close`, `act`,
-    /// `other`, `pick` (with `n`), `reply` and `other-text` (with `text`), `page` (a click on the page).
+    /// `other`, `pick` (with `n`), `reply` and `other-text` (with `text`), `page` (a click on the page). `tap-read-all`,
+    /// `tap-text` and `tap-option` are real clicks: pointer events into the card's window at those points
+    /// (`card.slint`'s `tap-*`), so Slint decides which of its touch areas takes them (its callbacks run a moment
+    /// later, once this command is done).
     pub(crate) fn card_press(&mut self, what: &str, n: usize, text: &str) {
+        if let Some(at) = what.strip_prefix("tap-") {
+            self.card_tap(at);
+            self.write_state();
+            return;
+        }
         match what {
             "read-all" => self.card_read_all(),
             "click" => self.card_clicked(),
@@ -1203,6 +1220,34 @@ impl Ctl {
             _ => log::warn!("e2e: no card press {what}"),
         }
         self.write_state();
+    }
+}
+
+impl Ctl {
+    /// A left click through the card window's pointer events at one of its `tap-*` points (e2e).
+    fn card_tap(&mut self, at: &str) {
+        let Some(w) = self.card.window.as_ref() else {
+            log::warn!("e2e: no card window to tap");
+            return;
+        };
+        let (x, y) = match at {
+            "read-all" => (w.get_tap_read_all_x(), w.get_tap_read_all_y()),
+            "text" => (w.get_tap_text_x(), w.get_tap_text_y()),
+            "option" => (w.get_tap_option_x(), w.get_tap_option_y()),
+            _ => {
+                log::warn!("e2e: no card tap {at}");
+                return;
+            }
+        };
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        let win = w.window();
+        win.dispatch_event(WindowEvent::PointerMoved { position });
+        win.dispatch_event(WindowEvent::PointerPressed { position, button });
+        win.dispatch_event(WindowEvent::PointerReleased { position, button });
+        win.dispatch_event(WindowEvent::PointerExited);
+        log::info!("e2e: card tap {at} at ({x}, {y})");
     }
 }
 
@@ -1298,6 +1343,7 @@ mod tests {
                     .collect(),
             }],
             action: Some(CardAction::OpenTerminal),
+            waits: true,
         }
     }
 
@@ -1364,15 +1410,29 @@ mod tests {
         c.kind = CardKind::Reply;
         c.questions.clear();
         c.action = action;
+        c.waits = false;
         c
     }
 
-    /// A reply's gist goes by its time (Max: 15 s by default, or Off); a question, a card with a button and the full
-    /// reply wait.
+    /// A reply's gist goes by its time (Max: 15 s by default, or Off); a question, a refused send, "Claude needs you"
+    /// and the full reply wait.
     #[test]
     fn only_a_reply_s_gist_goes_by_its_time() {
         let life = Some(Duration::from_secs(15));
         let reply = reply_card(None);
+        // A reply with no message ("The reply is in the terminal", with Open terminal) is a reply: it goes too.
+        assert!(time_up(
+            &CardModel::from_reply(""),
+            Mode::Gist,
+            life,
+            Duration::from_secs(15)
+        ));
+        for waits in [
+            CardModel::refused(crate::quick_send::Refusal::Waiting),
+            CardModel::needs_you(""),
+        ] {
+            assert!(!time_up(&waits, Mode::Gist, life, Duration::from_secs(60)));
+        }
         assert!(!time_up(&reply, Mode::Gist, life, Duration::from_secs(14)));
         assert!(time_up(&reply, Mode::Gist, life, Duration::from_secs(15)));
         // Off: never by time.
@@ -1391,12 +1451,13 @@ mod tests {
             life,
             Duration::from_secs(60)
         ));
-        let needs_you = reply_card(Some(CardAction::OpenTerminal));
-        assert!(!time_up(
-            &needs_you,
+        // A reply with a button is still a reply: it goes.
+        let with_button = reply_card(Some(CardAction::OpenTerminal));
+        assert!(time_up(
+            &with_button,
             Mode::Gist,
             life,
-            Duration::from_secs(60)
+            Duration::from_secs(15)
         ));
     }
 
@@ -1433,11 +1494,12 @@ mod tests {
     fn the_settings_line_says_how_the_card_goes() {
         assert_eq!(
             card_close_line(0),
-            "A reply in the corner stays until you click it."
+            "A reply in the corner stays until you click it or the page."
         );
         assert_eq!(
             card_close_line(15),
-            "A reply in the corner goes after 15 s with the pointer away. A click on it closes it too."
+            "A reply in the corner goes after 15 s with the pointer away. A click on it or on the page closes it \
+             too."
         );
         assert!(card_close_line(2).contains("2 s (set in settings.json)"));
         // No AI's name on the settings page.
@@ -1452,6 +1514,47 @@ mod tests {
         let ui = include_str!("../ui/card.slint");
         assert!(!ui.contains("IconButton") && !ui.contains("Glyphs.close"));
         assert!(ui.contains("clicked => { root.clicked(); }"));
+    }
+
+    /// The pointer over the card holds its time; when it leaves, the time counts from that moment (from the top).
+    #[test]
+    fn the_pointer_over_the_card_holds_its_time_and_leaving_starts_it_again() {
+        let t0 = Instant::now();
+        let s = |ms| t0 + Duration::from_millis(ms);
+        // Away from the start: it counts from the card's show.
+        let mut since = t0;
+        since = idle_from(false, false, since, s(3000));
+        assert_eq!(since, t0);
+        // Over it at 10 s and 12 s: held.
+        since = idle_from(true, false, since, s(10_000));
+        since = idle_from(true, false, since, s(12_000));
+        assert_eq!(since, s(12_000));
+        // Left at 12.05 s: it counts from the last moment it was over, so 15 s more from there.
+        since = idle_from(false, false, since, s(12_050));
+        assert_eq!(since, s(12_000));
+        let life = Some(Duration::from_secs(15));
+        let reply = reply_card(None);
+        let away = |now: Instant| now.saturating_duration_since(since);
+        assert!(!time_up(&reply, Mode::Gist, life, away(s(26_000))));
+        assert!(time_up(&reply, Mode::Gist, life, away(s(27_000))));
+        // The full reply is held for as long as it shows.
+        assert_eq!(idle_from(false, true, t0, s(5000)), s(5000));
+    }
+
+    /// While the card rises in, its window sits lower than its place: the pointer is looked at there.
+    #[test]
+    fn the_card_s_box_is_where_its_window_is() {
+        let placed = Some((100, 200, 340, 120));
+        assert_eq!(
+            shown_rect(placed, Some((100, 215))),
+            Some((100, 215, 340, 120))
+        );
+        assert_eq!(shown_rect(placed, None), placed);
+        assert_eq!(shown_rect(None, Some((1, 2))), None);
+        // A click on its bottom strip while it rises is on the card, one just above it is not.
+        let r = shown_rect(placed, Some((100, 215))).unwrap();
+        assert!(inside((150, 330), r));
+        assert!(!inside((150, 205), r));
     }
 
     #[test]

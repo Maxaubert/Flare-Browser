@@ -507,7 +507,7 @@ export component AppWindow inherits Window {
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
     // No still's cover is over the page area (`still_cover`): what the window draws there can be seen. The quick bar's
-    // unfold waits for it, so none of the motion plays under the cover.
+    // unfold plays from then (under the cover it waits part way open), so none of its motion is lost under the cover.
     in property <bool> page-bare: true;
     in property <image> still;
     in property <bool> has-still;
@@ -1143,7 +1143,8 @@ export component AppWindow inherits Window {
             open: root.quick-open;
             sent: root.quick-sent;
             label: root.quick-label;
-            covered: root.show-still && root.page-bare;
+            covered: root.show-still;
+            bare: root.page-bare;
             backdrop: root.quick-backdrop;
             dim-x: page.absolute-position.x;
             dim-y: page.absolute-position.y;

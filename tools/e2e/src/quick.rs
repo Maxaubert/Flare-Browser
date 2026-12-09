@@ -937,6 +937,77 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// Real clicks on the card (pointer events into its window, so Slint picks the touch area; with Off, so nothing goes
+/// by time meanwhile): Read all and a question's option take their click and the card stays (the card's own
+/// click-to-close area under them does not fire); a click on a reply's text or a question's header closes it.
+fn real_taps(run: &mut Run) -> Result<(), String> {
+    // Settle a moment after each tap: the card's callbacks run once the command is done.
+    let settle = |run: &mut Run| -> Result<Value, String> {
+        std::thread::sleep(Duration::from_millis(400));
+        fresh_state(run)
+    };
+    run.cmd(json!({"do": "card", "method": "card", "params": {
+        "mood": "happy", "title": "Taps", "verdict": "Done.", "body": "## All\n\n- one"
+    }}))?;
+    run.wait_for("the card with Read all", WAIT, |s| {
+        s["card"]["shown"] == true && s["card"]["has_body"] == true
+    })?;
+    run.cmd(json!({"do": "card-press", "what": "tap-read-all"}))?;
+    let s = settle(run)?;
+    check(
+        s["card"]["shown"] == true && s["card"]["mode"] == "full",
+        &format!(
+            "a real click on Read all opens the full reply and does not close the card ({}, {})",
+            s["card"]["shown"], s["card"]["mode"]
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "close"}))?;
+
+    run.cmd(json!({"do": "card", "method": "card", "params": short_reply("Tap my text")}))?;
+    run.wait_for("the plain reply", WAIT, |s| {
+        s["card"]["shown"] == true && card_title(s) == "Tap my text"
+    })?;
+    run.cmd(json!({"do": "card-press", "what": "tap-text"}))?;
+    let s = run.wait_for("a real click on its text closes it", WAIT, |s| {
+        s["card"]["shown"] == false
+    })?;
+    check(
+        s["quick"]["card"].is_null(),
+        "the reply went on a click on its text",
+        &s,
+    )?;
+
+    run.cmd(
+        json!({"do": "card", "method": "question", "params": {"phase": "open", "questions": [{
+            "question": "Tap which?", "header": "Pick", "multiSelect": false,
+            "options": [{"label": "A", "description": ""}, {"label": "B", "description": ""}]
+        }]}}),
+    )?;
+    run.wait_for("the question", WAIT, |s| {
+        s["card"]["shown"] == true && s["quick"]["card"]["kind"] == "question"
+    })?;
+    run.cmd(json!({"do": "card-press", "what": "tap-option"}))?;
+    let s = settle(run)?;
+    check(
+        s["card"]["shown"] == true && s["quick"]["card"]["kind"] == "question",
+        "a real click on an option keeps the question (the option takes the click, picks off or on)",
+        &s,
+    )?;
+    // Its header row is no button: a click there closes it, the menu's wait kept.
+    run.cmd(json!({"do": "card-press", "what": "tap-text"}))?;
+    let s = run.wait_for("a real click on its header closes it", WAIT, |s| {
+        s["card"]["shown"] == false
+    })?;
+    check(
+        s["quick"]["waiting"] == true,
+        "the question's menu still waits",
+        &s,
+    )?;
+    run.cmd(json!({"do": "card", "method": "question", "params": {"phase": "done"}}))?;
+    Ok(())
+}
+
 /// A short reply, as `show_card` sends it.
 fn short_reply(title: &str) -> Value {
     json!({"mood": "happy", "title": title, "verdict": "Done."})
@@ -982,6 +1053,15 @@ pub fn card_time(ctx: &Ctx) -> Result<(), String> {
         &format!("made ahead, hidden and parked ({})", s["card"]["window"]),
         &s,
     )?;
+    // Layered from the start and for good: no motion changes its style (a change drops its pixels for a frame).
+    check(
+        s["card"]["window"]["layered"] == true && s["card"]["alpha"] == 0,
+        &format!(
+            "layered while hidden ({}, alpha {})",
+            s["card"]["window"]["layered"], s["card"]["alpha"]
+        ),
+        &s,
+    )?;
 
     // A reply: it comes in, then goes by its time and fades out.
     let t0 = Instant::now();
@@ -1008,6 +1088,14 @@ pub fn card_time(ctx: &Ctx) -> Result<(), String> {
         "no window was made for it, it only showed",
         &s,
     )?;
+    check(
+        s["card"]["window"]["layered"] == true && s["card"]["alpha"] == 255,
+        &format!(
+            "still: still layered, fully seen (alpha {})",
+            s["card"]["alpha"]
+        ),
+        &s,
+    )?;
     let s = run.wait_for("the card gone by its time", WAIT, |s| {
         s["card"]["shown"] == false
     })?;
@@ -1021,8 +1109,11 @@ pub fn card_time(ctx: &Ctx) -> Result<(), String> {
         s["card"]["window"]["visible"] == false && s["card"]["motion"] == "still"
     })?;
     check(
-        s["card"]["alpha"].is_null(),
-        "no longer layered once hidden",
+        s["card"]["window"]["layered"] == true && s["card"]["alpha"] == 0,
+        &format!(
+            "hidden at the fade's end, its style unchanged (alpha {})",
+            s["card"]["alpha"]
+        ),
         &s,
     )?;
 
@@ -1093,6 +1184,7 @@ pub fn card_time(ctx: &Ctx) -> Result<(), String> {
         ),
         &s,
     )?;
+    real_taps(&mut run)?;
     // Back to the default 15 s, saved.
     let s = run.cmd(json!({"do": "card-close", "index": 3}))?;
     check(

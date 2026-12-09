@@ -1960,9 +1960,13 @@ Scope:
   nice ... id like it to be more responsive"): no close button on any card; a click on a card that is not on a button
   closes it (not the full reply); a reply goes after the time on the settings page's new "Quick message" card (Off,
   5, 10, 15, 30, 60 s; default 15 s; `settings.json` `quick_message.card_close_s`, any whole 0 to 600 by hand), the
-  time stopping while the pointer is over the card. The card rises 10 px and fades in (180 ms, ease-out) and fades out
-  (120 ms) by its window's alpha, its window is made ahead a second after the start, and the bar's unfold waits for
-  the still's cover to go (it played under it) with a softer curve and a 10 px rise. Times in quick-message.md 2.6.
+  time stopping while the pointer is over the card. Only cards that wait for an answer (`CardModel::waits`: a question,
+  a refused send, "Claude needs you") skip the time; every reply goes, also one with a button. The card rises 10 px
+  and fades in (180 ms, ease-out) and fades out (120 ms) by its window's alpha (layered once and for good, so no
+  style change around a motion), and its window is made ahead a second after the start. The bar waits 40 % open
+  under the still's cover and unfolds the rest in 150 ms from the frame the cover goes (it played under the cover).
+  The bar's time to its first seen frame did not improve (bound by the still); the card's did (about 55 to 5 ms).
+  Times in quick-message.md 2.6.
 - E2E: `quick-face-look`, `backdrop-blur`, `quick-bar`, `quick-send` (a Node stand-in for the AI tool),
   `quick-card`, `quick-page-keys` (hidden desktop: keys posted into the engine's window on a page that traps every Ctrl
   key, a frame from another site, the posted hot key, a click on the terminal's body that syncs the key away and the
@@ -1979,8 +1983,8 @@ Changes from the spec (each is in the commits):
   glow, no DWM border. No x (Max, 2026-12-09): a click on the card closes it. A click on the page is read from the left button's state on the
   50 ms tick (the page's own focus event would close new cards). Only the first question shows; picks work for one
   single-choice question with under 9 options, once per card, and only once the picker's keys are confirmed on a live
-  Claude Code (`PICKER_KEYS_CONFIRMED`, false for now: the card shows Open terminal only). Question cards and cards
-  with a button do not time out.
+  Claude Code (`PICKER_KEYS_CONFIRMED`, false for now: the card shows Open terminal only). Cards that wait for an
+  answer (questions, refused sends, "Claude needs you") do not time out.
 - Extra hooks: `PostToolUse` on `AskUserQuestion` ends the wait; `PermissionRequest` sets it at once (the permission
   notification comes about 6 s later). An idle prompt only ends a wait, with no card. Escape in the terminal ends one.
 - The fallback card also has a verdict (the message's second line); bodies keep their lines (`clean_body`).
@@ -1997,9 +2001,11 @@ Tests:
   70 % high, a page click, a question card with no picks while its keys are unconfirmed, the waiting refusal, a reply
   from the full card, the notice and its button), `quick-card-time` (1 s set by hand: a reply comes in, goes by its
   time and fades before its window hides; a question and a permission notice stay past it and go on a click, the
-  question's wait kept; Off saved from the settings card keeps a reply until a click; the window made ahead). The
-  stand-ins start the build's own `--helper-mcp`. Unit: `quick_prefs` (the card's time, its fallbacks, the shared
-  object), `card_glue` (what goes by time, the motion curves, the settings line, no close button), `quick_stamps`.
+  question's wait kept; Off saved from the settings card keeps a reply until a click; the window made ahead and
+  layered for good; real pointer clicks into the card's window: Read all and an option keep it, its text or a
+  question's header close it). The stand-ins start the build's own `--helper-mcp`. Unit: `quick_prefs` (the card's
+  time, its fallbacks, the shared object), `card_glue` (what goes by time, the hover hold, the risen box, the motion
+  curves, the settings line, no close button), `quick_glue` (`waits` per card), `quick_stamps`.
 
 Known gaps:
 - The registered hot key is not driven end to end: its plan, `combo_of`, `RegisterHotKey` with its flags on a
