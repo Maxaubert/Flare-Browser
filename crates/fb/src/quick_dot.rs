@@ -162,8 +162,9 @@ impl Pending {
     }
 }
 
-/// While the dot only waits (settled, turning and breathing), a frame at most this often: about 30 a second.
-pub const WAIT_STEP: Duration = Duration::from_millis(33);
+/// While the dot only waits (settled, turning and breathing), a frame at most this often: every second step of the
+/// 16 ms timer (a little under 32 ms, so the second step is never just short), about 30 a second.
+pub const WAIT_STEP: Duration = Duration::from_millis(30);
 
 /// Whether a frame is worth putting on the screen: never one like the last (a still dot, no motion); while the dot
 /// is `calm` (it only waits) no more often than [`WAIT_STEP`].

@@ -205,7 +205,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     minimised (an owned window), and goes with the page area as the window moves or the page area changes (its
     place is read again at each frame). It is raised over the card only while one of our windows is in front, and
     on its glide into the card it stays above it: the card's own raise over the glow's windows (each frame of its
-    rise) leaves the dot's window out and raises the dot again after itself. A burst is raised over the glow's
+    rise) leaves the dot's window out, and each placing of the card raises the dot again after it (a card just
+    shown comes over it too). A burst is raised over the glow's
     windows the same request may just have shown.
   - Without Windows' animation effects (`Motion.reduce`; there is no pinch then): a still rainbow dot at the bar's
     middle that goes at once on any ending.

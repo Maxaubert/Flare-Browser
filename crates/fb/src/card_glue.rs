@@ -870,10 +870,11 @@ impl Ctl {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                 );
             }
-            // An open quick bar stays above it, and a send dot on its way into it.
+            // An open quick bar stays above it.
             self.raise_quick_window();
-            self.quick_dot_over_card();
         }
+        // A send dot on its way into it stays above it, however the card came over it (raised, or shown just now).
+        self.quick_dot_over_card();
     }
 
     /// Hides the card's window (it is kept for the next card).
