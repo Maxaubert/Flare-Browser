@@ -9,8 +9,8 @@
 //!   makes no blur. Shots of both (`backdrop-blur.png`, `backdrop-dim.png`).
 //! - `quick-bar`: the quick message bar in its four backgrounds, its lines, Escape, a click outside, and a send with
 //!   no session (see [`bar`]).
-//! - `quick-send`: the send into a stand-in for the AI tool, held while it starts, and the refusal in a bare shell
-//!   (see [`send`]).
+//! - `quick-send`: the send into a stand-in for the AI tool, held while it starts, the send dot and its endings, and
+//!   the refusal in a bare shell (see [`send`]).
 //! - `quick-card`: the corner card: a gist, Read all, a click on the page, a question's pick, a reply, a notice (see
 //!   [`card`]).
 //! - `quick-card-click`: no card goes by time; a click on it or in the main window closes it, a question keeps its
@@ -778,9 +778,148 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)?;
+    send_dot(ctx, &mut run)?;
     run.quit()?;
     bare_shell(ctx)?;
     unlinked_shell(ctx)
+}
+
+/// The send dot's part of the e2e state.
+fn dot(s: &Value) -> &Value {
+    &s["quick"]["dot"]
+}
+
+/// The send dot came for a send and waits: on the screen (frames put), click-through and never activated.
+fn dot_waits(s: &Value) -> bool {
+    let d = dot(s);
+    d["phase"] == "waiting" && d["shown"] == true && d["frames"].as_u64().unwrap_or(0) > 0
+}
+
+/// The send dot went, for `why`, and its window is hidden.
+fn dot_gone(s: &Value, why: &str) -> bool {
+    let d = dot(s);
+    d["phase"] == "idle" && d["ended"] == why && d["shown"] == false
+}
+
+/// Opens the bar, sends `text` as the stand-in's line `n` and waits for the send dot.
+fn send_for_dot(ctx: &Ctx, run: &mut Run, n: usize, text: &str) -> Result<Value, String> {
+    open_bar(ctx, run, &format!("quick-send-dot-{n}"))?;
+    run.cmd(json!({"do": "type-here", "text": text}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    wait_got(run, n, text)?;
+    let s = run.wait_for(&format!("the send dot after line {n}"), WAIT, dot_waits)?;
+    check(
+        dot(&s)["armed"] == true && dot(&s)["pointer_through"] == true,
+        &format!(
+            "the dot takes this turn's events and lets the pointer through ({})",
+            dot(&s)
+        ),
+        &s,
+    )?;
+    Ok(s)
+}
+
+/// `quick-send`'s send dot (Max's pick of 2026-12-09, docs/quick-message.md 2.2 "After the send"): after the second
+/// send's pinch the dot waits, click-through and never activated, in the bar's middle; Claude's first browser action
+/// (a `tabs` request through the helper's path) bursts it into the glow. A third send's dot goes to the reply card's
+/// corner when `show_card` comes. With a short wait a fourth send's dot fades by itself; a fifth fades when the turn
+/// ends with no card; a sixth goes at once when the bar opens again.
+fn send_dot(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    // The second send's dot.
+    let s = run.wait_for("the send dot after the second send", WAIT, dot_waits)?;
+    let bar = &s["quick"]["window"];
+    println!("  the send dot: {} (bar window {})", dot(&s), bar["at"]);
+    check(
+        dot(&s)["pointer_through"] == true && dot(&s)["armed"] == true,
+        &format!("the dot is click-through and armed ({})", dot(&s)),
+        &s,
+    )?;
+    check(
+        dot(&s)["seen"]
+            .as_array()
+            .is_some_and(|a| a.first().is_some_and(|p| p == "waiting")),
+        &format!("it waits from its start ({})", dot(&s)["seen"]),
+        &s,
+    )?;
+    // Claude's first browser action: it bursts into the glow and goes.
+    let s = run.cmd(json!({"do": "card", "method": "tabs", "params": {}}))?;
+    check(
+        dot(&s)["ended"] == "work" && dot(&s)["phase"] != "waiting",
+        &format!("the first action ends its wait ({})", dot(&s)),
+        &s,
+    )?;
+    let s = run.wait_for("the dot gone into the glow", WAIT, |s| dot_gone(s, "work"))?;
+    check(
+        dot(&s)["seen"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|p| p == "burst")),
+        &format!("it burst out ({})", dot(&s)["seen"]),
+        &s,
+    )?;
+    // A reply card: the dot goes to its bottom-left corner as the card comes.
+    send_for_dot(ctx, run, 3, "which one is cheapest")?;
+    let s = run.cmd(json!({"do": "card", "method": "card", "params": {
+        "mood": "happy", "title": "The cheapest", "verdict": "The 1 m one at 99 kr."
+    }}))?;
+    check(
+        dot(&s)["phase"] == "to_card" && s["card"]["shown"] == true,
+        &format!(
+            "the dot goes to the card ({}, card {})",
+            dot(&s),
+            s["card"]["shown"]
+        ),
+        &s,
+    )?;
+    let to = &dot(&s)["to"];
+    let placed = &s["card"]["box"];
+    println!("  the dot goes to {to} (the card's box {placed})");
+    if let (Some(t), Some(b)) = (to.as_array(), placed.as_array()) {
+        let (tx, ty) = (num(&t[0]), num(&t[1]));
+        let (bx, by, bw, bh) = (num(&b[0]), num(&b[1]), num(&b[2]), num(&b[3]));
+        check(
+            tx > bx && tx < bx + bw / 2.0 && ty > by + bh / 2.0 && ty < by + bh,
+            "its target is in the card's bottom-left corner",
+            &s,
+        )?;
+    }
+    run.wait_for("the dot gone into the card", WAIT, |s| dot_gone(s, "card"))?;
+    // Nothing comes: with a short wait the dot fades by itself.
+    run.cmd(json!({"do": "quick-dot-wait", "ms": 1500}))?;
+    let t0 = Instant::now();
+    send_for_dot(ctx, run, 4, "anything in stock")?;
+    let s = run.wait_for("the dot faded after its wait", WAIT, |s| {
+        dot_gone(s, "timeout")
+    })?;
+    check(
+        t0.elapsed() >= Duration::from_millis(1500)
+            && dot(&s)["seen"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|p| p == "fade")),
+        &format!(
+            "it waited, then faded ({:?}, {})",
+            t0.elapsed(),
+            dot(&s)["seen"]
+        ),
+        &s,
+    )?;
+    run.cmd(json!({"do": "quick-dot-wait", "ms": 60000}))?;
+    // The turn ends with no card (not a turn from the bar's prompt hook here): the dot fades.
+    send_for_dot(ctx, run, 5, "thanks")?;
+    run.cmd(json!({"do": "card", "method": "stop", "params": {}}))?;
+    run.wait_for("the dot faded at the turn's end", WAIT, |s| {
+        dot_gone(s, "turn")
+    })?;
+    // The bar opens again while a dot waits: the dot goes at once.
+    send_for_dot(ctx, run, 6, "one more")?;
+    let s = open_bar(ctx, run, "quick-send-dot-reopen")?;
+    check(
+        dot_gone(&s, "reopen"),
+        &format!("the dot went as the bar opened ({})", dot(&s)),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed", WAIT, quick_closed)?;
+    Ok(())
 }
 
 /// `quick-send`'s last part (review of PR 36): bash (readline 8.1+), zsh, fish and Python's prompt turn bracketed

@@ -2006,6 +2006,14 @@ Scope:
   does not flash the dot. Not changed: the main window's frame going inactive while the bar has the keys (to check by
   eye). e2e: the shape, the scale, a resize while open, the card's order; `quick-page-keys` adds a click outside by
   Windows' activation and an open from the address field with Blur.
+- The send dot (Max's pick of 2026-12-09, variant 5 "Pulsing rainbow dot" of
+  `docs/mockups/2026-12-09-send-indicator.html`; `quick_dot.rs`): after Enter the pinch hands its lit dot at 60 % to a
+  dot in the work glow's colours that turns and breathes in a pointer-through layered window of its own (drawn in
+  Rust: no conic gradient or blur in the software renderer). It waits until Claude starts: the first helper request
+  that is not quiet bursts it into the glow (fades with the glow off), a card takes it to the card's bottom-left
+  corner, the turn's end with no card or 60 s fades it, a new open of the bar takes it at once. A text queued behind
+  a running turn arms its dot only when its own prompt starts a turn. Still and gone at once without animation
+  effects. quick-message.md 2.2 "After the send". e2e: `quick-send`'s dot part (`card` `tabs`, `quick-dot-wait`).
 - E2E: `quick-face-look`, `backdrop-blur`, `quick-bar`, `quick-send` (a Node stand-in for the AI tool),
   `quick-card`, `quick-page-keys` (hidden desktop: keys posted into the engine's window on a page that traps every Ctrl
   key, a frame from another site, the posted hot key, a click on the terminal's body that syncs the key away and the

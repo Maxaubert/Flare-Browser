@@ -35,6 +35,7 @@ mod library;
 mod page_look;
 mod png_image;
 mod popup_frame;
+mod quick_dot;
 mod quick_glue;
 mod quick_key_glue;
 mod quick_prefs;
@@ -565,6 +566,8 @@ struct Ctl {
     card: card_glue::CardUi,
     /// The quick message bar's own window over the live page (`quick_window`).
     qwin: quick_window::QuickWin,
+    /// The send dot after a quick message (`quick_dot`).
+    qdot: quick_dot::DotUi,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
     front: Option<String>,
     /// The last e2e command done.
@@ -2259,6 +2262,7 @@ impl Ctl {
         state["face_look"] = serde_json::json!(app.get_face_look());
         // The quick message bar and its sends (docs/quick-message.md).
         state["quick"] = self.quick_json(&app);
+        state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
         state["page_keys"] = serde_json::json!({
@@ -2895,6 +2899,12 @@ impl Ctl {
                         self.helper_notice(&params);
                         Ok(())
                     }
+                    // A browser action of Claude's through the helper's own path (the glow, the send dot).
+                    "tabs" => {
+                        let (tx, _answer) = std::sync::mpsc::channel();
+                        self.helper_request("tabs", &params, tx);
+                        Ok(())
+                    }
                     _ => {
                         self.quick_turn_stop(&params);
                         Ok(())
@@ -2907,6 +2917,7 @@ impl Ctl {
             Cmd::CardPress { what, n, text } => self.card_press(&what, n, &text),
             Cmd::CardSnapshot(path) => self.snapshot = self.card_snapshot(Path::new(&path)),
             Cmd::QuickSnapshot(path) => self.snapshot = self.quick_snapshot(Path::new(&path)),
+            Cmd::QuickDotWait(ms) => self.qdot.dot.wait = Duration::from_millis(ms),
             Cmd::FaceLook(on) => {
                 app.set_face_look(on);
                 self.sync();
@@ -4524,6 +4535,7 @@ fn start(
         quick_keys,
         card: card_glue::CardUi::new(),
         qwin: quick_window::QuickWin::new(),
+        qdot: quick_dot::DotUi::new(),
         front: None,
         cmd_done: 0,
         store,
@@ -4701,6 +4713,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.card_tick();
                 // The quick bar's window, made ahead.
                 c.quick_win_tick();
+                c.quick_dot_tick();
                 c.stamp_bar();
                 if c.shell.tick(Instant::now()) {
                     c.sync();

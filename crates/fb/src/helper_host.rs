@@ -627,10 +627,17 @@ impl Ctl {
         // The glow (PR 25): any request of Claude at work keeps its turn on (and starts one the prompt hook did not
         // tell of); a quick one grows the rings for a moment, a job grows them while it runs (`Host::busy`).
         let host = &mut self.helper;
-        if host.show_glow && helper::METHODS.contains(&method) && !quiet(method) {
+        let works = helper::METHODS.contains(&method) && !quiet(method);
+        let glow = host.show_glow;
+        if glow && works {
             let now = host.glow_now();
             host.glow.request(now, instant(method));
             self.glow_kick();
+        }
+        // Claude's first browser action after a quick message: its send dot bursts into the glow (or fades with
+        // the glow turned off).
+        if works {
+            self.quick_dot_work(glow);
         }
         let answer = match method {
             "hello" => {

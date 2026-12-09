@@ -74,6 +74,8 @@ pub const TAKE_BACK_QUIET: Duration = Duration::from_secs(3);
 /// How long an open waits for its window to take the main window's scale (it was hidden on another monitor) before
 /// it shows anyway.
 pub const SCALE_WAIT: Duration = Duration::from_millis(150);
+/// How far the pill's foot sits above the page area's foot (logical px, `QuickLook.foot`).
+pub const FOOT: f32 = 26.0;
 /// The page area's narrowest the bar shows over (logical px).
 const MIN_PAGE_W: f32 = 120.0;
 
@@ -346,6 +348,13 @@ impl QuickWin {
             .unwrap_or_default()
     }
 
+    /// The bar's window's scale (device px per logical px; 1 before it is made).
+    pub fn scale(&self) -> f32 {
+        self.window
+            .as_ref()
+            .map_or(1.0, |w| w.window().scale_factor())
+    }
+
     /// The bar's Slint window, for the e2e's keys while it is open.
     pub fn slint_window(&self) -> Option<&slint::Window> {
         self.window.as_ref().map(ComponentHandle::window)
@@ -454,7 +463,7 @@ impl Ctl {
     }
 
     /// The page area's box on the screen (device px: x, y, w, h).
-    fn page_on_screen(&self, app: &crate::AppWindow) -> (i32, i32, i32, i32) {
+    pub(crate) fn page_on_screen(&self, app: &crate::AppWindow) -> (i32, i32, i32, i32) {
         let p = crate::page_rect(app);
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: a plain query on our own window.
@@ -888,6 +897,8 @@ impl Ctl {
         }
         self.style_quick_window();
         if fresh {
+            // The send dot of a message before goes at once (docs/quick-message.md 2.2, "After the send").
+            self.quick_dot_reopen();
             self.qwin.take_backs = 0;
             self.qwin.last_take = None;
             self.qwin.away = false;
@@ -899,6 +910,7 @@ impl Ctl {
             if let Some(w) = self.qwin.window.as_ref() {
                 copy_theme(&app, w);
                 w.set_sent(false);
+                w.set_hand_off(false);
                 w.set_label("".into());
                 w.set_pinch(0.0);
                 w.set_said(0.0);
@@ -1085,6 +1097,8 @@ impl Ctl {
                     );
                 }
                 self.present_quick();
+                // The send dot takes over from the bar's own dot part way (`quick_dot.rs`).
+                self.quick_dot_pinch(self.qwin.pinch);
                 let end = if label { SAID_FOR } else { PINCH_FOR };
                 if e >= end {
                     self.quick_window_gone();
@@ -1098,6 +1112,7 @@ impl Ctl {
     pub(crate) fn quick_window_out(&mut self, pinch: bool, queued: bool) {
         if let Some(w) = self.qwin.window.as_ref() {
             w.set_open(false);
+            w.set_hand_off(false);
             w.set_label(if queued { "Queued" } else { "" }.into());
             w.set_sent(pinch);
             w.set_pinch(0.0);
@@ -1130,11 +1145,20 @@ impl Ctl {
         self.quick_motion_step();
     }
 
+    /// The send dot takes over from the pinch (`on`): the bar's own dot is not drawn past the hand-over.
+    pub(crate) fn quick_hand_off(&self, on: bool) {
+        if let Some(w) = self.qwin.window.as_ref() {
+            w.set_hand_off(on);
+        }
+    }
+
     /// The motion out is over (or there is none): the window and the dim hide, and the shell's bar is closed.
     fn quick_window_gone(&mut self) {
         self.qwin.motion = Motion::Still;
         self.qwin.motion_timer.stop();
         self.hide_quick_window();
+        // A pinch that ended before its step reached the hand-over still hands over.
+        self.quick_dot_pinch(1.0);
         self.quick_faded();
     }
 

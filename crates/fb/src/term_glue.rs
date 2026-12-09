@@ -840,6 +840,10 @@ impl Ctl {
                 self.quick.escaped();
                 // Nor is a send after it "Queued" behind a turn that no longer runs.
                 self.helper.turn_on = false;
+                // A send dot that waits for that turn fades (at the next turn of the loop: the panel is borrowed).
+                slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                    crate::with_ctl(Ctl::quick_dot_turn_over);
+                });
             }
         }
         if panel.find_open && !was_find {

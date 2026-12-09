@@ -159,6 +159,39 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   - A key before the window is styled (about the first 0.6 s) or while it waits for its scale: the bar shows with its
     whole open motion once it is ready; the "open" step is noted only for an open that was seen.
   - `Motion.reduce` (Windows' animation effects off): it shows and goes at once.
+- After the send (Max's pick, 2026-12-09: variant 5 "Pulsing rainbow dot" of
+  `docs/mockups/2026-12-09-send-indicator.html`, asked with the mockup open in Zen; `quick_dot.rs`): the dot of the
+  pinch stays and shows the message went out and Claude is on it.
+  - Hand-over: at 60 % of the pinch (216 ms, the bar's dot fully lit, before it would shrink away) the bar stops
+    drawing its dot (`hand-off` in `quick.slint`) and the send dot takes over at the same place, the pill's middle, one
+    dot's height above its foot. The white dot fades out (260 ms), a dot in the work glow's colours (#bc82f3,
+    #f5b9ea, #8d9fff, #ff6778, #ffba71, #c686ff, a conic gradient) fades in over it (200 ms), and the whole shrinks to
+    46 % (300 ms, the mockup's `cubic-bezier(0.16, 1, 0.3, 1)`). Then it turns once in 2.4 s and breathes (0.86 to
+    1.12 in 1.5 s, ease-in-out), its halo from 10 px blur, 2 px spread in #bc82f3 at 60 % to 22 px, 7 px in #ff6778 at
+    40 %. "Queued" still plays under it for its 1 s.
+  - It is drawn in Rust (`quick_dot::paint`, premultiplied BGRA) into a layered window of its own, owned by the main
+    window and made at the first send (`fb_win::layered::create_overlay`: click-through, never activated, off the
+    taskbar), and put on the screen every 16 ms with `UpdateLayeredWindow`; the picture is clipped to the page area.
+    Not Slint: the software renderer has no conic gradient or blur, and the endings go far outside the bar's window.
+    A frame of the waiting dot is about 90 x 90 device px at 2.25 scale and costs about 0.3 ms.
+  - It stays until Claude starts on the message, whichever comes first:
+    - Claude's first browser action in the turn, the same signal that lights the work glow (the helper's first request
+      that is not quiet, `helper_host.rs`): it bursts out into the glow, to 5 times its size as it fades (560 ms). With
+      the glow turned off ("show_work": false) it only fades.
+    - A card (`show_card`, the stop hook's fallback, a notice or question, a refusal of a held text): it glides to the
+      card's bottom-left corner, 28 px in (340 ms), shrinking to 60 %, and fades from 280 ms over 200 ms as the card
+      rises in. The card itself shows at once (a clean hand-off; the mockup's card growing out of the dot as a circle
+      is not done: the card is its own window).
+    - The turn ends with no card (the stop hook of a turn that was not the bar's, an idle prompt, Escape in the
+      terminal), or 60 s pass (`WAIT_MAX`): it fades (260 ms).
+    - The bar opens again (its key): the dot goes at once.
+  - A text queued behind a turn that runs ("Queued") would otherwise take that turn's actions, card and end for its
+    own: its dot is armed only once the prompt hook says its own prompt began a turn, and its 60 s count from there.
+    A text held while a session starts is armed at once (no other turn runs).
+  - It never takes the keys or a click: the page under it stays live. It hides with the main window when it is
+    minimised (an owned window).
+  - Without Windows' animation effects (`Motion.reduce`; there is no pinch then): a still rainbow dot at the bar's
+    middle that goes at once on any ending.
 - Its key toggles it (Max, 2026-12-09: "make sure ctrl space closes the bar as well as opening it"): pressed while
   it is open, `Shell::open_quick` returns `UiAct::CloseQuick` and the bar cancels as by Escape. It comes by the key
   from Windows (`WM_HOTKEY` on the main window, registered while the bar's window is in front too) and by Slint's
@@ -382,7 +415,14 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
    - `quick-send`: a stand-in for Claude (a tiny script that turns on bracketed paste and prints each line it reads)
      as the start command, which also starts the build's `--helper-mcp` so its tab is live; the text arrives as one
      submit; a shell without bracketed paste gets the sad card and no text; a shell prompt with bracketed paste on and
-     no session gets "Claude is not connected" and no text.
+     no session gets "Claude is not connected" and no text. The send dot (2.2, "After the send"): after a send it
+     waits, shown, armed, click-through and never activated (its window's styles read back), at the bar's middle; a
+     `tabs` request through the helper's own path (`card` method `tabs`) bursts it and it goes; a `show_card` takes
+     it to a point in the card's bottom-left quarter; with a 1.5 s wait (`quick-dot-wait`) it fades by itself; a
+     stop with no card fades it; a new open of the bar takes it at once. Unit tests (`quick_dot`): the hand-over's
+     look, the turn and breath, each ending, a queued text's dot ignoring the turn before it and its wait counted
+     from its arming, no motion without animation effects, the picture (premultiplied, the halo, the colours
+     turning, clipped to the page area).
    - `quick-card`: a fake reply injected through the same host path as `show_card` shows a gist card at the corner
      over the live page (the view stays shown); Read all opens the full card with the field; a page click closes it;
      a question card offers no picks while the picker's keys are not confirmed (a pick types nothing).
@@ -478,5 +518,10 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   the person's desktop): `page-tick` feeds the tick's decision instead.
 - A transparent owned window on the software renderer may not work; the fallback is an opaque card with DWM round
   corners (it looks the same on the dark page colour, not over a light page).
+- The send dot (2.2) is not seen on a screen yet (the e2e runs parked: its frames are put off every screen). To
+  check by eye with the next build: the hand-over from the pinch has no jump, the colours and the halo match the
+  mockup's variant 5, the burst into the glow and the glide to the card. The armed rule for a queued text rests on
+  the prompt hook; a session without it (an older shim) has its queued dot wait the full 60 s. The session's shell
+  ending does not end the dot (its 60 s do).
 - Claude sessions started before this build do not know `show_card` until restarted (the hook note still asks for
   it, the tool just is not there): those turns use the Stop-hook fallback card.

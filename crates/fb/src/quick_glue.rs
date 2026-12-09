@@ -598,6 +598,11 @@ impl Ctl {
             let pinch = matches!(sent, Some(Sent::Now { .. } | Sent::Held));
             let queued = matches!(sent, Some(Sent::Now { queued: true } | Sent::Held));
             self.quick_window_out(pinch, queued);
+            if pinch {
+                // The send dot follows the pinch and waits for Claude to start (`quick_dot.rs`). A text queued
+                // behind a turn that runs takes no events of that turn for its own.
+                self.quick_dot_sent(!self.helper.turn_on);
+            }
         }
         if sent.is_some() {
             self.quick_give_keys(had_keys);
@@ -785,6 +790,8 @@ impl Ctl {
         self.quick.card = Some(card);
         self.quick.cards += 1;
         self.sync_card();
+        // A send dot that waits goes into the card's corner (the card is placed by now).
+        self.quick_dot_card();
         self.write_state();
     }
 
@@ -792,15 +799,23 @@ impl Ctl {
     /// the hook had one). No menu waits once a prompt was submitted.
     pub(crate) fn quick_turn_start(&mut self, prompt: Option<&str>) -> bool {
         let quick = self.quick.turn_start(prompt, Instant::now());
+        if quick {
+            // The bar's own prompt began its turn: the send dot takes this turn's events.
+            self.quick_dot_arm();
+        }
         self.write_state();
         quick
     }
 
-    /// A turn of Claude's ended (the stop hook's `params`): see [`QuickUi::turn_stop`].
+    /// A turn of Claude's ended (the stop hook's `params`): see [`QuickUi::turn_stop`]. With no card, a send dot
+    /// that waits fades.
     pub(crate) fn quick_turn_stop(&mut self, params: &serde_json::Value) {
         match self.quick.turn_stop(params) {
             Some(c) => self.show_card(c),
-            None => self.write_state(),
+            None => {
+                self.quick_dot_turn_over();
+                self.write_state();
+            }
         }
     }
 
@@ -848,6 +863,7 @@ impl Ctl {
         if ends_turn(params) {
             // An interrupted turn has no stop hook: Claude idle ends it, so a send is not "Queued" for nothing.
             self.helper.turn_on = false;
+            self.quick_dot_turn_over();
         }
         match self.quick.notice(params) {
             Some(c) => self.show_card(c),

@@ -81,6 +81,9 @@ export component QuickBar inherits Rectangle {
     // The bar is open (false while it goes), and it left by a send (it pinches to a dot instead of folding back).
     in property <bool> open;
     in property <bool> sent;
+    // The send dot (`quick_dot.rs`, its own window) takes over from this one part way into the pinch: from then on
+    // this dot is not drawn.
+    in property <bool> hand-off;
     // What shows under the dot as it goes ("Queued", or nothing).
     in property <string> label;
     in-out property <string> text;
@@ -316,7 +319,7 @@ export component QuickBar inherits Rectangle {
             y: (parent.height - root.dot-s) / 2;
             width: root.dot-s;
             height: root.dot-s;
-            visible: root.dot-lit > 0;
+            visible: root.dot-lit > 0 && !(root.sent && root.hand-off && root.pinch >= 0.6);
             opacity: root.dot-lit;
             source: @image-url("quick/dot.svg");
         }
@@ -348,6 +351,7 @@ export component QuickWindow inherits Window {
     default-font-family: Theme.font-ui;
     in property <bool> open;
     in property <bool> sent;
+    in property <bool> hand-off;
     in property <string> label;
     in-out property <string> text <=> bar.text;
     in property <float> o-wide;
@@ -388,6 +392,7 @@ export component QuickWindow inherits Window {
         height: root.height;
         open: root.open;
         sent: root.sent;
+        hand-off: root.hand-off;
         label: root.label;
         o-wide: root.o-wide;
         o-dot: root.o-dot;

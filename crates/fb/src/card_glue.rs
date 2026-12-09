@@ -777,6 +777,17 @@ impl Ctl {
         }
     }
 
+    /// The point `inset` logical px in from the shown card's bottom-left corner (device px on the screen; under the
+    /// e2e, of the box it would take), where the send dot goes. None while no card shows or its box is not known.
+    pub(crate) fn card_corner(&self, inset: f32) -> Option<(f32, f32)> {
+        if !self.card.shown {
+            return None;
+        }
+        let (x, y, _, h) = self.card.placed?;
+        let scale = self.app.upgrade()?.window().scale_factor();
+        Some((x as f32 + inset * scale, (y + h) as f32 - inset * scale))
+    }
+
     /// The card's size and place: its content's height (up to its cap), at the page area's bottom right. Under the
     /// e2e only its size: the box it would take is kept, the window stays parked.
     pub(crate) fn place_card(&mut self) {
