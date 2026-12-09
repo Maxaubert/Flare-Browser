@@ -59,8 +59,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     keys, no focus message comes, so Slint is told (`WindowActiveChanged`). A close gives the keys back to the main
     window and the page at once, not after the motion. The old 250 ms watch is gone.
   - The bar window's focus is read from its own window procedure (`WM_SETFOCUS`, `WM_KILLFOCUS`; `listen_focus`):
-    winit's `Focused` never came for this window (seen 2026-12-09, review fix: its `Moved` and `Resized` came, so the
-    blur guard above never ran before). A return to the bar's window clears the "another app was in front" mark, so a
+    winit's `Focused` never came for this window on the hidden desktop (seen 2026-12-09, review fix: its `Moved` and
+    `Resized` came), so the blur guard above never ran there before; whether it ran on a screen is not known. A return to the bar's window clears the "another app was in front" mark, so a
     later click on the page after an Alt+Tab back closes the bar instead of giving it the keys again. A click made the
     main window active also counts when it is only the thread's active window (the e2e's hidden desktop, where none
     of our windows is ever in front).
@@ -132,7 +132,10 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     and the hover above a one-line pill). The Slint window's shape (`SetWindowRgn`) is the pill's full box with its
     round ends, set again as its lines grow; once the bar starts to go (a cancel, the pinch, "Queued") the shape is
     empty and nothing of it takes the pointer. A click on the page or the chrome, the glow and the room above the pill
-    included, goes there and closes the bar (the main window takes the keys: the blur guard, 2.1).
+    included, goes there and closes the bar (the main window takes the keys: the blur guard, 2.1). `quick-bar` checks
+    the shape read back and Windows' own hit test (`WindowFromPoint`): the bar at the pill's middle, not above it.
+  - With Dim or Both an open corner card is under the dim too (dimmed), and a click on it goes to the dim, which
+    closes the bar.
   - An open corner card stays under the bar (raised when the card shows or the bar opens).
 - Backgrounds (the same setting drives the address bar):
   - Off: nothing over the page. No still is made and the view never hides.
@@ -318,8 +321,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 - After the review fixes (same setup, 2026-12-09: the window's shape, the scale check, the follow on page changes):
   six parked `quick-bar` runs: Off drawn 6 to 13 shown 8 to 18, Dim 2 to 4 / 8 to 15, Blur 2 to 4 / 5 to 8, Both
   3 to 5 / 6 to 14 ms (frames 4.4 to 7.3 ms; the higher ones in the runs right after the full test suite, a busier
-  PC); the hidden desktop `quick-page-keys`, three runs: drawn 2 to 7, shown 3 to 9, the field has the keys 5 to
-  15 ms; the open's motion ends at 200 to 226 ms. Still within the 16 to 30 ms goal; the window's shape is set without
+  PC); the hidden desktop `quick-page-keys`, five runs: drawn 2 to 7, shown 3 to 11, the field has the keys 5 to
+  22 ms (one open 50: the field's focus now comes by the window's own focus message); the open's motion ends at 200 to 226 ms. Still within the 16 to 30 ms goal; the window's shape is set without
   a redraw (it is not seen).
 
 ## 3. Plan (one PR, in this order)
@@ -388,7 +391,10 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   above the pill included: the window's shape); the page above the pill scrolls and shows its hover while the bar is
   open; Alt+Tab away and back gives the field the keys again; the hot key toggles
   it on komplett.no with the bar's window in front; minimise and restore with the bar open (Win+D too).
-- Not tested headless: a real click's reaching the page (real input goes to the person's desktop; the e2e's click
+- First by-hand check: the blur guard on a screen (a click outside, a page's script taking the keys, Alt+Tab away and
+  back). It hears the bar window's focus from its own window procedure since winit sent no `Focused` for it on the
+  hidden desktop; on a screen it is tested only by the e2e's synthetic click.
+- Not tested headless: a key before the window is styled, the scale wait, a real click's reaching the page (real input goes to the person's desktop; the e2e's click
   outside runs Windows' activation with a held button for the controller), minimise, and a move to a monitor with
   another scale (one monitor here: only that the hidden window's scale matches the main window's is checked).
 - Each open makes the main window inactive while the bar's window has the keys (`WM_NCACTIVATE(FALSE)`, Slint's

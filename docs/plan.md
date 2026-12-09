@@ -1981,8 +1981,8 @@ Scope:
 - Its review (2026-12-09): only the pill takes the pointer (the window's shape, `SetWindowRgn`; empty once it goes);
   the hidden window goes with the page area so it has that monitor's scale, and an open with another scale waits for
   it (at most 150 ms); the open bar follows page area changes with no window move (50 ms tick) and hides with a
-  minimised window; its focus is read from its own window procedure (winit sent it no `Focused`, so the blur guard
-  had never run); take-backs count from 0 after 3 s; the main window's Slint focus leaves its controls at each open;
+  minimised window; its focus is read from its own window procedure (winit sent it no `Focused` on the hidden
+  desktop, so the blur guard had never run there; on a screen it is the first by-hand check); take-backs count from 0 after 3 s; the main window's Slint focus leaves its controls at each open;
   the corner card stays under the bar; a key before the window is styled plays the whole open; a reopen from a cancel
   does not flash the dot. Not changed: the main window's frame going inactive while the bar has the keys (to check by
   eye). e2e: the shape, the scale, a resize while open, the card's order; `quick-page-keys` adds a click outside by

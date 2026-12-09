@@ -431,8 +431,7 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
                 &s,
             )?;
             // Only the pill takes the pointer: the room above a one-line pill (for more lines) and the glow are the
-            // page's (the window's shape; Windows' own look at the screen point is printed, but a parked window is
-            // off every screen, so it finds none of ours there).
+            // page's (the window's shape).
             let hit = &s["quick"]["window"]["hit"];
             check(
                 hit["shaped"] == true && hit["above_pill"] == false && hit["in_pill"] == true,
@@ -440,9 +439,16 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
                 &s,
             )?;
             println!(
-                "  the window at a point above the pill is the bar's: {}",
-                hit["from_point_above_is_bar"]
+                "  Windows' window at a point above the pill is the bar's: {}; at its middle: {}",
+                hit["from_point_above_is_bar"], hit["from_point_mid_is_bar"]
             );
+            // Windows' own hit test (it looks at parked windows too, seen 2026-12-09): the bar at the pill's middle,
+            // not above it.
+            check(
+                hit["from_point_mid_is_bar"] == true && hit["from_point_above_is_bar"] == false,
+                &format!("Windows' hit test finds the bar on the pill only ({hit})"),
+                &s,
+            )?;
         }
         if *mode == "both" {
             run.cmd(json!({"do": "type-here", "text": "Find this cheaper"}))?;

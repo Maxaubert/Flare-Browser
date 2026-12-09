@@ -1471,8 +1471,8 @@ impl Ctl {
 
     /// What of the bar's window takes the pointer (e2e): its shape's box (device px in the window), whether a point
     /// 20 logical px above the pill's top and the pill's middle are in its shape, and which window Windows finds at
-    /// the point above the pill on the screen (whether it is the bar's; a parked window is off every screen, so
-    /// Windows finds none of ours there).
+    /// the point above the pill and at its middle on the screen (whether it is the bar's: Windows' own hit test,
+    /// which looks at parked windows too).
     fn quick_hit_json(&self) -> serde_json::Value {
         let (Some(h), Some(w)) = (self.qwin.hwnd, self.qwin.window.as_ref()) else {
             return serde_json::Value::Null;
@@ -1502,22 +1502,26 @@ impl Ctl {
             GetWindowRgnBox(h as HWND, &raw mut b);
             (has, r.0, r.1, [b.left, b.top, b.right, b.bottom])
         };
-        let from_point = self.qwin.at.map(|at| {
-            // SAFETY: a plain query of the window at a point of the screen.
-            let found = unsafe {
-                WindowFromPoint(POINT {
-                    x: at.0 + cx,
-                    y: at.1 + above,
-                })
-            } as isize;
-            found == h
-        });
+        let is_bar_at = |y: i32| {
+            self.qwin.at.map(|at| {
+                // SAFETY: a plain query of the window at a point of the screen.
+                let found = unsafe {
+                    WindowFromPoint(POINT {
+                        x: at.0 + cx,
+                        y: at.1 + y,
+                    })
+                } as isize;
+                found == h
+            })
+        };
+        let (from_point, from_point_mid) = (is_bar_at(above), is_bar_at(mid));
         serde_json::json!({
             "shaped": has,
             "box": rbox,
             "above_pill": in_above,
             "in_pill": in_mid,
             "from_point_above_is_bar": from_point,
+            "from_point_mid_is_bar": from_point_mid,
         })
     }
 
