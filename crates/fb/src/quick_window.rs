@@ -348,13 +348,6 @@ impl QuickWin {
             .unwrap_or_default()
     }
 
-    /// The bar's window's scale (device px per logical px; 1 before it is made).
-    pub fn scale(&self) -> f32 {
-        self.window
-            .as_ref()
-            .map_or(1.0, |w| w.window().scale_factor())
-    }
-
     /// The bar's Slint window, for the e2e's keys while it is open.
     pub fn slint_window(&self) -> Option<&slint::Window> {
         self.window.as_ref().map(ComponentHandle::window)

@@ -28,8 +28,9 @@ use std::time::{Duration, Instant};
 use slint::ComponentHandle;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOP, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow,
+    GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, HWND_TOP,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SetWindowPos, ShowWindow,
 };
 
 use crate::{Ctl, with_ctl};
@@ -55,6 +56,8 @@ pub const SIZE: f32 = 52.0;
 pub const SMALL: f32 = 0.46;
 pub const BURST_TO: f32 = 5.0;
 const AT_CARD: f32 = 0.6;
+/// A rainbow dot wider than this (device px of radius) is painted in 2 x 2 blocks.
+const BIG: f32 = 120.0;
 /// How far in from the card's bottom-left corner the dot ends (logical px).
 pub const CARD_IN: f32 = 28.0;
 /// How far into the pinch the dot takes over (its 216 ms of 360: the bar's dot is fully lit and starts to shrink).
@@ -313,6 +316,14 @@ impl Dot {
         true
     }
 
+    /// Its home moved (the window moved, or the page area changed): the dot goes with it, except on its way to a card
+    /// (that glide starts from where it was).
+    pub fn follow(&mut self, at: (f32, f32)) {
+        if self.phase != Phase::ToCard {
+            self.at = at;
+        }
+    }
+
     /// The bar opens again: the dot goes at once, whatever it was doing.
     pub fn reopen(&mut self) -> bool {
         if self.phase == Phase::Idle {
@@ -420,6 +431,16 @@ impl Dot {
     }
 }
 
+/// The dot's home (device px) over the page area `page` (its screen box, device px) at `scale`: where the pinch ends,
+/// the page area's middle, the pill's foot above the page area's foot, one dot's half above that.
+pub fn home(page: (i32, i32, i32, i32), scale: f32) -> (f32, f32) {
+    let up = (crate::quick_window::FOOT + SIZE / 2.0) * scale;
+    (
+        page.0 as f32 + page.2 as f32 / 2.0,
+        (page.1 + page.3) as f32 - up,
+    )
+}
+
 /// A picture of the dot: its box on the screen (device px) and its pixels (premultiplied BGRA, top down).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
@@ -428,6 +449,25 @@ pub struct Picture {
     pub w: i32,
     pub h: i32,
     pub px: Vec<u8>,
+}
+
+/// `y.atan2(x)` to about 0.1 degree, several times cheaper (the burst paints some 300 000 pixels a frame).
+pub fn fast_atan2(y: f32, x: f32) -> f32 {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let (ax, ay) = (x.abs(), y.abs());
+    let a = ax.min(ay) / ax.max(ay).max(1e-20);
+    let s = a * a;
+    let mut r = ((-0.046_496_475 * s + 0.159_314_22) * s - 0.327_622_76) * s * a + a;
+    if ay > ax {
+        r = FRAC_PI_2 - r;
+    }
+    if x < 0.0 {
+        r = PI - r;
+    }
+    if y < 0.0 {
+        r = -r;
+    }
+    r
 }
 
 /// The colour of the turning colours at `deg` (0 at the top, clockwise), the turn `angle` taken off.
@@ -482,11 +522,15 @@ pub fn paint(l: &Look, scale: f32, clip: (i32, i32, i32, i32)) -> Option<Picture
     }
     let (w, h) = (x1 - x0, y1 - y0);
     let mut px = vec![0u8; (w * h * 4) as usize];
-    for yy in 0..h {
-        for xx in 0..w {
-            let dx = (x0 + xx) as f32 + 0.5 - l.x;
-            let dy = (y0 + yy) as f32 + 0.5 - l.y;
-            let d_dev = dx.hypot(dy);
+    // A big dot (the burst, up to some 650 device px across) is worked out once per 2 x 2 block: it grows fast and
+    // fades, so its edge two px soft is not seen, and a frame stays well inside the 16 ms step.
+    let block: i32 = if rr * scale > BIG { 2 } else { 1 };
+    for yy in (0..h).step_by(block as usize) {
+        for xx in (0..w).step_by(block as usize) {
+            let mid = block as f32 / 2.0;
+            let dx = (x0 + xx) as f32 + mid - l.x;
+            let dy = (y0 + yy) as f32 + mid - l.y;
+            let d_dev = (dx * dx + dy * dy).sqrt();
             let d = d_dev / scale;
             // Premultiplied colour, painted from the bottom up ("over").
             let mut out = [0.0_f32; 4];
@@ -506,21 +550,23 @@ pub fn paint(l: &Look, scale: f32, clip: (i32, i32, i32, i32)) -> Option<Picture
                 }
             }
             let rcov = (rr * scale - d_dev + 0.5).clamp(0.0, 1.0);
-            if halo_on && rcov < 1.0 {
+            if halo_on && rcov < 1.0 && d < halo_r + 4.0 * sigma {
                 let a = 1.0 / (1.0 + ((d - halo_r) * 1.6 / sigma).exp());
                 over(l.halo.rgb, a * l.halo.alpha * l.rainbow * (1.0 - rcov));
             }
             if rcov > 0.0 && l.rainbow > 0.0 {
-                let deg = dx.atan2(-dy).to_degrees();
+                let deg = fast_atan2(dx, -dy).to_degrees();
                 over(conic(deg, l.angle), rcov * l.rainbow);
             }
             let o = l.opacity.clamp(0.0, 1.0);
-            let i = ((yy * w + xx) * 4) as usize;
             let q = |v: f32| (v * o * 255.0).round().clamp(0.0, 255.0) as u8;
-            px[i] = q(out[2]);
-            px[i + 1] = q(out[1]);
-            px[i + 2] = q(out[0]);
-            px[i + 3] = q(out[3]);
+            let bgra = [q(out[2]), q(out[1]), q(out[0]), q(out[3])];
+            for by in yy..(yy + block).min(h) {
+                for bx in xx..(xx + block).min(w) {
+                    let i = ((by * w + bx) * 4) as usize;
+                    px[i..i + 4].copy_from_slice(&bgra);
+                }
+            }
         }
     }
     Some(Picture {
@@ -563,6 +609,7 @@ pub struct DotUi {
     frames: u64,
     last_box: Option<(i32, i32, i32, i32)>,
     frame_ms: f64,
+    frame_ms_max: f64,
     error: Option<String>,
     /// How many dots came, and the phases each went through (e2e: the last few).
     pub dots: u64,
@@ -580,6 +627,7 @@ impl DotUi {
             frames: 0,
             last_box: None,
             frame_ms: 0.0,
+            frame_ms_max: 0.0,
             error: None,
             dots: 0,
             seen: Vec::new(),
@@ -635,6 +683,7 @@ impl Ctl {
         let reduce = self.dot_reduce();
         self.qdot.dot.start(Instant::now(), at, armed, reduce);
         self.qdot.dots += 1;
+        self.qdot.frame_ms_max = 0.0;
         self.qdot.seen.clear();
         if self.qdot.hwnd.is_none() {
             self.qdot.hwnd = fb_win::layered::create_overlay(
@@ -653,15 +702,10 @@ impl Ctl {
         self.write_state();
     }
 
-    /// Where the dot comes (device px on the screen).
+    /// Where the dot sits (device px on the screen): where the pinch ends over the page area as it is now.
     fn quick_dot_home(&self) -> Option<(f32, f32)> {
-        let (x, y, w, h) = self.qwin.at?;
-        let scale = self.qwin.scale();
-        let foot = crate::quick_window::FOOT + SIZE / 2.0;
-        Some((
-            x as f32 + w as f32 / 2.0,
-            y as f32 + h as f32 - foot * scale,
-        ))
+        let app = self.app.upgrade()?;
+        Some(home(self.page_on_screen(&app), app.window().scale_factor()))
     }
 
     /// The dot's step timer runs while it moves (not for a still dot: its wait is looked at on the main tick).
@@ -694,7 +738,12 @@ impl Ctl {
 
     /// Draws the dot now (or hides its window once it is gone).
     fn quick_dot_frame(&mut self) {
-        let look = self.qdot.dot.step(Instant::now());
+        // It stays over the page area as the window moves or the page area changes (the sidebar, the terminal).
+        if let Some(at) = self.quick_dot_home() {
+            self.qdot.dot.follow(at);
+        }
+        let t0 = Instant::now();
+        let look = self.qdot.dot.step(t0);
         self.qdot.note();
         let Some(h) = self.qdot.hwnd else {
             return;
@@ -708,10 +757,10 @@ impl Ctl {
             self.quick_dot_hide();
             return;
         };
-        let t0 = Instant::now();
         let done =
             fb_win::layered::put_pixels(h, POINT { x: pic.x, y: pic.y }, pic.w, pic.h, &pic.px);
         self.qdot.frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.qdot.frame_ms_max = self.qdot.frame_ms_max.max(self.qdot.frame_ms);
         match done {
             Ok(()) => {
                 self.qdot.frames += 1;
@@ -737,21 +786,31 @@ impl Ctl {
         self.qdot.shown = false;
     }
 
-    /// The dot stays above the corner card (it goes into it) and the main window's other windows.
+    /// The dot stays above the corner card (it goes into it) and the main window's other windows. Only while one of
+    /// our windows is in front: raised with another app in front, it could come over that app.
     fn quick_dot_raise(&self) {
-        if let Some(h) = self.qdot.hwnd {
-            // SAFETY: our own overlay, moved in the order only, without activation.
-            unsafe {
-                SetWindowPos(
-                    h as HWND,
-                    HWND_TOP,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
+        let Some(h) = self.qdot.hwnd else {
+            return;
+        };
+        // SAFETY: plain queries of the window in front and its owner.
+        let ours = unsafe {
+            let front = GetForegroundWindow();
+            !front.is_null() && GetAncestor(front, GA_ROOTOWNER) as isize == self.hwnd
+        };
+        if !ours {
+            return;
+        }
+        // SAFETY: our own overlay, moved in the order only, without activation.
+        unsafe {
+            SetWindowPos(
+                h as HWND,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
         }
     }
 
@@ -831,6 +890,7 @@ impl Ctl {
             "frames": self.qdot.frames,
             "box": self.qdot.last_box.map(|b| [b.0, b.1, b.2, b.3]),
             "frame_ms": self.qdot.frame_ms,
+            "frame_ms_max": self.qdot.frame_ms_max,
             "error": self.qdot.error,
             "pointer_through": through,
             "dots": self.qdot.dots,
@@ -962,6 +1022,25 @@ mod tests {
     }
 
     #[test]
+    fn its_home_is_where_the_pinch_ends_and_it_follows_the_page_area() {
+        // The bar's window: centred on the page area, its foot on the page area's foot; the pinch's dot is 26 px
+        // above the foot plus half a dot.
+        let page = (100, 50, 1200, 900);
+        let bar = crate::quick_window::place(page, 1368, 365);
+        let at = home(page, 2.25);
+        assert!((at.0 - (bar.0 as f32 + 1368.0 / 2.0)).abs() <= 1.0);
+        assert!((at.1 - (950.0 - 52.0 * 2.25)).abs() < 1e-3);
+        let t0 = Instant::now();
+        let mut d = waiting(t0, true);
+        d.follow((10.0, 20.0));
+        assert_eq!(d.step(t0).map(|l| (l.x, l.y)), Some((10.0, 20.0)));
+        // On its way to a card it keeps its own path.
+        d.card(t0, Some((900.0, 700.0)));
+        d.follow((0.0, 0.0));
+        assert_eq!(d.at, (10.0, 20.0));
+    }
+
+    #[test]
     fn a_short_wait_runs_out_sooner() {
         let t0 = Instant::now();
         let mut d = Dot::new(t0);
@@ -1070,6 +1149,16 @@ mod tests {
         let mut gone = l;
         gone.opacity = 0.0;
         assert!(paint(&gone, 2.0, (0, 0, 2000, 2000)).is_none());
+    }
+
+    #[test]
+    fn the_cheap_angle_is_close_to_the_real_one() {
+        for i in 0..720 {
+            let a = (i as f32 * 0.5).to_radians();
+            let (y, x) = (a.sin() * 3.0, a.cos() * 3.0);
+            assert!((fast_atan2(y, x) - y.atan2(x)).abs() < 0.002, "{i}");
+        }
+        assert!((fast_atan2(0.0, 0.0)).abs() < 1e-6);
     }
 
     #[test]

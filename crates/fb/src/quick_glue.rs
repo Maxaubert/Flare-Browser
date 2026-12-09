@@ -598,11 +598,12 @@ impl Ctl {
             let pinch = matches!(sent, Some(Sent::Now { .. } | Sent::Held));
             let queued = matches!(sent, Some(Sent::Now { queued: true } | Sent::Held));
             self.quick_window_out(pinch, queued);
-            if pinch {
-                // The send dot follows the pinch and waits for Claude to start (`quick_dot.rs`). A text queued
-                // behind a turn that runs takes no events of that turn for its own.
-                self.quick_dot_sent(!self.helper.turn_on);
-            }
+        }
+        if matches!(sent, Some(Sent::Now { .. } | Sent::Held)) {
+            // The send dot follows the pinch (or comes at once with no motion, where the bar closes at once) and
+            // waits for Claude to start (`quick_dot.rs`). A text queued behind a turn that runs takes no events of
+            // that turn for its own.
+            self.quick_dot_sent(!self.helper.turn_on);
         }
         if sent.is_some() {
             self.quick_give_keys(had_keys);

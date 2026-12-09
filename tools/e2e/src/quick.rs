@@ -849,6 +849,10 @@ fn send_dot(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &s,
     )?;
     let s = run.wait_for("the dot gone into the glow", WAIT, |s| dot_gone(s, "work"))?;
+    println!(
+        "  the dot's costliest frame (the burst): {} ms",
+        dot(&s)["frame_ms_max"]
+    );
     check(
         dot(&s)["seen"]
             .as_array()

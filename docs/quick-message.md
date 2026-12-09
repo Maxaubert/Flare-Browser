@@ -173,7 +173,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     window and made at the first send (`fb_win::layered::create_overlay`: click-through, never activated, off the
     taskbar), and put on the screen every 16 ms with `UpdateLayeredWindow`; the picture is clipped to the page area.
     Not Slint: the software renderer has no conic gradient or blur, and the endings go far outside the bar's window.
-    A frame of the waiting dot is about 90 x 90 device px at 2.25 scale and costs about 0.3 ms.
+    A frame of the waiting dot is about 90 x 90 device px at 2.25 scale and costs about 0.3 to 1.5 ms (painted and
+    put); the burst's, up to some 650 px across, worked out per 2 x 2 block once the dot is over 120 px in radius,
+    at most about 5 ms (14 to 20 ms before the blocks, on a busy PC).
   - It stays until Claude starts on the message, whichever comes first:
     - Claude's first browser action in the turn, the same signal that lights the work glow (the helper's first request
       that is not quiet, `helper_host.rs`): it bursts out into the glow, to 5 times its size as it fades (560 ms). With
@@ -183,13 +185,15 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       rises in. The card itself shows at once (a clean hand-off; the mockup's card growing out of the dot as a circle
       is not done: the card is its own window).
     - The turn ends with no card (the stop hook of a turn that was not the bar's, an idle prompt, Escape in the
-      terminal), or 60 s pass (`WAIT_MAX`): it fades (260 ms).
+      terminal, the session's shell ending), or 60 s pass (`WAIT_MAX`): it fades (260 ms).
     - The bar opens again (its key): the dot goes at once.
   - A text queued behind a turn that runs ("Queued") would otherwise take that turn's actions, card and end for its
-    own: its dot is armed only once the prompt hook says its own prompt began a turn, and its 60 s count from there.
+    own: its dot is armed only once the prompt hook says its own prompt began a turn. Its 60 s count from the send
+    and start again at the arming, so a text queued behind a turn of more than 60 s loses its dot before its turn.
     A text held while a session starts is armed at once (no other turn runs).
   - It never takes the keys or a click: the page under it stays live. It hides with the main window when it is
-    minimised (an owned window).
+    minimised (an owned window), and goes with the page area as the window moves or the page area changes (its
+    place is read again at each frame). It is raised over the card only while one of our windows is in front.
   - Without Windows' animation effects (`Motion.reduce`; there is no pinch then): a still rainbow dot at the bar's
     middle that goes at once on any ending.
 - Its key toggles it (Max, 2026-12-09: "make sure ctrl space closes the bar as well as opening it"): pressed while
@@ -521,7 +525,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 - The send dot (2.2) is not seen on a screen yet (the e2e runs parked: its frames are put off every screen). To
   check by eye with the next build: the hand-over from the pinch has no jump, the colours and the halo match the
   mockup's variant 5, the burst into the glow and the glide to the card. The armed rule for a queued text rests on
-  the prompt hook; a session without it (an older shim) has its queued dot wait the full 60 s. The session's shell
-  ending does not end the dot (its 60 s do).
+  the prompt hook; a session without it (an older shim) has its queued dot wait the full 60 s. Not tested above the
+  state machine: the path without animation effects (the e2e never sets `Motion.reduce`; its unit tests cover it),
+  and the dot following a moved window or a changed page area (its home is read from the page area at each frame).
 - Claude sessions started before this build do not know `show_card` until restarted (the hook note still asks for
   it, the tool just is not there): those turns use the Stop-hook fallback card.
