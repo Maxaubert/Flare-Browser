@@ -1955,6 +1955,14 @@ Scope:
   `PostToolUse` on `AskUserQuestion`, `Notification` and `PermissionRequest` hooks.
 - The corner card (`card_glue.rs`, `card_body.rs`, `ui/card.slint`): gist, full with a reply field, question with
   keycap picks and Other, notices.
+- After Max's second try (2026-12-09: "dont have a x to close button ... disappear automatically after 15 seconds and
+  clicking it makes it disappear ... make that length adjustable or turn it off ... the open animation doesnt look
+  nice ... id like it to be more responsive"): no close button on any card; a click on a card that is not on a button
+  closes it (not the full reply); a reply goes after the time on the settings page's new "Quick message" card (Off,
+  5, 10, 15, 30, 60 s; default 15 s; `settings.json` `quick_message.card_close_s`, any whole 0 to 600 by hand), the
+  time stopping while the pointer is over the card. The card rises 10 px and fades in (180 ms, ease-out) and fades out
+  (120 ms) by its window's alpha, its window is made ahead a second after the start, and the bar's unfold waits for
+  the still's cover to go (it played under it) with a softer curve and a 10 px rise. Times in quick-message.md 2.6.
 - E2E: `quick-face-look`, `backdrop-blur`, `quick-bar`, `quick-send` (a Node stand-in for the AI tool),
   `quick-card`, `quick-page-keys` (hidden desktop: keys posted into the engine's window on a page that traps every Ctrl
   key, a frame from another site, the posted hot key, a click on the terminal's body that syncs the key away and the
@@ -1968,7 +1976,7 @@ Changes from the spec (each is in the commits):
 - The Read all fill is solid #8f73ff with a plain gloss bar (no gradient in a rounded box); the excited face's glow is
   a second, larger star at low opacity; the sparkles grow and fade but do not rotate. The look test is an e2e-only panel.
 - The card window is opaque with Windows' 8 px round corners (the software renderer presents with no alpha); no outer
-  glow, no DWM border. The x sits under the face. A click on the page is read from the left button's state on the
+  glow, no DWM border. No x (Max, 2026-12-09): a click on the card closes it. A click on the page is read from the left button's state on the
   50 ms tick (the page's own focus event would close new cards). Only the first question shows; picks work for one
   single-choice question with under 9 options, once per card, and only once the picker's keys are confirmed on a live
   Claude Code (`PICKER_KEYS_CONFIRMED`, false for now: the card shows Open terminal only). Question cards and cards
@@ -1987,7 +1995,11 @@ Tests:
   separate CR; a second text at once; a bare shell gets the card and nothing; a prompt with bracketed paste on and no
   session gets "not connected" and nothing), `quick-card` (gist at the corner over the live page, Read all at most
   70 % high, a page click, a question card with no picks while its keys are unconfirmed, the waiting refusal, a reply
-  from the full card, the notice and its button). The stand-ins start the build's own `--helper-mcp`.
+  from the full card, the notice and its button), `quick-card-time` (1 s set by hand: a reply comes in, goes by its
+  time and fades before its window hides; a question and a permission notice stay past it and go on a click, the
+  question's wait kept; Off saved from the settings card keeps a reply until a click; the window made ahead). The
+  stand-ins start the build's own `--helper-mcp`. Unit: `quick_prefs` (the card's time, its fallbacks, the shared
+  object), `card_glue` (what goes by time, the motion curves, the settings line, no close button), `quick_stamps`.
 
 Known gaps:
 - The registered hot key is not driven end to end: its plan, `combo_of`, `RegisterHotKey` with its flags on a

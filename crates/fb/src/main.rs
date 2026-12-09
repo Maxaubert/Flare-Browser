@@ -301,9 +301,15 @@ fn window_attributes(
     } else {
         attributes
     };
-    // The corner card (`card_glue`): shown without activation, no taskbar button.
+    // The corner card (`card_glue`): shown without activation, no taskbar button, born off every screen (it is made
+    // ahead of its first card and placed when it shows).
     let attributes = if card_glue::take_card_next() {
-        attributes.with_active(false).with_skip_taskbar(true)
+        attributes
+            .with_active(false)
+            .with_skip_taskbar(true)
+            .with_position(slint::winit_030::winit::dpi::PhysicalPosition::new(
+                -32000, -32000,
+            ))
     } else {
         attributes
     };
@@ -1539,6 +1545,9 @@ impl Ctl {
             c.close();
             self.note_cover(shown, why, facts);
             self.cover_timer.stop();
+            if let Some(app) = self.app.upgrade() {
+                app.set_page_bare(true);
+            }
         }
     }
 
@@ -1771,6 +1780,7 @@ impl Ctl {
             repaint_page_area(&app);
         }
         app.set_show_still(show_still);
+        app.set_page_bare(self.cover.is_none());
         app.set_omni_open(v.omni);
         self.show_quick(&app, v.quick);
         self.stamp_bar();
@@ -1782,6 +1792,7 @@ impl Ctl {
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
+        self.show_card_close(&app, v.settings_open);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -2230,6 +2241,7 @@ impl Ctl {
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
         state["settings"]["quick_key"] = self.quick_key_json(&app);
         // The Backgrounds card as the page shows it, and the blurred stills made.
+        state["settings"]["card_close"] = self.card_close_json(&app);
         state["settings"]["backdrop"] = serde_json::json!({
             "search": app.get_search_backdrop(),
             "quick": app.get_quick_backdrop(),
@@ -2866,6 +2878,7 @@ impl Ctl {
                 self.set_term_start(index);
             }
             Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
+            Cmd::CardClose(index) => self.set_card_close(index),
             Cmd::Card { method, params } => {
                 let done = match method.as_str() {
                     "card" => self.helper_card(&params),
@@ -4086,6 +4099,7 @@ fn wire_settings(app: &AppWindow) {
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
+    app.on_card_close_picked(|i| with_ctl(move |c| c.set_card_close(i)));
     app.on_command_edited(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.set_term_custom(&t))
@@ -4474,7 +4488,7 @@ fn start(
         omni_timer: slint::Timer::default(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
-        card: card_glue::CardUi::new(),
+        card: card_glue::CardUi::new(profile),
         front: None,
         cmd_done: 0,
         store,

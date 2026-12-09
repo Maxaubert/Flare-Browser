@@ -10,11 +10,13 @@
 //   types the option's number into the terminal. "Other" opens a field.
 // - Notice: a refused send or a prompt that waits, with one button.
 //
+// No card has a close button (Max, 2026-12-09): a click on it anywhere but on a button closes it (`clicked`), except the
+// full reply, whose text and field take clicks (a click outside it or Escape closes it).
+//
 // The window is opaque with the system's round corners (the software renderer presents with no alpha), so the ring
 // runs at that radius and there is no glow around it. The rest of the look is the mockup's.
 import { Theme, Px, Motion } from "theme.slint";
 import { Mood, Face, ReadAllButton } from "faces.slint";
-import { Glyphs } from "glyphs.slint";
 
 export struct CardRow { cells: [string] }
 
@@ -37,6 +39,7 @@ export struct CardBlock {
 
 export global CardLook {
     out property <color> ground: #1c1c1b;
+    out property <color> ground-alt: #1c1c1c;
     // The system's round corners (`fb_win::dwm::set_round_corners`): the ring follows them.
     out property <length> r: 8px;
     out property <length> ring: 1.5px;
@@ -72,34 +75,6 @@ component CardRing inherits Rectangle {
     }
     Rectangle { x: 0; y: root.r; width: root.t; height: root.mid-h; background: CardLook.left; }
     Rectangle { x: root.width - root.t; y: root.r; width: root.t; height: root.mid-h; background: CardLook.right; }
-}
-
-// A small icon button (the card's x).
-component IconButton inherits Rectangle {
-    in property <string> icon: Glyphs.close;
-    in property <string> label: "Close";
-    callback clicked();
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
-    background: ta.has-hover ? Theme.hover-hi : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-    Path {
-        width: 14px;
-        height: 14px;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: root.icon;
-        stroke: ta.has-hover ? Theme.text : Theme.dim;
-        stroke-width: 1.8px;
-        fill: transparent;
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
 }
 
 // A pill button with a label (a notice's one button).
@@ -354,7 +329,11 @@ export component CardWindow inherits Window {
     changed scale => { Px.scale = root.scale; }
     init => { Px.scale = root.scale; }
 
+    // Escape, and a click on the card that is not on a button.
     callback dismiss();
+    callback clicked();
+    // Bumped by the window to draw all of it again (its alpha style came or went).
+    in property <int> repaint;
     callback read-all();
     callback act();
     callback pick(int);
@@ -391,7 +370,21 @@ export component CardWindow inherits Window {
             reject
         }
 
-        // Gist and notice: the face top right, the x under it.
+        // The whole window, drawn again when `repaint` changes (two all but equal colours, so the change is seen).
+        Rectangle {
+            width: root.width;
+            height: root.height;
+            background: Math.mod(root.repaint, 2) == 0 ? CardLook.ground : CardLook.ground-alt;
+        }
+        // A click anywhere that no button takes closes the card (not the full reply).
+        TouchArea {
+            width: root.width;
+            height: root.height;
+            enabled: root.mode != 1;
+            clicked => { root.clicked(); }
+        }
+
+        // Gist and notice: the face top right.
         Rectangle {
             visible: root.mode == 0 || root.mode == 3;
             gist-lay := VerticalLayout {
@@ -441,11 +434,6 @@ export component CardWindow inherits Window {
                 mood: root.mood;
                 size: 28px;
             }
-            IconButton {
-                x: parent.width - 12px - self.width;
-                y: 42px;
-                clicked => { root.dismiss(); }
-            }
         }
 
         // Full: the whole reply, scrolled, and the reply field.
@@ -472,12 +460,6 @@ export component CardWindow inherits Window {
                         color: Theme.text;
                         vertical-alignment: center;
                         overflow: elide;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        IconButton {
-                            clicked => { root.dismiss(); }
-                        }
                     }
                 }
                 body := Flickable {
@@ -571,12 +553,6 @@ export component CardWindow inherits Window {
                         color: Theme.dim;
                         vertical-alignment: center;
                         overflow: elide;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        IconButton {
-                            clicked => { root.dismiss(); }
-                        }
                     }
                 }
                 Text {

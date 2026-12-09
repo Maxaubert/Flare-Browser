@@ -296,6 +296,11 @@ export component AppWindow inherits Window {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
+    // The Quick message card (General): how long a reply's corner card stays (see SettingsPage).
+    in property <int> card-close: 3;
+    in property <string> card-close-line;
+    in property <bool> card-close-error;
+    callback card-close-picked(int);
     // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the title
     // bar's cog.
     callback settings-section(int);
@@ -501,6 +506,9 @@ export component AppWindow inherits Window {
     in property <length> split-box-h;
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
+    // No still's cover is over the page area (`still_cover`): what the window draws there can be seen. The quick bar's
+    // unfold waits for it, so none of the motion plays under the cover.
+    in property <bool> page-bare: true;
     in property <image> still;
     in property <bool> has-still;
     // Counts the redraws of the page area asked for after the view hid (PR 15).
@@ -1029,6 +1037,10 @@ export component AppWindow inherits Window {
                         backdrop-note: root.backdrop-note;
                         search-backdrop-picked(i) => { root.search-backdrop-picked(i); }
                         quick-backdrop-picked(i) => { root.quick-backdrop-picked(i); }
+                        card-close: root.card-close;
+                        card-close-line: root.card-close-line;
+                        card-close-error: root.card-close-error;
+                        card-close-picked(i) => { root.card-close-picked(i); }
                         helper-actions: root.helper-actions;
                         helper-actions-toggled => { root.helper-actions-toggled(); }
                         helper-glow: root.helper-glow;
@@ -1131,7 +1143,7 @@ export component AppWindow inherits Window {
             open: root.quick-open;
             sent: root.quick-sent;
             label: root.quick-label;
-            covered: root.show-still;
+            covered: root.show-still && root.page-bare;
             backdrop: root.quick-backdrop;
             dim-x: page.absolute-position.x;
             dim-y: page.absolute-position.y;

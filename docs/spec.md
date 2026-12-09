@@ -152,7 +152,9 @@ Toolchain, copied from Flare: Rust 1.99 (`rust-toolchain.toml`), Slint 1.18.1, `
     the bar, and its note then asks Claude for `show_card` (mood, title, verdict, a small table, a markdown body);
     a bar turn that ends with no card gets one from the stop hook's last message. Replies, questions (keycap picks
     typed into the picker, once its keys are confirmed live; until then Open terminal) and "Claude needs you" notices show in a corner card: its own Slint window owned by the
-    main window, at the page area's bottom right, over the live page, shown without activation (`card_glue.rs`).
+    main window, at the page area's bottom right, over the live page, shown without activation (`card_glue.rs`). It
+    has no close button: a click on it closes it, and a reply goes by itself after the settings page's time (15 s by
+    default, or Off).
   - The pipe closes at the quit, after the shells end.
 
 ### 4.3 Chromium switches

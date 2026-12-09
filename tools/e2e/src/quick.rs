@@ -13,6 +13,8 @@
 //!   (see [`send`]).
 //! - `quick-card`: the corner card: a gist, Read all, a click on the page, a question's pick, a reply, a notice (see
 //!   [`card`]).
+//! - `quick-card-time`: the card goes by a click or by its time, never a question or a card with a button; Off keeps
+//!   it (see [`card_time`]).
 
 use std::time::{Duration, Instant};
 
@@ -931,6 +933,176 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
         "the card went with its button",
         &s,
     )?;
+    check_park(&s)?;
+    run.quit()
+}
+
+/// A short reply, as `show_card` sends it.
+fn short_reply(title: &str) -> Value {
+    json!({"mood": "happy", "title": title, "verdict": "Done."})
+}
+
+/// `quick-card-time` (Max, 2026-12-09: no close button; a reply goes by itself after 15 s, a click on it closes it,
+/// the time can be changed or turned off): with `settings.json` setting 1 s by hand (no choice of the page, so none
+/// is lit and the line says where it came from), a reply's card comes in (its motion), then goes by its time and fades
+/// out before its window hides. A question and a "Claude needs you" notice stay past the time (they wait for an
+/// answer) and go on a click on them, the question's wait kept. Off on the settings card (saved) keeps a reply past
+/// the time; a click on it closes it. The card's window was made ahead, so the first card only shows it (its timing
+/// is printed).
+pub fn card_time(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
+        std::fs::write(
+            p.join("settings.json"),
+            json!({"quick_message": {"card_close_s": 1}}).to_string(),
+        )
+    })?;
+    let s = run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    check_park(&s)?;
+    let c = &s["settings"]["card_close"];
+    check(
+        c["secs"] == 1
+            && c["chosen"] == -1
+            && c["line"]
+                .as_str()
+                .is_some_and(|l| l.contains("1 s (set in settings.json)")),
+        &format!("the time set by hand is read ({c})"),
+        &s,
+    )?;
+    // The window is made ahead, out of sight, a second after the start.
+    let s = run.wait_for("the card's window made ahead", WAIT, |s| {
+        s["card"]["window"]["visible"] == false
+    })?;
+    check(
+        s["card"]["shown"] == false
+            && s["card"]["window"]["problems"]
+                .as_array()
+                .is_some_and(Vec::is_empty),
+        &format!("made ahead, hidden and parked ({})", s["card"]["window"]),
+        &s,
+    )?;
+
+    // A reply: it comes in, then goes by its time and fades out.
+    let t0 = Instant::now();
+    let s =
+        run.cmd(json!({"do": "card", "method": "card", "params": short_reply("One second")}))?;
+    check(
+        s["card"]["shown"] == true && s["card"]["motion"] == "in",
+        &format!(
+            "the card comes in ({}, {})",
+            s["card"]["motion"], s["card"]["alpha"]
+        ),
+        &s,
+    )?;
+    let s = run.wait_for("the card still, in its place", WAIT, |s| {
+        s["card"]["motion"] == "still" && s["card"]["shown"] == true
+    })?;
+    println!(
+        "  the card's show took {} (made ahead)",
+        s["card"]["timing"]["steps"]
+    );
+    check(
+        s["card"]["timing"]["steps"].get("made").is_none()
+            && s["card"]["window"]["visible"] == true,
+        "no window was made for it, it only showed",
+        &s,
+    )?;
+    let s = run.wait_for("the card gone by its time", WAIT, |s| {
+        s["card"]["shown"] == false
+    })?;
+    let after = t0.elapsed();
+    check(
+        after >= Duration::from_millis(900) && s["quick"]["card"].is_null(),
+        &format!("it went after its second ({after:?})"),
+        &s,
+    )?;
+    let s = run.wait_for("its window hidden after the fade", WAIT, |s| {
+        s["card"]["window"]["visible"] == false && s["card"]["motion"] == "still"
+    })?;
+    check(
+        s["card"]["alpha"].is_null(),
+        "no longer layered once hidden",
+        &s,
+    )?;
+
+    // A question stays past the time; a click on it closes it, and the wait for its answer stays.
+    run.cmd(json!({"do": "card", "method": "question", "params": {"phase": "open", "questions": [{
+        "question": "Which one?", "header": "Pick", "multiSelect": false,
+        "options": [{"label": "A", "description": ""}, {"label": "B (Recommended)", "description": ""}]
+    }]}}))?;
+    std::thread::sleep(Duration::from_millis(1800));
+    let s = fresh_state(&mut run)?;
+    check(
+        s["card"]["shown"] == true && s["quick"]["card"]["kind"] == "question",
+        "a question stays past the time",
+        &s,
+    )?;
+    let s = run.cmd(json!({"do": "card-press", "what": "click"}))?;
+    check(
+        s["card"]["shown"] == false && s["quick"]["waiting"] == true,
+        "a click closed the question; its menu still waits",
+        &s,
+    )?;
+    run.cmd(json!({"do": "card", "method": "question", "params": {"phase": "done"}}))?;
+
+    // "Claude needs you" stays past the time too.
+    run.cmd(json!({"do": "card", "method": "notice", "params": {
+        "kind": "permission_prompt", "message": "Claude needs your permission to use Bash"
+    }}))?;
+    std::thread::sleep(Duration::from_millis(1800));
+    let s = fresh_state(&mut run)?;
+    check(
+        s["card"]["shown"] == true && card_title(&s) == "Claude needs you",
+        "a permission notice stays past the time",
+        &s,
+    )?;
+    let s = run.cmd(json!({"do": "card-press", "what": "click"}))?;
+    check(s["card"]["shown"] == false, "a click closed the notice", &s)?;
+
+    // Off: a reply stays until it is clicked.
+    let s = run.cmd(json!({"do": "card-close", "index": 0}))?;
+    let c = &s["settings"]["card_close"];
+    check(
+        c["secs"] == 0 && c["chosen"] == 0 && c["error"] == false,
+        &format!("Off is picked ({c})"),
+        &s,
+    )?;
+    let saved = std::fs::read_to_string(run.profile().join("settings.json"))
+        .map_err(|e| format!("settings.json: {e}"))?;
+    let saved: Value = serde_json::from_str(&saved).map_err(|e| format!("settings.json: {e}"))?;
+    check(
+        saved["quick_message"]["card_close_s"] == 0,
+        &format!("Off is saved ({saved})"),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card", "method": "card", "params": short_reply("Stays")}))?;
+    std::thread::sleep(Duration::from_millis(2200));
+    let s = fresh_state(&mut run)?;
+    check(
+        s["card"]["shown"] == true && card_title(&s) == "Stays",
+        "with Off the reply stays",
+        &s,
+    )?;
+    let s = run.cmd(json!({"do": "card-press", "what": "click"}))?;
+    check(
+        s["card"]["shown"] == false && s["card"]["motion"] == "out",
+        &format!(
+            "a click on it closes it, with its fade ({})",
+            s["card"]["motion"]
+        ),
+        &s,
+    )?;
+    // Back to the default 15 s, saved.
+    let s = run.cmd(json!({"do": "card-close", "index": 3}))?;
+    check(
+        s["settings"]["card_close"]["secs"] == 15 && s["settings"]["card_close"]["chosen"] == 3,
+        "15 s is picked again",
+        &s,
+    )?;
+    let s = run.wait_for("the window hidden", WAIT, |s| {
+        s["card"]["window"]["visible"] == false
+    })?;
     check_park(&s)?;
     run.quit()
 }
