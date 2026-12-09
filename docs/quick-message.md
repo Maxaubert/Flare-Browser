@@ -282,8 +282,15 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   keys 4 to 15 ms). The open's motion ends at 200 to 220 ms. With Blur and Both the blurred still comes under the
   bar at 43 to 75 ms and the view hides at 96 to 128 ms, behind the bar already shown. A key in the first 0.6 s
   after the start (before the window is made ahead) shows the bar once its window is styled: 51 ms in the one run
-  that did it. Not measured on a screen (nothing composes on the hidden desktop either): when the compositor puts
-  the frame up after `UpdateLayeredWindow`, about one refresh.
+  that did it (the time now counts from the key, the window's making included). The numbers run from the key's
+  handler to `UpdateLayeredWindow` and `ShowWindow` returning: the key's way to the app (the hot key's message, or
+  the engine's accelerator hook) is not in them. Not measured on a screen (nothing composes on the hidden desktop
+  either): when the compositor puts the frame up after `UpdateLayeredWindow`, about one refresh.
+- After the open, a frame goes up when the Slint window asks to be drawn (winit's `RedrawRequested`: typing, the
+  caret's blink, the pill growing a line). `quick-bar` checks that the picture last put on the screen is what Slint
+  draws now after typing 5 lines (`quick-snapshot`'s `on_screen`), parked and on the hidden desktop. With Blur and
+  Both, the still's cover and the click guard come over the page after the bar showed; the dim, the bar's window and
+  its picture are raised over each, and `quick-bar` checks the order then (`raised_over`).
 
 ## 3. Plan (one PR, in this order)
 

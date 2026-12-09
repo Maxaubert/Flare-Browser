@@ -33,8 +33,8 @@ use std::time::{Duration, Instant};
 use slint::ComponentHandle;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_TOP,
-    IsWindowVisible, LWA_ALPHA, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
+    HWND_TOP, IsWindowVisible, LWA_ALPHA, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
@@ -76,8 +76,16 @@ static QUICK_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// Whether the window being made is the bar's: it is born hidden from the taskbar, inactive, off every screen.
 pub(crate) fn take_quick_next() -> bool {
-    QUICK_NEXT.swap(false, std::sync::atomic::Ordering::Relaxed)
+    let mine = QUICK_NEXT.swap(false, std::sync::atomic::Ordering::Relaxed);
+    if mine {
+        QUICK_BORN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    mine
 }
+
+/// How many windows the attributes hook made as the bar's (e2e: its window is born hidden from the taskbar,
+/// inactive, off every screen).
+static QUICK_BORN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// How far the open has come, as `QuickBar` draws it: the pill's share of its full width (0: still a dot), the dot's
 /// size (a share of the pill's height) and its light, the pill's opacity and its content's.
@@ -213,6 +221,11 @@ pub struct QuickWin {
     /// How the bar last left (`cancel` or `pinch`), and how often it was opened again on its way out (e2e).
     last_out: &'static str,
     reopens: u64,
+    /// The last picture put on the screen (a hash, e2e).
+    last_hash: u64,
+    /// After the last raise over the still's cover or the click guard: whether the picture, the bar's window and the
+    /// dim are above them, in that order (e2e).
+    raised_over: Option<bool>,
     /// The bar opened before its window was styled: it shows once it is.
     open_waits: bool,
 }
@@ -248,6 +261,8 @@ impl QuickWin {
             away: false,
             last_out: "",
             reopens: 0,
+            last_hash: 0,
+            raised_over: None,
             open_waits: false,
         }
     }
@@ -293,6 +308,14 @@ fn take_keys(h: isize) {
     }
 }
 
+/// A hash of a picture's bytes (the e2e compares what is on the screen with what Slint draws now).
+fn picture_hash(px: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    px.hash(&mut h);
+    h.finish()
+}
+
 /// A mouse button is down now (the left, the right or the middle one).
 fn button_down() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -308,10 +331,24 @@ fn button_down() -> bool {
 fn copy_theme(app: &crate::AppWindow, w: &QuickWindow) {
     let a = app.global::<crate::Theme>();
     let t = w.global::<crate::Theme>();
+    t.set_ground(a.get_ground());
     t.set_text(a.get_text());
+    t.set_text_soft(a.get_text_soft());
+    t.set_icon(a.get_icon());
     t.set_dim(a.get_dim());
+    t.set_dim2(a.get_dim2());
     t.set_hover(a.get_hover());
+    t.set_hover_hi(a.get_hover_hi());
+    t.set_divider(a.get_divider());
+    t.set_accent(a.get_accent());
+    t.set_accent_hi(a.get_accent_hi());
+    t.set_title(a.get_title());
+    t.set_ground_solid(a.get_ground_solid());
+    t.set_side(a.get_side());
     t.set_side_flat(a.get_side_flat());
+    t.set_field(a.get_field());
+    w.global::<crate::Motion>()
+        .set_reduce(app.global::<crate::Motion>().get_reduce());
 }
 
 impl Ctl {
@@ -470,6 +507,7 @@ impl Ctl {
         };
         let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let px = premultiplied_bgra(shot.as_bytes());
+        let hash = picture_hash(&px);
         let p = crate::page_rect(&app);
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: a plain query on our own window.
@@ -502,6 +540,7 @@ impl Ctl {
             Ok(()) => {
                 self.qwin.at = Some(at);
                 self.qwin.presents += 1;
+                self.qwin.last_hash = hash;
                 self.qwin.presents_open += 1;
                 self.qwin.present_error = None;
                 true
@@ -554,6 +593,10 @@ impl Ctl {
     /// The bar opens (`fresh`: it was closed or going; its field empty) or its field takes the keys back (`fresh`
     /// false: the take-back). Its first frame goes to the screen here, in the key's own turn.
     pub(crate) fn open_quick_window(&mut self, fresh: bool) {
+        if fresh {
+            // From the key: a window still to be made counts.
+            self.quick.stamps.start(Instant::now());
+        }
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -564,7 +607,6 @@ impl Ctl {
         }
         self.style_quick_window();
         if fresh {
-            self.quick.stamps.start(Instant::now());
             self.qwin.take_backs = 0;
             self.qwin.presents_open = 0;
             self.qwin.dims = self.backdrop.prefs.quick.dims();
@@ -832,16 +874,18 @@ impl Ctl {
         }
     }
 
-    /// The still's cover went over the page area (Blur, Both): the bar and its dim go above it.
+    /// The still's cover or the click guard went over the page area (Blur, Both): the dim, the bar's window and its
+    /// picture go above it, in that order, each raised to the top of this app's windows without activation.
     pub(crate) fn raise_quick_window(&mut self) {
         let Some(h) = self.qwin.hwnd.filter(|_| self.qwin.shown) else {
             return;
         };
-        // SAFETY: our own windows, raised among this app's windows without activation.
-        unsafe {
-            if let Some(d) = self.qwin.dim.filter(|_| self.qwin.dims) {
+        let dim = self.qwin.dim.filter(|_| self.qwin.dims);
+        for w in [dim, Some(h), self.qwin.pixels].into_iter().flatten() {
+            // SAFETY: our own window, raised without activation.
+            unsafe {
                 SetWindowPos(
-                    d as HWND,
+                    w as HWND,
                     HWND_TOP,
                     0,
                     0,
@@ -850,18 +894,21 @@ impl Ctl {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                 );
             }
-            SetWindowPos(
-                h as HWND,
-                HWND_TOP,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            );
         }
+        let z = self.quick_z_order();
+        let at = |k: &str| z[k].as_u64();
+        let above = |a: Option<u64>, b: Option<u64>| {
+            b.is_none() || matches!((a, b), (Some(a), Some(b)) if a < b)
+        };
+        let under = [at("cover"), at("guard")];
+        self.qwin.raised_over = Some(
+            above(at("picture"), at("bar"))
+                && under
+                    .iter()
+                    .all(|&u| above(at("bar"), u) && (dim.is_none() || above(at("dim"), u)))
+                && (dim.is_none() || above(at("bar"), at("dim"))),
+        );
     }
-
     /// The main window moved or changed its size: the open bar follows the page area.
     pub(crate) fn place_quick_window(&mut self) {
         if !self.qwin.shown {
@@ -981,6 +1028,34 @@ impl Ctl {
         }
     }
 
+    /// The order of the windows over the page (e2e): the bar's picture, its window, the dim, the still's cover and the
+    /// click guard, each its place among the screen's windows (0: the top; null: none or hidden).
+    fn quick_z_order(&self) -> serde_json::Value {
+        let place = |h: Option<isize>| -> Option<u32> {
+            let h = h?;
+            // SAFETY: plain queries on window handles; the walk ends at the top (a null window) or the cap.
+            unsafe {
+                if IsWindowVisible(h as HWND) == 0 {
+                    return None;
+                }
+                let mut w = GetWindow(h as HWND, GW_HWNDPREV);
+                let mut n = 0u32;
+                while !w.is_null() && n < 4096 {
+                    n += 1;
+                    w = GetWindow(w, GW_HWNDPREV);
+                }
+                Some(n)
+            }
+        };
+        serde_json::json!({
+            "picture": place(self.qwin.pixels),
+            "bar": place(self.qwin.hwnd),
+            "dim": place(self.qwin.dim),
+            "cover": place(self.cover.as_ref().map(crate::still_cover::Cover::hwnd)),
+            "guard": place(self.click_guard.as_ref().map(crate::click_guard::ClickGuard::hwnd)),
+        })
+    }
+
     /// The e2e state's part of the bar's window.
     pub(crate) fn quick_window_json(&self) -> serde_json::Value {
         let window = self.qwin.hwnd.map(|h| {
@@ -1017,6 +1092,9 @@ impl Ctl {
             "at": self.qwin.at.map(|r| [r.0, r.1, r.2, r.3]),
             "size": [self.qwin.size.0, self.qwin.size.1],
             "presents": self.qwin.presents,
+            "raised_over": self.qwin.raised_over,
+            "born_hooked": QUICK_BORN.load(std::sync::atomic::Ordering::Relaxed),
+            "z": self.quick_z_order(),
             "last_out": self.qwin.last_out,
             "reopens": self.qwin.reopens,
             "presents_open": self.qwin.presents_open,
@@ -1054,6 +1132,10 @@ impl Ctl {
             );
             v["corner_alpha"] = serde_json::json!(alpha_at(1.0, 1.0));
             v["pill_alpha"] = serde_json::json!(alpha_at(mid.0, mid.1));
+            // What Slint draws now is what was last put on the screen (its text, its caret).
+            v["on_screen"] = serde_json::json!(
+                picture_hash(&premultiplied_bgra(shot.as_bytes())) == self.qwin.last_hash
+            );
         }
         v
     }

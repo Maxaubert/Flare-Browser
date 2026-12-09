@@ -1233,6 +1233,8 @@ impl Ctl {
         match click_guard::ClickGuard::show(self.hwnd, area) {
             Ok(g) => {
                 self.click_guard = Some(g);
+                // The quick bar (Blur, Both) stays over the guard.
+                self.raise_quick_window();
                 self.write_state();
             }
             Err(why) => log::warn!("the page area's click guard could not show: {why}"),

@@ -305,9 +305,11 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         s["quick"]["window"]["styled"] == true
     })?;
     check(
-        s["quick"]["window"]["shown"] == false && s["quick"]["window"]["presents"] == 1,
+        s["quick"]["window"]["shown"] == false
+            && s["quick"]["window"]["presents"] == 1
+            && s["quick"]["window"]["born_hooked"] == 1,
         &format!(
-            "made ahead hidden, its first frame drawn out of sight ({})",
+            "made ahead hidden by the attributes hook (once), its first frame drawn out of sight ({})",
             s["quick"]["window"]
         ),
         &s,
@@ -374,6 +376,15 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
             &format!("the dim window only for Dim and Both ({mode}: {w})"),
             &s,
         )?;
+        if blur {
+            // The still's cover (and the click guard) came over the page after the bar showed: the bar was raised
+            // over them, its picture on top, then its window, then the dim.
+            check(
+                w["raised_over"] == true,
+                &format!("the bar went over the still's cover ({mode}: {w})"),
+                &s,
+            )?;
+        }
         if !blur {
             // Off and Dim: no still was asked for and the view never hid.
             check(
@@ -414,10 +425,12 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
                 run.cmd(json!({"do": "chord", "key": "shift+enter"}))?;
                 run.cmd(json!({"do": "type-here", "text": line}))?;
             }
+            // What is typed reaches the screen: the picture put on it is what Slint draws now.
             let s = quick_shot_until(ctx, &mut run, "quick-bar-lines", |s| {
                 s["quick"]["text"]
                     .as_str()
                     .is_some_and(|t| t.ends_with("five"))
+                    && s["snapshot"]["on_screen"] == true
             })?;
             let text = s["quick"]["text"].as_str().unwrap_or_default().to_string();
             check(
