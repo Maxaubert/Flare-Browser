@@ -85,7 +85,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `quick_glue.rs` (gates in `quick_send.rs`, sends via `Panel::send_text`; a tab is live only while the helper MCP
   server that sent `session` from it runs, never on bracketed paste alone); corner card `card_glue.rs`, `ui/card.slint`;
   `show_card` and the hooks in `helper.rs`. A hidden panel writes the e2e state through `Panel::state_key`. e2e
-  `quick-bar`, `quick-send` (a Node stand-in for the AI tool), `quick-card`.
+  `quick-bar`, `quick-send` (a Node stand-in for the AI tool), `quick-card`. Its key is settable (`quick_prefs.rs`,
+  `quick_key_glue.rs`) and registered with Windows only while the window is in front (`fb_win::front_key`, never under
+  `--e2e`); e2e `settings-quick-key`, `quick-page-keys` (hidden desktop).
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
 - Tab sleeping (PR 10, spec 10.1): `fb-tabs/src/sleep.rs` is the policy (idle clocks, never-sleep guards), driven from

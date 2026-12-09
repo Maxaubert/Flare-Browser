@@ -129,6 +129,35 @@ pub fn icon_png() -> Vec<u8> {
     out
 }
 
+/// The trap's handlers: every key event with Ctrl or Alt is cancelled and stopped in the capture phase on window and
+/// document, and counted in `window.trapped` (`type:code` of each in `window.trappedCodes`, as `keydown:Space`).
+const KEYTRAP: &str = concat!(
+    "<input id=\"field\" autofocus placeholder=\"Search\" style=\"font-size:20px;width:300px\">",
+    "<script>window.trapped = 0; window.trappedCodes = []; \
+function fbTrap(e) { if (e.ctrlKey || e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); \
+window.trapped++; window.trappedCodes.push(e.type + ':' + e.code); } } \
+window.addEventListener('keydown', fbTrap, true); document.addEventListener('keydown', fbTrap, true); \
+window.addEventListener('keypress', fbTrap, true); window.addEventListener('keyup', fbTrap, true); \
+var host = new URLSearchParams(location.search).get('ad') || location.host; \
+var f = document.createElement('iframe'); f.id = 'fr'; f.src = 'http://' + host + '/keytrap-frame'; \
+f.style.width = '400px'; f.style.height = '120px'; document.body.appendChild(f); \
+window.frameSays = null; window.addEventListener('message', function (m) { window.frameSays = m.data; });</script>",
+);
+
+/// The frame: a field, the same handlers, and on a `focus` message its field takes the keys; it answers with what it
+/// has (`{active, has_focus, trapped}`) to every message.
+const KEYTRAP_FRAME: &str = concat!(
+    "<input id=\"inner\" placeholder=\"In the frame\">",
+    "<script>window.trapped = 0; window.trappedCodes = []; \
+function fbTrap(e) { if (e.ctrlKey || e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); \
+window.trapped++; window.trappedCodes.push(e.type + ':' + e.code); } } \
+window.addEventListener('keydown', fbTrap, true); document.addEventListener('keydown', fbTrap, true); \
+window.addEventListener('keypress', fbTrap, true); window.addEventListener('keyup', fbTrap, true); \
+window.addEventListener('message', function (m) { if (m.data === 'focus') { document.getElementById('inner').focus(); } \
+parent.postMessage({active: document.activeElement ? document.activeElement.id : null, has_focus: document.hasFocus(), \
+trapped: window.trapped, codes: window.trappedCodes}, '*'); });</script>",
+);
+
 /// The pages, by path: (path, title, body).
 const PAGES: &[(&str, &str, &str)] = &[
     (
@@ -199,6 +228,11 @@ var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; 
         "fb-e2e magenta",
         "<style>html,body{margin:0;height:100%;background:#c0208c}</style><p>A magenta page.</p>",
     ),
+    // The quick message key against a page that fights for it: a focused search field, capture-phase keydown
+    // handlers on window and document that cancel and stop every key with Ctrl or Alt (and count it), and a frame
+    // from another site (`?ad=<host>`, else this one) with a field and the same handlers.
+    ("/keytrap", "fb-e2e keytrap", KEYTRAP),
+    ("/keytrap-frame", "fb-e2e keytrap frame", KEYTRAP_FRAME),
     (
         "/auto-popup",
         "fb-e2e auto popup",

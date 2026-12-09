@@ -305,6 +305,18 @@ export component AppWindow inherits Window {
     out property <length> key-change-y: settings.change-y;
     out property <length> key-change-w: settings.change-w;
     out property <length> key-change-h: settings.change-h;
+    // The quick message bar's key on the settings page (see SettingsPage), and its Change button for the e2e.
+    in property <string> quick-key-label: "Ctrl+Space";
+    in property <bool> quick-key-default: true;
+    in property <bool> quick-key-recording;
+    in property <string> quick-key-note;
+    in property <bool> quick-key-note-error;
+    callback quick-key-record(bool);
+    callback quick-key-reset();
+    out property <length> quick-change-x: settings.quick-change-x;
+    out property <length> quick-change-y: settings.quick-change-y;
+    out property <length> quick-change-w: settings.quick-change-w;
+    out property <length> quick-change-h: settings.quick-change-h;
     in property <[ExtRowItem]> ext-rows;
     in property <string> ext-message;
     in property <bool> ext-message-error;
@@ -995,6 +1007,13 @@ export component AppWindow inherits Window {
                         term-command <=> root.term-command;
                         key-record(on) => { root.key-record(on); }
                         key-reset => { root.key-reset(); }
+                        quick-key: root.quick-key-label;
+                        quick-key-default: root.quick-key-default;
+                        quick-recording: root.quick-key-recording;
+                        quick-key-note: root.quick-key-note;
+                        quick-key-note-error: root.quick-key-note-error;
+                        quick-key-record(on) => { root.quick-key-record(on); }
+                        quick-key-reset => { root.quick-key-reset(); }
                         start-picked(i) => { root.start-picked(i); }
                         command-edited(t) => { root.command-edited(t); }
                         command-done(t) => { root.command-done(t); }

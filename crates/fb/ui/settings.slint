@@ -268,6 +268,67 @@ component BackdropRow inherits Rectangle {
     }
 }
 
+// A key the person sets (the terminal's, the quick message bar's): the key as a key cap, Change (Cancel while the
+// page waits for keys) and, once changed, a reset to its default.
+component KeyRow inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    in property <bool> divider;
+    in property <string> key;
+    in property <bool> key-default: true;
+    in property <bool> recording;
+    in property <string> default-key;
+    // What the key does, for its accessible label ("The terminal's key").
+    in property <string> whose;
+    callback record(bool);
+    callback reset();
+    // The Change button (window coordinates), for the e2e's clicks.
+    out property <length> change-x: change-btn.absolute-position.x;
+    out property <length> change-y: change-btn.absolute-position.y;
+    out property <length> change-w: change-btn.width;
+    out property <length> change-h: change-btn.height;
+    StackRow {
+        title: root.title;
+        line: root.line;
+        line-error: root.line-error;
+        divider: root.divider;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            // The key, as a key cap; while the page waits, what to do.
+            Rectangle {
+                width: max(84px, cap.preferred-width + 24px);
+                height: 28px;
+                border-radius: Theme.radius-row;
+                background: root.recording ? Theme.accent.with-alpha(0.12) : Theme.text.with-alpha(0.06);
+                border-width: Px.hair();
+                border-color: root.recording ? Theme.accent.with-alpha(0.7) : Theme.divider;
+                accessible-role: text;
+                accessible-label: root.recording ? "Waiting for the new keys" : root.whose + ": " + root.key;
+                cap := Text {
+                    text: root.recording ? "Press keys" : root.key;
+                    font-family: root.recording ? Theme.font-ui : Theme.font-mono;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    color: root.recording ? Theme.accent-hi : Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            change-btn := TextButton {
+                label: root.recording ? "Cancel" : "Change";
+                clicked => { root.record(!root.recording); }
+            }
+            if !root.key-default && !root.recording: TextButton {
+                kind: 2;
+                label: "Reset to " + root.default-key;
+                clicked => { root.reset(); }
+            }
+        }
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     // The section shown: 0 General, 1 Terminal.
     in property <int> section;
@@ -287,6 +348,15 @@ export component SettingsPage inherits Rectangle {
     in property <bool> key-note-error;
     in property <int> term-start;
     in-out property <string> term-command;
+    // The quick message bar's key (Max, 2026-12-09: "let it be remappable"), as the terminal's: its name, whether it
+    // is Ctrl+Space, the wait for a new one and the line under it.
+    in property <string> quick-key: "Ctrl+Space";
+    in property <bool> quick-key-default: true;
+    in property <bool> quick-recording;
+    in property <string> quick-key-note;
+    in property <bool> quick-key-note-error;
+    callback quick-key-record(bool);
+    callback quick-key-reset();
     // A failed save of the start choice, said under "Start with" in red ("" when none).
     in property <string> start-note;
     // The Backgrounds card (General): what the search bar and the quick message bar draw over the page behind them
@@ -334,10 +404,15 @@ export component SettingsPage inherits Rectangle {
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
     // The terminal key's Change button and the first choice's box (window coordinates), for the e2e's clicks.
-    out property <length> change-x: change-btn.absolute-position.x;
-    out property <length> change-y: change-btn.absolute-position.y;
-    out property <length> change-w: change-btn.width;
-    out property <length> change-h: change-btn.height;
+    out property <length> change-x: term-key-row.change-x;
+    out property <length> change-y: term-key-row.change-y;
+    out property <length> change-w: term-key-row.change-w;
+    out property <length> change-h: term-key-row.change-h;
+    // The quick message key's Change button, as the terminal's.
+    out property <length> quick-change-x: quick-key-row.change-x;
+    out property <length> quick-change-y: quick-key-row.change-y;
+    out property <length> quick-change-w: quick-key-row.change-w;
+    out property <length> quick-change-h: quick-key-row.change-h;
     // Five start choices in a row need about 110 px each (PR 30 added Antigravity), else they stack.
     property <bool> narrow: body.width < 580px;
 
@@ -415,7 +490,7 @@ export component SettingsPage inherits Rectangle {
                         BackdropRow {
                             divider: true;
                             title: "Quick message bar background";
-                            line: "Behind the quick message bar (Ctrl+Space).";
+                            line: "Behind the quick message bar (" + root.quick-key + ").";
                             chosen: root.quick-backdrop;
                             picked(i) => { root.quick-backdrop-picked(i); }
                         }
@@ -438,43 +513,34 @@ export component SettingsPage inherits Rectangle {
                         border-radius: 10px;
                         border-width: Px.hair();
                         border-color: Theme.divider;
-                        StackRow {
-                            title: "Open and hide the terminal";
-                            line: root.key-note != "" ? root.key-note
-                                : "Works from pages, the address bar and the terminal itself. An F key works alone; other keys need Ctrl or Alt.";
-                            line-error: root.key-note-error;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                // The key, as a key cap; while the page waits, what to do.
-                                Rectangle {
-                                    width: max(84px, cap.preferred-width + 24px);
-                                    height: 28px;
-                                    border-radius: Theme.radius-row;
-                                    background: root.recording ? Theme.accent.with-alpha(0.12) : Theme.text.with-alpha(0.06);
-                                    border-width: Px.hair();
-                                    border-color: root.recording ? Theme.accent.with-alpha(0.7) : Theme.divider;
-                                    accessible-role: text;
-                                    accessible-label: root.recording ? "Waiting for the new keys" : "The terminal's key: " + root.term-key;
-                                    cap := Text {
-                                        text: root.recording ? "Press keys" : root.term-key;
-                                        font-family: root.recording ? Theme.font-ui : Theme.font-mono;
-                                        font-size: 12.5px;
-                                        font-weight: 600;
-                                        color: root.recording ? Theme.accent-hi : Theme.text;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                change-btn := TextButton {
-                                    label: root.recording ? "Cancel" : "Change";
-                                    clicked => { root.key-record(!root.recording); }
-                                }
-                                if !root.term-key-default && !root.recording: TextButton {
-                                    kind: 2;
-                                    label: "Reset to Ctrl+`";
-                                    clicked => { root.key-reset(); }
-                                }
+                        VerticalLayout {
+                            term-key-row := KeyRow {
+                                title: "Open and hide the terminal";
+                                line: root.key-note != "" ? root.key-note
+                                    : "Works from pages, the address bar and the terminal itself. An F key works alone; other keys need Ctrl or Alt.";
+                                line-error: root.key-note-error;
+                                key: root.term-key;
+                                key-default: root.term-key-default;
+                                recording: root.recording;
+                                default-key: "Ctrl+`";
+                                whose: "The terminal's key";
+                                record(on) => { root.key-record(on); }
+                                reset => { root.key-reset(); }
+                            }
+                            // The quick message bar sends to the terminal's AI, so its key sits with the terminal's.
+                            quick-key-row := KeyRow {
+                                divider: true;
+                                title: "Open the quick message bar";
+                                line: root.quick-key-note != "" ? root.quick-key-note
+                                    : "Works on every page, even one that uses the key itself. The terminal keeps it while you type there.";
+                                line-error: root.quick-key-note-error;
+                                key: root.quick-key;
+                                key-default: root.quick-key-default;
+                                recording: root.quick-recording;
+                                default-key: "Ctrl+Space";
+                                whose: "The quick message key";
+                                record(on) => { root.quick-key-record(on); }
+                                reset => { root.quick-key-reset(); }
                             }
                         }
                     }

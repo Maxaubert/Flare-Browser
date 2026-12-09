@@ -246,6 +246,11 @@ impl Ctl {
             .term
             .recording
             .then(|| ("Press the new keys. Esc cancels.".to_string(), false));
+        if on {
+            // One wait at a time: the quick message key's stops.
+            self.quick_keys.recording = false;
+            self.quick_keys.key_note = None;
+        }
         self.sync();
     }
 

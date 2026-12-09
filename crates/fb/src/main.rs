@@ -36,6 +36,8 @@ mod page_look;
 mod png_image;
 mod popup_frame;
 mod quick_glue;
+mod quick_key_glue;
+mod quick_prefs;
 mod quick_send;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
@@ -508,6 +510,8 @@ struct Ctl {
     /// The window moves the keys for real (SetFocus, the views' MoveFocus): a normal run, or `--e2e-focus` on a
     /// desktop that is not the person's (PR 16). Never in a plain e2e run: its parked window must not be activated.
     real_focus: bool,
+    /// The keys the e2e typed as Windows delivers them (`os-key`), and where each went.
+    os_keys: Vec<serde_json::Value>,
     /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
     rows: Rc<slint::VecModel<TabRow>>,
     /// Each tab's decoded icon, by the icon's count.
@@ -547,6 +551,8 @@ struct Ctl {
     omni_timer: slint::Timer,
     /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
     quick: quick_glue::QuickUi,
+    /// The quick message key: its row on the settings page and the key Windows hands the window in front.
+    quick_keys: quick_key_glue::QuickKeyUi,
     /// The corner card's window (`card_glue`): the quick message's replies, questions and notices.
     card: card_glue::CardUi,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
@@ -1771,6 +1777,7 @@ impl Ctl {
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
         self.show_term_prefs(&app, v.settings_open);
+        self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
@@ -2218,6 +2225,7 @@ impl Ctl {
         state["settings"]["key_note_error"] = serde_json::json!(app.get_key_note_error());
         state["settings"]["term_start"] = serde_json::json!(app.get_term_start());
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
+        state["settings"]["quick_key"] = self.quick_key_json(&app);
         // The Backgrounds card as the page shows it, and the blurred stills made.
         state["settings"]["backdrop"] = serde_json::json!({
             "search": app.get_search_backdrop(),
@@ -2232,6 +2240,13 @@ impl Ctl {
         // The quick message bar and its sends (docs/quick-message.md).
         state["quick"] = self.quick_json(&app);
         state["card"] = self.card_json();
+        // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
+        state["page_keys"] = serde_json::json!({
+            "heard": fb_web::host::heard_keys().iter().map(|(k, taken)| serde_json::json!({
+                "vk": k.vk, "ctrl": k.ctrl, "shift": k.shift, "alt": k.alt, "taken": taken,
+            })).collect::<Vec<_>>(),
+            "typed": self.os_keys,
+        });
         // PR 30: the toolbar's pins, its menu and the Toolbar section's rows and boxes.
         state["toolbar"]["pins"] = self.toolbar_json(&app);
         state["toolbar"]["cog"] = serde_json::json!([
@@ -2832,6 +2847,12 @@ impl Ctl {
             }
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
             Cmd::TermKeyReset => self.term_key_reset(),
+            Cmd::QuickKeyReset => self.quick_key_reset(),
+            Cmd::FrontKey => {
+                if !self.post_quick_key() {
+                    log::warn!("e2e: the quick message key's message could not be posted");
+                }
+            }
             Cmd::TermStart { index, command } => {
                 if let Some(text) = command {
                     self.set_term_custom(&text);
@@ -2934,6 +2955,21 @@ impl Ctl {
                     // As in `on_event`: an engine answer the event brought reaches the helper's waiting request.
                     self.helper_drain();
                     self.apply(acts);
+                }
+            }
+            // A typed key as Windows delivers it, to the window that has the keys: only where the window takes the
+            // keys for real (`--e2e-focus` on the hidden desktop). Its key up comes 150 ms later.
+            Cmd::OsKey(key) => {
+                if self.real_focus {
+                    let p = fb_win::page_key::press(key.vk, key.ctrl, key.shift, key.alt);
+                    self.os_keys.push(serde_json::json!({
+                        "key": keymap::key_name(&key).unwrap_or_default(),
+                        "hwnd": p.hwnd,
+                        "class": p.class.clone(),
+                    }));
+                    slint::Timer::single_shot(Duration::from_millis(150), move || {
+                        fb_win::page_key::release(&p);
+                    });
                 }
             }
             Cmd::ClickPage => {
@@ -3709,10 +3745,16 @@ fn wire_tabs(app: &AppWindow) {
     app.on_key({
         let weak = app.as_weak();
         move |text, ctrl, shift, alt, repeat| {
-            // The settings page waits for the terminal's new key (PR 28): every key is its, none acts.
+            // The settings page waits for the terminal's new key (PR 28) or the quick message key's: every key is its,
+            // none acts.
             if weak.upgrade().is_some_and(|a| a.get_key_recording()) {
                 let text = text.to_string();
                 with_ctl(move |c| c.term_key_recorded(&text, ctrl, shift, alt));
+                return true;
+            }
+            if weak.upgrade().is_some_and(|a| a.get_quick_key_recording()) {
+                let text = text.to_string();
+                with_ctl(move |c| c.quick_key_recorded(&text, ctrl, shift, alt));
                 return true;
             }
             let Some(vk) = slint_vk(&text, ctrl) else {
@@ -4034,6 +4076,8 @@ fn wire_settings(app: &AppWindow) {
     app.on_settings_section(|i| with_ctl(move |c| c.settings_section(i)));
     app.on_key_record(|on| with_ctl(move |c| c.term_key_record(on)));
     app.on_key_reset(|| with_ctl(|c| c.term_key_reset()));
+    app.on_quick_key_record(|on| with_ctl(move |c| c.quick_key_record(on)));
+    app.on_quick_key_reset(|| with_ctl(|c| c.quick_key_reset()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
@@ -4394,6 +4438,8 @@ fn start(
     app.set_history_rows(slint::ModelRc::from(Rc::clone(&history_model)));
     let bookmark_model = Rc::new(slint::VecModel::<BookmarkItem>::default());
     app.set_bookmarks(slint::ModelRc::from(Rc::clone(&bookmark_model)));
+    // Both settable keys are read first, together: the terminal's settings below see the quick message key.
+    let quick_keys = quick_key_glue::QuickKeyUi::new(profile);
     let ctl = Rc::new(RefCell::new(Ctl {
         app: app.as_weak(),
         shell,
@@ -4401,6 +4447,7 @@ fn start(
         hook,
         e2e,
         real_focus,
+        os_keys: Vec::new(),
         rows,
         icons: HashMap::new(),
         site_icons: site_icons::SiteIcons::new(site_icons::MAX),
@@ -4421,6 +4468,7 @@ fn start(
         glow_frames: 0,
         omni_timer: slint::Timer::default(),
         quick: quick_glue::QuickUi::new(),
+        quick_keys,
         card: card_glue::CardUi::new(),
         front: None,
         cmd_done: 0,
@@ -4456,6 +4504,7 @@ fn start(
         slide_steps: SlideSteps::default(),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
+    quick_key_glue::install(hwnd);
     // Its updates go through the controller, so the thread starts once the controller is there.
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().sync();

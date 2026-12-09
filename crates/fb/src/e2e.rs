@@ -185,6 +185,9 @@ pub enum Cmd {
     NavButton(bool),
     /// A key in the extension popup's view (`"key": "esc"`), through the engine's key path.
     PopupKey(Key),
+    /// A key typed into the window that has the keys, as Windows delivers it (`fb_win::page_key`): only under
+    /// `--e2e-focus` on the hidden desktop, where the page engine's own window can hold the keys.
+    OsKey(Key),
     /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
     TermDock(i32),
     /// The panel's New, a tab's close button, and Hide.
@@ -298,6 +301,11 @@ pub enum Cmd {
     DetachedSnapshot(String),
     /// The settings page's "Reset to Ctrl+`" on the terminal's key, as its callback runs (PR 28).
     TermKeyReset,
+    /// The settings page's "Reset to Ctrl+Space" on the quick message key, as its callback runs.
+    QuickKeyReset,
+    /// The quick message key as Windows hands it to the window in front (its `WM_HOTKEY`, posted to the window:
+    /// `fb_win::front_key`; a real hot key cannot be pressed on the e2e's hidden desktop).
+    FrontKey,
     /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
     /// when given, its command field's text, as their callbacks run (PR 28).
     TermStart {
@@ -551,6 +559,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             _ => return None,
         }),
         "popup-key" => Cmd::PopupKey(parse_key(v["key"].as_str()?)?),
+        "os-key" => Cmd::OsKey(parse_key(v["key"].as_str()?)?),
         "term-dock" => Cmd::TermDock(match v["place"].as_str()? {
             "right" => 0,
             "bottom" => 1,
@@ -641,6 +650,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "detached-snapshot" => Cmd::DetachedSnapshot(v["path"].as_str()?.to_string()),
         "term-key-reset" => Cmd::TermKeyReset,
+        "quick-key-reset" => Cmd::QuickKeyReset,
+        "front-key" => Cmd::FrontKey,
         "term-start" => Cmd::TermStart {
             index: i32::try_from(v["index"].as_i64()?)
                 .ok()
@@ -1850,6 +1861,14 @@ mod tests {
         assert_eq!(
             parse_cmd(r#"{"id":6,"do":"term-key-reset"}"#),
             Some((6, Cmd::TermKeyReset))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"quick-key-reset"}"#),
+            Some((7, Cmd::QuickKeyReset))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":8,"do":"front-key"}"#),
+            Some((8, Cmd::FrontKey))
         );
         assert_eq!(
             parse_cmd(r#"{"id":4,"do":"detached-pointer","x":10,"y":20,"hover":true}"#),

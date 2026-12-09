@@ -25,9 +25,41 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 ## 2. How it works
 
 ### 2.1 Sending (no panel, no MCP)
-- `Chord::QuickMessage`, Ctrl+Space, fixed, no repeat (`fb-tabs/src/keymap.rs`). `Shell::on_chord` opens the bar.
-  A focused terminal keeps Ctrl+Space (it sends NUL there, as now). A saved terminal key of Ctrl+Space is refused from
-  now on and falls back to Ctrl+` (the existing `TermPrefs::from_json` path); the settings page notes it once.
+- `Chord::QuickMessage`, Ctrl+Space by default, no repeat (`fb-tabs/src/keymap.rs`). `Shell::on_chord` opens the bar.
+  The key can be changed on the settings page (2.5; Max, 2026-12-09: "let it be remappable"): `keymap::quick_key()` /
+  `set_quick_key()`, read by `chord_with(k, terminal, quick)` like the terminal's key. A focused terminal keeps the key
+  (Ctrl+Space sends NUL there, as now). A saved terminal key equal to the quick key is refused and falls back to
+  Ctrl+` (`TermPrefs::from_json`, checked against the quick key); the settings page notes it once.
+- Every page (Max, 2026-12-09: "ctrl space isnt working on every page ... make sure it works on every page overriding
+  whatever keybind it has by default"; komplett.no failed, about:blank worked). What was found:
+  - The key does reach the app on such pages: posted `WM_KEYDOWN`s into the engine's window on a test page with a
+    focused field, a field in a frame from another site, and capture-phase `keydown`/`keypress`/`keyup` handlers that
+    `preventDefault` and `stopImmediatePropagation` were all heard and taken by the `AcceleratorKeyPressed` hook
+    (`host.rs`, `page_keys.heard` in the e2e state), and so was komplett.no itself. The page's handlers never see the
+    `keydown`; the `keypress` of the character still reaches them (the hook only stops the key down).
+  - Max's log (2026-12-09 06:46:55Z to 06:47:03Z) shows 9 page stills in 8 s: the bar opened on each press and was
+    gone again before the next. Most likely cause (not reproduced with a physical key): when the bar opens from the
+    page path the keys move from the engine's window to ours, the bar's field gets a blur in that move, and
+    `quick_blurred` closed the bar at once, since our window was in front. On about:blank the move is quicker.
+  - Ruled out: the page's handlers, a focused field, a frame, the page still loading, an input method (only nb-NO is
+    installed), another program's hot key on Ctrl+Space (a `RegisterHotKey` probe got it).
+- What changed:
+  - The blur guard (`quick_glue::quick_blur_settled`): a blur is read 80 ms later. Another control of the window has
+    the keys: the bar closes. Another app is in front: it stays. Else nobody chose to take them (the window itself,
+    the hidden page's view, a page's script focusing its own field): the field takes them back. A watch (every 250 ms
+    while the bar is open) does the same, as focus can go and come back faster than Slint reports it; 3 take-backs in
+    a row that do not give the field the keys close the bar. Without real focus (the e2e's parked window) a blur
+    closes the bar at once, as before.
+  - The key from Windows itself (`fb_win::front_key`, `quick_key_glue.rs`): while the main window is the foreground
+    window and neither the terminal has the keys nor the settings page waits for a key, the quick key is registered
+    with `RegisterHotKey` (`MOD_NOREPEAT`) on the main window; it is unregistered at once when the window stops being
+    active (in the window procedure itself), when the terminal takes the keys, while a key is recorded, and
+    re-registered after a remap. Windows hands a hot key to its window before any input method, engine or page sees
+    the key, so no page can keep it, and the page gets no `keypress` either. It is never a key for the whole desktop:
+    another app in front gets the key as usual. If Windows refuses (another program holds the key), the accelerator
+    hook path still works and a warning is logged. Never registered under `--e2e` (a hot key belongs to the whole
+    session); the e2e posts the window's `WM_HOTKEY` (`front-key`) and reads what would be registered
+    (`settings.quick_key.front_key`).
 - Enter returns `UiAct::QuickSend(text)`. The glue writes it into the terminal's tab with a new
   `Panel::send_text(text)` (next to `Panel::paste`, `term.rs`): clear the selection, scroll to the bottom, write
   `paste_bytes(text, true)` (bracketed paste), then a separate `\r` 80 ms later from a `slint::Timer`, so Claude's
@@ -116,7 +148,14 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 - `backdrop_prefs.rs` (copy of `term_prefs.rs`'s shape): `settings.json` key `overlay_backdrop`,
   `{"search": "dim", "quick": "off"}`; a broken or missing value keeps the default.
 - Settings page, General: a "Backgrounds" card with the two rows (`Choice` buttons). No "Claude" in its words (the
-  existing test checks it): "Quick message bar background".
+  existing test checks it): "Quick message bar background". Its line names the current quick key.
+- The quick key (2026-12-09): `quick_prefs.rs`, `settings.json` key `quick_message`, `{"key": "Ctrl+Space"}`. The
+  Terminal section's Keys card has a second row, "Open the quick message bar", made from the same `KeyRow` as the
+  terminal's (key cap, Change/Cancel, "Reset to Ctrl+Space"). The rules are the terminal key's (`keymap::check_key`):
+  browser keys are refused with their name, so is the terminal's key (and the terminal's row refuses the quick key).
+  One row waits at a time. Both keys are read together at the start (`quick_prefs::resolve`): the quick key first; a
+  saved quick key that is refused, or equals the terminal key that is kept, falls back to Ctrl+Space with a note
+  shown once (and the default is saved).
 
 ## 3. Plan (one PR, in this order)
 
@@ -145,7 +184,13 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 
 ## 4. Risks and open points
 
-- Ctrl+Space is taken from pages, like Ctrl+L. Web apps that use it (some editors' autocomplete) lose it.
+- Ctrl+Space is taken from pages, like Ctrl+L. Web apps that use it (some editors' autocomplete) lose it; the key
+  can be moved on the settings page.
+- The registered key path is not tested by any e2e (a real hot key cannot be pressed on the hidden desktop and the
+  e2e never registers one): only its rules (`front_key::Plan` unit tests), what would be registered, and the posted
+  `WM_HOTKEY`. The root cause on komplett.no is the most likely one, not proven with a physical key: Max should check
+  komplett.no on the next build.
+- e2e: `quick-page-keys` (hidden desktop, `--e2e-focus`) and `settings-quick-key`.
 - The still takes 0.3 to 1.5 s on a busy 4K page. Keys typed before the bar shows are kept (as the address bar does).
 - The paste and Enter timing and AskUserQuestion's keys depend on the Claude Code version. Both are to be checked live
   once by hand (see the status line in 2.3: the picker's keys are not confirmed yet, so picks are off); the fallbacks

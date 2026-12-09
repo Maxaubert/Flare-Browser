@@ -25,6 +25,7 @@ mod pages;
 mod pages_nav;
 mod popup_size;
 mod quick;
+mod quick_keys;
 mod server;
 mod session;
 mod settings_cog;
@@ -186,6 +187,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("quick-bar", quick::bar, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-card", quick::card, Needs::Nothing),
+    (
+        "quick-page-keys",
+        quick_keys::page_keys,
+        Needs::HiddenDesktop,
+    ),
     ("omni-cover", omni::cover, Needs::Nothing),
     ("tabs-popup", tabs::popup, Needs::Nothing),
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
@@ -227,6 +233,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-caret", term::caret_follow, Needs::Nothing),
     ("settings-cog", settings_cog::cog_page, Needs::Nothing),
     ("settings-term-key", settings_cog::term_key, Needs::Nothing),
+    (
+        "settings-quick-key",
+        settings_cog::quick_key_row,
+        Needs::Nothing,
+    ),
     (
         "settings-term-start",
         settings_cog::term_start,

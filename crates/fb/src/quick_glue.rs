@@ -359,6 +359,13 @@ pub struct QuickUi {
     sent: Vec<String>,
     /// How many cards were asked for: the card window starts a new one when it changes.
     pub cards: u64,
+    /// The field lost the keys: what happened is read when this ends ([`Ctl::quick_blur_settled`]); the open bar's
+    /// watch.
+    blur_timer: slint::Timer,
+    watch_timer: slint::Timer,
+    /// Take-backs in a row that did not give the field the keys, and how often it lost them in all (e2e).
+    take_backs: u32,
+    blurs: u64,
 }
 
 impl QuickUi {
@@ -376,6 +383,10 @@ impl QuickUi {
             card: None,
             sent: Vec::new(),
             cards: 0,
+            blur_timer: slint::Timer::default(),
+            watch_timer: slint::Timer::default(),
+            take_backs: 0,
+            blurs: 0,
         }
     }
 
@@ -519,6 +530,8 @@ impl Ctl {
             }
         }
         if fresh {
+            self.quick.take_backs = 0;
+            self.quick_watch_start();
             // A pinch still under way ends: the bar opens whole.
             self.quick.timer.stop();
             app.set_quick_sent(false);
@@ -600,17 +613,88 @@ impl Ctl {
         self.apply(acts);
     }
 
-    /// The bar's field lost the keys while it was open: to another control in the window, the bar closes; not when
-    /// the whole window lost them to another app (the bar stays, as the centered bar does).
+    /// The bar's field lost the keys while it was open. With no real focus (the e2e's parked window, which has no keys
+    /// to give back) the bar closes at once. Else what happened is read a moment later ([`Ctl::quick_blur_settled`]):
+    /// the window's own focus messages (its activation, the input method's context) can take the field's focus away
+    /// and give it back as they settle, with the keys never leaving the window.
     fn quick_blurred(&mut self) {
-        // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
-        let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        if self.real_focus && front as isize != self.hwnd {
+        self.quick.blurs += 1;
+        if !self.real_focus {
+            self.quick_close();
             return;
         }
-        self.quick_close();
+        self.quick
+            .blur_timer
+            .start(slint::TimerMode::SingleShot, BLUR_SETTLE, || {
+                with_ctl(Ctl::quick_blur_settled)
+            });
     }
 
+    /// Starts the open bar's watch (real focus only): every [`QUICK_WATCH`] it looks whether its field still has the
+    /// keys, as the field's focus can go and come back faster than its change is told. It stops when the bar closes.
+    fn quick_watch_start(&mut self) {
+        if !self.real_focus {
+            return;
+        }
+        self.quick
+            .watch_timer
+            .start(slint::TimerMode::Repeated, QUICK_WATCH, || {
+                with_ctl(|c| {
+                    if c.shell.quick() == shell::Omni::Open {
+                        c.quick_blur_settled();
+                    } else {
+                        c.quick.watch_timer.stop();
+                    }
+                })
+            });
+    }
+
+    /// Where the bar field's keys went. It has them: nothing to do. Another control of the window took them (the
+    /// address field, the terminal, a page of the window's own, the toolbar's popup): the bar closes. The whole window
+    /// lost them to another app: the bar stays, as the centered bar does. Else nobody chose to take them (they are in
+    /// the window itself, or in the page's view, which the bar covers and no click can reach; a page's script can focus
+    /// its own field): the field takes them back. The watch looks again; [`TAKE_BACKS`] in a row that did not give the
+    /// field the keys close the bar.
+    fn quick_blur_settled(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        if self.shell.quick() != shell::Omni::Open {
+            return;
+        }
+        if app.get_quick_focused() {
+            // The field has the keys (again): a page that takes them now and then is answered each time.
+            self.quick.take_backs = 0;
+            return;
+        }
+        // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
+        let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if front as isize != self.hwnd {
+            return;
+        }
+        let other = app.get_address_focused()
+            || app.get_find_focused()
+            || app.get_term_focused()
+            || app.get_downloads_focused()
+            || app.get_shield_focused()
+            || app.get_extensions_focused()
+            || app.get_settings_focused()
+            || app.get_omni_focused()
+            || self.shell.ext_popup().is_some();
+        let keys_at = fb_win::page_key::focused_class();
+        if other || self.quick.take_backs >= TAKE_BACKS {
+            log::info!(
+                "the quick bar closes: its field lost the keys (another control has them: {other}, the keys at {keys_at:?})"
+            );
+            self.quick_close();
+            return;
+        }
+        self.quick.take_backs += 1;
+        log::info!(
+            "the quick bar's field lost the keys to nobody (the keys at {keys_at:?}): taken back"
+        );
+        self.focus_quick(false);
+    }
     /// What the gates see now.
     pub(crate) fn quick_facts(&self) -> (quick_send::TabFacts, SessionFacts) {
         let tab = self
@@ -909,9 +993,22 @@ impl Ctl {
         ]);
         v["backdrop"] = serde_json::json!(app.get_quick_backdrop());
         v["busy"] = serde_json::json!(self.helper.turn_on);
+        // How often the field lost the keys and took them back, and the window that has the keys now.
+        v["blurs"] = serde_json::json!(self.quick.blurs);
+        v["take_backs"] = serde_json::json!(self.quick.take_backs);
+        v["keys_at"] = serde_json::json!(fb_win::page_key::focused_class());
         v
     }
 }
+
+/// How long after the bar's field lost the keys the window looks where they went.
+const BLUR_SETTLE: std::time::Duration = std::time::Duration::from_millis(80);
+
+/// How often the open bar looks whether its field still has the keys.
+const QUICK_WATCH: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// How many take-backs in a row that leave the field without the keys close the bar.
+const TAKE_BACKS: u32 = 3;
 
 /// The bar's callbacks.
 pub fn wire_quick(app: &AppWindow) {

@@ -6,7 +6,7 @@
 //! `agy` or `custom`) and `custom_command`. A missing or broken value keeps its default; a key the settings page would
 //! refuse is not used.
 
-use fb_tabs::keymap::{self, DEFAULT_TERMINAL_KEY, Key};
+use fb_tabs::keymap::{self, Chord, DEFAULT_TERMINAL_KEY, Key};
 use serde_json::{Value, json};
 
 /// The `settings.json` key.
@@ -151,11 +151,17 @@ impl TermPrefs {
         })
     }
 
-    /// The settings `settings.json`'s object holds; anything missing, broken or refused keeps its default.
+    /// The settings `settings.json`'s object holds; anything missing, broken or refused keeps its default (checked
+    /// against the quick message bar's key as it is set now).
     pub fn from_json(v: &Value) -> Self {
+        Self::from_json_with(v, keymap::quick_key())
+    }
+
+    /// As [`TermPrefs::from_json`], with `quick` as the quick message bar's key.
+    pub fn from_json_with(v: &Value, quick: Key) -> Self {
         let mut p = TermPrefs::default();
         if let Some(k) = v["toggle_key"].as_str().and_then(keymap::parse_key_name)
-            && keymap::check_terminal_key(&k).is_ok()
+            && keymap::check_key(&k, (Chord::QuickMessage, quick)).is_ok()
         {
             p.key = k;
         }
@@ -172,8 +178,13 @@ impl TermPrefs {
 /// The line the settings page shows when the saved key is one the browser took since (Ctrl+Space, the quick message
 /// bar's key) or one it refuses: why, and that Ctrl+` is the key again. None when the saved key is fine or missing.
 pub fn refused_note(v: &Value) -> Option<String> {
+    refused_note_with(v, keymap::quick_key())
+}
+
+/// As [`refused_note`], with `quick` as the quick message bar's key.
+pub fn refused_note_with(v: &Value, quick: Key) -> Option<String> {
     let k = v["toggle_key"].as_str().and_then(keymap::parse_key_name)?;
-    let why = keymap::check_terminal_key(&k).err()?;
+    let why = keymap::check_key(&k, (Chord::QuickMessage, quick)).err()?;
     Some(format!(
         "{} The terminal's key is Ctrl+` again.",
         why.message(&k)
