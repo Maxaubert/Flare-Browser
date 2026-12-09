@@ -71,6 +71,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 31 | `fix/audit2-bugs` | The bug findings of the 2026-12-07 audit (issue #38): `exit` closes its terminal tab, find follows the tab in front, three lines a wheel notch; an unkeyed extension keeps its id and saved data across versions; menus, suggestions and the settings list fit small windows; failures of the store and of a gone download file are shown; smaller fixes. |
 | 32 | `chore/audit2-cleanup` | The personal, gaps, bloat and dead findings of the 2026-12-07 audit (issues #39 to #42): dead code out or gated to tests, fb-render's font fallback on skrifa (ttf-parser out of fb-render), no home folder path in docs or tests, the README's features as built. |
 | 33 | `refactor/audit2-smell` | The smell and arch findings of the 2026-12-07 audit (issues #43 and #44): shared helpers for the copied code (overlay windows and DIBs, the SID string, the glyph image loop, the bookmark row, the Slint row index, the test process helpers, the element ref rule), safe extractions in the helper's `Job::step`, the helper's state out of the terminal UI, and an updated split plan for `main.rs`, `shell.rs` and `Ctl`. |
+| 37 | `feat/glow-first-action` | The glow starts at the first browser action of a turn: each turn starts dark at the prompt, the first browser tool call brings the glow in, it stays until the turn ends, and the next turn is dark again. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1292,7 +1293,8 @@ Scope:
   (navigate, a tab) grows them 0.7 s, any other request and an action 0.35 s past its end. A turn's end clears
   `busy`. A page's text or still waited for counts as work only while its request can be answered (16 s); lost waits
   and pointer asks are dropped after 60 s, at each request and each glow frame. It goes (fades out) on the stop hook, after 60 s
-  with no request, or by the switch. A request with no turn on starts one.
+  with no request, or by the switch. A request with no turn on starts one. (Changed in PR 37: the prompt no longer
+  brings the glow in; the turn's first browser request does.)
 - Drawn in four layered windows over the page area's edges (only as deep as the glow reaches, 76 logical px), owned by
   the main window, click-through, never activated, off the taskbar, painted in parallel into kept DIBs at about 60
   frames a second, only while shown. Nothing goes into the page. Hidden while the front page is not live (a menu's
@@ -2035,6 +2037,64 @@ Known gaps:
 Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite.
 - Max: Ctrl+Space on a page, a message to Claude, the card in the corner; say if the look and the timing stand.
+### PR 37: `feat/glow-first-action`
+
+Base: `feat/term-one-tab` (GitHub #51), not main: the glow is only in the open stack (PR 25 on). Max, 2026-12-09,
+verbatim: "on each message it dosent highlight the browser unitl it does one action on it, the glow stps when teh
+message repsoene is odne, and it resets on each turn, so every time it has to proove that it still sues the browser ,
+i think taht sytsem ocudl work for boht the flare browser and flare withnteh brower". Before this, the prompt hook
+brought the glow in for the whole turn, so a question that never used the browser still glowed.
+
+Scope:
+- `glow.rs`: `Glow::turn_reset` for the prompt hook. A new turn starts dark; a glow still on from the last turn (its
+  stop never came) fades out (`ended` "prompt"); one already leaving goes on leaving; nothing grown or busy is
+  carried over. `Glow::request` (any helper request but the hooks' own) brings the glow in at the turn's first browser
+  action, as before for a request with no turn on. It stays until the stop hook, 60 s with no request, or the switch.
+  `turns` now counts lit turns only. The look (sizes, curves, fades, the pointer) is unchanged.
+- `helper_host.rs`: the `turn` method's `start` and the `page` method's `turn: "start"` call `Host::turn_begin`:
+  `turn_reset`, drop any pointer moves still queued, and mark the turn's start (`turn_at`), whatever the glow's switch
+  says. `Host::glow_request` decides which requests light it: not the hooks' own (`quiet`), and not `tabs`
+  (`list_tabs`, review of PR 37: it touches no page, Max said "until it does one action on it"); `tabs` still grows a
+  glow already on. `Host::busy` leaves out jobs and waits begun before `turn_at` (review of PR 37: an action
+  interrupted in the last turn no longer shows the new turn's glow fully grown or holds off the idle end).
+- Docs: the module notes of `glow.rs` and `helper.rs`, the glow paragraph in spec section 4.2.
+
+Tests:
+- Unit: `glow.rs` `the_glow_starts_at_the_first_browser_action_of_a_turn` (a prompt alone stays dark, the first
+  request lights it, it stays between actions, the next prompt is dark again, one turn counted however many actions),
+  `a_prompt_ends_a_glow_left_on_and_does_not_relight_one_leaving`. `helper_host.rs`
+  `the_prompt_starts_dark_and_the_first_action_lights` (both prompt paths go through `turn_begin`: reset with the
+  switch on or off, the pointer queue emptied, `tabs` and the hooks' requests do not light, `snapshot` does, `turns`
+  +1), `work_from_the_last_turn_is_not_busy`.
+- E2E `term-glow` (changed): after the prompt hook the glow stays dark (sampled 0.8 s) until the first action; a second
+  prompt while it is on sends it out (`ended` "prompt"), a `list_tabs` alone keeps it dark, and a `snapshot` lights
+  it; a whole turn with no browser action never glows; the detached terminal's turn is lit by a `snapshot`.
+
+Known edge cases (review of PR 37, both older than this PR):
+- A missed stop hook (Esc in Claude Code, a crash, a killed session) leaves the glow on until 60 s after the last
+  browser request (`IDLE_END_S`), or until the next prompt resets it.
+- A turn that uses the browser, then works more than 60 s with no browser request, loses its glow in the middle of the
+  turn (`ended` "idle"). Ending the glow when the terminal's `claude` exits, or a longer idle end once a turn has lit,
+  would fix both; not done here.
+- A request outside a turn (after the stop hook, such as a background agent, or an MCP client with no prompt hook)
+  still lights the glow until the stop or the idle end. Kept on purpose: a client with no hooks would otherwise never
+  glow at all.
+
+Flare (the side-panel browser, Max's actual report): Flare #379 still glows for every prompt. This PR changes only
+Flare Browser; the same model (the prompt hook only resets, the first `browser_*` or `device_*` tool lights, Stop
+ends it) goes to Flare in its own PR.
+
+Interaction with `feat/quick-message` (PR 36, GitHub #52, a sibling built on the same base): it edits the same
+`turn` and `page` arms of `Ctl::helper_request` (its `turn_on` field next to `turn_start`), `quiet()` (its `card`,
+`question`, `notice` and `session` are not browser actions, so they do not light the glow here either), the glow note
+in `helper.rs`, `tools/e2e/src/term.rs`, this file and `spec.md`. Whichever lands second rebases: in the `turn` and
+`page` arms keep its `turn_on = true` and call `host.turn_begin()` in place of `glow.turn_start(now)`; its new
+methods stay in `quiet()`, and `Host::glow_request` replaces the inline check in `helper_request`.
+
+Acceptance checks:
+- The gates of build rule 11 pass, `term-glow` with the rest of the suite.
+- Max: a question that does not use the browser shows no glow; the glow comes in at Claude's first browser action and
+  goes when the reply is done; the next message starts dark again.
 
 ## Open decisions for Max
 

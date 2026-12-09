@@ -20,9 +20,15 @@
 //!   `level += (target - level) * (1 - exp(-dt * (target > level ? 22 : 9)))`.
 //!
 //! Max on how it moves (verbatim): "i want the thing to go out when its working and shrink when its in between
-//! working". So the glow shows for Claude's whole turn: from the person's prompt (the prompt hook) until the turn
-//! ends (the stop hook, or [`IDLE_END_S`] without any request). While a browser action runs the target is 1 and the
-//! rings grow outward; between actions it is 0 and they shrink back to the thin band at rest, still shown.
+//! working". While a browser action runs the target is 1 and the rings grow outward; between actions it is 0 and
+//! they shrink back to the thin band at rest, still shown.
+//!
+//! When it shows (Max, 2026-12-09, verbatim: "on each message it dosent highlight the browser unitl it does one
+//! action on it, the glow stps when teh message repsoene is odne, and it resets on each turn, so every time it has to
+//! proove that it still sues the browser"): each turn starts dark at the person's prompt (the prompt hook,
+//! [`Glow::turn_reset`]; a glow left on from the last turn leaves). The glow comes in at the turn's first browser
+//! action ([`Glow::request`]) and stays until the turn ends (the stop hook, or [`IDLE_END_S`] without any request).
+//! A turn that never uses the browser never glows.
 //!
 //! Not done: the "wake squeeze" (`.content` scaled to 0.975 for 0.11 s at the start). The content is the page's own
 //! view, a window of the engine: scaling it would mean resizing the page (it would lay itself out again) or hiding it
@@ -260,9 +266,9 @@ pub struct Glow {
     reduced: bool,
     /// The highest level since the turn began (for the e2e).
     peak: f64,
-    /// Turns begun.
+    /// Turns the glow came in for (a turn with no browser action stays dark and is not counted).
     turns: u64,
-    /// Why the last turn ended: "stop", "idle", "off".
+    /// Why the last turn ended: "stop", "idle", "off", "prompt".
     ended: &'static str,
 }
 
@@ -348,7 +354,16 @@ impl Glow {
         }
     }
 
-    /// The person sent a prompt (or a request came with no turn on): the glow comes in. A turn already on goes on.
+    /// The person sent a prompt (the prompt hook, Max's rule of 2026-12-09): a new turn starts dark. Nothing comes in
+    /// until the turn's first browser action ([`Glow::request`]). A glow still on from the last turn (its stop hook
+    /// never came) leaves now, one that is leaving goes on leaving, and nothing grown or busy is carried over.
+    pub fn turn_reset(&mut self, now: f64) {
+        self.turn_stop(now, "prompt");
+        self.busy = false;
+        self.grown_until = f64::NEG_INFINITY;
+    }
+
+    /// The glow comes in (a browser action of the turn, through [`Glow::request`]). A turn already on goes on.
     pub fn turn_start(&mut self, now: f64) {
         self.last_request = now;
         if self.on() {
@@ -365,7 +380,8 @@ impl Glow {
         self.ended = "";
     }
 
-    /// The turn ended (`why`: "stop" for the stop hook, "idle", "off" for the switch): the glow leaves.
+    /// The turn ended (`why`: "stop" for the stop hook, "idle", "off" for the switch, "prompt" for a new prompt while
+    /// it was still on): the glow leaves.
     pub fn turn_stop(&mut self, now: f64, why: &'static str) {
         if !self.on() {
             return;
@@ -390,7 +406,9 @@ impl Glow {
         self.last_frame = None;
     }
 
-    /// A request of the helper came (anything but `hello`, `page`, `turn`): the turn is on, and the rings grow for
+    /// A request of the helper came (anything but `hello`, `page`, `turn`, and `tabs` while the glow is off; see
+    /// `Host::glow_request`): a browser action, so the glow comes in if
+    /// this is the turn's first (Max, 2026-12-09: the turn has to show it uses the browser), and the rings grow for
     /// at least [`HOLD_S`] (an action that starts and ends between two frames is still seen), a request answered at
     /// once for [`PULSE_S`].
     pub fn request(&mut self, now: f64, instant: bool) {
@@ -1337,6 +1355,94 @@ mod tests {
         g.request(10.0, false);
         assert_eq!(g.target(10.1), 1.0);
         assert_eq!(g.target(10.0 + HOLD_S + 0.01), 0.0);
+    }
+
+    /// Max's rule of 2026-12-09: a turn starts dark at the prompt and the glow comes in only at its first browser
+    /// action; it stays between actions until the stop, and the next turn is dark again until it acts.
+    #[test]
+    fn the_glow_starts_at_the_first_browser_action_of_a_turn() {
+        let mut g = Glow::new(false);
+        // A prompt alone: dark for the whole turn, however long it runs.
+        g.turn_reset(0.0);
+        let mut t = 0.0;
+        while t < 5.0 {
+            t += 1.0 / 60.0;
+            assert!(
+                g.frame(t, false).is_none(),
+                "no glow before an action at {t}"
+            );
+        }
+        assert!(!g.on() && !g.visible());
+        assert_eq!(g.turns(), 0, "a turn with no action is not counted");
+        assert_eq!(g.target(t), 0.0);
+        g.turn_stop(t, "stop");
+        assert!(
+            !g.visible() && g.ended() == "",
+            "a dark turn's stop leaves nothing"
+        );
+        // The next turn's first action brings it in, grown.
+        g.turn_reset(10.0);
+        assert!(g.frame(10.5, false).is_none());
+        g.request(11.0, false);
+        assert!(g.on() && g.visible());
+        assert_eq!(g.turns(), 1);
+        assert_eq!(g.target(11.1), 1.0);
+        // Between actions it stays (at rest), until the stop.
+        let mut t = 11.0;
+        while t < 14.0 {
+            t += 1.0 / 60.0;
+            assert!(g.frame(t, false).is_some());
+        }
+        assert!(g.on());
+        assert_eq!(g.target(t), 0.0);
+        g.request(t, true);
+        assert_eq!(g.turns(), 1, "one turn, however many actions");
+        g.turn_stop(t + 1.0, "stop");
+        assert_eq!(g.ended(), "stop");
+        assert!(g.frame(t + 1.01 + FADE_OUT_S.max(RESET_S), false).is_none());
+        // The next prompt: dark again until a new action.
+        g.turn_reset(20.0);
+        assert!(g.frame(20.5, false).is_none());
+        assert_eq!(g.turns(), 1);
+        g.request(21.0, true);
+        assert!(g.on());
+        assert_eq!(g.turns(), 2);
+    }
+
+    /// A prompt while the last turn's glow is still on (its stop hook never came) sends it out; one that is
+    /// leaving goes on leaving, and nothing grown or busy is carried into the new turn.
+    #[test]
+    fn a_prompt_ends_a_glow_left_on_and_does_not_relight_one_leaving() {
+        let mut g = Glow::new(false);
+        g.request(0.0, false);
+        g.frame(0.0, false);
+        g.frame(0.2, true);
+        assert!(g.on());
+        g.turn_reset(0.3);
+        assert!(!g.on() && g.visible(), "it leaves with a fade");
+        assert_eq!(g.ended(), "prompt");
+        assert_eq!(g.target(0.31), 0.0, "nothing grown carried over");
+        assert!(g.frame(0.31 + FADE_OUT_S.max(RESET_S), false).is_none());
+        assert!(!g.visible());
+        // Leaving when the prompt comes: it is not turned back on.
+        let mut g = Glow::new(false);
+        g.request(0.0, true);
+        g.frame(1.0, false);
+        g.turn_stop(1.0, "stop");
+        g.turn_reset(1.1);
+        assert!(!g.on());
+        assert_eq!(g.ended(), "stop");
+        assert!(g.frame(1.1, false).is_some(), "still fading");
+        assert!(g.frame(1.01 + FADE_OUT_S.max(RESET_S), false).is_none());
+        // Reset with an action under way at the last frame: the next action starts from rest, not swollen.
+        let mut g = Glow::new(false);
+        g.request(0.0, false);
+        g.frame(0.5, true);
+        g.turn_reset(1.0);
+        g.frame(2.0, false);
+        g.request(3.0, true);
+        g.frame(3.0, false);
+        assert!(g.level() < 1e-9, "the new turn starts at rest");
     }
 
     /// Review of PR 25: the corner is the exact blur of the inset frame. Far from a corner it is the one-edge
