@@ -1967,6 +1967,19 @@ Scope:
   under the still's cover and unfolds the rest in 150 ms from the frame the cover goes (it played under the cover).
   The bar's time to its first seen frame did not improve (bound by the still); the card's did (about 55 to 5 ms).
   Times in quick-message.md 2.6.
+- Replaced after Max's fourth try (2026-12-09: "not time based but you remove them by clicking them or clicking
+  something on the site otherwise assume the user is reading the message" and "the names in the tables could be links
+  and it would open the page in the tab that im currently in, and the message should not disappear"): no card goes by
+  time any more. The "Quick message" settings card, `quick_message.card_close_s` (an older file's value is ignored)
+  and `CardModel::waits` are gone. A card goes on a click on it (not a link or a button) or a click in the main window,
+  the page or the chrome (a question stays on that one). Links: `card_body` keeps markdown links, `<...>` and bare
+  addresses to `http`/`https` pages (`link_target`: the address field's rule; any other scheme shows its words), in the
+  verdict, the gist table's cells (a cell with a link is one link, `CellText`: link colour, hand cursor, underline on
+  hover) and the full reply's text and tables. A click opens the page in the front tab (`Shell::helper_navigate`,
+  checked again) and the card stays. `StyledText` takes every click in its box, so a click on a reply's words that is no
+  link is told apart after the fact (a release pending until Slint's callbacks ran: a link, a button or an option claims
+  it). `show_card`'s description asks for linked names; a link's address does not count toward a cell's 40 or the
+  verdict's 240 characters and is never cut (`card_body::cut_words`, at most 512 bytes, one per cell, four per verdict).
 - After Max's third try (2026-12-09: "it still has the issue where ctrl space has a startup time ... animate the
   opposite way of how it closes so expanding out, and also make sure ctrl space closes the bar as well as opening
   it"): the bar is a window of its own over the live page (`quick_window.rs`, `QuickWindow` in `ui/quick.slint`),
@@ -2003,8 +2016,8 @@ Changes from the spec (each is in the commits):
   glow, no DWM border. No x (Max, 2026-12-09): a click on the card closes it. A click on the page is read from the left button's state on the
   50 ms tick (the page's own focus event would close new cards). Only the first question shows; picks work for one
   single-choice question with under 9 options, once per card, and only once the picker's keys are confirmed on a live
-  Claude Code (`PICKER_KEYS_CONFIRMED`, false for now: the card shows Open terminal only). Cards that wait for an
-  answer (questions, refused sends, "Claude needs you") do not time out.
+  Claude Code (`PICKER_KEYS_CONFIRMED`, false for now: the card shows Open terminal only). No card goes by time
+  (2026-12-09, fourth try).
 - Extra hooks: `PostToolUse` on `AskUserQuestion` ends the wait; `PermissionRequest` sets it at once (the permission
   notification comes about 6 s later). An idle prompt only ends a wait, with no card. Escape in the terminal ends one.
 - The fallback card also has a verdict (the message's second line); bodies keep their lines (`clean_body`).
@@ -2019,13 +2032,17 @@ Tests:
   separate CR; a second text at once; a bare shell gets the card and nothing; a prompt with bracketed paste on and no
   session gets "not connected" and nothing), `quick-card` (gist at the corner over the live page, Read all at most
   70 % high, a page click, a question card with no picks while its keys are unconfirmed, the waiting refusal, a reply
-  from the full card, the notice and its button), `quick-card-time` (1 s set by hand: a reply comes in, goes by its
-  time and fades before its window hides; a question and a permission notice stay past it and go on a click, the
-  question's wait kept; Off saved from the settings card keeps a reply until a click; the window made ahead and
-  layered for good; real pointer clicks into the card's window: Read all and an option keep it, its text or a
-  question's header close it). The stand-ins start the build's own `--helper-mcp`. Unit: `quick_prefs` (the card's
-  time, its fallbacks, the shared object), `card_glue` (what goes by time, the hover hold, the risen box, the motion
-  curves, the settings line, no close button), `quick_glue` (`waits` per card), `quick_stamps`.
+  from the full card, the notice and its button), `quick-card-click` (an older file's 1 s is ignored: a reply comes in
+  and stays past it; a click in the main window closes it with its fade before its window hides; a click on a reply,
+  a question and a permission notice closes them, a question stays on a page click, its wait kept; the window made
+  ahead and layered for good; real pointer clicks into the card's window: Read all and an option keep it, its text or
+  a question's header close it; a click on the verdict's link and on a table cell's link each open their page in the
+  front tab, no new tab, the card kept; a `javascript:` or `file:` link opens nothing; a link in the full reply opens
+  and the full card stays, also with real focus on the hidden desktop; a click on the verdict's words closes it). The
+  stand-ins start the build's own `--helper-mcp`. Unit: `quick_prefs` (an old card time ignored and kept by a save),
+  `card_body` (links in text and tables, a `|` in an address, refused schemes, escaping, bare addresses, the cut),
+  `card_glue` (the risen box, the motion curves, no close button, no time left, a click in the main window, a link's
+  click claimed), helper (`show_card` keeps links, a second check gives the same card), `quick_stamps`.
 
 Known gaps:
 - The registered hot key is not driven end to end: its plan, `combo_of`, `RegisterHotKey` with its flags on a

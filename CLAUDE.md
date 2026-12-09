@@ -85,8 +85,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `quick_glue.rs`, in its own window over the live page `quick_window.rs` (gates in `quick_send.rs`, sends via `Panel::send_text`; a tab is live only while the helper MCP
   server that sent `session` from it runs, never on bracketed paste alone); corner card `card_glue.rs`, `ui/card.slint`;
   `show_card` and the hooks in `helper.rs`. A hidden panel writes the e2e state through `Panel::state_key`. e2e
-  `quick-bar`, `quick-send` (a Node stand-in for the AI tool), `quick-card`, `quick-card-time` (no close button: a
-  click or its time, `quick_message.card_close_s`). Its key is settable (`quick_prefs.rs`,
+  `quick-bar`, `quick-send` (a Node stand-in for the AI tool), `quick-card`, `quick-card-click` (no close button, no time:
+  a click on it or the main window; links open in the front tab, `card_body.rs`). Its key is settable (`quick_prefs.rs`,
   `quick_key_glue.rs`) and registered with Windows only while the window is in front and the terminal does not have
   the keys (`fb_win::front_key`; `changed term-focused` in `app.slint` re-syncs it; never under `--e2e`); e2e
   `settings-quick-key`, `quick-page-keys` (hidden desktop). Its unit test registers Ctrl+Alt+Shift+F24 on a

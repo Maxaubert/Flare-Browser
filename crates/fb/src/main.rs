@@ -1799,7 +1799,6 @@ impl Ctl {
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
-        self.show_card_close(&app, v.settings_open);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -2248,7 +2247,6 @@ impl Ctl {
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
         state["settings"]["quick_key"] = self.quick_key_json(&app);
         // The Backgrounds card as the page shows it, and the blurred stills made.
-        state["settings"]["card_close"] = self.card_close_json(&app);
         state["settings"]["backdrop"] = serde_json::json!({
             "search": app.get_search_backdrop(),
             "quick": app.get_quick_backdrop(),
@@ -2889,7 +2887,6 @@ impl Ctl {
                 self.set_term_start(index);
             }
             Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
-            Cmd::CardClose(index) => self.set_card_close(index),
             Cmd::Card { method, params } => {
                 let done = match method.as_str() {
                     "card" => self.helper_card(&params),
@@ -4137,7 +4134,6 @@ fn wire_settings(app: &AppWindow) {
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
-    app.on_card_close_picked(|i| with_ctl(move |c| c.set_card_close(i)));
     app.on_command_edited(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.set_term_custom(&t))
@@ -4526,7 +4522,7 @@ fn start(
         omni_timer: slint::Timer::default(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
-        card: card_glue::CardUi::new(profile),
+        card: card_glue::CardUi::new(),
         qwin: quick_window::QuickWin::new(),
         front: None,
         cmd_done: 0,

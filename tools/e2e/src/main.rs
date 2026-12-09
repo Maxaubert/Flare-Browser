@@ -187,7 +187,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("quick-bar", quick::bar, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-card", quick::card, Needs::Nothing),
-    ("quick-card-time", quick::card_time, Needs::Nothing),
+    ("quick-card-click", quick::card_click, Needs::Nothing),
     (
         "quick-page-keys",
         quick_keys::page_keys,

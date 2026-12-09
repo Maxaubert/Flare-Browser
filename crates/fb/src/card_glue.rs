@@ -6,16 +6,19 @@
 //!   is minimised with it), borderless and opaque with the system's round corners: the software renderer presents
 //!   through GDI with no alpha, so a see-through window would lose its anti-aliased corners.
 //! - A gist shows without taking the keys (`WS_EX_NOACTIVATE`; it is shown and hidden by its HWND, because winit
-//!   activates a window it shows a second time), so a page's form keeps its caret. It has no close button (Max,
-//!   2026-12-09): a click anywhere on it that is not one of its buttons closes it, so does a click on the page (the
-//!   left button's state is looked at on the tick: a click into the page's view never reaches the window), and a reply
-//!   goes by itself after the settings page's time (15 s by default, `quick_prefs::card_close_secs`; Off: only a
-//!   click). The time stops while the pointer is over the card and starts again from the top when it leaves. A
-//!   question, a refused send and "Claude needs you" never go by time (`CardModel::waits`): they wait for their
-//!   answer, and a click on them closes them like a reply's. A reply with a button (no message: "Open terminal") is
-//!   still a reply and goes by time.
+//!   activates a window it shows a second time), so a page's form keeps its caret. It has no close button and no time
+//!   (Max, 2026-12-09: "not time based but you remove them by clicking them or clicking something on the site,
+//!   otherwise assume the user is reading the message"): a click anywhere on it that is not a link or one of its
+//!   buttons closes it, so does a click in the main window, the page or the chrome (the left button's state is looked
+//!   at on the tick: a click into the page's view never reaches the window). A question keeps its own rule: a click on
+//!   the page leaves it, a click on it closes it.
+//! - Links in a reply (its verdict, its table, the full reply's text and tables; `card_body`) open in the front tab
+//!   (`http` and `https` only, checked again at the click) and the card stays. `StyledText` takes every click in its
+//!   box, link or not, so a click on a reply's words that is no link is told apart after the fact: each release of
+//!   the left button on the card is pending until Slint has run its callbacks for it; a link, a button or an option
+//!   claims it (`claim`), else it closes the card (`card_release_done`).
 //! - Read all turns it into the full card: it takes the keys, grows up to 70 % of the page height, and closes when it
-//!   loses them (a click outside it) or by Escape. It is not on the time.
+//!   loses them (a click outside it) or by Escape.
 //! - It comes in with a short motion (it rises 10 px and fades in over 180 ms, ease-out) and fades out over 120 ms
 //!   before its window hides; none when Windows' animation effects are off. The fade is the window's own alpha: the
 //!   window is layered (`WS_EX_LAYERED`) once, when it is styled and still hidden, and stays so for its whole life (alpha
@@ -26,15 +29,15 @@
 //!   click-through windows. Under `--e2e` it is parked and unfocusable like every window: the box it would take is in
 //!   the state instead.
 
-use std::path::{Path, PathBuf};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{RDW_FRAME, RDW_INVALIDATE, RedrawWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, HWND_TOP, IsWindowVisible, LWA_ALPHA, SW_HIDE,
+    GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetCursorPos, GetForegroundWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, HWND_TOP, IsWindowVisible, LWA_ALPHA, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
     SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
@@ -44,7 +47,7 @@ use crate::card_body::{self, Block};
 use crate::quick_glue::{CardKind, CardModel, Mood, Sent};
 use crate::quick_send;
 use crate::term_glue::hwnd_of_window;
-use crate::{CardBlock, CardOption, CardRow, CardWindow, Ctl, with_ctl};
+use crate::{CardBlock, CardCell, CardOption, CardRow, CardWindow, Ctl, with_ctl};
 
 /// How far in from the page area's right and bottom edges the card sits (logical px).
 const INSET: f32 = 16.0;
@@ -65,6 +68,42 @@ const MAKE_AFTER: Duration = Duration::from_secs(1);
 
 /// The next window made is the card's (read by the window attributes hook, once).
 static CARD_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A left click on the card, as Slint handles it: none, released and not taken yet, or taken by a link, a button or
+/// an option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Click {
+    Idle,
+    Pending,
+    Taken,
+}
+
+thread_local! {
+    /// The click under way (set by the window's own events and Slint's callbacks, on the UI thread, outside the
+    /// controller, so it is set while Slint still handles the release).
+    static CLICK: Cell<Click> = const { Cell::new(Click::Idle) };
+    /// The left button went down on the card (a release with no press there is no click on it).
+    static PRESSED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A link, a button or an option took the click under way: it does not close the card.
+fn claim() {
+    CLICK.with(|c| {
+        if c.get() == Click::Pending {
+            c.set(Click::Taken);
+        }
+    });
+}
+
+/// A release of the left button on the card begins: pending until Slint ran its callbacks for it.
+fn click_begins() {
+    CLICK.with(|c| c.set(Click::Pending));
+}
+
+/// The click is over: true when nothing took it (a click on the card's words or its ground).
+fn click_untaken() -> bool {
+    CLICK.with(|c| c.replace(Click::Idle)) == Click::Pending
+}
 
 /// Whether the window being made is the card's: it is born shown without activation and with no taskbar button.
 pub(crate) fn take_card_next() -> bool {
@@ -88,8 +127,9 @@ pub struct CardUi {
     mode: Mode,
     /// The count of the card on show (`QuickUi::cards`): a new one starts over as a gist.
     showing: u64,
-    /// Since when the pointer has not been over the gist.
-    idle_since: Instant,
+    /// The last address a link of a card opened in the front tab, and how many it opened (the e2e state).
+    last_link: Option<String>,
+    links_opened: u64,
     /// The left button was down at the last look (a click on the page is its press).
     button_down: bool,
     /// The card took the keys (full mode, or the question's Other field): losing them closes the full card.
@@ -116,10 +156,6 @@ pub struct CardUi {
     /// When the controller was made: the window is made out of sight [`MAKE_AFTER`] later.
     born: Instant,
     made_early: bool,
-    /// The settings page's time for a reply (whole seconds, 0: until clicked), `settings.json`, a failed save.
-    settings_file: PathBuf,
-    pub close_s: u64,
-    close_note: Option<String>,
 }
 
 /// The card's motion: none, coming in since, going out since.
@@ -131,15 +167,15 @@ enum CardMotion {
 }
 
 impl CardUi {
-    pub fn new(profile: &Path) -> Self {
-        let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
+    pub fn new() -> Self {
         Self {
             window: None,
             hwnd: None,
             shown: false,
             mode: Mode::Gist,
             showing: 0,
-            idle_since: Instant::now(),
+            last_link: None,
+            links_opened: 0,
             button_down: false,
             had_keys: false,
             picked: None,
@@ -155,9 +191,6 @@ impl CardUi {
             repaint: 0,
             born: Instant::now(),
             made_early: false,
-            close_s: crate::quick_prefs::read_card_close(&settings_file),
-            settings_file,
-            close_note: None,
         }
     }
 }
@@ -190,28 +223,23 @@ fn close_from(alpha: u8) -> Duration {
     CLOSE_FOR.mul_f32(p.clamp(0.0, 1.0))
 }
 
-/// The settings page's line under the card's time.
-fn card_close_line(secs: u64) -> String {
-    if secs == 0 {
-        return "A reply in the corner stays until you click it or the page.".to_string();
+impl Default for CardUi {
+    fn default() -> Self {
+        Self::new()
     }
-    let by_hand = if crate::quick_prefs::card_close_index(secs) < 0 {
-        " (set in settings.json)"
-    } else {
-        ""
-    };
-    format!(
-        "A reply in the corner goes after {secs} s{by_hand} with the pointer away. A click on it or on the page \
-         closes it too."
-    )
 }
 
-/// The card goes by its time: a reply's gist or a plain notice (a card that waits for an answer, `CardModel::waits`,
-/// stays, the full reply waits for a click outside it), with a time set (None: Off), the pointer away from it for that
-/// long. A reply with a button (no message: "Open terminal") goes by time too.
-fn time_up(card: &CardModel, mode: Mode, life: Option<Duration>, away: Duration) -> bool {
-    let timed = !card.waits && mode == Mode::Gist;
-    timed && life.is_some_and(|l| away >= l)
+/// A press of the left button (`pressed`: down now, up at the last look) is a click in the main window that closes a
+/// card: the pointer at `at` inside the main window's client area `window` (screen px: x, y, w, h; the page and the
+/// chrome), not over the card, with the main window in front (`front`).
+fn window_click(
+    pressed: bool,
+    over_card: bool,
+    front: bool,
+    at: Option<(i32, i32)>,
+    window: Option<(i32, i32, i32, i32)>,
+) -> bool {
+    pressed && !over_card && front && at.zip(window).is_some_and(|(p, r)| inside(p, r))
 }
 
 /// The card's mode in `card.slint`: 0 gist, 1 full, 2 question, 3 notice.
@@ -233,16 +261,23 @@ fn slint_mood(m: Mood) -> crate::Mood {
     }
 }
 
-/// Markdown for `StyledText` (escaped first); plain text when it does not parse.
+/// Markdown for `StyledText` (escaped first, its links checked: `card_body::styled_md`); plain text when it does not
+/// parse.
 fn styled(md: &str) -> slint::StyledText {
-    let md = card_body::escape(md);
+    let md = card_body::styled_md(md);
     slint::StyledText::from_markdown(&md)
         .unwrap_or_else(|_| slint::StyledText::from_plain_text(&md))
 }
 
-fn strings(v: &[String]) -> ModelRc<SharedString> {
+/// A table's cells as the card draws them: their words, and the address each opens ("" for none).
+fn cells(v: &[card_body::Cell]) -> ModelRc<CardCell> {
     ModelRc::new(VecModel::from(
-        v.iter().map(SharedString::from).collect::<Vec<_>>(),
+        v.iter()
+            .map(|c| CardCell {
+                text: c.text.as_str().into(),
+                link: c.link.as_deref().unwrap_or_default().into(),
+            })
+            .collect::<Vec<_>>(),
     ))
 }
 
@@ -255,7 +290,7 @@ fn body_blocks(body: &str) -> Vec<CardBlock> {
                 kind: 0,
                 styled: slint::StyledText::default(),
                 text: SharedString::default(),
-                cells: strings(&[]),
+                cells: cells(&[]),
                 head: false,
             };
             match b {
@@ -272,9 +307,9 @@ fn body_blocks(body: &str) -> Vec<CardBlock> {
                     out.kind = 2;
                     out.text = t.into();
                 }
-                Block::Row { cells, head } => {
+                Block::Row { cells: row, head } => {
                     out.kind = 3;
-                    out.cells = strings(&cells);
+                    out.cells = cells(&row);
                     out.head = head;
                 }
                 Block::Rule => out.kind = 4,
@@ -408,12 +443,6 @@ fn shown_rect(
     placed.map(|r| at.map_or(r, |a| (a.0, a.1, r.2, r.3)))
 }
 
-/// Since when a reply's time counts: the pointer over the card (or the full reply, never on the time) holds it at
-/// `now`, so the time starts again from the top when the pointer leaves; away, it keeps counting from `since`.
-fn idle_from(over: bool, full: bool, since: Instant, now: Instant) -> Instant {
-    if over || full { now } else { since }
-}
-
 impl Ctl {
     /// Shows the card `quick.card` holds (a new one as a gist, in place of the old), or hides the window when it holds
     /// none. Every change of the card ends here.
@@ -448,7 +477,6 @@ impl Ctl {
             self.card.other_open = false;
             self.card.had_keys = false;
             self.card.key_timer.stop();
-            self.card.idle_since = Instant::now();
             // A button held as it comes (a drag on the page) is no click on the page.
             self.card.button_down = true;
             fill(w, &card);
@@ -823,7 +851,7 @@ impl Ctl {
         self.write_state();
     }
 
-    /// The card goes (a click on it, Escape, a click on the page, its time, a full card that lost the keys).
+    /// The card goes (a click on it, Escape, a click in the main window, a full card that lost the keys).
     /// `keys_back`: it held the keys, so the page takes them again.
     fn close_card(&mut self, keys_back: bool) {
         let had = self.card.had_keys;
@@ -835,8 +863,7 @@ impl Ctl {
     }
 
     /// The 50 ms tick: the window made ahead, its styles once it exists, its place (the main window may have moved),
-    /// a reply's time with the pointer away (it starts again from the top each time the pointer leaves the card), and
-    /// a click on the page.
+    /// and a click in the main window (the page or the chrome). No card goes by time.
     pub(crate) fn card_tick(&mut self) {
         if !self.card.made_early
             && self.hwnd != 0
@@ -857,117 +884,85 @@ impl Ctl {
             return;
         }
         self.place_card();
-        let now = Instant::now();
+        if self.e2e {
+            // The button's state is the person's own: the e2e clicks with `card-press page` instead.
+            return;
+        }
         // Where the window is now (it sits a few px low while it rises in), not only where it settles.
         let at = shown_rect(self.card.placed, self.card.at);
-        let over = !self.e2e && at.zip(cursor()).is_some_and(|(r, p)| inside(p, r));
-        self.card.idle_since = idle_from(
-            over,
-            self.card.mode == Mode::Full,
-            self.card.idle_since,
-            now,
-        );
-        if !self.e2e {
-            // SAFETY: GetAsyncKeyState only reads the button's state.
-            let down = unsafe {
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(
-                    windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON,
-                ))
-            } < 0;
-            let pressed = down && !self.card.button_down;
-            self.card.button_down = down;
-            if pressed && !over && self.on_page(cursor()) {
-                self.card_page_clicked();
-                return;
-            }
-        }
-        let life = crate::quick_prefs::card_life(self.card.close_s);
-        let away = now.saturating_duration_since(self.card.idle_since);
-        let up = self
-            .quick
-            .card
-            .as_ref()
-            .is_some_and(|c| time_up(c, self.card.mode, life, away));
-        if up {
-            log::info!("the card closed after its time");
-            self.close_card(false);
+        let pointer = cursor();
+        let over = at.zip(pointer).is_some_and(|(r, p)| inside(p, r));
+        // SAFETY: GetAsyncKeyState only reads the button's state.
+        let down = unsafe {
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON,
+            ))
+        } < 0;
+        let pressed = down && !self.card.button_down;
+        self.card.button_down = down;
+        // SAFETY: GetForegroundWindow only reads which window is in front.
+        let front = unsafe { GetForegroundWindow() } as isize == self.hwnd;
+        if window_click(pressed, over, front, pointer, self.main_client()) {
+            self.card_page_clicked();
         }
     }
 
-    /// A click on the card that is not on one of its buttons: it goes (a gist, a notice, a question: the question's
-    /// menu still waits in the terminal and the bar still refuses to send until it is answered, so nothing is lost).
-    /// The full reply is not closed this way (its text and field take clicks): a click outside it or Escape does.
+    /// A click on the card that is not on a link or one of its buttons: it goes (a gist, a notice, a question: the
+    /// question's menu still waits in the terminal and the bar still refuses to send until it is answered, so nothing
+    /// is lost). The full reply is not closed this way (its text and field take clicks): a click outside it or Escape
+    /// does; nor a question while its Other field is open (a click by the field would lose what is typed in it).
     fn card_clicked(&mut self) {
-        if self.card.shown && self.card.mode != Mode::Full {
+        if self.card.shown && self.card.mode != Mode::Full && !self.card.other_open {
             self.close_card(true);
         }
     }
 
-    /// The settings page's Quick message card: the reply's time (the choice `i` of
-    /// `quick_prefs::CARD_CLOSE_CHOICES`), saved at once; a card on show now counts from now.
-    pub(crate) fn set_card_close(&mut self, i: i32) {
-        if let Some(secs) = crate::quick_prefs::card_close_choice(i) {
-            self.card.close_s = secs;
-            self.card.idle_since = Instant::now();
-            self.card.close_note =
-                crate::quick_prefs::save_card_close(&self.card.settings_file, secs)
-                    .inspect_err(|e| log::warn!("the card's time: {e}"))
-                    .err()
-                    .map(|e| format!("Not saved: {e}"));
+    /// A left button's release on the card, once Slint ran its callbacks for it: nothing took it (a click on a
+    /// reply's words that is no link: `StyledText` takes those, so the card's own close area never sees them), so the
+    /// card goes as on any click on it.
+    fn card_release_done(&mut self) {
+        if click_untaken() {
+            self.card_clicked();
         }
-        self.sync();
     }
 
-    /// Shows the card's time on the settings page.
-    pub(crate) fn show_card_close(&mut self, app: &crate::AppWindow, settings_open: bool) {
-        if !settings_open {
-            self.card.close_note = None;
-        }
-        let s = self.card.close_s;
-        app.set_card_close(crate::quick_prefs::card_close_index(s));
-        let (line, error) = match &self.card.close_note {
-            Some(n) => (n.clone(), true),
-            None => (card_close_line(s), false),
+    /// A link in a card: its address opens in the tab in front (only a web page, checked again here: a reference link
+    /// in a body is not checked by `card_body`), and the card stays.
+    fn card_link(&mut self, url: &str) {
+        let Some(url) = card_body::link_target(url) else {
+            log::info!("a card's link was not opened: it is not a web page");
+            return;
         };
-        app.set_card_close_line(line.into());
-        app.set_card_close_error(error);
+        if self.shell.helper_navigate(&url) {
+            log::info!("a card's link opened in the front tab");
+            self.card.last_link = Some(url);
+            self.card.links_opened += 1;
+            self.sync();
+        }
+        self.write_state();
     }
 
-    /// The e2e state's part for the card's time.
-    pub(crate) fn card_close_json(&self, app: &crate::AppWindow) -> serde_json::Value {
-        serde_json::json!({
-            "secs": self.card.close_s,
-            "chosen": app.get_card_close(),
-            "line": app.get_card_close_line().to_string(),
-            "error": app.get_card_close_error(),
-        })
-    }
-
-    /// The pointer is over the page area of the main window, and the main window is in front.
-    fn on_page(&self, at: Option<(i32, i32)>) -> bool {
-        let Some(at) = at else {
-            return false;
+    /// The main window's client area on the screen (x, y, w, h: the page and the chrome).
+    fn main_client(&self) -> Option<(i32, i32, i32, i32)> {
+        let mut r = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
         };
-        // SAFETY: GetForegroundWindow only reads which window is in front.
-        if unsafe { GetForegroundWindow() } as isize != self.hwnd {
-            return false;
-        }
-        let Some(app) = self.app.upgrade() else {
-            return false;
-        };
-        let p = crate::page_rect(&app);
         let mut origin = POINT { x: 0, y: 0 };
-        // SAFETY: a plain query on our own window.
-        if unsafe {
-            windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.hwnd as HWND, &raw mut origin)
-        } == 0
-        {
-            return false;
-        }
-        inside(at, (origin.x + p.x, origin.y + p.y, p.w, p.h))
+        // SAFETY: plain queries on our own window.
+        let ok = unsafe {
+            GetClientRect(self.hwnd as HWND, &raw mut r) != 0
+                && windows_sys::Win32::Graphics::Gdi::ClientToScreen(
+                    self.hwnd as HWND,
+                    &raw mut origin,
+                ) != 0
+        };
+        ok.then_some((origin.x, origin.y, r.right - r.left, r.bottom - r.top))
     }
 
-    /// A click on the page (or the page took the keys): a gist or notice goes; a question stays until answered.
+    /// A click in the main window (the page or the chrome): a gist or notice goes; a question stays until answered.
     pub(crate) fn card_page_clicked(&mut self) {
         let closes = self.card.shown
             && self
@@ -1187,7 +1182,9 @@ impl Ctl {
                 CardMotion::Closing(_) => "out",
             },
             "alpha": self.card.alpha,
-            "close_s": self.card.close_s,
+            // The address a card's link opened last in the front tab, and how many it opened.
+            "last_link": self.card.last_link,
+            "links_opened": self.card.links_opened,
             "window": window,
         })
     }
@@ -1201,10 +1198,12 @@ impl Ctl {
     }
 
     /// An e2e press on the card, through the same callbacks as the person's click: `read-all`, `close`, `act`,
-    /// `other`, `pick` (with `n`), `reply` and `other-text` (with `text`), `page` (a click on the page). `tap-read-all`,
-    /// `tap-text` and `tap-option` are real clicks: pointer events into the card's window at those points
-    /// (`card.slint`'s `tap-*`), so Slint decides which of its touch areas takes them (its callbacks run a moment
-    /// later, once this command is done).
+    /// `other`, `pick` (with `n`), `reply`, `other-text` and `link` (with `text`: the link's address as the card's
+    /// text holds it), `page` (a click in the main window). `tap-read-all`, `tap-text`, `tap-option`, `tap-link` (the
+    /// verdict's first word), `tap-words` (the verdict's first line, right of its words) and `tap-cell` (the gist
+    /// table's second row, first cell) are real clicks: pointer events into the card's window at those points
+    /// (`card.slint`'s `tap-*`), so Slint decides which of its items takes them (its callbacks run a moment later,
+    /// once this command is done).
     pub(crate) fn card_press(&mut self, what: &str, n: usize, text: &str) {
         if let Some(at) = what.strip_prefix("tap-") {
             self.card_tap(at);
@@ -1220,6 +1219,7 @@ impl Ctl {
             "pick" => self.card_pick(n),
             "reply" => self.card_reply(text),
             "other-text" => self.card_other(text),
+            "link" => self.card_link(text),
             "page" => self.card_page_clicked(),
             _ => log::warn!("e2e: no card press {what}"),
         }
@@ -1238,6 +1238,9 @@ impl Ctl {
             "read-all" => (w.get_tap_read_all_x(), w.get_tap_read_all_y()),
             "text" => (w.get_tap_text_x(), w.get_tap_text_y()),
             "option" => (w.get_tap_option_x(), w.get_tap_option_y()),
+            "link" => (w.get_tap_link_x(), w.get_tap_link_y()),
+            "words" => (w.get_tap_words_x(), w.get_tap_words_y()),
+            "cell" => (w.get_tap_cell_x(), w.get_tap_cell_y()),
             _ => {
                 log::warn!("e2e: no card tap {at}");
                 return;
@@ -1249,9 +1252,13 @@ impl Ctl {
         let win = w.window();
         win.dispatch_event(WindowEvent::PointerMoved { position });
         win.dispatch_event(WindowEvent::PointerPressed { position, button });
+        // As the window's own release does (`wire_card`): pending until Slint's callbacks for it ran, which they do
+        // within the dispatch (their work runs later, the claim at once).
+        click_begins();
         win.dispatch_event(WindowEvent::PointerReleased { position, button });
         win.dispatch_event(WindowEvent::PointerExited);
         log::info!("e2e: card tap {at} at ({x}, {y})");
+        self.card_release_done();
     }
 }
 
@@ -1261,10 +1268,13 @@ fn fill(w: &CardWindow, card: &CardModel) {
     w.set_heading(card.title.as_str().into());
     w.set_has_verdict(!card.verdict.is_empty());
     w.set_verdict(styled(&card.verdict));
+    // A cell may be a link to a page (`show_card`'s cells are markdown).
     w.set_table(ModelRc::new(VecModel::from(
         card.table
             .iter()
-            .map(|r| CardRow { cells: strings(r) })
+            .map(|r| CardRow {
+                cells: cells(&r.iter().map(|c| card_body::cell(c)).collect::<Vec<_>>()),
+            })
             .collect::<Vec<_>>(),
     )));
     w.set_has_body(card.body.is_some());
@@ -1290,14 +1300,37 @@ fn fill(w: &CardWindow, card: &CardModel) {
     w.set_action(card.action.map(|a| a.label()).unwrap_or_default().into());
 }
 
-/// The card's callbacks and its window's focus.
+/// The card's callbacks and its window's focus. Each callback of a click claims it at once (`claim`), so the release
+/// it came from does not close the card as well.
 fn wire_card(w: &CardWindow) {
     w.on_dismiss(|| with_ctl(|c| c.close_card(true)));
-    w.on_clicked(|| with_ctl(Ctl::card_clicked));
-    w.on_read_all(|| with_ctl(Ctl::card_read_all));
-    w.on_act(|| with_ctl(Ctl::card_act));
-    w.on_pick(|n| with_ctl(move |c| c.card_pick(usize::try_from(n).unwrap_or(0))));
-    w.on_other_chosen(|| with_ctl(Ctl::card_other_chosen));
+    w.on_clicked(|| {
+        claim();
+        with_ctl(Ctl::card_clicked);
+    });
+    w.on_read_all(|| {
+        claim();
+        with_ctl(Ctl::card_read_all);
+    });
+    w.on_act(|| {
+        claim();
+        with_ctl(Ctl::card_act);
+    });
+    w.on_pick(|n| {
+        claim();
+        with_ctl(move |c| c.card_pick(usize::try_from(n).unwrap_or(0)));
+    });
+    // An option takes its click even while picks are off.
+    w.on_option_touched(claim);
+    w.on_other_chosen(|| {
+        claim();
+        with_ctl(Ctl::card_other_chosen);
+    });
+    w.on_link(|url| {
+        claim();
+        let url = url.to_string();
+        with_ctl(move |c| c.card_link(&url));
+    });
     w.on_send_reply(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.card_reply(&t))
@@ -1307,10 +1340,33 @@ fn wire_card(w: &CardWindow) {
         with_ctl(move |c| c.card_other(&t))
     });
     use slint::winit_030::WinitWindowAccessor;
-    use slint::winit_030::winit::event::WindowEvent;
+    use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
     w.window().on_winit_window_event(|_, ev| {
         if let WindowEvent::RedrawRequested = ev {
             crate::quick_stamps::card_frame();
+        }
+        // This runs before Slint handles the event: a release is pending now, and its callbacks (run by Slint right
+        // after) claim it; the check waits for the next turn of the loop.
+        if let WindowEvent::MouseInput {
+            state,
+            button: MouseButton::Left,
+            ..
+        } = ev
+        {
+            match state {
+                ElementState::Pressed => PRESSED.with(|p| p.set(true)),
+                ElementState::Released => {
+                    if PRESSED.with(|p| p.replace(false)) {
+                        click_begins();
+                        slint::Timer::single_shot(Duration::ZERO, || {
+                            with_ctl(Ctl::card_release_done);
+                        });
+                    }
+                }
+            }
+        }
+        if let WindowEvent::CursorLeft { .. } = ev {
+            PRESSED.with(|p| p.set(false));
         }
         if let WindowEvent::Focused(has) = ev {
             let has = *has;
@@ -1347,7 +1403,6 @@ mod tests {
                     .collect(),
             }],
             action: Some(CardAction::OpenTerminal),
-            waits: true,
         }
     }
 
@@ -1409,62 +1464,6 @@ mod tests {
         assert_eq!(slint_mode(CardKind::Notice, Mode::Full), 3);
     }
 
-    fn reply_card(action: Option<CardAction>) -> CardModel {
-        let mut c = question(2, false);
-        c.kind = CardKind::Reply;
-        c.questions.clear();
-        c.action = action;
-        c.waits = false;
-        c
-    }
-
-    /// A reply's gist goes by its time (Max: 15 s by default, or Off); a question, a refused send, "Claude needs you"
-    /// and the full reply wait.
-    #[test]
-    fn only_a_reply_s_gist_goes_by_its_time() {
-        let life = Some(Duration::from_secs(15));
-        let reply = reply_card(None);
-        // A reply with no message ("The reply is in the terminal", with Open terminal) is a reply: it goes too.
-        assert!(time_up(
-            &CardModel::from_reply(""),
-            Mode::Gist,
-            life,
-            Duration::from_secs(15)
-        ));
-        for waits in [
-            CardModel::refused(crate::quick_send::Refusal::Waiting),
-            CardModel::needs_you(""),
-        ] {
-            assert!(!time_up(&waits, Mode::Gist, life, Duration::from_secs(60)));
-        }
-        assert!(!time_up(&reply, Mode::Gist, life, Duration::from_secs(14)));
-        assert!(time_up(&reply, Mode::Gist, life, Duration::from_secs(15)));
-        // Off: never by time.
-        assert!(!time_up(
-            &reply,
-            Mode::Gist,
-            None,
-            Duration::from_secs(3600)
-        ));
-        // Read all's full reply is not on the time.
-        assert!(!time_up(&reply, Mode::Full, life, Duration::from_secs(60)));
-        // A question and a card with a button wait for their answer.
-        assert!(!time_up(
-            &question(3, false),
-            Mode::Gist,
-            life,
-            Duration::from_secs(60)
-        ));
-        // A reply with a button is still a reply: it goes.
-        let with_button = reply_card(Some(CardAction::OpenTerminal));
-        assert!(time_up(
-            &with_button,
-            Mode::Gist,
-            life,
-            Duration::from_secs(15)
-        ));
-    }
-
     #[test]
     fn the_card_rises_and_fades_in_then_fades_out() {
         assert_eq!(open_at(Duration::ZERO), (0, RISE));
@@ -1494,55 +1493,12 @@ mod tests {
         assert!(CLOSE_FOR <= Duration::from_millis(140));
     }
 
-    #[test]
-    fn the_settings_line_says_how_the_card_goes() {
-        assert_eq!(
-            card_close_line(0),
-            "A reply in the corner stays until you click it or the page."
-        );
-        assert_eq!(
-            card_close_line(15),
-            "A reply in the corner goes after 15 s with the pointer away. A click on it or on the page closes it \
-             too."
-        );
-        assert!(card_close_line(2).contains("2 s (set in settings.json)"));
-        // No AI's name on the settings page.
-        for s in [0, 5, 2] {
-            assert!(!card_close_line(s).contains("Claude"));
-        }
-    }
-
     /// Max, 2026-12-09: "dont have a x to close button". A click on the card closes it instead.
     #[test]
     fn the_card_has_no_close_button() {
         let ui = include_str!("../ui/card.slint");
         assert!(!ui.contains("IconButton") && !ui.contains("Glyphs.close"));
         assert!(ui.contains("clicked => { root.clicked(); }"));
-    }
-
-    /// The pointer over the card holds its time; when it leaves, the time counts from that moment (from the top).
-    #[test]
-    fn the_pointer_over_the_card_holds_its_time_and_leaving_starts_it_again() {
-        let t0 = Instant::now();
-        let s = |ms| t0 + Duration::from_millis(ms);
-        // Away from the start: it counts from the card's show.
-        let mut since = t0;
-        since = idle_from(false, false, since, s(3000));
-        assert_eq!(since, t0);
-        // Over it at 10 s and 12 s: held.
-        since = idle_from(true, false, since, s(10_000));
-        since = idle_from(true, false, since, s(12_000));
-        assert_eq!(since, s(12_000));
-        // Left at 12.05 s: it counts from the last moment it was over, so 15 s more from there.
-        since = idle_from(false, false, since, s(12_050));
-        assert_eq!(since, s(12_000));
-        let life = Some(Duration::from_secs(15));
-        let reply = reply_card(None);
-        let away = |now: Instant| now.saturating_duration_since(since);
-        assert!(!time_up(&reply, Mode::Gist, life, away(s(26_000))));
-        assert!(time_up(&reply, Mode::Gist, life, away(s(27_000))));
-        // The full reply is held for as long as it shows.
-        assert_eq!(idle_from(false, true, t0, s(5000)), s(5000));
     }
 
     /// While the card rises in, its window sits lower than its place: the pointer is looked at there.
@@ -1559,6 +1515,63 @@ mod tests {
         let r = shown_rect(placed, Some((100, 215))).unwrap();
         assert!(inside((150, 330), r));
         assert!(!inside((150, 205), r));
+    }
+
+    /// Max, 2026-12-09: "not time based". Nothing of a time is left in the card.
+    #[test]
+    fn no_card_goes_by_time() {
+        let src = include_str!("card_glue.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap_or_default();
+        for gone in ["card_life", "close_s", "idle_since", "time_up"] {
+            assert!(!code.contains(gone), "{gone}");
+        }
+        let settings = include_str!("../ui/settings.slint");
+        assert!(!settings.contains("Close reply cards after"));
+        assert!(!settings.contains("card-close"));
+    }
+
+    /// A press in the main window (the page or the chrome) closes a card; one on the card, with another app in front,
+    /// outside the window, or a button held since before, does not.
+    #[test]
+    fn a_click_in_the_main_window_closes_a_card() {
+        let win = Some((100, 50, 800, 600));
+        // The page and the chrome (the top row) alike.
+        assert!(window_click(true, false, true, Some((500, 400)), win));
+        assert!(window_click(true, false, true, Some((120, 55)), win));
+        // Over the card, a held button, another app in front, outside the window, no pointer, no window.
+        assert!(!window_click(true, true, true, Some((500, 400)), win));
+        assert!(!window_click(false, false, true, Some((500, 400)), win));
+        assert!(!window_click(true, false, false, Some((500, 400)), win));
+        assert!(!window_click(true, false, true, Some((950, 400)), win));
+        assert!(!window_click(true, false, true, None, win));
+        assert!(!window_click(true, false, true, Some((500, 400)), None));
+    }
+
+    /// A release on the card is pending until Slint's callbacks for it ran: a link, a button or an option takes it
+    /// (the card stays), else it closes the card.
+    #[test]
+    fn a_click_a_link_takes_does_not_close_the_card() {
+        // Nothing took it: the card goes.
+        click_begins();
+        assert!(click_untaken());
+        // A link (or a button, or an option) took it: the card stays.
+        click_begins();
+        claim();
+        assert!(!click_untaken());
+        // Over: a claim with no click under way changes nothing, and the next click starts over.
+        claim();
+        assert!(!click_untaken());
+        click_begins();
+        assert!(click_untaken());
+    }
+
+    /// Every link, button and option of `card.slint` reaches its callback, so it claims its click.
+    #[test]
+    fn the_card_s_links_and_options_have_their_callbacks() {
+        let ui = include_str!("../ui/card.slint");
+        assert!(ui.matches("link-clicked(l) => { root.link(l); }").count() >= 2);
+        assert!(ui.contains("touched => { root.option-touched(); }"));
+        assert!(ui.contains("mouse-cursor: root.cell.link != \"\" ? pointer : default;"));
     }
 
     #[test]

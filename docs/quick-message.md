@@ -170,7 +170,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 ### 2.3 Replies and questions (helper bridge)
 - New MCP tool `show_card` (always listed, pre-allowed so it never prompts, `quiet()` so it does not light the glow):
   `mood` (happy, excited, sad, lots), `title` (up to 80 characters), `verdict` (up to 240), optional `table` (up to 4
-  columns by 6 rows, cells up to 40), `body` (markdown, up to 48 KiB, the full reply for Read all).
+  columns by 6 rows, cells up to 40), `body` (markdown, up to 48 KiB, the full reply for Read all). The verdict, the
+  cells and the body may hold markdown links to web pages (2.4, Links).
 - Claude is told to call it only for prompts from the bar: the `UserPromptSubmit` hook's note (fresh each turn, so it
   works in a session that is already running) adds a short rule when the prompt was sent by the bar. The host knows
   this with a one-shot flag set by the send and the prompt's text matched. The system prompt gets one line too.
@@ -203,24 +204,42 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   without taking focus (gist mode never steals the caret from a page form) and above the glow windows.
 - Gist: the rainbow ring, the face at 28 px top right, title, verdict, a small table if given, Read all when there is
   a body. A new card replaces the old one.
-- Closing (Max, 2026-12-09: "dont have a x to close button have it instead disappear automatically after 15 seconds
-  and clicking it makes it disappear. make that length adjustable or turn it off all together, so it only closes when
-  you click it"): no card has a close button. A click anywhere on a card that is not one of its buttons (Read all,
-  Open terminal, Start Claude, the options) closes it; so does a click on the page and Escape while it has the keys.
-  A reply's gist also goes by itself after the time set on the settings page (2.5; 15 s by default, Off: only a
-  click, on the card or on the page). The time stops while the pointer is over the card and starts again from the top
-  when it leaves (`card_glue::idle_from`). The pointer is looked at where the window is, so while it rises in, its
-  box is the risen one (`shown_rect`).
-- What does not go by time: a card that waits for an answer (`CardModel::waits`): a question, a refused send and
-  "Claude needs you". A reply always goes by time, also the one with a button (a turn with no message: "The reply is
-  in the terminal" with Open terminal). A click on a waiting card still closes it: nothing is lost, as the question's
-  menu still waits in the terminal and the bar still refuses to send ("Claude is waiting for you") until it is answered
-  there. A click on one of a question's options does not close it (the option takes the click, even while picks are
-  off). While a question's Other field is open, a click on the card does not close it (it would lose the typed text).
+- Closing (Max, 2026-12-09, second try: "dont have a x to close button"; fourth try: "not time based but you remove
+  them by clicking them or clicking something on the site otherwise assume the user is reading the message"): no card
+  has a close button and none goes by time. A click anywhere on a card that is not a link or one of its buttons (Read
+  all, Open terminal, Start Claude, the options) closes it; so does a click in the main window (the page or the
+  chrome; the left button's state is read on the 50 ms tick, with the main window in front and the pointer not over
+  the card) and Escape while it has the keys. A question stays on a click in the main window (its menu waits); a click
+  on it closes it: nothing is lost, as the question's menu still waits in the terminal and the bar still refuses to
+  send ("Claude is waiting for you") until it is answered there. A click on one of a question's options does not
+  close it (the option takes the click, even while picks are off). While a question's Other field is open, a click on
+  the card does not close it (it would lose the typed text). The time of the second try (the "Close reply cards
+  after" row, `quick_message.card_close_s`, the hover hold) is gone; an older file's `card_close_s` is left there and
+  never read.
+- Links (Max, 2026-12-09: "the names in the tables could be links and it would open the page in the tab that im
+  currently in, and the message should not disappear"; `card_body.rs`): a markdown link `[words](address)`, an
+  autolink `<https://...>` or a bare `https://...` address in a reply's verdict, its table's cells (`show_card`'s
+  `table`, and the fallback card's verdict) and the full reply's paragraphs, lists and tables is a link when its
+  address is a web page (`card_body::link_target`: `http` or `https` written out, then the address field's rule: a
+  host, no login, at most 512 bytes). Any other link (`javascript:`, `file:`, `about:`, no scheme) shows its words
+  only. In running text (`StyledText`) a link is in the link colour, underlined (Slint draws every link so) with a
+  hand cursor over it; a table cell with a link is one link as a whole (its first web address; `CellText`: link
+  colour, hand cursor, underlined on hover). A click opens the page in the front tab (`Shell::helper_navigate`, the
+  address checked again, so a reference link that `card_body` did not see is checked too) and the card stays, the
+  full reply too (it keeps the keys: checked with real focus on the hidden desktop). Titles and headings are plain
+  text: a link there shows its words. `StyledText` takes every click in its box, link or not, so the card's own close
+  area never sees a click on a reply's words: a release of the left button on the card stays pending until Slint has
+  run its callbacks for it (the window's own `MouseInput` before Slint, a zero timer after); a link, a button or an
+  option claims it, else it closes the card.
+- `show_card` (helper) tells Claude it may use markdown links to web pages in the verdict, the cells and the body
+  (tables with links too) and to make the names of things found on the web links to their pages; the bar's prompt
+  note says so too. A link's address does not count toward a cell's 40 or the verdict's 240 characters and is never
+  cut (`card_body::cut_words`; one link per cell, four per verdict, the rest show their words), so a second check of
+  the same card in the app gives the same card.
 - Full: the card grows upward to at most 70 % of the page height, scrolls the body (markdown: paragraphs, lists,
   bold, code, tables), and has a reply field at the bottom. The card takes focus here; it closes when it loses focus
-  (a click on the page or anywhere else) or by Escape, not by a click inside it (its text and field take clicks) and
-  not by time. A reply goes through the same send path as the bar.
+  (a click on the page or anywhere else) or by Escape, not by a click inside it (its text, its links and its field
+  take clicks). A reply goes through the same send path as the bar.
 - Motion: the card rises 10 px to its place and fades in over 180 ms (ease-out cubic), and fades out over 120 ms
   (ease-in) before its window hides; a card shown again while it fades goes on from where it is. The fade is the
   window's own alpha (`SetLayeredWindowAttributes`). The window is made layered (`WS_EX_LAYERED`) once, when it is
@@ -251,14 +270,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   One row waits at a time. Both keys are read together at the start (`quick_prefs::resolve`): the quick key first; a
   saved quick key that is refused, or equals the terminal key that is kept, falls back to Ctrl+Space with a note
   shown once (and the default is saved).
-- The card's time (Max, 2026-12-09): General has a "Quick message" card under Backgrounds with one row, "Close reply
-  cards after": Off, 5 s, 10 s, 15 s (default), 30 s, 60 s (`ChoiceRow`, the Backgrounds rows' look). It is saved in
-  the same `quick_message` object: `{"key": "Ctrl+Space", "card_close_s": 15}`; each save sets its own field and keeps
-  the other (`quick_prefs::save_field`). By hand any whole number of seconds from 0 (Off) to 600 is taken; one that is
-  no choice of the page lights none and the row's line says "(set in settings.json)". Anything else (negative, a
-  fraction, a string, over 600) keeps 15 s. The row's words name no AI. Off keeps a reply until a click on it or on
-  the page (the row's line says so: "stays until you click it or the page"); whether Off should keep it also past a
-  page click is Max's call (open, 4).
+- No card time (Max, 2026-12-09, fourth try: "not time based"): the "Quick message" card with its "Close reply
+  cards after" row is gone from General, and so is `quick_message.card_close_s`. A file from the build before keeps its
+  `card_close_s`: it is never read, and a save of the key keeps it as it is (`quick_prefs::save_field`).
 
 ### 2.6 Responsiveness (Max, 2026-12-09: "it isnt super responsive")
 - Measured with timing stamps (`quick_stamps.rs`): each open writes one log line, `quick bar timing: still 40 ms,
@@ -357,15 +371,20 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
    - `quick-card`: a fake reply injected through the same host path as `show_card` shows a gist card at the corner
      over the live page (the view stays shown); Read all opens the full card with the field; a page click closes it;
      a question card offers no picks while the picker's keys are not confirmed (a pick types nothing).
-   - `quick-card-time` (2026-12-09): the card's time set to 1 s by hand; a reply comes in, goes by its time and fades
-     out before its window hides; a question and a permission notice stay past it and go on a click on them (the
-     question's wait kept); Off picked on the settings card is saved and keeps a reply until a click; the window was
-     made ahead, is layered from the start and stays layered (no style change around a motion). Real clicks (pointer
-     events into the card's window at its `tap-*` points, so Slint picks the touch area): Read all and a question's
-     option keep the card, a click on a reply's text or a question's header closes it. Unit tests: what goes by time
-     (`CardModel::waits`, a reply with a button goes too), the hover hold (`idle_from`), the risen box
-     (`shown_rect`), the motion's curves, the settings line, no close button in `card.slint`, the time's parse and
-     fallbacks, the key and the time sharing `quick_message`.
+   - `quick-card-click` (2026-12-09, was `quick-card-time`): an older file's `card_close_s: 1` is ignored and left in the
+     file; a reply comes in and stays past it; a click in the main window closes it with its fade before its window
+     hides; a click on a reply, a question (its wait kept) and a permission notice closes them, a question stays on a
+     click in the main window; the window was made ahead, is layered from the start and stays layered. Real clicks
+     (pointer events into the card's window at its `tap-*` points, so Slint picks the item): Read all and a question's
+     option keep the card, a click on a reply's title or a question's header closes it; a click on the verdict's link
+     (`tap-link`) and on a table cell's link (`tap-cell`) each open their page in the front tab (no new tab) and keep
+     the card; `javascript:` and `file:` links open nothing; a link in the full reply opens and the full card stays; a
+     click on the verdict's words right of the link (`tap-words`) closes it. Run on the hidden desktop too (real focus:
+     the full card keeps the keys after its link). Unit tests: `card_body` (links in text and in tables, a `|` in an
+     address, escaping, refused schemes, bare and `<...>` addresses, the cut that never cuts an address and holds on a
+     second pass), `card_glue` (the risen box, the motion's curves, no close button, nothing of a time left, a click in
+     the main window, a link's click claimed, the link callbacks in `card.slint`), helper (`show_card` keeps links, the
+     app's second check gives the same card), `quick_prefs` (an old `card_close_s` ignored and kept by a save).
 10. Docs: spec section 4.2 and plan PR entry, README line, version bump, CLAUDE.md layout line.
 11. Gates of build rule 11, then build and install on this PC for Max to try, then the PR and the merge question.
 
@@ -425,8 +444,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   seen on a screen yet (the tests run parked or on the hidden desktop, where nothing is composed): whether the
   system's round corners hold on a layered window. If they do not, the fallback is the motion without the fade (the
   rise only) and a plain window again.
-- With Off, a click on the page still closes a reply (as with a time). Max said Off means "it only closes when you
-  click it"; if he means a click on the card only, the page-click close goes for Off (one line in `card_page_clicked`).
+- A link inside running text is always underlined (Slint's `StyledText` draws links so), not only on hover; a table
+  cell's link is underlined on hover only. Not seen on a screen yet: the hand cursor over a link, and that a page
+  that takes the keys after a link's load does not close the full card on a screen (checked on the hidden desktop).
 - A transparent owned window on the software renderer may not work; the fallback is an opaque card with DWM round
   corners (it looks the same on the dark page colour, not over a light page).
 - Claude sessions started before this build do not know `show_card` until restarted (the hook note still asks for

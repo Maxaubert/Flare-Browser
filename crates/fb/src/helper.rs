@@ -544,7 +544,7 @@ tools; no skills unless the person asks for one, and no questions first unless t
 /// works in a session that was already running.
 pub const QUICK_RULE: &str = "This prompt came from Flare Browser's quick message bar: the person does not see the \
 terminal. When you are done, call mcp__flare-browser__show_card once with your answer (mood, title, verdict, and body \
-for anything longer).";
+for anything longer). Make the names of things you found on the web markdown links to their pages.";
 
 /// The system prompt's line about the reply card.
 pub const CARD_LINE: &str = "Some prompts come from Flare Browser's quick message bar; their note says so. Answer \
@@ -747,17 +747,17 @@ pub fn tools(actions: bool) -> Value {
         }),
         json!({
             "name": CARD_TOOL,
-            "description": "Show the person your answer as a small card in the bottom-right corner of Flare Browser, over the page. Use it only when the prompt's note says the prompt came from the quick message bar: call it once, as your last step. mood: happy (done), excited (a great result), sad (it failed or found nothing), lots (a big answer: the card shows the title and verdict, and the person opens the body with Read all). title: a few words. verdict: the answer in one or two short sentences. table: an optional small table, a list of rows of cells (the first row may be headings). body: the whole reply in markdown, for Read all; leave it out when the verdict says it all.",
+            "description": "Show the person your answer as a small card in the bottom-right corner of Flare Browser, over the page. Use it only when the prompt's note says the prompt came from the quick message bar: call it once, as your last step. mood: happy (done), excited (a great result), sad (it failed or found nothing), lots (a big answer: the card shows the title and verdict, and the person opens the body with Read all). title: a few words. verdict: the answer in one or two short sentences. table: an optional small table, a list of rows of cells (the first row may be headings). body: the whole reply in markdown, for Read all; leave it out when the verdict says it all. Links: the verdict, the table's cells and the body may hold markdown links [words](https://...) to web pages (http and https only), also inside markdown tables in the body; a click on one opens that page in the person's current tab and the card stays. When you list things found on the web (products, shops, articles), make each name a link to its page, for example a table row [\"[Anker Prime 100W](https://shop.example/anker-prime)\", \"799 kr\"]. A link's address does not count toward a cell's or the verdict's length.",
             "inputSchema": schema(json!({
                 "mood": {"type": "string", "enum": MOODS, "description": "The face on the card."},
-                "title": {"type": "string", "description": "A few words, at most 80 characters."},
-                "verdict": {"type": "string", "description": "The answer in one or two short sentences, at most 240 characters."},
+                "title": {"type": "string", "description": "A few words, at most 80 characters, plain text (a link shows its words only)."},
+                "verdict": {"type": "string", "description": "The answer in one or two short sentences, at most 240 characters of words; may hold markdown links to web pages."},
                 "table": {
                     "type": "array",
                     "items": {"type": "array", "items": {"type": "string"}},
-                    "description": "Optional: at most 6 rows of at most 4 cells, each cell at most 40 characters."
+                    "description": "Optional: at most 6 rows of at most 4 cells, each cell at most 40 characters of words. A cell may be a markdown link [name](https://...): the whole cell opens that page."
                 },
-                "body": {"type": "string", "description": "Optional: the whole reply in markdown, at most 48 KiB."}
+                "body": {"type": "string", "description": "Optional: the whole reply in markdown, at most 48 KiB. Its paragraphs, lists and tables may hold markdown links to web pages."}
             }), &["mood", "title", "verdict"])
         }),
     ];
@@ -1456,10 +1456,18 @@ fn fit(params: &mut Value, key: &str) {
     }
 }
 
-/// One cell of a card's table, cleaned.
+/// The most characters of a card's text as written (its words and its links' addresses) before its words are cut.
+pub const CARD_RAW_MAX: usize = 4096;
+/// The most links a verdict keeps (a cell keeps one); the rest show their words.
+pub const VERDICT_LINKS: usize = 4;
+
+/// One cell of a card's table, cleaned: at most [`CARD_CELL_MAX`] characters of words and one link to a web page
+/// (`card_body::cut_words`; its address does not count).
 fn cell(v: &Value) -> String {
     match v {
-        Value::String(s) => clean_text(s, CARD_CELL_MAX),
+        Value::String(s) => {
+            crate::card_body::cut_words(&clean_text(s, CARD_RAW_MAX), CARD_CELL_MAX, 1)
+        }
         Value::Number(n) => clean_text(&n.to_string(), CARD_CELL_MAX),
         Value::Bool(b) => b.to_string(),
         _ => String::new(),
@@ -1475,13 +1483,23 @@ pub fn card_params(args: &Value) -> Result<Value, String> {
         .map(|m| m.trim().to_ascii_lowercase())
         .filter(|m| MOODS.contains(&m.as_str()))
         .ok_or("mood is happy, excited, sad or lots")?;
-    let title = clean_text(args["title"].as_str().unwrap_or_default(), CARD_TITLE_MAX);
+    // The title is plain text: a link in it keeps its words only.
+    let title = clean_text(
+        &crate::card_body::cut_words(
+            &clean_text(args["title"].as_str().unwrap_or_default(), CARD_RAW_MAX),
+            CARD_RAW_MAX,
+            0,
+        ),
+        CARD_TITLE_MAX,
+    );
     if title.is_empty() {
         return Err("give title, a few words".to_string());
     }
-    let verdict = clean_text(
-        args["verdict"].as_str().unwrap_or_default(),
+    // The verdict may hold links: its words are cut, never an address.
+    let verdict = crate::card_body::cut_words(
+        &clean_text(args["verdict"].as_str().unwrap_or_default(), CARD_RAW_MAX),
         CARD_VERDICT_MAX,
+        VERDICT_LINKS,
     );
     if verdict.is_empty() {
         return Err("give verdict, the answer in one or two short sentences".to_string());
@@ -2296,6 +2314,33 @@ mod tests {
     /// The pipe's request line with a real token's length.
     fn line_of(method: &str, params: Value) -> Result<String, String> {
         request_within(&"a".repeat(64), method, params)
+    }
+
+    /// Max, 2026-12-09: a product table whose names link to their shop pages. A link's address does not count toward
+    /// a cell's 40 characters or the verdict's 240, is never cut, and the app's second check gives the same card.
+    #[test]
+    fn show_card_keeps_links_to_web_pages() {
+        let url = "https://www.komplett.no/product/1234567/anker-prime-100w-gan-charger-3-port";
+        let args = json!({
+            "mood": "happy",
+            "title": "[Anker](https://a.example) wins",
+            "verdict": format!("Get the [Anker Prime]({url}), or [this](javascript:alert(1))."),
+            "table": [["Charger", "Price"], [format!("[Anker Prime 100W]({url})"), "799 kr"],
+                      [format!("[{}]({url})", "x".repeat(60)), "1 kr"]],
+        });
+        let p = card_params(&args).unwrap();
+        assert_eq!(p["title"], "Anker wins");
+        assert_eq!(
+            p["verdict"],
+            format!("Get the [Anker Prime]({url}), or this.")
+        );
+        assert_eq!(p["table"][1][0], format!("[Anker Prime 100W]({url})"));
+        assert_eq!(
+            p["table"][2][0],
+            format!("[{}...]({url})", "x".repeat(CARD_CELL_MAX))
+        );
+        // The app checks the request again: the same card.
+        assert_eq!(card_params(&p).unwrap(), p);
     }
 
     #[test]

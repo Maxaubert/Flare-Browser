@@ -10,15 +10,23 @@
 //   types the option's number into the terminal. "Other" opens a field.
 // - Notice: a refused send or a prompt that waits, with one button.
 //
-// No card has a close button (Max, 2026-12-09): a click on it anywhere but on a button closes it (`clicked`), except the
-// full reply, whose text and field take clicks (a click outside it or Escape closes it).
+// No card has a close button and none goes by time (Max, 2026-12-09): a click on it anywhere but on a link or a button
+// closes it (`clicked`, or `card_glue`'s check of a release nothing took: a `StyledText` takes every click in its box),
+// except the full reply, whose text and field take clicks (a click outside it or Escape closes it).
+//
+// Links (a reply's verdict, its table's cells, the full reply's text and tables) are in the link colour with a hand
+// cursor; a click on one calls `link` with its address (opened in the front tab; the card stays). A cell's link is
+// underlined on hover; a link in running text always is (`StyledText` draws it so).
 //
 // The window is opaque with the system's round corners (the software renderer presents with no alpha), so the ring
 // runs at that radius and there is no glow around it. The rest of the look is the mockup's.
 import { Theme, Px, Motion } from "theme.slint";
 import { Mood, Face, ReadAllButton, ReadAllLook } from "faces.slint";
 
-export struct CardRow { cells: [string] }
+// A table cell: its words, and the web page it opens ("" for none; `card_body::cell`).
+export struct CardCell { text: string, link: string }
+
+export struct CardRow { cells: [CardCell] }
 
 export struct CardOption {
     n: int,
@@ -33,7 +41,7 @@ export struct CardBlock {
     kind: int,
     styled: styled-text,
     text: string,
-    cells: [string],
+    cells: [CardCell],
     head: bool,
 }
 
@@ -47,6 +55,47 @@ export global CardLook {
     out property <color> right: #a964ff;
     out property <color> caret: #a98bff;
     out property <color> focus-edge: #7a6cff80;
+    // A link's words.
+    out property <color> link: #b9a8ff;
+    // A gist table's row (its line and its words).
+    out property <length> row-h: 25px;
+}
+
+// A table cell's words; a cell with a link is in the link colour, underlined on hover, with a hand cursor, and a click
+// on it calls `link` (its touch area takes the click, so the card stays). A cell with no link takes no click.
+component CellText inherits Rectangle {
+    in property <CardCell> cell;
+    in property <length> font-size: 12.5px;
+    in property <int> font-weight: 400;
+    in property <color> ink;
+    in property <TextHorizontalAlignment> align: left;
+    callback link(string);
+    min-width: 0px;
+    preferred-width: 0px;
+    height: txt.preferred-height;
+    txt := Text {
+        width: parent.width;
+        text: root.cell.text;
+        font-family: Theme.font-ui;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.cell.link != "" ? CardLook.link : root.ink;
+        horizontal-alignment: root.align;
+        overflow: elide;
+    }
+    if root.cell.link != "" && ta.has-hover: Rectangle {
+        property <length> w: min(txt.preferred-width, root.width);
+        x: root.align == TextHorizontalAlignment.left ? 0px : root.width - self.w;
+        y: root.height - 2px;
+        width: self.w;
+        height: 1px;
+        background: CardLook.link;
+    }
+    ta := TouchArea {
+        enabled: root.cell.link != "";
+        mouse-cursor: root.cell.link != "" ? pointer : default;
+        clicked => { root.link(root.cell.link); }
+    }
 }
 
 // The rainbow ring at the window's edge: four corner arcs (SVG) joined by straight two-colour strips (the software
@@ -141,6 +190,8 @@ component OptionRow inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> chosen;
     callback clicked();
+    // Any click on it, picks on or off: it takes the click, so the card stays.
+    callback touched();
     border-radius: 12px;
     background: root.chosen ? #7a6cff1c : ta.has-hover && root.enabled ? #ffffff0d : #ffffff06;
     accessible-role: button;
@@ -202,6 +253,7 @@ component OptionRow inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
+            root.touched();
             if (root.enabled) {
                 root.clicked();
             }
@@ -209,27 +261,29 @@ component OptionRow inherits Rectangle {
     }
 }
 
-// A small table (the gist's, from `show_card`): the first column left, the others right, the last one dim.
+// A small table (the gist's, from `show_card`): the first column left, the others right, the last one dim. Each row
+// is `CardLook.row-h` tall (its line and its words), so the e2e knows where a row is.
 component MiniTable inherits VerticalLayout {
     in property <[CardRow]> rows;
+    callback link(string);
     spacing: 0;
     for row in root.rows: VerticalLayout {
+        height: CardLook.row-h;
         Rectangle { height: 1px; background: #ffffff0d; }
         HorizontalLayout {
-            padding-top: 4px;
-            padding-bottom: 4px;
             spacing: 10px;
-            for cell[i] in row.cells: Text {
+            for cell[i] in row.cells: VerticalLayout {
                 // The first column (names) gets twice the room of each other one.
                 horizontal-stretch: i == 0 ? 2 : 1;
                 min-width: 0px;
                 preferred-width: 0px;
-                text: cell;
-                font-family: Theme.font-ui;
-                font-size: 12.5px;
-                color: i > 1 && i == row.cells.length - 1 ? Theme.dim : Theme.text-soft;
-                horizontal-alignment: i == 0 ? left : right;
-                overflow: elide;
+                alignment: center;
+                CellText {
+                    cell: cell;
+                    ink: i > 1 && i == row.cells.length - 1 ? Theme.dim : Theme.text-soft;
+                    align: i == 0 ? left : right;
+                    link(l) => { root.link(l); }
+                }
             }
         }
     }
@@ -333,6 +387,14 @@ export component CardWindow inherits Window {
     out property <length> tap-text-y: 18px;
     out property <length> tap-option-x: 16px + 80px;
     out property <length> tap-option-y: options-lay.y + 6px + 14px;
+    // The verdict's first word (a link in the e2e's card), its first line right of its words (no link there), and the
+    // gist table's second row's first cell (its first row is the header).
+    out property <length> tap-link-x: 14px + 8px;
+    out property <length> tap-link-y: verdict-text.y + 9px;
+    out property <length> tap-words-x: root.width - 44px - 12px;
+    out property <length> tap-words-y: verdict-text.y + 9px;
+    out property <length> tap-cell-x: 14px + 10px;
+    out property <length> tap-cell-y: verdict-text.y + verdict-text.height + 4px + 6px + CardLook.row-h * 1.5;
     out property <float> scale: 1px / 1phx;
     changed scale => { Px.scale = root.scale; }
     init => { Px.scale = root.scale; }
@@ -348,6 +410,10 @@ export component CardWindow inherits Window {
     callback other-chosen();
     callback send-reply(string);
     callback send-other(string);
+    // A link was clicked (its address as the text holds it; `card_glue` checks it again and opens it in the front
+    // tab), and a question's option took a click.
+    callback link(string);
+    callback option-touched();
 
     // The keys come to the card: the reply field in full mode, the Other field when open, else the card's keys.
     public function take-keys() {
@@ -413,16 +479,21 @@ export component CardWindow inherits Window {
                     max-lines: 2;
                     overflow: elide;
                 }
-                if root.has-verdict: StyledText {
+                // Always made (the e2e taps it), no room when there is no verdict.
+                verdict-text := StyledText {
+                    visible: root.has-verdict;
+                    height: root.has-verdict ? self.preferred-height : 0px;
                     text: root.verdict;
                     default-color: Theme.text;
                     default-font-family: Theme.font-ui;
                     default-font-size: 14px;
-                    link-color: #b9a8ff;
+                    link-color: CardLook.link;
+                    link-clicked(l) => { root.link(l); }
                 }
                 if root.table.length > 0: MiniTable {
                     padding-top: 6px;
                     rows: root.table;
+                    link(l) => { root.link(l); }
                 }
                 if root.has-body || root.action != "": HorizontalLayout {
                     padding-top: 8px;
@@ -484,7 +555,8 @@ export component CardWindow inherits Window {
                                 default-color: Theme.text-soft;
                                 default-font-family: Theme.font-ui;
                                 default-font-size: 14px;
-                                link-color: #b9a8ff;
+                                link-color: CardLook.link;
+                                link-clicked(l) => { root.link(l); }
                             }
                             if b.kind == 1: Text {
                                 text: b.text;
@@ -513,16 +585,13 @@ export component CardWindow inherits Window {
                                     padding-top: 4px;
                                     padding-bottom: 4px;
                                     spacing: 10px;
-                                    for cell[i] in b.cells: Text {
+                                    for cell[i] in b.cells: CellText {
                                         horizontal-stretch: 1;
-                                        min-width: 0px;
-                                        preferred-width: 0px;
-                                        text: cell;
-                                        font-family: Theme.font-ui;
+                                        cell: cell;
                                         font-size: b.head ? 11.5px : 13px;
                                         font-weight: b.head ? 600 : 400;
-                                        color: b.head ? Theme.dim : Theme.text-soft;
-                                        overflow: elide;
+                                        ink: b.head ? Theme.dim : Theme.text-soft;
+                                        link(l) => { root.link(l); }
                                     }
                                 }
                                 Rectangle { height: 1px; background: b.head ? #ffffff14 : #ffffff0a; }
@@ -587,6 +656,7 @@ export component CardWindow inherits Window {
                         option: o;
                         enabled: root.can-pick && root.picked == 0;
                         chosen: root.picked == o.n;
+                        touched => { root.option-touched(); }
                         clicked => { root.pick(o.n); }
                     }
                     Rectangle {

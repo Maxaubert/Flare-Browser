@@ -331,12 +331,9 @@ pub enum Cmd {
         method: String,
         params: Value,
     },
-    /// A choice on the settings page's Quick message card: how long a reply's card stays (`"index"`: 0 Off, then 5,
-    /// 10, 15, 30 and 60 s), as its callback runs.
-    CardClose(i32),
     /// A press on the corner card, through its callbacks (`"what"`: `read-all`, `click` (on the card, not a button),
-    /// `close` (Escape), `act`, `other`, `pick` with `"n"`, `reply` and `other-text` with `"text"`, `page` for a click
-    /// on the page).
+    /// `close` (Escape), `act`, `other`, `pick` with `"n"`, `reply`, `other-text` and `link` with `"text"`, `page` for a
+    /// click in the main window, `tap-*` for real clicks: see `Ctl::card_press`).
     CardPress {
         what: String,
         n: usize,
@@ -679,11 +676,6 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
                 .ok()
                 .filter(|i| (0..=3).contains(i))?,
         },
-        "card-close" => Cmd::CardClose(
-            i32::try_from(v["index"].as_i64()?)
-                .ok()
-                .filter(|i| crate::quick_prefs::card_close_choice(*i).is_some())?,
-        ),
         "face-look" => Cmd::FaceLook(v["on"].as_bool()?),
         "card" => Cmd::Card {
             method: match v["method"].as_str()? {
@@ -1844,21 +1836,8 @@ mod tests {
         ] {
             assert_eq!(parse_cmd(bad), None, "{bad}");
         }
-        assert_eq!(
-            parse_cmd(r#"{"id":8,"do":"card-close","index":0}"#),
-            Some((8, Cmd::CardClose(0)))
-        );
-        assert_eq!(
-            parse_cmd(r#"{"id":8,"do":"card-close","index":5}"#),
-            Some((8, Cmd::CardClose(5)))
-        );
-        for bad in [
-            r#"{"id":8,"do":"card-close","index":6}"#,
-            r#"{"id":8,"do":"card-close","index":-1}"#,
-            r#"{"id":8,"do":"card-close"}"#,
-        ] {
-            assert_eq!(parse_cmd(bad), None, "{bad}");
-        }
+        // The card's time is gone (Max, 2026-12-09): no command sets it.
+        assert_eq!(parse_cmd(r#"{"id":8,"do":"card-close","index":0}"#), None);
         assert_eq!(
             parse_cmd(r#"{"id":8,"do":"face-look","on":true}"#),
             Some((8, Cmd::FaceLook(true)))

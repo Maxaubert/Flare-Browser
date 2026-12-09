@@ -19,8 +19,6 @@ export global SettingsSections {
     out property <[string]> start-labels: ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
     // What the centered bars draw over the page behind them, in `backdrop_prefs::Backdrop::index` order.
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
-    // How long a reply's corner card stays, in `quick_prefs::CARD_CLOSE_CHOICES` order (Off: until it is clicked).
-    out property <[string]> card-close-labels: ["Off", "5 s", "10 s", "15 s", "30 s", "60 s"];
     // The list's width as a column, and the row's height along the top.
     out property <length> column-w: 200px;
     out property <length> row-h: 44px;
@@ -245,8 +243,8 @@ component StackRow inherits Rectangle {
     }
 }
 
-// A row of short choices: the Backgrounds card's (Off, Dim, Blur, Both), the card's time (six). Short labels fit in a
-// row on the narrowest page (a longer one is cut short).
+// A row of short choices: the Backgrounds card's (Off, Dim, Blur, Both). Short labels fit in a row on the narrowest
+// page (a longer one is cut short).
 component ChoiceRow inherits Rectangle {
     in property <[string]> labels: SettingsSections.backdrop-labels;
     in property <string> title;
@@ -370,12 +368,6 @@ export component SettingsPage inherits Rectangle {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
-    // How long a reply's corner card stays with the pointer away (the choice in `card-close-labels`, -1 for a time set
-    // by hand in `settings.json`), its line, and a failed save in red.
-    in property <int> card-close: 3;
-    in property <string> card-close-line;
-    in property <bool> card-close-error;
-    callback card-close-picked(int);
     // The Toolbar section (PR 30): every tool with its box, and a box flipped (its row).
     in property <[ToolbarItem]> toolbar-items;
     callback toolbar-toggled(int);
@@ -503,29 +495,6 @@ export component SettingsPage inherits Rectangle {
                             line: "Behind the quick message bar (" + root.quick-key + ").";
                             chosen: root.quick-backdrop;
                             picked(i) => { root.quick-backdrop-picked(i); }
-                        }
-                    }
-                }
-                VerticalLayout {
-                    padding-top: 28px;
-                    padding-bottom: 10px;
-                    Section { text: "Quick message"; }
-                }
-                Rectangle {
-                    background: Ink.surface;
-                    border-radius: 10px;
-                    border-width: Px.hair();
-                    border-color: Theme.divider;
-                    VerticalLayout {
-                        // Max, 2026-12-09: a reply's card goes by itself after 15 s, or never (Off), and a click on it
-                        // closes it.
-                        ChoiceRow {
-                            labels: SettingsSections.card-close-labels;
-                            title: "Close reply cards after";
-                            line: root.card-close-line;
-                            line-error: root.card-close-error;
-                            chosen: root.card-close;
-                            picked(i) => { root.card-close-picked(i); }
                         }
                     }
                 }

@@ -1,10 +1,10 @@
 //! The quick message bar's key on the settings page (Max, 2026-12-09: "let it be remappable"; docs/quick-message.md
 //! 2.5). Ctrl+Space unless the person set another.
 //!
-//! Kept in `settings.json` under its own key, `quick_message`: `{"key": "Ctrl+Space", "card_close_s": 15}` (the key's
-//! name, as the terminal's `toggle_key`, and how many seconds a reply's corner card stays, 0 for until clicked). A
-//! missing or broken value keeps the default; a key the settings page would refuse is not used, and the page says why
-//! once. Each save sets its own field and keeps the other.
+//! Kept in `settings.json` under its own key, `quick_message`: `{"key": "Ctrl+Space"}` (the key's name, as the
+//! terminal's `toggle_key`). A missing or broken value keeps the default; a key the settings page would refuse is not
+//! used, and the page says why once. A save sets its own field and keeps any other (an older build's
+//! `card_close_s`, the card's time that is gone since 2026-12-09, is left in the file and never read).
 //!
 //! The two keys the person sets (this one and the terminal's) are read together, in one order, so a file that holds
 //! the same key for both gives exactly one of them its default: the bar's key is read first; the terminal's is checked
@@ -80,7 +80,7 @@ pub fn read(file: &std::path::Path) -> Keys {
     resolve(&s.get(term_prefs::SETTINGS_KEY), &s.get(SETTINGS_KEY))
 }
 
-/// Writes the bar's key to `settings.json` at `file`, every other key kept (the card's time too).
+/// Writes the bar's key to `settings.json` at `file`, every other key and field kept.
 pub fn save(file: &std::path::Path, k: &Key) -> Result<(), String> {
     save_field(file, "key", json!(label(k)))
 }
@@ -93,58 +93,6 @@ fn save_field(file: &std::path::Path, field: &str, value: Value) -> Result<(), S
     };
     obj.insert(field.to_string(), value);
     crate::settings_file::update(file, SETTINGS_KEY, Value::Object(obj))
-}
-
-// ---- the corner card's time (Max, 2026-12-09: "disappear automatically after 15 seconds ... make that length
-// adjustable or turn it off all together, so it only closes when you click it") ----
-
-/// The `quick_message` field: whole seconds a reply's card stays with the pointer away, 0 for never.
-pub const CARD_CLOSE_FIELD: &str = "card_close_s";
-/// The default: 15 s.
-pub const CARD_CLOSE_DEFAULT: u64 = 15;
-/// The longest the file may set (10 minutes); more keeps the default.
-pub const CARD_CLOSE_MAX: u64 = 600;
-/// The settings page's choices, in the order of `SettingsSections.card-close-labels` (0: Off).
-pub const CARD_CLOSE_CHOICES: [u64; 6] = [0, 5, 10, 15, 30, 60];
-
-/// The card's time as the `quick_message` object holds it: a whole number of seconds from 0 (Off) to
-/// [`CARD_CLOSE_MAX`]. Anything else (missing, negative, a fraction, a string, too long) keeps the default.
-pub fn card_close_secs(quick: &Value) -> u64 {
-    quick[CARD_CLOSE_FIELD]
-        .as_u64()
-        .filter(|s| *s <= CARD_CLOSE_MAX)
-        .unwrap_or(CARD_CLOSE_DEFAULT)
-}
-
-/// How long a reply's card stays with the pointer away (None: until it is clicked).
-pub fn card_life(secs: u64) -> Option<std::time::Duration> {
-    (secs > 0).then(|| std::time::Duration::from_secs(secs))
-}
-
-/// The settings page's choice for `secs` (-1: a time set by hand in the file that is none of the choices).
-pub fn card_close_index(secs: u64) -> i32 {
-    CARD_CLOSE_CHOICES
-        .iter()
-        .position(|c| *c == secs)
-        .and_then(|i| i32::try_from(i).ok())
-        .unwrap_or(-1)
-}
-
-/// The seconds of the settings page's choice `i`.
-pub fn card_close_choice(i: i32) -> Option<u64> {
-    usize::try_from(i)
-        .ok()
-        .and_then(|i| CARD_CLOSE_CHOICES.get(i).copied())
-}
-
-/// The card's time as `settings.json` at `file` holds it.
-pub fn read_card_close(file: &std::path::Path) -> u64 {
-    card_close_secs(&crate::settings_file::read(file).get(SETTINGS_KEY))
-}
-
-/// Writes the card's time, every other key and field kept.
-pub fn save_card_close(file: &std::path::Path, secs: u64) -> Result<(), String> {
-    save_field(file, CARD_CLOSE_FIELD, json!(secs))
 }
 
 #[cfg(test)]
@@ -237,56 +185,10 @@ mod tests {
         assert!(k.term_note.is_some());
     }
 
+    /// The card's time is gone (Max, 2026-12-09: "not time based"): a `card_close_s` left in the file by an older
+    /// build is ignored, and saving the key keeps it as it is.
     #[test]
-    fn the_card_s_time_is_15_s_unless_set_and_bad_values_keep_it() {
-        assert_eq!(card_close_secs(&Value::Null), 15);
-        assert_eq!(card_close_secs(&json!({"key": "F2"})), 15);
-        assert_eq!(card_close_secs(&json!({"card_close_s": 30})), 30);
-        // 0 is Off: only a click closes the card.
-        assert_eq!(card_close_secs(&json!({"card_close_s": 0})), 0);
-        assert_eq!(card_life(0), None);
-        assert_eq!(card_life(15), Some(std::time::Duration::from_secs(15)));
-        // A time set by hand that is no choice of the page is kept, up to 10 minutes.
-        assert_eq!(card_close_secs(&json!({"card_close_s": 2})), 2);
-        assert_eq!(card_close_secs(&json!({"card_close_s": 600})), 600);
-        for bad in [
-            json!({"card_close_s": 601}),
-            json!({"card_close_s": -5}),
-            json!({"card_close_s": 7.5}),
-            json!({"card_close_s": "10"}),
-            json!({"card_close_s": null}),
-            json!({"card_close_s": true}),
-            json!("x"),
-        ] {
-            assert_eq!(card_close_secs(&bad), CARD_CLOSE_DEFAULT, "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_card_s_choices_match_the_page() {
-        for (i, s) in CARD_CLOSE_CHOICES.iter().enumerate() {
-            let i = i32::try_from(i).unwrap();
-            assert_eq!(card_close_index(*s), i);
-            assert_eq!(card_close_choice(i), Some(*s));
-        }
-        assert_eq!(card_close_index(2), -1);
-        assert_eq!(card_close_choice(6), None);
-        assert_eq!(card_close_choice(-1), None);
-        assert_eq!(card_close_index(CARD_CLOSE_DEFAULT), 3);
-        let ui = include_str!("../ui/settings.slint");
-        let line = ui
-            .lines()
-            .find(|l| l.contains("card-close-labels:"))
-            .expect("the labels");
-        assert!(
-            line.contains(r#"["Off", "5 s", "10 s", "15 s", "30 s", "60 s"]"#),
-            "{line}"
-        );
-    }
-
-    /// The key and the card's time share the `quick_message` object: saving one keeps the other.
-    #[test]
-    fn the_key_and_the_card_s_time_keep_each_other() {
+    fn an_old_card_time_in_the_file_is_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("settings.json");
         std::fs::write(
@@ -294,25 +196,22 @@ mod tests {
             r#"{"quick_message": {"key": "F2", "card_close_s": 30}}"#,
         )
         .unwrap();
+        let f2 = Key::new(vk::F1 + 1, false, false, false);
+        let k = read(&f);
+        assert_eq!((k.quick, k.quick_note), (f2, None));
         save(&f, &DEFAULT_QUICK_KEY).unwrap();
-        assert_eq!(read_card_close(&f), 30);
-        save_card_close(&f, 0).unwrap();
         assert_eq!(read(&f).quick, DEFAULT_QUICK_KEY);
-        assert_eq!(read_card_close(&f), 0);
-        let s = crate::settings_file::read(&f);
-        assert_eq!(
-            s.get(SETTINGS_KEY),
-            json!({"key": "Ctrl+Space", "card_close_s": 0})
-        );
-        // A broken object starts over with the one field.
-        std::fs::write(&f, r#"{"quick_message": "x"}"#).unwrap();
-        save_card_close(&f, 5).unwrap();
         assert_eq!(
             crate::settings_file::read(&f).get(SETTINGS_KEY),
-            json!({"card_close_s": 5})
+            json!({"key": "Ctrl+Space", "card_close_s": 30})
         );
-        // No file yet: the default.
-        assert_eq!(read_card_close(&dir.path().join("none.json")), 15);
+        // A broken object starts over with the key.
+        std::fs::write(&f, r#"{"quick_message": "x"}"#).unwrap();
+        save(&f, &f2).unwrap();
+        assert_eq!(
+            crate::settings_file::read(&f).get(SETTINGS_KEY),
+            json!({"key": "F2"})
+        );
     }
 
     #[test]
