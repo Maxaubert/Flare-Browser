@@ -48,35 +48,44 @@ impl ProcWatch {
 
 /// Whether process `pid` has a child process that runs now. False when `pid` is 0 or the snapshot fails.
 pub fn has_child(pid: u32) -> bool {
-    first_child(pid).is_some()
+    !children(pid).is_empty()
 }
 
-/// A child process of `pid` that runs now (one whose parent id is `pid`, in a snapshot of the system's processes).
-/// The quick message bar asks it of a terminal tab's shell once the agent it started there (Codex, Antigravity, a
-/// custom command) is up, and then watches that process ([`ProcWatch`]). None when `pid` is 0 or the snapshot fails.
-pub fn first_child(pid: u32) -> Option<u32> {
+/// The child processes of `pid` that run now (their parent id is `pid`, in a snapshot of the system's processes): each
+/// one's id and image name (`node.exe`), at most 32. The quick message bar asks it of a terminal tab's shell once the
+/// agent it started there (Codex, Antigravity, a custom command) is up, and then watches the one that is the agent
+/// ([`ProcWatch`]). Empty when `pid` is 0 or the snapshot fails. A snapshot of every process: not on every frame.
+pub fn children(pid: u32) -> Vec<(u32, String)> {
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
+    const KEPT: usize = 32;
+    let mut found = Vec::new();
     if pid == 0 {
-        return None;
+        return found;
     }
     // SAFETY: a snapshot handle checked for failure, walked with a sized entry, and closed once.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE || snap.is_null() {
-            return None;
+            return found;
         }
         let mut e: PROCESSENTRY32W = std::mem::zeroed();
         e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut found = None;
         let mut ok = Process32FirstW(snap, &mut e) != 0;
-        while ok {
+        while ok && found.len() < KEPT {
             if e.th32ParentProcessID == pid && e.th32ProcessID != pid {
-                found = Some(e.th32ProcessID);
-                break;
+                let len = e
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(e.szExeFile.len());
+                found.push((
+                    e.th32ProcessID,
+                    String::from_utf16_lossy(&e.szExeFile[..len]),
+                ));
             }
             ok = Process32NextW(snap, &mut e) != 0;
         }
@@ -129,6 +138,14 @@ mod tests {
             .spawn()
             .expect("ping starts");
         assert!(has_child(me));
+        // Its image name with it, so the bar can tell the agent from a prompt helper.
+        assert!(
+            children(me)
+                .iter()
+                .any(|(pid, name)| *pid == child.id() && name.eq_ignore_ascii_case("ping.exe")),
+            "{:?}",
+            children(me)
+        );
         child.kill().expect("ended");
         child.wait().expect("waited");
     }

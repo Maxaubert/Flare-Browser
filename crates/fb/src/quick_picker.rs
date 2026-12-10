@@ -134,12 +134,65 @@ fn read_codex() -> Option<Vec<Model>> {
     quick_agent::parse_codex_cache(&bytes)
 }
 
-/// Antigravity's models from `agy models` (a worker thread only): started with no window, ended after [`AGY_WAIT`].
+/// How `agy` runs: found on PATH as `agy.exe`, or an npm-style shim (`agy.cmd`, `agy.bat` through `cmd /c`, `agy.ps1`
+/// through PowerShell). Rust's `Command` finds only `.exe` by itself. None when PATH has none.
+fn agy_command() -> Option<std::process::Command> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for ext in ["exe", "cmd", "bat", "ps1"] {
+            let file = dir.join(format!("agy.{ext}"));
+            if !file.is_file() {
+                continue;
+            }
+            let cmd = match ext {
+                "exe" => std::process::Command::new(file),
+                "ps1" => {
+                    let mut c = std::process::Command::new("powershell");
+                    c.args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                    ])
+                    .arg(file);
+                    c
+                }
+                _ => {
+                    let mut c = std::process::Command::new("cmd");
+                    c.arg("/d").arg("/c").arg(file);
+                    c
+                }
+            };
+            return Some(cmd);
+        }
+    }
+    None
+}
+
+/// Ends process `pid` and the processes it started (a shim's `node` would keep the output pipe open).
+fn kill_tree(pid: u32) {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = std::process::Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status(); // sync-ok: the models worker thread
+}
+
+/// Antigravity's models from `agy models` (a worker thread only): started with no window, ended with its children
+/// after [`AGY_WAIT`].
 fn run_agy() -> Option<Vec<Model>> {
     use std::io::Read as _;
     use std::os::windows::process::CommandExt as _;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut child = std::process::Command::new("agy")
+    let Some(mut cmd) = agy_command() else {
+        log::info!("agy is not on PATH: Antigravity's fallback models");
+        return None;
+    };
+    let mut child = cmd
         .arg("models")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -166,6 +219,7 @@ fn run_agy() -> Option<Vec<Model>> {
             }
             _ => {
                 log::warn!("agy models took too long: ended");
+                kill_tree(child.id());
                 let _ = child.kill();
                 break;
             }
@@ -385,7 +439,7 @@ impl Ctl {
     }
 
     /// The pick is remembered across starts (`settings.json` `quick_message.agent` and `.model`).
-    fn save_pick(&mut self) {
+    pub(crate) fn save_pick(&mut self) {
         let p = self.picker.pick.clone();
         self.picker.prefs.pick = Some(p.clone());
         let file = self.picker.settings_file.clone();
@@ -402,6 +456,13 @@ impl Ctl {
             agent: self.picker.pick.agent,
             model: self.picker.pick.model.clone(),
         };
+        self.picker_ran_as(tab, run);
+        self.save_pick();
+    }
+
+    /// Tab `tab` (None: the one in front) runs `run` now ([`DEFAULT`]: the model it ran with stays when it is the same
+    /// agent).
+    pub(crate) fn picker_ran_as(&mut self, tab: Option<u64>, run: Running) {
         if let Some(panel) = self.term.panel.as_mut() {
             let id = tab.unwrap_or_else(|| panel.active_tab().map_or(0, |t| t.id));
             // Default changes nothing: the model it ran with stays.
@@ -424,7 +485,6 @@ impl Ctl {
                 },
             );
         }
-        self.save_pick();
     }
 
     /// The command that starts `line` (a start line of [`quick_agent`]) for `agent`. Under the e2e only a stand-in:

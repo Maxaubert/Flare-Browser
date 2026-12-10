@@ -103,11 +103,11 @@ impl Model {
 }
 
 /// A model id that may be typed into a shell as it is: letters, digits and `. _ - : / @ +`, not starting with `-`
-/// (it would read as a flag), at most [`MODEL_MAX`] characters.
+/// (it would read as a flag) or `@` (PowerShell reads `@name` as splatting), at most [`MODEL_MAX`] characters.
 pub fn safe_id(s: &str) -> bool {
     !s.is_empty()
         && s.chars().count() <= MODEL_MAX
-        && !s.starts_with('-')
+        && !s.starts_with(['-', '@'])
         && s.chars().all(|c| {
             c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/' | '@' | '+')
         })
@@ -118,8 +118,92 @@ pub fn quote_ps(s: &str) -> String {
     if safe_id(s) {
         s.to_string()
     } else {
-        format!("'{}'", s.replace('\'', "''"))
+        quote_always(s)
     }
+}
+
+/// `s` in PowerShell single quotes (a quote doubled).
+fn quote_always(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// A model as a start flag's value: quoted when it must be. None when it starts with `-`: PowerShell drops the quotes
+/// of a native command's argument, so the agent would read it as a flag of its own.
+fn model_arg(m: &str) -> Option<String> {
+    (!m.trim_start().starts_with('-')).then(|| quote_ps(m))
+}
+
+/// The custom agent's flag template with the model in it: quoted once (a template that quotes `{model}` itself gets
+/// the model in single quotes, its own quotes replaced).
+fn fill_flag(template: &str, m: &str) -> Option<String> {
+    let arg = model_arg(m)?;
+    let quoted = quote_always(m);
+    Some(
+        template
+            .replace("'{model}'", &quoted)
+            .replace("\"{model}\"", &quoted)
+            .replace("{model}", &arg),
+    )
+}
+
+/// A command line split as PowerShell reads its words: spaces apart, single quotes (a doubled quote in them is one)
+/// and double quotes keep their spaces, the quotes gone.
+pub fn split_ps(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut w = String::new();
+    let mut started = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                started = true;
+                while let Some(q) = chars.next() {
+                    if q == '\'' {
+                        if chars.peek() == Some(&'\'') {
+                            chars.next();
+                            w.push('\'');
+                        } else {
+                            break;
+                        }
+                    } else {
+                        w.push(q);
+                    }
+                }
+            }
+            '"' => {
+                started = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' if chars.peek() == Some(&'"') => {
+                            chars.next();
+                            w.push('"');
+                        }
+                        '"' => break,
+                        '`' => {
+                            if let Some(n) = chars.next() {
+                                w.push(n);
+                            }
+                        }
+                        q => w.push(q),
+                    }
+                }
+            }
+            c if c.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut w));
+                    started = false;
+                }
+            }
+            c => {
+                started = true;
+                w.push(c);
+            }
+        }
+    }
+    if started {
+        words.push(w);
+    }
+    words
 }
 
 /// One line, no control characters, trimmed, at most `max` characters.
@@ -439,20 +523,23 @@ pub struct AgentPrefs {
 }
 
 impl AgentPrefs {
-    /// From the `quick_message` object; a missing or broken value keeps its default.
+    /// From the `quick_message` object; a missing or broken value keeps its default. A saved model is kept only when it
+    /// may be typed: a safe id ([`safe_id`]) for the built-in agents, one of its own list for the custom agent (it is
+    /// quoted when typed); else Default.
     pub fn from_json(v: &Value) -> Self {
+        let custom = CustomAgent::from_json(&v["custom"]);
         let pick = v["agent"].as_str().and_then(Agent::from_word).map(|agent| {
             let model = v["model"]
                 .as_str()
                 .map(|m| one_line(m, MODEL_MAX))
-                .filter(|m| !m.is_empty())
+                .filter(|m| match agent {
+                    Agent::Custom => custom.models.iter().any(|c| c == m),
+                    _ => safe_id(m),
+                })
                 .unwrap_or_else(|| DEFAULT.into());
             Pick { agent, model }
         });
-        AgentPrefs {
-            pick,
-            custom: CustomAgent::from_json(&v["custom"]),
-        }
+        AgentPrefs { pick, custom }
     }
 }
 
@@ -475,30 +562,47 @@ pub fn model_changes(pick: &Pick, running: Option<&Running>) -> bool {
     }
 }
 
-/// What starts an agent, with a model (or Default): the line typed into the shell. None for a custom agent that is not
-/// defined.
-pub fn start_line(pick: &Pick, custom: &CustomAgent) -> Option<String> {
+/// What starts an agent, with a model (or Default): the line typed into the shell. An error for a custom agent that is
+/// not defined, or a model that would read as a flag.
+pub fn start_line(pick: &Pick, custom: &CustomAgent) -> Result<String, NoPlan> {
     let m = (pick.model != DEFAULT).then_some(pick.model.as_str());
-    Some(match (pick.agent, m) {
+    let arg = |m: &str| model_arg(m).ok_or(NoPlan::BadModel);
+    Ok(match (pick.agent, m) {
         (Agent::Claude, None) => "claude".into(),
-        (Agent::Claude, Some(m)) => format!("claude --model {}", quote_ps(m)),
+        (Agent::Claude, Some(m)) => format!("claude --model {}", arg(m)?),
         (Agent::Codex, None) => "codex".into(),
-        (Agent::Codex, Some(m)) => format!("codex -m {}", quote_ps(m)),
+        (Agent::Codex, Some(m)) => format!("codex -m {}", arg(m)?),
         (Agent::Agy, None) => "agy".into(),
-        (Agent::Agy, Some(m)) => format!("agy --model {}", quote_ps(m)),
+        (Agent::Agy, Some(m)) => format!("agy --model {}", arg(m)?),
         (Agent::Custom, m) => {
             if !custom.defined() {
-                return None;
+                return Err(NoPlan::CustomUndefined);
             }
             let cmd = custom.command.trim();
             match (m, custom.how) {
-                (Some(m), How::Flag) => {
-                    format!("{cmd} {}", custom.template.replace("{model}", &quote_ps(m)))
-                }
+                (Some(m), How::Flag) => format!(
+                    "{cmd} {}",
+                    fill_flag(&custom.template, m).ok_or(NoPlan::BadModel)?
+                ),
                 _ => cmd.to_string(),
             }
         }
     })
+}
+
+/// The line typed into a session the bar just started (or restarted) before the text: the custom agent's session
+/// template when it picks a model that way (its start line cannot name the model). None for every other pick.
+pub fn start_prelude(pick: &Pick, custom: &CustomAgent) -> Option<String> {
+    (pick.agent == Agent::Custom && custom.how == How::Session && pick.model != DEFAULT)
+        .then(|| session_line(custom, &pick.model))
+}
+
+/// The custom agent's session template with the model in it, as one line.
+fn session_line(custom: &CustomAgent, m: &str) -> String {
+    one_line(
+        &custom.template.replace("{model}", m),
+        TEMPLATE_MAX + MODEL_MAX,
+    )
 }
 
 /// What Enter does before the message.
@@ -520,6 +624,8 @@ pub enum Plan {
 pub enum NoPlan {
     /// The custom agent is picked but has no name or no command.
     CustomUndefined,
+    /// The model starts with `-`: on a start line it would read as a flag.
+    BadModel,
 }
 
 /// What Enter does for `pick` with `running` in the terminal (None: no agent runs, or a shell only).
@@ -529,8 +635,10 @@ pub enum NoPlan {
 ///   `/model` opens a chooser, it takes no name); Antigravity restarts with `--continue --model <id>`, so the
 ///   conversation goes on; the custom agent restarts with its flag or gets its session template typed.
 /// - Nothing runs: the pick's start line.
+///
+/// A restart or a start of a custom agent that picks its model in the session also types [`start_prelude`] first.
 pub fn plan(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) -> Result<Plan, NoPlan> {
-    let start = || start_line(pick, custom).ok_or(NoPlan::CustomUndefined);
+    let start = || start_line(pick, custom);
     let Some(r) = running else {
         return start().map(Plan::Start);
     };
@@ -544,17 +652,17 @@ pub fn plan(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) -> Res
     Ok(match pick.agent {
         Agent::Claude => Plan::Prelude(format!("/model {m}")),
         Agent::Codex => Plan::Restart(start()?),
-        Agent::Agy => Plan::Restart(format!("agy --continue --model {}", quote_ps(m))),
+        Agent::Agy => Plan::Restart(format!(
+            "agy --continue --model {}",
+            model_arg(m).ok_or(NoPlan::BadModel)?
+        )),
         Agent::Custom => match custom.how {
             How::Flag => Plan::Restart(start()?),
             How::Session => {
                 if !custom.defined() {
                     return Err(NoPlan::CustomUndefined);
                 }
-                Plan::Prelude(one_line(
-                    &custom.template.replace("{model}", m),
-                    TEMPLATE_MAX + MODEL_MAX,
-                ))
+                Plan::Prelude(session_line(custom, m))
             }
         },
     })
@@ -568,26 +676,13 @@ pub fn restarts(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) ->
 
 /// The agent a command line starts (the "New terminal tabs start with" choice, or what the bar typed): its first
 /// word, `claude`, `codex` or `agy` (with `.exe`, `.cmd`, `.ps1` or a folder before it), or the custom agent's own
-/// command's first word; with the model its flag names (`--model x`, `-m x`), else Default.
+/// command's first word; with the model its flag names (`--model x`, `-m x`, `--model=x`, `-m=x`, quoted or not, read
+/// as PowerShell reads it: [`split_ps`]), else Default.
 pub fn agent_of_command(line: &str, custom: &CustomAgent) -> Option<Running> {
-    let words: Vec<&str> = line.split_whitespace().collect();
+    let words = split_ps(line);
     let first = words.first()?;
-    let stem = |w: &str| -> String {
-        let w = w.trim_matches(|c| c == '"' || c == '\'');
-        let base = w
-            .rsplit(['\\', '/'])
-            .next()
-            .unwrap_or(w)
-            .to_ascii_lowercase();
-        for ext in [".exe", ".cmd", ".ps1", ".bat"] {
-            if let Some(b) = base.strip_suffix(ext) {
-                return b.to_string();
-            }
-        }
-        base
-    };
-    let custom_first = custom.command.split_whitespace().next().map(stem);
-    let agent = match stem(first).as_str() {
+    let custom_first = split_ps(&custom.command).first().map(|w| program_stem(w));
+    let agent = match program_stem(first).as_str() {
         _ if custom.defined() && custom.command.trim() == line.trim() => Agent::Custom,
         "claude" => Agent::Claude,
         "codex" => Agent::Codex,
@@ -595,13 +690,38 @@ pub fn agent_of_command(line: &str, custom: &CustomAgent) -> Option<Running> {
         w if custom.defined() && custom_first.as_deref() == Some(w) => Agent::Custom,
         _ => return None,
     };
-    let model = words
-        .windows(2)
-        .find(|p| p[0] == "--model" || p[0] == "-m")
-        .map(|p| p[1].trim_matches('\'').to_string())
+    let mut model = None;
+    for (i, w) in words.iter().enumerate().skip(1) {
+        let inline = ["--model=", "-m="]
+            .iter()
+            .find_map(|p| w.strip_prefix(p).map(str::to_string));
+        let next = (w == "--model" || w == "-m").then(|| words.get(i + 1).cloned());
+        if let Some(m) = inline.or(next.flatten()) {
+            model = Some(m);
+            break;
+        }
+    }
+    let model = model
+        .map(|m| one_line(&m, MODEL_MAX))
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| DEFAULT.into());
     Some(Running { agent, model })
+}
+
+/// A program's name as a command line's first word names it: no folder, no `.exe`/`.cmd`/`.ps1`/`.bat`, lower case
+/// (`C:\bin\codex.cmd` is `codex`).
+pub fn program_stem(w: &str) -> String {
+    let base = w
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(w)
+        .to_ascii_lowercase();
+    for ext in [".exe", ".cmd", ".ps1", ".bat"] {
+        if let Some(b) = base.strip_suffix(ext) {
+            return b.to_string();
+        }
+    }
+    base
 }
 
 #[cfg(test)]
@@ -773,7 +893,118 @@ mod tests {
         );
         assert_eq!(
             start_line(&pick(Agent::Custom, DEFAULT), &CustomAgent::default()),
-            None
+            Err(NoPlan::CustomUndefined)
+        );
+    }
+
+    /// Review of PR 52: a model that starts with `-` would reach the agent as a flag (PowerShell drops the quotes of a
+    /// native command's argument); `@name` would be splatting; a template that quotes `{model}` itself is not quoted
+    /// twice.
+    #[test]
+    fn a_model_never_becomes_a_flag_or_a_splat() {
+        let c = aider();
+        for bad in ["-rf", "--help", " -x"] {
+            assert_eq!(
+                start_line(&pick(Agent::Codex, bad), &c),
+                Err(NoPlan::BadModel)
+            );
+            assert_eq!(
+                start_line(&pick(Agent::Custom, bad), &c),
+                Err(NoPlan::BadModel)
+            );
+            assert_eq!(
+                plan(&pick(Agent::Agy, bad), Some(&run(Agent::Agy, DEFAULT)), &c),
+                Err(NoPlan::BadModel)
+            );
+        }
+        assert!(!safe_id("@args"));
+        assert_eq!(
+            start_line(&pick(Agent::Codex, "@args"), &c).unwrap(),
+            "codex -m '@args'"
+        );
+        let quoted = CustomAgent {
+            template: "--model '{model}'".into(),
+            ..aider()
+        };
+        assert_eq!(
+            start_line(&pick(Agent::Custom, "gpt 6"), &quoted).unwrap(),
+            "aider --model 'gpt 6'"
+        );
+        let dquoted = CustomAgent {
+            template: "--model \"{model}\"".into(),
+            ..aider()
+        };
+        assert_eq!(
+            start_line(&pick(Agent::Custom, "it's"), &dquoted).unwrap(),
+            "aider --model 'it''s'"
+        );
+    }
+
+    /// Review of PR 52: a custom agent that picks its model in the session gets its line typed after a start or a
+    /// restart too (its start line cannot name the model).
+    #[test]
+    fn a_session_custom_agent_gets_its_model_line_after_a_start() {
+        let session = CustomAgent {
+            how: How::Session,
+            template: "/model {model}".into(),
+            ..aider()
+        };
+        let p = pick(Agent::Custom, "sonnet");
+        assert_eq!(plan(&p, None, &session), Ok(Plan::Start("aider".into())));
+        assert_eq!(
+            plan(&p, Some(&run(Agent::Claude, DEFAULT)), &session),
+            Ok(Plan::Restart("aider".into()))
+        );
+        assert_eq!(start_prelude(&p, &session), Some("/model sonnet".into()));
+        assert_eq!(start_prelude(&pick(Agent::Custom, DEFAULT), &session), None);
+        assert_eq!(start_prelude(&p, &aider()), None, "a flag names it");
+        assert_eq!(start_prelude(&pick(Agent::Claude, "opus"), &session), None);
+    }
+
+    #[test]
+    fn a_command_line_splits_as_powershell_reads_it() {
+        assert_eq!(
+            split_ps("aider --model 'gpt 6' -x"),
+            ["aider", "--model", "gpt 6", "-x"]
+        );
+        assert_eq!(split_ps("a 'it''s' \"b c\""), ["a", "it's", "b c"]);
+        assert_eq!(split_ps("  a   b "), ["a", "b"]);
+        assert_eq!(split_ps("a ''"), ["a", ""]);
+        assert!(split_ps("").is_empty());
+        assert_eq!(split_ps("x\"`\"y\""), ["x\"y"]);
+    }
+
+    /// Review of PR 52: what the bar types is read back as the same agent and model, so a tab it started never shows a
+    /// model change it does not have.
+    #[test]
+    fn a_start_line_reads_back_as_its_pick() {
+        let c = aider();
+        for p in [
+            pick(Agent::Claude, "opus"),
+            pick(Agent::Codex, "gpt-6.1-sol"),
+            pick(Agent::Agy, "gemini-4-neon-medium"),
+            pick(Agent::Custom, "gpt 6"),
+            pick(Agent::Custom, "sonnet"),
+            pick(Agent::Codex, DEFAULT),
+        ] {
+            let line = start_line(&p, &c).unwrap();
+            assert_eq!(
+                agent_of_command(&line, &c),
+                Some(run(p.agent, &p.model)),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            agent_of_command("aider --model=gpt-x", &c),
+            Some(run(Agent::Custom, "gpt-x"))
+        );
+        assert_eq!(
+            agent_of_command("codex -m=o9", &c),
+            Some(run(Agent::Codex, "o9"))
+        );
+        assert_eq!(
+            agent_of_command("'C:\\Program Files\\x\\agy.exe' --continue", &c),
+            Some(run(Agent::Agy, DEFAULT))
         );
     }
 
@@ -964,6 +1195,15 @@ mod tests {
         assert_eq!(p.pick, None);
         let p = AgentPrefs::from_json(&json!({"agent": "agy"}));
         assert_eq!(p.pick, Some(pick(Agent::Agy, DEFAULT)));
+        // A saved model that may not be typed is Default: not a safe id for a built-in agent, not in the custom list.
+        let p = AgentPrefs::from_json(&json!({"agent": "claude", "model": "opus; rm x"}));
+        assert_eq!(p.pick, Some(pick(Agent::Claude, DEFAULT)));
+        let p = AgentPrefs::from_json(&json!({"agent": "custom", "model": "gpt 6",
+            "custom": {"name": "Aider", "command": "aider", "models": ["gpt 6"]}}));
+        assert_eq!(p.pick, Some(pick(Agent::Custom, "gpt 6")));
+        let p = AgentPrefs::from_json(&json!({"agent": "custom", "model": "other",
+            "custom": {"name": "Aider", "command": "aider", "models": ["gpt 6"]}}));
+        assert_eq!(p.pick, Some(pick(Agent::Custom, DEFAULT)));
         assert_eq!(
             CustomAgent::models_from_text("a\n\n  b  \r\nc\u{7}d"),
             ["a", "b", "c d"]

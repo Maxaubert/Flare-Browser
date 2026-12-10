@@ -59,6 +59,37 @@ pub struct TabFacts {
     pub bracketed: bool,
     /// A Claude Code session runs in it: the helper's MCP server said so and still runs (`Panel::ai_started`).
     pub live: bool,
+    /// An agent with no hooks runs but has not settled yet: bracketed paste has not been on for
+    /// `term::AGENT_SETTLE` since its process came up (its start screen may still take keys).
+    pub starting: bool,
+    /// An agent with no hooks shows one of its start or approval prompts ([`START_PROMPTS`]) on the screen's last
+    /// rows: a paste and Enter would answer it.
+    pub prompt: bool,
+}
+
+/// What the start screens of the agents with no hooks say when they wait for a choice (Codex's folder trust and its
+/// sign-in, an update notice). An Enter typed into one makes the choice for the person, so the bar holds its text
+/// while one shows, and then refuses it with "is waiting for you". Lower case. Not yet checked against a real Codex or
+/// Antigravity start (docs/quick-message.md 2.7, open).
+pub const START_PROMPTS: &[&str] = &[
+    "allow codex to work in this folder",
+    "do you trust",
+    "trust the files",
+    "trust this folder",
+    "press enter to continue",
+    "sign in with chatgpt",
+    "update available",
+];
+
+/// How many of the screen's last rows are looked at for [`START_PROMPTS`].
+pub const PROMPT_ROWS: usize = 14;
+
+/// One of [`START_PROMPTS`] shows in `rows` (the screen's last rows).
+pub fn start_prompt<S: AsRef<str>>(rows: &[S]) -> bool {
+    rows.iter().any(|r| {
+        let r = r.as_ref().to_lowercase();
+        START_PROMPTS.iter().any(|p| r.contains(p))
+    })
 }
 
 /// What the rest of the window knows of the session.
@@ -72,7 +103,7 @@ pub struct SessionFacts {
 
 /// The tab can take the paste now.
 pub fn ready(t: &TabFacts) -> bool {
-    t.tab && !t.ended && !t.loading && t.live && t.bracketed
+    t.tab && !t.ended && !t.loading && t.live && t.bracketed && !t.starting && !t.prompt
 }
 
 /// The card's "Start Claude" may type the start command into the tab's shell: a live tab with no session and no
@@ -115,10 +146,12 @@ pub fn decide(t: &TabFacts, s: &SessionFacts) -> Verdict {
     if t.loading {
         return Verdict::Hold;
     }
-    if s.waiting {
+    if s.waiting || (t.live && t.prompt) {
         return Verdict::Refuse(Refusal::Waiting);
     }
     match (t.live, t.bracketed) {
+        // An agent with no hooks that came up a moment ago: its start screen may still take the keys.
+        (true, true) if t.starting => Verdict::Hold,
         (true, true) => Verdict::Send { queued: s.busy },
         // Claude Code runs but has not drawn its input box yet.
         (true, false) => Verdict::Hold,
@@ -131,6 +164,10 @@ pub fn decide(t: &TabFacts, s: &SessionFacts) -> Verdict {
 /// say it runs, or turn bracketed paste on, a moment after its first screen, so a tab that is not ready yet is waited
 /// for, up to [`HOLD_MAX`]. A tab that went away while held is not started again.
 pub fn held(t: &TabFacts, s: &SessionFacts, held: Duration) -> Verdict {
+    // A start prompt of an agent with no hooks may be answered by the person in a moment: waited for too.
+    if t.live && t.prompt && !s.waiting && held < HOLD_MAX {
+        return Verdict::Hold;
+    }
     match decide(t, s) {
         Verdict::Send { queued } => Verdict::Send { queued },
         Verdict::Refuse(Refusal::Waiting) => Verdict::Refuse(Refusal::Waiting),
@@ -151,6 +188,8 @@ mod tests {
         loading: false,
         bracketed: true,
         live: true,
+        starting: false,
+        prompt: false,
     };
     const IDLE: SessionFacts = SessionFacts {
         waiting: false,
@@ -220,6 +259,45 @@ mod tests {
         assert_eq!(decide(&starting, &IDLE), Verdict::Hold);
         assert!(!may_type_start(&starting));
         assert!(!may_type_start(&READY));
+    }
+
+    /// Review of PR 52: an agent with no hooks that just came up, or shows a start prompt, never gets the paste and
+    /// its Enter (the Enter would make the prompt's choice for the person).
+    #[test]
+    fn a_hookless_agent_s_start_screen_never_gets_the_text() {
+        let starting = TabFacts {
+            starting: true,
+            ..READY
+        };
+        assert!(!ready(&starting));
+        assert_eq!(decide(&starting, &IDLE), Verdict::Hold);
+        let s = Duration::from_secs(1);
+        assert_eq!(held(&starting, &IDLE, s), Verdict::Hold);
+        assert_eq!(
+            held(&starting, &IDLE, HOLD_MAX),
+            Verdict::Refuse(Refusal::NotRunning)
+        );
+        let prompt = TabFacts {
+            prompt: true,
+            ..READY
+        };
+        assert!(!ready(&prompt));
+        assert_eq!(decide(&prompt, &IDLE), Verdict::Refuse(Refusal::Waiting));
+        // Held: the person may answer it in a moment.
+        assert_eq!(held(&prompt, &IDLE, s), Verdict::Hold);
+        assert_eq!(
+            held(&prompt, &IDLE, HOLD_MAX),
+            Verdict::Refuse(Refusal::Waiting)
+        );
+        assert!(start_prompt(&[
+            "",
+            "  Do you trust the files in this folder?"
+        ]));
+        assert!(start_prompt(&[
+            "> 1. Yes, allow Codex to work in this folder"
+        ]));
+        assert!(!start_prompt(&["args: -m gpt-6", "stand-in ready"]));
+        assert!(!start_prompt::<&str>(&[]));
     }
 
     #[test]

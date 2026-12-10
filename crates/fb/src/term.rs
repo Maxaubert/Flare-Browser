@@ -144,6 +144,13 @@ pub struct TermTab {
     /// When the agent's process was first looked for, and whether the start line was read for its agent.
     agent_look: Option<Instant>,
     agent_checked: bool,
+    /// When the shell's children are looked at next for the agent's process (a snapshot of every process: at most
+    /// every [`AGENT_LOOK_EVERY`]).
+    agent_next_look: Option<Instant>,
+    /// Since when the agent with no hooks has had bracketed paste on, and whether it settled ([`AGENT_SETTLE`] of it,
+    /// latched once per start: a streaming answer does not undo it).
+    paste_since: Option<Instant>,
+    agent_settled: bool,
 }
 
 /// The shell a tab starts: PowerShell 7 when it is installed, else Windows PowerShell (`fb_shells`). The first
@@ -225,6 +232,9 @@ impl TermTab {
             agent_proc: None,
             agent_look: None,
             agent_checked: false,
+            agent_next_look: None,
+            paste_since: None,
+            agent_settled: false,
         })
     }
 
@@ -263,6 +273,9 @@ impl TermTab {
             agent_proc: None,
             agent_look: None,
             agent_checked: false,
+            agent_next_look: None,
+            paste_since: None,
+            agent_settled: false,
         };
         (tab, rx)
     }
@@ -274,6 +287,26 @@ impl TermTab {
     /// A Claude Code session with the helper's hooks runs here (its MCP server said so and still runs).
     pub fn hooked(&self) -> bool {
         self.ai.iter().any(fb_win::proc_watch::ProcWatch::alive)
+    }
+
+    /// The agent's process, and all that was learned of it, are forgotten (it ended, or another start begins).
+    fn forget_agent_proc(&mut self) {
+        self.agent_proc = None;
+        self.agent_look = None;
+        self.agent_next_look = None;
+        self.paste_since = None;
+        self.agent_settled = false;
+    }
+
+    /// The agent with no hooks in this tab shows one of its start prompts on the screen's last rows.
+    fn agent_prompt(&self) -> bool {
+        let emu = self.emu();
+        let rows = emu.rows();
+        let from = rows.saturating_sub(crate::quick_send::PROMPT_ROWS);
+        let lines: Vec<String> = (from..rows)
+            .map(|r| emu.row_text(i32::try_from(r).unwrap_or(0)))
+            .collect();
+        crate::quick_send::start_prompt(&lines)
     }
 
     pub fn ended(&self) -> bool {
@@ -795,6 +828,36 @@ pub fn agent_live(t: &TermTab) -> bool {
 /// How long after an agent's start its process is looked for before the tab is taken to run none (its command was
 /// not found, or it ended at once).
 const AGENT_LOOK: Duration = Duration::from_secs(10);
+/// How often the shell's children are looked at while the agent's process is looked for.
+const AGENT_LOOK_EVERY: Duration = Duration::from_millis(250);
+/// How long an agent with no hooks keeps bracketed paste on before the bar writes to it: its start screen (a trust
+/// or update prompt) is drawn by then, or it is the agent's input box.
+pub const AGENT_SETTLE: Duration = Duration::from_millis(1500);
+
+/// The programs a shell starts for its own prompt (never the agent).
+const PROMPT_HELPERS: [&str; 6] = [
+    "oh-my-posh",
+    "starship",
+    "git",
+    "conhost",
+    "openconsole",
+    "where",
+];
+
+/// Which of a shell's children (`kids`: id and image name) is the agent its start line's program (`program`, the
+/// line's first word) started: the one of that name, else any but a prompt helper (an npm shim runs as `node` or
+/// `cmd`).
+pub fn agent_child(kids: &[(u32, String)], program: Option<&str>) -> Option<u32> {
+    let stem = crate::quick_agent::program_stem;
+    let want = program.map(stem);
+    kids.iter()
+        .find(|(_, n)| want.as_deref() == Some(stem(n).as_str()))
+        .or_else(|| {
+            kids.iter()
+                .find(|(_, n)| !PROMPT_HELPERS.contains(&stem(n).as_str()))
+        })
+        .map(|(pid, _)| *pid)
+}
 
 /// The terminal panel: its tabs, the one in front, the painter, and the pointer's selection.
 pub struct Panel {
@@ -1185,13 +1248,19 @@ impl Panel {
     pub fn send_facts(&self) -> crate::quick_send::TabFacts {
         match self.active_tab() {
             None => crate::quick_send::TabFacts::default(),
-            Some(t) => crate::quick_send::TabFacts {
-                tab: true,
-                ended: t.ended(),
-                loading: t.loading.is_some(),
-                bracketed: t.emu().mode().bracketed_paste,
-                live: tab_live(t),
-            },
+            Some(t) => {
+                // An agent with no hooks: no hook says when it is ready, so its screen is read.
+                let hookless = !t.hooked() && agent_live(t);
+                crate::quick_send::TabFacts {
+                    tab: true,
+                    ended: t.ended(),
+                    loading: t.loading.is_some(),
+                    bracketed: t.emu().mode().bracketed_paste,
+                    live: tab_live(t),
+                    starting: hookless && !t.agent_settled,
+                    prompt: hookless && t.agent_prompt(),
+                }
+            }
         }
     }
 
@@ -1275,8 +1344,7 @@ impl Panel {
             .map(|n| crate::term_ready::Loading::new(&start.bytes, n, Instant::now()));
         tab.start_line = Some(start_line_of(&start.bytes));
         tab.agent = None;
-        tab.agent_proc = None;
-        tab.agent_look = None;
+        tab.forget_agent_proc();
         tab.agent_checked = false;
         tab.write(start.bytes);
         true
@@ -1306,16 +1374,39 @@ impl Panel {
                 continue;
             }
             match t.agent_proc.as_ref() {
-                Some(p) if p.alive() => {}
+                Some(p) if p.alive() => {
+                    // Settled once bracketed paste stayed on for a while (latched for this start).
+                    if !t.agent_settled {
+                        if t.emu().mode().bracketed_paste {
+                            let since = *t.paste_since.get_or_insert(now);
+                            if now.duration_since(since) >= AGENT_SETTLE {
+                                log::info!("the agent in terminal tab {} settled", t.id);
+                                t.agent_settled = true;
+                                changed = true;
+                            }
+                        } else {
+                            t.paste_since = None;
+                        }
+                    }
+                }
                 Some(_) => {
                     log::info!("the agent in terminal tab {} ended", t.id);
                     t.agent = None;
-                    t.agent_proc = None;
+                    t.forget_agent_proc();
                     changed = true;
                 }
                 None => {
                     let from = *t.agent_look.get_or_insert(now);
-                    if let Some(w) = fb_win::proc_watch::first_child(t.pid())
+                    if t.agent_next_look.is_some_and(|at| now < at) {
+                        continue;
+                    }
+                    t.agent_next_look = Some(now + AGENT_LOOK_EVERY);
+                    let kids = fb_win::proc_watch::children(t.pid());
+                    let program = t
+                        .start_line
+                        .as_deref()
+                        .and_then(|l| crate::quick_agent::split_ps(l).into_iter().next());
+                    if let Some(w) = agent_child(&kids, program.as_deref())
                         .and_then(fb_win::proc_watch::ProcWatch::open)
                     {
                         log::info!(
@@ -1328,6 +1419,7 @@ impl Panel {
                     } else if now.duration_since(from) > AGENT_LOOK {
                         log::info!("no agent came up in terminal tab {}", t.id);
                         t.agent = None;
+                        t.forget_agent_proc();
                         changed = true;
                     }
                 }
@@ -1668,6 +1760,7 @@ impl Panel {
                     "agent": t.agent.as_ref().map(|a| a.agent.word()),
                     "agent_live": tab_live(t),
                     "agent_pid": t.agent_proc.as_ref().map(fb_win::proc_watch::ProcWatch::pid),
+                    "agent_settled": t.agent_settled,
                     "shell_child": fb_win::proc_watch::has_child(t.pid()),
                     "model": t.agent.as_ref().map(|a| a.model.clone()),
                     "start_line": t.start_line,
@@ -1769,6 +1862,28 @@ pub enum PointerKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review of PR 52: the agent's process is the shell's child of its program's name, never a prompt helper.
+    #[test]
+    fn the_agent_s_process_is_the_child_of_its_name() {
+        let kids = |v: &[(u32, &str)]| -> Vec<(u32, String)> {
+            v.iter().map(|(p, n)| (*p, (*n).to_string())).collect()
+        };
+        let both = kids(&[(1, "oh-my-posh.exe"), (2, "node.exe"), (3, "codex.exe")]);
+        assert_eq!(agent_child(&both, Some("codex")), Some(3));
+        assert_eq!(agent_child(&both, Some("C:\\bin\\codex.cmd")), Some(3));
+        // An npm shim: no child of the program's name, the first that is no prompt helper.
+        assert_eq!(agent_child(&both, Some("agy")), Some(2));
+        // Only a prompt helper (the command failed, the prompt is drawn): none.
+        assert_eq!(
+            agent_child(
+                &kids(&[(1, "oh-my-posh.exe"), (4, "git.exe")]),
+                Some("aider")
+            ),
+            None
+        );
+        assert_eq!(agent_child(&[], Some("codex")), None);
+    }
 
     fn osc8(uri: &str) -> LinkTarget {
         LinkTarget::Osc8 { uri: uri.into() }

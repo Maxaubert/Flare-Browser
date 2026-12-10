@@ -687,6 +687,13 @@ impl Ctl {
         // The quick message bar's agents with no hooks: found once up, forgotten once ended.
         if panel.watch_agents(&self.picker.prefs.custom, now) {
             changed = true;
+            // An open bar shows what runs now: its icon and its restart line (at the next turn of the loop: the panel
+            // is borrowed).
+            if self.qwin.shown {
+                slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                    with_ctl(Ctl::sync_picker);
+                });
+            }
         }
         if changed && panel.tabs.is_empty() {
             // The session ended with its shell: no turn of it runs any more, and no menu of it waits.

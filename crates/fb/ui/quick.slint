@@ -378,7 +378,9 @@ export component QuickBar inherits Rectangle {
                             return accept;
                         }
                         // The pickers' keys (the mockup's): Alt+A the agent menu, Ctrl+M the model menu (AltGr is
-                        // Ctrl+Alt on some layouts, so neither key counts with both held).
+                        // Ctrl+Alt on some layouts, so neither key counts with both held). Ctrl+M arrives as "m", not
+                        // as its control character CR: winit's logical key is not changed by Ctrl (winit 0.30
+                        // `KeyEvent::logical_key`), and Slint's text is that key.
                         if (event.modifiers.alt && !event.modifiers.control && (event.text == "a" || event.text == "A")) {
                             root.open-menu(1, true);
                             return accept;
@@ -413,7 +415,11 @@ export component QuickBar inherits Rectangle {
                                 return accept;
                             }
                         }
-                        // Enter sends; Shift+Enter is a new line (the field takes it).
+                        // Enter sends; Shift+Enter is a new line (the field takes it). Ctrl+Enter does nothing: it never
+                        // sends (a slip off Ctrl+M must not send the text).
+                        if (event.text == Key.Return && event.modifiers.control) {
+                            return accept;
+                        }
                         if (event.text == Key.Return && !event.modifiers.shift) {
                             if (input.text != "") {
                                 root.submit(input.text);
