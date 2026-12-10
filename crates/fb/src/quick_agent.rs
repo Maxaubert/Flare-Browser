@@ -108,9 +108,9 @@ pub fn safe_id(s: &str) -> bool {
     !s.is_empty()
         && s.chars().count() <= MODEL_MAX
         && !s.starts_with('-')
-        && s
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/' | '@' | '+'))
+        && s.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/' | '@' | '+')
+        })
 }
 
 /// `s` as one PowerShell argument: as it is when [`safe_id`], else in single quotes (a quote doubled).
@@ -191,7 +191,11 @@ pub fn parse_codex_cache(bytes: &[u8]) -> Option<Vec<Model>> {
                 .map(|n| one_line(n, NAME_MAX))
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| id.clone());
-            Some((r["priority"].as_f64().unwrap_or(f64::MAX), i, Model { id, name }))
+            Some((
+                r["priority"].as_f64().unwrap_or(f64::MAX),
+                i,
+                Model { id, name },
+            ))
         })
         .collect();
     if rows.is_empty() {
@@ -552,7 +556,10 @@ pub fn plan(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) -> Res
                 if !custom.defined() {
                     return Err(NoPlan::CustomUndefined);
                 }
-                Plan::Prelude(one_line(&custom.template.replace("{model}", m), TEMPLATE_MAX + MODEL_MAX))
+                Plan::Prelude(one_line(
+                    &custom.template.replace("{model}", m),
+                    TEMPLATE_MAX + MODEL_MAX,
+                ))
             }
         },
     })
@@ -566,7 +573,11 @@ pub fn agent_of_command(line: &str, custom: &CustomAgent) -> Option<Running> {
     let first = words.first()?;
     let stem = |w: &str| -> String {
         let w = w.trim_matches(|c| c == '"' || c == '\'');
-        let base = w.rsplit(['\\', '/']).next().unwrap_or(w).to_ascii_lowercase();
+        let base = w
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(w)
+            .to_ascii_lowercase();
         for ext in [".exe", ".cmd", ".ps1", ".bat"] {
             if let Some(b) = base.strip_suffix(ext) {
                 return b.to_string();
@@ -576,11 +587,7 @@ pub fn agent_of_command(line: &str, custom: &CustomAgent) -> Option<Running> {
     };
     let custom_first = custom.command.split_whitespace().next().map(stem);
     let agent = match stem(first).as_str() {
-        _ if custom.defined()
-            && custom.command.trim() == line.trim() =>
-        {
-            Agent::Custom
-        }
+        _ if custom.defined() && custom.command.trim() == line.trim() => Agent::Custom,
         "claude" => Agent::Claude,
         "codex" => Agent::Codex,
         "agy" => Agent::Agy,
@@ -684,18 +691,36 @@ mod tests {
             assert!(list.iter().skip(1).all(|m| safe_id(&m.id)));
         }
         assert_eq!(
-            claude_models().iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            claude_models()
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>(),
             ["Default", "Opus", "Sonnet", "Haiku"]
         );
-        assert!(CustomAgent::default().model_list().is_empty(), "no models: no chip");
+        assert!(
+            CustomAgent::default().model_list().is_empty(),
+            "no models: no chip"
+        );
         let names: Vec<String> = aider().model_list().into_iter().map(|m| m.name).collect();
         assert_eq!(names, ["Default", "sonnet", "gpt 6"]);
     }
 
     #[test]
     fn model_ids_are_typed_only_when_safe_and_the_person_s_are_quoted() {
-        assert!(safe_id("gpt-6.1-sol") && safe_id("claude-opus-5-5-medium") && safe_id("org/model:v2"));
-        for bad in ["", "-rf", "a b", "a;b", "a`b", "$(x)", "a'b", "a|b", &"x".repeat(101)] {
+        assert!(
+            safe_id("gpt-6.1-sol") && safe_id("claude-opus-5-5-medium") && safe_id("org/model:v2")
+        );
+        for bad in [
+            "",
+            "-rf",
+            "a b",
+            "a;b",
+            "a`b",
+            "$(x)",
+            "a'b",
+            "a|b",
+            &"x".repeat(101),
+        ] {
             assert!(!safe_id(bad), "{bad}");
         }
         assert_eq!(quote_ps("sonnet"), "sonnet");
@@ -707,7 +732,10 @@ mod tests {
     #[test]
     fn each_agent_starts_with_its_model_as_a_start_flag() {
         let c = aider();
-        assert_eq!(start_line(&pick(Agent::Claude, DEFAULT), &c).unwrap(), "claude");
+        assert_eq!(
+            start_line(&pick(Agent::Claude, DEFAULT), &c).unwrap(),
+            "claude"
+        );
         assert_eq!(
             start_line(&pick(Agent::Claude, "opus"), &c).unwrap(),
             "claude --model opus"
@@ -716,7 +744,10 @@ mod tests {
             start_line(&pick(Agent::Codex, "gpt-6.1-sol"), &c).unwrap(),
             "codex -m gpt-6.1-sol"
         );
-        assert_eq!(start_line(&pick(Agent::Codex, DEFAULT), &c).unwrap(), "codex");
+        assert_eq!(
+            start_line(&pick(Agent::Codex, DEFAULT), &c).unwrap(),
+            "codex"
+        );
         assert_eq!(
             start_line(&pick(Agent::Agy, "gemini-4-neon-medium"), &c).unwrap(),
             "agy --model gemini-4-neon-medium"
@@ -725,7 +756,10 @@ mod tests {
             start_line(&pick(Agent::Custom, "gpt 6"), &c).unwrap(),
             "aider --model 'gpt 6'"
         );
-        assert_eq!(start_line(&pick(Agent::Custom, DEFAULT), &c).unwrap(), "aider");
+        assert_eq!(
+            start_line(&pick(Agent::Custom, DEFAULT), &c).unwrap(),
+            "aider"
+        );
         let session = CustomAgent {
             how: How::Session,
             template: "/model {model}".into(),
@@ -736,7 +770,10 @@ mod tests {
             "aider",
             "a session template is not a start flag"
         );
-        assert_eq!(start_line(&pick(Agent::Custom, DEFAULT), &CustomAgent::default()), None);
+        assert_eq!(
+            start_line(&pick(Agent::Custom, DEFAULT), &CustomAgent::default()),
+            None
+        );
     }
 
     #[test]
@@ -744,7 +781,10 @@ mod tests {
         let c = aider();
         let claude = run(Agent::Claude, DEFAULT);
         // The same agent, Default: only the message.
-        assert_eq!(plan(&pick(Agent::Claude, DEFAULT), Some(&claude), &c), Ok(Plan::Send));
+        assert_eq!(
+            plan(&pick(Agent::Claude, DEFAULT), Some(&claude), &c),
+            Ok(Plan::Send)
+        );
         // Another agent: a restart, with its model as a start flag.
         assert_eq!(
             plan(&pick(Agent::Codex, DEFAULT), Some(&claude), &c),
@@ -756,7 +796,10 @@ mod tests {
         );
         assert!(pending(&pick(Agent::Codex, DEFAULT), Some(&claude)));
         assert!(!pending(&pick(Agent::Claude, "opus"), Some(&claude)));
-        assert!(!pending(&pick(Agent::Codex, DEFAULT), None), "nothing runs: a start, no restart line");
+        assert!(
+            !pending(&pick(Agent::Codex, DEFAULT), None),
+            "nothing runs: a start, no restart line"
+        );
         // Claude, another model: /model first.
         assert_eq!(
             plan(&pick(Agent::Claude, "opus"), Some(&claude), &c),
@@ -764,23 +807,44 @@ mod tests {
         );
         // The model that runs already: nothing more.
         assert_eq!(
-            plan(&pick(Agent::Claude, "opus"), Some(&run(Agent::Claude, "opus")), &c),
+            plan(
+                &pick(Agent::Claude, "opus"),
+                Some(&run(Agent::Claude, "opus")),
+                &c
+            ),
             Ok(Plan::Send)
         );
-        assert!(!model_changes(&pick(Agent::Claude, "opus"), Some(&run(Agent::Claude, "opus"))));
+        assert!(!model_changes(
+            &pick(Agent::Claude, "opus"),
+            Some(&run(Agent::Claude, "opus"))
+        ));
         assert!(model_changes(&pick(Agent::Codex, "x"), Some(&claude)));
         // Codex takes a model only at its start; Antigravity goes on with its conversation.
         assert_eq!(
-            plan(&pick(Agent::Codex, "gpt-6-sol"), Some(&run(Agent::Codex, DEFAULT)), &c),
+            plan(
+                &pick(Agent::Codex, "gpt-6-sol"),
+                Some(&run(Agent::Codex, DEFAULT)),
+                &c
+            ),
             Ok(Plan::Restart("codex -m gpt-6-sol".into()))
         );
         assert_eq!(
-            plan(&pick(Agent::Agy, "gemini-4-neon-medium"), Some(&run(Agent::Agy, DEFAULT)), &c),
-            Ok(Plan::Restart("agy --continue --model gemini-4-neon-medium".into()))
+            plan(
+                &pick(Agent::Agy, "gemini-4-neon-medium"),
+                Some(&run(Agent::Agy, DEFAULT)),
+                &c
+            ),
+            Ok(Plan::Restart(
+                "agy --continue --model gemini-4-neon-medium".into()
+            ))
         );
         // The custom agent: by its flag, or its session template.
         assert_eq!(
-            plan(&pick(Agent::Custom, "sonnet"), Some(&run(Agent::Custom, DEFAULT)), &c),
+            plan(
+                &pick(Agent::Custom, "sonnet"),
+                Some(&run(Agent::Custom, DEFAULT)),
+                &c
+            ),
             Ok(Plan::Restart("aider --model sonnet".into()))
         );
         let session = CustomAgent {
@@ -789,7 +853,11 @@ mod tests {
             ..aider()
         };
         assert_eq!(
-            plan(&pick(Agent::Custom, "gpt 6"), Some(&run(Agent::Custom, DEFAULT)), &session),
+            plan(
+                &pick(Agent::Custom, "gpt 6"),
+                Some(&run(Agent::Custom, DEFAULT)),
+                &session
+            ),
             Ok(Plan::Prelude("/model gpt 6".into()))
         );
         // Nothing runs: a start.
@@ -799,7 +867,11 @@ mod tests {
         );
         // A custom agent with no command cannot run.
         assert_eq!(
-            plan(&pick(Agent::Custom, DEFAULT), Some(&claude), &CustomAgent::default()),
+            plan(
+                &pick(Agent::Custom, DEFAULT),
+                Some(&claude),
+                &CustomAgent::default()
+            ),
             Err(NoPlan::CustomUndefined)
         );
     }
@@ -807,7 +879,10 @@ mod tests {
     #[test]
     fn a_command_line_names_its_agent() {
         let c = aider();
-        assert_eq!(agent_of_command("claude", &c), Some(run(Agent::Claude, DEFAULT)));
+        assert_eq!(
+            agent_of_command("claude", &c),
+            Some(run(Agent::Claude, DEFAULT))
+        );
         assert_eq!(
             agent_of_command("claude --model opus", &c),
             Some(run(Agent::Claude, "opus"))
@@ -816,7 +891,10 @@ mod tests {
             agent_of_command("C:\\bin\\codex.cmd -m gpt-6-sol", &c),
             Some(run(Agent::Codex, "gpt-6-sol"))
         );
-        assert_eq!(agent_of_command("agy.exe", &c), Some(run(Agent::Agy, DEFAULT)));
+        assert_eq!(
+            agent_of_command("agy.exe", &c),
+            Some(run(Agent::Agy, DEFAULT))
+        );
         assert_eq!(
             agent_of_command("aider --model 'gpt 6'", &c).map(|r| r.agent),
             Some(Agent::Custom)
@@ -849,9 +927,15 @@ mod tests {
             "how": "telepathy", "template": null,
         }));
         assert_eq!(bad.letter, "x");
-        assert_eq!(bad.command, "a b", "one line: a line break cannot run a second command");
+        assert_eq!(
+            bad.command, "a b",
+            "one line: a line break cannot run a second command"
+        );
         assert_eq!(bad.models, ["a", "b"]);
-        assert_eq!((bad.how, bad.template.as_str()), (How::Flag, "--model {model}"));
+        assert_eq!(
+            (bad.how, bad.template.as_str()),
+            (How::Flag, "--model {model}")
+        );
         assert_eq!(CustomAgent::default().shown_letter(), "?");
         assert_eq!(
             CustomAgent {
@@ -863,7 +947,9 @@ mod tests {
         );
         assert_eq!(CustomAgent::default().shown_name(), "Custom");
         assert!(!CustomAgent::default().defined() && aider().defined());
-        let p = AgentPrefs::from_json(&json!({"key": "Ctrl+Space", "agent": "codex", "model": "gpt-6-sol"}));
+        let p = AgentPrefs::from_json(
+            &json!({"key": "Ctrl+Space", "agent": "codex", "model": "gpt-6-sol"}),
+        );
         assert_eq!(p.pick, Some(pick(Agent::Codex, "gpt-6-sol")));
         let p = AgentPrefs::from_json(&json!({"agent": "gemini"}));
         assert_eq!(p.pick, None);
@@ -881,7 +967,12 @@ mod tests {
             assert_eq!(Agent::from_word(a.word()), Some(a));
             assert_eq!(Agent::from_index(a.index()), Some(a));
         }
-        assert!(Agent::Claude.hooks() && !Agent::Codex.hooks() && !Agent::Agy.hooks() && !Agent::Custom.hooks());
+        assert!(
+            Agent::Claude.hooks()
+                && !Agent::Codex.hooks()
+                && !Agent::Agy.hooks()
+                && !Agent::Custom.hooks()
+        );
         assert_eq!(Agent::Agy.name(&aider()), "Antigravity");
         assert_eq!(Agent::Custom.name(&aider()), "Aider");
         assert_eq!(How::from_index(1), Some(How::Session));

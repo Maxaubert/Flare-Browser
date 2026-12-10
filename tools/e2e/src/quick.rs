@@ -1891,3 +1891,341 @@ pub fn card_click(ctx: &Ctx) -> Result<(), String> {
     check_park(&s)?;
     run.quit()
 }
+
+/// The pickers' part of the state (`quick_picker.rs`).
+fn picker(s: &Value) -> &Value {
+    &s["quick"]["picker"]
+}
+
+/// The pick is `agent` with `model`.
+fn picked(s: &Value, agent: &str, model: &str) -> bool {
+    picker(s)["agent"] == agent && picker(s)["model"] == model
+}
+
+/// A chord through the window that holds the keys (the bar's while it is open).
+fn chord(run: &mut Run, key: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "chord", "key": key}))
+}
+
+fn press(run: &mut Run, key: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "press", "key": key}))
+}
+
+fn click(run: &mut Run, what: &str, n: usize) -> Result<Value, String> {
+    run.cmd(json!({"do": "quick-click", "what": what, "n": n}))
+}
+
+/// The custom agent's stand-in in `quick-pick`: a Node program with no hooks (no helper session, as Codex or Aider)
+/// that turns bracketed paste on, prints the flags it was started with (`args: ...`), says it is ready, then prints
+/// each line it reads as `got <n>: <line>` (see [`lines`]). Written as a file, so its flags reach it as arguments.
+const ECHO_AGENT: &str = "process.stdin.setRawMode(true); let n = 0, b = ''; \
+process.stdin.on('data', d => { for (const c of d.toString()) { if (c === '\\r') { n++; \
+console.log('go' + 't ' + n + ': ' + b.split(String.fromCharCode(27)).join('^[')); b = ''; } else { b += c; } } }); \
+process.stdout.write(String.fromCharCode(27) + '[?2004h'); \
+console.log('ar' + 'gs: ' + process.argv.slice(2).join(' ')); \
+setTimeout(() => console.log('stand' + '-in ready'), 1000);\n";
+
+/// `quick-pick`: the bar's agent and model pickers (docs/quick-message.md 2.7; the mockup
+/// `2026-12-09-agent-model-picker.html`). With nothing running, the bar shows Claude's icon and the Default model;
+/// the agent's name and Alt+A show over the icon. A click on the icon opens the agent menu (the window grows and its
+/// shape takes the menu in), Up and Down move its ring and Escape closes the menu only, the bar staying open with the
+/// keys. Alt+A opens it from the keys; End goes to the custom agent, which cannot be picked while it is not set up.
+/// Ctrl+M opens the model menu: Down and Enter pick Opus, which is saved. The chip's click and a row's click pick
+/// Default again; Codex picked by a click lists its models. Then a Claude stand-in (with the helper's session) is
+/// started by a send; Opus picked, the next send types `/model opus` first and then the text. A custom agent set up
+/// on the settings page (a stand-in with no hooks) is picked: the restart line shows under the bar, Undo and Escape
+/// take it back; picked again with its model `m1`, Enter restarts the terminal with it (`--model m1` as its flag) and
+/// the text reaches it once it is ready, the old tab gone, and a card says its replies are in the terminal.
+pub fn pick(ctx: &Ctx) -> Result<(), String> {
+    let node = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !node {
+        return Err("quick-pick's stand-ins need Node on PATH".to_string());
+    }
+    let mut run = Run::start(ctx, &format!("{}/nav-1", ctx.base))?;
+    run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    let s = open_bar(ctx, &mut run, "quick-pick-open")?;
+    let p = picker(&s);
+    check(
+        picked(&s, "claude", "default")
+            && p["icon"] == 0
+            && p["shown_name"] == "Claude"
+            && p["shown_model"] == "Default"
+            && p["has_models"] == true
+            && p["pending"] == false
+            && p["menu"] == 0,
+        &format!("Claude and Default with nothing running ({p})"),
+        &s,
+    )?;
+    // The agent's name and key over its icon, a moment after the pointer comes.
+    click(&mut run, "hover-agent", 0)?;
+    let s = quick_shot_until(ctx, &mut run, "quick-pick-tip", |s| {
+        picker(s)["tip_shown"] == true
+    })?;
+    check(
+        picker(&s)["tip"] == "Claude  Alt+A",
+        &format!(
+            "the tip names the agent and its key ({})",
+            picker(&s)["tip"]
+        ),
+        &s,
+    )?;
+    // A click on the icon opens the agent menu over it; the window's shape takes the menu in.
+    click(&mut run, "agent", 0)?;
+    let s = quick_shot_until(ctx, &mut run, "quick-pick-agent-menu", |s| {
+        picker(s)["menu"] == 1 && s["quick"]["window"]["hit"]["in_menu_row"] == true
+    })?;
+    check(
+        picker(&s)["kb"] == false
+            && picker(&s)["extra_h"].as_f64().unwrap_or(0.0) > 100.0
+            && s["quick"]["window"]["shape_parts"].as_u64().unwrap_or(0) >= 2,
+        &format!(
+            "the menu by the pointer, the window taller ({}, {})",
+            picker(&s),
+            s["quick"]["window"]
+        ),
+        &s,
+    )?;
+    press(&mut run, "down")?;
+    let s = press(&mut run, "down")?;
+    check(
+        picker(&s)["hi"] == 2 && picker(&s)["kb"] == true,
+        &format!("Down moves the ring ({})", picker(&s)),
+        &s,
+    )?;
+    // Escape closes the menu, not the bar; the keys stay in its field.
+    press(&mut run, "escape")?;
+    let s = run.wait_for("the menu closed, the bar open", WAIT, |s| {
+        picker(s)["menu"] == 0 && s["quick"]["state"] == "open"
+    })?;
+    check(picked(&s, "claude", "default"), "nothing was picked", &s)?;
+    run.cmd(json!({"do": "type-here", "text": "x"}))?;
+    let s = fresh_state(&mut run)?;
+    check(
+        s["quick"]["text"] == "x",
+        &format!("the field kept the keys ({})", s["quick"]["text"]),
+        &s,
+    )?;
+    // Alt+A opens it from the keys, its ring on the agent in use; End goes to the custom agent, not set up yet.
+    let s = chord(&mut run, "alt+a")?;
+    check(
+        picker(&s)["menu"] == 1 && picker(&s)["hi"] == 0 && picker(&s)["kb"] == true,
+        &format!("Alt+A opened the agent menu ({})", picker(&s)),
+        &s,
+    )?;
+    let s = press(&mut run, "end")?;
+    check(picker(&s)["hi"] == 3, "End: the last row", &s)?;
+    let s = press(&mut run, "home")?;
+    check(picker(&s)["hi"] == 0, "Home: the first row", &s)?;
+    press(&mut run, "end")?;
+    press(&mut run, "enter")?;
+    let s = run.wait_for("the menu closed", WAIT, |s| picker(s)["menu"] == 0)?;
+    check(
+        picked(&s, "claude", "default"),
+        "the custom agent with nothing set up cannot be picked",
+        &s,
+    )?;
+    // Ctrl+M: the model menu; Down and Enter pick Opus, saved.
+    let s = chord(&mut run, "ctrl+m")?;
+    check(
+        picker(&s)["menu"] == 2
+            && picker(&s)["models"] == json!(["default", "opus", "sonnet", "haiku"]),
+        &format!("Ctrl+M opened Claude's models ({})", picker(&s)),
+        &s,
+    )?;
+    press(&mut run, "down")?;
+    press(&mut run, "enter")?;
+    let s = quick_shot_until(ctx, &mut run, "quick-pick-opus", |s| {
+        picked(s, "claude", "opus") && picker(s)["menu"] == 0
+    })?;
+    check(
+        picker(&s)["shown_model"] == "Opus"
+            && picker(&s)["model_changes"] == true
+            && picker(&s)["saved"] == json!(["claude", "opus"]),
+        &format!("Opus shown and saved ({})", picker(&s)),
+        &s,
+    )?;
+    // By the pointer: the chip opens the model menu, its first row is Default.
+    click(&mut run, "chip", 0)?;
+    run.wait_for("the model menu", WAIT, |s| picker(s)["menu"] == 2)?;
+    click(&mut run, "row", 0)?;
+    let s = run.wait_for("Default by a click", WAIT, |s| {
+        picked(s, "claude", "default") && picker(s)["menu"] == 0
+    })?;
+    check(s["quick"]["state"] == "open", "the bar stays open", &s)?;
+    // Codex by a click: its icon and its models (the fallback list: the e2e reads nothing of this PC's).
+    click(&mut run, "agent", 0)?;
+    run.wait_for("the agent menu", WAIT, |s| picker(s)["menu"] == 1)?;
+    click(&mut run, "row", 1)?;
+    let s = quick_shot_until(ctx, &mut run, "quick-pick-codex", |s| {
+        picked(s, "codex", "default")
+    })?;
+    check(
+        picker(&s)["icon"] == 1
+            && picker(&s)["shown_name"] == "Codex"
+            && picker(&s)["pending"] == false
+            && picker(&s)["models"].as_array().is_some_and(|m| m.len() > 3),
+        &format!(
+            "Codex, nothing to restart with nothing running ({})",
+            picker(&s)
+        ),
+        &s,
+    )?;
+    // Back to Claude by the keys.
+    chord(&mut run, "alt+a")?;
+    press(&mut run, "home")?;
+    press(&mut run, "enter")?;
+    run.wait_for("Claude again", WAIT, |s| picked(s, "claude", "default"))?;
+    press(&mut run, "escape")?;
+    run.wait_for("the bar closed", WAIT, quick_closed)?;
+    pick_send(ctx, &mut run)?;
+    run.quit()
+}
+
+/// `quick-pick`'s sends: Claude's stand-in, `/model` before the text, then the custom agent's restart.
+fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    const FIRST: &str = "fb-pick first";
+    const SECOND: &str = "fb-pick second";
+    const THIRD: &str = "fb-pick third";
+    // Claude starts as the stand-in with the helper's session (the e2e's "New terminal tabs start with").
+    run.cmd(json!({"do": "term-start", "index": 4, "command": lines(ctx)}))?;
+    open_bar(ctx, run, "quick-pick-first")?;
+    run.cmd(json!({"do": "type-here", "text": FIRST}))?;
+    press(run, "enter")?;
+    wait_got(run, 1, FIRST)?;
+    let s = run.wait_for("Claude runs", WAIT, |s| {
+        picker(s)["running"] == json!(["claude", "default"])
+    })?;
+    check(
+        tab(&s)["agent"] == "claude",
+        &format!("the tab knows its agent ({})", tab(&s)),
+        &s,
+    )?;
+    // Opus: `/model opus` goes first, then the text, each its own line.
+    open_bar(ctx, run, "quick-pick-model")?;
+    chord(run, "ctrl+m")?;
+    press(run, "down")?;
+    press(run, "enter")?;
+    let s = run.wait_for("Opus picked", WAIT, |s| {
+        picked(s, "claude", "opus") && picker(s)["menu"] == 0
+    })?;
+    check(
+        picker(&s)["pending"] == false && picker(&s)["model_changes"] == true,
+        "the same agent: no restart, the model changes",
+        &s,
+    )?;
+    run.cmd(json!({"do": "type-here", "text": SECOND}))?;
+    press(run, "enter")?;
+    wait_got(run, 2, "/model opus")?;
+    let (s, _) = wait_got(run, 3, SECOND)?;
+    check(
+        s["quick"]["preludes"] == json!(["/model opus"]) && sent(&s).iter().any(|t| t == SECOND),
+        &format!(
+            "the line before the text, not one of the sends ({})",
+            s["quick"]
+        ),
+        &s,
+    )?;
+    let s = run.wait_for("the tab runs Opus", WAIT, |s| tab(s)["model"] == "opus")?;
+    check(
+        picker(&s)["running"] == json!(["claude", "opus"]),
+        "Opus runs",
+        &s,
+    )?;
+    // The custom agent, set up on the settings page: a stand-in with no hooks.
+    let dir = shots_dir(ctx, run)?;
+    let script = dir.join("fb-echo-agent.js");
+    std::fs::write(&script, ECHO_AGENT).map_err(|e| format!("{}: {e}", script.display()))?;
+    let command = format!("node '{}'", script.to_string_lossy().replace('\\', "/"));
+    let s = run.cmd(
+        json!({"do": "quick-custom", "how": 0, "name": "Echo", "letter": "e",
+        "command": command, "models": "m1\nm2\n", "template": "--model {model}"}),
+    )?;
+    check(
+        picker(&s)["custom"]["name"] == "Echo"
+            && picker(&s)["custom"]["models"] == json!(["m1", "m2"]),
+        &format!("the custom agent is set up ({})", picker(&s)["custom"]),
+        &s,
+    )?;
+    open_bar(ctx, run, "quick-pick-custom")?;
+    chord(run, "alt+a")?;
+    press(run, "end")?;
+    press(run, "enter")?;
+    let s = quick_shot_until(ctx, run, "quick-pick-restart-line", |s| {
+        picker(s)["pending"] == true
+            && picker(s)["shown_pending"] == true
+            && s["quick"]["window"]["hit"]["in_undo"] == true
+    })?;
+    check(
+        picker(&s)["icon"] == 3
+            && picker(&s)["shown_name"] == "Echo"
+            && picked(&s, "custom", "default"),
+        &format!("Echo picked, the restart line shown ({})", picker(&s)),
+        &s,
+    )?;
+    // Undo takes it back to the agent that runs (Claude with Opus).
+    click(run, "undo", 0)?;
+    let s = run.wait_for("Undo", WAIT, |s| picker(s)["pending"] == false)?;
+    check(
+        picked(&s, "claude", "opus"),
+        &format!("back to what runs ({})", picker(&s)),
+        &s,
+    )?;
+    // Escape does too, before it closes the bar.
+    chord(run, "alt+a")?;
+    press(run, "end")?;
+    press(run, "enter")?;
+    run.wait_for("Echo again", WAIT, |s| picker(s)["pending"] == true)?;
+    press(run, "escape")?;
+    let s = run.wait_for("Escape undid it", WAIT, |s| picker(s)["pending"] == false)?;
+    check(s["quick"]["state"] == "open", "the bar is still open", &s)?;
+    // Echo with m1: Enter restarts the terminal with it.
+    chord(run, "alt+a")?;
+    press(run, "end")?;
+    press(run, "enter")?;
+    run.wait_for("Echo once more", WAIT, |s| picker(s)["pending"] == true)?;
+    chord(run, "ctrl+m")?;
+    press(run, "down")?;
+    press(run, "enter")?;
+    let s = run.wait_for("m1 picked", WAIT, |s| picked(s, "custom", "m1"))?;
+    check(picker(&s)["shown_model"] == "m1", "the chip names m1", &s)?;
+    let old = tab(&s)["id"].clone();
+    run.cmd(json!({"do": "type-here", "text": THIRD}))?;
+    press(run, "enter")?;
+    let s = run.wait_for(
+        "the stand-in started with its flag",
+        Duration::from_secs(60),
+        |s| crate::term::has_row(s, "args: --model m1"),
+    )?;
+    check(
+        s["term"]["panel"]["tabs"]
+            .as_array()
+            .is_some_and(|t| t.len() == 1)
+            && tab(&s)["id"] != old
+            && tab(&s)["agent"] == "custom"
+            && tab(&s)["model"] == "m1",
+        &format!("one tab, a new one, running Echo with m1 ({})", tab(&s)),
+        &s,
+    )?;
+    let (s, row) = wait_got(run, 1, THIRD)?;
+    println!("  the custom agent read: {row:?}");
+    check(
+        tab(&s)["agent_live"] == true && picker(&s)["running"] == json!(["custom", "m1"]),
+        &format!("Echo runs and takes the bar's texts ({})", tab(&s)),
+        &s,
+    )?;
+    // No hook will come: a card says where its replies are, and the send dot does not wait for one.
+    let s = run.wait_for("the replies-in-the-terminal card", WAIT, |s| {
+        card_title(s) == "Echo replies in the terminal"
+    })?;
+    check(
+        picker(&s)["noticed"] == tab(&s)["id"],
+        "said once for this start",
+        &s,
+    )?;
+    check_park(&s)
+}

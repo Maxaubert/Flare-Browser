@@ -405,6 +405,64 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   22 ms (one open 50: the field's focus now comes by the window's own focus message); the open's motion ends at 200 to 226 ms. Still within the 16 to 30 ms goal; the window's shape is set without
   a redraw (it is not seen).
 
+### 2.7 Agent and model pickers (Max, 2026-12-09; built 2026-12-10)
+Max's words: "the menu picker on the right side next to the send button and it should open a drop down, or drop up
+menu I guess, simple just list the model names and a checkmark next to the selected one, no icons. On the left side
+you should be able to select claude, codex, agy or custom. Custom has to be predefined though in settings so it just
+selects what you have there", and "for the engine picker I want only the icon to show in the prompt box on the left
+... and when you open the drop up menu it shows the names". Mockup: `docs/mockups/2026-12-09-agent-model-picker.html`.
+
+- Code: `quick_agent.rs` (pure: agents, model lists, the cache and `agy models` parsers, start lines with PowerShell
+  quoting, `plan`, the start line's agent), `quick_picker.rs` (the window's side: the pick, what runs, the menus' rows,
+  the models read off the UI thread, the saved picks, the custom agent's settings), `ui/quick.slint` (the icon button,
+  the chip, the drop-up menus, the tip, the restart line), `quick_window.rs` (the window grows upward for a menu or the
+  line, and its shape is the union of the pill, the menu and the line).
+- Left: the agent's icon only (Claude, the OpenAI mark for Codex, Antigravity, the custom agent's letter on a grey
+  square). Its tip, "Name  Alt+A", shows 350 ms after the pointer comes. A click or Alt+A (not with Ctrl, so AltGr does
+  not open it) opens the agent menu: names and a check, no icons. Up, Down, Home, End move the ring, Enter picks,
+  Escape closes the menu only. The custom agent's row says "Custom (set up in Settings)" and cannot be picked until it
+  has a name and a command.
+- Right, next to send: the model's name as a chip (at most 150 px), outlined in purple when Enter will change the
+  model. A click or Ctrl+M opens the model menu (Default first). No chip when the agent lists no models.
+- Model lists: Claude: Default, Opus, Sonnet, Haiku. Codex: Default plus the rows of `%CODEX_HOME%` (else
+  `%USERPROFILE%\.codex`) `\models_cache.json` whose `visibility` is `list`, by `priority` (read capped at 8 MiB; only
+  this file, never `auth.json`). Antigravity: Default plus `agy models` (one line per model and effort, `id<TAB>Name
+  (Effort)`), merged to one row per model, the Medium effort's id kept; started with no window, ended after 20 s. Both
+  are read once on a worker thread at the bar's first open; until then, or when they cannot be read, a fallback list
+  from the mockup shows. Under `--e2e` nothing of the PC's is read and no agent runs: the fallback lists show.
+- What runs: a Claude Code session whose helper said so (`hooked`), else the agent the bar started in the tab
+  (`TermTab::agent`) or the one its start line names ("New terminal tabs start with": `claude`, `codex`, `agy`, or the
+  custom agent's command), while it starts or the shell has a child process (`fb_win::proc_watch::has_child`). The bar
+  opens on the last pick (saved in `settings.json` `quick_message.agent` and `.model`), else what runs, else Claude.
+- Enter (`quick_agent::plan`):
+  - Another agent than the one that runs: a line under the pill, "Restarts the terminal with X" with Undo (Escape
+    undoes it too, before it closes the bar). On Enter a new hidden tab starts the agent with its model as a start
+    flag, the old tab closes, and the text is held until the new agent is ready (the same hold as a first send, up to
+    15 s). Start lines: `claude --model <m>`, `codex -m <m>`, `agy --model <m>`, the custom command with its template.
+  - The same agent, another model: Claude gets `/model <m>` typed first (a paste and Enter), then the text 700 ms
+    later. Codex restarts with `codex -m <m>`: its `/model` opens a chooser and takes no name (seen in its binary's
+    strings, codex-cli 0.162.1, 2026-12-10), so the conversation starts over. Antigravity restarts with
+    `agy --continue --model <m>`, so its conversation goes on. The custom agent restarts with its flag, or gets its
+    session template typed first.
+  - Default changes nothing: no flag, no line.
+  - Nothing runs: the pick's start line starts hidden, as before.
+- Agents with no hooks (Codex, Antigravity, the custom agent): the text goes by the same bracketed paste and Enter,
+  only to a tab the bar or the start option started with that agent, while the shell has a child (the agent) and the
+  agent turned bracketed paste on. No prompt or stop hook comes, so no reply card: the first send after each start
+  shows "X replies in the terminal" (Open terminal); later sends fade the send dot 1.2 s after the send.
+- Refusal cards name the agent picked ("Codex is not running", "Start Codex"). A custom agent picked with no name or
+  command gets "Set up the custom agent first".
+- Settings, Terminal, "Quick message agent": the custom agent's name, icon letter, start command, models (one per line),
+  and how a model is chosen: "Start flag" (template `--model {model}`, the model quoted for PowerShell) or "Command in
+  the session" (template `/model {model}`, typed before the message). Saved 400 ms after the last keystroke under
+  `quick_message.custom`; anything broken in the file keeps its default.
+- Unverified (no real session was started for it): that Claude Code takes `/model <name>` pasted as a line (and while
+  a turn runs); that Antigravity turns bracketed paste on (if not, its texts are held and refused after 15 s); that
+  `agy --continue` resumes the conversation of the folder it starts in.
+- e2e `quick-pick`: the menus by the pointer and the keys, Escape closing the menu before the bar, the field keeping
+  the keys, the tip, the window's shape over a menu row and Undo, `/model opus` before the text for a Claude stand-in,
+  and a custom stand-in with no hooks restarted with `--model m1` that gets the text.
+
 ## 3. Plan (one PR, in this order)
 
 1. Faces and look: the SVG files into `crates/fb/ui/faces/`, a `faces.slint` (Face, Sparkles, ReadAllButton) and a

@@ -750,7 +750,14 @@ impl Ctl {
         log::info!("the quick message's plan: {plan:?}");
         match plan {
             Plan::Send | Plan::Start(_) => self.quick_send_gated(text, None),
-            Plan::Prelude(line) => self.quick_send_gated(text, Some(line)),
+            Plan::Prelude(line) => {
+                let sent = self.quick_send_gated(text, Some(line));
+                // The session runs the model picked from now on (its line was typed, or is held to be).
+                if sent != Sent::Refused {
+                    self.picker_ran(None);
+                }
+                sent
+            }
             Plan::Restart(line) => self.quick_restart(text, &line),
         }
     }

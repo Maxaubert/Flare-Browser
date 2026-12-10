@@ -78,6 +78,8 @@ pub const SCALE_WAIT: Duration = Duration::from_millis(150);
 pub const FOOT: f32 = 26.0;
 /// The page area's narrowest the bar shows over (logical px).
 const MIN_PAGE_W: f32 = 120.0;
+/// A round box of the window's shape, device px: x, y, width, height and the corners' diameter.
+type RoundBox = (i32, i32, i32, i32, i32);
 
 /// The picture window's class (NUL-terminated UTF-16).
 const PIXELS_CLASS: &[u16] = &[
@@ -174,7 +176,6 @@ pub fn shape_of(full: (f32, f32, f32, f32), round: f32, scale: f32) -> (i32, i32
     let px = |v: f32| (v * scale).round() as i32;
     (px(full.0), px(full.1), px(full.2), px(full.3), px(round))
 }
-
 
 /// The dim's alpha with the bar `t` into its open (it comes in over the first 60 %), at most `full`.
 pub fn dim_at(t: f32, full: u8) -> u8 {
@@ -279,7 +280,7 @@ pub struct QuickWin {
     open_waits: bool,
     scale_wait: Option<Instant>,
     /// The window's shape as last set (device px in its box: its round boxes, none when it takes no pointer).
-    shape: Option<Vec<(i32, i32, i32, i32, i32)>>,
+    shape: Option<Vec<RoundBox>>,
     /// The page area on the screen at the last frame (device px): a change places the bar again.
     page_seen: Option<(i32, i32, i32, i32)>,
     /// The main window is minimised: the bar's windows are hidden until it comes back (the bar stays open).
@@ -602,7 +603,7 @@ impl Ctl {
             return;
         };
         let scale = w.window().scale_factor();
-        let want: Vec<(i32, i32, i32, i32, i32)> = if on {
+        let want: Vec<RoundBox> = if on {
             let mut parts = vec![shape_of(
                 (
                     w.get_full_x(),
@@ -615,11 +616,21 @@ impl Ctl {
             )];
             for (b, round) in [
                 (
-                    (w.get_menu_x(), w.get_menu_y(), w.get_menu_w(), w.get_menu_h()),
+                    (
+                        w.get_menu_x(),
+                        w.get_menu_y(),
+                        w.get_menu_w(),
+                        w.get_menu_h(),
+                    ),
                     20.0,
                 ),
                 (
-                    (w.get_note_x(), w.get_note_y(), w.get_note_w(), w.get_note_h()),
+                    (
+                        w.get_note_x(),
+                        w.get_note_y(),
+                        w.get_note_w(),
+                        w.get_note_h(),
+                    ),
                     22.0,
                 ),
             ] {

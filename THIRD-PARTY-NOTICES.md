@@ -14,8 +14,15 @@ What ships, and where its notice is:
 - SQLite, built into the exe: below.
 - adblock-rust: below, with the full MPL-2.0 text at the end.
 - The filter lists: not shipped; fetched at run time, credited below.
+- The quick message bar's agent icons (`crates/fb/ui/quick/agent-*.svg`): below.
 
 The WebView2 Runtime itself (the browser engine) is not shipped: it is part of Windows and Microsoft updates it.
+
+## Agent icons (`crates/fb/ui/quick/agent-claude.svg`, `agent-openai.svg`, `agent-agy.svg`)
+
+The Claude and OpenAI marks are paths from Simple Icons (https://simpleicons.org, CC0 1.0); the Antigravity mark is
+drawn after Google's. The marks are trademarks of Anthropic, OpenAI and Google. They are shown only to name the tool
+the quick message bar sends to; no endorsement is implied.
 
 ## Slint 1.18.1 (crates `slint`, `i-slint-*`)
 

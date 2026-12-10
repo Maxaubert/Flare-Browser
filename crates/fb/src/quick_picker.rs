@@ -6,9 +6,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use slint::{ModelRc, VecModel};
+use slint::{ComponentHandle as _, ModelRc, VecModel};
 
-use crate::quick_agent::{self, Agent, AgentPrefs, CustomAgent, DEFAULT, How, Model, Pick, Running};
+use crate::quick_agent::{
+    self, Agent, AgentPrefs, CustomAgent, DEFAULT, How, Model, Pick, Running,
+};
 use crate::{Ctl, PickRow, quick_prefs, with_ctl};
 
 /// The longest `agy models` may take, and the most of its output read.
@@ -47,7 +49,9 @@ pub struct Picker {
 impl Picker {
     pub fn new(profile: &Path, e2e: bool) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
-        let prefs = AgentPrefs::from_json(&crate::settings_file::read(&settings_file).get(quick_prefs::SETTINGS_KEY));
+        let prefs = AgentPrefs::from_json(
+            &crate::settings_file::read(&settings_file).get(quick_prefs::SETTINGS_KEY),
+        );
         Self {
             settings_file,
             pick: prefs.pick.clone().unwrap_or_default(),
@@ -70,7 +74,10 @@ impl Picker {
     pub fn models(&self, agent: Agent) -> Vec<Model> {
         match agent {
             Agent::Claude => quick_agent::claude_models(),
-            Agent::Codex => self.codex.clone().unwrap_or_else(quick_agent::codex_fallback),
+            Agent::Codex => self
+                .codex
+                .clone()
+                .unwrap_or_else(quick_agent::codex_fallback),
             Agent::Agy => self.agy.clone().unwrap_or_else(quick_agent::agy_fallback),
             Agent::Custom => self.prefs.custom.model_list(),
         }
@@ -198,7 +205,10 @@ impl Ctl {
         log::info!(
             "{} models: {}",
             agent.word(),
-            list.as_ref().map_or_else(|| "the fallback list".to_string(), |l| format!("{} read", l.len()))
+            list.as_ref().map_or_else(
+                || "the fallback list".to_string(),
+                |l| format!("{} read", l.len())
+            )
         );
         match agent {
             Agent::Codex => self.picker.codex = list,
@@ -397,7 +407,11 @@ impl Ctl {
     /// The command that starts `line` (a start line of [`quick_agent`]) for `agent`. Under the e2e only a stand-in:
     /// the custom agent's own command (the test's settings), the stand-in set for a built-in agent (the line's flags
     /// after it), or for Claude with none set the test's "New terminal tabs start with" command; else nothing.
-    pub(crate) fn agent_start_cmd(&self, agent: Agent, line: &str) -> Option<crate::term::StartCmd> {
+    pub(crate) fn agent_start_cmd(
+        &self,
+        agent: Agent,
+        line: &str,
+    ) -> Option<crate::term::StartCmd> {
         let name = Some(agent.name(&self.picker.prefs.custom));
         let line = if self.e2e && agent != Agent::Custom {
             match self.picker.e2e_cmds.get(&agent) {
@@ -406,7 +420,11 @@ impl Ctl {
                     format!("{cmd} {flags}").trim().to_string()
                 }
                 None if agent == Agent::Claude => {
-                    return self.term.prefs.start_cmd().map(|s| crate::term::StartCmd { name, ..s });
+                    return self
+                        .term
+                        .prefs
+                        .start_cmd()
+                        .map(|s| crate::term::StartCmd { name, ..s });
                 }
                 None => return None,
             }
@@ -497,6 +515,37 @@ impl Ctl {
         app.set_custom_note(self.picker.save_note.as_str().into());
     }
 
+    /// A pointer on the open bar through its window, as the person's (e2e; `what`: see `e2e::Cmd::QuickClick`). The
+    /// bar's own TouchAreas and callbacks run.
+    pub(crate) fn quick_click_e2e(&mut self, what: &str, n: usize) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let Some(w) = self.qwin.component() else {
+            log::warn!("e2e: no quick bar to click");
+            return;
+        };
+        let row_h = w.get_row_h();
+        let (x, y) = match what {
+            "agent" | "hover-agent" => (w.get_agent_cx(), w.get_agent_cy()),
+            "chip" => (w.get_chip_cx(), w.get_chip_cy()),
+            "row" => (w.get_row0_cx(), w.get_row0_cy() + row_h * n as f32),
+            _ => (w.get_undo_cx(), w.get_undo_cy()),
+        };
+        let win = w.window();
+        let position = slint::LogicalPosition::new(x, y);
+        win.dispatch_event(WindowEvent::PointerMoved { position });
+        if what != "hover-agent" {
+            for press in [true, false] {
+                let button = PointerEventButton::Left;
+                win.dispatch_event(if press {
+                    WindowEvent::PointerPressed { position, button }
+                } else {
+                    WindowEvent::PointerReleased { position, button }
+                });
+            }
+        }
+        win.request_redraw();
+    }
+
     /// The e2e state's part.
     pub(crate) fn picker_json(&self) -> serde_json::Value {
         let running = self.quick_running();
@@ -519,6 +568,8 @@ impl Ctl {
             "has_models": w.map(crate::QuickWindow::get_has_models),
             "icon": w.map(crate::QuickWindow::get_agent_icon),
             "tip": w.map(|w| w.get_tip_text().to_string()),
+            "tip_shown": w.map(crate::QuickWindow::get_tip_shown),
+            "extra_h": w.map(crate::QuickWindow::get_extra_h),
             "picks": p.picks,
             "custom": p.prefs.custom.to_json(),
             "noticed": p.noticed,

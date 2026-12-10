@@ -900,8 +900,10 @@ impl Panel {
             let line = start_line_of(&s.bytes);
             // A built-in agent the start command names (Codex or Antigravity started by "New terminal tabs start
             // with"): the bar may write to it while it runs, as to one it started itself.
-            tab.agent =
-                crate::quick_agent::agent_of_command(&line, &crate::quick_agent::CustomAgent::default());
+            tab.agent = crate::quick_agent::agent_of_command(
+                &line,
+                &crate::quick_agent::CustomAgent::default(),
+            );
             tab.start_line = Some(line);
             // Held by the writer until the shell's pipe exists, then written before anything typed later.
             tab.write(s.bytes);

@@ -38,8 +38,8 @@ mod popup_frame;
 mod quick_agent;
 mod quick_dot;
 mod quick_glue;
-mod quick_picker;
 mod quick_key_glue;
+mod quick_picker;
 mod quick_prefs;
 mod quick_send;
 mod quick_stamps;
@@ -2632,6 +2632,8 @@ impl Ctl {
                 let k = match name.as_str() {
                     "down" => Key::DownArrow,
                     "up" => Key::UpArrow,
+                    "home" => Key::Home,
+                    "end" => Key::End,
                     "enter" => Key::Return,
                     _ => Key::Escape,
                 };
@@ -2881,6 +2883,25 @@ impl Ctl {
             Cmd::TermKeyReset => self.term_key_reset(),
             Cmd::QuickKeyReset => self.quick_key_reset(),
             Cmd::QuickClickOutside => self.quick_click_outside_e2e(),
+            Cmd::QuickAgent { agent, command } => {
+                if let Some(a) = quick_agent::Agent::from_word(&agent) {
+                    self.picker.e2e_cmds.insert(a, command);
+                }
+            }
+            Cmd::QuickClick { what, n } => self.quick_click_e2e(&what, n),
+            Cmd::QuickCustom(v) => {
+                // The way first: its choice starts its template over.
+                if let Some(how) = v["how"].as_i64().and_then(|i| i32::try_from(i).ok()) {
+                    self.set_custom_how(how);
+                }
+                for field in ["name", "letter", "command", "models", "template"] {
+                    if let Some(text) = v[field].as_str() {
+                        self.set_custom_field(field, text);
+                    }
+                }
+                self.flush_custom_agent();
+                self.sync_custom_page(true);
+            }
             Cmd::FrontKey => {
                 if !self.post_quick_key() {
                     log::warn!("e2e: the quick message key's message could not be posted");
