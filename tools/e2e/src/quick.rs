@@ -1920,7 +1920,8 @@ fn click(run: &mut Run, what: &str, n: usize) -> Result<Value, String> {
 /// each line it reads as `got <n>: <line>` (see [`lines`]). Written as a file, so its flags reach it as arguments.
 const ECHO_AGENT: &str = "process.stdin.setRawMode(true); let n = 0, b = ''; \
 process.stdin.on('data', d => { for (const c of d.toString()) { if (c === '\\r') { n++; \
-console.log('go' + 't ' + n + ': ' + b.split(String.fromCharCode(27)).join('^[')); b = ''; } else { b += c; } } }); \
+console.log('go' + 't ' + n + ': ' + b.split(String.fromCharCode(27)).join('^[')); \
+if (b.includes('qu' + 'it')) setTimeout(() => process.exit(0), 200); b = ''; } else { b += c; } } }); \
 process.stdout.write(String.fromCharCode(27) + '[?2004h'); \
 console.log('ar' + 'gs: ' + process.argv.slice(2).join(' ')); \
 setTimeout(() => console.log('stand' + '-in ready'), 1000);\n";
@@ -1935,7 +1936,9 @@ setTimeout(() => console.log('stand' + '-in ready'), 1000);\n";
 /// started by a send; Opus picked, the next send types `/model opus` first and then the text. A custom agent set up
 /// on the settings page (a stand-in with no hooks) is picked: the restart line shows under the bar, Undo and Escape
 /// take it back; picked again with its model `m1`, Enter restarts the terminal with it (`--model m1` as its flag) and
-/// the text reaches it once it is ready, the old tab gone, and a card says its replies are in the terminal.
+/// the text reaches it once it is ready, the old tab gone, and a card says its replies are in the terminal. A second
+/// text goes with no card and its send dot goes; once the stand-in ended, another program with bracketed paste in the
+/// same shell gets nothing.
 pub fn pick(ctx: &Ctx) -> Result<(), String> {
     let node = std::process::Command::new("node")
         .arg("--version")
@@ -2227,5 +2230,60 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         "said once for this start",
         &s,
     )?;
+    // A second send: no card this time, and the send dot does not wait for a hook that never comes.
+    let cards = s["quick"]["cards"].as_u64().unwrap_or(0);
+    open_bar(ctx, run, "quick-pick-echo-again")?;
+    run.cmd(json!({"do": "type-here", "text": QUIT}))?;
+    press(run, "enter")?;
+    wait_got(run, 2, QUIT)?;
+    let s = run.wait_for("the send dot gone", WAIT, |s| {
+        let d = dot(s);
+        d["phase"] != "waiting" && d["pending"] == false
+    })?;
+    check(
+        s["quick"]["cards"].as_u64().unwrap_or(0) == cards,
+        "no second card",
+        &s,
+    )?;
+    // The stand-in ended (it reads "quit"): the tab runs no agent any more.
+    let s = run.wait_for("the agent ended", WAIT, |s| {
+        tab(s)["agent"].is_null() && tab(s)["agent_live"] == false
+    })?;
+    check(picker(&s)["running"].is_null(), "nothing runs", &s)?;
+    // Another program in the same shell, with bracketed paste on: never taken for the agent.
+    run.key("ctrl+`")?;
+    run.wait_for("the panel open", WAIT, |s| s["term"]["open"] == true)?;
+    run.cmd(json!({"do": "type-here", "text": OTHER}))?;
+    press(run, "enter")?;
+    let s = run.wait_for(
+        "another program in the shell",
+        Duration::from_secs(30),
+        |s| tab(s)["shell_child"] == true && tab(s)["bracketed"] == true,
+    )?;
+    check(
+        tab(&s)["agent"].is_null() && tab(&s)["agent_live"] == false,
+        &format!("not the agent ({})", tab(&s)),
+        &s,
+    )?;
+    run.key("ctrl+`")?;
+    run.wait_for("the panel hidden", WAIT, |s| s["term"]["open"] == false)?;
+    open_bar(ctx, run, "quick-pick-other")?;
+    run.cmd(json!({"do": "type-here", "text": LAST}))?;
+    press(run, "enter")?;
+    let s = run.wait_for("the not-connected card", WAIT, |s| {
+        quick_closed(s) && card_title(s) == "Echo is not connected"
+    })?;
+    check(
+        !sent(&s).iter().any(|t| t == LAST) && s["quick"]["held"].is_null(),
+        "nothing written to the other program",
+        &s,
+    )?;
     check_park(&s)
 }
+
+/// The custom stand-in ends when it reads this.
+const QUIT: &str = "fb-pick quit";
+/// A program that is no agent: bracketed paste on, then it waits.
+const OTHER: &str = "node -e \"process.stdout.write(String.fromCharCode(27) + '[?2004h'); setInterval(() => {}, 1000)\"";
+/// The text that must not reach it.
+const LAST: &str = "fb-pick last";

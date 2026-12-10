@@ -143,6 +143,8 @@ export component QuickBar inherits Rectangle {
     in property <bool> has-models;
     in property <bool> model-changed;
     in property <bool> pending;
+    // The restart line's words ("Restarts the terminal with Codex", "Restarts Codex with gpt-6.1-sol").
+    in property <string> note-text;
     in property <[PickRow]> agent-rows;
     in property <[PickRow]> model-rows;
     // The row in use in each menu (where the keyboard ring starts).
@@ -720,7 +722,7 @@ export component QuickBar inherits Rectangle {
                 background: Theme.accent;
             }
             Text {
-                text: "Restarts the terminal with " + root.agent-name;
+                text: root.note-text;
                 font-family: Theme.font-ui;
                 font-size: 12px;
                 color: Theme.text-soft;
@@ -828,6 +830,8 @@ export component QuickWindow inherits Window {
     in property <bool> has-models;
     in property <bool> model-changed;
     in property <bool> pending;
+    // The restart line's words ("Restarts the terminal with Codex", "Restarts Codex with gpt-6.1-sol").
+    in property <string> note-text;
     in property <[PickRow]> agent-rows;
     in property <[PickRow]> model-rows;
     in property <int> agent-on;
@@ -870,6 +874,7 @@ export component QuickWindow inherits Window {
         has-models: root.has-models;
         model-changed: root.model-changed;
         pending: root.pending;
+        note-text: root.note-text;
         agent-rows: root.agent-rows;
         model-rows: root.model-rows;
         agent-on: root.agent-on;

@@ -897,25 +897,14 @@ impl Ctl {
 
     /// A text went to an agent with no hooks (Codex, Antigravity, the custom agent): no prompt or stop hook will come,
     /// so the send dot fades, and the first time for this agent's start a card says its replies are in the terminal.
-    fn quick_hookless_sent(&mut self, tab: u64) {
-        let name = self
-            .term
-            .panel
-            .as_ref()
-            .and_then(|p| p.tabs.iter().find(|t| t.id == tab))
-            .filter(|t| !t.hooked())
-            .and_then(|t| t.agent.as_ref())
-            .filter(|a| !a.agent.hooks())
-            .map(|a| a.agent.name(&self.picker.prefs.custom));
-        let Some(name) = name else {
-            return;
-        };
+    /// `name`: the agent's, as it was at the send (it may have ended since).
+    fn quick_hookless_sent(&mut self, tab: u64, name: &str) {
         if self.picker.noticed == Some(tab) {
             self.quick_dot_turn_over();
             self.write_state();
         } else {
             self.picker.noticed = Some(tab);
-            self.show_card(CardModel::replies_in_terminal(&name));
+            self.show_card(CardModel::replies_in_terminal(name));
         }
     }
 
@@ -941,11 +930,14 @@ impl Ctl {
             .panel
             .as_ref()
             .and_then(|p| p.tabs.iter().find(|t| t.id == id))
-            .is_some_and(|t| !t.hooked() && t.agent.as_ref().is_some_and(|a| !a.agent.hooks()));
-        if hookless {
+            .filter(|t| !t.hooked())
+            .and_then(|t| t.agent.as_ref())
+            .filter(|a| !a.agent.hooks())
+            .map(|a| a.agent.name(&self.picker.prefs.custom));
+        if let Some(name) = hookless {
             // After the send dot came (the bar's motion out).
             slint::Timer::single_shot(HOOKLESS_FADE, move || {
-                with_ctl(move |c| c.quick_hookless_sent(id));
+                with_ctl(move |c| c.quick_hookless_sent(id, &name));
             });
         }
         // Its prompt hook will say the turn came from the bar (the note asks for the card).

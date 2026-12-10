@@ -684,6 +684,10 @@ impl Ctl {
             return;
         };
         let mut changed = panel.drop_ended();
+        // The quick message bar's agents with no hooks: found once up, forgotten once ended.
+        if panel.watch_agents(&self.picker.prefs.custom, now) {
+            changed = true;
+        }
         if changed && panel.tabs.is_empty() {
             // The session ended with its shell: no turn of it runs any more, and no menu of it waits.
             self.helper.turn_on = false;

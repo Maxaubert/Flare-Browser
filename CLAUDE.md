@@ -92,7 +92,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   the keys (`fb_win::front_key`; `changed term-focused` in `app.slint` re-syncs it; never under `--e2e`); e2e
   `settings-quick-key`, `quick-page-keys` (hidden desktop). Its unit test registers Ctrl+Alt+Shift+F24 on a
   message-only window, never Ctrl+Space (a hot key is session-wide). Agent and model pickers (quick-message.md 2.7):
-  `quick_agent.rs` (pure), `quick_picker.rs`; hookless agents are live by `fb_win::proc_watch::has_child`; under
+  `quick_agent.rs` (pure), `quick_picker.rs`; hookless agents are live while the process `Panel::watch_agents` found for them runs; under
   `--e2e` only stand-ins start (`quick-agent-cmd`, the custom agent's command) and no model list is read; e2e `quick-pick`.
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.

@@ -98,21 +98,23 @@ impl Picker {
             })
     }
 
-    /// The pick for a new open: the last one saved (a custom agent no longer set up falls back), else what runs, else
-    /// Claude.
+    /// The pick for a new open: the agent that runs (the icon shows it, so Enter never ends a session the bar did not
+    /// say it would), with the last model picked for it when that was saved for the same agent; with nothing running,
+    /// the last pick (a custom agent no longer set up falls back to Claude), else Claude.
     fn pick_for_open(&self, running: Option<&Running>) -> Pick {
-        let from_run = || {
-            running
-                .map(|r| Pick {
-                    agent: r.agent,
-                    model: r.model.clone(),
-                })
-                .unwrap_or_default()
-        };
-        match self.prefs.pick.clone() {
-            Some(p) if p.agent == Agent::Custom && !self.prefs.custom.defined() => from_run(),
-            Some(p) => p,
-            None => from_run(),
+        let saved = self
+            .prefs
+            .pick
+            .clone()
+            .filter(|p| p.agent != Agent::Custom || self.prefs.custom.defined());
+        match (running, saved) {
+            (Some(r), Some(p)) if p.agent == r.agent => p,
+            (Some(r), _) => Pick {
+                agent: r.agent,
+                model: r.model.clone(),
+            },
+            (None, Some(p)) => p,
+            (None, None) => Pick::default(),
         }
     }
 }
@@ -219,8 +221,8 @@ impl Ctl {
     }
 
     /// What runs in the terminal's tab in front: a Claude Code session (its helper said so), else the agent the bar
-    /// started there or the tab's start line names, while it starts or the shell has a child (the agent). None: no
-    /// tab, an ended one, or a shell only.
+    /// started there or the tab's start line names, while it starts, or after while its process runs
+    /// (`term::agent_live`). None: no tab, an ended one, or a shell only.
     pub(crate) fn quick_running(&self) -> Option<Running> {
         let t = self.term.panel.as_ref()?.active_tab()?;
         if t.ended() {
@@ -240,12 +242,18 @@ impl Ctl {
                 model,
             });
         }
-        let k = known?;
-        (t.loading.is_some() || fb_win::proc_watch::has_child(t.pid())).then_some(k)
+        if t.loading.is_some() {
+            return known;
+        }
+        crate::term::agent_live(t)
+            .then(|| t.agent.clone())
+            .flatten()
     }
 
-    /// The bar opens: its pick and its menus' rows.
+    /// The bar opens: its pick and its menus' rows. The models are read from this PC once, off the UI thread, at the
+    /// first open.
     pub(crate) fn picker_open(&mut self) {
+        self.picker_load();
         let running = self.quick_running();
         self.picker.pick = self.picker.pick_for_open(running.as_ref());
         self.picker.menu = 0;
@@ -286,7 +294,17 @@ impl Ctl {
             })
             .collect();
         let model_on = models.iter().position(|m| m.id == pick.model).unwrap_or(0);
-        let pending = quick_agent::pending(pick, running.as_ref());
+        // The line under the pill, with Undo, whenever Enter restarts the terminal: another agent, or a model the agent
+        // takes only at its start (Codex, Antigravity, a custom agent with a start flag).
+        let pending = quick_agent::restarts(pick, running.as_ref(), custom);
+        let note = match running.as_ref() {
+            Some(r) if r.agent == pick.agent => format!(
+                "Restarts {} with {}",
+                pick.agent.name(custom),
+                p.model_name(pick.agent, &pick.model)
+            ),
+            _ => format!("Restarts the terminal with {}", pick.agent.name(custom)),
+        };
         let Some(w) = self.qwin.component() else {
             return;
         };
@@ -298,6 +316,7 @@ impl Ctl {
         w.set_model_changed(quick_agent::model_changes(pick, running.as_ref()));
         let was_pending = w.get_pending();
         w.set_pending(pending);
+        w.set_note_text(note.into());
         w.set_agent_on(pick.agent.index());
         w.set_model_on(model_on as i32);
         w.set_agent_rows(ModelRc::new(VecModel::from(agent_rows)));
@@ -385,21 +404,25 @@ impl Ctl {
         };
         if let Some(panel) = self.term.panel.as_mut() {
             let id = tab.unwrap_or_else(|| panel.active_tab().map_or(0, |t| t.id));
-            if let Some(t) = panel.tabs.iter_mut().find(|t| t.id == id) {
-                // Default changes nothing: the model it ran with stays.
-                let model = if run.model == DEFAULT {
-                    t.agent
-                        .as_ref()
-                        .filter(|a| a.agent == run.agent)
-                        .map_or_else(|| DEFAULT.to_string(), |a| a.model.clone())
-                } else {
-                    run.model.clone()
-                };
-                t.agent = Some(Running {
+            // Default changes nothing: the model it ran with stays.
+            let model = if run.model == DEFAULT {
+                panel
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .and_then(|t| t.agent.as_ref())
+                    .filter(|a| a.agent == run.agent)
+                    .map_or_else(|| DEFAULT.to_string(), |a| a.model.clone())
+            } else {
+                run.model.clone()
+            };
+            panel.set_agent(
+                id,
+                Running {
                     agent: run.agent,
                     model,
-                });
-            }
+                },
+            );
         }
         self.save_pick();
     }
@@ -556,7 +579,8 @@ impl Ctl {
             "model": p.pick.model,
             "saved": p.prefs.pick.as_ref().map(|s| [s.agent.word(), s.model.as_str()]),
             "running": running.as_ref().map(|r| [r.agent.word(), r.model.as_str()]),
-            "pending": quick_agent::pending(&p.pick, running.as_ref()),
+            "pending": quick_agent::restarts(&p.pick, running.as_ref(), &p.prefs.custom),
+            "note": w.map(|w| w.get_note_text().to_string()),
             "model_changes": quick_agent::model_changes(&p.pick, running.as_ref()),
             "models": p.models(p.pick.agent).iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
             "menu": w.map(crate::QuickWindow::get_menu),
@@ -616,6 +640,40 @@ mod tests {
     }
 
     #[test]
+    fn a_new_open_takes_what_runs_with_the_last_model_picked_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Picker::new(dir.path(), true);
+        let claude = Running {
+            agent: Agent::Claude,
+            model: DEFAULT.into(),
+        };
+        // The last pick was another agent: what runs wins (Enter must not end a session the icon did not show).
+        p.prefs.pick = Some(Pick {
+            agent: Agent::Codex,
+            model: "gpt-6-sol".into(),
+        });
+        assert_eq!(
+            p.pick_for_open(Some(&claude)),
+            Pick {
+                agent: Agent::Claude,
+                model: DEFAULT.into()
+            }
+        );
+        // The same agent: its last model picked.
+        p.prefs.pick = Some(Pick {
+            agent: Agent::Claude,
+            model: "opus".into(),
+        });
+        assert_eq!(p.pick_for_open(Some(&claude)).model, "opus");
+        // Nothing runs: the last pick.
+        p.prefs.pick = Some(Pick {
+            agent: Agent::Agy,
+            model: DEFAULT.into(),
+        });
+        assert_eq!(p.pick_for_open(None).agent, Agent::Agy);
+    }
+
+    #[test]
     fn a_new_open_takes_the_last_pick_else_what_runs() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Picker::new(dir.path(), true);
@@ -635,13 +693,13 @@ mod tests {
             agent: Agent::Codex,
             model: DEFAULT.into(),
         });
-        assert_eq!(p.pick_for_open(Some(&claude)).agent, Agent::Codex);
+        assert_eq!(p.pick_for_open(None).agent, Agent::Codex);
         // A saved custom pick with nothing set up any more falls back.
         p.prefs.pick = Some(Pick {
             agent: Agent::Custom,
             model: DEFAULT.into(),
         });
-        assert_eq!(p.pick_for_open(Some(&claude)).agent, Agent::Claude);
+        assert_eq!(p.pick_for_open(None), Pick::default());
         // The fallback lists until the real ones are read; a model no list has shows its id.
         assert_eq!(p.models(Agent::Codex), quick_agent::codex_fallback());
         assert_eq!(p.model_name(Agent::Codex, "gpt-x"), "gpt-x");

@@ -432,8 +432,14 @@ selects what you have there", and "for the engine picker I want only the icon to
   from the mockup shows. Under `--e2e` nothing of the PC's is read and no agent runs: the fallback lists show.
 - What runs: a Claude Code session whose helper said so (`hooked`), else the agent the bar started in the tab
   (`TermTab::agent`) or the one its start line names ("New terminal tabs start with": `claude`, `codex`, `agy`, or the
-  custom agent's command), while it starts or the shell has a child process (`fb_win::proc_watch::has_child`). The bar
-  opens on the last pick (saved in `settings.json` `quick_message.agent` and `.model`), else what runs, else Claude.
+  custom agent's command), while it starts, and after that while its process runs: once the start is up,
+  `Panel::watch_agents` takes the shell's child process (`fb_win::proc_watch::first_child`) as the agent's and watches
+  it (`ProcWatch`, as the helper's MCP server is watched). When it ends, the tab runs no agent; a program started later
+  in the same shell (an `ssh`, a `python` prompt) is never taken for it, even with bracketed paste on (review,
+  2026-12-10). No agent process within 10 s: none runs.
+- The bar opens on the agent that runs (so Enter never ends a session the icon did not show), with the last model
+  picked for it; with nothing running, on the last pick (saved in `settings.json` `quick_message.agent` and `.model`),
+  else Claude.
 - Enter (`quick_agent::plan`):
   - Another agent than the one that runs: a line under the pill, "Restarts the terminal with X" with Undo (Escape
     undoes it too, before it closes the bar). On Enter a new hidden tab starts the agent with its model as a start
@@ -443,7 +449,7 @@ selects what you have there", and "for the engine picker I want only the icon to
     later. Codex restarts with `codex -m <m>`: its `/model` opens a chooser and takes no name (seen in its binary's
     strings, codex-cli 0.162.1, 2026-12-10), so the conversation starts over. Antigravity restarts with
     `agy --continue --model <m>`, so its conversation goes on. The custom agent restarts with its flag, or gets its
-    session template typed first.
+    session template typed first. A restart shows the line too ("Restarts Codex with gpt-6.1-sol", with Undo).
   - Default changes nothing: no flag, no line.
   - Nothing runs: the pick's start line starts hidden, as before.
 - Agents with no hooks (Codex, Antigravity, the custom agent): the text goes by the same bracketed paste and Enter,
@@ -461,7 +467,9 @@ selects what you have there", and "for the engine picker I want only the icon to
   `agy --continue` resumes the conversation of the folder it starts in.
 - e2e `quick-pick`: the menus by the pointer and the keys, Escape closing the menu before the bar, the field keeping
   the keys, the tip, the window's shape over a menu row and Undo, `/model opus` before the text for a Claude stand-in,
-  and a custom stand-in with no hooks restarted with `--model m1` that gets the text.
+  and a custom stand-in with no hooks restarted with `--model m1` that gets the text; a second send to it (no second
+  card, the send dot gone); after it ends, another program with bracketed paste in the same shell gets nothing ("Echo
+  is not connected").
 
 ## 3. Plan (one PR, in this order)
 

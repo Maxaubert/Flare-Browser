@@ -708,8 +708,6 @@ impl Ctl {
         if let Some(app) = self.app.upgrade() {
             copy_theme(&app, &w);
         }
-        // The models are read from this PC once, off the UI thread, before the first open.
-        self.picker_load();
         if let Err(e) = w.show() {
             log::warn!("the quick bar's window could not be made ahead: {e}");
         }

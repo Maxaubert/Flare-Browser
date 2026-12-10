@@ -475,11 +475,6 @@ pub fn model_changes(pick: &Pick, running: Option<&Running>) -> bool {
     }
 }
 
-/// Enter restarts the terminal with another agent (the line under the bar says so).
-pub fn pending(pick: &Pick, running: Option<&Running>) -> bool {
-    running.is_some_and(|r| r.agent != pick.agent)
-}
-
 /// What starts an agent, with a model (or Default): the line typed into the shell. None for a custom agent that is not
 /// defined.
 pub fn start_line(pick: &Pick, custom: &CustomAgent) -> Option<String> {
@@ -563,6 +558,12 @@ pub fn plan(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) -> Res
             }
         },
     })
+}
+
+/// Enter restarts the terminal for `pick` (another agent, or a model the agent takes only at its start): the bar
+/// shows the restart line with Undo.
+pub fn restarts(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) -> bool {
+    matches!(plan(pick, running, custom), Ok(Plan::Restart(_)))
 }
 
 /// The agent a command line starts (the "New terminal tabs start with" choice, or what the bar typed): its first
@@ -794,10 +795,18 @@ mod tests {
             plan(&pick(Agent::Codex, "gpt-6-sol"), Some(&claude), &c),
             Ok(Plan::Restart("codex -m gpt-6-sol".into()))
         );
-        assert!(pending(&pick(Agent::Codex, DEFAULT), Some(&claude)));
-        assert!(!pending(&pick(Agent::Claude, "opus"), Some(&claude)));
+        assert!(restarts(&pick(Agent::Codex, DEFAULT), Some(&claude), &c));
+        let codex = Running {
+            agent: Agent::Codex,
+            model: DEFAULT.into(),
+        };
         assert!(
-            !pending(&pick(Agent::Codex, DEFAULT), None),
+            restarts(&pick(Agent::Codex, "gpt-6-sol"), Some(&codex), &c),
+            "Codex takes a model only at its start: the restart line shows"
+        );
+        assert!(!restarts(&pick(Agent::Claude, "opus"), Some(&claude), &c));
+        assert!(
+            !restarts(&pick(Agent::Codex, DEFAULT), None, &c),
             "nothing runs: a start, no restart line"
         );
         // Claude, another model: /model first.

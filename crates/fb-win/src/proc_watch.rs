@@ -46,31 +46,36 @@ impl ProcWatch {
     }
 }
 
-/// Whether process `pid` has a child process that runs now (one whose parent id is `pid`, in a snapshot of the
-/// system's processes). The quick message bar asks it of a terminal tab's shell: an agent it started (Codex,
-/// Antigravity, a custom command) still runs while the shell has a child. False when `pid` is 0 or the snapshot fails.
+/// Whether process `pid` has a child process that runs now. False when `pid` is 0 or the snapshot fails.
 pub fn has_child(pid: u32) -> bool {
+    first_child(pid).is_some()
+}
+
+/// A child process of `pid` that runs now (one whose parent id is `pid`, in a snapshot of the system's processes).
+/// The quick message bar asks it of a terminal tab's shell once the agent it started there (Codex, Antigravity, a
+/// custom command) is up, and then watches that process ([`ProcWatch`]). None when `pid` is 0 or the snapshot fails.
+pub fn first_child(pid: u32) -> Option<u32> {
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
     if pid == 0 {
-        return false;
+        return None;
     }
     // SAFETY: a snapshot handle checked for failure, walked with a sized entry, and closed once.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE || snap.is_null() {
-            return false;
+            return None;
         }
         let mut e: PROCESSENTRY32W = std::mem::zeroed();
         e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut found = false;
+        let mut found = None;
         let mut ok = Process32FirstW(snap, &mut e) != 0;
         while ok {
             if e.th32ParentProcessID == pid && e.th32ProcessID != pid {
-                found = true;
+                found = Some(e.th32ProcessID);
                 break;
             }
             ok = Process32NextW(snap, &mut e) != 0;
