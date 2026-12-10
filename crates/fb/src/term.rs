@@ -151,6 +151,8 @@ pub struct TermTab {
     /// latched once per start: a streaming answer does not undo it).
     paste_since: Option<Instant>,
     agent_settled: bool,
+    /// The bar wrote to this agent start: its start screen is over, and its screen is not read for start prompts.
+    agent_written: bool,
 }
 
 /// The shell a tab starts: PowerShell 7 when it is installed, else Windows PowerShell (`fb_shells`). The first
@@ -235,6 +237,7 @@ impl TermTab {
             agent_next_look: None,
             paste_since: None,
             agent_settled: false,
+            agent_written: false,
         })
     }
 
@@ -276,6 +279,7 @@ impl TermTab {
             agent_next_look: None,
             paste_since: None,
             agent_settled: false,
+            agent_written: false,
         };
         (tab, rx)
     }
@@ -296,6 +300,7 @@ impl TermTab {
         self.agent_next_look = None;
         self.paste_since = None;
         self.agent_settled = false;
+        self.agent_written = false;
     }
 
     /// The agent with no hooks in this tab shows one of its start prompts on the screen's last rows.
@@ -1253,7 +1258,7 @@ impl Panel {
                 let hookless = !t.hooked() && agent_live(t);
                 // Each its own statement: the emulator's lock is not held while the next one takes it.
                 let bracketed = t.emu().mode().bracketed_paste;
-                let prompt = hookless && t.agent_prompt();
+                let prompt = hookless && !t.agent_written && t.agent_prompt();
                 crate::quick_send::TabFacts {
                     tab: true,
                     ended: t.ended(),
@@ -1298,7 +1303,7 @@ impl Panel {
         if !crate::quick_send::ready(&self.send_facts()) {
             return None;
         }
-        let tab = self.tabs.get(self.active)?;
+        let tab = self.tabs.get_mut(self.active)?;
         {
             let mut emu = tab.emu();
             emu.sel_clear();
@@ -1306,6 +1311,8 @@ impl Panel {
         }
         tab.write(crate::quick_send::paste(text));
         tab.mark_dirty();
+        // Past its start screen: its answers may hold any words, so the start prompts are not looked for any more.
+        tab.agent_written = true;
         Some(tab.id)
     }
 

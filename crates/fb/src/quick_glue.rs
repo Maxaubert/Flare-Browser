@@ -543,13 +543,15 @@ impl QuickUi {
         was
     }
 
-    /// A failed restart: the old session's state again. Gives its `turn_on`.
-    fn session_back(&mut self, was: Was) -> bool {
-        self.waiting = was.waiting;
-        self.bar_turn = was.bar_turn;
-        self.carded = was.carded;
+    /// A failed restart: the old session's state again, with what its hooks said since (it ran on behind the new tab:
+    /// a menu that opened meanwhile still waits; a wait is never cleared early). Gives its `turn_on`, with `turn_on`
+    /// now.
+    fn session_back(&mut self, was: Was, turn_on: bool) -> bool {
+        self.waiting |= was.waiting;
+        self.bar_turn |= was.bar_turn;
+        self.carded |= was.carded;
         self.bar = was.bar;
-        was.turn_on
+        was.turn_on || turn_on
     }
 
     /// A turn began (the prompt hook, `prompt` its key when the hook had one): whether the bar wrote its prompt. No
@@ -1069,6 +1071,10 @@ impl Ctl {
                 r.new
             );
             self.close_term_tab(r.old, Some(r.new));
+            // What the old session's hooks said while it ran on behind the new tab goes with it (the text just written
+            // waits for its own prompt hook: the bar's sends stay).
+            self.quick.session_ended();
+            self.helper.turn_on = false;
             self.sync_picker();
         }
     }
@@ -1100,7 +1106,7 @@ impl Ctl {
             r.old
         );
         self.close_term_tab(r.new, Some(r.old));
-        self.helper.turn_on = self.quick.session_back(r.was);
+        self.helper.turn_on = self.quick.session_back(r.was, self.helper.turn_on);
         self.quick.refused = Some(text.to_string());
         self.sync_picker();
         self.show_card(CardModel::restart_failed(&r.name));
@@ -1292,7 +1298,20 @@ impl Ctl {
                 return;
             }
         }
-        let (tab, session) = self.quick_facts();
+        let (tab, mut session) = self.quick_facts();
+        // In a restart to an agent with no hooks, the hooks heard are the old session's (it runs on behind the new tab;
+        // its requests carry no tab): not the new agent's turn or menu.
+        let new_hookless = self.quick.restart.is_some()
+            && self
+                .term
+                .panel
+                .as_ref()
+                .and_then(|p| p.active_tab())
+                .and_then(|t| t.agent.as_ref())
+                .is_some_and(|a| !a.agent.hooks());
+        if new_hookless {
+            session = SessionFacts::default();
+        }
         match quick_send::held(&tab, &session, since.elapsed()) {
             Verdict::Hold | Verdict::Start => {}
             Verdict::Send { queued: true } if prelude => {

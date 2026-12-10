@@ -2139,6 +2139,7 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         "Opus runs",
         &s,
     )?;
+    queued_model(ctx, run)?;
     restart_fails(ctx, run)?;
     // The custom agent, set up on the settings page: a stand-in with no hooks.
     let dir = shots_dir(ctx, run)?;
@@ -2173,11 +2174,11 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &format!("Echo picked, the restart line shown ({})", picker(&s)),
         &s,
     )?;
-    // Undo takes it back to the agent that runs (Claude with Opus).
+    // Undo takes it back to the agent that runs (Claude with Sonnet).
     click(run, "undo", 0)?;
     let s = run.wait_for("Undo", WAIT, |s| picker(s)["pending"] == false)?;
     check(
-        picked(&s, "claude", "opus"),
+        picked(&s, "claude", "sonnet"),
         &format!("back to what runs ({})", picker(&s)),
         &s,
     )?;
@@ -2297,6 +2298,53 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     check_park(&s)
 }
 
+/// Review of PR 52: a model change while a turn runs. Claude Code would queue `/model sonnet` and the text and may take
+/// them as one prompt, so both wait for the turn's end: nothing is typed, the tab still runs Opus. The turn's stop
+/// hook lets them go, the line first, then the text, and the tab runs Sonnet.
+fn queued_model(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    const AFTER: &str = "fb-pick after the turn";
+    helper(
+        run,
+        "page",
+        json!({"turn": "start", "prompt": "typedintheterminal"}),
+    )?;
+    open_bar(ctx, run, "quick-pick-queued")?;
+    chord(run, "ctrl+m")?;
+    press(run, "down")?;
+    press(run, "enter")?;
+    run.wait_for("Sonnet picked", WAIT, |s| {
+        picked(s, "claude", "sonnet") && picker(s)["menu"] == 0
+    })?;
+    run.cmd(json!({"do": "type-here", "text": AFTER}))?;
+    press(run, "enter")?;
+    run.wait_for("held behind the turn", WAIT, |s| {
+        s["quick"]["held_prelude"] == "/model sonnet"
+    })?;
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = fresh_state(run)?;
+    check(
+        s["quick"]["held"] == AFTER
+            && s["quick"]["preludes"] == json!(["/model opus"])
+            && tab(&s)["model"] == "opus"
+            && s["quick"]["busy"] == true,
+        &format!(
+            "nothing typed while the turn runs, Opus still ({}, tab {})",
+            s["quick"]["preludes"],
+            tab(&s)["model"]
+        ),
+        &s,
+    )?;
+    helper(run, "turn", json!({"phase": "stop"}))?;
+    wait_got(run, 4, "/model sonnet")?;
+    let (s, _) = wait_got(run, 5, AFTER)?;
+    check(
+        s["quick"]["held"].is_null() && tab(&s)["model"] == "sonnet",
+        &format!("the line, then the text; Sonnet runs ({})", tab(&s)),
+        &s,
+    )?;
+    Ok(())
+}
+
 /// The terminal's tab in front.
 fn front(s: &Value) -> &Value {
     let i = s["term"]["panel"]["active"].as_u64().unwrap_or(0);
@@ -2310,7 +2358,7 @@ fn tab_count(s: &Value) -> usize {
 
 /// Review of PR 52: a restart whose agent does not start never costs the session that ran. The custom agent's
 /// command is one that does not exist: Enter starts a new tab with it in front of the Claude stand-in's, the text waits,
-/// and when no agent came up the new tab closes, the old one (Claude with Opus) is in front again, and a card says the
+/// and when no agent came up the new tab closes, the old one (Claude with Sonnet) is in front again, and a card says the
 /// agent did not start.
 fn restart_fails(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     const NEVER: &str = "fb-pick never";
@@ -2346,9 +2394,9 @@ fn restart_fails(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
             && s["quick"]["restart"].is_null()
             && s["quick"]["held"].is_null()
             && !sent(&s).iter().any(|t| t == NEVER)
-            && picker(&s)["running"] == json!(["claude", "opus"]),
+            && picker(&s)["running"] == json!(["claude", "sonnet"]),
         &format!(
-            "the new tab gone, Claude with Opus in front again, nothing written ({}, {})",
+            "the new tab gone, Claude with Sonnet in front again, nothing written ({}, {})",
             tab(&s),
             picker(&s)
         ),

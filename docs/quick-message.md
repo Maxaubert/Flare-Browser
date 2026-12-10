@@ -487,7 +487,8 @@ selects what you have there", and "for the engine picker I want only the icon to
   its process came up (`term::AGENT_SETTLE`, latched once per start, so a streaming answer does not undo it). While
   one of the known start prompts shows on the screen's last 14 rows (`quick_send::START_PROMPTS`: Codex's folder
   trust and sign-in, "Press enter to continue", an update notice), the text is held, then refused with "X is waiting
-  for you": an Enter would make that choice for the person. No prompt or stop hook comes, so no reply card: the first
+  for you": an Enter would make that choice for the person. The screen is read for them only until the bar first wrote
+  to that agent start (its answers may hold any words). No prompt or stop hook comes, so no reply card: the first
   send after each start shows "X replies in the terminal" (Open terminal); later sends fade the send dot 1.2 s after
   the send.
 - Per agent:
@@ -516,17 +517,21 @@ selects what you have there", and "for the engine picker I want only the icon to
     checked with a queued input in a real session).
   - That Antigravity turns bracketed paste on (if not, its texts are held and refused after 15 s), and that
     `agy --continue` resumes the conversation of the folder it starts in.
+  - The old Claude session runs on behind the new tab during a restart, and its hook requests carry no tab. In a
+    restart to an agent with no hooks they are not read for the hold; at the restart's end its turn and menu state
+    goes; on a failed restart what they said meanwhile is kept (a wait is never cleared early). In a restart to Claude
+    (a Claude with another model) the two sessions' hooks cannot be told apart for those seconds.
   - Ctrl+M and Alt+A pressed for real: the e2e sends the window's key events (a real key press cannot be made on the
     hidden desktop without reaching the person's own); the Ctrl+M text comes from reading winit's source.
 - e2e `quick-pick`: the menus by the pointer and the keys, Escape closing the menu before the bar, the field keeping
   the keys, the tip, the window's shape over a menu row and Undo, `/model opus` before the text for a Claude stand-in;
-  a restart to a custom agent whose command does not exist (the old Claude tab kept behind the new one, then in front
+  Sonnet picked while a turn runs (nothing typed, the tab still on Opus, until the stop hook; then `/model sonnet` and
+  the text); a restart to a custom agent whose command does not exist (the old Claude tab kept behind the new one, then in front
   again with Opus, "Echo did not start", nothing written); a custom stand-in with no hooks restarted with `--model m1`
   (the old tab kept until it took the text, then closed; it settled first); Codex picked with a model while it runs
   (a Codex stand-in restarted with `-m <id>` gets the text and its own notice card); a second send to it (no second
   card, the send dot gone); after it ends, another program with bracketed paste in the same shell gets nothing ("Codex
-  is not connected"). Not covered by an e2e: Antigravity's restart (the same path as Codex's), a queued `/model` (the
-  hold in `quick_hold_tick` has no test), a custom agent with the session template after a restart (unit tests of
+  is not connected"). Not covered by an e2e: Antigravity's restart (the same path as Codex's), a custom agent with the session template after a restart (unit tests of
   `plan` and `start_prelude`).
 
 ## 3. Plan (one PR, in this order)
