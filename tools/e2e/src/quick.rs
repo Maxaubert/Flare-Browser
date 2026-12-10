@@ -2139,11 +2139,14 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         "Opus runs",
         &s,
     )?;
+    restart_fails(ctx, run)?;
     // The custom agent, set up on the settings page: a stand-in with no hooks.
     let dir = shots_dir(ctx, run)?;
     let script = dir.join("fb-echo-agent.js");
     std::fs::write(&script, ECHO_AGENT).map_err(|e| format!("{}: {e}", script.display()))?;
     let command = format!("node '{}'", script.to_string_lossy().replace('\\', "/"));
+    // Codex's stand-in is the same program: its flags (`-m <id>`) show in its first row.
+    run.cmd(json!({"do": "quick-agent-cmd", "agent": "codex", "command": command}))?;
     let s = run.cmd(
         json!({"do": "quick-custom", "how": 0, "name": "Echo", "letter": "e",
         "command": command, "models": "m1\nm2\n", "template": "--model {model}"}),
@@ -2204,21 +2207,33 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         Duration::from_secs(60),
         |s| crate::term::has_row(s, "args: --model m1"),
     )?;
+    // Until it took the text, the old tab stays behind it (a failed start would go back to it).
     check(
-        s["term"]["panel"]["tabs"]
-            .as_array()
-            .is_some_and(|t| t.len() == 1)
-            && tab(&s)["id"] != old
-            && tab(&s)["agent"] == "custom"
-            && tab(&s)["model"] == "m1",
-        &format!("one tab, a new one, running Echo with m1 ({})", tab(&s)),
+        tab_count(&s) == 2
+            && s["quick"]["restart"]["old"] == old
+            && front(&s)["id"] != old
+            && front(&s)["agent"] == "custom"
+            && front(&s)["model"] == "m1",
+        &format!(
+            "a new tab in front running Echo with m1, the old one kept ({}, {})",
+            front(&s),
+            s["quick"]["restart"]
+        ),
         &s,
     )?;
     let (s, row) = wait_got(run, 1, THIRD)?;
     println!("  the custom agent read: {row:?}");
     check(
-        tab(&s)["agent_live"] == true && picker(&s)["running"] == json!(["custom", "m1"]),
+        tab(&s)["agent_live"] == true
+            && tab(&s)["agent_settled"] == true
+            && picker(&s)["running"] == json!(["custom", "m1"]),
         &format!("Echo runs and takes the bar's texts ({})", tab(&s)),
+        &s,
+    )?;
+    let s = run.wait_for("the old tab closed", WAIT, |s| tab_count(s) == 1)?;
+    check(
+        s["quick"]["restart"].is_null() && tab(&s)["id"] != old,
+        "one tab: the new one",
         &s,
     )?;
     // No hook will come: a card says where its replies are, and the send dot does not wait for one.
@@ -2230,8 +2245,9 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         "said once for this start",
         &s,
     )?;
+    codex_restart(ctx, run)?;
     // A second send: no card this time, and the send dot does not wait for a hook that never comes.
-    let cards = s["quick"]["cards"].as_u64().unwrap_or(0);
+    let cards = fresh_state(run)?["quick"]["cards"].as_u64().unwrap_or(0);
     open_bar(ctx, run, "quick-pick-echo-again")?;
     run.cmd(json!({"do": "type-here", "text": QUIT}))?;
     press(run, "enter")?;
@@ -2271,7 +2287,7 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     run.cmd(json!({"do": "type-here", "text": LAST}))?;
     press(run, "enter")?;
     let s = run.wait_for("the not-connected card", WAIT, |s| {
-        quick_closed(s) && card_title(s) == "Echo is not connected"
+        quick_closed(s) && card_title(s) == "Codex is not connected"
     })?;
     check(
         !sent(&s).iter().any(|t| t == LAST) && s["quick"]["held"].is_null(),
@@ -2279,6 +2295,117 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)
+}
+
+/// The terminal's tab in front.
+fn front(s: &Value) -> &Value {
+    let i = s["term"]["panel"]["active"].as_u64().unwrap_or(0);
+    &s["term"]["panel"]["tabs"][usize::try_from(i).unwrap_or(0)]
+}
+
+/// The terminal's tabs.
+fn tab_count(s: &Value) -> usize {
+    s["term"]["panel"]["tabs"].as_array().map_or(0, Vec::len)
+}
+
+/// Review of PR 52: a restart whose agent does not start never costs the session that ran. The custom agent's
+/// command is one that does not exist: Enter starts a new tab with it in front of the Claude stand-in's, the text waits,
+/// and when no agent came up the new tab closes, the old one (Claude with Opus) is in front again, and a card says the
+/// agent did not start.
+fn restart_fails(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    const NEVER: &str = "fb-pick never";
+    let s = fresh_state(run)?;
+    let old = tab(&s)["id"].clone();
+    run.cmd(
+        json!({"do": "quick-custom", "how": 0, "name": "Echo", "letter": "e",
+        "command": "fb-no-such-agent-e2e", "models": "m1\nm2\n", "template": "--model {model}"}),
+    )?;
+    open_bar(ctx, run, "quick-pick-fail")?;
+    chord(run, "alt+a")?;
+    press(run, "end")?;
+    press(run, "enter")?;
+    run.wait_for("Echo picked, the restart line", WAIT, |s| {
+        picker(s)["pending"] == true && picked(s, "custom", "default")
+    })?;
+    run.cmd(json!({"do": "type-here", "text": NEVER}))?;
+    press(run, "enter")?;
+    let s = run.wait_for("the restart under way", WAIT, |s| {
+        !s["quick"]["restart"].is_null()
+    })?;
+    check(
+        tab_count(&s) == 2 && s["quick"]["held"] == NEVER,
+        &format!("the old tab kept, the text held ({})", s["quick"]),
+        &s,
+    )?;
+    let s = run.wait_for("the did-not-start card", Duration::from_secs(60), |s| {
+        card_title(s) == "Echo did not start"
+    })?;
+    check(
+        tab_count(&s) == 1
+            && tab(&s)["id"] == old
+            && s["quick"]["restart"].is_null()
+            && s["quick"]["held"].is_null()
+            && !sent(&s).iter().any(|t| t == NEVER)
+            && picker(&s)["running"] == json!(["claude", "opus"]),
+        &format!(
+            "the new tab gone, Claude with Opus in front again, nothing written ({}, {})",
+            tab(&s),
+            picker(&s)
+        ),
+        &s,
+    )?;
+    Ok(())
+}
+
+/// Review of PR 52: Codex picked with a model while the custom agent runs: the terminal restarts with Codex's
+/// stand-in and the model as its start flag (`-m`), and the text reaches it once it settled; its own "replies are in
+/// the terminal" card comes.
+fn codex_restart(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    const FOURTH: &str = "fb-pick fourth";
+    let s = fresh_state(run)?;
+    let old = tab(&s)["id"].clone();
+    let cards = s["quick"]["cards"].as_u64().unwrap_or(0);
+    open_bar(ctx, run, "quick-pick-codex-restart")?;
+    chord(run, "alt+a")?;
+    press(run, "home")?;
+    press(run, "down")?;
+    press(run, "enter")?;
+    run.wait_for("Codex picked", WAIT, |s| {
+        picked(s, "codex", "default") && picker(s)["pending"] == true
+    })?;
+    chord(run, "ctrl+m")?;
+    press(run, "down")?;
+    press(run, "enter")?;
+    let s = run.wait_for("a Codex model picked", WAIT, |s| {
+        picker(s)["agent"] == "codex" && picker(s)["model"] != "default"
+    })?;
+    let model = picker(&s)["model"].as_str().unwrap_or_default().to_string();
+    check(
+        picker(&s)["note"] == "Restarts the terminal with Codex",
+        &format!("the restart line names Codex ({})", picker(&s)["note"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "type-here", "text": FOURTH}))?;
+    press(run, "enter")?;
+    let flag = format!("args: -m {model}");
+    run.wait_for("Codex's stand-in with -m", Duration::from_secs(60), |s| {
+        crate::term::has_row(s, &flag)
+    })?;
+    let (s, _) = wait_got(run, 1, FOURTH)?;
+    check(
+        front(&s)["agent"] == "codex" && front(&s)["model"] == model && front(&s)["id"] != old,
+        &format!("a new tab runs Codex with {model} ({})", front(&s)),
+        &s,
+    )?;
+    let s = run.wait_for("Codex's own card, one tab", WAIT, |s| {
+        card_title(s) == "Codex replies in the terminal" && tab_count(s) == 1
+    })?;
+    check(
+        s["quick"]["cards"].as_u64().unwrap_or(0) > cards,
+        "a card for this start",
+        &s,
+    )?;
+    Ok(())
 }
 
 /// The custom stand-in ends when it reads this.

@@ -1251,14 +1251,17 @@ impl Panel {
             Some(t) => {
                 // An agent with no hooks: no hook says when it is ready, so its screen is read.
                 let hookless = !t.hooked() && agent_live(t);
+                // Each its own statement: the emulator's lock is not held while the next one takes it.
+                let bracketed = t.emu().mode().bracketed_paste;
+                let prompt = hookless && t.agent_prompt();
                 crate::quick_send::TabFacts {
                     tab: true,
                     ended: t.ended(),
                     loading: t.loading.is_some(),
-                    bracketed: t.emu().mode().bracketed_paste,
+                    bracketed,
                     live: tab_live(t),
                     starting: hookless && !t.agent_settled,
-                    prompt: hookless && t.agent_prompt(),
+                    prompt,
                 }
             }
         }
