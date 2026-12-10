@@ -1408,7 +1408,7 @@ fn fill(w: &CardWindow, card: &CardModel) {
     )));
     w.set_can_pick(pickable(card));
     w.set_other_n(other_number(card).map_or(0, |n| n as i32));
-    w.set_action(card.action.map(|a| a.label()).unwrap_or_default().into());
+    w.set_action(card.action_label().unwrap_or_default().into());
 }
 
 /// The card's callbacks and its window's focus. Each callback of a click claims it at once (`claim`), so the release
@@ -1498,6 +1498,7 @@ mod tests {
             mood: Mood::Happy,
             title: "Which?".into(),
             verdict: String::new(),
+            start_name: "Claude".into(),
             table: Vec::new(),
             body: None,
             questions: vec![Question {

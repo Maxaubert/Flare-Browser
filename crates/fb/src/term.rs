@@ -133,6 +133,11 @@ pub struct TermTab {
     /// the Claude Code session that started it, so one still running means Claude runs in this tab
     /// (docs/quick-message.md 2.1).
     ai: Vec<fb_win::proc_watch::ProcWatch>,
+    /// The agent the quick message bar started in this tab, with its model (docs/quick-message.md 2.7). None for a
+    /// tab the bar did not start (its start line still names one, [`TermTab::start_line`]).
+    pub agent: Option<crate::quick_agent::Running>,
+    /// What the tab typed into its shell first (its start command, no line end).
+    pub start_line: Option<String>,
 }
 
 /// The shell a tab starts: PowerShell 7 when it is installed, else Windows PowerShell (`fb_shells`). The first
@@ -209,6 +214,8 @@ impl TermTab {
             writer: Some(writer),
             loading: None,
             ai: Vec::new(),
+            agent: None,
+            start_line: None,
         })
     }
 
@@ -242,12 +249,19 @@ impl TermTab {
             writer: None,
             loading: None,
             ai: Vec::new(),
+            agent: None,
+            start_line: None,
         };
         (tab, rx)
     }
 
     pub fn pid(&self) -> u32 {
         self.shared.pid.load(Ordering::SeqCst)
+    }
+
+    /// A Claude Code session with the helper's hooks runs here (its MCP server said so and still runs).
+    pub fn hooked(&self) -> bool {
+        self.ai.iter().any(fb_win::proc_watch::ProcWatch::alive)
     }
 
     pub fn ended(&self) -> bool {
@@ -742,6 +756,26 @@ impl View {
     }
 }
 
+/// A start command's bytes as the line typed (its line end gone).
+fn start_line_of(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .trim_end_matches(['\r', '\n'])
+        .to_string()
+}
+
+/// An AI session the quick message bar may write to runs in tab `t` (docs/quick-message.md 2.1 and 2.7). Claude Code:
+/// the helper's MCP server said so and still runs. An agent with no hooks (Codex, Antigravity, the custom agent) that
+/// the bar itself started in this tab: the tab's shell still has a child process (the agent; the shell's prompt alone
+/// has none). Never bracketed paste alone.
+pub fn tab_live(t: &TermTab) -> bool {
+    if t.ai.iter().any(fb_win::proc_watch::ProcWatch::alive) {
+        return true;
+    }
+    t.agent.as_ref().is_some_and(|a| !a.agent.hooks())
+        && !t.ended()
+        && fb_win::proc_watch::has_child(t.pid())
+}
+
 /// The terminal panel: its tabs, the one in front, the painter, and the pointer's selection.
 pub struct Panel {
     pub tabs: Vec<TermTab>,
@@ -863,6 +897,12 @@ impl Panel {
                 .name
                 .as_deref()
                 .map(|n| crate::term_ready::Loading::new(&s.bytes, n, Instant::now()));
+            let line = start_line_of(&s.bytes);
+            // A built-in agent the start command names (Codex or Antigravity started by "New terminal tabs start
+            // with"): the bar may write to it while it runs, as to one it started itself.
+            tab.agent =
+                crate::quick_agent::agent_of_command(&line, &crate::quick_agent::CustomAgent::default());
+            tab.start_line = Some(line);
             // Held by the writer until the shell's pipe exists, then written before anything typed later.
             tab.write(s.bytes);
         }
@@ -1134,7 +1174,7 @@ impl Panel {
                 ended: t.ended(),
                 loading: t.loading.is_some(),
                 bracketed: t.emu().mode().bracketed_paste,
-                live: t.ai.iter().any(fb_win::proc_watch::ProcWatch::alive),
+                live: tab_live(t),
             },
         }
     }
@@ -1186,7 +1226,7 @@ impl Panel {
     pub fn send_enter(&self, id: u64) -> bool {
         match self.tabs.iter().find(|t| t.id == id) {
             // Its session ended since the paste: the Enter would run the text in the shell left behind.
-            Some(t) if !t.ended() && t.ai.iter().any(fb_win::proc_watch::ProcWatch::alive) => {
+            Some(t) if !t.ended() && tab_live(t) => {
                 t.write(crate::quick_send::SUBMIT.to_vec());
                 true
             }
@@ -1217,6 +1257,8 @@ impl Panel {
             .name
             .as_deref()
             .map(|n| crate::term_ready::Loading::new(&start.bytes, n, Instant::now()));
+        tab.start_line = Some(start_line_of(&start.bytes));
+        tab.agent = None;
         tab.write(start.bytes);
         true
     }
@@ -1540,6 +1582,11 @@ impl Panel {
                     "bracketed": t.emu().mode().bracketed_paste,
                     // A Claude Code session runs in it (its helper MCP server said so and still runs).
                     "live": t.ai.iter().any(fb_win::proc_watch::ProcWatch::alive),
+                    // The agent the quick message bar started here, and the tab's start line.
+                    "agent": t.agent.as_ref().map(|a| a.agent.word()),
+                    "agent_live": tab_live(t),
+                    "model": t.agent.as_ref().map(|a| a.model.clone()),
+                    "start_line": t.start_line,
                 })
             })
             .collect();

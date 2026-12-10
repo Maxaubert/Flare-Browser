@@ -33,6 +33,20 @@ export global QuickLook {
     out property <color> right: #a964ff;
     // The soft glow's tint.
     out property <color> glow: #7a6cff;
+    // The pickers' drop-up menus: a row's height, the most rows shown before the list scrolls, the menu's width, and
+    // how far the pill rises for the restart line under it.
+    out property <length> row-h: 30px;
+    out property <int> max-rows: 9;
+    out property <length> menu-w: 200px;
+    out property <length> note-lift: 18px;
+}
+
+// A row of a picker's menu: its name, the one in use (the check), and a row that cannot be picked yet (the custom
+// agent with nothing set up, drawn dim).
+export struct PickRow {
+    name: string,
+    on: bool,
+    dim: bool,
 }
 
 // The rainbow ring around a box `width` by `height` with round ends 26 px wide.
@@ -117,10 +131,109 @@ export component QuickBar inherits Rectangle {
     callback dismissed();
     // A key the field does not take: true when it was one of the app's chords (the main window's key handler).
     callback key(string, bool, bool, bool, bool) -> bool;
+
+    // The pickers (docs/quick-message.md 2.7; the mockup `2026-12-09-agent-model-picker.html`). The agent's icon
+    // (0 Claude, 1 Codex, 2 Antigravity, 3 the custom agent's letter), its name, the model's name and whether the agent
+    // lists models (else no chip), whether Enter changes the model (the chip is outlined) and whether it restarts the
+    // terminal with another agent (the icon's orange ring and the line under the pill). Set by `quick_picker.rs`.
+    in property <int> agent-icon;
+    in property <string> agent-letter;
+    in property <string> agent-name: "Claude";
+    in property <string> model-name: "Default";
+    in property <bool> has-models;
+    in property <bool> model-changed;
+    in property <bool> pending;
+    in property <[PickRow]> agent-rows;
+    in property <[PickRow]> model-rows;
+    // The row in use in each menu (where the keyboard ring starts).
+    in property <int> agent-on;
+    in property <int> model-on;
+    // The menu open (0 none, 1 the agent's, 2 the model's), the row the keys are on, and whether the keys moved it
+    // (the ring).
+    in-out property <int> menu;
+    in-out property <int> hi;
+    in-out property <bool> kb;
+    callback agent-picked(int);
+    callback model-picked(int);
+    // The line's Undo (or Escape): the agent that runs is the pick again.
+    callback undo();
+    // The menu's box, the restart line's box, and the room the window needs above and below its usual size for them
+    // (logical px in the window), for the window's size and shape.
+    out property <length> menu-x: menu-box.x;
+    out property <length> menu-y: menu-box.y;
+    out property <length> menu-w: root.menu != 0 && root.open ? menu-box.width : 0px;
+    out property <length> menu-h: root.menu != 0 && root.open ? menu-box.height : 0px;
+    out property <length> note-x: note.x;
+    out property <length> note-y: note.y;
+    out property <length> note-w: root.note-on ? note.width : 0px;
+    out property <length> note-h: root.note-on ? note.height : 0px;
+    out property <length> extra-h: (root.menu != 0 && root.open ? root.menu-full-h + 16px : 0px) + (root.note-on ? QuickLook.note-lift : 0px);
+    // Where the e2e clicks (window coordinates): the agent's icon, the chip, the first row of the open menu, and Undo.
+    out property <length> agent-cx: pill.x + agent-btn.x + agent-btn.width / 2;
+    out property <length> agent-cy: pill.y + agent-btn.y + agent-btn.height / 2;
+    out property <length> chip-cx: pill.x + chip.x + chip.width / 2;
+    out property <length> chip-cy: pill.y + chip.y + chip.height / 2;
+    out property <length> row0-cx: menu-box.x + menu-box.width / 2;
+    out property <length> row0-cy: menu-box.y + 4px + QuickLook.row-h / 2 + menu-list.content-y;
+    out property <length> undo-cx: note.x + undo.x + undo.width / 2;
+    out property <length> undo-cy: note.y + note.height / 2;
+    out property <bool> tip-shown: tip.opacity > 0.5;
+    out property <string> tip-text: root.agent-name + "  Alt+A";
+
+    property <bool> note-on: root.pending && root.open && !root.sent;
+    property <[PickRow]> rows: root.menu == 1 ? root.agent-rows : root.model-rows;
+    property <length> menu-full-h: min(root.rows.length, QuickLook.max-rows) * QuickLook.row-h + 8px;
+    property <length> chip-w: min(150px, chip-measure.preferred-width + 34px);
+    chip-measure := Text {
+        visible: false;
+        text: root.model-name;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+    }
+
+    // Opens menu `m` (or closes it when it is open), its row in use under the keys' ring when the keys opened it.
+    function open-menu(m: int, by-key: bool) {
+        if (!root.open) {
+            return;
+        }
+        if (root.menu == m) {
+            root.menu = 0;
+            input.focus();
+            return;
+        }
+        root.menu = m;
+        root.kb = by-key;
+        root.hi = m == 1 ? root.agent-on : root.model-on;
+        menu-list.content-y = 0px;
+        root.show-hi();
+        // The keys stay in the field while a menu is open.
+        input.focus();
+    }
+    // The row under the keys stays in view (a list longer than the menu scrolls).
+    function show-hi() {
+        if (root.hi * QuickLook.row-h < -menu-list.content-y) {
+            menu-list.content-y = -root.hi * QuickLook.row-h;
+        } else if ((root.hi + 1) * QuickLook.row-h > -menu-list.content-y + menu-list.height) {
+            menu-list.content-y = menu-list.height - (root.hi + 1) * QuickLook.row-h;
+        }
+    }
+    function pick-row(i: int) {
+        if (root.menu == 1) {
+            root.agent-picked(i);
+        } else if (root.menu == 2) {
+            root.model-picked(i);
+        }
+        root.menu = 0;
+        root.kb = false;
+        input.focus();
+    }
+
     // Opens empty, the keys in its field.
     public function show() {
         root.text = "";
         root.scroll = 0px;
+        root.menu = 0;
+        root.kb = false;
         input.focus();
     }
     // Open already: the keys come back to its field; its text stays.
@@ -162,9 +275,9 @@ export component QuickBar inherits Rectangle {
     // starts, a small lit dot that grows to the pill's height and goes out as the pill widens.
     property <float> dot-lit: root.sent ? root.lit : root.o-lit;
     property <length> dot-s: root.sent ? QuickLook.h * (1 - root.vanish * 0.9) : QuickLook.h * root.o-dot;
-    // Where the pill's middle and foot sit.
+    // Where the pill's middle and foot sit (raised for the restart line under it).
     property <length> mid-x: root.width / 2;
-    property <length> foot-y: root.height - QuickLook.foot;
+    property <length> foot-y: root.height - QuickLook.foot - (root.note-on ? QuickLook.note-lift : 0px);
 
     // The soft purple glow under the pill, drawn as layers (the software renderer draws no blur).
     for layer[i] in [
@@ -204,17 +317,56 @@ export component QuickBar inherits Rectangle {
             height: parent.height;
             clip: true;
             opacity: root.sent ? 1 - root.content-out : root.o-content;
-            Image {
-                x: Px.snap(18px);
-                y: Px.snap((QuickLook.h - 18px) / 2);
-                width: 18px;
-                height: 18px;
-                source: @image-url("quick/mark.svg");
+            // Left: the agent's icon only (Max, 2026-12-09: "only the icon ... and when you open the drop up menu it
+            // shows the names"). A click or Alt+A opens the agent menu.
+            agent-btn := Rectangle {
+                x: Px.snap(10px);
+                y: Px.snap(10px);
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.menu == 1 || agent-ta.has-hover ? Theme.hover-hi : transparent;
+                border-width: root.pending ? 1.5px : 0px;
+                border-color: Theme.accent.with-alpha(0.7);
+                accessible-role: button;
+                accessible-label: "Agent: " + root.agent-name + " (Alt+A)";
+                accessible-action-default => { root.open-menu(1, false); }
+                if root.agent-icon != 3: Image {
+                    x: 7px;
+                    y: 7px;
+                    width: 18px;
+                    height: 18px;
+                    source: root.agent-icon == 0 ? @image-url("quick/agent-claude.svg")
+                        : root.agent-icon == 1 ? @image-url("quick/agent-openai.svg")
+                        : @image-url("quick/agent-agy.svg");
+                }
+                if root.agent-icon == 3: Rectangle {
+                    x: 7px;
+                    y: 7px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 5px;
+                    background: #c2bfb5;
+                    Text {
+                        text: root.agent-letter;
+                        font-family: Theme.font-ui;
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #171717;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                agent-ta := TouchArea {
+                    enabled: root.open;
+                    mouse-cursor: pointer;
+                    clicked => { root.open-menu(1, false); }
+                }
             }
             field := Rectangle {
-                x: Px.snap(47px);
+                x: Px.snap(50px);
                 y: Px.snap((parent.height - root.text-h) / 2);
-                width: max(0px, root.full-w - self.x - 32px - 21px);
+                width: max(0px, root.full-w - self.x - 32px - 18px - (root.has-models ? root.chip-w + 6px : 0px));
                 height: root.text-h;
                 clip: true;
                 FocusScope {
@@ -223,6 +375,42 @@ export component QuickBar inherits Rectangle {
                         if (!root.open) {
                             return accept;
                         }
+                        // The pickers' keys (the mockup's): Alt+A the agent menu, Ctrl+M the model menu (AltGr is
+                        // Ctrl+Alt on some layouts, so neither key counts with both held).
+                        if (event.modifiers.alt && !event.modifiers.control && (event.text == "a" || event.text == "A")) {
+                            root.open-menu(1, true);
+                            return accept;
+                        }
+                        if (event.modifiers.control && !event.modifiers.alt && (event.text == "m" || event.text == "M")) {
+                            if (root.has-models) {
+                                root.open-menu(2, true);
+                            }
+                            return accept;
+                        }
+                        // A menu open: Up, Down, Home and End move, Enter picks, Escape closes the menu (not the bar).
+                        if (root.menu != 0) {
+                            if (event.text == Key.DownArrow || event.text == Key.UpArrow) {
+                                root.kb = true;
+                                root.hi = event.text == Key.DownArrow ? Math.mod(root.hi + 1, root.rows.length)
+                                    : Math.mod(root.hi + root.rows.length - 1, root.rows.length);
+                                root.show-hi();
+                                return accept;
+                            }
+                            if (event.text == Key.Home || event.text == Key.End) {
+                                root.kb = true;
+                                root.hi = event.text == Key.Home ? 0 : root.rows.length - 1;
+                                root.show-hi();
+                                return accept;
+                            }
+                            if (event.text == Key.Return) {
+                                root.pick-row(root.hi);
+                                return accept;
+                            }
+                            if (event.text == Key.Escape) {
+                                root.menu = 0;
+                                return accept;
+                            }
+                        }
                         // Enter sends; Shift+Enter is a new line (the field takes it).
                         if (event.text == Key.Return && !event.modifiers.shift) {
                             if (input.text != "") {
@@ -230,8 +418,13 @@ export component QuickBar inherits Rectangle {
                             }
                             return accept;
                         }
+                        // Escape: a pending agent goes back first (the mockup's Undo), then the bar closes.
                         if (event.text == Key.Escape) {
-                            root.escape();
+                            if (root.pending) {
+                                root.undo();
+                            } else {
+                                root.escape();
+                            }
                             return accept;
                         }
                         // The app's chords (its own key: it closes the bar; Ctrl+L, Ctrl+T and the rest) go to the
@@ -253,7 +446,7 @@ export component QuickBar inherits Rectangle {
                         single-line: false;
                         wrap: word-wrap;
                         accessible-role: text-input;
-                        accessible-label: "Message Claude";
+                        accessible-label: "Message " + root.agent-name;
                         cursor-position-changed(p) => {
                             // The line with the cursor stays in view (more than 4 lines scroll).
                             if (p.y + root.scroll < 0px) {
@@ -267,12 +460,59 @@ export component QuickBar inherits Rectangle {
                 if input.text == "": Text {
                     width: parent.width;
                     height: QuickLook.line-h;
-                    text: "Message Claude...";
+                    text: "Message " + root.agent-name + "...";
                     font-family: Theme.font-ui;
                     font-size: 15px;
                     color: Theme.dim;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+            }
+            // Right, next to send: the model's name as a small chip (Max: "the menu picker on the right side next to
+            // the send button ... simple just list the model names"). A click or Ctrl+M opens the model menu. None
+            // when the agent lists no models.
+            chip := Rectangle {
+                visible: root.has-models;
+                x: send.x - 6px - self.width;
+                y: send.y + 2px;
+                width: root.chip-w;
+                height: 28px;
+                border-radius: 14px;
+                background: root.model-changed ? #7a6cff1f : root.menu == 2 || chip-ta.has-hover ? Theme.hover-hi : #ffffff0a;
+                border-width: 1px;
+                border-color: root.model-changed ? #7a6cff99 : #ffffff12;
+                accessible-role: button;
+                accessible-label: "Model: " + root.model-name + " (Ctrl+M)";
+                accessible-action-default => { root.open-menu(2, false); }
+                chip-text := Text {
+                    x: 11px;
+                    width: parent.width - 11px - 5px - 9px - 9px;
+                    height: parent.height;
+                    text: root.model-name;
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: root.model-changed || root.menu == 2 || chip-ta.has-hover ? Theme.text : Theme.text-soft;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Path {
+                    x: parent.width - 9px - 9px;
+                    y: (parent.height - 9px) / 2;
+                    width: 9px;
+                    height: 9px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M6 15l6-6 6 6";
+                    fill: transparent;
+                    stroke: Theme.text-soft.with-alpha(0.6);
+                    stroke-width: 2.8 * 9px / 24;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                chip-ta := TouchArea {
+                    enabled: root.open && root.has-models;
+                    mouse-cursor: pointer;
+                    clicked => { root.open-menu(2, false); }
                 }
             }
             // The send button: grey and dim while the field is empty, the rainbow once there is text.
@@ -324,6 +564,200 @@ export component QuickBar inherits Rectangle {
             source: @image-url("quick/dot.svg");
         }
     }
+    // The agent's name and key over its icon, a moment after the pointer comes to it (none while a menu is open).
+    tip := Rectangle {
+        x: pill.x + agent-btn.x + agent-btn.width / 2 - self.width / 2;
+        y: pill.y + agent-btn.y - 8px - self.height;
+        width: tip-row.preferred-width;
+        height: 22px;
+        border-radius: 6px;
+        background: Theme.side-flat;
+        border-width: 1px;
+        border-color: #ffffff12;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000080;
+        opacity: 0;
+        states [
+            on when agent-ta.has-hover && root.menu == 0 && root.open && !root.sent: {
+                opacity: 1;
+                in {
+                    animate opacity { delay: 350ms; duration: 100ms; }
+                }
+                out {
+                    animate opacity { duration: 100ms; }
+                }
+            }
+        ]
+        tip-row := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            alignment: center;
+            Text {
+                text: root.agent-name;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                y: (22px - 16px) / 2;
+                height: 16px;
+                width: key-cap.preferred-width + 8px;
+                border-radius: 4px;
+                background: #ffffff12;
+                key-cap := Text {
+                    text: "Alt+A";
+                    font-family: Theme.font-mono;
+                    font-size: 10.5px;
+                    color: Theme.dim;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // A picker's drop-up menu: names and a check, nothing else (no icons). The agent's opens over its icon on the
+    // left, the model's over the chip and send, right-aligned. A list longer than the menu scrolls.
+    menu-box := Rectangle {
+        visible: root.menu != 0 && root.open;
+        width: QuickLook.menu-w;
+        height: root.menu-full-h;
+        x: root.menu == 1 ? pill.x + agent-btn.x - 2px : pill.x + pill.width - 8px - self.width;
+        y: root.menu == 1 ? pill.y + agent-btn.y - 12px - self.height : pill.y + chip.y - 2px - 12px - self.height;
+        border-radius: 10px;
+        background: Theme.side-flat;
+        border-width: 1px;
+        border-color: #dedacf1a;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #00000099;
+        accessible-role: list;
+        accessible-label: root.menu == 1 ? "Agent" : "Model";
+        // Clicks on the menu stay on it.
+        TouchArea { }
+        menu-list := Flickable {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            content-height: root.rows.length * QuickLook.row-h;
+            for row[i] in root.rows: Rectangle {
+                y: i * QuickLook.row-h;
+                width: parent.width;
+                height: QuickLook.row-h;
+                border-radius: 6px;
+                background: i == root.hi ? Theme.hover-hi : row-ta.has-hover ? Theme.hover : transparent;
+                border-width: root.kb && i == root.hi ? 1px : 0px;
+                border-color: #7a6cff8c;
+                accessible-role: list-item;
+                accessible-label: row.name;
+                accessible-checked: row.on;
+                accessible-action-default => { root.pick-row(i); }
+                Text {
+                    x: 10px;
+                    width: parent.width - 10px - 34px;
+                    height: parent.height;
+                    text: row.name;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    font-weight: row.on ? 600 : 400;
+                    font-italic: row.dim;
+                    color: row.on ? Theme.text : row.dim ? Theme.dim : Theme.text-soft;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if row.on: Path {
+                    x: parent.width - 10px - 14px;
+                    y: (parent.height - 14px) / 2;
+                    width: 14px;
+                    height: 14px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M5 12.5l4.5 4.5L19 7.5";
+                    fill: transparent;
+                    stroke: Theme.accent;
+                    stroke-width: 2.6 * 14px / 24;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                row-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.pick-row(i); }
+                }
+            }
+        }
+    }
+
+    // Under the pill after another agent is picked: what Enter will do, with Undo.
+    note := Rectangle {
+        visible: root.note-on;
+        x: root.mid-x - self.width / 2;
+        y: pill.y + pill.height + 8px;
+        width: note-row.preferred-width;
+        height: 22px;
+        border-radius: 11px;
+        background: #1b1b1af0;
+        border-width: 1px;
+        border-color: #ffffff10;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000059;
+        // Clicks on the line stay on it.
+        TouchArea { }
+        note-row := HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            spacing: 7px;
+            alignment: center;
+            Rectangle {
+                y: (22px - 6px) / 2;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+            Text {
+                text: "Restarts the terminal with " + root.agent-name;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.text-soft;
+                vertical-alignment: center;
+            }
+            undo := Rectangle {
+                width: undo-text.preferred-width + 4px;
+                undo-text := Text {
+                    x: 4px;
+                    height: parent.height;
+                    text: "Undo";
+                    font-family: Theme.font-ui;
+                    font-size: 11.5px;
+                    color: undo-ta.has-hover ? Theme.text : Theme.dim;
+                    vertical-alignment: center;
+                }
+                // Underlined on hover.
+                Rectangle {
+                    x: 4px;
+                    y: parent.height / 2 + 7px;
+                    width: undo-text.preferred-width;
+                    height: 1px;
+                    background: Theme.text;
+                    visible: undo-ta.has-hover;
+                }
+                accessible-role: button;
+                accessible-label: "Undo";
+                accessible-action-default => { root.undo(); }
+                undo-ta := TouchArea {
+                    enabled: root.note-on;
+                    mouse-cursor: pointer;
+                    clicked => { root.undo(); }
+                }
+            }
+        }
+    }
+
     // "Queued": under the dot, while the AI finishes its turn first.
     if root.sent && root.label != "": Text {
         x: root.mid-x - 60px;
@@ -386,8 +820,66 @@ export component QuickWindow inherits Window {
     callback key(string, bool, bool, bool, bool) -> bool;
     public function show-bar() { bar.show(); }
     public function refocus() { bar.refocus(); }
+    // The pickers (see `QuickBar`).
+    in property <int> agent-icon;
+    in property <string> agent-letter;
+    in property <string> agent-name: "Claude";
+    in property <string> model-name: "Default";
+    in property <bool> has-models;
+    in property <bool> model-changed;
+    in property <bool> pending;
+    in property <[PickRow]> agent-rows;
+    in property <[PickRow]> model-rows;
+    in property <int> agent-on;
+    in property <int> model-on;
+    in-out property <int> menu;
+    in-out property <int> hi;
+    in-out property <bool> kb;
+    callback agent-picked(int);
+    callback model-picked(int);
+    callback undo();
+    // The open menu changed (the window grows for it, and its shape takes it in).
+    callback menu-changed(int);
+    changed menu => { root.menu-changed(root.menu); }
+    out property <length> menu-x: bar.menu-x;
+    out property <length> menu-y: bar.menu-y;
+    out property <length> menu-w: bar.menu-w;
+    out property <length> menu-h: bar.menu-h;
+    out property <length> note-x: bar.note-x;
+    out property <length> note-y: bar.note-y;
+    out property <length> note-w: bar.note-w;
+    out property <length> note-h: bar.note-h;
+    out property <length> extra-h: bar.extra-h;
+    out property <length> agent-cx: bar.agent-cx;
+    out property <length> agent-cy: bar.agent-cy;
+    out property <length> chip-cx: bar.chip-cx;
+    out property <length> chip-cy: bar.chip-cy;
+    out property <length> row0-cx: bar.row0-cx;
+    out property <length> row0-cy: bar.row0-cy;
+    out property <length> undo-cx: bar.undo-cx;
+    out property <length> undo-cy: bar.undo-cy;
+    out property <bool> tip-shown: bar.tip-shown;
+    out property <string> tip-text: bar.tip-text;
+    out property <length> row-h: QuickLook.row-h;
 
     bar := QuickBar {
+        agent-icon: root.agent-icon;
+        agent-letter: root.agent-letter;
+        agent-name: root.agent-name;
+        model-name: root.model-name;
+        has-models: root.has-models;
+        model-changed: root.model-changed;
+        pending: root.pending;
+        agent-rows: root.agent-rows;
+        model-rows: root.model-rows;
+        agent-on: root.agent-on;
+        model-on: root.model-on;
+        menu <=> root.menu;
+        hi <=> root.hi;
+        kb <=> root.kb;
+        agent-picked(i) => { root.agent-picked(i); }
+        model-picked(i) => { root.model-picked(i); }
+        undo => { root.undo(); }
         width: root.width;
         height: root.height;
         open: root.open;

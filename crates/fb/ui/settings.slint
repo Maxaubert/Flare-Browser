@@ -383,6 +383,20 @@ export component SettingsPage inherits Rectangle {
     // The command field: each edit (written a moment later), and Enter (written now).
     callback command-edited(string);
     callback command-done(string);
+    // The quick message bar's custom agent (`quick_picker.rs`): its name, icon letter, start command, models (one per
+    // line), how a model is picked (0 a start flag, 1 a command in the session) and that template; the example and a
+    // save's error. A field typed calls `custom-edited` with its name and text.
+    in-out property <string> custom-name;
+    in-out property <string> custom-letter;
+    in property <string> custom-letter-shown: "?";
+    in-out property <string> custom-command;
+    in-out property <string> custom-models;
+    in property <int> custom-how;
+    in-out property <string> custom-template: "--model {model}";
+    in property <string> custom-example;
+    in property <string> custom-note;
+    callback custom-edited(string, string);
+    callback custom-how-picked(int);
     callback close();
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
@@ -599,6 +613,132 @@ export component SettingsPage inherits Rectangle {
                                 Text {
                                     text: "Tabs already open are not changed. If the command is not found, the shell says so and stays open.";
                                     font-family: Theme.font-ui;
+                                    font-size: 11.5px;
+                                    color: Theme.dim;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    // The quick message bar's custom agent (docs/quick-message.md 2.7): the bar's agent menu lists it
+                    // once it has a name and a command.
+                    VerticalLayout {
+                        padding-top: 28px;
+                        padding-bottom: 10px;
+                        Section { text: "Quick message agent"; }
+                    }
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 10px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        VerticalLayout {
+                            StackRow {
+                                title: "Custom agent";
+                                line: root.custom-note != "" ? root.custom-note
+                                    : "The quick message bar's agent menu lists it once it has a name and a command. The built-in agents need nothing here: their models come from their own command lines.";
+                                line-error: root.custom-note != "";
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Field {
+                                        horizontal-stretch: 1;
+                                        glyph: Glyphs.terminal;
+                                        placeholder: "Name, for example Aider";
+                                        text <=> root.custom-name;
+                                        edited(t) => { root.custom-edited("name", t); }
+                                        escape => { root.close(); }
+                                    }
+                                    Field {
+                                        width: 92px;
+                                        glyph: Glyphs.terminal;
+                                        placeholder: "Letter";
+                                        text <=> root.custom-letter;
+                                        edited(t) => { root.custom-edited("letter", t); }
+                                        escape => { root.close(); }
+                                    }
+                                    // The icon the bar draws for it.
+                                    Rectangle {
+                                        width: 34px;
+                                        Rectangle {
+                                            x: 8px;
+                                            y: (parent.height - 18px) / 2;
+                                            width: 18px;
+                                            height: 18px;
+                                            border-radius: 5px;
+                                            background: #c2bfb5;
+                                            Text {
+                                                text: root.custom-letter-shown;
+                                                font-family: Theme.font-ui;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                color: #171717;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                Field {
+                                    glyph: Glyphs.terminal;
+                                    placeholder: "Command to start it, as you would type it";
+                                    text <=> root.custom-command;
+                                    edited(t) => { root.custom-edited("command", t); }
+                                    escape => { root.close(); }
+                                }
+                            }
+                            StackRow {
+                                divider: true;
+                                title: "Models";
+                                line: "One per line, as the agent names them. The bar lists Default first, which starts the agent with no model named.";
+                                Rectangle {
+                                    height: 96px;
+                                    border-radius: 8px;
+                                    background: models-input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
+                                    border-width: Px.hair();
+                                    border-color: models-input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.divider;
+                                    clip: true;
+                                    models-input := TextInput {
+                                        x: 11px;
+                                        y: 8px;
+                                        width: parent.width - 22px;
+                                        height: parent.height - 16px;
+                                        single-line: false;
+                                        wrap: no-wrap;
+                                        font-family: Theme.font-mono;
+                                        font-size: 12.5px;
+                                        color: Theme.text;
+                                        selection-background-color: Theme.accent.with-alpha(0.35);
+                                        text <=> root.custom-models;
+                                        accessible-label: "Models, one per line";
+                                        edited => { root.custom-edited("models", self.text); }
+                                    }
+                                }
+                            }
+                            StackRow {
+                                divider: true;
+                                title: "How a model is chosen";
+                                line: root.custom-how == 0
+                                    ? "The agent restarts with the model as a start flag. {model} stands for its name."
+                                    : "The line is typed into the running agent before your message. {model} stands for its name.";
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    for label[i] in ["Start flag", "Command in the session"]: Choice {
+                                        horizontal-stretch: 1;
+                                        label: label;
+                                        on: root.custom-how == i;
+                                        clicked => { root.custom-how-picked(i); }
+                                    }
+                                }
+                                Field {
+                                    glyph: Glyphs.terminal;
+                                    placeholder: root.custom-how == 0 ? "--model {model}" : "/model {model}";
+                                    text <=> root.custom-template;
+                                    edited(t) => { root.custom-edited("template", t); }
+                                    escape => { root.close(); }
+                                }
+                                Text {
+                                    text: "For example: " + root.custom-example;
+                                    font-family: Theme.font-mono;
                                     font-size: 11.5px;
                                     color: Theme.dim;
                                     wrap: word-wrap;

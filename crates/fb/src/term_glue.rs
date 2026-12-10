@@ -963,6 +963,8 @@ impl Ctl {
 
     /// The quit: every shell ends (within a limit), the detached window goes, the dock is written.
     pub(crate) fn close_terminal(&mut self) {
+        // The quick message bar's custom agent, if its last edit waits to be written.
+        self.flush_custom_agent();
         if self.term.custom_unsaved {
             let _ = self.save_term_prefs();
         }

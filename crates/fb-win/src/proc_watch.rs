@@ -46,6 +46,40 @@ impl ProcWatch {
     }
 }
 
+/// Whether process `pid` has a child process that runs now (one whose parent id is `pid`, in a snapshot of the
+/// system's processes). The quick message bar asks it of a terminal tab's shell: an agent it started (Codex,
+/// Antigravity, a custom command) still runs while the shell has a child. False when `pid` is 0 or the snapshot fails.
+pub fn has_child(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: a snapshot handle checked for failure, walked with a sized entry, and closed once.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return false;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = false;
+        let mut ok = Process32FirstW(snap, &mut e) != 0;
+        while ok {
+            if e.th32ParentProcessID == pid && e.th32ProcessID != pid {
+                found = true;
+                break;
+            }
+            ok = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+        found
+    }
+}
+
 impl Drop for ProcWatch {
     fn drop(&mut self) {
         // SAFETY: the handle came from OpenProcess and is closed once.
@@ -75,5 +109,22 @@ mod tests {
         child.wait().expect("waited");
         assert!(!w.alive());
         assert!(ProcWatch::open(0).is_none());
+    }
+
+    #[test]
+    fn a_process_with_a_running_child_has_one() {
+        // This test's own process has no child until it starts one.
+        let me = std::process::id();
+        assert!(!has_child(0));
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("ping starts");
+        assert!(has_child(me));
+        child.kill().expect("ended");
+        child.wait().expect("waited");
     }
 }

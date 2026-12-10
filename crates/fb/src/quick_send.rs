@@ -17,11 +17,6 @@ pub const SUBMIT: &[u8] = b"\r";
 pub const ENTER_AFTER: Duration = Duration::from_millis(80);
 /// The longest a text is held while the session starts (the start's own wait, `term_ready::TIMEOUT`).
 pub const HOLD_MAX: Duration = crate::term_ready::TIMEOUT;
-/// What the bar starts when there is no session: Claude, through the helper's shim, whatever new terminal tabs start
-/// with.
-pub const START_COMMAND: &[u8] = b"claude\r";
-/// The tool's name on the terminal's loading cover for that start.
-pub const START_NAME: &str = "Claude";
 
 /// How long after an "Other" pick its text goes (the picker opens its field first).
 pub const OTHER_AFTER: Duration = Duration::from_millis(150);

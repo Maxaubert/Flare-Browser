@@ -175,8 +175,6 @@ pub fn shape_of(full: (f32, f32, f32, f32), round: f32, scale: f32) -> (i32, i32
     (px(full.0), px(full.1), px(full.2), px(full.3), px(round))
 }
 
-/// No shape: the window takes no pointer at all.
-const NO_SHAPE: (i32, i32, i32, i32, i32) = (0, 0, 0, 0, 0);
 
 /// The dim's alpha with the bar `t` into its open (it comes in over the first 60 %), at most `full`.
 pub fn dim_at(t: f32, full: u8) -> u8 {
@@ -280,8 +278,8 @@ pub struct QuickWin {
     /// it shows once it is ready (`scale_wait`: since when it waits for the scale).
     open_waits: bool,
     scale_wait: Option<Instant>,
-    /// The window's shape as last set (device px in its box, [`NO_SHAPE`] when it takes no pointer).
-    shape: Option<(i32, i32, i32, i32, i32)>,
+    /// The window's shape as last set (device px in its box: its round boxes, none when it takes no pointer).
+    shape: Option<Vec<(i32, i32, i32, i32, i32)>>,
     /// The page area on the screen at the last frame (device px): a change places the bar again.
     page_seen: Option<(i32, i32, i32, i32)>,
     /// The main window is minimised: the bar's windows are hidden until it comes back (the bar stays open).
@@ -346,6 +344,11 @@ impl QuickWin {
             .as_ref()
             .map(|w| w.get_text().to_string())
             .unwrap_or_default()
+    }
+
+    /// The bar's window component (the pickers set their part of it).
+    pub fn component(&self) -> Option<&QuickWindow> {
+        self.window.as_ref()
     }
 
     /// The bar's Slint window, for the e2e's keys while it is open.
@@ -592,14 +595,15 @@ impl Ctl {
         self.qwin.at = Some(at);
     }
 
-    /// The window's shape: the pill's full box (`on`), or nothing (it takes no pointer while it goes). Set only on a
-    /// change; the system owns the region once set.
+    /// The window's shape: the pill's full box, with the open picker menu and the restart line under the pill (`on`),
+    /// or nothing (it takes no pointer while it goes). Set only on a change; the system owns the region once set.
     fn shape_quick_window(&mut self, on: bool) {
         let (Some(h), Some(w)) = (self.qwin.hwnd, self.qwin.window.as_ref()) else {
             return;
         };
-        let want = if on {
-            shape_of(
+        let scale = w.window().scale_factor();
+        let want: Vec<(i32, i32, i32, i32, i32)> = if on {
+            let mut parts = vec![shape_of(
                 (
                     w.get_full_x(),
                     w.get_full_y(),
@@ -607,24 +611,43 @@ impl Ctl {
                     w.get_full_h(),
                 ),
                 w.get_round(),
-                w.window().scale_factor(),
-            )
+                scale,
+            )];
+            for (b, round) in [
+                (
+                    (w.get_menu_x(), w.get_menu_y(), w.get_menu_w(), w.get_menu_h()),
+                    20.0,
+                ),
+                (
+                    (w.get_note_x(), w.get_note_y(), w.get_note_w(), w.get_note_h()),
+                    22.0,
+                ),
+            ] {
+                if b.2 > 0.0 && b.3 > 0.0 {
+                    parts.push(shape_of(b, round, scale));
+                }
+            }
+            parts
         } else {
-            NO_SHAPE
+            Vec::new()
         };
-        if self.qwin.shape == Some(want) {
+        if self.qwin.shape.as_ref() == Some(&want) {
             return;
         }
-        let (x, y, sw, sh, d) = want;
-        // SAFETY: a new region handed to our own window; on success the system owns it, else it is deleted here.
+        // SAFETY: new regions combined into one handed to our own window; on success the system owns it, the parts
+        // are deleted here, and a failed one is deleted too.
         unsafe {
-            let rgn = if want == NO_SHAPE {
-                CreateRectRgn(0, 0, 0, 0)
-            } else {
-                CreateRoundRectRgn(x, y, x + sw + 1, y + sh + 1, d, d)
-            };
+            use windows_sys::Win32::Graphics::Gdi::{CombineRgn, RGN_OR};
+            let rgn = CreateRectRgn(0, 0, 0, 0);
             if rgn.is_null() {
                 return;
+            }
+            for &(x, y, sw, sh, d) in &want {
+                let part = CreateRoundRectRgn(x, y, x + sw + 1, y + sh + 1, d, d);
+                if !part.is_null() {
+                    CombineRgn(rgn, rgn, part, RGN_OR);
+                    DeleteObject(part);
+                }
             }
             // No redraw: the window is not seen (alpha 1), its picture is the other window's.
             if SetWindowRgn(h as HWND, rgn, 0) != 0 {
@@ -633,6 +656,24 @@ impl Ctl {
                 DeleteObject(rgn);
             }
         }
+    }
+
+    /// The picker's menu opened or closed, or the restart line came or went: the window takes the height they need
+    /// (it grows upward: its foot stays on the page area's foot) and its shape takes them in; the picture follows.
+    pub(crate) fn quick_window_reshape(&mut self) {
+        if !self.qwin.shown {
+            return;
+        }
+        self.size_quick_window();
+        self.present_quick();
+        // The size is taken by the window at the loop's next turn: placed and drawn again then.
+        slint::Timer::single_shot(Duration::from_millis(16), || {
+            with_ctl(|c| {
+                if c.qwin.shown && c.qwin.motion == Motion::Still {
+                    c.present_quick();
+                }
+            })
+        });
     }
 
     /// Makes the bar's window (owned by the main window from birth, born off every screen) and shows it there, so
@@ -656,10 +697,13 @@ impl Ctl {
         if let Some(app) = self.app.upgrade() {
             copy_theme(&app, &w);
         }
+        // The models are read from this PC once, off the UI thread, before the first open.
+        self.picker_load();
         if let Err(e) = w.show() {
             log::warn!("the quick bar's window could not be made ahead: {e}");
         }
         self.qwin.window = Some(w);
+        self.sync_picker();
         self.style_quick_window();
         true
     }
@@ -731,7 +775,13 @@ impl Ctl {
         if page_w < MIN_PAGE_W {
             return false;
         }
-        let size = window_size(page_w, w.get_max_w(), w.get_side(), w.get_tallest());
+        // Taller while a picker's menu is open or the restart line shows (it grows upward).
+        let size = window_size(
+            page_w,
+            w.get_max_w(),
+            w.get_side(),
+            w.get_tallest() + w.get_extra_h(),
+        );
         if size != self.qwin.size {
             self.qwin.size = size;
             w.window()
@@ -900,6 +950,8 @@ impl Ctl {
             // The main window's own focus leaves its controls (the address field, find, a page of ours): the bar's
             // field is in another window, and at the close the page takes the keys unless a control took them since.
             app.invoke_blur_address();
+            // The pick for this open (the last one, else what runs) and its menus' rows.
+            self.picker_open();
             if let Some(w) = self.qwin.window.as_ref() {
                 copy_theme(&app, w);
                 w.set_sent(false);
@@ -1479,7 +1531,8 @@ impl Ctl {
             "scale": self.qwin.window.as_ref().map(|w| w.window().scale_factor()),
             "main_scale": self.app.upgrade().map(|a| a.window().scale_factor()),
             "scale_match": self.quick_scales_match(),
-            "shape_on": self.qwin.shape.is_some_and(|s| s != NO_SHAPE),
+            "shape_on": self.qwin.shape.as_ref().is_some_and(|s| !s.is_empty()),
+            "shape_parts": self.qwin.shape.as_ref().map_or(0, Vec::len),
             "hit": self.quick_hit_json(),
             "tucked": self.qwin.tucked,
             "open_waits": self.qwin.open_waits,
@@ -1499,8 +1552,11 @@ impl Ctl {
         let cx = px(w.get_box_x() + w.get_box_w() / 2.0);
         let above = px(w.get_box_y() - 20.0);
         let mid = px(w.get_box_y() + w.get_box_h() / 2.0);
+        // The open menu's first row and the restart line's Undo (null when not shown).
+        let row0 = (w.get_menu_h() > 0.0).then(|| (px(w.get_row0_cx()), px(w.get_row0_cy())));
+        let undo = (w.get_note_h() > 0.0).then(|| (px(w.get_undo_cx()), px(w.get_undo_cy())));
         // SAFETY: a region made here and deleted here; plain queries on our own window.
-        let (has, in_above, in_mid, rbox) = unsafe {
+        let (has, in_above, in_mid, in_row0, in_undo, rbox) = unsafe {
             let rgn = CreateRectRgn(0, 0, 0, 0);
             // ERROR (0): no shape set, the whole window takes the pointer.
             let has = !rgn.is_null() && GetWindowRgn(h as HWND, rgn) != 0;
@@ -1511,13 +1567,18 @@ impl Ctl {
                     true
                 }
             };
-            let r = (test(cx, above), test(cx, mid));
+            let r = (
+                test(cx, above),
+                test(cx, mid),
+                row0.map(|p| test(p.0, p.1)),
+                undo.map(|p| test(p.0, p.1)),
+            );
             if !rgn.is_null() {
                 DeleteObject(rgn);
             }
             let mut b: RECT = std::mem::zeroed();
             GetWindowRgnBox(h as HWND, &raw mut b);
-            (has, r.0, r.1, [b.left, b.top, b.right, b.bottom])
+            (has, r.0, r.1, r.2, r.3, [b.left, b.top, b.right, b.bottom])
         };
         let is_bar_at = |y: i32| {
             self.qwin.at.map(|at| {
@@ -1537,6 +1598,8 @@ impl Ctl {
             "box": rbox,
             "above_pill": in_above,
             "in_pill": in_mid,
+            "in_menu_row": in_row0,
+            "in_undo": in_undo,
             "from_point_above_is_bar": from_point,
             "from_point_mid_is_bar": from_point_mid,
         })
@@ -1619,6 +1682,11 @@ fn wire(w: &QuickWindow) {
     w.on_escape(|| with_ctl(Ctl::quick_close));
     w.on_dismissed(|| with_ctl(Ctl::quick_close_outside));
     w.on_key(|text, ctrl, shift, alt, repeat| crate::window_chord(&text, ctrl, shift, alt, repeat));
+    // The pickers (`quick_picker.rs`).
+    w.on_agent_picked(|i| with_ctl(move |c| c.picker_agent(i)));
+    w.on_model_picked(|i| with_ctl(move |c| c.picker_model(i)));
+    w.on_undo(|| with_ctl(Ctl::picker_undo));
+    w.on_menu_changed(|m| with_ctl(move |c| c.picker_menu(m)));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
     w.window().on_winit_window_event(|_, ev| {
@@ -1713,7 +1781,6 @@ mod tests {
         // A one-line pill 560 wide in a 608 by 162 window at 225 %: the room above it takes no pointer.
         let s = shape_of((24.0, 84.0, 560.0, 52.0), 52.0, 2.25);
         assert_eq!(s, (54, 189, 1260, 117, 117));
-        assert_ne!(s, NO_SHAPE);
         assert_eq!(
             shape_of((24.0, 4.0, 560.0, 132.0), 52.0, 1.0),
             (24, 4, 560, 132, 52)

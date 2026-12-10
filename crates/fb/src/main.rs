@@ -35,8 +35,10 @@ mod library;
 mod page_look;
 mod png_image;
 mod popup_frame;
+mod quick_agent;
 mod quick_dot;
 mod quick_glue;
+mod quick_picker;
 mod quick_key_glue;
 mod quick_prefs;
 mod quick_send;
@@ -566,6 +568,8 @@ struct Ctl {
     card: card_glue::CardUi,
     /// The quick message bar's own window over the live page (`quick_window`).
     qwin: quick_window::QuickWin,
+    /// The quick message bar's agent and model pickers (docs/quick-message.md 2.7).
+    picker: quick_picker::Picker,
     /// The send dot after a quick message (`quick_dot`).
     qdot: quick_dot::DotUi,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
@@ -2262,6 +2266,7 @@ impl Ctl {
         state["face_look"] = serde_json::json!(app.get_face_look());
         // The quick message bar and its sends (docs/quick-message.md).
         state["quick"] = self.quick_json(&app);
+        state["quick"]["picker"] = self.picker_json();
         state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
@@ -4155,6 +4160,12 @@ fn wire_settings(app: &AppWindow) {
         let t = t.to_string();
         with_ctl(move |c| c.term_custom_done(&t))
     });
+    // The quick message bar's custom agent (`quick_picker.rs`).
+    app.on_custom_edited(|f, t| {
+        let (f, t) = (f.to_string(), t.to_string());
+        with_ctl(move |c| c.set_custom_field(&f, &t))
+    });
+    app.on_custom_how_picked(|i| with_ctl(move |c| c.set_custom_how(i)));
 }
 
 /// The extensions button's, page's and buttons' callbacks.
@@ -4537,6 +4548,7 @@ fn start(
         quick_keys,
         card: card_glue::CardUi::new(),
         qwin: quick_window::QuickWin::new(),
+        picker: quick_picker::Picker::new(profile, e2e),
         qdot: quick_dot::DotUi::new(),
         front: None,
         cmd_done: 0,
@@ -4576,6 +4588,7 @@ fn start(
     // Its updates go through the controller, so the thread starts once the controller is there.
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().sync();
+    ctl.borrow().sync_custom_page(true);
 
     // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
     // so the window and the page come first.
