@@ -1952,6 +1952,16 @@ Scope:
   connected" and "Claude is waiting for you" with Open terminal). Live: the helper's MCP server sends `session` (its
   `FB_TERM_ID` and pid) at its start, and the app watches that process by its handle (`fb_win::proc_watch`).
   Under `--e2e` only the test's own start command starts, never a real tool.
+- Agent and model pickers (Max, 2026-12-09, mockup `2026-12-09-agent-model-picker.html`; quick-message.md 2.7): the
+  agent's icon on the left (Alt+A), the model's chip next to send (Ctrl+M), plain drop-up menus with a check. Another
+  agent restarts the terminal with it (a line with Undo first); a model change types `/model` for Claude and restarts
+  Codex (`-m`) and Antigravity (`--continue --model`). Codex, Antigravity and a custom agent (settings, Terminal,
+  "Quick message agent") take texts by paste and Enter, with a "replies in the terminal" card. Picks saved in
+  `settings.json` `quick_message`. `quick_agent.rs`, `quick_picker.rs`; e2e `quick-pick`. Review of PR 52
+  (2026-12-10): a restart keeps the old tab until the new agent took the text and goes back to it when the start
+  fails ("X did not start"); hookless agents settle 1.5 s and a known start prompt holds the text; a `/model` line
+  waits for a running turn's end; held lines never carry over to another agent; command lines are read with
+  PowerShell's quoting. Open: real Codex and Antigravity start screens, `/model` in a real Claude Code.
 - Helper: `show_card` (always listed, pre-allowed, quiet), the bar's rule in the prompt hook's note (the prompt hook
   sends a key of the prompt; `BarSends` matches it), the stop hook's stdin read and fallback card, `PreToolUse` and
   `PostToolUse` on `AskUserQuestion`, `Notification` and `PermissionRequest` hooks.

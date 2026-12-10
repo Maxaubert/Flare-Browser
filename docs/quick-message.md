@@ -405,6 +405,135 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   22 ms (one open 50: the field's focus now comes by the window's own focus message); the open's motion ends at 200 to 226 ms. Still within the 16 to 30 ms goal; the window's shape is set without
   a redraw (it is not seen).
 
+### 2.7 Agent and model pickers (Max, 2026-12-09; built 2026-12-10)
+Max's words: "the menu picker on the right side next to the send button and it should open a drop down, or drop up
+menu I guess, simple just list the model names and a checkmark next to the selected one, no icons. On the left side
+you should be able to select claude, codex, agy or custom. Custom has to be predefined though in settings so it just
+selects what you have there", and "for the engine picker I want only the icon to show in the prompt box on the left
+... and when you open the drop up menu it shows the names". Mockup: `docs/mockups/2026-12-09-agent-model-picker.html`.
+
+- Code: `quick_agent.rs` (pure: agents, model lists, the cache and `agy models` parsers, start lines with PowerShell
+  quoting, `plan`, the start line's agent), `quick_picker.rs` (the window's side: the pick, what runs, the menus' rows,
+  the models read off the UI thread, the saved picks, the custom agent's settings), `ui/quick.slint` (the icon button,
+  the chip, the drop-up menus, the tip, the restart line), `quick_window.rs` (the window grows upward for a menu or the
+  line, and its shape is the union of the pill, the menu and the line).
+- Left: the agent's icon only (Claude, the OpenAI mark for Codex, Antigravity, the custom agent's letter on a grey
+  square). Its tip, "Name  Alt+A", shows 350 ms after the pointer comes. A click or Alt+A (not with Ctrl, so AltGr does
+  not open it) opens the agent menu: names and a check, no icons. Up, Down, Home, End move the ring, Enter picks,
+  Escape closes the menu only. The custom agent's row says "Custom (set up in Settings)" and cannot be picked until it
+  has a name and a command.
+- Right, next to send: the model's name as a chip (at most 150 px), outlined in purple when Enter will change the
+  model. A click or Ctrl+M opens the model menu (Default first). No chip when the agent lists no models.
+- Model lists: Claude: Default, Opus, Sonnet, Haiku. Codex: Default plus the rows of `%CODEX_HOME%` (else
+  `%USERPROFILE%\.codex`) `\models_cache.json` whose `visibility` is `list`, by `priority` (read capped at 8 MiB; only
+  this file, never `auth.json`). Antigravity: Default plus `agy models` (one line per model and effort, `id<TAB>Name
+  (Effort)`), merged to one row per model, the Medium effort's id kept; started with no window, ended after 20 s. Both
+  are read once on a worker thread at the bar's first open; until then, or when they cannot be read, a fallback list
+  from the mockup shows. Under `--e2e` nothing of the PC's is read and no agent runs: the fallback lists show.
+- What runs: a Claude Code session whose helper said so (`hooked`), else the agent the bar started in the tab
+  (`TermTab::agent`) or the one its start line names ("New terminal tabs start with": `claude`, `codex`, `agy`, or the
+  custom agent's command), while it starts, and after that while its process runs: once the start is up,
+  `Panel::watch_agents` looks at the shell's child processes (`fb_win::proc_watch::children`, at most every 250 ms: a
+  snapshot of every process) and takes the one named as the start line's program (`term::agent_child`), else any but a
+  prompt helper (`oh-my-posh`, `git`, `starship` and the like; an npm shim runs as `node` or `cmd`), and watches it
+  (`ProcWatch`, as the helper's MCP server is watched). When it ends, the tab runs no agent; a program started later
+  in the same shell (an `ssh`, a `python` prompt) is never taken for it, even with bracketed paste on (review,
+  2026-12-10). No agent process within 10 s: none runs. An agent started by hand later in that shell is not found (the
+  bar knows only the agents a start line named).
+- Command lines are read as PowerShell reads them (`quick_agent::split_ps`: single quotes with `''`, double quotes),
+  with the model from `--model x`, `-m x`, `--model=x` or `-m=x`; what the bar types reads back as its own pick (a unit
+  test), so a tab it started never shows a model change it does not have.
+- The bar opens on the agent that runs (so Enter never ends a session the icon did not show), with the last model
+  picked for it; with nothing running, on the last pick (saved in `settings.json` `quick_message.agent` and `.model`),
+  else Claude.
+- Enter (`quick_agent::plan`):
+  - Another agent than the one that runs: a line under the pill, "Restarts the terminal with X" with Undo (Escape
+    undoes it too, before it closes the bar). On Enter a new hidden tab starts the agent with its model as a start
+    flag in front of the old one, and the text is held until the new agent is ready (the same hold as a first send, up
+    to 15 s, counted from the restart). The old tab stays behind the new one until the new agent took the text, then
+    closes. When the new agent does not start (its command is missing or fails, its shell ends, or the 15 s pass), the
+    new tab closes, the old one is in front again with its session's state as it was (its turn, a menu that waits, its
+    sends), and the card "X did not start" (Open terminal, no Start button: the session in front is not the one
+    picked) says the message was not sent (review of PR 52). A new agent that waits at a start prompt did start: it
+    stays, the old tab closes, and the card is "X is waiting for you". Start lines: `claude --model <m>`, `codex -m <m>`,
+    `agy --model <m>`, the custom command with its template.
+  - The same agent, another model: Claude gets `/model <m>` typed first (a paste and Enter), then the text 700 ms
+    after that Enter. While a turn runs, both wait for the turn's end (Claude Code queues inputs and may take them as
+    one prompt, so `/model` would not run as a command). Codex restarts with `codex -m <m>`: its `/model` opens a
+    chooser and takes no name (seen in its binary's strings, codex-cli 0.162.1, 2026-12-10), so the conversation starts
+    over. Antigravity restarts with `agy --continue --model <m>`, so its conversation goes on. The custom agent restarts
+    with its flag, or gets its session template typed first. A restart shows the line too ("Restarts Codex with
+    gpt-6.1-sol", with Undo).
+  - A custom agent that picks its model in the session gets that line after a start or a restart too (its start line
+    cannot name the model, `quick_agent::start_prelude`); the tab runs Default until the line is typed, so a refused
+    hold changes nothing.
+  - A line held for the old agent (Claude's `/model opus` held while it loaded) is dropped by a restart: only the text
+    goes to the new agent.
+  - Default changes nothing: no flag, no line.
+  - Nothing runs: the pick's start line starts hidden, as before.
+  - The restart line is checked again at Enter: if what runs changed since the bar was drawn (an agent came up or
+    ended), the bar shows the new line and sends nothing; the next Enter sends. The bar also redraws it when
+    `watch_agents` sees a change while it is open.
+- Quoting: a model id from a file or a program is typed only when it is safe (letters, digits, `. _ - : / @ +`, not
+  starting with `-` or `@`); a model the person typed for the custom agent is quoted for PowerShell, once (a template
+  that quotes `{model}` itself is not quoted twice). A model that starts with `-` is refused on a start line ("That
+  model name cannot be used"): PowerShell drops the quotes of a native command's argument, so it would be a flag. A
+  saved pick's model is kept only when it may be typed (a safe id, or one of the custom agent's own models).
+- Keys: Ctrl+M reaches the bar as "m" (winit's logical key is not changed by Ctrl, winit 0.30), so it never reads as
+  Enter; Ctrl+Enter does nothing (it never sends).
+- Agents with no hooks (Codex, Antigravity, the custom agent): the text goes by the same bracketed paste and Enter,
+  only to a tab the bar or the start option started with that agent, while the shell has a child (the agent) and the
+  agent turned bracketed paste on. It is not written until the agent settled: bracketed paste stayed on for 1.5 s since
+  its process came up (`term::AGENT_SETTLE`, latched once per start, so a streaming answer does not undo it). While
+  one of the known start prompts shows on the screen's last 14 rows (`quick_send::START_PROMPTS`: Codex's folder
+  trust and sign-in, "Press enter to continue", an update notice), the text is held, then refused with "X is waiting
+  for you": an Enter would make that choice for the person. The screen is read for them only until the bar first wrote
+  to that agent start (its answers may hold any words). No prompt or stop hook comes, so no reply card: the first
+  send after each start shows "X replies in the terminal" (Open terminal); later sends fade the send dot 1.2 s after
+  the send.
+- Per agent:
+
+  | Agent | Start | Model change | Ready when | Replies |
+  |---|---|---|---|---|
+  | Claude | `claude [--model m]` | `/model m` typed first (after a running turn) | its helper said it runs, bracketed paste on | reply card, send dot |
+  | Codex | `codex [-m m]` | restart with `-m m` (conversation starts over) | its process up, settled, no start prompt | in the terminal; one notice card per start, the dot fades |
+  | Antigravity | `agy [--model m]` | restart with `--continue --model m` | as Codex | as Codex |
+  | Custom | its command [+ flag template] | restart with the flag, or the session template typed first | as Codex | as Codex |
+
+- `agy models` is run as `agy.exe` from PATH, or its `agy.cmd`/`.bat` (through `cmd /c`) or `agy.ps1` (through
+  PowerShell) shim; a run that takes over 20 s is ended with its children (`taskkill /T`). On this PC it is
+  `%LOCALAPPDATA%\agy\bin\agy.exe` (2026-12-10).
+- Refusal cards name the agent picked ("Codex is not running", "Start Codex"). A custom agent picked with no name or
+  command gets "Set up the custom agent first".
+- Settings, Terminal, "Quick message agent": the custom agent's name, icon letter, start command, models (one per line),
+  and how a model is chosen: "Start flag" (template `--model {model}`, the model quoted for PowerShell) or "Command in
+  the session" (template `/model {model}`, typed before the message). Saved 400 ms after the last keystroke under
+  `quick_message.custom`; anything broken in the file keeps its default.
+- Open, unverified (no real Codex, Antigravity or Claude session was started for it; check by hand before shipping):
+  - The start screens of a real Codex and Antigravity: whether the 1.5 s settle is long enough, and whether
+    `START_PROMPTS` holds the words they show (folder trust, sign-in, update, approval prompts). A prompt not in the
+    list still gets the paste and the Enter.
+  - That Claude Code takes `/model <name>` pasted as a line, and that holding it to the turn's end is enough (not
+    checked with a queued input in a real session).
+  - That Antigravity turns bracketed paste on (if not, its texts are held and refused after 15 s), and that
+    `agy --continue` resumes the conversation of the folder it starts in.
+  - The old Claude session runs on behind the new tab during a restart, and its hook requests carry no tab. In a
+    restart to an agent with no hooks they are not read for the hold; at the restart's end its turn and menu state
+    goes; on a failed restart what they said meanwhile is kept (a wait is never cleared early). In a restart to Claude
+    (a Claude with another model) the two sessions' hooks cannot be told apart for those seconds.
+  - Ctrl+M and Alt+A pressed for real: the e2e sends the window's key events (a real key press cannot be made on the
+    hidden desktop without reaching the person's own); the Ctrl+M text comes from reading winit's source.
+- e2e `quick-pick`: the menus by the pointer and the keys, Escape closing the menu before the bar, the field keeping
+  the keys, the tip, the window's shape over a menu row and Undo, `/model opus` before the text for a Claude stand-in;
+  Sonnet picked while a turn runs (nothing typed, the tab still on Opus, until the stop hook; then `/model sonnet` and
+  the text); a restart to a custom agent whose command does not exist (the old Claude tab kept behind the new one, then in front
+  again with Opus, "Echo did not start", nothing written); a custom stand-in with no hooks restarted with `--model m1`
+  (the old tab kept until it took the text, then closed; it settled first); Codex picked with a model while it runs
+  (a Codex stand-in restarted with `-m <id>` gets the text and its own notice card); a second send to it (no second
+  card, the send dot gone); after it ends, another program with bracketed paste in the same shell gets nothing ("Codex
+  is not connected"). Not covered by an e2e: Antigravity's restart (the same path as Codex's), a custom agent with the session template after a restart (unit tests of
+  `plan` and `start_prelude`).
+
 ## 3. Plan (one PR, in this order)
 
 1. Faces and look: the SVG files into `crates/fb/ui/faces/`, a `faces.slint` (Face, Sparkles, ReadAllButton) and a

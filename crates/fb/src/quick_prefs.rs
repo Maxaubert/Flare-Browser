@@ -85,8 +85,9 @@ pub fn save(file: &std::path::Path, k: &Key) -> Result<(), String> {
     save_field(file, "key", json!(label(k)))
 }
 
-/// Sets one field of the `quick_message` object, its other fields kept (a broken object starts over).
-fn save_field(file: &std::path::Path, field: &str, value: Value) -> Result<(), String> {
+/// Sets one field of the `quick_message` object, its other fields kept (a broken object starts over). The pickers
+/// keep theirs here too (`agent`, `model`, `custom`: `quick_picker.rs`).
+pub(crate) fn save_field(file: &std::path::Path, field: &str, value: Value) -> Result<(), String> {
     let mut obj = match crate::settings_file::read(file).get(SETTINGS_KEY) {
         Value::Object(m) => m,
         _ => serde_json::Map::new(),

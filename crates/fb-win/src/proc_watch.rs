@@ -46,6 +46,54 @@ impl ProcWatch {
     }
 }
 
+/// Whether process `pid` has a child process that runs now. False when `pid` is 0 or the snapshot fails.
+pub fn has_child(pid: u32) -> bool {
+    !children(pid).is_empty()
+}
+
+/// The child processes of `pid` that run now (their parent id is `pid`, in a snapshot of the system's processes): each
+/// one's id and image name (`node.exe`), at most 32. The quick message bar asks it of a terminal tab's shell once the
+/// agent it started there (Codex, Antigravity, a custom command) is up, and then watches the one that is the agent
+/// ([`ProcWatch`]). Empty when `pid` is 0 or the snapshot fails. A snapshot of every process: not on every frame.
+pub fn children(pid: u32) -> Vec<(u32, String)> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    const KEPT: usize = 32;
+    let mut found = Vec::new();
+    if pid == 0 {
+        return found;
+    }
+    // SAFETY: a snapshot handle checked for failure, walked with a sized entry, and closed once.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return found;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snap, &mut e) != 0;
+        while ok && found.len() < KEPT {
+            if e.th32ParentProcessID == pid && e.th32ProcessID != pid {
+                let len = e
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(e.szExeFile.len());
+                found.push((
+                    e.th32ProcessID,
+                    String::from_utf16_lossy(&e.szExeFile[..len]),
+                ));
+            }
+            ok = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+        found
+    }
+}
+
 impl Drop for ProcWatch {
     fn drop(&mut self) {
         // SAFETY: the handle came from OpenProcess and is closed once.
@@ -75,5 +123,30 @@ mod tests {
         child.wait().expect("waited");
         assert!(!w.alive());
         assert!(ProcWatch::open(0).is_none());
+    }
+
+    #[test]
+    fn a_process_with_a_running_child_has_one() {
+        // This test's own process has no child until it starts one.
+        let me = std::process::id();
+        assert!(!has_child(0));
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("ping starts");
+        assert!(has_child(me));
+        // Its image name with it, so the bar can tell the agent from a prompt helper.
+        assert!(
+            children(me)
+                .iter()
+                .any(|(pid, name)| *pid == child.id() && name.eq_ignore_ascii_case("ping.exe")),
+            "{:?}",
+            children(me)
+        );
+        child.kill().expect("ended");
+        child.wait().expect("waited");
     }
 }

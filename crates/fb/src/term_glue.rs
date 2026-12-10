@@ -684,6 +684,17 @@ impl Ctl {
             return;
         };
         let mut changed = panel.drop_ended();
+        // The quick message bar's agents with no hooks: found once up, forgotten once ended.
+        if panel.watch_agents(&self.picker.prefs.custom, now) {
+            changed = true;
+            // An open bar shows what runs now: its icon and its restart line (at the next turn of the loop: the panel
+            // is borrowed).
+            if self.qwin.shown {
+                slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                    with_ctl(Ctl::sync_picker);
+                });
+            }
+        }
         if changed && panel.tabs.is_empty() {
             // The session ended with its shell: no turn of it runs any more, and no menu of it waits.
             self.helper.turn_on = false;
@@ -963,6 +974,8 @@ impl Ctl {
 
     /// The quit: every shell ends (within a limit), the detached window goes, the dock is written.
     pub(crate) fn close_terminal(&mut self) {
+        // The quick message bar's custom agent, if its last edit waits to be written.
+        self.flush_custom_agent();
         if self.term.custom_unsaved {
             let _ = self.save_term_prefs();
         }

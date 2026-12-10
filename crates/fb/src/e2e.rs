@@ -310,6 +310,22 @@ pub enum Cmd {
     /// main window made the active one (`Ctl::quick_click_outside_e2e`; no real input, which would reach the person's
     /// desktop).
     QuickClickOutside,
+    /// The quick message bar's pickers (docs/quick-message.md 2.7): the stand-in a built-in agent starts as under the
+    /// e2e (`"agent"`: `claude`, `codex` or `agy`; `"command"`), never the real tool.
+    QuickAgent {
+        agent: String,
+        command: String,
+    },
+    /// A pointer on the open bar through its window (`"what"`: `agent` the icon, `chip` the model's name, `row` the
+    /// open menu's row `"n"`, `undo` the restart line's Undo, `hover-agent` the pointer over the icon only).
+    QuickClick {
+        what: String,
+        n: usize,
+    },
+    /// The settings page's custom agent, as its fields' callbacks run (each field given: `name`, `letter`,
+    /// `command`, `models` (one per line), `template`; `how`: 0 a start flag, 1 a command in the session), then
+    /// written at once.
+    QuickCustom(serde_json::Value),
     /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
     /// when given, its command field's text, as their callbacks run (PR 28).
     TermStart {
@@ -519,7 +535,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "type-here" => Cmd::TypeHere(v["text"].as_str()?.to_string()),
         "press" => {
             let key = v["key"].as_str()?;
-            if !matches!(key, "down" | "up" | "enter" | "escape") {
+            if !matches!(key, "down" | "up" | "home" | "end" | "enter" | "escape") {
                 return None;
             }
             Cmd::Press(key.to_string())
@@ -666,6 +682,21 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "quick-key-reset" => Cmd::QuickKeyReset,
         "front-key" => Cmd::FrontKey,
         "quick-click-outside" => Cmd::QuickClickOutside,
+        "quick-agent-cmd" => Cmd::QuickAgent {
+            agent: v["agent"]
+                .as_str()
+                .filter(|a| matches!(*a, "claude" | "codex" | "agy"))?
+                .to_string(),
+            command: v["command"].as_str()?.to_string(),
+        },
+        "quick-click" => Cmd::QuickClick {
+            what: v["what"]
+                .as_str()
+                .filter(|w| matches!(*w, "agent" | "chip" | "row" | "undo" | "hover-agent"))?
+                .to_string(),
+            n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
+        },
+        "quick-custom" => Cmd::QuickCustom(v.clone()),
         "term-start" => Cmd::TermStart {
             index: i32::try_from(v["index"].as_i64()?)
                 .ok()
@@ -2015,6 +2046,39 @@ mod tests {
             Some((13, Cmd::Press("down".into())))
         );
         assert_eq!(parse_cmd(r#"{"id":1,"do":"press","key":"f1"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":2,"do":"press","key":"home"}"#),
+            Some((2, Cmd::Press("home".into())))
+        );
+        // The pickers' commands: only the built-in agents get a stand-in, and only the bar's own parts are clicked.
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"quick-agent-cmd","agent":"codex","command":"node x.js"}"#),
+            Some((
+                3,
+                Cmd::QuickAgent {
+                    agent: "codex".into(),
+                    command: "node x.js".into()
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"quick-agent-cmd","agent":"custom","command":"x"}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"row","n":2}"#),
+            Some((
+                4,
+                Cmd::QuickClick {
+                    what: "row".into(),
+                    n: 2
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"send"}"#),
+            None
+        );
         assert_eq!(
             parse_cmd(r#"{"id":14,"do":"click-suggestion","index":0}"#),
             Some((14, Cmd::ClickSuggestion(0)))

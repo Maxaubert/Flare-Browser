@@ -22,7 +22,7 @@ import { FaceLook } from "faces.slint";
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { CardWindow, CardRow, CardCell, CardOption, CardBlock } from "card.slint";
-export { QuickWindow } from "quick.slint";
+export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
 
@@ -273,6 +273,18 @@ export component AppWindow inherits Window {
     callback start-picked(int);
     callback command-edited(string);
     callback command-done(string);
+    // The quick message bar's custom agent (settings, Terminal; `quick_picker.rs`).
+    in-out property <string> custom-name;
+    in-out property <string> custom-letter;
+    in property <string> custom-letter-shown: "?";
+    in-out property <string> custom-command;
+    in-out property <string> custom-models;
+    in property <int> custom-how;
+    in-out property <string> custom-template: "--model {model}";
+    in property <string> custom-example;
+    in property <string> custom-note;
+    callback custom-edited(string, string);
+    callback custom-how-picked(int);
     // The Backgrounds card (General): see SettingsPage. `search-backdrop` also drives the centered address bar.
     in property <int> search-backdrop: 1;
     in property <int> quick-backdrop: 0;
@@ -1007,6 +1019,17 @@ export component AppWindow inherits Window {
                         command-edited(t) => { root.command-edited(t); }
                         command-done(t) => { root.command-done(t); }
                         start-note: root.start-note;
+                        custom-name <=> root.custom-name;
+                        custom-letter <=> root.custom-letter;
+                        custom-letter-shown: root.custom-letter-shown;
+                        custom-command <=> root.custom-command;
+                        custom-models <=> root.custom-models;
+                        custom-how: root.custom-how;
+                        custom-template <=> root.custom-template;
+                        custom-example: root.custom-example;
+                        custom-note: root.custom-note;
+                        custom-edited(f, t) => { root.custom-edited(f, t); }
+                        custom-how-picked(i) => { root.custom-how-picked(i); }
                         search-backdrop: root.search-backdrop;
                         quick-backdrop: root.quick-backdrop;
                         backdrop-note: root.backdrop-note;
