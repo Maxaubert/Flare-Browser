@@ -2047,6 +2047,39 @@ mod tests {
         );
         assert_eq!(parse_cmd(r#"{"id":1,"do":"press","key":"f1"}"#), None);
         assert_eq!(
+            parse_cmd(r#"{"id":2,"do":"press","key":"home"}"#),
+            Some((2, Cmd::Press("home".into())))
+        );
+        // The pickers' commands: only the built-in agents get a stand-in, and only the bar's own parts are clicked.
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"quick-agent-cmd","agent":"codex","command":"node x.js"}"#),
+            Some((
+                3,
+                Cmd::QuickAgent {
+                    agent: "codex".into(),
+                    command: "node x.js".into()
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"quick-agent-cmd","agent":"custom","command":"x"}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"row","n":2}"#),
+            Some((
+                4,
+                Cmd::QuickClick {
+                    what: "row".into(),
+                    n: 2
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"send"}"#),
+            None
+        );
+        assert_eq!(
             parse_cmd(r#"{"id":14,"do":"click-suggestion","index":0}"#),
             Some((14, Cmd::ClickSuggestion(0)))
         );
