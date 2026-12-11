@@ -662,8 +662,8 @@ fn new_row_under_last(s: &Value) -> bool {
 
 /// `sidebar-newtab` (Max, 2026-12-11: "add the new tab button below the last tab, not at the bottom of the
 /// sidebar"): the New tab row is right under the last tab and moves down as tabs open; a click on it opens a tab.
-/// With more tabs than the list shows it is at the list's end, out of view until the list is scrolled there, then a
-/// click on it works. Collapsed, it is a plus with the tooltip "New tab". A shot is written (`sidebar-newtab.png`).
+/// With more tabs than the list shows it is at the list's end; a tab opened there in front scrolls the list to its end,
+/// so the new tab and the row stay in view (review of PR 54), and a click on it works. Collapsed, it is a plus with the tooltip "New tab". A shot is written (`sidebar-newtab.png`).
 pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     let s = run.wait_for(
@@ -699,7 +699,7 @@ pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
     check(s["snapshot"]["error"].is_null(), "the shot written", &s)?;
     println!("    shot: {}", path.display());
 
-    // More tabs than the list shows: the row is at the list's end, below what shows.
+    // More tabs than the list shows: the row is at the list's end, and the list follows each new tab there.
     let s = run.state().ok_or("no state")?;
     let fits = (side_y(&s, "tab_list_h") / 32.0).ceil() as usize;
     for _ in tabs(&s).len()..fits + 2 {
@@ -710,19 +710,27 @@ pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
         tabs(s).len() == n && new_row_under_last(s)
     })?;
     let (top, h) = (side_y(&s, "tab_list_y"), side_y(&s, "tab_list_h"));
-    // Scrolled to the end: the row shows in full at the list's foot and a click on it opens a tab.
-    run.cmd(
-        json!({"do": "wheel-at", "x": 60, "y": (top + h / 2.0).round() as i64, "dy": -100_000}),
-    )?;
-    let s = run.wait_for("the list scrolled to its end", WAIT, |s| {
+    let in_view = |s: &Value| {
         let y = side_y(s, "new_tab_y");
         new_row_under_last(s) && y >= top - 1.0 && y + 32.0 <= top + h + 1.0
+    };
+    // Scrolled up, then a new tab: the list goes back to its end, the row in full at the list's foot.
+    run.cmd(
+        json!({"do": "wheel-at", "x": 60, "y": (top + h / 2.0).round() as i64, "dy": 100_000}),
+    )?;
+    run.wait_for("the list scrolled to its top", WAIT, |s| !in_view(s))?;
+    run.cmd(json!({"do": "new-tab"}))?;
+    let s = run.wait_for("the list followed the new tab to its end", WAIT, |s| {
+        tabs(s).len() == n + 1 && in_view(s)
     })?;
+    // A click on the row opens a tab, and the row stays in view under it.
     let y = side_y(&s, "new_tab_y") + 16.0;
     run.cmd(json!({"do": "click-at", "x": 60, "y": y.round() as i64}))?;
-    run.wait_for("a tab opened from the scrolled list's end", WAIT, |s| {
-        tabs(s).len() == n + 1
-    })?;
+    run.wait_for(
+        "a tab opened from the list's end, the row still in view",
+        WAIT,
+        |s| tabs(s).len() == n + 2 && in_view(s),
+    )?;
 
     // Collapsed: the plus under the last tab, its tooltip "New tab".
     run.cmd(json!({"do": "sidebar"}))?;
@@ -742,6 +750,6 @@ pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
         s["extensions"]["tip"]["want"] == "New tab"
     })?;
     run.cmd(json!({"do": "click-at", "x": (side_w / 2.0).round() as i64, "y": y.round() as i64}))?;
-    run.wait_for("a tab opened by the plus", WAIT, |s| tabs(s).len() == n + 2)?;
+    run.wait_for("a tab opened by the plus", WAIT, |s| tabs(s).len() == n + 3)?;
     run.quit()
 }

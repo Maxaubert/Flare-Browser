@@ -351,6 +351,14 @@ export component Sidebar inherits Rectangle {
     out property <length> list-h: list.height;
     out property <length> new-tab-y: new-row.absolute-position.y;
     out property <length> list-y: list.absolute-position.y;
+    // A tab opened in front at the list's end (the New tab row, Ctrl+T) with more tabs than the list shows: the list
+    // scrolls to its end, so the new tab and the New tab row under it stay in view (review of PR 54, 2026-12-11).
+    property <int> row-count: root.rows.length;
+    changed row-count => {
+        if (root.rows.length > 0 && root.rows[root.rows.length - 1].active) {
+            list.content-y = min(0px, list.height - list.content-height);
+        }
+    }
     background: Theme.side;
     // While it slides (PR 11) the full layout is cut at the sidebar's edge.
     clip: true;

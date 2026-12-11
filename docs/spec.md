@@ -214,7 +214,8 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 
 - The sidebar lists tabs top to bottom: favicon, title, close button. It supports drag to reorder, pinned tabs, a "new tab" row, and a collapsed icon-only width.
   The "new tab" row sits right under the last tab and scrolls with the list (Max, 2026-12-11); the bookmarks stay at
-  the sidebar's foot.
+  the sidebar's foot. A tab opened in front at the list's end scrolls the list to its end, so the new tab and the row
+  stay in view.
 - The address bar shows the URL, accepts a URL or a search, and shows suggestions from history and bookmarks.
   The centered bar (Ctrl+L) opens with a list: the recent pages, newest first (one row per page, not the page in
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for

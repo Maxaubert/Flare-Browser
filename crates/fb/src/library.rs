@@ -656,6 +656,14 @@ impl Library {
         marks.truncate(SUGGESTIONS_MAX - recent.len());
         self.suggest.recent_n = recent.len();
         recent.extend(marks);
+        // The row the arrows picked stays picked where it moved to, or none when it left the list (the bookmarks
+        // came after the recent pages and took their room), so Enter never opens another page than the one marked.
+        let picked = self
+            .suggest
+            .selected
+            .and_then(|i| self.suggest.items.get(i))
+            .map(|s| s.url.clone());
+        self.suggest.selected = picked.and_then(|u| recent.iter().position(|s| s.url == u));
         self.suggest.items = recent;
     }
 
@@ -1432,6 +1440,50 @@ mod tests {
         let (token, _) = last_read(&mut l);
         l.on_answer(token, Answer::History(many));
         assert_eq!(l.recent_rows(), Some(SUGGESTIONS_MAX));
+    }
+
+    /// Review of PR 54: the bookmarks that come after the recent pages move the rows; the row the arrows picked
+    /// follows its page, or the pick is dropped when its page left the list.
+    #[test]
+    fn late_bookmarks_keep_the_picked_row_on_its_page() {
+        let fresh = || {
+            let mut l = Library::default();
+            l.start();
+            let (bookmarks, _) = last_read(&mut l);
+            l.recent("");
+            let (token, _) = last_read(&mut l);
+            let many: Vec<HistoryEntry> = (0..10)
+                .map(|i| entry(&format!("https://h{i}.example/"), 100 - i))
+                .collect();
+            l.on_answer(token, Answer::History(many));
+            assert_eq!(l.recent_rows(), Some(SUGGESTIONS_MAX));
+            (l, bookmarks)
+        };
+        let mark = Bookmark {
+            id: 1,
+            parent: None,
+            folder: false,
+            url: "https://m.example/".into(),
+            title: "M".into(),
+            position: 0,
+        };
+        // The last recent row picked: the bookmarks take its room, so nothing is picked.
+        let (mut l, bookmarks) = fresh();
+        l.move_selection(-1);
+        assert_eq!(l.selected(), Some(SUGGESTIONS_MAX - 1));
+        l.on_answer(bookmarks, Answer::Bookmarks(vec![mark.clone()]));
+        assert_eq!(
+            l.recent_rows(),
+            Some(SUGGESTIONS_MAX - RECENT_BOOKMARKS_MIN)
+        );
+        assert_eq!(l.selected(), None);
+        // A row still listed stays picked.
+        let (mut l, bookmarks) = fresh();
+        l.move_selection(1);
+        l.move_selection(1);
+        l.on_answer(bookmarks, Answer::Bookmarks(vec![mark]));
+        assert_eq!(l.selected(), Some(1));
+        assert_eq!(l.pick(1), Some(Picked::Url("https://h1.example/".into())));
     }
 
     #[test]
