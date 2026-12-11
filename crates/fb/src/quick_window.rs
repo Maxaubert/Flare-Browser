@@ -6,7 +6,8 @@
 //!   behind a still of the page: 100 to 230 ms from the key to the first frame. Now it is a window of its own over the
 //!   live page, made ahead (a second after the start), owned by the main window (no taskbar button, minimised with
 //!   it, always just above it) and borderless.
-//! - What is seen is its Slint snapshot with its alpha (`take_snapshot` renders into a premultiplied buffer), handed
+//! - What is seen is its Slint snapshot with its alpha (`take_snapshot` gives straight RGBA, premultiplied here) with
+//!   the glow drawn under it (`quick_glow.rs`), handed
 //!   to Windows on a layered window of our own (`UpdateLayeredWindow`, `fb_win::layered::put_pixels`) that sits just
 //!   above the Slint window (it owns it) and lets the pointer through: the pill's round ends and its glow sit on the
 //!   page itself. Windows refuses `UpdateLayeredWindow` on winit's window (error 87, 2026-12-09), and the software
@@ -260,7 +261,7 @@ pub struct QuickWin {
     /// Where its picture was put last (device px: x, y, w, h).
     pub at: Option<(i32, i32, i32, i32)>,
     /// Its logical size as last set.
-    size: (f32, f32),
+    pub(crate) size: (f32, f32),
     /// Frames put on the screen in all and since the last open, the last one's cost (ms), and why the last one failed.
     pub presents: u64,
     presents_open: u64,
@@ -296,7 +297,7 @@ pub struct QuickWin {
     /// The page area on the screen at the last frame (device px): a change places the bar again.
     page_seen: Option<(i32, i32, i32, i32)>,
     /// The main window is minimised: the bar's windows are hidden until it comes back (the bar stays open).
-    tucked: bool,
+    pub(crate) tucked: bool,
     /// When the field last took the keys back.
     last_take: Option<Instant>,
     /// This open began as a reopen from a cancel this far into it (the dot's light is blended, [`reopen_lit`]).
@@ -358,7 +359,8 @@ impl QuickWin {
         if let Some(win) = self.window.as_ref() {
             let s = win.window().scale_factor();
             let blend = self.tone.blend();
-            let mut page = self.tone.now(Instant::now());
+            let now = Instant::now();
+            let mut page = self.tone.now(now);
             if self.dims {
                 page = crate::quick_glow::dimmed(page, fb_win::dim_window::DIM_ALPHA, blend);
             }
@@ -369,8 +371,9 @@ impl QuickWin {
                     win.get_box_w() * s,
                     win.get_box_h() * s,
                 ],
+                ring_w: win.get_full_w() * s,
                 scale: s,
-                opacity: win.get_glow_o(),
+                opacity: win.get_glow_o() * self.tone.strength(now),
                 page,
                 blend,
             };
@@ -808,6 +811,8 @@ impl Ctl {
             log::warn!("the quick bar's picture window could not be made");
         }
         self.qwin.hwnd = Some(h);
+        // How its screen blends, for the glow (read again after each open).
+        self.quick_blend_check();
         self.size_quick_window();
         // A first frame out of sight, fully open: its text, ring and glow are drawn once before the first open (and
         // its window goes to the page area's foot, so it takes that monitor's scale).
@@ -1596,6 +1601,7 @@ impl Ctl {
             "tucked": self.qwin.tucked,
             "open_waits": self.qwin.open_waits,
             "glow": self.qwin.tone.json(),
+            "glow_ahead": self.quick_tone_ahead(),
             "glow_o": self.qwin.window.as_ref().map(QuickWindow::get_glow_o),
         })
     }
@@ -1754,7 +1760,9 @@ impl Ctl {
             let x = bx + bw / 2.0;
             let r = g::ROUND.min(bw / 2.0).min(w.get_box_h() / 2.0);
             let tint = g::ring_colour(x - bx, bw, r);
-            let design = g::edge_alpha(g::luminance(under)) * w.get_glow_o();
+            let design = g::edge_alpha(g::luminance(under))
+                * w.get_glow_o()
+                * self.qwin.tone.strength(Instant::now());
             let looks = at(x, foot).map(|i| {
                 let p = [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]];
                 g::seen_alpha(g::dwm_over(p, under, blend), under, tint)
@@ -2042,6 +2050,14 @@ mod tests {
             Blend, REACH, ROUND, dwm_over, edge_alpha as design_edge, fade, luminance, ring_colour,
             seen_alpha,
         };
+        // The old bytes under the pill (a 20 % #8c84e6, before this fix): right in sRGB, 43 % strong in linear light.
+        let (old, dark, violet) = ([46, 26, 28, 51], [18.0; 3], [140.0, 132.0, 230.0]);
+        let srgb = seen_alpha(dwm_over(old, dark, Blend::Srgb), dark, violet);
+        let linear = seen_alpha(dwm_over(old, dark, Blend::Linear), dark, violet);
+        assert!(
+            (srgb - 0.2).abs() < 0.005 && (linear - 0.43).abs() < 0.01,
+            "{srgb} {linear}"
+        );
         let scale = 2.25;
         let mut q = headless_bar(scale);
         let w = q.window.as_ref().expect("a window");

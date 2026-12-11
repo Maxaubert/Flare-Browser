@@ -295,8 +295,9 @@ fn glow_read(s: &Value, c: [f64; 3]) -> bool {
 }
 
 /// `quick-glow`: the bar's glow ("Rainbow echo", Max's pick of 2026-12-11) over a dark page (#121212), a light one
-/// (#f4f4f4) and a coloured one (#14857a, three screens tall, #f4f4f4 below). Each time the bar reads the page's
-/// colour under it (DevTools: the page's own picture of that stretch) soon after it opens, and its strength is Max's
+/// (#f4f4f4) and a coloured one (#14857a, three screens tall, #f4f4f4 below). Each time the page's colour under the
+/// bar is read (DevTools: the page's own picture of that stretch) ahead, while the bar is closed, so the bar opens
+/// with it; it is read again once open, and its strength is Max's
 /// rule (0.16 + 0.22 * min(1, 1.6 * L)). Blended as a plain screen blends and as an HDR screen blends (forced, as
 /// the e2e's screen may be either), the glow just under the pill looks as strong as that rule says, and it fades out
 /// inside the window. Scrolled to the coloured page's foot with the bar open, the colour is read again and eases to
@@ -323,16 +324,31 @@ pub fn glow(ctx: &Ctx) -> Result<(), String> {
         run.wait_for(&format!("the {name} page"), Duration::from_secs(45), |s| {
             front_title(s, &title)
         })?;
+        // Read ahead while the bar is closed, once the page has loaded.
+        let s = run.wait_for(&format!("the {name} page's colour read ahead"), WAIT, |s| {
+            s["quick"]["window"]["glow_ahead"] == true
+        })?;
+        println!(
+            "  {name}: read ahead (a read takes {} ms)",
+            s["quick"]["window"]["glow"]["last_ms"]
+        );
         let t0 = Instant::now();
         open_bar(ctx, &mut run, &format!("glow-{name}-open"))?;
         let s = run.wait_for(&format!("the {name} page's colour read"), WAIT, |s| {
             glow_read(s, *c)
         })?;
+        let g = &s["quick"]["window"]["glow"];
         println!(
-            "  {name}: the colour came {} ms after the key (one read takes {} ms)",
-            t0.elapsed().as_millis(),
-            s["quick"]["window"]["glow"]["last_ms"]
+            "  {name}: read again {} ms after the open (one read takes {} ms; the runner saw it after {} ms)",
+            g["first_ms"],
+            g["last_ms"],
+            t0.elapsed().as_millis()
         );
+        check(
+            g["strength"] == 1.0 && g["known_at_open"] == true,
+            &format!("the glow opened with its page's colour, read ahead ({g})"),
+            &s,
+        )?;
         let rule = glow_rule(*c);
         let edge = s["quick"]["window"]["glow"]["edge_alpha"]
             .as_f64()
@@ -485,6 +501,11 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         println!(
             "  {mode}: the bar's open took {steps} (a frame costs {} ms)",
             s["quick"]["window"]["present_ms"]
+        );
+        let g = &s["quick"]["window"]["glow"];
+        println!(
+            "  {mode}: the glow's page colour: {} read(s), {} failed ({}), strength {}",
+            g["reads"], g["fails"], g["last_error"], g["strength"]
         );
         // Its first frame went to its window in the key's own turn, and the open's motion (a dot expanding to the
         // pill, 200 ms) played after it.

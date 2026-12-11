@@ -186,11 +186,14 @@ pub fn solve(tint: [f32; 3], a: f32, bg: [f32; 3], blend: Blend) -> ([f32; 3], f
     (colour, alpha)
 }
 
-/// The glow for one frame: the pill's box in the picture (device px: x, y, w, h), the scale (device px per logical
+/// The glow for one frame: the pill's box in the picture (device px: x, y, w, h), the pill's full width, the scale (device px per logical
 /// px), the glow's opacity (it fades with the pill), the page's colour under it (sRGB) and how the screen blends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glow {
     pub pill: [f32; 4],
+    /// The pill's full width (device px): the ring's colours are laid along it, so they need not be worked out again
+    /// for each step of the open as the pill widens.
+    pub ring_w: f32,
     pub scale: f32,
     pub opacity: f32,
     pub page: [f32; 3],
@@ -203,7 +206,7 @@ const ROWS: usize = 64;
 const A_MAX: f32 = 0.5;
 
 /// What each pixel takes from: for a place along the pill and an alpha, the premultiplied colour and alpha to write
-/// (0 to 255). Made again only when what it depends on changes (the page's colour, the blend, the pill's width).
+/// (0 to 255). Made again only when what it depends on changes (the page's colour, the blend, the pill's full width).
 #[derive(Default)]
 pub struct Table {
     key: Option<([u32; 3], Blend, u32, u32)>,
@@ -212,20 +215,18 @@ pub struct Table {
 
 impl Table {
     fn make(&mut self, g: &Glow) {
+        let ring_w = g.ring_w.max(g.pill[2]);
         let key = (
             g.page.map(f32::to_bits),
             g.blend,
-            g.pill[2].to_bits(),
-            (g.pill[3].min(g.pill[2]) / 2.0).to_bits(),
+            ring_w.to_bits(),
+            g.scale.to_bits(),
         );
         if self.key == Some(key) {
             return;
         }
         let s = g.scale.max(0.1);
-        let (w, r) = (
-            g.pill[2] / s,
-            (ROUND.min(g.pill[2] / s / 2.0)).min(g.pill[3] / s / 2.0),
-        );
+        let (w, r) = (ring_w / s, ROUND.min(ring_w / s / 2.0));
         self.cells.clear();
         self.cells.reserve(COLS * (ROWS + 1));
         for c in 0..COLS {
@@ -281,33 +282,39 @@ pub fn paint_under(px: &mut [u8], w: usize, h: usize, g: &Glow, table: &mut Tabl
     let x1 = ((cx + hx + reach).ceil().max(0.0) as usize).min(w);
     let y0 = ((cy - hy - reach).floor().max(0.0)) as usize;
     let y1 = ((cy + hy + reach).ceil().max(0.0) as usize).min(h);
+    // Each column's distance across from the box's straight part and its place in the colour table, worked out once.
+    let cols: Vec<(f32, usize)> = (x0..x1)
+        .map(|i| {
+            let f = i as f32 + 0.5;
+            let u = ((f - x) / pw).clamp(0.0, 0.999_999);
+            ((f - cx).abs() - (hx - rr), (u * COLS as f32) as usize)
+        })
+        .collect();
+    let inv_reach = 1.0 / reach;
     for j in y0..y1 {
         let dy = ((j as f32 + 0.5) - cy).abs() - (hy - rr);
-        for i in x0..x1 {
-            let o = (j * w + i) * 4;
-            let top = &px[o..o + 4];
-            if top[3] == 255 {
+        let row = &mut px[(j * w + x0) * 4..(j * w + x1) * 4];
+        for (k, (p, &(dx, ci))) in row.as_chunks_mut::<4>().0.iter_mut().zip(&cols).enumerate() {
+            if p[3] == 255 {
                 continue;
             }
-            let dx = ((i as f32 + 0.5) - cx).abs() - (hx - rr);
-            let out = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - rr;
-            let a = edge * fade(out / reach);
+            let (ox, oy) = (dx.max(0.0), dy.max(0.0));
+            let out = (ox * ox + oy * oy).sqrt() + dx.max(dy).min(0.0) - rr;
+            let a = edge * fade(out * inv_reach);
             if a <= 0.0 {
                 continue;
             }
-            let u = ((i as f32 + 0.5 - x) / pw).clamp(0.0, 0.999_999);
-            let cell = table.at((u * COLS as f32) as usize, a);
-            let d = (BAYER[(j & 3) * 4 + (i & 3)] + 0.5) / 16.0;
-            let ga = (cell[3] + d).floor().clamp(0.0, 255.0);
-            let under = 255 - u32::from(top[3]);
+            let cell = table.at(ci, a);
+            let d = (BAYER[(j & 3) * 4 + ((x0 + k) & 3)] + 0.5) / 16.0;
+            let ga = (cell[3] + d).min(255.0) as u32;
+            let under = 255 - u32::from(p[3]);
             for c in 0..4 {
                 let gv = if c == 3 {
                     ga
                 } else {
-                    (cell[c] + d).floor().clamp(0.0, ga)
+                    ((cell[c] + d).max(0.0) as u32).min(ga)
                 };
-                let add = (gv as u32 * under + 127) / 255;
-                px[o + c] = (u32::from(px[o + c]) + add).min(255) as u8;
+                p[c] = (u32::from(p[c]) + (gv * under + 127) / 255).min(255) as u8;
             }
         }
     }

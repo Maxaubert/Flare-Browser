@@ -697,6 +697,8 @@ impl Ctl {
         }
         let acts = self.shell.on_event(e);
         self.helper_drain();
+        // The quick bar's page colour reads, as their answers come.
+        self.quick_tone_drain();
         self.apply(acts);
     }
 

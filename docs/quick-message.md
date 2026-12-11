@@ -148,10 +148,18 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       light. Why: it is the page's real pixels (photos and gradients too, which a script reading the computed
       background cannot see), the page alone (never the bar's own glow, another window), small and in the engine (a
       whole page still took over 250 ms on Max's 4K screen), headless, and it reads nothing of the profile; only
-      the average colour is kept, in memory. Read at the first tick after the first frame (the open still starts at
-      once, from the last colour read on that tab, else #808080), then every 400 ms while open (a scroll, a
-      navigation). A new colour eases in over 200 ms. No answer in 1.5 s: the colour stays. The answers have their
-      own ids (`TONE_IDS`) and never reach the e2e's answers. e2e: about 100 to 140 ms a read.
+      the average colour is kept, in memory. Read ahead while the bar is closed, once per loaded page (tab,
+      navigation and load count are the key): the first DevTools read of a page took 0.5 to 1.5 s in the e2e, later
+      ones 25 to 140 ms. Read again in the turn after the open's first frame (the open never waits for it), then
+      every 400 ms while open and the page is on the screen (a scroll, a navigation); not behind the still (Blur,
+      Both) nor while minimised. A new colour eases in over 200 ms. An open with no colour for its page yet keeps the
+      glow unseen until the first read, then fades it in (a glow solved for a guessed grey looked like the old harsh
+      one for that moment on an HDR screen); no read by 1.5 s: it fades in for #808080. A read given up waits 2 s
+      before the next. The answers have their own ids (`TONE_IDS`), are taken as they come, and never reach the
+      e2e's answers.
+    - Cost (release, headless, scale 2.25, linear blend, the pill at full width): premultiply about 1 ms, the glow
+      about 2.3 ms more; the colour table (256 places by 65 alphas) is made again only when the page's colour, the
+      blend or the pill's full width changes (about 2.5 ms). The e2e's frames at 2.25 stay 7 to 11 ms, as before.
     - The bug behind "too harsh on dark bgs" (found 2026-12-11; the note of the earlier fix said the blend path was
       fine, which was wrong for Max's screen): Max's screen has Windows' advanced colour (HDR) on
       (`DisplayConfigGetDeviceInfo`: enabled, 10 bits). Then DWM blends layered windows in linear light, while the
@@ -170,8 +178,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       `docs/screenshots/quick/glow-dark.png`, `glow-light.png`, `glow-colour.png`.
     - Left open: the fit to Max's screenshot needs 1.2 times the alpha the bytes carry (0.24, not 0.20) even in
       linear light; the cause is not known (the HDR screenshot's own mapping is the likeliest). It needs one new
-      screenshot on his screen after this fix. The dim window and the work glow's windows are layered too and have
-      the same linear blend; not changed here.
+      screenshot on his screen after this fix. The dim window, the work glow's windows and the send dot are layered
+      too and have the same linear blend; not changed here.
   - Only the pill takes the pointer (review of 2026-12-09: the window's whole 608 x 162 box caught clicks, the wheel
     and the hover above a one-line pill). The Slint window's shape (`SetWindowRgn`) is the pill's full box with its
     round ends, set again as its lines grow; once the bar starts to go (a cancel, the pinch, "Queued") the shape is
