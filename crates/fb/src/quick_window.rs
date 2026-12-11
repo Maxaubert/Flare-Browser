@@ -356,30 +356,55 @@ impl QuickWin {
     /// with the glow drawn under the picture (`quick_glow.rs`), for the page's colour now and the screen's blend.
     pub fn screen_bytes(&mut self, rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
         let mut px = premultiplied_bgra(rgba);
-        if let Some(win) = self.window.as_ref() {
-            let s = win.window().scale_factor();
-            let blend = self.tone.blend();
-            let now = Instant::now();
-            let mut page = self.tone.now(now);
-            if self.dims {
-                page = crate::quick_glow::dimmed(page, fb_win::dim_window::DIM_ALPHA, blend);
-            }
-            let g = crate::quick_glow::Glow {
-                pill: [
-                    win.get_box_x() * s,
-                    win.get_box_y() * s,
-                    win.get_box_w() * s,
-                    win.get_box_h() * s,
-                ],
-                ring_w: win.get_full_w() * s,
-                scale: s,
-                opacity: win.get_glow_o() * self.tone.strength(now),
-                page,
-                blend,
-            };
+        let now = Instant::now();
+        let (to, eased) = (self.tone.target(), self.tone.now(now));
+        if let Some(g) = self.glow(to, eased, self.dims, self.tone.strength(now)) {
             crate::quick_glow::paint_under(&mut px, w, h, &g, &mut self.glow_table);
         }
         px
+    }
+
+    /// The glow for this frame: solved over the page colour `to`, as strong as for `eased` (part way through the
+    /// ease), with the dim over the page or not. None with no window.
+    fn glow(
+        &self,
+        to: [f32; 3],
+        eased: [f32; 3],
+        dims: bool,
+        strength: f32,
+    ) -> Option<crate::quick_glow::Glow> {
+        let win = self.window.as_ref()?;
+        let s = win.window().scale_factor();
+        let blend = self.tone.blend();
+        let under = |c| {
+            if dims {
+                crate::quick_glow::dimmed(c, fb_win::dim_window::DIM_ALPHA, blend)
+            } else {
+                c
+            }
+        };
+        Some(crate::quick_glow::Glow {
+            pill: [
+                win.get_box_x() * s,
+                win.get_box_y() * s,
+                win.get_box_w() * s,
+                win.get_box_h() * s,
+            ],
+            ring_w: win.get_full_w() * s,
+            scale: s,
+            opacity: win.get_glow_o() * strength,
+            page: under(to),
+            edge_page: under(eased),
+            blend,
+        })
+    }
+
+    /// Makes the glow's colour table for the page colour `c` ahead of an open (a read ahead came), so the open's
+    /// first frame does not spend its 2.5 ms on it.
+    pub fn prepare_glow(&mut self, c: [f32; 3], dims: bool) {
+        if let Some(g) = self.glow(c, c, dims, 1.0) {
+            self.glow_table.make(&g);
+        }
     }
 
     /// The bar's field has the keys (as Slint sees it).
@@ -811,8 +836,8 @@ impl Ctl {
             log::warn!("the quick bar's picture window could not be made");
         }
         self.qwin.hwnd = Some(h);
-        // How its screen blends, for the glow (read again after each open).
-        self.quick_blend_check();
+        // How its screen blends, for the glow, before its first frame (read again after each open, on a worker).
+        self.quick_blend_now();
         self.size_quick_window();
         // A first frame out of sight, fully open: its text, ring and glow are drawn once before the first open (and
         // its window goes to the page area's foot, so it takes that monitor's scale).
@@ -1602,6 +1627,7 @@ impl Ctl {
             "open_waits": self.qwin.open_waits,
             "glow": self.qwin.tone.json(),
             "glow_ahead": self.quick_tone_ahead(),
+            "glow_builds": self.qwin.glow_table.builds,
             "glow_o": self.qwin.window.as_ref().map(QuickWindow::get_glow_o),
         })
     }
@@ -1729,12 +1755,16 @@ impl Ctl {
         if let Some(seen) = seen {
             use crate::quick_glow as g;
             let blend = self.qwin.tone.blend();
-            let page = self.qwin.tone.now(Instant::now());
-            let under = if self.qwin.dims {
-                g::dimmed(page, fb_win::dim_window::DIM_ALPHA, blend)
-            } else {
-                page
+            let dim = |c| {
+                if self.qwin.dims {
+                    g::dimmed(c, fb_win::dim_window::DIM_ALPHA, blend)
+                } else {
+                    c
+                }
             };
+            // The page is where the ease goes (it has already changed); the strength is part way through the ease.
+            let under = dim(self.qwin.tone.target());
+            let eased = dim(self.qwin.tone.now(Instant::now()));
             let mut out = Vec::with_capacity(sw * sh * 4);
             for p in bytes.as_chunks::<4>().0 {
                 let c = g::dwm_over(*p, under, blend);
@@ -1760,7 +1790,7 @@ impl Ctl {
             let x = bx + bw / 2.0;
             let r = g::ROUND.min(bw / 2.0).min(w.get_box_h() / 2.0);
             let tint = g::ring_colour(x - bx, bw, r);
-            let design = g::edge_alpha(g::luminance(under))
+            let design = g::edge_alpha(g::luminance(eased))
                 * w.get_glow_o()
                 * self.qwin.tone.strength(Instant::now());
             let looks = at(x, foot).map(|i| {

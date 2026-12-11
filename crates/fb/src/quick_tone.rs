@@ -16,7 +16,10 @@
 //! When: as the bar opens, in the turn after its first frame (so the bar still shows at once), then every [`EVERY`]
 //! while it is open and the page is on the screen (a scroll, a navigation, a page that changes). Not while the page
 //! is hidden behind its still (Blur, Both) or the window is minimised: the colour stays. A new colour comes in over
-//! [`EASE`] instead of a jump. A read that does not come back in [`GIVE_UP`] waits [`RETRY`] before the next.
+//! [`EASE`] instead of a jump. A read that fails, or does not come back in [`ASK_TIMEOUT`], waits [`RETRY`] before
+//! the next try on the same page, doubled for each failure in a row up to [`RETRY_MAX`]. While the bar is closed a
+//! page is given up after [`WARM_TRIES`] failures in a row (an internal page or a PDF viewer may never give a
+//! picture): no DevTools calls go on in the background for it. A new page or a navigation starts again at once.
 //!
 //! Ahead of an open: while the bar is closed, the page in front is read once each time it has loaded (its tab, its
 //! navigation and its load count are the key), so an open usually starts from its page's colour. The bar's window is
@@ -26,7 +29,11 @@
 //! An open with no colour read for its page yet: the glow waits unseen for the first read and then fades in over
 //! [`EASE`] (the open's own motion takes 200 ms). Starting from a guess would show the wrong strength for the read's
 //! 100 to 150 ms: on an HDR screen a glow solved for grey looks like the old harsh one over a dark page. With no read
-//! by [`GIVE_UP`], it fades in for a middle grey.
+//! by [`FADE_IN_BY`], it fades in for a middle grey, and a read that comes later eases to the page's colour. A read
+//! ahead still under way at the open is kept, not asked again.
+//!
+//! How the screen blends (`fb_win::advanced_color`) is read on a worker thread after each open: Windows' display
+//! queries ask the driver and may take some ms, and the open's motion runs on the window's thread.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -38,12 +45,19 @@ use crate::quick_glow::{self, Blend, FALLBACK};
 use crate::shell::{HELPER_IDS, TONE_IDS};
 use crate::{Ctl, with_ctl};
 
-/// How often the colour is read again while the bar is open, how long a read may take before it is given up, and
-/// how long a new colour takes to come in.
+/// How often the colour is read again while the bar is open, and how long a new colour takes to come in.
 pub const EVERY: Duration = Duration::from_millis(400);
-pub const GIVE_UP: Duration = Duration::from_millis(1500);
-pub const RETRY: Duration = Duration::from_secs(2);
 pub const EASE: Duration = Duration::from_millis(200);
+/// How long a read may take before it is given up. The first DevTools read of a page took up to 1.5 s in the e2e,
+/// so this is well over that: a slow read ahead is not dropped just before its answer comes.
+pub const ASK_TIMEOUT: Duration = Duration::from_secs(4);
+/// An open with no colour yet: by this time the glow fades in for a middle grey (the read may still come later).
+pub const FADE_IN_BY: Duration = Duration::from_millis(1500);
+/// After a failed read: the wait before the next try on the same page, doubled for each failure in a row, at most
+/// `RETRY_MAX`. While the bar is closed, a page is not tried again after `WARM_TRIES` failures in a row.
+pub const RETRY: Duration = Duration::from_secs(2);
+pub const RETRY_MAX: Duration = Duration::from_secs(32);
+pub const WARM_TRIES: u32 = 3;
 /// The clip's width in picture px at most (it is shrunk to this by the engine).
 const CLIP_PX: f64 = 160.0;
 
@@ -75,9 +89,14 @@ pub struct Tone {
     from_k: f32,
     to_k: f32,
     since: Option<Instant>,
-    /// When this open began, and no read before this (after a read given up).
+    /// When this open began, and no read before this (after a failed read).
     opened: Option<Instant>,
     retry_at: Option<Instant>,
+    /// The page of the failures in a row, and how many (none after a read that worked).
+    streak: Option<(String, PageKey, u32)>,
+    /// A worker thread is reading how the screen blends, and how long the last such read took (ms).
+    checking: bool,
+    pub(crate) check_ms: Option<f64>,
     ask: Option<Ask>,
     seq: u64,
     last_read: Option<Instant>,
@@ -110,6 +129,9 @@ impl Tone {
             since: None,
             opened: None,
             retry_at: None,
+            streak: None,
+            checking: false,
+            check_ms: None,
             ask: None,
             seq: 0,
             last_read: None,
@@ -136,6 +158,11 @@ impl Tone {
             ),
             None => self.to,
         }
+    }
+
+    /// The page's colour the ease is going to (the one read last).
+    pub fn target(&self) -> [f32; 3] {
+        self.to
     }
 
     /// The glow's strength now (0 to 1), part way through its ease.
@@ -174,6 +201,36 @@ impl Tone {
         self.forced = b;
     }
 
+    /// A read on `tab`'s page `page` failed (`why`): the next try on that page waits.
+    fn failed(&mut self, tab: &str, page: PageKey, why: String, now: Instant) {
+        self.fails += 1;
+        self.last_error = Some(why);
+        let n = match &mut self.streak {
+            Some((t, p, n)) if t == tab && *p == page => {
+                *n += 1;
+                *n
+            }
+            _ => {
+                self.streak = Some((tab.to_string(), page, 1));
+                1
+            }
+        };
+        let wait = RETRY.saturating_mul(1 << (n - 1).min(8)).min(RETRY_MAX);
+        self.retry_at = Some(now + wait);
+    }
+
+    /// No read now on `tab`'s page `page`: it failed lately and its wait is not over, or (bar closed, `open` false)
+    /// it failed [`WARM_TRIES`] times in a row. Another page is read at once.
+    fn holds_off(&self, tab: &str, page: PageKey, open: bool, now: Instant) -> bool {
+        let Some((t, p, n)) = &self.streak else {
+            return false;
+        };
+        if t != tab || *p != page {
+            return false;
+        }
+        (!open && *n >= WARM_TRIES) || self.retry_at.is_some_and(|r| now < r)
+    }
+
     fn next_id(&mut self) -> u64 {
         self.seq = (self.seq + 1) % (HELPER_IDS - TONE_IDS);
         TONE_IDS + self.seq
@@ -203,6 +260,8 @@ impl Tone {
             "known_at_open": self.known_at_open,
             "reads": self.reads,
             "fails": self.fails,
+            "fails_in_a_row": self.streak.as_ref().map_or(0, |s| s.2),
+            "blend_check_ms": self.check_ms.map(|v| (v * 100.0).round() / 100.0),
             "asking": self.ask.is_some(),
             "last_ms": (self.last_ms * 10.0).round() / 10.0,
             "last_error": self.last_error,
@@ -267,7 +326,11 @@ impl Ctl {
         let k = if known.is_some() { 1.0 } else { 0.0 };
         (t.from, t.to, t.from_k, t.to_k) = (start, start, k, k);
         t.since = None;
-        t.ask = None;
+        // A read ahead of this page still under way is kept: its answer is this open's first colour.
+        t.ask = t
+            .ask
+            .take()
+            .filter(|a| a.tab == tab && Some(a.page) == page);
         t.last_read = None;
         t.retry_at = None;
         t.opened = Some(Instant::now());
@@ -281,18 +344,55 @@ impl Ctl {
         });
     }
 
-    /// Reads again how the screen the bar is on blends (never in the first frame's path); an open bar is drawn again
-    /// when it changed.
+    /// Reads how the screen the bar is on blends, now, on this thread (when the bar's window is made, before its
+    /// first frame).
+    pub(crate) fn quick_blend_now(&mut self) {
+        if let Some(h) = self.qwin.hwnd {
+            let t0 = Instant::now();
+            let on = fb_win::advanced_color::on_for_window(h);
+            self.quick_blend_got(on, t0.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    /// Reads again how the screen the bar is on blends, on a worker thread (the display queries ask the driver and
+    /// must not hold up the open's motion); an open bar is drawn again when it changed.
     pub(crate) fn quick_blend_check(&mut self) {
-        if let Some(h) = self.qwin.hwnd
-            && let Some(linear) = fb_win::advanced_color::on_for_window(h)
-        {
-            let b = if linear { Blend::Linear } else { Blend::Srgb };
-            if b != self.qwin.tone.blend {
-                self.qwin.tone.blend = b;
-                if self.qwin.shown && self.qwin.motion == crate::quick_window::Motion::Still {
-                    self.present_quick();
-                }
+        let Some(h) = self.qwin.hwnd else {
+            return;
+        };
+        if self.qwin.tone.checking {
+            return;
+        }
+        self.qwin.tone.checking = true;
+        let spawned = std::thread::Builder::new()
+            .name("quick-blend".into())
+            .spawn(move || {
+                let t0 = Instant::now();
+                let on = fb_win::advanced_color::on_for_window(h);
+                let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_ctl(move |c| {
+                        c.qwin.tone.checking = false;
+                        c.quick_blend_got(on, ms);
+                    });
+                });
+            });
+        if spawned.is_err() {
+            self.qwin.tone.checking = false;
+        }
+    }
+
+    /// How the screen blends, as read (None: Windows could not say, the blend stays), and how long it took (ms).
+    fn quick_blend_got(&mut self, on: Option<bool>, ms: f64) {
+        self.qwin.tone.check_ms = Some(ms);
+        let Some(linear) = on else {
+            return;
+        };
+        let b = if linear { Blend::Linear } else { Blend::Srgb };
+        if b != self.qwin.tone.blend {
+            self.qwin.tone.blend = b;
+            if self.qwin.shown && self.qwin.motion == crate::quick_window::Motion::Still {
+                self.present_quick();
             }
         }
     }
@@ -310,25 +410,22 @@ impl Ctl {
         self.quick_tone_drain();
         let now = Instant::now();
         let t = &mut self.qwin.tone;
-        if let Some(a) = &t.ask
-            && now.saturating_duration_since(a.at) > GIVE_UP
+        if let Some(a) = t
+            .ask
+            .take_if(|a| now.saturating_duration_since(a.at) > ASK_TIMEOUT)
         {
-            t.ask = None;
-            t.fails += 1;
-            t.last_error = Some("no answer in time".into());
-            t.retry_at = Some(now + RETRY);
+            t.failed(&a.tab, a.page, "no answer in time".into(), now);
         }
         // No colour by now: the glow comes in for a middle grey.
         let late = t.to_k <= 0.0
             && t.opened
-                .is_some_and(|o| now.saturating_duration_since(o) >= GIVE_UP);
+                .is_some_and(|o| now.saturating_duration_since(o) >= FADE_IN_BY);
         if self.qwin.shown && late {
             self.qwin.tone.ease_to(FALLBACK.map(f32::from), now);
             self.quick_tone_ease();
         }
         let t = &self.qwin.tone;
         if t.ask.is_none()
-            && t.retry_at.is_none_or(|r| now >= r)
             && t.last_read
                 .is_none_or(|r| now.saturating_duration_since(r) >= EVERY)
         {
@@ -405,16 +502,19 @@ impl Ctl {
         {
             return;
         }
-        let Some(f) = self.quick_tone_area() else {
-            return;
-        };
-        let id = self.qwin.tone.next_id();
-        let now = Instant::now();
-        self.qwin.tone.last_read = Some(now);
         let Some(tab) = self.shell.active().map(str::to_string) else {
             return;
         };
         let page = self.tone_page_key(&tab).unwrap_or_default();
+        let now = Instant::now();
+        if self.qwin.tone.holds_off(&tab, page, open, now) {
+            return;
+        }
+        let Some(f) = self.quick_tone_area() else {
+            return;
+        };
+        let id = self.qwin.tone.next_id();
+        self.qwin.tone.last_read = Some(now);
         if let Some(tab) = self.shell.tone_cdp(id, "Page.getLayoutMetrics", "{}") {
             self.qwin.tone.ask = Some(Ask {
                 id,
@@ -465,16 +565,15 @@ impl Ctl {
         let json = match result {
             Ok(j) => j,
             Err(e) => {
-                self.qwin.tone.fails += 1;
-                self.qwin.tone.last_error = Some(e);
+                self.qwin.tone.failed(&ask.tab, ask.page, e, now);
                 return;
             }
         };
         match ask.step {
             Step::Metrics(f) => {
                 let Some(clip) = clip_of(&json, f) else {
-                    self.qwin.tone.fails += 1;
-                    self.qwin.tone.last_error = Some("no viewport in the page's metrics".into());
+                    let why = "no viewport in the page's metrics".into();
+                    self.qwin.tone.failed(&ask.tab, ask.page, why, now);
                     return;
                 };
                 let params = serde_json::json!({
@@ -484,12 +583,15 @@ impl Ctl {
                     "captureBeyondViewport": false,
                 })
                 .to_string();
+                // Another tab came in front meanwhile: not a failure, that tab is read next.
+                if self.shell.active() != Some(ask.tab.as_str()) {
+                    return;
+                }
                 let id = self.qwin.tone.next_id();
-                if self.shell.active() == Some(ask.tab.as_str())
-                    && self
-                        .shell
-                        .tone_cdp(id, "Page.captureScreenshot", &params)
-                        .is_some()
+                if self
+                    .shell
+                    .tone_cdp(id, "Page.captureScreenshot", &params)
+                    .is_some()
                 {
                     self.qwin.tone.ask = Some(Ask {
                         id,
@@ -498,21 +600,29 @@ impl Ctl {
                         page: ask.page,
                         at: ask.at,
                     });
+                } else {
+                    let why = "the page's picture could not be asked for".into();
+                    self.qwin.tone.failed(&ask.tab, ask.page, why, now);
                 }
             }
             Step::Shot => {
                 let Some(c) = colour_of(&json) else {
-                    self.qwin.tone.fails += 1;
-                    self.qwin.tone.last_error = Some("the page's picture did not decode".into());
+                    let why = "the page's picture did not decode".into();
+                    self.qwin.tone.failed(&ask.tab, ask.page, why, now);
                     return;
                 };
                 let t = &mut self.qwin.tone;
                 t.reads += 1;
                 t.last_ms = now.saturating_duration_since(ask.at).as_secs_f64() * 1000.0;
                 t.last_error = None;
+                t.streak = None;
+                t.retry_at = None;
                 t.seen.insert(ask.tab, (ask.page, c));
                 if !self.qwin.shown {
-                    // Read ahead of an open: kept for it.
+                    // Read ahead of an open: kept for it, and the glow's colour table is made for it now, so the
+                    // open's first frame finds it ready.
+                    let dims = self.backdrop.prefs.quick.dims();
+                    self.qwin.prepare_glow(c, dims);
                     return;
                 }
                 let t = &mut self.qwin.tone;
@@ -627,5 +737,42 @@ mod tests {
         assert_eq!(t.blend(), Blend::Srgb);
         t.force_blend(Some(Blend::Linear));
         assert_eq!(t.blend(), Blend::Linear);
+    }
+
+    /// A page whose read keeps failing is tried again later and later, and given up while the bar is closed; another
+    /// page is read at once, and a read that works starts over.
+    #[test]
+    fn failed_reads_wait_longer_each_time_and_stop_in_the_background() {
+        let mut t = Tone::new();
+        let at = Instant::now();
+        let page = (7, 1);
+        assert!(!t.holds_off("a", page, false, at));
+        t.failed("a", page, "no".into(), at);
+        assert_eq!(t.fails, 1);
+        assert!(t.holds_off("a", page, true, at + RETRY - Duration::from_millis(1)));
+        assert!(!t.holds_off("a", page, true, at + RETRY));
+        // Another page, another tab: at once.
+        assert!(!t.holds_off("a", (8, 1), false, at));
+        assert!(!t.holds_off("b", page, false, at));
+        // The waits double up to RETRY_MAX.
+        let mut now = at;
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            now += Duration::from_secs(100);
+            t.failed("a", page, "no".into(), now);
+            waits.push(t.retry_at.expect("a wait").saturating_duration_since(now));
+        }
+        assert_eq!(waits[0], RETRY * 2);
+        assert_eq!(waits[1], RETRY * 4);
+        assert!(waits.iter().all(|w| *w <= RETRY_MAX));
+        assert_eq!(*waits.last().unwrap(), RETRY_MAX);
+        // After WARM_TRIES in a row, no more reads ahead of an open; an open still tries once its wait is over.
+        let later = now + RETRY_MAX;
+        assert!(t.holds_off("a", page, false, later));
+        assert!(!t.holds_off("a", page, true, later));
+        // A new failure on another page starts its own count.
+        t.failed("a", (8, 1), "no".into(), later);
+        assert_eq!(t.streak.as_ref().map(|s| s.2), Some(1));
+        assert!(!t.holds_off("a", page, false, later));
     }
 }

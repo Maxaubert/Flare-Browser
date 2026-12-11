@@ -24,6 +24,17 @@
 //! makes it weaker instead. So the alpha cannot be fixed once: on a linear screen each pixel's alpha and colour are
 //! solved ([`Blend::Linear`]) so that the linear blend over the page's colour gives what the sRGB blend of the design
 //! gives. [`dwm_over`] models both blends, and the tests check the bytes against it.
+//!
+//! What the tests prove, and what they do not: they check the bytes against [`dwm_over`], and [`solve`] is that
+//! model's exact inverse, so they pass by construction once the model is right. They cannot show that the model is
+//! what DWM really does. The model fits Max's old screenshot well in shape (one alpha for all three channels), but
+//! that fit needs 1.2 times the alpha the bytes carried (0.24, not 0.20, in linear light), and the cause is not
+//! known. Only a screenshot from Max's HDR screen after this change can settle it (docs/quick-message.md 2.2).
+//!
+//! The solve is exact only over the page's average colour under the bar. DWM blends against the real pixel under
+//! each glow pixel, so on an HDR screen the glow looks a little weaker than designed over parts lighter than the
+//! average (white text on a dark page) and a little stronger over darker parts. The ring's soft edge pixels, which
+//! sit on the glow, are blended in linear light too. On a plain screen (sRGB) none of this applies.
 
 /// How far the glow reaches out from its box (logical px). Its box's foot is the pill's foot, so 22 px under the
 /// pill it is gone: less than the window's foot (26 px, `QuickLook.foot`), so the window's edge never cuts it.
@@ -186,8 +197,9 @@ pub fn solve(tint: [f32; 3], a: f32, bg: [f32; 3], blend: Blend) -> ([f32; 3], f
     (colour, alpha)
 }
 
-/// The glow for one frame: the pill's box in the picture (device px: x, y, w, h), the pill's full width, the scale (device px per logical
-/// px), the glow's opacity (it fades with the pill), the page's colour under it (sRGB) and how the screen blends.
+/// The glow for one frame: the pill's box in the picture (device px: x, y, w, h), the pill's full width, the scale
+/// (device px per logical px), the glow's opacity (it fades with the pill), the page's colour under it (sRGB) and how
+/// the screen blends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glow {
     pub pill: [f32; 4],
@@ -196,7 +208,12 @@ pub struct Glow {
     pub ring_w: f32,
     pub scale: f32,
     pub opacity: f32,
+    /// The page's colour the pixels are solved over (on a linear screen): the colour read last, where an ease is
+    /// going. The page has already changed when the ease starts, so this is right at once, and the colour table is
+    /// made once per new colour, not in each frame of the ease.
     pub page: [f32; 3],
+    /// The page's colour for the glow's strength ([`edge_alpha`]), part way through the 200 ms ease.
+    pub edge_page: [f32; 3],
     pub blend: Blend,
 }
 
@@ -206,18 +223,26 @@ const ROWS: usize = 64;
 const A_MAX: f32 = 0.5;
 
 /// What each pixel takes from: for a place along the pill and an alpha, the premultiplied colour and alpha to write
-/// (0 to 255). Made again only when what it depends on changes (the page's colour, the blend, the pill's full width).
+/// (0 to 255). Made again only when what it depends on changes (the blend, the pill's full width, the scale, and on
+/// a linear screen the page's colour; on a plain one the solve does not use the page). It takes about 2.5 ms.
 #[derive(Default)]
 pub struct Table {
     key: Option<([u32; 3], Blend, u32, u32)>,
     cells: Vec<[f32; 4]>,
+    /// How many times it was made (the e2e checks that the first frame after a read ahead finds it ready).
+    pub builds: u64,
 }
 
 impl Table {
-    fn make(&mut self, g: &Glow) {
+    /// Makes the table for `g` unless it is already made for it.
+    pub fn make(&mut self, g: &Glow) {
         let ring_w = g.ring_w.max(g.pill[2]);
+        let page = match g.blend {
+            Blend::Linear => g.page,
+            Blend::Srgb => [0.0; 3],
+        };
         let key = (
-            g.page.map(f32::to_bits),
+            page.map(f32::to_bits),
             g.blend,
             ring_w.to_bits(),
             g.scale.to_bits(),
@@ -244,6 +269,7 @@ impl Table {
             }
         }
         self.key = Some(key);
+        self.builds += 1;
     }
 
     /// The premultiplied BGRA (0 to 255, unrounded) for column `c` at alpha `a`.
@@ -277,7 +303,7 @@ pub fn paint_under(px: &mut [u8], w: usize, h: usize, g: &Glow, table: &mut Tabl
     let (cx, cy) = (x + pw / 2.0, y + ph / 2.0 + drop);
     let (hx, hy) = ((pw / 2.0 - inset).max(0.0), (ph / 2.0 - inset).max(0.0));
     let rr = (r - inset).max(0.0).min(hx).min(hy);
-    let edge = edge_alpha(luminance(g.page)) * g.opacity.clamp(0.0, 1.0);
+    let edge = edge_alpha(luminance(g.edge_page)) * g.opacity.clamp(0.0, 1.0);
     let x0 = ((cx - hx - reach).floor().max(0.0)) as usize;
     let x1 = ((cx + hx + reach).ceil().max(0.0) as usize).min(w);
     let y0 = ((cy - hy - reach).floor().max(0.0)) as usize;
@@ -463,6 +489,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The colour table is made again only when it must: on a plain screen never for a new page colour (the solve
+    /// does not use it), on a linear one once per new colour.
+    #[test]
+    fn the_colour_table_is_made_only_when_it_must() {
+        let mut g = Glow {
+            pill: [10.0, 10.0, 400.0, 60.0],
+            ring_w: 400.0,
+            scale: 1.0,
+            opacity: 1.0,
+            page: [18.0; 3],
+            edge_page: [18.0; 3],
+            blend: Blend::Srgb,
+        };
+        let mut t = Table::default();
+        t.make(&g);
+        g.page = [244.0; 3];
+        t.make(&g);
+        assert_eq!(t.builds, 1);
+        g.blend = Blend::Linear;
+        t.make(&g);
+        t.make(&g);
+        assert_eq!(t.builds, 2);
+        // An ease moves only the strength's colour: no new table.
+        g.edge_page = [100.0; 3];
+        t.make(&g);
+        assert_eq!(t.builds, 2);
+        g.page = [18.0; 3];
+        t.make(&g);
+        assert_eq!(t.builds, 3);
     }
 
     #[test]
