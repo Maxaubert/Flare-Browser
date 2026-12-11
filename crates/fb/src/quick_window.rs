@@ -242,9 +242,9 @@ pub enum Motion {
 
 /// The bar window's part of the controller.
 pub struct QuickWin {
-    window: Option<QuickWindow>,
+    pub(crate) window: Option<QuickWindow>,
     /// Its HWND, once winit made it and it was styled, and the window its pictures go to.
-    hwnd: Option<isize>,
+    pub(crate) hwnd: Option<isize>,
     pixels: Option<isize>,
     born: Instant,
     made_early: bool,
@@ -301,6 +301,9 @@ pub struct QuickWin {
     last_take: Option<Instant>,
     /// This open began as a reopen from a cancel this far into it (the dot's light is blended, [`reopen_lit`]).
     reopen_from: Option<f32>,
+    /// The page's colour under the bar (`quick_tone.rs`) and the glow's table of colours (`quick_glow.rs`).
+    pub(crate) tone: crate::quick_tone::Tone,
+    glow_table: crate::quick_glow::Table,
 }
 
 impl QuickWin {
@@ -343,7 +346,37 @@ impl QuickWin {
             tucked: false,
             last_take: None,
             reopen_from: None,
+            tone: crate::quick_tone::Tone::new(),
+            glow_table: crate::quick_glow::Table::default(),
         }
+    }
+
+    /// The bytes that go to the screen for Slint's snapshot `rgba` (straight RGBA, `w` by `h`): premultiplied BGRA
+    /// with the glow drawn under the picture (`quick_glow.rs`), for the page's colour now and the screen's blend.
+    pub fn screen_bytes(&mut self, rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+        let mut px = premultiplied_bgra(rgba);
+        if let Some(win) = self.window.as_ref() {
+            let s = win.window().scale_factor();
+            let blend = self.tone.blend();
+            let mut page = self.tone.now(Instant::now());
+            if self.dims {
+                page = crate::quick_glow::dimmed(page, fb_win::dim_window::DIM_ALPHA, blend);
+            }
+            let g = crate::quick_glow::Glow {
+                pill: [
+                    win.get_box_x() * s,
+                    win.get_box_y() * s,
+                    win.get_box_w() * s,
+                    win.get_box_h() * s,
+                ],
+                scale: s,
+                opacity: win.get_glow_o(),
+                page,
+                blend,
+            };
+            crate::quick_glow::paint_under(&mut px, w, h, &g, &mut self.glow_table);
+        }
+        px
     }
 
     /// The bar's field has the keys (as Slint sees it).
@@ -456,6 +489,7 @@ impl Ctl {
         self.style_quick_window();
         self.quick_follow_iconic();
         self.open_waiting();
+        self.quick_tone_tick();
         // The page area changed with no move or resize of the main window (the sidebar's slide, the terminal panel or
         // the find bar, a page gone fullscreen): the open bar follows it. A motion's steps place it anyway.
         if self.qwin.shown
@@ -832,7 +866,7 @@ impl Ctl {
 
     /// Puts the window's picture on the screen now: its snapshot, with its alpha, at its place over the page area's
     /// foot. False when there is no window yet or Windows refused it.
-    fn present_quick(&mut self) -> bool {
+    pub(crate) fn present_quick(&mut self) -> bool {
         self.qwin.redraw_due = false;
         let (Some(app), Some(w), Some(h)) = (
             self.app.upgrade(),
@@ -850,7 +884,9 @@ impl Ctl {
             }
         };
         let (pw, ph) = (shot.width() as i32, shot.height() as i32);
-        let px = premultiplied_bgra(shot.as_bytes());
+        let px = self
+            .qwin
+            .screen_bytes(shot.as_bytes(), pw as usize, ph as usize);
         let hash = picture_hash(&px);
         let page = self.page_on_screen(&app);
         let at = place(page, pw, ph);
@@ -968,6 +1004,8 @@ impl Ctl {
             self.qwin.away = false;
             self.qwin.presents_open = 0;
             self.qwin.dims = self.backdrop.prefs.quick.dims();
+            // The glow's page colour: the last one read on this tab, read again after the first frame.
+            self.quick_tone_open();
             // The main window's own focus leaves its controls (the address field, find, a page of ours): the bar's
             // field is in another window, and at the close the page takes the keys unless a control took them since.
             app.invoke_blur_address();
@@ -1557,6 +1595,8 @@ impl Ctl {
             "hit": self.quick_hit_json(),
             "tucked": self.qwin.tucked,
             "open_waits": self.qwin.open_waits,
+            "glow": self.qwin.tone.json(),
+            "glow_o": self.qwin.window.as_ref().map(QuickWindow::get_glow_o),
         })
     }
 
@@ -1626,36 +1666,136 @@ impl Ctl {
         })
     }
 
-    /// The bar's window as Slint draws it, written as a PNG (e2e), with what its alpha says: the window's corner is
-    /// see-through and the pill's middle is not.
-    pub(crate) fn quick_snapshot(&self, path: &std::path::Path) -> serde_json::Value {
-        let Some(w) = self.qwin.window.as_ref() else {
+    /// The bar's window as it goes to the screen (Slint's picture with the glow under it), written as a PNG with its
+    /// alpha (e2e), with what its alpha says: the window's corner is see-through and the pill's middle is not. With
+    /// `seen`, also the picture as the screen shows it over the page's colour (blended as the screen blends), and how
+    /// strong the glow looks just under the pill's middle against the design's alpha.
+    pub(crate) fn quick_snapshot(
+        &mut self,
+        path: &std::path::Path,
+        seen: Option<&std::path::Path>,
+    ) -> serde_json::Value {
+        let Some(shot) = self
+            .qwin
+            .window
+            .as_ref()
+            .map(|w| w.window().take_snapshot())
+        else {
             return serde_json::json!({ "error": "no quick bar window" });
         };
-        let mut v = crate::window_snapshot(w.window(), path);
-        if let Ok(shot) = w.window().take_snapshot() {
-            let scale = w.window().scale_factor();
-            let alpha_at = |x: f32, y: f32| -> Option<u8> {
-                let (x, y) = ((x * scale) as u32, (y * scale) as u32);
-                (x < shot.width() && y < shot.height()).then(|| {
-                    let i = ((y * shot.width() + x) * 4 + 3) as usize;
-                    shot.as_bytes()[i]
-                })
+        let shot = match shot {
+            Ok(s) => s,
+            Err(e) => return serde_json::json!({ "error": format!("no snapshot: {e}") }),
+        };
+        let (sw, sh) = (shot.width() as usize, shot.height() as usize);
+        let bytes = self.qwin.screen_bytes(shot.as_bytes(), sw, sh);
+        let img = crate::png_image::Rgba {
+            width: shot.width(),
+            height: shot.height(),
+            pixels: straight_rgba(&bytes),
+        };
+        let mut v = match write_png(&img, path) {
+            Ok(()) => serde_json::json!({
+                "path": path.to_string_lossy(),
+                "w": img.width,
+                "h": img.height,
+                "colours": crate::png_image::colours(&img, 4096),
+            }),
+            Err(e) => return e,
+        };
+        let Some(w) = self.qwin.window.as_ref() else {
+            return v;
+        };
+        let scale = w.window().scale_factor();
+        let at = |x: f32, y: f32| -> Option<usize> {
+            let (x, y) = ((x * scale) as usize, (y * scale) as usize);
+            (x < sw && y < sh).then_some((y * sw + x) * 4)
+        };
+        let mid = (
+            w.get_box_x() + w.get_box_w() / 2.0,
+            w.get_box_y() + w.get_box_h() / 2.0,
+        );
+        v["corner_alpha"] = serde_json::json!(at(1.0, 1.0).map(|i| img.pixels[i + 3]));
+        v["pill_alpha"] = serde_json::json!(at(mid.0, mid.1).map(|i| img.pixels[i + 3]));
+        v["edge_alpha"] = serde_json::json!(edge_alpha(&img.pixels, sw));
+        // What is drawn now is what was last put on the screen (its text, its caret, its glow).
+        v["on_screen"] = serde_json::json!(picture_hash(&bytes) == self.qwin.last_hash);
+        if let Some(seen) = seen {
+            use crate::quick_glow as g;
+            let blend = self.qwin.tone.blend();
+            let page = self.qwin.tone.now(Instant::now());
+            let under = if self.qwin.dims {
+                g::dimmed(page, fb_win::dim_window::DIM_ALPHA, blend)
+            } else {
+                page
             };
-            let mid = (
-                w.get_box_x() + w.get_box_w() / 2.0,
-                w.get_box_y() + w.get_box_h() / 2.0,
-            );
-            v["corner_alpha"] = serde_json::json!(alpha_at(1.0, 1.0));
-            v["pill_alpha"] = serde_json::json!(alpha_at(mid.0, mid.1));
-            v["edge_alpha"] = serde_json::json!(edge_alpha(shot.as_bytes(), shot.width() as usize));
-            // What Slint draws now is what was last put on the screen (its text, its caret).
-            v["on_screen"] = serde_json::json!(
-                picture_hash(&premultiplied_bgra(shot.as_bytes())) == self.qwin.last_hash
-            );
+            let mut out = Vec::with_capacity(sw * sh * 4);
+            for p in bytes.as_chunks::<4>().0 {
+                let c = g::dwm_over(*p, under, blend);
+                out.extend([
+                    c[0].round() as u8,
+                    c[1].round() as u8,
+                    c[2].round() as u8,
+                    255,
+                ]);
+            }
+            let seen_img = crate::png_image::Rgba {
+                width: img.width,
+                height: img.height,
+                pixels: out,
+            };
+            if let Err(e) = write_png(&seen_img, seen) {
+                v["seen_error"] = e;
+            }
+            // Just under the pill's middle (1 logical px down): how strong the glow looks there against the
+            // design's alpha at the pill's edge, and the ring's colour it should echo.
+            let (bx, bw) = (w.get_box_x(), w.get_box_w());
+            let foot = w.get_box_y() + w.get_box_h() + 1.0;
+            let x = bx + bw / 2.0;
+            let r = g::ROUND.min(bw / 2.0).min(w.get_box_h() / 2.0);
+            let tint = g::ring_colour(x - bx, bw, r);
+            let design = g::edge_alpha(g::luminance(under)) * w.get_glow_o();
+            let looks = at(x, foot).map(|i| {
+                let p = [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]];
+                g::seen_alpha(g::dwm_over(p, under, blend), under, tint)
+            });
+            v["seen"] = serde_json::json!({
+                "path": seen.to_string_lossy(),
+                "page": under.map(|c| c.round()),
+                "tint": tint.map(|c| c.round()),
+                "design_alpha": design,
+                "looks_alpha": looks,
+                "blend": match blend { g::Blend::Srgb => "srgb", g::Blend::Linear => "linear" },
+            });
         }
         v
     }
+}
+
+/// Premultiplied BGRA (what goes to the screen) back to straight RGBA (a PNG).
+pub fn straight_rgba(bgra: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bgra.len());
+    for p in bgra.as_chunks::<4>().0 {
+        let a = u32::from(p[3]);
+        let un = |c: u8| {
+            (u32::from(c) * 255 + a / 2)
+                .checked_div(a)
+                .map_or(0, |v| v.min(255) as u8)
+        };
+        out.extend([un(p[2]), un(p[1]), un(p[0]), p[3]]);
+    }
+    out
+}
+
+/// Writes `img` as a PNG to `path`, or the e2e's error answer.
+fn write_png(
+    img: &crate::png_image::Rgba,
+    path: &std::path::Path,
+) -> Result<(), serde_json::Value> {
+    let bytes = crate::png_image::encode_png(img)
+        .ok_or_else(|| serde_json::json!({ "error": "the picture did not encode" }))?;
+    std::fs::write(path, bytes)
+        .map_err(|e| serde_json::json!({ "error": format!("{}: {e}", path.display()) }))
 }
 
 /// The bar window's own focus messages (`WM_SETFOCUS`, `WM_KILLFOCUS`), read in its window procedure. winit's
@@ -1855,5 +1995,95 @@ mod tests {
         assert_eq!(progress(Duration::ZERO, OPEN_FOR), 0.0);
         assert_eq!(progress(Duration::from_millis(100), OPEN_FOR), 0.5);
         assert_eq!(progress(Duration::from_secs(1), OPEN_FOR), 1.0);
+    }
+
+    /// Slint's software renderer in a window of its own, with no screen (the headless tests of the bar's picture).
+    struct Headless;
+    impl slint::platform::Platform for Headless {
+        fn create_window_adapter(
+            &self,
+        ) -> Result<std::rc::Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
+            use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+    }
+
+    /// The bar fully open, 600 logical px wide, drawn at `scale` with no screen.
+    fn headless_bar(scale: f32) -> QuickWin {
+        // Once per test thread; a second call on the same thread fails harmlessly and keeps the first.
+        let _ = slint::platform::set_platform(Box::new(Headless));
+        let w = QuickWindow::new().expect("the bar's window");
+        w.window()
+            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+        w.set_open(true);
+        w.set_o_wide(1.0);
+        w.set_o_dot(1.0);
+        w.set_o_lit(0.0);
+        w.set_o_alpha(1.0);
+        w.set_o_content(1.0);
+        let size = (600.0 * scale, w.get_tallest() * scale);
+        w.window()
+            .set_size(slint::PhysicalSize::new(size.0 as u32, size.1 as u32));
+        w.show().expect("shown");
+        let mut q = QuickWin::new();
+        q.window = Some(w);
+        q
+    }
+
+    /// Task A of 2026-12-11, in numbers: the exact bytes that go to `UpdateLayeredWindow`, blended over a page as the
+    /// compositor blends them, look as strong as the design says under the pill, on a plain screen and on one with
+    /// advanced colour (HDR, Max's). Before the fix the 20 % glow looked 43 % strong on the HDR screen over #121212
+    /// (bytes [46, 26, 28, 51] seen as (68, 63, 112); Max's screenshot: (74, 68, 122)).
+    #[test]
+    fn the_glow_on_the_screen_is_as_strong_as_designed() {
+        use crate::quick_glow::{
+            Blend, REACH, ROUND, dwm_over, edge_alpha as design_edge, fade, luminance, ring_colour,
+            seen_alpha,
+        };
+        let scale = 2.25;
+        let mut q = headless_bar(scale);
+        let w = q.window.as_ref().expect("a window");
+        let shot = w.window().take_snapshot().expect("a snapshot");
+        let (sw, sh) = (shot.width() as usize, shot.height() as usize);
+        let (bx, by, bw, bh) = (w.get_box_x(), w.get_box_y(), w.get_box_w(), w.get_box_h());
+        assert!(
+            bw > 400.0 && (bh - 52.0).abs() < 0.5,
+            "the pill: {bw} by {bh}"
+        );
+        for page in [
+            [18.0, 18.0, 18.0],
+            [244.0, 244.0, 244.0],
+            [20.0, 133.0, 122.0],
+        ] {
+            for blend in [Blend::Srgb, Blend::Linear] {
+                q.tone.set(page);
+                q.tone.force_blend(Some(blend));
+                let bytes = q.screen_bytes(shot.as_bytes(), sw, sh);
+                // Nothing of the glow reaches the window's edges.
+                assert_eq!(
+                    edge_alpha(&straight_rgba(&bytes), sw),
+                    0,
+                    "{page:?} {blend:?}"
+                );
+                let edge = design_edge(luminance(page));
+                for x in [bx + 40.0, bx + bw * 0.5, bx + bw - 40.0] {
+                    let tint = ring_colour(x - bx, bw, ROUND);
+                    for down in [1.0, 6.0, 11.0, 16.0] {
+                        let (px, py) = ((x * scale) as usize, ((by + bh + down) * scale) as usize);
+                        let i = (py * sw + px) * 4;
+                        let p = [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]];
+                        let looks = seen_alpha(dwm_over(p, page, blend), page, tint);
+                        let d = (py as f32 + 0.5) / scale - (by + bh);
+                        let want = edge * fade(d / REACH);
+                        assert!(
+                            (looks - want).abs() <= 0.015,
+                            "{page:?} {blend:?} at {x} and {down} px under the pill: looks {looks}, the design {want}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
