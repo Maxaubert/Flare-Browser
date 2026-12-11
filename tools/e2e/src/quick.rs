@@ -343,9 +343,12 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         })?;
         let shot = quick_shot_until(ctx, &mut run, &format!("quick-bar-{mode}"), quick_shown)?;
         check(
-            shot["snapshot"]["corner_alpha"] == 0 && shot["snapshot"]["pill_alpha"] == 255,
+            shot["snapshot"]["corner_alpha"] == 0
+                && shot["snapshot"]["pill_alpha"] == 255
+                && shot["snapshot"]["edge_alpha"] == 0,
             &format!(
-                "the window's pixels carry their alpha: a see-through corner, an opaque pill ({})",
+                "the window's pixels carry their alpha: a see-through corner, an opaque pill, a glow that fades out \
+                 before the window's foot and sides ({})",
                 shot["snapshot"]
             ),
             &shot,

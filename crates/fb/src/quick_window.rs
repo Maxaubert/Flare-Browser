@@ -219,6 +219,18 @@ pub fn premultiplied_bgra(rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The most alpha on a picture's bottom row and its left and right columns (straight RGBA, `w` wide): 0 when the glow
+/// fades out inside the window, more when the window's edge cuts it.
+pub fn edge_alpha(rgba: &[u8], w: usize) -> u8 {
+    let px = rgba.as_chunks::<4>().0;
+    if w == 0 || px.len() < w {
+        return 0;
+    }
+    let bottom = px[px.len() - w..].iter().map(|p| p[3]);
+    let sides = px.chunks(w).flat_map(|r| [r[0][3], r[r.len() - 1][3]]);
+    bottom.chain(sides).max().unwrap_or(0)
+}
+
 /// The bar's motion: none, opening since, cancelled from `from` (how far it had opened) since, pinching since.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Motion {
@@ -1636,6 +1648,7 @@ impl Ctl {
             );
             v["corner_alpha"] = serde_json::json!(alpha_at(1.0, 1.0));
             v["pill_alpha"] = serde_json::json!(alpha_at(mid.0, mid.1));
+            v["edge_alpha"] = serde_json::json!(edge_alpha(shot.as_bytes(), shot.width() as usize));
             // What Slint draws now is what was last put on the screen (its text, its caret).
             v["on_screen"] = serde_json::json!(
                 picture_hash(&premultiplied_bgra(shot.as_bytes())) == self.qwin.last_hash
@@ -1820,6 +1833,21 @@ mod tests {
             premultiplied_bgra(&rgba),
             vec![0, 128, 255, 255, 25, 50, 100, 128, 0, 0, 0, 0]
         );
+    }
+
+    #[test]
+    fn the_edge_alpha_is_the_most_on_the_foot_and_the_sides() {
+        // 3 by 2: a see-through edge all round but the middle.
+        let mut px = vec![0u8; 3 * 2 * 4];
+        px[4 + 3] = 200;
+        assert_eq!(edge_alpha(&px, 3), 0);
+        // The bottom row's middle (a glow cut by the window's foot).
+        px[(3 + 1) * 4 + 3] = 14;
+        assert_eq!(edge_alpha(&px, 3), 14);
+        // The right column's top.
+        px[2 * 4 + 3] = 30;
+        assert_eq!(edge_alpha(&px, 3), 30);
+        assert_eq!(edge_alpha(&[], 0), 0);
     }
 
     #[test]

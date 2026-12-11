@@ -128,6 +128,17 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     for its `ScaleFactorChanged`, at most 150 ms (`SCALE_WAIT`), then shows anyway. Minimised with the main window,
     both its windows hide (the picture is owned by the bar's window, which Windows does not hide with its owner's);
     they come back with it.
+  - The glow under the pill (Max, 2026-12-11: "too harsh on dark bgs ... i'd like the gradient or fade glow to be
+    more gradual"): one picture, `quick/glow.png` (made by `tools/quick-glow/make.py`, 4 picture px per logical px),
+    the glow around a 52 px dot, cut at its middle column and row into nine pieces whose middle ones stretch to the
+    pill's size. A greyed violet (#8c84e6) at 20% alpha at the pill's edge, falling to 0 at 18 px out on a curve with
+    no slope at either end, moved 6 px down. Before it was five stacked rectangles (10% to 2%, #7a6cff): five clear
+    bands, about 25% of a saturated violet next to the pill (bright on a dark page), and cut by the window's foot (it
+    reached 35 px below the pill, the foot is 26). Many thin layers were tried and failed: the software renderer rounds
+    each blend down, so 20 layers turned the tint dark blue. The window's pixels were checked too: Slint's snapshot is
+    straight RGBA and `premultiplied_bgra` premultiplies it for `UpdateLayeredWindow`, so the harshness was contrast,
+    not a blending bug. Reach plus drop stays under the foot, reach under the side room and reach less drop under the
+    top room; `quick-bar` checks the shot's foot row and side columns are fully see-through (`edge_alpha` 0).
   - Only the pill takes the pointer (review of 2026-12-09: the window's whole 608 x 162 box caught clicks, the wheel
     and the hover above a one-line pill). The Slint window's shape (`SetWindowRgn`) is the pill's full box with its
     round ends, set again as its lines grow; once the bar starts to go (a cancel, the pinch, "Queued") the shape is
