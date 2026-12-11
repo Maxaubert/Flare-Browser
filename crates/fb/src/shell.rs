@@ -95,6 +95,9 @@ pub const OWN_SCRIPTS: u64 = 1 << 48;
 /// The browsing helper's scripts and stills (PR 18) have ids and tokens from here up: their answers are kept for the
 /// window to hand on ([`Shell::take_helper`]), never seen by the e2e's answers or the still's phases.
 pub const HELPER_IDS: u64 = 1 << 56;
+/// The quick bar's reads of the page's colour under it (`quick_tone.rs`) have ids from here up to [`HELPER_IDS`]:
+/// their answers go to the bar only ([`Shell::take_tone`]), never to the e2e's answers.
+pub const TONE_IDS: u64 = 1 << 52;
 /// The longest text the quick message bar sends (characters; the rest is cut).
 pub const QUICK_TEXT_MAX: usize = 20_000;
 /// A scroll read that does not come back within this goes on without it (a hung page still sleeps).
@@ -805,6 +808,8 @@ pub struct Shell {
     own_seq: u64,
     /// The browsing helper's answers not yet taken ([`Shell::take_helper`]).
     helper_done: Vec<HelperDone>,
+    /// The quick bar's page colour reads that came back (id, the DevTools answer).
+    tone_done: Vec<(u64, Result<String, String>)>,
     /// The centered address bar (PR 13).
     omni: Omni,
     /// The quick message bar (Ctrl+Space, docs/quick-message.md): open, closed, or fading out (or pinching to a dot
@@ -906,6 +911,7 @@ impl Shell {
             scroll_reads: BTreeMap::new(),
             own_seq: OWN_SCRIPTS,
             helper_done: Vec::new(),
+            tone_done: Vec::new(),
             omni: Omni::Closed,
             quick: Omni::Closed,
             quick_still: false,
@@ -1963,6 +1969,20 @@ impl Shell {
     /// back by `id` (from [`HELPER_IDS`] up) through [`Shell::take_helper`].
     pub fn helper_cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
         self.web.cdp(tab, id, method, params);
+    }
+
+    /// Calls a DevTools Protocol method of the front tab's page for the quick bar's page colour (`quick_tone.rs`); the
+    /// answer comes back by `id` (from [`TONE_IDS`] up) through [`Shell::take_tone`]. The tab asked, or None with no
+    /// tab.
+    pub fn tone_cdp(&mut self, id: u64, method: &str, params: &str) -> Option<String> {
+        let tab = self.active()?.to_string();
+        self.web.cdp(&tab, id, method, params);
+        Some(tab)
+    }
+
+    /// The quick bar's page colour answers that came since the last call.
+    pub fn take_tone(&mut self) -> Vec<(u64, Result<String, String>)> {
+        std::mem::take(&mut self.tone_done)
     }
 
     /// The helper's answers that came since the last call.
@@ -4425,6 +4445,9 @@ impl Shell {
             }
             WebEvent::Cdp { id, result, .. } if id >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Cdp(id, result));
+            }
+            WebEvent::Cdp { id, result, .. } if (TONE_IDS..HELPER_IDS).contains(&id) => {
+                self.tone_done.push((id, result));
             }
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {

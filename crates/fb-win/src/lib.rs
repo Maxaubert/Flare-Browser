@@ -4,6 +4,8 @@
 //! Object, the clipboard write, the shell open, the end of the Windows session and the memory of processes. Also the
 //! quick message key while the window is in front (`front_key`) and the e2e's typed keys (`page_key`).
 
+#[cfg(windows)]
+pub mod advanced_color;
 pub mod atomic;
 pub mod child_order;
 pub mod clipboard;

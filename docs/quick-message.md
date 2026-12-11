@@ -128,17 +128,81 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     for its `ScaleFactorChanged`, at most 150 ms (`SCALE_WAIT`), then shows anyway. Minimised with the main window,
     both its windows hide (the picture is owned by the bar's window, which Windows does not hide with its owner's);
     they come back with it.
-  - The glow under the pill (Max, 2026-12-11: "too harsh on dark bgs ... i'd like the gradient or fade glow to be
-    more gradual"): one picture, `quick/glow.png` (made by `tools/quick-glow/make.py`, 4 picture px per logical px),
-    the glow around a 52 px dot, cut at its middle column and row into nine pieces whose middle ones stretch to the
-    pill's size. A greyed violet (#8c84e6) at 20% alpha at the pill's edge, falling to 0 at 18 px out on a curve with
-    no slope at either end, moved 6 px down. Before it was five stacked rectangles (10% to 2%, #7a6cff): five clear
-    bands, about 25% of a saturated violet next to the pill (bright on a dark page), and cut by the window's foot (it
-    reached 35 px below the pill, the foot is 26). Many thin layers were tried and failed: the software renderer rounds
-    each blend down, so 20 layers turned the tint dark blue. The window's pixels were checked too: Slint's snapshot is
-    straight RGBA and `premultiplied_bgra` premultiplies it for `UpdateLayeredWindow`, so the harshness was contrast,
-    not a blending bug. Reach plus drop stays under the foot, reach under the side room and reach less drop under the
-    top room; `quick-bar` checks the shot's foot row and side columns are fully see-through (`edge_alpha` 0).
+  - The glow under the pill, "Rainbow echo" (Max's pick of 2026-12-11, `docs/mockups/2026-12-11-quick-glow-adaptive.html`
+    row 5; his words: "5Rainbow echo", after "the glow ... is too harsh on dark bgs though it's fine on lighter bgs
+    ... i'd like the gradient or fade glow to be more gradual" and "can it adapt to the bg"). Drawn in Rust under the
+    Slint picture (`quick_glow.rs`, `QuickWin::screen_bytes`), not by Slint: the software renderer draws no blur and
+    rounds each blend, and a colour per column and a strength per page need exact sums.
+    - Colours: the ring's own top edge along the bar (quick.slint's `Ring`: #ffa64a at the far left, #ffb03a, #4fe08a
+      at 36 %, #4f8bff at 70 %, #7a6cff, #a964ff at the far right). A unit test reads the stops out of quick.slint.
+    - Strength: alpha at the pill's edge = 0.16 + 0.22 * min(1, 1.6 * L), L the WCAG relative luminance of the page's
+      average colour under the bar (dimmed first in Dim and Both: the dim is under the bar). #121212 gives 0.16,
+      #f4f4f4 gives 0.38, #14857a about 0.33. Not tuned: the shots matched the mockup.
+    - Shape: from a box 6 px inside the pill and 6 px lower (its foot is the pill's foot), out to 22 px, on
+      (1 - t)^3 (1 + 3t): close to a Gaussian, flat at both ends, no plateau and no band. A 4 by 4 ordered dither
+      keeps the faint tail smooth. It fades with the pill (`glow-o`: the pill's opacity, gone as the dot lights). It
+      ends 22 px under the pill, inside the window's 26 px foot; `quick-bar` and `quick-glow` check the window's foot
+      row and side columns stay fully see-through (`edge_alpha` 0).
+    - The page's colour (`quick_tone.rs`): DevTools' `Page.getLayoutMetrics`, then `Page.captureScreenshot` of the
+      stretch under the bar and its glow (clip in the document's CSS px, at most 160 px wide), averaged in linear
+      light. Why: it is the page's real pixels (photos and gradients too, which a script reading the computed
+      background cannot see), the page alone (never the bar's own glow, another window), small and in the engine (a
+      whole page still took over 250 ms on Max's 4K screen), headless, and it reads nothing of the profile; only
+      the average colour is kept, in memory. Read ahead while the bar is closed, once per loaded page (tab,
+      navigation and load count are the key): the first DevTools read of a page took 0.5 to 1.5 s in the e2e, later
+      ones 25 to 140 ms. Read again in the turn after the open's first frame (the open never waits for it), then
+      every 400 ms while open and the page is on the screen (a scroll, a navigation); not behind the still (Blur,
+      Both) nor while minimised. A new colour eases in over 200 ms. An open with no colour for its page yet keeps the
+      glow unseen until the first read, then fades it in (a glow solved for a guessed grey looked like the old harsh
+      one for that moment on an HDR screen); no read by 1.5 s: it fades in for #808080, and a later read eases to
+      the page's colour. A read ahead still under way at the open is kept. A read may take 4 s before it is given up
+      (well over the slowest first read). A failed read (an error, no viewport, a picture that does not decode, no
+      answer) waits 2 s before the next try on that page, doubled for each failure in a row up to 32 s; while the bar
+      is closed a page is given up after 3 failures in a row, so a page that never gives a picture (an internal page,
+      a PDF viewer) costs no DevTools calls in the background. Review of 2026-12-11: before this a failed read was
+      asked again every 400 ms. The answers have their own ids (`TONE_IDS`), are taken as they come, and never
+      reach the e2e's answers.
+    - Why the read ahead runs before the bar is ever opened (review of 2026-12-11 asked to start it only after the
+      first open): the first DevTools read of a page takes 0.5 to 1.5 s, longer than the open, so without it the
+      first open of each page would show no glow for that long. It runs in the engine, once per loaded page, and
+      stops on failures (above).
+    - Cost (release, headless, scale 2.25, linear blend, the pill at full width): premultiply about 1 ms, the glow
+      about 2.3 ms more; the colour table (256 places by 65 alphas, about 2.5 ms) is made again only when the
+      blend, the pill's full width, the scale or (on a linear screen only) the page's colour changes. It is solved
+      over the colour the ease goes to (the page has already changed) and only the strength eases, so a new colour
+      makes it once, not in each frame of the 200 ms ease; a read ahead makes it before the open, so the open's
+      frames do not. The e2e checks both (`glow_builds`). The e2e's frames at 2.25 stay 7 to 11 ms, as before.
+    - The bug behind "too harsh on dark bgs" (found 2026-12-11; the note of the earlier fix said the blend path was
+      fine, which was wrong for Max's screen): Max's screen has Windows' advanced colour (HDR) on
+      (`DisplayConfigGetDeviceInfo`: enabled, 10 bits). Then DWM blends layered windows in linear light, while the
+      design and every web page blend in sRGB. The bytes were right (alpha 51 = 20 % at scale 1, 2 and 2.25, Slint's
+      snapshot is straight RGBA and `premultiplied_bgra` is right), but blended in linear light over #121212 the 20 %
+      violet looks like 43 % (model: (68, 63, 112); Max's screenshot: (74, 68, 122), a linear fit of 0.24 in all three
+      channels along the whole fade, where an sRGB fit gives 0.44 to 0.49 and disagrees between channels). On light
+      pages linear light makes a glow weaker instead. Fix: `fb_win::advanced_color` reads whether the bar's screen
+      blends in linear light (when the window is made, and after each open on a worker thread: the display queries
+      ask the driver, and the open's motion must not wait for them; `blend_check_ms` in the e2e state); then each
+      pixel's alpha and colour
+      are solved so the linear blend over the page's colour gives what the design's sRGB blend gives
+      (`quick_glow::solve`; the design's own alpha is kept where it can be, for more of the 8 bits). The test
+      `the_glow_on_the_screen_is_as_strong_as_designed` takes the exact bytes for `UpdateLayeredWindow` from a
+      headless render at scale 2.25, blends them as DWM does (both ways) over dark, light and coloured pages and
+      checks the look against the design at 1, 6, 11 and 16 px under the pill (within 0.015). The e2e can force the
+      blend (`quick-blend`). What these tests prove: the bytes match the model of DWM (`quick_glow::dwm_over`).
+      `solve` is that model's exact inverse, so they pass by construction once the model is right; they cannot show
+      that the model is what DWM does. Shots: `docs/screenshots/quick/glow-dark.png`, `glow-light.png`,
+      `glow-colour.png`. These are model composites (`quick-glow`'s `-seen` pictures: the bytes blended by
+      `dwm_over` over a flat colour), not captures of a screen.
+    - The solve is exact only over the page's average colour under the bar. DWM blends against the real pixel under
+      each glow pixel, so on an HDR screen the glow looks a little weaker than designed over parts lighter than the
+      average (white text on a dark page) and a little stronger over darker ones; the ring's soft edge pixels are
+      blended in linear light too. A colour per column along the bar could narrow this; not done.
+    - Left open: the fit to Max's screenshot needs 1.2 times the alpha the bytes carry (0.24, not 0.20) even in
+      linear light; the cause is not known (the HDR screenshot's own mapping is the likeliest). It needs one new
+      screenshot on his screen after this fix, of the bar over #121212 and #f4f4f4, measured 1, 6 and 11 px under
+      the pill against the design (0.16 and 0.38), before the PR merges. Until then the fix is shown against the
+      model only. The dim window, the work glow's windows and the send dot are layered
+      too and have the same linear blend; not changed here.
   - Only the pill takes the pointer (review of 2026-12-09: the window's whole 608 x 162 box caught clicks, the wheel
     and the hover above a one-line pill). The Slint window's shape (`SetWindowRgn`) is the pill's full box with its
     round ends, set again as its lines grow; once the bar starts to go (a cancel, the pinch, "Queued") the shape is

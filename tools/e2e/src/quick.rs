@@ -9,6 +9,8 @@
 //!   makes no blur. Shots of both (`backdrop-blur.png`, `backdrop-dim.png`).
 //! - `quick-bar`: the quick message bar in its four backgrounds, its lines, Escape, a click outside, and a send with
 //!   no session (see [`bar`]).
+//! - `quick-glow`: the bar's glow over a dark, a light and a coloured page: it reads the page's colour under the bar,
+//!   takes the strength Max picked for it, and looks that strong on a plain screen and on an HDR one (see [`glow`]).
 //! - `quick-send`: the send into a stand-in for the AI tool, held while it starts, the send dot and its endings, and
 //!   the refusal in a bare shell (see [`send`]).
 //! - `quick-card`: the corner card: a gist, Read all, a click on the page, a question's pick, a reply, a notice (see
@@ -21,7 +23,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::pages::shots_dir;
-use crate::tabs::{WAIT, check, front_title};
+use crate::server::TONE_TITLE;
+use crate::tabs::{WAIT, check, front_title, typed};
 use crate::{Ctx, Run, check_park};
 
 /// How long a shot may be taken again until what it checks is drawn.
@@ -268,6 +271,178 @@ fn tab(s: &Value) -> &Value {
     &s["term"]["panel"]["tabs"][0]
 }
 
+/// The glow's alpha at the pill's edge for a page of colour `c` (Max's pick, 2026-12-11; `quick_glow::edge_alpha`).
+fn glow_rule(c: [f64; 3]) -> f64 {
+    let lin = |v: f64| {
+        let v = v / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let l = 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+    0.16 + 0.22 * (1.6 * l).min(1.0)
+}
+
+/// The glow's page colour read is `c` (within 2 of 255 a channel) and no longer easing.
+fn glow_read(s: &Value, c: [f64; 3]) -> bool {
+    let g = &s["quick"]["window"]["glow"];
+    let t = &g["target"];
+    g["reads"].as_u64().unwrap_or(0) >= 1
+        && g["easing"] == false
+        && (0..3).all(|i| t[i].as_f64().is_some_and(|v| (v - c[i]).abs() <= 2.0))
+}
+
+/// `quick-glow`: the bar's glow ("Rainbow echo", Max's pick of 2026-12-11) over a dark page (#121212), a light one
+/// (#f4f4f4) and a coloured one (#14857a, three screens tall, #f4f4f4 below). Each time the page's colour under the
+/// bar is read (DevTools: the page's own picture of that stretch) ahead, while the bar is closed, so the bar opens
+/// with it; it is read again once open, and its strength is Max's
+/// rule (0.16 + 0.22 * min(1, 1.6 * L)). Blended as a plain screen blends and as an HDR screen blends (forced, as
+/// the e2e's screen may be either), the glow just under the pill looks as strong as that rule says, and it fades out
+/// inside the window. Scrolled to the coloured page's foot with the bar open, the colour is read again and eases to
+/// the light one. Shots: `glow-<page>-<blend>.png` (the bar's window with its alpha) and `glow-<page>-<blend>-seen.png`
+/// (as the screen shows it over the page).
+pub fn glow(ctx: &Ctx) -> Result<(), String> {
+    let pages: [(&str, &str, [f64; 3], &str); 3] = [
+        ("dark", "121212", [18.0, 18.0, 18.0], ""),
+        ("light", "f4f4f4", [244.0, 244.0, 244.0], ""),
+        ("colour", "14857a", [20.0, 133.0, 122.0], "&bg2=f4f4f4"),
+    ];
+    let mut run = Run::start(ctx, &format!("{}/tone?bg={}", ctx.base, pages[0].1))?;
+    let dir = shots_dir(ctx, &run)?;
+    run.wait_for(
+        "the bar's window made ahead",
+        Duration::from_secs(45),
+        |s| s["quick"]["window"]["styled"] == true,
+    )?;
+    for (i, (name, bg, c, more)) in pages.iter().enumerate() {
+        let title = format!("{TONE_TITLE} {bg}");
+        if i > 0 {
+            run.cmd(json!({"do": "address", "text": typed(ctx, &format!("/tone?bg={bg}{more}"))}))?;
+        }
+        run.wait_for(&format!("the {name} page"), Duration::from_secs(45), |s| {
+            front_title(s, &title)
+        })?;
+        // Read ahead while the bar is closed, once the page has loaded.
+        let s = run.wait_for(&format!("the {name} page's colour read ahead"), WAIT, |s| {
+            s["quick"]["window"]["glow_ahead"] == true
+        })?;
+        println!(
+            "  {name}: read ahead (a read takes {} ms)",
+            s["quick"]["window"]["glow"]["last_ms"]
+        );
+        let builds_ahead = s["quick"]["window"]["glow_builds"].as_u64();
+        let t0 = Instant::now();
+        open_bar(ctx, &mut run, &format!("glow-{name}-open"))?;
+        let s = run.wait_for(&format!("the {name} page's colour read"), WAIT, |s| {
+            glow_read(s, *c)
+        })?;
+        let g = &s["quick"]["window"]["glow"];
+        println!(
+            "  {name}: read again {} ms after the open (one read takes {} ms; the runner saw it after {} ms)",
+            g["first_ms"],
+            g["last_ms"],
+            t0.elapsed().as_millis()
+        );
+        check(
+            g["strength"] == 1.0 && g["known_at_open"] == true,
+            &format!("the glow opened with its page's colour, read ahead ({g})"),
+            &s,
+        )?;
+        // The colour table was made when the read ahead came, so the open's frames did not make it again.
+        let builds_open = s["quick"]["window"]["glow_builds"].as_u64();
+        println!(
+            "  {name}: the colour table made {builds_ahead:?} times by the read ahead, {builds_open:?} after the \
+             open; the screen's blend read in {} ms on a worker",
+            g["blend_check_ms"]
+        );
+        check(
+            builds_ahead.is_some() && builds_open == builds_ahead,
+            &format!(
+                "the open's frames found the glow's colour table ready (made {builds_ahead:?} times at the read \
+                 ahead, {builds_open:?} after the open; the screen's blend read in {} ms)",
+                g["blend_check_ms"]
+            ),
+            &s,
+        )?;
+        let rule = glow_rule(*c);
+        let edge = s["quick"]["window"]["glow"]["edge_alpha"]
+            .as_f64()
+            .unwrap_or(0.0);
+        check(
+            (edge - rule).abs() < 0.002,
+            &format!(
+                "the glow's strength on the {name} page is Max's rule ({edge}, the rule {rule})"
+            ),
+            &s,
+        )?;
+        for blend in ["srgb", "linear"] {
+            run.cmd(json!({"do": "quick-blend", "blend": blend}))?;
+            let path = dir.join(format!("glow-{name}-{blend}.png"));
+            let seen = dir.join(format!("glow-{name}-{blend}-seen.png"));
+            let s = run.cmd(json!({
+                "do": "quick-snapshot",
+                "path": path.to_string_lossy(),
+                "seen": seen.to_string_lossy(),
+            }))?;
+            let shot = &s["snapshot"];
+            let looks = shot["seen"]["looks_alpha"].as_f64().unwrap_or(-1.0);
+            let design = shot["seen"]["design_alpha"].as_f64().unwrap_or(0.0);
+            check(
+                shot["error"].is_null()
+                    && shot["seen_error"].is_null()
+                    && shot["edge_alpha"] == 0
+                    && shot["pill_alpha"] == 255
+                    && (design - rule).abs() < 0.002
+                    && (looks - design).abs() <= 0.02,
+                &format!(
+                    "on the {name} page, blended in {blend}, the glow under the pill looks {looks:.3} strong, the \
+                     design {design:.3}, and fades out inside the window ({shot})"
+                ),
+                &s,
+            )?;
+        }
+        run.cmd(json!({"do": "quick-blend"}))?;
+        if !more.is_empty() {
+            let s = run.wait_for("the blend as Windows says again", WAIT, |s| {
+                s["quick"]["window"]["glow"]["blend_forced"] == false
+            })?;
+            let before = s["quick"]["window"]["glow_builds"].as_u64().unwrap_or(0);
+            // The bar stays open; the page scrolls to its foot (#f4f4f4): the colour is read again and eases in.
+            run.script(false, "window.scrollTo(0, document.body.scrollHeight); 1")?;
+            run.wait_for("the colour read again after the scroll", WAIT, |s| {
+                glow_read(s, [244.0, 244.0, 244.0])
+            })?;
+            let s = run.wait_for("the new colour eased in", WAIT, |s| {
+                s["quick"]["window"]["glow"]["easing"] == false
+            })?;
+            check(
+                s["quick"]["state"] == "open",
+                "the bar stayed open through the scroll",
+                &s,
+            )?;
+            // The table is made once for the new colour, not in each frame of the 200 ms ease.
+            let after = s["quick"]["window"]["glow_builds"].as_u64().unwrap_or(0);
+            check(
+                after.saturating_sub(before) <= 2,
+                &format!(
+                    "the glow's colour table was made {} times for the scroll's new colour",
+                    after.saturating_sub(before)
+                ),
+                &s,
+            )?;
+        }
+        run.cmd(json!({"do": "press", "key": "escape"}))?;
+        run.wait_for(
+            &format!("the bar closed on the {name} page"),
+            WAIT,
+            quick_closed,
+        )?;
+    }
+    Ok(())
+}
+
 /// The quick message bar's backgrounds, as the settings card numbers them.
 const MODES: [&str; 4] = ["off", "dim", "blur", "both"];
 
@@ -360,6 +535,11 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         println!(
             "  {mode}: the bar's open took {steps} (a frame costs {} ms)",
             s["quick"]["window"]["present_ms"]
+        );
+        let g = &s["quick"]["window"]["glow"];
+        println!(
+            "  {mode}: the glow's page colour: {} read(s), {} failed ({}), strength {}",
+            g["reads"], g["fails"], g["last_error"], g["strength"]
         );
         // Its first frame went to its window in the key's own turn, and the open's motion (a dot expanding to the
         // pill, 200 ms) played after it.

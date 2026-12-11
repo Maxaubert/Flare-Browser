@@ -37,12 +37,14 @@ mod png_image;
 mod popup_frame;
 mod quick_agent;
 mod quick_dot;
+mod quick_glow;
 mod quick_glue;
 mod quick_key_glue;
 mod quick_picker;
 mod quick_prefs;
 mod quick_send;
 mod quick_stamps;
+mod quick_tone;
 mod quick_window;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
@@ -698,6 +700,8 @@ impl Ctl {
         }
         let acts = self.shell.on_event(e);
         self.helper_drain();
+        // The quick bar's page colour reads, as their answers come.
+        self.quick_tone_drain();
         self.apply(acts);
     }
 
@@ -2964,7 +2968,21 @@ impl Ctl {
             }
             Cmd::CardPress { what, n, text } => self.card_press(&what, n, &text),
             Cmd::CardSnapshot(path) => self.snapshot = self.card_snapshot(Path::new(&path)),
-            Cmd::QuickSnapshot(path) => self.snapshot = self.quick_snapshot(Path::new(&path)),
+            Cmd::QuickSnapshot { path, seen } => {
+                self.snapshot =
+                    self.quick_snapshot(Path::new(&path), seen.as_deref().map(Path::new));
+            }
+            Cmd::QuickBlend(b) => {
+                use crate::quick_glow::Blend;
+                self.qwin.tone.force_blend(match b.as_deref() {
+                    Some("linear") => Some(Blend::Linear),
+                    Some("srgb") => Some(Blend::Srgb),
+                    _ => None,
+                });
+                if self.qwin.shown {
+                    self.present_quick();
+                }
+            }
             Cmd::QuickDotWait(ms) => self.qdot.dot.wait = Duration::from_millis(ms),
             Cmd::MotionReduce(on) => app.global::<Motion>().set_reduce(on),
             Cmd::FaceLook(on) => {

@@ -98,6 +98,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   and get texts only once settled (`term::AGENT_SETTLE`, `quick_send::START_PROMPTS`); a restart keeps the old tab until
   the new agent took the text (`quick_glue::Restart`); never hold an emulator lock across a second `emu()`; under
   `--e2e` only stand-ins start (`quick-agent-cmd`, the custom agent's command) and no model list is read; e2e `quick-pick`.
+  Its glow is drawn in Rust under the snapshot (`quick_glow.rs`, page colour `quick_tone.rs`, e2e `quick-glow`). With
+  HDR on, DWM blends layered windows in linear light: translucent pixels look stronger on dark pages (`fb_win::advanced_color`, 2.2).
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
 - Tab sleeping (PR 10, spec 10.1): `fb-tabs/src/sleep.rs` is the policy (idle clocks, never-sleep guards), driven from

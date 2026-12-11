@@ -276,6 +276,8 @@ pub const LOGIN_COOKIE: &str = "fb_login=yes";
 /// `/whoami`'s titles.
 pub const LOGGED_IN: &str = "fb-e2e logged in";
 pub const LOGGED_OUT: &str = "fb-e2e logged out";
+/// `/tone`'s title, before its colour (`fb-e2e tone 121212`).
+pub const TONE_TITLE: &str = "fb-e2e tone";
 /// `/login`'s title.
 pub const LOGIN_DONE: &str = "fb-e2e login done";
 
@@ -298,6 +300,25 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             let logged_in = cookie.split(';').any(|c| c.trim() == LOGIN_COOKIE);
             let title = if logged_in { LOGGED_IN } else { LOGGED_OUT };
             ("200 OK", String::new(), html(title, "<p>Who am I?</p>"))
+        }
+        // A page of one colour (`bg`, six hex digits) for the quick bar's glow; with `bg2` it is three screens tall,
+        // `bg` on top and `bg2` below, so a scroll to its foot changes the colour under the bar.
+        "/tone" => {
+            let hex = |k: &str| {
+                query(path, k).filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            };
+            let bg = hex("bg").unwrap_or_else(|| "121212".to_string());
+            let body = match hex("bg2") {
+                Some(bg2) => format!(
+                    "<div style=\"height:150vh;background:#{bg}\"></div><div style=\"height:150vh;background:#{bg2}\"></div>"
+                ),
+                None => String::new(),
+            };
+            let page = format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>{TONE_TITLE} {bg}</title></head>\
+<body style=\"margin:0;background:#{bg}\">{body}</body></html>"
+            );
+            ("200 OK", String::new(), page)
         }
         "/redirect" => {
             let to = query(path, "to").unwrap_or_default();
