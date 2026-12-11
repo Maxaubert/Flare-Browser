@@ -18,6 +18,10 @@ export struct SuggestRow {
     icon: image,
     letter: string,
     tint: color,
+    // The centered bar's empty field (recent pages, then bookmarks): the section label drawn over this row ("" none),
+    // and how many labels the list draws down to this row (its own too), which push it down.
+    head: string,
+    lead: int,
 }
 
 export struct HistRow {

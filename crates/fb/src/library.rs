@@ -10,6 +10,11 @@ use fb_store::{Answer, Bookmark, BookmarkError, Bookmarks, HistoryEntry, Read, S
 
 /// How many suggestions the address bar shows at most.
 pub const SUGGESTIONS_MAX: usize = 8;
+/// How many recent pages the centered bar asks the store for when its field is empty: more than it shows, as the
+/// page in front and a page met again under another `#fragment` are left out.
+pub const RECENT_ASK: usize = SUGGESTIONS_MAX * 2 + 2;
+/// With an empty field and bookmarks to offer, the recent pages leave at least this many rows to the bookmarks.
+pub const RECENT_BOOKMARKS_MIN: usize = 2;
 /// How many rows the history page shows at most.
 pub const HISTORY_ROWS: usize = 300;
 /// The title a new folder gets.
@@ -67,6 +72,13 @@ struct Suggest {
     tabs: Vec<TabHit>,
     /// The row picked by the arrow keys (the tabs' rows first, then the records').
     selected: Option<usize>,
+    /// The centered bar's field is empty (Max, 2026-12-11: "I just see an empty search bar"): the list shows the
+    /// recent pages, then the bookmarks. Holds the page in front, which is left out.
+    recent: Option<String>,
+    /// The store's answer for the recent pages came (until then the list waits, so the rows do not jump).
+    answered: bool,
+    /// How many of `items` are recent pages (the bookmarks follow).
+    recent_n: usize,
 }
 
 impl Suggest {
@@ -303,6 +315,11 @@ impl Library {
             Answer::Failed(why) => {
                 log::warn!("the store could not answer: {why}");
                 self.error = Some(why);
+                // No recent pages: the bookmarks alone.
+                if self.suggest.recent.is_some() && self.suggest.token == token {
+                    self.suggest.answered = true;
+                    self.fill_recent();
+                }
                 // The question it failed is answered with nothing: the history page shows the error, not a blank
                 // that waits for good (audit 2026-12-07, finding 17).
                 if let Some(h) = self.history.as_mut()
@@ -323,6 +340,25 @@ impl Library {
                 let (tree, repairs) = Bookmarks::load(list);
                 self.write(repairs);
                 self.bookmarks = Some(tree);
+                self.fill_recent();
+                true
+            }
+            Answer::History(entries)
+                if self.suggest.recent.is_some() && self.suggest.token == token =>
+            {
+                self.suggest.answer = entries
+                    .into_iter()
+                    .map(|e| Suggestion {
+                        url: e.url,
+                        title: e.title,
+                        visits: e.visits,
+                        bookmarked: false,
+                        score: 0.0,
+                    })
+                    .collect();
+                self.suggest.answered = true;
+                self.suggest.selected = None;
+                self.fill_recent();
                 true
             }
             Answer::Suggest(items)
@@ -526,8 +562,12 @@ impl Library {
             self.end_suggest();
             return;
         }
-        if text == self.suggest.text {
+        if text == self.suggest.text && self.suggest.recent.is_none() {
             return;
+        }
+        // From the recent pages to matches: the recent rows go at once (they do not match the text).
+        if self.suggest.recent.take().is_some() {
+            self.suggest = Suggest::default();
         }
         let token = self.ask(Read::Suggest {
             text: text.to_string(),
@@ -541,6 +581,90 @@ impl Library {
         self.changed();
     }
 
+    /// The centered bar's field is empty: the list asks for the recent pages, newest first, and shows them with the
+    /// bookmarks after them once the store answers. `front` is the page in front, left out of both.
+    pub fn recent(&mut self, front: &str) {
+        if self.suggest.recent.as_deref() == Some(front) {
+            return;
+        }
+        let token = self.ask(Read::History {
+            text: String::new(),
+            limit: RECENT_ASK,
+        });
+        self.suggest = Suggest {
+            token,
+            recent: Some(front.to_string()),
+            ..Suggest::default()
+        };
+        self.changed();
+    }
+
+    /// The rows of the empty field's list from the store's recent pages and the bookmarks in memory: the recent pages
+    /// (one row per page, not the page in front) first, then the bookmarks not among them, [`SUGGESTIONS_MAX`] rows
+    /// in all, at least [`RECENT_BOOKMARKS_MIN`] of them bookmarks when there are some.
+    fn fill_recent(&mut self) {
+        let Some(front) = self.suggest.recent.as_deref() else {
+            return;
+        };
+        if !self.suggest.answered {
+            return;
+        }
+        let marked = |url: &str| {
+            self.bookmarks
+                .as_ref()
+                .is_some_and(|b| b.is_bookmarked(url))
+        };
+        let mut recent: Vec<Suggestion> = Vec::new();
+        for s in &self.suggest.answer {
+            if same_page(&s.url, front) || recent.iter().any(|r| same_page(&r.url, &s.url)) {
+                continue;
+            }
+            let mut s = s.clone();
+            s.bookmarked = marked(&s.url);
+            recent.push(s);
+        }
+        // The bookmarked pages in the sidebar's order (a folder's pages where the folder is).
+        let mut marks: Vec<Suggestion> = Vec::new();
+        if let Some(b) = &self.bookmarks {
+            for top in b.children(None) {
+                let pages = if top.folder {
+                    b.children(Some(top.id))
+                } else {
+                    vec![top]
+                };
+                for p in pages.into_iter().filter(|p| !p.folder) {
+                    if same_page(&p.url, front) || marks.iter().any(|m| same_page(&m.url, &p.url)) {
+                        continue;
+                    }
+                    marks.push(Suggestion {
+                        url: p.url.clone(),
+                        title: p.title.clone(),
+                        visits: 0,
+                        bookmarked: true,
+                        score: 0.0,
+                    });
+                }
+            }
+        }
+        let shown = |r: &[Suggestion], url: &str| r.iter().any(|s| same_page(&s.url, url));
+        let cap = SUGGESTIONS_MAX - RECENT_BOOKMARKS_MIN;
+        let room_for_marks = marks
+            .iter()
+            .any(|m| !shown(&recent[..recent.len().min(cap)], &m.url));
+        recent.truncate(if room_for_marks { cap } else { SUGGESTIONS_MAX });
+        marks.retain(|m| !shown(&recent, &m.url));
+        marks.truncate(SUGGESTIONS_MAX - recent.len());
+        self.suggest.recent_n = recent.len();
+        recent.extend(marks);
+        self.suggest.items = recent;
+    }
+
+    /// The empty field's list shows: how many of its rows are recent pages (the bookmarks follow). None while the
+    /// list shows matches for typed text, or no list.
+    pub fn recent_rows(&self) -> Option<usize> {
+        (self.suggesting() && self.suggest.recent.is_some()).then_some(self.suggest.recent_n)
+    }
+
     /// The list closes (the field let the keys go, Enter, Escape).
     pub fn end_suggest(&mut self) {
         if self.suggest != Suggest::default() {
@@ -552,7 +676,7 @@ impl Library {
     /// The list shows (it has rows for the text typed).
     pub fn suggesting(&self) -> bool {
         !(self.suggest.items.is_empty() && self.suggest.tabs.is_empty())
-            && !self.suggest.text.is_empty()
+            && (!self.suggest.text.is_empty() || self.suggest.recent.is_some())
     }
 
     /// The records' rows (after the open tabs' rows).
@@ -1218,5 +1342,115 @@ mod tests {
         );
         l.bookmark_act(f, &BookmarkAct::Remove).unwrap();
         assert!(l.bookmark_rows().is_empty());
+    }
+
+    fn entry(url: &str, at: i64) -> HistoryEntry {
+        HistoryEntry {
+            url: url.into(),
+            title: format!("T {url}"),
+            visits: 1,
+            last_visit: at,
+        }
+    }
+
+    fn urls(l: &Library) -> Vec<String> {
+        l.suggestions().iter().map(|s| s.url.clone()).collect()
+    }
+
+    #[test]
+    fn an_empty_field_lists_the_recent_pages_then_the_bookmarks() {
+        let mut l = loaded();
+        l.toggle_star("https://mark.example/", "Mark");
+        l.toggle_star("https://b.example/", "B");
+        l.take_ops(0);
+        l.recent("https://front.example/");
+        let (token, read) = last_read(&mut l);
+        assert_eq!(
+            read,
+            Read::History {
+                text: String::new(),
+                limit: RECENT_ASK
+            }
+        );
+        // Nothing shows until the store answers (the rows do not jump).
+        assert!(!l.suggesting());
+        assert!(l.on_answer(
+            token,
+            Answer::History(vec![
+                entry("https://front.example/", 9),
+                entry("https://a.example/", 8),
+                entry("https://a.example/#part", 7),
+                entry("https://b.example/", 6),
+            ])
+        ));
+        // Newest first, one row per page, not the page in front; then the bookmarks not listed yet.
+        assert_eq!(
+            urls(&l),
+            [
+                "https://a.example/",
+                "https://b.example/",
+                "https://mark.example/"
+            ]
+        );
+        assert_eq!(l.recent_rows(), Some(2));
+        assert!(l.suggestions()[1].bookmarked);
+        // The arrows and Enter work on them as on matches.
+        l.move_selection(1);
+        assert_eq!(l.pick(0), Some(Picked::Url("https://a.example/".into())));
+        assert_eq!(l.selected(), Some(0));
+        // Typing leaves the recent pages: the matches' question goes out and the recent rows go at once.
+        l.typed("x", 1);
+        assert!(matches!(last_read(&mut l), (_, Read::Suggest { .. })));
+        assert!(!l.suggesting());
+        assert_eq!(l.recent_rows(), None);
+        // An answer for the old recent question is no longer taken.
+        assert!(!l.on_answer(token, Answer::History(vec![entry("https://z.example/", 1)])));
+    }
+
+    #[test]
+    fn the_recent_pages_leave_room_for_bookmarks() {
+        let mut l = loaded();
+        l.toggle_star("https://m1.example/", "M1");
+        l.toggle_star("https://m2.example/", "M2");
+        l.toggle_star("https://m3.example/", "M3");
+        l.take_ops(0);
+        l.recent("");
+        let (token, _) = last_read(&mut l);
+        let many: Vec<HistoryEntry> = (0..20)
+            .map(|i| entry(&format!("https://h{i}.example/"), 100 - i))
+            .collect();
+        l.on_answer(token, Answer::History(many.clone()));
+        assert_eq!(l.suggestions().len(), SUGGESTIONS_MAX);
+        assert_eq!(
+            l.recent_rows(),
+            Some(SUGGESTIONS_MAX - RECENT_BOOKMARKS_MIN)
+        );
+        assert_eq!(urls(&l)[SUGGESTIONS_MAX - 1], "https://m2.example/");
+        // No bookmarks: the recent pages fill the list.
+        let mut l = loaded();
+        l.recent("");
+        let (token, _) = last_read(&mut l);
+        l.on_answer(token, Answer::History(many));
+        assert_eq!(l.recent_rows(), Some(SUGGESTIONS_MAX));
+    }
+
+    #[test]
+    fn a_store_that_fails_still_lists_the_bookmarks() {
+        let mut l = loaded();
+        l.toggle_star("https://mark.example/", "Mark");
+        l.take_ops(0);
+        l.recent("https://front.example/");
+        let (token, _) = last_read(&mut l);
+        l.on_answer(token, Answer::Failed("gone".into()));
+        assert_eq!(urls(&l), ["https://mark.example/"]);
+        assert_eq!(l.recent_rows(), Some(0));
+        // No history and no bookmarks: no list.
+        let mut l = loaded();
+        l.recent("");
+        let (token, _) = last_read(&mut l);
+        l.on_answer(token, Answer::History(Vec::new()));
+        assert!(!l.suggesting());
+        l.end_suggest();
+        assert_eq!(l.recent_rows(), None);
     }
 }

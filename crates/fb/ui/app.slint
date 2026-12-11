@@ -33,6 +33,11 @@ export struct LayoutFacts {
     // tools' left and right ends (in the sidebar's top on a narrow row), the window buttons' left end, the pinned buttons shown and pinned.
     side-right: length,
     tab-list-h: length,
+    // The sidebar's tab list's top, its first row's top (scrolled with the list) and its new tab row's top (under the
+    // last tab).
+    tab-list-y: length,
+    tab-rows-y: length,
+    new-tab-y: length,
     field-x: length,
     field-w: length,
     bar-folded: bool,
@@ -188,6 +193,8 @@ export component AppWindow inherits Window {
     out property <length> omni-w: omni.box-w;
     out property <length> omni-h: omni.box-h;
     out property <length> omni-rows-y: omni.rows-y;
+    // A section label's height in the centered bar's list (the empty field's "Recent" and "Bookmarks").
+    out property <length> omni-head-h: omni.head-h;
     // The toolbar field's box (logical, window coordinates), for the e2e's click on it.
     out property <length> field-x: bar.field-x;
     out property <length> field-w: bar.field-w;
@@ -391,6 +398,9 @@ export component AppWindow inherits Window {
     out property <LayoutFacts> layout-facts: {
         side-right: side.width,
         tab-list-h: side.list-h,
+        tab-list-y: side.list-y,
+        tab-rows-y: side.list-top,
+        new-tab-y: side.new-tab-y,
         field-x: bar.field-x,
         field-w: bar.field-w,
         bar-folded: bar.folded,
