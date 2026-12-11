@@ -1121,6 +1121,7 @@ pub fn records_json(shell: &Shell) -> Value {
             "bookmarked": s.bookmarked,
         })).collect::<Vec<_>>(),
         "suggest_selected": r.suggest_selected,
+        "suggest_recent": r.recent_rows,
         "tab_hits": r.tab_hits.iter().map(|t| json!({
             "id": t.id,
             "url": t.url,

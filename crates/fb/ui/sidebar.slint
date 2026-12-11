@@ -340,15 +340,25 @@ export component Sidebar inherits Rectangle {
     callback toggle();
     callback tip(string, length, length, length, length);
 
-    // Under the top, the tab list, the new tab row, the bookmarks' header and the bookmarks share the height. The
-    // bookmarks take at most 240 px, and at most 40 % of what they share with the tab list (two rows at least), so a
-    // short window keeps its tab list (audit 2026-12-06, 41).
-    property <length> shared-h: max(0px, body.height - 38px - (root.collapsed ? 0px : 30px));
+    // Under the top, the tab list (its new tab row at its end), the bookmarks' header and the bookmarks share the
+    // height. The bookmarks take at most 240 px, and at most 40 % of what they share with the tab list (two rows at
+    // least), so a short window keeps its tab list (audit 2026-12-06, 41).
+    property <length> shared-h: max(0px, body.height - (root.collapsed ? 0px : 30px));
     property <length> bm-h: root.collapsed ? 0px
         : root.bookmarks.length == 0 ? 34px
         : min(root.bookmarks.length * 28px + 6px, min(240px, max(62px, root.shared-h * 0.4)));
-    // The tab list's height, for the e2e's layout check.
+    // The tab list's height, and the new tab row's top in the window (it scrolls with the list), for the e2e.
     out property <length> list-h: list.height;
+    out property <length> new-tab-y: new-row.absolute-position.y;
+    out property <length> list-y: list.absolute-position.y;
+    // A tab opened in front at the list's end (the New tab row, Ctrl+T) with more tabs than the list shows: the list
+    // scrolls to its end, so the new tab and the New tab row under it stay in view (review of PR 54, 2026-12-11).
+    property <int> row-count: root.rows.length;
+    changed row-count => {
+        if (root.rows.length > 0 && root.rows[root.rows.length - 1].active) {
+            list.content-y = min(0px, list.height - list.content-height);
+        }
+    }
     background: Theme.side;
     // While it slides (PR 11) the full layout is cut at the sidebar's edge.
     clip: true;
@@ -382,7 +392,7 @@ export component Sidebar inherits Rectangle {
                 y: 0px;
                 width: parent.width;
                 height: max(0px, root.shared-h - root.bm-h);
-                content-height: max(self.height, root.rows.length * 32px + 4px);
+                content-height: max(self.height, root.rows.length * 32px + 32px + 4px);
                 interactive: !root.carrying;
                 for row[i] in root.rows: SideRow {
                     y: i * 32px;
@@ -399,54 +409,56 @@ export component Sidebar inherits Rectangle {
                     tab-menu(x, y) => { root.tab-menu(i, x, y); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 }
-            }
-            // The new tab row: labelled when expanded (no tooltip), a plus with a tooltip when collapsed.
-            new-row := Rectangle {
-                y: list.height;
-                width: parent.width;
-                height: 38px;
-                Rectangle {
-                    x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
-                    y: 4px;
-                    width: root.collapsed ? 32px : parent.width - 12px;
-                    height: 30px;
-                    border-radius: Theme.radius-row;
-                    background: nta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
-                    accessible-role: button;
-                    accessible-label: "New tab";
-                    accessible-action-default => { root.new-tab(); }
-                    Path {
-                        x: (root.collapsed ? (parent.width - 12px) / 2 : 10px) - self.stroke-width / 2;
-                        y: (parent.height - 12px) / 2 - self.stroke-width / 2;
-                        width: 12px + self.stroke-width;
-                        height: 12px + self.stroke-width;
-                        viewbox-width: 24;
-                        viewbox-height: 24;
-                        commands: Glyphs.plus-sidebar;
-                        fill: transparent;
-                        stroke: nta.has-hover ? Theme.text : Theme.icon;
-                        stroke-width: 2 * 12px / 24;
-                        stroke-line-cap: round;
-                    }
-                    if !root.collapsed: Text {
-                        x: 32px;
-                        height: parent.height;
-                        text: "New tab";
-                        font-family: Theme.font-ui;
-                        font-size: 12.5px;
-                        color: nta.has-hover ? Theme.text : Theme.dim;
-                        vertical-alignment: center;
-                    }
-                    nta := TouchArea {
-                        clicked => { root.new-tab(); }
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+                // The new tab row, right under the last tab (Max, 2026-12-11: "below the last tab, not at the bottom of the
+                // sidebar"): it scrolls with the tabs. Labelled when expanded (no tooltip), a plus with a tooltip when
+                // collapsed.
+                new-row := Rectangle {
+                    y: root.rows.length * 32px;
+                    width: parent.width;
+                    height: 32px;
+                    Rectangle {
+                        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
+                        y: 0px;
+                        width: root.collapsed ? 32px : parent.width - 12px;
+                        height: 30px;
+                        border-radius: Theme.radius-row;
+                        background: nta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
+                        accessible-role: button;
+                        accessible-label: "New tab";
+                        accessible-action-default => { root.new-tab(); }
+                        Path {
+                            x: (root.collapsed ? (parent.width - 12px) / 2 : 10px) - self.stroke-width / 2;
+                            y: (parent.height - 12px) / 2 - self.stroke-width / 2;
+                            width: 12px + self.stroke-width;
+                            height: 12px + self.stroke-width;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            commands: Glyphs.plus-sidebar;
+                            fill: transparent;
+                            stroke: nta.has-hover ? Theme.text : Theme.icon;
+                            stroke-width: 2 * 12px / 24;
+                            stroke-line-cap: round;
                         }
-                        changed has-hover => {
-                            if (root.collapsed && self.has-hover) {
-                                root.tip("New tab", parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
-                            } else if (!self.has-hover) {
-                                root.tip("", 0px, 0px, 0px, 0px);
+                        if !root.collapsed: Text {
+                            x: 32px;
+                            height: parent.height;
+                            text: "New tab";
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            color: nta.has-hover ? Theme.text : Theme.dim;
+                            vertical-alignment: center;
+                        }
+                        nta := TouchArea {
+                            clicked => { root.new-tab(); }
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+                            }
+                            changed has-hover => {
+                                if (root.collapsed && self.has-hover) {
+                                    root.tip("New tab", parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
+                                } else if (!self.has-hover) {
+                                    root.tip("", 0px, 0px, 0px, 0px);
+                                }
                             }
                         }
                     }
@@ -454,7 +466,7 @@ export component Sidebar inherits Rectangle {
             }
             // The bookmarks: a header with the new folder button, then the rows (scrolled when there are many).
             if !root.collapsed: Rectangle {
-                y: list.height + 38px;
+                y: list.height;
                 width: parent.width;
                 height: 30px;
                 Rectangle {
@@ -490,7 +502,7 @@ export component Sidebar inherits Rectangle {
             }
             // No bookmarks yet: one line says how to make one.
             if !root.collapsed && root.bookmarks.length == 0: Rectangle {
-                y: list.height + 68px;
+                y: list.height + 30px;
                 width: parent.width;
                 height: 34px;
                 Text {
@@ -506,7 +518,7 @@ export component Sidebar inherits Rectangle {
                 }
             }
             if !root.collapsed && root.bookmarks.length > 0: Flickable {
-                y: list.height + 68px;
+                y: list.height + 30px;
                 width: parent.width;
                 height: root.bm-h;
                 content-height: root.bookmarks.length * 28px + 6px;
