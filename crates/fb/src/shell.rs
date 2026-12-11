@@ -645,6 +645,8 @@ pub struct RecordsView {
     pub suggest_selected: Option<usize>,
     /// The open tabs that match the text in the centered bar ("Switch to tab"), first in its list (PR 13).
     pub tab_hits: Vec<TabHit>,
+    /// The centered bar's field is empty: its list is the recent pages (this many rows), then the bookmarks.
+    pub recent_rows: Option<usize>,
     /// The history page, while it is open.
     pub history: Option<HistoryPage>,
     /// The sidebar's bookmark rows.
@@ -1301,6 +1303,7 @@ impl Shell {
             suggestions: self.lib.suggestions().to_vec(),
             suggest_selected: self.lib.selected(),
             tab_hits: self.lib.tab_hits().to_vec(),
+            recent_rows: self.lib.recent_rows(),
             history: self.lib.history().cloned(),
             bookmarks: self.lib.bookmark_rows(),
             bookmark_menu: self
@@ -3700,6 +3703,13 @@ impl Shell {
         if self.internal_page().is_some() {
             self.typed_over_page = true;
         }
+        // The centered bar's field emptied: the recent pages and the bookmarks again.
+        if self.omni == Omni::Open && text.trim().is_empty() {
+            let front = self.front_address();
+            self.lib.recent(&front);
+            self.follow_overlay(Instant::now());
+            return;
+        }
         self.lib.typed(text, now);
         // The centered bar offers the open tabs that match too ("Switch to tab").
         if self.omni == Omni::Open {
@@ -3742,8 +3752,22 @@ impl Shell {
         self.close_bookmark_menu();
         self.quick = Omni::Closed;
         self.omni = Omni::Open;
+        // Its list starts with the recent pages and the bookmarks (the field holds the page's address, selected, not
+        // typed text).
+        let front = self.front_address();
+        self.lib.recent(&front);
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusOmni]
+    }
+
+    /// The address of the page in front (its committed one when there is one), left out of the recent pages.
+    fn front_address(&self) -> String {
+        let p = self.page();
+        if p.committed.is_empty() {
+            p.url.clone()
+        } else {
+            p.committed.clone()
+        }
     }
 
     /// Who takes the keys for what is in front now (see `focus_under_omni`).
@@ -5673,6 +5697,57 @@ mod tests {
         assert_eq!(s.phase(), Phase::Live);
         // Not open: Enter does nothing there.
         assert!(s.submit_omni("127.0.0.1:1/y", true).is_empty());
+    }
+
+    #[test]
+    fn the_centered_bar_opens_on_the_recent_pages_and_goes_back_to_them_when_emptied() {
+        let (mut s, fake, seen) = three();
+        s.set_clock(clock);
+        s.take_store_ops();
+        let front = s.page().url.clone();
+        s.open_omni();
+        drain(&mut s, &seen);
+        let (token, read) = last_read(&mut s);
+        assert_eq!(
+            read,
+            Read::History {
+                text: String::new(),
+                limit: crate::library::RECENT_ASK
+            }
+        );
+        let entry = |u: &str| fb_store::HistoryEntry {
+            url: u.into(),
+            title: u.into(),
+            visits: 1,
+            last_visit: 1,
+        };
+        s.on_store(
+            token,
+            fb_store::Answer::History(vec![entry(&front), entry("http://127.0.0.1:1/old")]),
+        );
+        // The page in front is left out; the row is offered under "Recent".
+        let r = s.records();
+        assert_eq!(r.recent_rows, Some(1));
+        assert_eq!(r.suggestions.len(), 1);
+        assert_eq!(r.suggestions[0].url, "http://127.0.0.1:1/old");
+        // Down and Enter open it.
+        s.suggest_move(1);
+        s.submit_omni(&front, false);
+        assert_eq!(
+            navigations(&fake).last().map(String::as_str),
+            Some("http://127.0.0.1:1/old")
+        );
+        // Typed text then an emptied field: the recent pages are asked for again.
+        s.open_omni();
+        s.address_typed("x");
+        assert!(matches!(last_read(&mut s).1, Read::Suggest { .. }));
+        s.address_typed("");
+        assert!(matches!(last_read(&mut s).1, Read::History { .. }));
+        // The toolbar's own field (no centered bar) gets no recent pages.
+        s.close_omni(false);
+        s.address_typed("");
+        assert!(s.take_store_ops().is_empty());
+        assert_eq!(s.records().recent_rows, None);
     }
 
     #[test]

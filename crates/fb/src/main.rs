@@ -346,6 +346,9 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
     let mut v = serde_json::json!({
         "side_right": f.side_right,
         "tab_list_h": f.tab_list_h,
+        "tab_list_y": f.tab_list_y,
+        "tab_rows_y": f.tab_rows_y,
+        "new_tab_y": f.new_tab_y,
         "field_x": f.field_x,
         "field_w": f.field_w,
         "bar_folded": f.bar_folded,
@@ -1444,11 +1447,24 @@ impl Ctl {
                     .iter()
                     .map(|s| (s.url.as_str(), s.title.as_str(), s.bookmarked, false)),
             );
+        // The centered bar's empty field: "Recent" over the recent pages, "Bookmarks" over the bookmarks after them.
+        let head = |i: usize| match v.recent_rows {
+            Some(n) if i == 0 && n > 0 => "Recent",
+            Some(n) if i == n => "Bookmarks",
+            _ => "",
+        };
+        let mut lead = 0;
         let suggestions: Vec<SuggestRow> = rows
             .enumerate()
             .map(|(i, (url, title, bookmarked, tab))| {
                 let mark = self.site_mark(url, title);
+                let head = head(i);
+                if !head.is_empty() {
+                    lead += 1;
+                }
                 SuggestRow {
+                    head: head.into(),
+                    lead,
                     title: title.into(),
                     url: url.into(),
                     bookmarked,
@@ -2647,9 +2663,14 @@ impl Ctl {
             Cmd::ClickSuggestion(i) => {
                 // The centered bar's rows while it is open (PR 13), else the toolbar field's list.
                 let (x, y) = if app.get_omni_open() {
+                    // A row sits under the section labels above it (the empty field's list).
+                    let lead = self.shown.suggestions.get(i).map_or(0, |r| r.lead);
                     (
                         app.get_omni_x() + 60.0,
-                        app.get_omni_rows_y() + 44.0 * i as f32 + 22.0,
+                        app.get_omni_rows_y()
+                            + 44.0 * i as f32
+                            + app.get_omni_head_h() * lead as f32
+                            + 22.0,
                     )
                 } else {
                     (
