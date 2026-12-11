@@ -31,8 +31,13 @@ export global QuickLook {
     // The ring's colours where its parts meet (the corner arcs' SVGs end in the same colours).
     out property <color> left: #ffa64a;
     out property <color> right: #a964ff;
-    // The soft glow's tint.
-    out property <color> glow: #7a6cff;
+    // The soft glow (quick/glow.png, made by tools/quick-glow/make.py with the same numbers): how far it reaches out
+    // from the pill's edge, how far down it is moved, and its picture's pixels per logical px. Its reach plus its drop
+    // stays under `foot`, its reach under `side` and its reach less its drop under `top`, so it fades out inside the
+    // window and is never cut by the window's edge.
+    out property <length> glow-reach: 18px;
+    out property <length> glow-drop: 6px;
+    out property <int> glow-scale: 4;
     // The pickers' drop-up menus: a row's height, the most rows shown before the list scrolls, the menu's width, and
     // how far the pill rises for the restart line under it.
     out property <length> row-h: 30px;
@@ -281,20 +286,38 @@ export component QuickBar inherits Rectangle {
     property <length> mid-x: root.width / 2;
     property <length> foot-y: root.height - QuickLook.foot - (root.note-on ? QuickLook.note-lift : 0px);
 
-    // The soft purple glow under the pill, drawn as layers (the software renderer draws no blur).
-    for layer[i] in [
-        { grow: 2px, drop: 4px, alpha: 0.10 },
-        { grow: 5px, drop: 7px, alpha: 0.07 },
-        { grow: 9px, drop: 10px, alpha: 0.05 },
-        { grow: 14px, drop: 13px, alpha: 0.035 },
-        { grow: 20px, drop: 15px, alpha: 0.02 },
-    ]: Rectangle {
-        x: pill.x - layer.grow;
-        y: pill.y - layer.grow + layer.drop;
-        width: pill.width + layer.grow * 2;
-        height: pill.height + layer.grow * 2;
-        border-radius: QuickLook.h / 2 + layer.grow;
-        background: QuickLook.glow.with-alpha(layer.alpha * root.pill-opacity * (1 - root.dot-lit));
+    // The soft purple glow under the pill: one picture of the glow around a dot (the software renderer draws no blur),
+    // cut at its middle column and row into nine pieces, the middle ones stretched to the pill's size. Its alpha falls
+    // from the pill's edge on a smooth curve with no slope at either end, so no band and no edge shows, in a greyed
+    // violet (Max, 2026-12-11: "the glow ... is too harsh on dark bgs ... i'd like the gradient or fade glow to be
+    // more gradual"). One picture, not layers: the renderer rounds each blend down, so many thin layers lost their
+    // tint. Each piece's edges are whole device pixels shared with the next piece, so no seam shows.
+    property <int> glow-mid: round((QuickLook.h / 2 + QuickLook.glow-reach) / 1px * QuickLook.glow-scale);
+    property <length> glow-x0: Px.snap(pill.x - QuickLook.glow-reach);
+    property <length> glow-x1: Px.snap(pill.x + QuickLook.h / 2);
+    property <length> glow-x2: Px.snap(pill.x + pill.width - QuickLook.h / 2);
+    property <length> glow-x3: Px.snap(pill.x + pill.width + QuickLook.glow-reach);
+    property <length> glow-y0: Px.snap(pill.y - QuickLook.glow-reach + QuickLook.glow-drop);
+    property <length> glow-y1: Px.snap(pill.y + QuickLook.h / 2 + QuickLook.glow-drop);
+    property <length> glow-y2: Px.snap(pill.y + pill.height - QuickLook.h / 2 + QuickLook.glow-drop);
+    property <length> glow-y3: Px.snap(pill.y + pill.height + QuickLook.glow-reach + QuickLook.glow-drop);
+    Rectangle {
+        opacity: root.pill-opacity * (1 - root.dot-lit);
+        visible: self.opacity > 0;
+        for i in 9: Image {
+            property <int> gc: mod(i, 3);
+            property <int> gr: floor(i / 3);
+            x: self.gc == 0 ? root.glow-x0 : self.gc == 1 ? root.glow-x1 : root.glow-x2;
+            y: self.gr == 0 ? root.glow-y0 : self.gr == 1 ? root.glow-y1 : root.glow-y2;
+            width: (self.gc == 0 ? root.glow-x1 : self.gc == 1 ? root.glow-x2 : root.glow-x3) - self.x;
+            height: (self.gr == 0 ? root.glow-y1 : self.gr == 1 ? root.glow-y2 : root.glow-y3) - self.y;
+            source: @image-url("quick/glow.png");
+            source-clip-x: self.gc == 0 ? 0 : self.gc == 1 ? root.glow-mid : root.glow-mid + 1;
+            source-clip-y: self.gr == 0 ? 0 : self.gr == 1 ? root.glow-mid : root.glow-mid + 1;
+            source-clip-width: self.gc == 1 ? 1 : root.glow-mid;
+            source-clip-height: self.gr == 1 ? 1 : root.glow-mid;
+            image-fit: fill;
+        }
     }
     pill := Rectangle {
         width: Px.snap(root.pill-w);
