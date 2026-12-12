@@ -4,6 +4,7 @@
 //! Object, the clipboard write, the shell open, the end of the Windows session and the memory of processes.
 
 pub mod atomic;
+pub mod child_order;
 pub mod clipboard;
 pub mod debounce;
 pub mod dwm;

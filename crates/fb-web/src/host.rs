@@ -62,7 +62,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetClassNameW, GetParent, GetWindowRect,
+    EnumChildWindows, GetClassNameW, GetParent, GetWindowRect, GetWindowThreadProcessId, HWND_TOP,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
 };
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
@@ -380,6 +381,41 @@ fn from_rect(r: RECT) -> PhysRect {
         w: r.right - r.left,
         h: r.bottom - r.top,
     }
+}
+
+/// How far (pixels, per edge) an overlay view's window may be from the view's box and still be its window.
+const OVERLAY_SLACK: i32 = 2;
+
+/// Pure: for each shown overlay box, the index of the child window that is its window: the exact box, else the
+/// nearest one within [`OVERLAY_SLACK`] per edge. One window per overlay, never one window twice. The answer: the
+/// picked indices, and the overlay boxes that have none.
+fn overlay_windows(shown: &[PhysRect], children: &[PhysRect]) -> (Vec<usize>, Vec<PhysRect>) {
+    let gap = |a: &PhysRect, b: &PhysRect| {
+        [
+            (a.x - b.x).abs(),
+            (a.y - b.y).abs(),
+            (a.right() - b.right()).abs(),
+            (a.bottom() - b.bottom()).abs(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+    };
+    let (mut picked, mut missed) = (Vec::new(), Vec::new());
+    for s in shown {
+        let best = children
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !picked.contains(i))
+            .map(|(i, c)| (gap(s, c), i))
+            .filter(|(g, _)| *g <= OVERLAY_SLACK)
+            .min();
+        match best {
+            Some((_, i)) => picked.push(i),
+            None => missed.push(*s),
+        }
+    }
+    (picked, missed)
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -999,6 +1035,7 @@ impl WebHost {
                 };
                 view.creating = false;
                 Self::go_live(view, live, self.low_memory_hidden && slot.is_page());
+                self.raise_overlays();
                 ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
             }
             Err(why) => {
@@ -1525,9 +1562,17 @@ impl WebHost {
     }
 
     fn child_windows(&self) -> Vec<(String, PhysRect)> {
+        self.child_window_handles()
+            .into_iter()
+            .map(|(_, class, r)| (class, r))
+            .collect()
+    }
+
+    /// The parent's own child windows (the views' windows): handle, class name and box in the parent's client pixels.
+    fn child_window_handles(&self) -> Vec<(HWND, String, PhysRect)> {
         struct Acc {
             parent: HWND,
-            out: Vec<(String, PhysRect)>,
+            out: Vec<(HWND, String, PhysRect)>,
         }
         unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
             // SAFETY: `lparam` is the `&mut Acc` passed below, alive for the whole enumeration on
@@ -1552,6 +1597,7 @@ impl WebHost {
                         let _ = ScreenToClient(acc.parent, &mut tl);
                         let _ = ScreenToClient(acc.parent, &mut br);
                         acc.out.push((
+                            hwnd,
                             class,
                             from_rect(RECT {
                                 left: tl.x,
@@ -1580,6 +1626,55 @@ impl WebHost {
         acc.out
     }
 
+    /// Every shown overlay view's window goes to the top of the parent's child windows (PR 16). A view's window
+    /// is placed where Windows puts it when it is made or shown, which can be under the page's: the page then
+    /// covers the toolbar popup wherever the compositor draws windows in their order (measured on the CI's
+    /// software renderer: the popup open, its box 100 % the page). The view's window is the child window with
+    /// the view's box, or the nearest within [`OVERLAY_SLACK`] pixels per edge (the controller rounds, and a new
+    /// box may not be applied yet). A shown overlay with no such window is logged with the child windows, next to
+    /// the app's "toolbar popup" lines, so a miss on the person's PC is seen.
+    fn raise_overlays(&self) {
+        let shown: Vec<PhysRect> = self
+            .state
+            .views
+            .iter()
+            .filter(|(slot, v)| !slot.is_page() && v.visible && v.live.is_some())
+            .map(|(_, v)| v.bounds)
+            .collect();
+        if shown.is_empty() {
+            return;
+        }
+        let children = self.child_window_handles();
+        let boxes: Vec<PhysRect> = children.iter().map(|(_, _, r)| *r).collect();
+        let (picked, missed) = overlay_windows(&shown, &boxes);
+        if !missed.is_empty() {
+            let list = children
+                .iter()
+                .map(|(_, class, r)| format!("{class} {},{} {}x{}", r.x, r.y, r.w, r.h))
+                .collect::<Vec<_>>()
+                .join(", ");
+            log::info!(
+                "toolbar popup: no child window has the overlay's box {missed:?}, nothing raised for it; \
+                 children: {list}"
+            );
+        }
+        // SAFETY: a plain read of this process's id.
+        let me = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+        for i in picked {
+            let hwnd = children[i].0;
+            let mut pid = 0u32;
+            // SAFETY: a plain read on a child window of our own parent, just enumerated; `pid` is a valid out value.
+            let _ = unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+            let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+            // A window of another process (the engine's) is moved without waiting for it: a hung renderer never
+            // blocks this thread.
+            if pid != me {
+                flags |= SWP_ASYNCWINDOWPOS;
+            }
+            // SAFETY: a child window of our own parent, just enumerated; only its z-order changes.
+            let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, flags) };
+        }
+    }
     /// Closes the slot's view and frees its controller; the browser environment stays.
     fn drop_view(&mut self, slot: &Slot) {
         self.cancel_downloads(Some(slot));
@@ -1971,6 +2066,7 @@ impl WebBackend for WebHost {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetBounds(to_rect(bounds)) };
         }
+        self.raise_overlays();
     }
 
     fn parent_moved(&mut self) {
@@ -1990,6 +2086,7 @@ impl WebBackend for WebHost {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetIsVisible(visible) };
         }
+        self.raise_overlays();
     }
 
     fn set_background(&mut self, tab: &str, background: bool) {
@@ -2577,6 +2674,40 @@ mod tests {
             WebEvent::DownloadProgress { id, state, .. } => Some((*id, *state)),
             _ => None,
         }
+    }
+
+    fn pr(x: i32, y: i32, w: i32, h: i32) -> PhysRect {
+        PhysRect { x, y, w, h }
+    }
+
+    #[test]
+    fn an_overlay_finds_its_window_by_box_within_two_pixels() {
+        let page = pr(0, 36, 800, 500);
+        let popup = pr(600, 40, 300, 400);
+        // Exact.
+        assert_eq!(
+            overlay_windows(&[popup], &[page, popup]),
+            (vec![1], Vec::new())
+        );
+        // One pixel off (rounding): still its window; the nearest wins over a farther one.
+        assert_eq!(
+            overlay_windows(
+                &[popup],
+                &[page, pr(601, 40, 300, 401), pr(602, 40, 300, 400)]
+            ),
+            (vec![1], Vec::new())
+        );
+        // Too far, or none: missed, nothing raised.
+        assert_eq!(
+            overlay_windows(&[popup], &[page, pr(610, 40, 300, 400)]),
+            (Vec::new(), vec![popup])
+        );
+        assert_eq!(overlay_windows(&[popup], &[]), (Vec::new(), vec![popup]));
+        // Two overlays with the same box take two windows, never one twice.
+        assert_eq!(
+            overlay_windows(&[popup, popup], &[popup, popup]),
+            (vec![0, 1], Vec::new())
+        );
     }
 
     #[test]

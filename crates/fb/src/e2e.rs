@@ -172,6 +172,11 @@ pub enum Cmd {
     ExtOptions(usize),
     /// A left click through the window on the extension button at `index` (where the bar draws it).
     ExtAction(usize),
+    /// The pointer moved onto the extension button at `index`, resting there (its tooltip comes), no click (PR 16).
+    ExtHover(usize),
+    /// The toolbar's Back (`"which": "back"`) or Forward button: the code its callback runs (`Shell::go`, then the
+    /// window's acts), not a click (a Slint callback cannot be called from inside a command) (PR 16).
+    NavButton(bool),
     /// A key in the extension popup's view (`"key": "esc"`), through the engine's key path.
     PopupKey(Key),
     /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
@@ -337,6 +342,12 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "ext-remove" => Cmd::ExtRemove(index("index")?),
         "ext-options" => Cmd::ExtOptions(index("index")?),
         "ext-action" => Cmd::ExtAction(index("index")?),
+        "ext-hover" => Cmd::ExtHover(index("index")?),
+        "nav-button" => Cmd::NavButton(match v["which"].as_str()? {
+            "back" => true,
+            "forward" => false,
+            _ => return None,
+        }),
         "popup-key" => Cmd::PopupKey(parse_key(v["key"].as_str()?)?),
         "term-dock" => Cmd::TermDock(match v["place"].as_str()? {
             "right" => 0,
@@ -602,6 +613,8 @@ pub struct UiFacts {
     /// The address row's right end, and the "Get extensions" button's box (PR 11).
     pub bar_right: f32,
     pub ext_get_btn: [f32; 4],
+    /// The toolbar's tooltip: shown, and the text asked for (none: no rest under way) (PR 16).
+    pub tip: (bool, Option<String>),
     /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
     /// (1: fully shown), its box and its first row's top (logical pixels, window coordinates).
     pub omni_drawn: bool,
@@ -874,6 +887,10 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
             "page": page_json(shell.popup()),
         })),
         "popup_probe": probe_json(popup_probe.as_ref()),
+        // Each open and close of the toolbar popup with its reason (PR 16).
+        "popup_log": shell.popup_log(),
+        "tip_over_page": shell.tip_shown(),
+        "tip": {"shown": ui.tip.0, "want": ui.tip.1},
     })
 }
 
@@ -957,6 +974,8 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "scale": ui.scale,
     });
     let view = shell.view();
+    // The internal page up over the tab's page, by its label (PR 16), or null.
+    v["internal_page"] = json!(shell.internal_page().map(crate::shell::InternalPage::label));
     v["bar"] = json!({
         "address": view.address,
         "security": view.security.word(),

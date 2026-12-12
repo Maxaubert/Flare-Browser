@@ -164,7 +164,8 @@ pub enum WebEvent {
         why: String,
         missing_runtime: bool,
     },
-    /// A navigation began (allowed ones only). `nav` is the browser's number for it; a redirect has its own.
+    /// A navigation began (allowed ones only), or one of its HTTP redirects. `nav` is the browser's number for it; a
+    /// redirect raises this again with the same number (WebView2's "Navigation events" page).
     Loading {
         tab: String,
         url: String,

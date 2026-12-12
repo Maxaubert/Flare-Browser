@@ -755,6 +755,309 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// Clicks the first toolbar button and checks that its popup opens, is still open 1.5 s later and has content.
+/// The answer is the popup's log (its opens and closes with their reasons). On a failure the log is in the error.
+fn popup_stays(run: &mut Run, what: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    let opened = run.wait_for(
+        &format!("the popup ({what})"),
+        Duration::from_secs(30),
+        |s| {
+            let x = &s["extensions"];
+            !x["popup_probe"].is_null() && x["popup"]["page"]["loaded"].as_u64().unwrap_or(0) >= 1
+        },
+    );
+    let opened = opened.map_err(|e| {
+        let log = run
+            .state()
+            .map(|s| s["extensions"]["popup_log"].clone())
+            .unwrap_or_default();
+        format!("{e}; the popup's log: {log}")
+    })?;
+    println!(
+        "  {what}: the popup opened at {}",
+        opened["extensions"]["popup"]["page"]["url"]
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = run.state().unwrap_or_default();
+    let log = s["extensions"]["popup_log"].clone();
+    if s["extensions"]["popup"].is_null() || s["extensions"]["popup_probe"].is_null() {
+        return Err(format!(
+            "{what}: the popup closed by itself after the click; its log: {log}"
+        ));
+    }
+    if s["extensions"]["popup_probe"]["visible"] == false {
+        return Err(format!("{what}: the popup's view is open but not shown"));
+    }
+    let text = run.script_until(
+        true,
+        "the popup's content",
+        "document.body ? document.body.innerText.trim().length : 0",
+        Duration::from_secs(10),
+        |v| v.as_u64().unwrap_or(0) > 0,
+    )?;
+    println!(
+        "  {what}: 1.5 s after the click it is still open, with {text} characters; log: {log}"
+    );
+    Ok(log)
+}
+
+/// `ext-upgrade-popup` (PR 16, Max's Bitwarden): an extension installed and pinned by an older build (`--old-exe`,
+/// else this one) on a profile, and the build under test started on that profile: its toolbar button opens the
+/// popup, which stays open with content. With `--store-id` the extension is the real store's (network, by hand).
+pub fn upgrade_popup(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let old = ctx.old_exe.clone().unwrap_or_else(|| ctx.exe.clone());
+    let mut flags: Vec<OsString> = Vec::new();
+    if ctx.store_id.is_some() {
+        flags.push("--ext-store-endpoint".into());
+        flags.push(fb_ext::store::UPDATE_ENDPOINT.into());
+    }
+    let url = format!("{}/ext-page", ctx.base);
+    let profile = tempfile::Builder::new()
+        .prefix("fb-e2e-")
+        .tempdir()
+        .map_err(|e| format!("a profile folder: {e}"))?;
+    let mut first = Run::start_exe(ctx, &old, &url, &flags, profile)?;
+    first.wait_for("the page (first build)", Duration::from_secs(45), |s| {
+        s["extensions"]["settle"] == "done" && s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    let e = match &ctx.store_id {
+        Some(id) => install_any(&mut first, id)?,
+        None => install(&mut first, &ext.path().to_string_lossy())?,
+    };
+    println!("  installed by {} ({})", old.display(), e["name"]);
+    if ctx.store_id.is_some() {
+        // A real extension may open its welcome tab after the install; it is part of the profile Max has.
+        let _ = first.wait_for("a welcome tab", Duration::from_secs(8), |s| {
+            s["tabs"].as_array().is_some_and(|t| t.len() > 1)
+        });
+    }
+    let s = first.wait_for("its button (first build)", Duration::from_secs(10), |s| {
+        s["extensions"]["buttons"]
+            .as_array()
+            .is_some_and(|b| b.len() == 1)
+    })?;
+    if s["extensions"]["entries"][0]["pinned"] != true {
+        return Err("the first build did not pin it".into());
+    }
+    first.quit()?;
+    let profile = first.take_profile()?;
+    drop(first);
+
+    // On a hidden desktop the build under test takes the keys for real, as on Max's screen.
+    if ctx.hidden_desktop {
+        flags.push("--e2e-focus".into());
+    }
+    let green = format!("{}/green", ctx.base);
+    let mut run = Run::start_on(ctx, &green, &flags, profile)?;
+    let s = run.wait_for("the page (this build)", Duration::from_secs(45), |s| {
+        s["extensions"]["settle"] == "done"
+            && s["title"] == "fb-e2e green"
+            && s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    check_park(&s)?;
+    let s = run.wait_for("its button (this build)", Duration::from_secs(10), |s| {
+        s["extensions"]["buttons"]
+            .as_array()
+            .is_some_and(|b| b.len() == 1)
+    })?;
+    println!(
+        "  this build: entry {}, button {}",
+        s["extensions"]["entries"][0], s["extensions"]["buttons"][0]
+    );
+    // The restored session's tabs come back too (a welcome tab of the first run): the green page is in front.
+    let s = run.state().unwrap_or_default();
+    println!(
+        "  this build's tabs: {}",
+        s["tabs"].as_array().map_or(0, Vec::len)
+    );
+    popup_stays(&mut run, "after the upgrade")?;
+    popup_drawn(&mut run)?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    // A second open is the same, with the pointer resting on the button first.
+    hover_then_click(&mut run)?;
+    run.quit()
+}
+
+/// Installs whatever `text` names through the extensions page (no check of the permissions), and waits until the
+/// engine has it. The answer is its entry.
+fn install_any(run: &mut Run, text: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-install", "text": text}))?;
+    let s = run.wait_for("the install prompt", Duration::from_secs(90), |s| {
+        !s["extensions"]["prompt"].is_null() || s["extensions"]["message"]["error"] == true
+    })?;
+    if s["extensions"]["prompt"].is_null() {
+        return Err(format!("no prompt: {}", s["extensions"]["message"]["text"]));
+    }
+    run.cmd(json!({"do": "ext-confirm", "yes": true}))?;
+    let s = run.wait_for("the engine's copy", Duration::from_secs(60), |s| {
+        let x = &s["extensions"];
+        (x["entries"][0]["engine_id"].is_string() && x["busy"] == false)
+            || x["message"]["error"] == true
+    })?;
+    if s["extensions"]["message"]["error"] == true {
+        return Err(format!(
+            "the install failed: {}",
+            s["extensions"]["message"]["text"]
+        ));
+    }
+    run.cmd(json!({"do": "ext-close"}))?;
+    Ok(s["extensions"]["entries"][0].clone())
+}
+
+/// `ext-popup-focus` (PR 16, on a hidden desktop only): with the window taking the keys for real, as on Max's
+/// screen (`--e2e-focus`), a click on the toolbar button opens the popup, the popup takes the keys, and it stays
+/// open with content. A plain e2e run never moves the keys (its parked window must not be activated), so this is
+/// the only run that sees what the popup's focus does.
+pub fn popup_focus(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let mut flags = vec![OsString::from("--e2e-focus")];
+    if ctx.store_id.is_some() {
+        flags.push("--ext-store-endpoint".into());
+        flags.push(fb_ext::store::UPDATE_ENDPOINT.into());
+    }
+    let mut run = start(ctx, &flags)?;
+    match &ctx.store_id {
+        Some(id) => {
+            install_any(&mut run, id)?;
+            // A real extension may open its welcome tab after the install: the click comes after it.
+            let _ = run.wait_for("a welcome tab", Duration::from_secs(8), |s| {
+                s["tabs"].as_array().is_some_and(|t| t.len() > 1)
+            });
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        None => {
+            install(&mut run, &ext.path().to_string_lossy())?;
+        }
+    }
+    run.wait_for("the extension's button", Duration::from_secs(10), |s| {
+        s["extensions"]["buttons"]
+            .as_array()
+            .is_some_and(|b| b.len() == 1)
+    })?;
+    // The front page is one strong colour, so the window's real pixels tell whether the popup is drawn over it.
+    let green = format!("{}/green", ctx.base);
+    run.script(false, &format!("location.href = {green:?}; 'going'"))?;
+    run.wait_for("the green page", Duration::from_secs(30), |s| {
+        s["title"] == "fb-e2e green" && s["loading"] != true
+    })?;
+    let page_focus = run.script(false, "document.hasFocus()")?;
+    println!("  before the click the page has the keys: {page_focus}");
+    popup_stays(&mut run, "with real focus")?;
+    popup_drawn(&mut run)?;
+    let focused = run.script(true, "document.hasFocus()")?;
+    if focused != true {
+        return Err(format!("the popup does not have the keys ({focused})"));
+    }
+    println!("  the popup has the keys");
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    hover_then_click(&mut run)?;
+    run.quit()
+}
+
+/// The open popup is really drawn: the window's pixels (`PrintWindow`, the views included) in the popup's box are
+/// not the green page's under it, for a whole second.
+fn popup_drawn(run: &mut Run) -> Result<(), String> {
+    let s = run.state().ok_or("no state")?;
+    let b = &s["extensions"]["popup_probe"]["bounds"];
+    let n = |v: &Value| i32::try_from(v.as_i64().unwrap_or(0)).unwrap_or(0);
+    let area = crate::frames::Area {
+        x: n(&b[0]),
+        y: n(&b[1]),
+        w: n(&b[2]),
+        h: n(&b[3]),
+        skip: (0, 0),
+    };
+    if area.w <= 0 || area.h <= 0 {
+        return Err(format!("the popup has no box: {b}"));
+    }
+    let rec = crate::frames::Recorder::start(run.hwnd()?, area, [0x1f, 0xa0, 0x40]);
+    std::thread::sleep(Duration::from_millis(1000));
+    let frames = rec.finish()?;
+    if frames.is_empty() {
+        return Err("no frame of the window was read".into());
+    }
+    let worst = frames.iter().map(|f| f.page_share).fold(0.0f64, f64::max);
+    println!(
+        "  the popup's box in {} frames of the window: at most {:.0} % the page's green",
+        frames.len(),
+        worst * 100.0
+    );
+    let children = fb_win::child_order::children(run.hwnd()?);
+    let order = fb_win::child_order::describe(&children);
+    println!("  the window's child windows, top first: {order}");
+    // The popup's window is above the page's in the z-order (PR 16): a compositor that draws child windows in
+    // their order (the CI's software renderer) shows the page over a popup that is under it.
+    // The runner is not DPI-aware, so the window boxes may come scaled: the page's window is the widest shown
+    // child, and its width against the page's box gives the scale.
+    let page = &s["probe"]["bounds"];
+    let page_at = children
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.visible)
+        .max_by_key(|(_, c)| c.rect.2)
+        .map(|(i, _)| i);
+    let scale = page_at.map_or(1.0, |i| {
+        f64::from(n(&page[2])) / f64::from(children[i].rect.2.max(1))
+    });
+    let near = |a: i32, want: i32| (f64::from(a) * scale - f64::from(want)).abs() <= 3.0 * scale;
+    let popup_at = children.iter().enumerate().position(|(i, c)| {
+        Some(i) != page_at && c.visible && near(c.rect.2, n(&b[2])) && near(c.rect.3, n(&b[3]))
+    });
+    match (popup_at, page_at) {
+        (Some(p), Some(g)) if p < g => {}
+        _ => {
+            return Err(format!(
+                "the popup's window is not above the page's (popup at {popup_at:?}, page at {page_at:?}); child \
+                 windows, top first: {order}"
+            ));
+        }
+    }
+    if worst > 0.5 {
+        return Err(format!(
+            "the popup is open but the page shows in its box ({:.0} % green, mean {:?}); child windows, top first: \
+             {order}",
+            worst * 100.0,
+            frames.last().map(|f| f.mean)
+        ));
+    }
+    Ok(())
+}
+
+/// The pointer rests on the button until its tooltip shows (as a person's does before a click), then the click:
+/// the popup opens and stays.
+fn hover_then_click(run: &mut Run) -> Result<(), String> {
+    run.cmd(json!({"do": "ext-hover", "index": 0}))?;
+    run.wait_for(
+        "the button's tooltip over the page",
+        Duration::from_secs(5),
+        |s| s["extensions"]["tip_over_page"] == true,
+    )?;
+    println!("  the pointer rested on the button: its tooltip shows over the page");
+    popup_stays(run, "after the tooltip")?;
+    popup_drawn(run)?;
+    // The pointer stays on the button after the click, past the tooltip's wait, as a person's does.
+    run.cmd(json!({"do": "ext-hover", "index": 0}))?;
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = run.state().unwrap_or_default();
+    let p = &s["extensions"]["popup"];
+    if p.is_null() || s["extensions"]["popup_probe"]["visible"] != true {
+        return Err(format!(
+            "the popup closed while the pointer rested on its button; log: {}",
+            s["extensions"]["popup_log"]
+        ));
+    }
+    if s["extensions"]["tip_over_page"] == true {
+        return Err("a tooltip showed over the open popup".into());
+    }
+    println!(
+        "  the pointer rests on the button after the click: the popup stays, no tooltip over it"
+    );
+    Ok(())
+}
+
 /// `ext-options-reinstall`.
 pub fn options_reinstall(ctx: &Ctx) -> Result<(), String> {
     let ext = fixture()?;

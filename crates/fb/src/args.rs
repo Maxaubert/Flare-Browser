@@ -59,6 +59,8 @@ pub struct Args {
     pub switches_off: Vec<String>,
     /// `--ram-baseline`: a stock WebView2 (no switches, no low memory target, no sleeping).
     pub ram_baseline: bool,
+    /// `--e2e-focus`: the e2e window takes the keys for real (only on a hidden desktop, PR 16).
+    pub e2e_focus: bool,
     /// The address or search text the person gave, as typed.
     pub url: Option<String>,
     /// Flags that were not understood (logged, never fatal).
@@ -79,6 +81,8 @@ impl Args {
                 out.no_request_filter = true;
             } else if a == "--ram-baseline" {
                 out.ram_baseline = true;
+            } else if a == "--e2e-focus" {
+                out.e2e_focus = true;
             } else if a == "--sleep-after-ms" || a == "--discard-after-ms" {
                 if let Some(ms) = it
                     .next_if(|d| !d.starts_with('-'))
@@ -233,6 +237,12 @@ impl Args {
                 || self.discard_after_ms.is_some()
                 || !self.switches_off.is_empty()
                 || self.ram_baseline)
+    }
+
+    /// `--e2e-focus` asks for the window to take the keys for real: only in the e2e mode on a profile of its own
+    /// (the start also checks that the window is on a hidden desktop).
+    pub fn focus_mode(&self) -> bool {
+        self.probe_allowed() && self.e2e_focus
     }
 
     fn probe_allowed(&self) -> bool {
