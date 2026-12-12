@@ -187,6 +187,18 @@ var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; 
         "fb-e2e tall",
         "<p id=\"top\">A tall page for the sleep test's scroll position.</p><div style=\"height:6000px\"></div><p>The end.</p>",
     ),
+    // Two pages filled with one strong colour each (PR 15): a frame that shows anything else in the page area while
+    // the centered bar opens (the window's ground, a page from before) is seen at once.
+    (
+        "/green",
+        "fb-e2e green",
+        "<style>html,body{margin:0;height:100%;background:#1fa040}</style><p>A green page.</p>",
+    ),
+    (
+        "/magenta",
+        "fb-e2e magenta",
+        "<style>html,body{margin:0;height:100%;background:#c0208c}</style><p>A magenta page.</p>",
+    ),
     (
         "/auto-popup",
         "fb-e2e auto popup",

@@ -213,6 +213,8 @@ export component AppWindow inherits Window {
     in property <bool> show-still;
     in property <image> still;
     in property <bool> has-still;
+    // Counts the redraws of the page area asked for after the view hid (PR 15).
+    in property <int> still-repaint;
     // The opacity of the page shown over the page area now (its entrance fades it in; 0 when none is open), for the
     // e2e's shots: a shot is taken once it is 1.
     out property <float> page-opacity: history.visible ? history.opacity
@@ -544,6 +546,14 @@ export component AppWindow inherits Window {
                         height: parent.height;
                         source: root.still;
                         image-fit: fill;
+                    }
+                    // Draws the page area again (PR 15): the page's view hides in another process, a moment after
+                    // it is told to, and the window draws nothing under a view that still shows. Each change of
+                    // `still-repaint` in the moments after the hide draws the still there again; it is never seen.
+                    if root.show-still: Rectangle {
+                        width: parent.width;
+                        height: parent.height;
+                        background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;
                     }
                     history := HistoryPage {
                         width: parent.width;

@@ -1,5 +1,6 @@
 // The centered address bar (PR 13, Max's ask of 2026-12-05, after Zen's): Ctrl+L opens it in the middle of the
-// window, in its upper third, raised over the page with a soft shadow; the page area dims behind it. It opens with
+// window, its top 35 % down (PR 15; raised on a short window so its fullest list fits), raised over the page with a
+// soft shadow; the page area dims behind it. It opens with
 // the page's address selected. Its list holds the open tabs that match ("Switch to tab"), then the history and the
 // bookmarks, each with its site's mark. Up and down pick a row, Enter goes, Escape or a click outside closes it.
 // A click on the toolbar's own field types there (no centered bar).
@@ -19,6 +20,13 @@ export global OmniLook {
     out property <length> row-h: 44px;
     // The list's padding above and below its rows.
     out property <length> pad: 6px;
+    // The most rows the list can hold: 3 open tabs (`TAB_HITS_MAX`) and 8 records (`SUGGESTIONS_MAX`).
+    out property <int> max-rows: 11;
+    // Where the bar's top sits, as a share of the window's height (PR 15, Max on 2026-12-06: 18 % was "a bit too
+    // far up"): the field near the middle, the list growing down.
+    out property <float> top-share: 0.35;
+    // The room kept under the fullest list on a short window.
+    out property <length> bottom-gap: 16px;
 }
 
 // One row of the list: the site's mark, the title over the address, and "Switch to tab" or a star at its end.
@@ -191,6 +199,11 @@ export component OmniBar inherits Rectangle {
 
     property <length> full-w: min(OmniLook.max-w, root.width - 48px);
     property <length> list-h: root.rows.length > 0 ? Px.hair() + OmniLook.pad * 2 + root.rows.length * OmniLook.row-h : 0px;
+    // The bar's top once shown: 35 % down the window, raised on a short window so the bar with its fullest list
+    // still ends inside it (never under the address row). The fullest list, not the one shown, so the bar does not
+    // move as the person types.
+    property <length> full-h: OmniLook.input-h + Px.hair() + OmniLook.pad * 2 + OmniLook.max-rows * OmniLook.row-h;
+    out property <length> rest-y: Px.snap(max(Theme.bar-height + 32px, min(root.height * OmniLook.top-share, root.height - OmniLook.bottom-gap - root.full-h)));
     // The soft shadow under the bar, drawn as layers (the software renderer draws no blur): each a little wider and
     // lower, fainter as it spreads.
     for layer[i] in [
@@ -213,7 +226,7 @@ export component OmniBar inherits Rectangle {
         width: Px.snap(root.full-w * (0.96 + 0.04 * root.grow));
         height: OmniLook.input-h + root.list-h;
         x: Px.snap((root.width - self.width) / 2);
-        y: Px.snap(max(Theme.bar-height + 32px, root.height * 0.18) - 10px * (1 - root.grow));
+        y: Px.snap(root.rest-y - 10px * (1 - root.grow));
         opacity: root.grow;
         border-radius: 14px;
         background: Theme.side-flat;

@@ -619,6 +619,7 @@ fn phase_word(p: Phase) -> &'static str {
         Phase::Hidden => "hidden",
         Phase::Live => "live",
         Phase::Capturing(_) => "capturing",
+        Phase::Covering(_) => "covering",
         Phase::Still => "still",
     }
 }
@@ -946,6 +947,7 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "menu_shown": ui.menu_shown,
         "still_shown": ui.still_shown,
         "still_picture": ui.still_picture,
+        "hides": shell.hide_log().iter().map(|(ms, how)| json!([ms, how])).collect::<Vec<_>>(),
     });
     v["ui"] = json!({
         "address": ui.address,
