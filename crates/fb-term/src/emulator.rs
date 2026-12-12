@@ -355,12 +355,18 @@ impl Emulator {
     pub fn resize(&mut self, cols: usize, rows: usize) {
         // alacritty drops the selection when the column count changes; xterm keeps it (decision
         // O23), so it is read before and set again after with its columns clamped to the width.
-        let kept = if cols != self.cols() {
-            self.sel_bounds()
-        } else {
-            None
-        };
+        let new_cols = cols != self.cols();
+        let kept = if new_cols { self.sel_bounds() } else { None };
         crate::resize::resize_conpty(&mut self.term, cols, rows);
+        if new_cols {
+            // The lines reflowed: the matches counted at the old width point at other cells now (audit 2026-12-06,
+            // 26). They are dropped and counted again; the active one comes back with the next step.
+            self.find_hits.clear();
+            self.find_active = None;
+            self.find_refresh();
+            // Nothing old is left to keep on show while the count runs: its matches show as they are found.
+            self.find_recount = false;
+        }
         if let Some((s, e, block)) = kept
             && self.term.selection.is_none()
         {
@@ -2587,6 +2593,34 @@ mod tests {
         e.find_next("world", false);
         assert!(e.has_selection());
         assert_eq!(e.sel_text(), "world");
+    }
+
+    /// Audit 2026-12-06, 26: narrowing the grid with a match far right drops the old positions and counts again at
+    /// the new width; drawing the pieces never overflows.
+    #[test]
+    fn a_narrower_grid_counts_the_matches_again() {
+        let mut e = Emulator::new(60, 3);
+        e.feed(format!("{}needle", " ".repeat(50)).as_bytes());
+        e.find_set("needle");
+        let found = e.find_next("needle", true);
+        assert_eq!(found.map(|(m, _)| m.col), Some(50));
+        let clock = find_clock();
+        while e.find_busy() {
+            e.find_step(&clock);
+        }
+        assert_eq!(e.find_view().count, 1);
+        e.resize(20, 3);
+        let v = e.find_view();
+        assert_eq!((v.active, v.count), (None, 0), "the old cells are gone");
+        // Drawing now is safe, and the count at the new width finds the match where the reflow put it.
+        let _ = e.find_spans();
+        while e.find_busy() {
+            e.find_step(&clock);
+        }
+        let v = e.find_view();
+        assert_eq!(v.count, 1);
+        assert!(v.matches.iter().all(|m| m.col < 20), "{:?}", v.matches);
+        let _ = e.find_spans();
     }
 
     #[test]

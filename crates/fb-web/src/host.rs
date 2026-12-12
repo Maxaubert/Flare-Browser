@@ -348,6 +348,9 @@ struct State {
     /// The last generation each slot gave a view. Kept when the view closes, so the slot's next view never
     /// has the number of one whose callbacks may still arrive (one small entry per slot ever used).
     generations: HashMap<Slot, u64>,
+    /// The browser's start on the gate it shares with a terminal shell's start (`fb_win::job::engine_starting`):
+    /// held from the start of the browser until its first view's controller came (or the start ended otherwise).
+    engine_gate: Option<fb_win::job::EngineStart>,
 }
 
 pub struct WebHost {
@@ -625,6 +628,7 @@ impl WebHost {
                 env: None,
                 views: HashMap::new(),
                 generations: HashMap::new(),
+                engine_gate: None,
             },
             inbox: Rc::new(RefCell::new(VecDeque::new())),
             filter: Rc::new(RefCell::new(None)),
@@ -977,6 +981,20 @@ impl WebHost {
         if self.state.views.is_empty() && self.running.borrow().is_empty() {
             self.state.env = None;
         }
+        self.settle_engine_gate();
+    }
+
+    /// Ends the engine's start on the gate shared with the shells' starts once nothing of it is under way: no
+    /// browser being made and no view waiting for its controller (whose arrival puts the browser in its own job).
+    fn settle_engine_gate(&mut self) {
+        if self.state.engine_gate.is_none() {
+            return;
+        }
+        let making = matches!(self.state.env, Some(Env::Creating | Env::Checking))
+            || self.state.views.values().any(|v| v.creating);
+        if !making {
+            self.state.engine_gate = None;
+        }
     }
 
     /// Ends every download under way, each told it ended in `state` (the browser behind them is gone, so nothing is
@@ -1054,6 +1072,13 @@ impl WebHost {
         }
         match self.configure(slot, &controller) {
             Ok(webview) => {
+                // The browser process in its own job, which allows no breakaway: what it starts stays with the app
+                // also while a terminal's shell starts (review of PR 19, 1).
+                let mut pid = 0u32;
+                // SAFETY: `webview` is a live COM object; `pid` is a valid out value.
+                if unsafe { webview.BrowserProcessId(&mut pid) }.is_ok() {
+                    fb_win::job::keep_engine_in_job(pid);
+                }
                 self.set_download_folder(&webview);
                 let Some(view) = self.state.views.get_mut(slot) else {
                     return;
@@ -2445,9 +2470,12 @@ impl WebBackend for WebHost {
             }
             Ok(version) => {
                 log::info!("WebView2 runtime {version}");
+                // No shell's start may let the browser process out of the app's job (review of PR 19, 1).
+                self.state.engine_gate = Some(fb_win::job::engine_starting());
                 match self.start_env() {
                     Ok(()) => self.state.env = Some(Env::Creating),
                     Err(why) => {
+                        self.state.engine_gate = None;
                         for s in slots {
                             self.fail(&s, &why, false);
                         }
@@ -2517,6 +2545,7 @@ impl WebBackend for WebHost {
                 },
             }
         }
+        self.settle_engine_gate();
     }
 
     fn controllers(&self) -> usize {

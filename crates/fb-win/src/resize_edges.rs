@@ -117,6 +117,25 @@ pub fn is_flat(zoomed: bool, iconic: bool, rect: RECT, monitor: RECT) -> bool {
 
 /// The hit test of a real window for a screen point: `Some(HT code)` in a resize band, else `None`.
 pub fn hit_test_window(hwnd: isize, sx: i32, sy: i32) -> Option<u32> {
+    let (r, band) = window_band_at(hwnd)?;
+    hit_test(
+        r.right - r.left,
+        r.bottom - r.top,
+        sx - r.left,
+        sy - r.top,
+        band,
+    )
+}
+
+/// The resize band of a real window at its DPI, `None` while it has none (maximized, minimized, full screen). The
+/// page's view keeps clear of it (`app.slint`'s `resize-band`): a child window over the band would answer
+/// `WM_NCHITTEST` itself, as the client, and the edge would not resize.
+pub fn window_band(hwnd: isize) -> Option<Band> {
+    window_band_at(hwnd).map(|(_, b)| b)
+}
+
+/// The window's rectangle and its band, `None` while it is flat or cannot be read.
+fn window_band_at(hwnd: isize) -> Option<(RECT, Band)> {
     let h = hwnd as HWND;
     let mut r = RECT {
         left: 0,
@@ -149,14 +168,19 @@ pub fn hit_test_window(hwnd: isize, sx: i32, sy: i32) -> Option<u32> {
             0 => 96,
             d => d,
         };
-        hit_test(
-            r.right - r.left,
-            r.bottom - r.top,
-            sx - r.left,
-            sy - r.top,
-            Band::at_dpi(dpi),
-        )
+        Some((r, Band::at_dpi(dpi)))
     }
+}
+
+/// Whether a child window of `hwnd` (a page's view) covers its client point (`x`, `y`) in device pixels. Windows
+/// sends `WM_NCHITTEST` to the window under the pointer, so where a child covers the resize band the band does not
+/// work (audit 2026-12-06, 4). Hidden children do not count.
+pub fn child_at(hwnd: isize, x: i32, y: i32) -> bool {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CWP_SKIPINVISIBLE, ChildWindowFromPointEx};
+    // SAFETY: a read of a window of this process; the point is passed by value.
+    let child = unsafe { ChildWindowFromPointEx(hwnd as HWND, POINT { x, y }, CWP_SKIPINVISIBLE) };
+    !child.is_null() && child != hwnd as HWND
 }
 
 unsafe extern "system" fn resize_proc(

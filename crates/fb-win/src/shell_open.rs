@@ -5,7 +5,9 @@
 use std::ptr;
 
 #[cfg(windows)]
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{
+    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
+};
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -247,22 +249,28 @@ fn shell_execute(verb: &str, target: &str, params: Option<&str>) -> Result<(), S
     let verb = utf16_with_nul(verb);
     let target = utf16_with_nul(target);
     let params = params.map(utf16_with_nul);
-    // SAFETY: every string is a zero-terminated UTF-16 buffer that lives across the call; a null window and
-    // directory are allowed by ShellExecuteW.
-    let code = unsafe {
-        ShellExecuteW(
-            ptr::null_mut(),
-            verb.as_ptr(),
-            target.as_ptr(),
-            params.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
-            ptr::null(),
-            SW_SHOWNORMAL,
-        )
-    } as isize;
-    if code > 32 {
+    // SEE_MASK_NOASYNC: the call returns only once the launch is done. The opener copy (`crate::detached`) ends right
+    // after it, and Microsoft's documentation asks for the flag then: an activation that goes on after the return
+    // (a packaged app, a DelegateExecute handler) could otherwise be cut off (review of PR 19, 2).
+    // SAFETY: a zeroed record is valid; the size and the fields read are set below.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOASYNC;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = target.as_ptr();
+    info.lpParameters = params.as_ref().map_or(ptr::null(), |p| p.as_ptr());
+    info.nShow = SW_SHOWNORMAL;
+    // SAFETY: `info` is a live record of the size given; every string is a zero-terminated UTF-16 buffer that lives
+    // across the call; a null window and directory are allowed.
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok != 0 {
         Ok(())
     } else {
-        Err(format!("ShellExecuteW failed with {code}"))
+        let code = info.hInstApp as isize;
+        Err(format!(
+            "ShellExecuteExW failed with {code}: {}",
+            std::io::Error::last_os_error()
+        ))
     }
 }
 

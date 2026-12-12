@@ -20,15 +20,17 @@ pub struct FindMatch {
 }
 
 impl FindMatch {
-    /// The pieces of the match per row: `(row, col, width)`; the first from `col`, later ones from 0.
+    /// The pieces of the match per row: `(row, col, width)`; the first from `col`, later ones from 0. A match found
+    /// at a wider grid (its column past `cols`, after a resize) starts on the row its cell index falls on, so no
+    /// piece is ever empty or past the edge.
     pub fn pieces(&self, cols: usize) -> Vec<(usize, usize, usize)> {
         let mut out = Vec::new();
         if cols == 0 {
             return out;
         }
         let mut left = self.size;
-        let mut row = self.row;
-        let mut col = self.col;
+        let mut row = self.row.saturating_add(self.col / cols);
+        let mut col = self.col % cols;
         while left > 0 {
             let w = left.min(cols - col);
             out.push((row, col, w));
@@ -667,6 +669,18 @@ mod tests {
         let got = finder("world").matches_in(&b, 9, 0, 1);
         assert_eq!(got, vec![m(0, 6, 5)]);
         assert_eq!(got[0].pieces(9), vec![(0, 6, 3), (1, 0, 2)]);
+    }
+
+    /// Audit 2026-12-06, 26: a match counted at a wider grid, read after the grid narrowed, used to overflow
+    /// `cols - col` (a panic in a debug build, a wild width in release).
+    #[test]
+    fn a_match_past_a_narrower_edge_never_overflows() {
+        assert_eq!(m(0, 50, 5).pieces(40), vec![(1, 10, 5)]);
+        assert_eq!(m(2, 40, 3).pieces(40), vec![(3, 0, 3)]);
+        assert_eq!(m(0, 38, 5).pieces(40), vec![(0, 38, 2), (1, 0, 3)]);
+        for p in m(0, 95, 12).pieces(10) {
+            assert!(p.2 > 0 && p.1 + p.2 <= 10, "{p:?}");
+        }
     }
 
     #[test]

@@ -451,6 +451,130 @@ pub fn quit(ctx: &Ctx) -> Result<(), String> {
     Ok(())
 }
 
+/// A copy of `PING.EXE` marked as a window app (subsystem 2): it shows nothing, and the shell does not wait for it.
+fn gui_probe(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let src = std::path::Path::new(&std::env::var("SystemRoot").map_err(|e| e.to_string())?)
+        .join("System32")
+        .join("PING.EXE");
+    let mut bytes = std::fs::read(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let pe = u32::from_le_bytes(
+        bytes
+            .get(0x3C..0x40)
+            .and_then(|b| b.try_into().ok())
+            .ok_or("ping has no PE header")?,
+    ) as usize;
+    let at = pe + 24 + 68;
+    if bytes.get(at..at + 2) != Some(&[3, 0]) {
+        return Err("ping is not a console image".into());
+    }
+    bytes[at] = 2;
+    let probe = dir.join("fb-gui-probe.exe");
+    std::fs::write(&probe, bytes).map_err(|e| format!("{}: {e}", probe.display()))?;
+    Ok(probe)
+}
+
+/// Ends a process the scenario started, by its PID (never by name).
+fn end_pid(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    // SAFETY: a plain open by id; a null handle is checked; the handle is closed once.
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !h.is_null() {
+            TerminateProcess(h, 1);
+            CloseHandle(h);
+        }
+    }
+}
+
+/// `term-job` (audit 2026-12-06, 2): the app's own job holds the engine, but neither the terminal's shell and console
+/// host nor a window app started from the shell. That app outlives the app's quit (here it stays in the runner's own
+/// job, which allows no breakaway, and is ended by its PID), and the quit did not wait for it.
+pub fn job(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    let s = open(&mut run)?;
+    let shell = shell_pid(&s);
+    let probe = gui_probe(run.profile())?;
+    run_line(
+        &mut run,
+        &format!(
+            "& '{}' -n 120 127.0.0.1; echo fb-gui-started",
+            probe.display()
+        ),
+        "fb-gui-started",
+    )?;
+    let t0 = Instant::now();
+    let gui = loop {
+        if let Some(p) = job_named(&run, "fb-gui-probe.exe")?.first() {
+            break *p;
+        }
+        if t0.elapsed() > WAIT {
+            return Err("the window app started from the shell never ran".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let s = run.state().ok_or("no state")?;
+    let app_job: Vec<u64> = s["ui"]["app_job"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_u64).collect())
+        .unwrap_or_default();
+    let consoles = job_named(&run, "openconsole.exe")?;
+    let result = (|| {
+        // Review of PR 19, 7: the console host must be seen, or the check below proves nothing of it; and the engine
+        // is a `msedgewebview2.exe` in the app's job, not just any second process.
+        if consoles.is_empty() {
+            return Err("no OpenConsole.exe in the runner's job while the shell runs".into());
+        }
+        let engine_in_job = app_job.iter().any(|p| {
+            image_name(u32::try_from(*p).unwrap_or(0))
+                .is_some_and(|n| n.eq_ignore_ascii_case("msedgewebview2.exe"))
+        });
+        if !engine_in_job {
+            let named: Vec<_> = app_job
+                .iter()
+                .map(|p| (*p, image_name(u32::try_from(*p).unwrap_or(0))))
+                .collect();
+            return Err(format!(
+                "the app's job holds {named:?}: the engine is not in it"
+            ));
+        }
+        let outside = [shell, u64::from(gui)]
+            .into_iter()
+            .chain(consoles.iter().map(|c| u64::from(*c)));
+        for p in outside {
+            if app_job.contains(&p) {
+                return Err(format!(
+                    "{p} ({:?}) is in the app's job {app_job:?}",
+                    image_name(u32::try_from(p).unwrap_or(0))
+                ));
+            }
+        }
+        run.quit()?;
+        let log = std::fs::read_to_string(fb_win::paths::log_dir(run.profile()).join("fb.log"))
+            .unwrap_or_default();
+        if log.contains("engine processes still ran after") {
+            return Err("the quit waited for processes left in the app's job".into());
+        }
+        // Review of PR 19, 1: the real browser process joined the engine's own job, which lets nothing it starts out.
+        if !log.contains(fb_win::job::ENGINE_JOINED)
+            || log.contains("could not join the engine's job")
+        {
+            return Err("the engine's browser process is not in the engine's job".into());
+        }
+        if !pid_alive(gui) {
+            return Err("the window app started from the shell ended with the app".into());
+        }
+        Ok(())
+    })();
+    end_pid(gui);
+    result?;
+    println!(
+        "  the app's job held {} processes; shell {shell}, console hosts {consoles:?} and window app {gui} were outside it and the app outlived the quit",
+        app_job.len()
+    );
+    Ok(())
+}
+
 /// `term-settings`: the side is remembered across a restart.
 pub fn settings(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx)?;

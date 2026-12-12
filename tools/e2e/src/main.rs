@@ -202,6 +202,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-dock", term::dock, Needs::Nothing),
     ("term-detach", term::detach, Needs::Nothing),
     ("term-quit", term::quit, Needs::Nothing),
+    ("term-job", term::job, Needs::Nothing),
     ("term-settings", term::settings, Needs::Nothing),
     ("term-features", term::features, Needs::Nothing),
     ("term-sidebar-slide", term::sidebar_slide, Needs::Nothing),
@@ -390,11 +391,11 @@ impl Run {
         if !url.is_empty() {
             command.arg(url);
         }
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("the app did not start: {e}"))?;
-        // The app makes no child before its window and engine exist, so it is in the job before any.
-        if let Err(e) = job.assign(child.id()) {
+        let mut child =
+            spawn_suspended(&mut command).map_err(|e| format!("the app did not start: {e}"))?;
+        // Started suspended, it joins the runner's job before it runs a line: its own job (made early in its `main`)
+        // is then always inside the runner's, never the other way round (review of PR 19, 6).
+        if let Err(e) = join_and_resume(&job, &child) {
             // Outside the job nothing would end it: it is ended here, by its own handle (so by PID).
             let _ = child.kill();
             let _ = child.wait();
@@ -408,7 +409,24 @@ impl Run {
             scripts: 0,
         })
     }
+}
 
+/// Starts `command` suspended (`CREATE_SUSPENDED`): it runs once [`join_and_resume`] let it.
+fn spawn_suspended(command: &mut Command) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    command.creation_flags(CREATE_SUSPENDED).spawn()
+}
+
+/// Puts the suspended `child` in `job`, then lets it run.
+fn join_and_resume(job: &Job, child: &std::process::Child) -> Result<(), String> {
+    job.assign(child.id()).map_err(|e| e.to_string())?;
+    fb_win::job::resume_threads(child.id())
+        .map(|_| ())
+        .map_err(|e| format!("it could not be resumed: {e}"))
+}
+
+impl Run {
     /// Takes the profile out of an ended run, to start another run on it. Waits until nothing is left in
     /// the job, so the profile is no longer held.
     fn take_profile(&mut self) -> Result<tempfile::TempDir, String> {
@@ -442,20 +460,21 @@ impl Run {
             .profile
             .as_ref()
             .ok_or("the second launch needs this run's profile, and it was taken")?;
-        let mut child = Command::new(&ctx.exe)
+        let mut command = Command::new(&ctx.exe);
+        command
             .arg("--e2e")
             .arg("--user-data-dir")
             .arg(profile.path())
-            .arg(url)
-            .spawn()
+            .arg(url);
+        let mut child = spawn_suspended(&mut command)
             .map_err(|e| format!("the second launch did not start: {e}"))?;
-        if let Some(job) = &self.job
-            && let Err(e) = job.assign(child.id())
-        {
-            // A short-lived launch may have ended before it could join: its exit code is the answer.
-            if let Ok(Some(status)) = child.try_wait() {
-                return Ok(status.code());
-            }
+        let joined = match &self.job {
+            Some(job) => join_and_resume(job, &child),
+            None => fb_win::job::resume_threads(child.id())
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+        };
+        if let Err(e) = joined {
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!("the second launch could not join the job: {e}"));

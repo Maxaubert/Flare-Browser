@@ -113,7 +113,14 @@ Toolchain, copied from Flare: Rust 1.99 (`rust-toolchain.toml`), Slint 1.18.1, `
 - One controller per live tab. A level-1 (suspended) tab keeps its controller; a level-2 tab, and a restored tab not yet fronted, has none (section 10).
 - The terminal adds `OpenConsole.exe` and the shell, only after the terminal is first opened.
 - Every child goes into one Windows Job Object with kill-on-close. If the app dies, the children die with it. Tests rely on this.
-- Single instance: a second launch hands its URL to the first instance through a named pipe, then exits.
+  What the app opens for the person is the exception (PR 19): a downloaded file's app and Show in folder start through
+  a copy of the app (`--open-detached`) created outside the job, and a terminal's console host and shell start outside
+  it, in the shell's own kill-on-close job that lets window apps leave. So an app the person opens outlives the browser.
+  The shell leaves through a short window in which the app's job lets every new process go. The engine's browser process
+  never starts in that window (the two starts wait for each other), and once it runs it sits in its own job inside the
+  app's, which lets nothing go: what the engine starts stays in the app's job.
+- Single instance: a second launch hands its URL to the first instance through a named pipe, then exits. A launch while
+  the first instance quits tries the hand-off and the lock again for 20 s, then runs as the first.
 - There is no control pipe for other apps. Since PR 18 there is one narrow, local channel: the browsing helper (below).
 - The browsing helper (PR 18) lets Claude Code in the terminal panel know it is a browsing helper and read the page in the front tab:
   - At the panel's first open the app starts a named pipe `\\.\pipe\FlareBrowser.Helper.<sid>.<session>.<profilehash>` (`fb_win::helper_pipe`). Its DACL lets only the current user in, it rejects remote clients, and it is made with the first-instance flag, so a squatter makes the start fail instead of listening. A client checks that the pipe's server is the pid it was told and runs as the same user in the same session before it writes anything. One request line in, one answer line out, with size caps and a read timeout.

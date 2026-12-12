@@ -666,8 +666,12 @@ pub struct UiFacts {
     /// The address field's text and whether it holds the keys.
     pub address: String,
     pub address_focused: bool,
-    /// The page area as Slint lays it out (device pixels).
+    /// The page's view as Slint lays it out (device pixels): the page area less the resize band.
     pub page_rect: (i32, i32, i32, i32),
+    /// The resize band and whether the page's view covers it (audit 2026-12-06, 4).
+    pub edges: Value,
+    /// The processes in the app's own job (audit 2026-12-06, 2), or null without one.
+    pub app_job: Value,
     /// The sidebar's width (device pixels).
     pub sidebar_w: i32,
     /// The window's client size (device pixels).
@@ -1086,6 +1090,8 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "address": ui.address,
         "address_focused": ui.address_focused,
         "page_rect": [ui.page_rect.0, ui.page_rect.1, ui.page_rect.2, ui.page_rect.3],
+        "edges": ui.edges,
+        "app_job": ui.app_job,
         "window": [ui.window.0, ui.window.1],
         "scale": ui.scale,
     });
