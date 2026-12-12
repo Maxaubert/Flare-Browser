@@ -370,6 +370,9 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - The toolbar's tools sit at the top row's right end, next to the window buttons (PR 11): pinned extension buttons, downloads, terminal and, since PR 28, one settings cog in place of the extensions and shield buttons (their pages are sections of the settings page). Since PR 30 a right click on a tool opens a small menu to unpin it, and the settings page's Toolbar section has a check box per tool to pin it back (`settings.json` `toolbar`; an extension's pin stays in `extensions.json`). The cog cannot be unpinned.
 - The browser's own pages (Settings, History, Downloads) open as tabs since 2026-12-12 (Max: "also settings and other different things should open as tabs when you click them"). Their rows reuse the tab row with the toolbar's glyph (cog, clock, download arrow) in place of a favicon. Section 7 has the behaviour.
 - Any UI change after the first skeleton starts with mockups that Max picks from.
+- Tab rows show no state marks (Max, 2026-12-12: "remove the dot and moon that shows in the tab bar to indicate loading
+  or sleeping and other stuff if there's that too"): no loading dot, no sleep crescent, no dimmed icon or title. Only
+  the pin and the close button stay. Loading shows in the address field's foot line; sleep in the tab menu.
 
 ## 14. Open points for Max
 
