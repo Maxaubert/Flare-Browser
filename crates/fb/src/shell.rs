@@ -96,6 +96,15 @@ pub enum HelperDone {
 
 /// The shell's own scripts (the scroll reads of tab sleeping) have ids from here up: the e2e's count from 1.
 pub const OWN_SCRIPTS: u64 = 1 << 48;
+/// A view waiting for the window to draw before it shows ([`Shell::reveal`]).
+struct Reveal {
+    tab: String,
+    /// The view takes the keys as it shows.
+    focus: bool,
+    /// The window was told ([`Shell::take_reveal_request`]).
+    asked: bool,
+}
+
 /// The browsing helper's scripts and stills (PR 18) have ids and tokens from here up: their answers are kept for the
 /// window to hand on ([`Shell::take_helper`]), never seen by the e2e's answers or the still's phases.
 pub const HELPER_IDS: u64 = 1 << 56;
@@ -779,6 +788,9 @@ pub struct Shell {
     menu: Option<String>,
     /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
     focus_when_ready: Option<String>,
+    /// A web tab that took the front from a page tab: its view shows once the window has drawn the page area
+    /// without that page ([`Shell::reveal`]).
+    reveal: Option<Reveal>,
     /// The last [`PageState::doc_gen`] handed out.
     doc_seq: u64,
     /// Sites whose server certificate the engine refused in this run.
@@ -902,6 +914,7 @@ impl Shell {
             drag_ids: Vec::new(),
             menu: None,
             focus_when_ready: None,
+            reveal: None,
             doc_seq: 0,
             cert_errors: BTreeSet::new(),
             air: Airspace {
@@ -1587,6 +1600,8 @@ impl Shell {
     /// The tab in front changed from `before`: the old view hides, the new one is placed and shown (or
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
+        // A page is drawn in the window now, or a view still waits for the window to draw over one.
+        let over_page = self.internal_page().is_some() || self.reveal.take().is_some();
         // The history page, the bookmark menu and the suggestions belonged to the page before: they close, so
         // the new front page is not left hidden under them.
         self.lib.close_history();
@@ -1659,7 +1674,17 @@ impl Shell {
         } else {
             self.air.phase = Phase::Live;
             if !woke {
-                self.set_shown(&now, true);
+                // The window draws nothing under a view that shows: shown now, the page tab's pixels would stay
+                // under it, and the next tab to open would flash them (Max, 2026-12-12).
+                if over_page {
+                    self.reveal = Some(Reveal {
+                        tab: now.clone(),
+                        focus: false,
+                        asked: false,
+                    });
+                } else {
+                    self.set_shown(&now, true);
+                }
             }
         }
         // The find bar stays open and searches the new front page (a woken one once its page has loaded).
@@ -3307,10 +3332,41 @@ impl Shell {
 
     /// Gives the page in front the keys.
     pub fn focus_page(&mut self) {
+        // A view that does not show yet takes the keys when it does.
+        if let Some(r) = &mut self.reveal
+            && self.tabs.active() == Some(r.tab.as_str())
+        {
+            r.focus = true;
+            return;
+        }
         if let Some(id) = self.active().map(str::to_string)
             && self.has_view(&id)
         {
             self.web.focus(&id);
+        }
+    }
+
+    /// True once for each view waiting to show: the window draws, then calls [`Shell::reveal`].
+    pub fn take_reveal_request(&mut self) -> bool {
+        self.reveal
+            .as_mut()
+            .is_some_and(|r| !std::mem::replace(&mut r.asked, true))
+    }
+
+    /// The window has drawn the page area without the page tab's page: the front tab's view shows.
+    pub fn reveal(&mut self) {
+        let Some(r) = self.reveal.take() else {
+            return;
+        };
+        if self.tabs.active() != Some(r.tab.as_str())
+            || self.overlay_open()
+            || !self.has_view(&r.tab)
+        {
+            return;
+        }
+        self.set_shown(&r.tab, true);
+        if r.focus {
+            self.web.focus(&r.tab);
         }
     }
 
@@ -5304,6 +5360,7 @@ mod tests {
         assert!(!s.view().shield.open);
         assert_eq!(s.close_downloads(), vec![UiAct::FocusPage]);
         assert_eq!(s.active(), Some("t1"));
+        s.reveal();
         assert!(visible(&fake, "t1"));
     }
 
@@ -5350,6 +5407,36 @@ mod tests {
         assert_ne!(s.active(), Some(tab.as_str()));
         assert_eq!(s.tabs().len(), 3);
         assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::History));
+    }
+
+    /// Max, 2026-12-12: "opening a new tab flashes the settings tab". The window draws nothing under a view that
+    /// shows, so the web tab after a page tab shows only once the window has drawn without the page.
+    #[test]
+    fn a_web_view_waits_for_a_draw_after_a_page_tab() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_settings();
+        s.pick("t1");
+        assert!(!visible(&fake, "t1"), "shown before the window drew");
+        s.focus_page();
+        assert!(s.take_reveal_request());
+        assert!(!s.take_reveal_request(), "asked once");
+        s.reveal();
+        assert!(visible(&fake, "t1"));
+        // Closing the page tab in front goes the same way.
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        s.close_tab(&tab);
+        assert!(!visible(&fake, "t1"));
+        s.reveal();
+        assert!(visible(&fake, "t1"));
+        // Another tab in front before the draw: the waiting view stays hidden.
+        s.toggle_settings();
+        s.pick("t1");
+        s.toggle_settings();
+        s.reveal();
+        assert!(!visible(&fake, "t1"));
     }
 
     /// Max, 2026-12-12: "also settings and other different things should open as tabs when you click them". Each
@@ -5409,6 +5496,7 @@ mod tests {
         let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
         assert_eq!(s.pick("t1"), vec![UiAct::FocusPage]);
         assert_eq!(s.internal_page(), None);
+        s.reveal();
         assert!(visible(&fake, "t1"), "the page is live again");
         assert!(!s.view().extensions_open);
         assert_eq!(s.pick(&tab), vec![UiAct::FocusExtensions]);
@@ -7135,6 +7223,7 @@ mod tests {
         assert_eq!(s.close_history(), [UiAct::FocusPage]);
         drain(&mut s, &seen);
         assert_eq!(s.phase(), Phase::Live);
+        s.reveal();
         assert!(fake.view(&Slot::page("t1")).unwrap().visible);
         s.on_event(WebEvent::Download {
             tab: "t1".into(),
