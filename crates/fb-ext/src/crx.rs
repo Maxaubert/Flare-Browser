@@ -485,43 +485,6 @@ fn extract(zip_bytes: &[u8], dest: &Path, limits: Limits) -> Result<usize, CrxEr
     Ok(files)
 }
 
-/// Windows device names, which open a device instead of a file whatever the extension. Windows also reads
-/// the superscript digits 1, 2 and 3 as the plain ones.
-const DEVICE_NAMES: &[&str] = &[
-    "con",
-    "prn",
-    "aux",
-    "nul",
-    "com0",
-    "com1",
-    "com2",
-    "com3",
-    "com4",
-    "com5",
-    "com6",
-    "com7",
-    "com8",
-    "com9",
-    "com\u{b9}",
-    "com\u{b2}",
-    "com\u{b3}",
-    "lpt0",
-    "lpt1",
-    "lpt2",
-    "lpt3",
-    "lpt4",
-    "lpt5",
-    "lpt6",
-    "lpt7",
-    "lpt8",
-    "lpt9",
-    "lpt\u{b9}",
-    "lpt\u{b2}",
-    "lpt\u{b3}",
-    "conin$",
-    "conout$",
-];
-
 /// The relative path an entry may be written to, or None when its name is unsafe.
 pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
     let trimmed = name.strip_suffix('/').unwrap_or(name);
@@ -542,13 +505,7 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
             return None;
         }
         // Windows drops the spaces before an extension too: `con .txt` is the device.
-        let stem = seg
-            .split('.')
-            .next()
-            .unwrap_or(seg)
-            .trim_end_matches(' ')
-            .to_ascii_lowercase();
-        if DEVICE_NAMES.contains(&stem.as_str()) {
+        if fb_guard::is_device_name(seg) {
             return None;
         }
         out.push(seg);

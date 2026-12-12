@@ -212,6 +212,24 @@ pub struct PageState {
     pub blocked_kept: Option<u32>,
 }
 
+impl PageState {
+    /// A navigation left the document in front in place (a download, a failure, a step inside the page): it
+    /// gets its count back, with what was blocked for it since.
+    fn restore_blocked(&mut self) {
+        if let Some(kept) = self.blocked_kept.take() {
+            self.blocked = self.blocked.saturating_add(kept);
+        }
+    }
+
+    /// A navigation that did not happen (refused, failed, a download), or a tab put to sleep: the bar shows the
+    /// address the page is really at again, not the one typed.
+    fn back_to_committed(&mut self) {
+        if !self.committed.is_empty() {
+            self.url.clone_from(&self.committed);
+        }
+    }
+}
+
 /// How safe the page's connection is, as the address bar shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Security {
@@ -3126,9 +3144,7 @@ impl Shell {
         self.scroll.remove(id);
         self.audio.remove(id);
         if let Some(p) = self.pages.get_mut(id) {
-            if !p.committed.is_empty() {
-                p.url = p.committed.clone();
-            }
+            p.back_to_committed();
             // Its next load comes back to a page already in the history: not a visit.
             p.visited = p.url.clone();
             p.ready = false;
@@ -4110,20 +4126,16 @@ impl Shell {
     /// A navigation left the document in front in place (a download, a failure): it gets its count back, with
     /// what was blocked for it since.
     fn keep_blocked_count(&mut self, tab: &str) {
-        if let Some(p) = self.pages.get_mut(tab)
-            && let Some(kept) = p.blocked_kept.take()
-        {
-            p.blocked = p.blocked.saturating_add(kept);
+        if let Some(p) = self.pages.get_mut(tab) {
+            p.restore_blocked();
         }
     }
 
     /// A navigation that did not happen (refused, failed, a download): the bar shows the address the page
     /// is really at again, not the one typed.
     fn back_to_committed(&mut self, tab: &str) {
-        if let Some(p) = self.pages.get_mut(tab)
-            && !p.committed.is_empty()
-        {
-            p.url = p.committed.clone();
+        if let Some(p) = self.pages.get_mut(tab) {
+            p.back_to_committed();
         }
     }
 
@@ -4267,9 +4279,7 @@ impl Shell {
             WebEvent::SameDocument { url, .. } => {
                 // The same document stays (a `#fragment`, `history.pushState`): should a navigation have begun for
                 // it, the document keeps its count.
-                if let Some(kept) = p.blocked_kept.take() {
-                    p.blocked = p.blocked.saturating_add(kept);
-                }
+                p.restore_blocked();
                 p.committed.clone_from(&url);
                 // A step inside the page is a visit: the engine says no `Loaded` for `history.pushState` (single-page
                 // sites such as YouTube or GitHub), and the page's next title is then the new address's (audit
@@ -4319,15 +4329,11 @@ impl Shell {
                 if ok {
                     // A document committed (a reload changes no address, so it raises no `Url`).
                     p.blocked_kept = None;
-                } else if nav == p.nav
-                    && let Some(kept) = p.blocked_kept.take()
-                {
-                    // The navigation failed (or became a download): the document in front stays, with its count.
-                    p.blocked = p.blocked.saturating_add(kept);
-                }
-                // A failed load (the newest one) leaves the page where it was: the bar shows it again.
-                if !ok && nav == p.nav && !p.committed.is_empty() {
-                    p.url = p.committed.clone();
+                } else if nav == p.nav {
+                    // The navigation failed (or became a download): the document in front stays, with its count,
+                    // and the bar shows where the page is again.
+                    p.restore_blocked();
+                    p.back_to_committed();
                 }
                 if ok {
                     p.loaded += 1;
@@ -4468,6 +4474,43 @@ mod tests {
     use fb_tabs::keymap::vk;
     use fb_web::fake::{Call, FakeWeb};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_page_gets_its_kept_count_back_once() {
+        let mut p = PageState {
+            blocked: 2,
+            blocked_kept: Some(5),
+            ..PageState::default()
+        };
+        p.restore_blocked();
+        assert_eq!((p.blocked, p.blocked_kept), (7, None));
+        p.restore_blocked();
+        assert_eq!((p.blocked, p.blocked_kept), (7, None));
+        let mut full = PageState {
+            blocked: u32::MAX,
+            blocked_kept: Some(1),
+            ..PageState::default()
+        };
+        full.restore_blocked();
+        assert_eq!(full.blocked, u32::MAX);
+    }
+
+    #[test]
+    fn the_bar_goes_back_to_the_committed_address_only_when_there_is_one() {
+        let mut p = PageState {
+            url: "https://typed.example/".into(),
+            committed: "https://a.example/".into(),
+            ..PageState::default()
+        };
+        p.back_to_committed();
+        assert_eq!(p.url, "https://a.example/");
+        let mut fresh = PageState {
+            url: "https://typed.example/".into(),
+            ..PageState::default()
+        };
+        fresh.back_to_committed();
+        assert_eq!(fresh.url, "https://typed.example/");
+    }
 
     type Seen = Arc<Mutex<Vec<WebEvent>>>;
 

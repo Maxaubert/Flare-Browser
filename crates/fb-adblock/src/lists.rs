@@ -3,7 +3,6 @@
 //! so a list that did not change costs one small answer (304). A body is read up to a cap and checked before it
 //! is kept: a page of HTML, binary junk or a list with no rule never replaces a good copy.
 
-use std::io::Read;
 use std::time::Duration;
 
 /// One filter list the app fetches.
@@ -185,18 +184,15 @@ pub fn fetch(agent: &ureq::Agent, url: &str, etag: Option<&str>, max: u64, body:
         .get("etag")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let mut bytes = Vec::new();
-    let read = resp
-        .into_body()
-        .into_reader()
-        .take(max + 1)
-        .read_to_end(&mut bytes);
-    if let Err(e) = read {
-        return Fetched::Failed(format!("the body could not be read: {}", e.kind()));
-    }
-    if bytes.len() as u64 > max {
-        return Fetched::Failed(format!("the body is over {max} bytes"));
-    }
+    let bytes = match fb_guard::read_capped(resp.into_body().into_reader(), max) {
+        Ok(bytes) => bytes,
+        Err(fb_guard::Capped::TooLarge) => {
+            return Fetched::Failed(format!("the body is over {max} bytes"));
+        }
+        Err(fb_guard::Capped::Io(e)) => {
+            return Fetched::Failed(format!("the body could not be read: {}", e.kind()));
+        }
+    };
     let Ok(text) = String::from_utf8(bytes) else {
         return Fetched::Failed("the body is not UTF-8 text".into());
     };

@@ -30,43 +30,6 @@ pub const FALLBACK_NAME: &str = "download";
 /// The speed is measured over at least this long (ms).
 const SAMPLE_MS: i64 = 250;
 
-/// Windows' device names: a file may not be called this, with any extension or several (`NUL.tar.gz` is `NUL`
-/// up to Windows 10). The superscript digits count as digits there.
-const DEVICE_NAMES: &[&str] = &[
-    "CON",
-    "PRN",
-    "AUX",
-    "NUL",
-    "CONIN$",
-    "CONOUT$",
-    "COM0",
-    "COM1",
-    "COM2",
-    "COM3",
-    "COM4",
-    "COM5",
-    "COM6",
-    "COM7",
-    "COM8",
-    "COM9",
-    "COM\u{B9}",
-    "COM\u{B2}",
-    "COM\u{B3}",
-    "LPT0",
-    "LPT1",
-    "LPT2",
-    "LPT3",
-    "LPT4",
-    "LPT5",
-    "LPT6",
-    "LPT7",
-    "LPT8",
-    "LPT9",
-    "LPT\u{B9}",
-    "LPT\u{B2}",
-    "LPT\u{B3}",
-];
-
 /// The folder downloads go to: the person's Downloads folder (`known`, asked only outside a test), or under
 /// `--e2e` only the test profile's own folder, never a fallback (a test never writes to the real Downloads).
 pub fn downloads_folder_for(
@@ -105,11 +68,9 @@ pub fn clean_file_name(proposed: &str) -> String {
         return FALLBACK_NAME.to_string();
     }
     let (stem, ext) = split_ext(&name);
-    // Windows reads the name up to its first dot (spaces before the dot dropped) as the device.
-    let first = name.split('.').next().unwrap_or("");
-    let device = first.trim_end_matches(' ').to_ascii_uppercase();
     let mut stem = stem.to_string();
-    if DEVICE_NAMES.contains(&device.as_str()) {
+    // Windows reads the name up to its first dot (spaces before the dot dropped) as the device.
+    if fb_guard::is_device_name(&name) {
         stem = format!("_{stem}");
     }
     let ext: String = ext.chars().take(16).collect();

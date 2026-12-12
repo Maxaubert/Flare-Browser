@@ -3,8 +3,7 @@
 //! `FontSystem::new()` makes cosmic-text open every installed font, which costs seconds of disk and
 //! tens of MB of mapped pages. The terminal needs the font stack the user chose plus a short list
 //! of fallbacks, so this module reads the registry's font list (no directory walk), picks the files
-//! for the named families and builds a `fontdb::Database` from just those. macOS has no such
-//! list: there the font folders are read once instead (`macos/font_catalog.rs`).
+//! for the named families and builds a `fontdb::Database` from just those. Windows only, like the app.
 
 use cosmic_text::fontdb;
 use std::path::{Path, PathBuf};
@@ -100,16 +99,10 @@ const STYLE_WORDS: &[&str] = &[
     "retina",
 ];
 
-/// Every installed font file, from the registry's two font lists (system and user) on Windows and
-/// from the font folders on macOS. Cached.
+/// Every installed font file, from the registry's two font lists (system and user). Cached.
 pub fn installed_faces() -> Vec<FaceFile> {
     static FACES: OnceLock<Vec<FaceFile>> = OnceLock::new();
     FACES.get_or_init(scan_installed).clone()
-}
-
-#[cfg(not(windows))]
-fn scan_installed() -> Vec<FaceFile> {
-    macos::installed_faces()
 }
 
 #[cfg(windows)]
@@ -424,8 +417,6 @@ mod tests {
         PathBuf::from(r"C:\Windows\Fonts")
     }
 
-    // The registry is Windows-only; the macOS folder scan has its twin in `macos/font_catalog.rs`
-    // (`faces_come_from_the_files_names_not_their_file_names`).
     #[cfg(windows)]
     #[test]
     fn installed_faces_reads_the_registry_without_walking_the_font_folder() {
@@ -486,7 +477,6 @@ mod tests {
         assert_eq!(files_for_family(&faces, "Segoe UI Emoji").len(), 1);
     }
 
-    // The macOS twin is `the_real_font_folders_hold_the_default_and_the_fallbacks`.
     #[cfg(windows)]
     #[test]
     fn the_real_registry_lists_the_terminal_fonts() {

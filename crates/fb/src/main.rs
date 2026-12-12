@@ -3527,34 +3527,7 @@ fn start(
 ) -> Result<Live, String> {
     let e2e = args.e2e;
     let hwnd = hwnd_of(app).ok_or("the window has no HWND")?;
-    // `--e2e-focus` (PR 16): the window takes the keys as in a normal run, but only on a desktop the person does
-    // not see (the e2e's hidden desktop, told by its name). Anywhere else (the person's desktop, a locked screen) the
-    // flag is refused.
-    let focus_mode = args.focus_mode() && {
-        let hidden = window_park::on_test_desktop();
-        if !hidden {
-            log::warn!("--e2e-focus works only on a hidden desktop: refused");
-        }
-        hidden
-    };
-    let real_focus = !e2e || focus_mode;
-    if focus_mode {
-        window_park::park(hwnd);
-        window_park::activate(hwnd);
-        log::info!("e2e: the window takes the keys for real (a hidden desktop)");
-    } else if e2e {
-        window_park::make_unfocusable(hwnd);
-        window_park::park(hwnd);
-    } else {
-        resize_edges::install(hwnd);
-        dwm::set_immersive_dark(hwnd, true);
-    }
-    if let Err(e) = window_app_id::set(
-        hwnd,
-        &names::aumid_for_profile(args.user_data_dir.as_deref()),
-    ) {
-        log::warn!("the window's app id: {e}");
-    }
+    let real_focus = set_window_mode(hwnd, args);
 
     // The engine's events are queued to the UI thread; they never run inside a WebView2 callback.
     let sink: Sink = Arc::new(|e: WebEvent| {
@@ -3660,34 +3633,9 @@ fn start(
         profile.join(names::WINDOW_FILE),
         SAVE_DELAY,
     ));
-    // A log-off or a shutdown flushes both stores on the watch's own thread (Windows ends the app right
-    // after): the last save of the session and the window is on the disk, not still in its delay.
     // The records' own thread opens `browser.db` (the window never waits on the file).
     let db = Arc::new(Db::open(profile.join(names::DB_FILE)));
-    let session_end = SessionEndWatch::start({
-        let (store, window_store, db) = (
-            Arc::clone(&store),
-            Arc::clone(&window_store),
-            Arc::clone(&db),
-        );
-        move || {
-            store.flush();
-            window_store.flush();
-            // Known limit (accepted): this runs on the watch's thread, so records the window has not handed to
-            // the store's thread yet are not in this flush: those queued since its last event (at most one
-            // event's worth) and a title still waiting for its gap (`library::TITLE_GAP_MS`). Handing them over would mean waiting on the window's thread while
-            // Windows is ending the session; losing the last event's visit is the smaller cost.
-            db.flush(Duration::from_secs(2));
-            log::info!("the Windows session ends: saved");
-        }
-    });
-    let session_end = match session_end {
-        Ok(w) => Some(w),
-        Err(e) => {
-            log::warn!("no session-end watch: {e}");
-            None
-        }
-    };
+    let session_end = watch_session_end(&store, &window_store, &db);
     let saved = store.load();
     let url = args.url.as_deref().and_then(args::given_url);
     shell.restore(&saved, url.as_deref(), page_rect(app));
@@ -3763,6 +3711,101 @@ fn start(
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().sync();
 
+    let timers = start_timers(app, e2e);
+    let server = serve_hand_off(instance);
+    Ok(Live {
+        _timers: timers,
+        server,
+        _session_end: session_end,
+    })
+}
+
+/// The window's mode for this run: parked and unfocusable under `--e2e`, parked but taking the keys under
+/// `--e2e-focus` on a hidden desktop, or the normal window (resize edges, dark frame). Its app id is set in all
+/// three. True when the window takes the keys for real.
+fn set_window_mode(hwnd: isize, args: &Args) -> bool {
+    let e2e = args.e2e;
+    // `--e2e-focus` (PR 16): the window takes the keys as in a normal run, but only on a desktop the person does
+    // not see (the e2e's hidden desktop, told by its name). Anywhere else (the person's desktop, a locked screen) the
+    // flag is refused.
+    let focus_mode = args.focus_mode() && {
+        let hidden = window_park::on_test_desktop();
+        if !hidden {
+            log::warn!("--e2e-focus works only on a hidden desktop: refused");
+        }
+        hidden
+    };
+    if focus_mode {
+        window_park::park(hwnd);
+        window_park::activate(hwnd);
+        log::info!("e2e: the window takes the keys for real (a hidden desktop)");
+    } else if e2e {
+        window_park::make_unfocusable(hwnd);
+        window_park::park(hwnd);
+    } else {
+        resize_edges::install(hwnd);
+        dwm::set_immersive_dark(hwnd, true);
+    }
+    if let Err(e) = window_app_id::set(
+        hwnd,
+        &names::aumid_for_profile(args.user_data_dir.as_deref()),
+    ) {
+        log::warn!("the window's app id: {e}");
+    }
+    !e2e || focus_mode
+}
+
+/// A log-off or a shutdown flushes both stores and the records on the watch's own thread (Windows ends the app
+/// right after): the last save of the session and the window is on the disk, not still in its delay. None (and
+/// a warning) when the watch could not start.
+fn watch_session_end(
+    store: &Arc<SessionStore>,
+    window_store: &Arc<WindowStateStore>,
+    db: &Arc<Db>,
+) -> Option<SessionEndWatch> {
+    let (store, window_store, db) = (Arc::clone(store), Arc::clone(window_store), Arc::clone(db));
+    let watch = SessionEndWatch::start(move || {
+        store.flush();
+        window_store.flush();
+        // Known limit (accepted): this runs on the watch's thread, so records the window has not handed to
+        // the store's thread yet are not in this flush: those queued since its last event (at most one
+        // event's worth) and a title still waiting for its gap (`library::TITLE_GAP_MS`). Handing them over
+        // would mean waiting on the window's thread while Windows is ending the session; losing the last
+        // event's visit is the smaller cost.
+        db.flush(Duration::from_secs(2));
+        log::info!("the Windows session ends: saved");
+    });
+    match watch {
+        Ok(w) => Some(w),
+        Err(e) => {
+            log::warn!("no session-end watch: {e}");
+            None
+        }
+    }
+}
+
+/// The pipe a second launch hands its address to: it opens as a new tab in this window. None (and a warning)
+/// when the pipe could not be made.
+fn serve_hand_off(
+    instance: &single_instance::InstanceNames,
+) -> Option<single_instance::PipeServer> {
+    let server = single_instance::serve(instance, |h: Handoff| {
+        let a = Args::parse(h.args.into_iter().skip(1));
+        let url = a.url.as_deref().and_then(args::given_url);
+        let _ = slint::invoke_from_event_loop(move || with_ctl(move |c| c.handed_off(url)));
+    });
+    match server {
+        Ok(s) => Some(s),
+        Err(e) => {
+            log::warn!("the hand-off pipe: {e}");
+            None
+        }
+    }
+}
+
+/// The window's timers, held for the run: the window's place (four times a second), the fast tick (`Shell::tick`,
+/// popup focus, the end of a Ctrl+Tab walk) and, under `--e2e`, the hook's quit, script and command watch.
+fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
     let mut timers = Vec::new();
     // The window's place on the screen, looked at four times a second: a move tells the engine, so the
     // popups it draws itself (a select's list) open at the right place. Its size and mode are saved then too.
@@ -3842,24 +3885,7 @@ fn start(
         );
         timers.push(quit_watch);
     }
-    // A second launch's address opens as a new tab in this window.
-    let server = single_instance::serve(instance, |h: Handoff| {
-        let a = Args::parse(h.args.into_iter().skip(1));
-        let url = a.url.as_deref().and_then(args::given_url);
-        let _ = slint::invoke_from_event_loop(move || with_ctl(move |c| c.handed_off(url)));
-    });
-    let server = match server {
-        Ok(s) => Some(s),
-        Err(e) => {
-            log::warn!("the hand-off pipe: {e}");
-            None
-        }
-    };
-    Ok(Live {
-        _timers: timers,
-        server,
-        _session_end: session_end,
-    })
+    timers
 }
 
 #[cfg(test)]

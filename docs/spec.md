@@ -97,6 +97,7 @@ All crates use the prefix `fb-`. The app binary crate is `fb`.
 | `fb-store` | new | SQLite store for history, bookmarks and downloads. |
 | `fb-adblock` | new | adblock-rust engine, list fetch, request and cosmetic decisions. |
 | `fb-ext` | new | Extension install (unpack, validate), registry, popup and action model. |
+| `fb-guard` | new (PR 22) | Small checks on untrusted input that several crates share: a size-capped read, Windows device names. No dependencies. |
 | `fb-term`, `fb-render`, `fb-shells` | `flare-term`, `flare-render`, `flare-shells` | The terminal. `flare-agent` hooks are removed. |
 | `tools/e2e` (`fb-e2e`) | pattern from Flare's `tools/e2e` | Headless end-to-end runner. |
 

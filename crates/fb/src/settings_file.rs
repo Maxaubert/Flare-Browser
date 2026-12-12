@@ -61,15 +61,11 @@ pub fn read(file: &Path) -> Settings {
 /// The file's bytes, at most [`SETTINGS_MAX`] and one more (so a file that grew after its size was looked at is
 /// seen as too big).
 fn read_capped(file: &Path) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-    let mut bytes = Vec::new();
-    std::fs::File::open(file)? // sync-ok: a small capped settings file, at the start or a debounced save
-        .take(SETTINGS_MAX + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > SETTINGS_MAX {
-        return Err(std::io::Error::other("the file grew past the cap"));
-    }
-    Ok(bytes)
+    let f = std::fs::File::open(file)?; // sync-ok: a small capped settings file, at the start or a debounced save
+    fb_guard::read_capped(f, SETTINGS_MAX).map_err(|e| match e {
+        fb_guard::Capped::TooLarge => std::io::Error::other("the file grew past the cap"),
+        fb_guard::Capped::Io(e) => e,
+    })
 }
 
 /// The file's text as a JSON object: UTF-8 (with or without its mark) or UTF-16 with its mark.

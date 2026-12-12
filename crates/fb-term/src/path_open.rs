@@ -128,7 +128,7 @@ pub(crate) fn is_sep(c: char) -> bool {
 
 /// What `text` names from inside `cwd`, or None when it names nothing this checks: a network path,
 /// a NUL, a relative path with no folder to be relative to, an over-long text. The grammar is the
-/// platform's (`path_grammar`): drive paths on Windows, POSIX paths on macOS.
+/// platform's (`path_grammar`): drive paths, Windows only.
 pub fn resolve_term_path(cwd: &str, text: &str, home: &str) -> Option<String> {
     crate::path_grammar::resolve_term_path(cwd, text, home)
 }
@@ -321,39 +321,49 @@ pub fn first_existing(cwd: &str, texts: &[String], home: &str) -> Option<String>
     })
 }
 
+/// What `text` names from `cwd`, with one unmetered stat: None for a name that does not exist, a
+/// network path, a NUL or no folder to be relative to. Resolved here, in the backend (rule 13).
+fn resolve_hit(cwd: &str, text: &str, home: &str) -> Option<PathHit> {
+    let gate = StatGate::unmetered(Arc::new(FsStat));
+    path_kinds(cwd, &[text.to_string()], &gate, home)
+        .into_iter()
+        .next()?
+}
+
+/// The shared core of the click resolvers: the file `text` names, as named and as the file system
+/// names it (links and 8.3 names resolved). `allowed` must pass on both names (rule 14), so a link
+/// whose target is of another kind is refused. None for a folder too.
+fn resolve_file_where(
+    cwd: &str,
+    text: &str,
+    home: &str,
+    allowed: impl Fn(&str) -> bool,
+) -> Option<(String, String)> {
+    let hit = resolve_hit(cwd, text, home)?;
+    if hit.kind != PathKind::File || !allowed(&hit.abs) {
+        return None;
+    }
+    let real = canonical(&hit.abs)?;
+    allowed(&real).then_some((hit.abs, real))
+}
+
 /// A file a click may show inside the app: where the text names it, and the same file as the file
 /// system names it (links and 8.3 names resolved). Resolved again here, in the backend (rule 13), with
 /// one unmetered stat. None for a folder, a name that does not exist, a network path, and any file
 /// that is not on the click allowlist either as named or as the file system names it (rule 14):
 /// the caller then decides by extension what, if anything, the file may be shown as.
 pub fn resolve_openable_file(cwd: &str, text: &str, home: &str) -> Option<(String, String)> {
-    let gate = StatGate::unmetered(Arc::new(FsStat));
-    let hit = path_kinds(cwd, &[text.to_string()], &gate, home)
-        .into_iter()
-        .next()??;
-    if hit.kind != PathKind::File || !may_open(&hit.abs) {
-        return None;
-    }
-    let real = canonical(&hit.abs)?;
-    may_open(&real).then_some((hit.abs, real))
+    resolve_file_where(cwd, text, home, may_open)
 }
 
 /// A page for a mini-app (`view.html` with a path): resolved again in the backend like
 /// [`resolve_openable_file`] (rule 13), with the same checks on the name as typed and as the file
 /// system names it (rule 14), but the extension must be `html` or `htm` ([`may_show_as_app`]).
 pub fn resolve_html_file(cwd: &str, text: &str, home: &str) -> Option<(String, String)> {
-    let gate = StatGate::unmetered(Arc::new(FsStat));
-    let hit = path_kinds(cwd, &[text.to_string()], &gate, home)
-        .into_iter()
-        .next()??;
-    if hit.kind != PathKind::File || !may_show_as_app(&hit.abs) {
-        return None;
-    }
-    let real = canonical(&hit.abs)?;
-    may_show_as_app(&real).then_some((hit.abs, real))
+    resolve_file_where(cwd, text, home, may_show_as_app)
 }
 
-/// A file for one of Flare's own viewers (`view.model`): resolved again in the backend like
+/// A file for one of the app's own viewers (`view.model`): resolved again in the backend like
 /// [`resolve_openable_file`] (rule 13), with the same checks on the name as typed and as the file system names it (rule
 /// 14), but the extension must be one of `exts` ([`may_show_as`]).
 pub fn resolve_file_of(
@@ -362,15 +372,7 @@ pub fn resolve_file_of(
     home: &str,
     exts: &[&str],
 ) -> Option<(String, String)> {
-    let gate = StatGate::unmetered(Arc::new(FsStat));
-    let hit = path_kinds(cwd, &[text.to_string()], &gate, home)
-        .into_iter()
-        .next()??;
-    if hit.kind != PathKind::File || !may_show_as(&hit.abs, exts) {
-        return None;
-    }
-    let real = canonical(&hit.abs)?;
-    may_show_as(&real, exts).then_some((hit.abs, real))
+    resolve_file_where(cwd, text, home, |f| may_show_as(f, exts))
 }
 
 pub trait PathOpeners {
@@ -405,10 +407,7 @@ pub fn open_term_path(
     openers: &dyn PathOpeners,
     home: &str,
 ) -> Option<Opened> {
-    let gate = StatGate::unmetered(Arc::new(FsStat));
-    let hit = path_kinds(cwd, &[text.to_string()], &gate, home)
-        .into_iter()
-        .next()??;
+    let hit = resolve_hit(cwd, text, home)?;
     if mode == OpenMode::Reveal
         || (hit.kind == PathKind::File
             && !(may_open(&hit.abs) && canonical(&hit.abs).is_some_and(|c| may_open(&c))))
@@ -549,6 +548,35 @@ mod tests {
         assert!(resolve_html_file("", "a.html", "").is_none());
         // A page is not an openable file for a click.
         assert!(resolve_openable_file(&root, "a.html", "").is_none());
+    }
+
+    #[test]
+    fn the_shared_resolver_asks_the_rule_on_the_typed_name_and_the_real_name() {
+        let (_d, root) = tree();
+        let asked = Mutex::new(Vec::<String>::new());
+        let got = resolve_file_where(&root, "docs/sign-off/rapport.pdf", "", |f| {
+            lock(&asked).push(f.to_string());
+            true
+        })
+        .unwrap();
+        assert_eq!(*lock(&asked), vec![got.0.clone(), got.1.clone()]);
+        // A rule that refuses the real name (a link to another kind of file) refuses the file.
+        let calls = AtomicUsize::new(0);
+        let refused = resolve_file_where(&root, "docs/sign-off/rapport.pdf", "", |_| {
+            calls.fetch_add(1, Ordering::Relaxed) == 0
+        });
+        assert!(refused.is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        // A folder never reaches the rule.
+        lock(&asked).clear();
+        assert!(
+            resolve_file_where(&root, "docs/sign-off", "", |f| {
+                lock(&asked).push(f.to_string());
+                true
+            })
+            .is_none()
+        );
+        assert!(lock(&asked).is_empty());
     }
 
     #[cfg(windows)]
@@ -769,10 +797,7 @@ mod tests {
         let target = d.path().join("evil.exe");
         std::fs::write(&target, b"x").unwrap();
         let link = d.path().join("innocent.txt");
-        #[cfg(windows)]
         let made = std::os::windows::fs::symlink_file(&target, &link);
-        #[cfg(not(windows))]
-        let made = std::os::unix::fs::symlink(&target, &link);
         if made.is_err() {
             return; // no symlink privilege on this machine
         }
@@ -922,234 +947,6 @@ mod tests {
         assert!(lock(&stat.asked).contains(&"Z:\\share\\c.txt".to_string()));
         for _ in 0..2 {
             let _ = tx.send(());
-        }
-    }
-
-    /// The POSIX twins of the tests above that spell a Windows path (`{root}\\docs`, `C:\\w`).
-    #[cfg(not(windows))]
-    mod posix {
-        use super::*;
-
-        #[test]
-        fn path_kinds_says_what_exists() {
-            let (_d, root) = tree();
-            let gate = StatGate::unmetered(Arc::new(FsStat));
-            let texts: Vec<String> = [
-                "docs/sign-off/rapport.pdf",
-                "docs/sign-off/",
-                "missing/x.txt",
-                "and/or",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-            let got = path_kinds(&root, &texts, &gate, "");
-            let kinds: Vec<Option<PathKind>> =
-                got.iter().map(|h| h.as_ref().map(|h| h.kind)).collect();
-            assert_eq!(
-                kinds,
-                vec![Some(PathKind::File), Some(PathKind::Dir), None, None]
-            );
-            assert_eq!(
-                got[0].as_ref().unwrap().abs,
-                format!("{root}/docs/sign-off/rapport.pdf")
-            );
-        }
-
-        #[test]
-        fn a_home_path_and_an_absolute_one_exist_from_any_folder() {
-            let (_d, root) = tree();
-            let gate = StatGate::unmetered(Arc::new(FsStat));
-            let texts = vec![
-                "~/docs/sign-off/rapport.pdf".to_string(),
-                format!("{root}/run.bat"),
-                "~".to_string(),
-            ];
-            let got = path_kinds("/", &texts, &gate, &root);
-            let kinds: Vec<Option<PathKind>> =
-                got.iter().map(|h| h.as_ref().map(|h| h.kind)).collect();
-            assert_eq!(
-                kinds,
-                vec![
-                    Some(PathKind::File),
-                    Some(PathKind::File),
-                    Some(PathKind::Dir)
-                ]
-            );
-        }
-
-        #[test]
-        fn a_runnable_file_is_revealed_never_run() {
-            let (d, root) = tree();
-            std::fs::write(d.path().join("run.sh"), b"x").unwrap();
-            std::fs::write(d.path().join("tool.command"), b"x").unwrap();
-            let r = Rec::default();
-            for t in ["run.bat", "run.sh", "tool.command"] {
-                assert_eq!(
-                    open_term_path(&root, t, OpenMode::Open, &r, ""),
-                    Some(Opened::Revealed),
-                    "{t}"
-                );
-            }
-            assert!(lock(&r.opened).is_empty());
-            assert_eq!(
-                *lock(&r.revealed),
-                vec![
-                    format!("{root}/run.bat"),
-                    format!("{root}/run.sh"),
-                    format!("{root}/tool.command")
-                ]
-            );
-        }
-
-        #[test]
-        fn a_folder_uses_open_folder_a_file_never_does() {
-            let (_d, root) = tree();
-            let r = Rec {
-                handles_folders: true,
-                ..Rec::default()
-            };
-            let o = |t: &str, m| open_term_path(&root, t, m, &r, "");
-            assert_eq!(o("docs", OpenMode::Open), Some(Opened::Opened));
-            assert_eq!(*lock(&r.folders), vec![format!("{root}/docs")]);
-            assert_eq!(
-                o("docs/sign-off/rapport.pdf", OpenMode::Open),
-                Some(Opened::Opened)
-            );
-            assert_eq!(
-                *lock(&r.opened),
-                vec![format!("{root}/docs/sign-off/rapport.pdf")]
-            );
-            assert_eq!(o("run.bat", OpenMode::Open), Some(Opened::Revealed));
-            assert_eq!(o("docs", OpenMode::Reveal), Some(Opened::Revealed));
-            assert_eq!(lock(&r.folders).len(), 1);
-        }
-
-        #[test]
-        fn a_folder_the_finder_did_not_take_is_never_handed_to_the_default_verb() {
-            let (_d, root) = tree();
-            let r = Rec::default();
-            assert_eq!(open_term_path(&root, "docs", OpenMode::Open, &r, ""), None);
-            assert_eq!(*lock(&r.folders), vec![format!("{root}/docs")]);
-            assert!(lock(&r.opened).is_empty());
-        }
-
-        #[test]
-        fn an_app_bundle_is_a_folder_and_never_opened_by_the_default_verb() {
-            // `Evil.app` is a folder to the stat; opening it runs it, so only the folder opener
-            // (which reveals a bundle) may take it.
-            let (d, root) = tree();
-            std::fs::create_dir_all(d.path().join("Evil.app/Contents/MacOS")).unwrap();
-            let r = Rec::default();
-            assert_eq!(
-                open_term_path(&root, "Evil.app", OpenMode::Open, &r, ""),
-                None
-            );
-            assert!(lock(&r.opened).is_empty());
-            assert_eq!(*lock(&r.folders), vec![format!("{root}/Evil.app")]);
-        }
-
-        #[test]
-        fn a_path_under_an_automount_point_is_never_statted() {
-            struct Never;
-            impl StatFn for Never {
-                fn kind(&self, abs: &str) -> Option<PathKind> {
-                    panic!("statted {abs}");
-                }
-            }
-            let gate = StatGate::unmetered(Arc::new(Never));
-            let texts = vec![
-                "/net/evil-host/share/a.txt".to_string(),
-                "/Network/Servers/evil/a.txt".to_string(),
-                "../../net/evil/a.txt".to_string(),
-            ];
-            let got = path_kinds("/Users/me", &texts, &gate, "");
-            assert!(got.iter().all(Option::is_none));
-        }
-
-        #[test]
-        fn never_more_than_three_stats_in_flight() {
-            let (tx, rx) = mpsc::channel();
-            let stat = Arc::new(Blocking {
-                active: AtomicUsize::new(0),
-                most: AtomicUsize::new(0),
-                tokens: Mutex::new(rx),
-            });
-            let gate = StatGate::new(
-                stat.clone(),
-                StatGateOptions {
-                    slots: 3,
-                    ..StatGateOptions::default()
-                },
-            );
-            let texts: Vec<String> = (0..40).map(|i| format!("f{i}.txt")).collect();
-            let h = std::thread::spawn(move || path_kinds("/w", &texts, &gate, ""));
-            for _ in 0..40 {
-                tx.send(()).unwrap();
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            let got = h.join().unwrap();
-            assert_eq!(stat.most.load(Ordering::SeqCst), 3);
-            assert_eq!(got.len(), 40);
-            assert!(
-                got.iter()
-                    .all(|h| h.as_ref().map(|h| h.kind) == Some(PathKind::File))
-            );
-        }
-
-        struct Volumes {
-            asked: Mutex<Vec<String>>,
-            tokens: Mutex<mpsc::Receiver<()>>,
-        }
-        impl StatFn for Volumes {
-            fn kind(&self, abs: &str) -> Option<PathKind> {
-                lock(&self.asked).push(abs.into());
-                if abs.starts_with("/Volumes/Share") {
-                    let _ = lock(&self.tokens).recv();
-                    return None;
-                }
-                Some(PathKind::File)
-            }
-        }
-
-        #[test]
-        fn a_hanging_volume_answers_nothing_for_a_minute_and_the_disk_still_answers() {
-            let (tx, rx) = mpsc::channel();
-            let stat = Arc::new(Volumes {
-                asked: Mutex::new(vec![]),
-                tokens: Mutex::new(rx),
-            });
-            let now = Arc::new(AtomicU64::new(0));
-            let c = now.clone();
-            let gate = StatGate::new(
-                stat.clone(),
-                StatGateOptions {
-                    slots: 3,
-                    slow_ms: 50,
-                    slow_for_ms: 60_000,
-                    clock: Arc::new(move || c.load(Ordering::SeqCst)),
-                },
-            );
-            assert_eq!(gate.kind("/Volumes/Share/a.txt"), None);
-            let t = Instant::now();
-            assert_eq!(gate.kind("/Volumes/share/b.txt"), None);
-            assert!(t.elapsed() < Duration::from_millis(20));
-            assert_eq!(gate.kind("/Volumes/Other/x.txt"), Some(PathKind::File));
-            assert_eq!(gate.kind("/Users/me/local.txt"), Some(PathKind::File));
-            assert_eq!(
-                *lock(&stat.asked),
-                vec![
-                    "/Volumes/Share/a.txt".to_string(),
-                    "/Volumes/Other/x.txt".to_string(),
-                    "/Users/me/local.txt".to_string()
-                ]
-            );
-            now.store(60_000, Ordering::SeqCst);
-            assert_eq!(gate.kind("/Volumes/Share/c.txt"), None);
-            assert!(lock(&stat.asked).contains(&"/Volumes/Share/c.txt".to_string()));
-            for _ in 0..2 {
-                let _ = tx.send(());
-            }
         }
     }
 
