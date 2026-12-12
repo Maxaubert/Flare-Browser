@@ -630,6 +630,8 @@ impl Ctl {
         } else {
             fb_win::dwm::set_immersive_dark(hwnd, true);
         }
+        // The app icon, as the main window has (its title bar and Alt+Tab).
+        fb_win::window_icon::set(hwnd);
         self.term.window_styled = true;
         self.term.state_owed = self.hook.is_some();
     }

@@ -3707,6 +3707,10 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     // The quick bar's window (hidden or open) goes with the page area to its monitor.
                     c.place_quick_window();
                 });
+                // The icon sizes follow the monitor's DPI.
+                if let Some(hwnd) = term_glue::hwnd_of_window(w) {
+                    fb_win::window_icon::set(hwnd);
+                }
                 if let Some(st) = reapply.take(Instant::now())
                     && !w.is_maximized()
                 {
@@ -4452,6 +4456,8 @@ fn start(
     let e2e = args.e2e;
     let hwnd = hwnd_of(app).ok_or("the window has no HWND")?;
     let real_focus = set_window_mode(hwnd, args);
+    // The app icon in the title bar, Alt+Tab and the taskbar (again on every DPI change, `wire_winit_events`).
+    fb_win::window_icon::set(hwnd);
 
     // The engine's events are queued to the UI thread; they never run inside a WebView2 callback.
     let sink: Sink = Arc::new(|e: WebEvent| {
