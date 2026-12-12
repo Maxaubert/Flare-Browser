@@ -65,6 +65,79 @@ pub fn decode_png(bytes: &[u8], max_pixels: u64) -> Option<Rgba> {
     })
 }
 
+/// The pixels of a PNG in a box given in fractions of its size (x, y, w, h), as 8-bit RGBA. Read row by row: the rows
+/// above the box are decoded and dropped, the rows below are not read, and only the box is kept, so a whole page's
+/// picture on a 4K screen is never held (the quick bar's page colour, `quick_tone.rs`). None for bytes that are not a
+/// whole PNG, one with more than `max_pixels` pixels, an interlaced one, or a box with nothing in the image.
+pub fn decode_png_part(bytes: &[u8], max_pixels: u64, f: [f64; 4]) -> Option<Rgba> {
+    let mut dec = png::Decoder::new_with_limits(
+        std::io::Cursor::new(bytes),
+        png::Limits {
+            bytes: 128 * 1024 * 1024,
+        },
+    );
+    dec.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = dec.read_info().ok()?;
+    let (w, h, interlaced) = {
+        let i = reader.info();
+        (i.width, i.height, i.interlaced)
+    };
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > max_pixels || interlaced {
+        return None;
+    }
+    let edge = |v: f64, n: u32| (v * f64::from(n)).clamp(0.0, f64::from(n));
+    let (x0, x1) = (
+        edge(f[0], w).floor() as usize,
+        edge(f[0] + f[2], w).ceil() as usize,
+    );
+    let (y0, y1) = (
+        edge(f[1], h).floor() as u32,
+        edge(f[1] + f[3], h).ceil() as u32,
+    );
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let (color, _) = reader.output_color_type();
+    let per = match color {
+        png::ColorType::Rgba => 4,
+        png::ColorType::Rgb => 3,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Grayscale => 1,
+        png::ColorType::Indexed => return None,
+    };
+    let mut pixels = Vec::with_capacity((x1 - x0) * (y1 - y0) as usize * 4);
+    for y in 0..y1 {
+        let row = reader.next_row().ok()??;
+        if y < y0 {
+            continue;
+        }
+        let part = row.data().get(x0 * per..x1 * per)?;
+        match color {
+            png::ColorType::Rgba => pixels.extend_from_slice(part),
+            png::ColorType::Rgb => {
+                for p in part.as_chunks::<3>().0 {
+                    pixels.extend_from_slice(&[p[0], p[1], p[2], 255]);
+                }
+            }
+            png::ColorType::GrayscaleAlpha => {
+                for p in part.as_chunks::<2>().0 {
+                    pixels.extend_from_slice(&[p[0], p[0], p[0], p[1]]);
+                }
+            }
+            _ => {
+                for &g in part {
+                    pixels.extend_from_slice(&[g, g, g, 255]);
+                }
+            }
+        }
+    }
+    Some(Rgba {
+        width: (x1 - x0) as u32,
+        height: y1 - y0,
+        pixels,
+    })
+}
+
 /// Encodes RGBA pixels (4 bytes a pixel, rows top to bottom) as a PNG. None when the pixels do not fill the size.
 pub fn encode_png(img: &Rgba) -> Option<Vec<u8>> {
     let n = (img.width as usize).checked_mul(img.height as usize)?;
@@ -346,6 +419,54 @@ mod tests {
             wr.write_image_data(data).unwrap();
         }
         out
+    }
+
+    /// A part of a 4 by 4 picture (green on top, magenta on its foot's two rows), in RGB and RGBA.
+    #[test]
+    fn a_part_is_read_row_by_row() {
+        let rgb: Vec<u8> = (0..16)
+            .flat_map(|i| if i < 8 { [31, 160, 64] } else { [192, 32, 140] })
+            .collect();
+        let png = encode(4, 4, png::ColorType::Rgb, &rgb);
+        let foot = decode_png_part(&png, 64, [0.25, 0.5, 0.5, 0.5]).expect("the foot");
+        assert_eq!((foot.width, foot.height), (2, 2));
+        assert!(
+            foot.pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [192, 32, 140, 255])
+        );
+        // A box past the edge is cut to the picture; a part of a pixel takes the whole pixel.
+        let all = decode_png_part(&png, 64, [-1.0, 0.0, 5.0, 0.2]).expect("a row");
+        assert_eq!((all.width, all.height), (4, 1));
+        assert!(
+            all.pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [31, 160, 64, 255])
+        );
+        let rgba: Vec<u8> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 200])
+            .collect();
+        let png = encode(4, 4, png::ColorType::Rgba, &rgba);
+        let top = decode_png_part(&png, 64, [0.0, 0.0, 1.0, 0.25]).expect("the top row");
+        assert_eq!(top.pixels.len(), 16);
+        assert!(
+            top.pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [31, 160, 64, 200])
+        );
+        // Nothing in the box, too many pixels, not a PNG.
+        assert!(decode_png_part(&png, 64, [0.5, 1.0, 0.5, 0.5]).is_none());
+        assert!(decode_png_part(&png, 15, [0.0, 0.0, 1.0, 1.0]).is_none());
+        assert!(decode_png_part(b"not a png", 64, [0.0, 0.0, 1.0, 1.0]).is_none());
     }
 
     #[test]

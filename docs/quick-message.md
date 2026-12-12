@@ -143,12 +143,13 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       keeps the faint tail smooth. It fades with the pill (`glow-o`: the pill's opacity, gone as the dot lights). It
       ends 22 px under the pill, inside the window's 26 px foot; `quick-bar` and `quick-glow` check the window's foot
       row and side columns stay fully see-through (`edge_alpha` 0).
-    - The page's colour (`quick_tone.rs`): DevTools' `Page.getLayoutMetrics`, then `Page.captureScreenshot` of the
-      stretch under the bar and its glow (clip in the document's CSS px, at most 160 px wide), averaged in linear
-      light. Why: it is the page's real pixels (photos and gradients too, which a script reading the computed
-      background cannot see), the page alone (never the bar's own glow, another window), small and in the engine (a
-      whole page still took over 250 ms on Max's 4K screen), headless, and it reads nothing of the profile; only
-      the average colour is kept, in memory. Read ahead while the bar is closed, once per loaded page (tab,
+    - The page's colour (`quick_tone.rs`): DevTools' `Page.captureScreenshot` of the whole viewport (no clip, scale
+      1, from the surface, `optimizeForSpeed`); a worker thread decodes only the rows of the stretch under the bar and
+      its glow (`png_image::decode_png_part`, never the whole picture) and averages it in linear light. Why: it is
+      the page's real pixels (photos and gradients too, which a script reading the computed background cannot see),
+      the page alone (never the bar's own glow, another window), nothing heavy on the window's thread (a whole page
+      still through WebView2's `CapturePreview` took over 250 ms there on Max's 4K screen), headless, and it reads
+      nothing of the profile; only the average colour is kept, in memory. Read ahead while the bar is closed, once per loaded page (tab,
       navigation and load count are the key): the first DevTools read of a page took 0.5 to 1.5 s in the e2e, later
       ones 25 to 140 ms. Read again in the turn after the open's first frame (the open never waits for it), then
       every 400 ms while open and the page is on the screen (a scroll, a navigation); not behind the still (Blur,
@@ -156,12 +157,28 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       glow unseen until the first read, then fades it in (a glow solved for a guessed grey looked like the old harsh
       one for that moment on an HDR screen); no read by 1.5 s: it fades in for #808080, and a later read eases to
       the page's colour. A read ahead still under way at the open is kept. A read may take 4 s before it is given up
-      (well over the slowest first read). A failed read (an error, no viewport, a picture that does not decode, no
-      answer) waits 2 s before the next try on that page, doubled for each failure in a row up to 32 s; while the bar
+      (well over the slowest first read). A failed read (an error, a picture that does not decode, no answer) waits 2 s before the next try on that page, doubled for each failure in a row up to 32 s; while the bar
       is closed a page is given up after 3 failures in a row, so a page that never gives a picture (an internal page,
       a PDF viewer) costs no DevTools calls in the background. Review of 2026-12-11: before this a failed read was
       asked again every 400 ms. The answers have their own ids (`TONE_IDS`), are taken as they come, and never
       reach the e2e's answers.
+    - The flash (Max, 2026-12-12, on the combined build of 2026-12-11: "the screen flickers in flare browser, when I
+      create a new tab or right before a search finishes loading it flashes the screen, don't think that was there
+      before", and "if I open the ctrl space message bar it flashes the screen repeatedly like once a second, until I
+      close it"). The cause was this read: it first asked for a clip of the stretch at a low scale. With a clip (at
+      any scale) Chromium emulates another viewport for the capture (an offset and a scale for the page's
+      compositor), and the page is drawn that way on the screen for a frame or more. The read ahead once each page had
+      loaded gave the flash on a new tab and at the end of a load; the reads every 400 ms gave the repeated one while
+      the bar was open. e2e `quick-flicker` proves it headless: a page green on top with a magenta band under the
+      bar, recorded with `PrintWindow` every few ms (the page's view included) while the page counts `resize`,
+      `visualViewport` changes, a new `devicePixelRatio` (its `matchMedia`), `ResizeObserver` calls and changed
+      viewport facts in each animation frame. A real viewport emulation (`Emulation.setDeviceMetricsOverride`, the
+      control) is seen by both. Twelve clipped captures through DevTools: 32 to 39 frames of about 220 lost the
+      green (share 0), the same at scale 1, and the page saw no event at all (only the pictures show it). The whole
+      viewport at scale 1, and a page script, flashed in none. The old app: a new tab 2 flashed frames, a
+      navigation 2, the bar open 4 s 29 (10 reads). This build: 0, 0 and 0, the colour read (#c0208c), the first
+      colour 71 ms after the open, a read 64 ms (page area 2140 by 1663 px, scale 2.25). Never add a clip or a scale
+      to the capture (`quick_tone::shot_params`, unit-tested).
     - Why the read ahead runs before the bar is ever opened (review of 2026-12-11 asked to start it only after the
       first open): the first DevTools read of a page takes 0.5 to 1.5 s, longer than the open, so without it the
       first open of each page would show no glow for that long. It runs in the engine, once per loaded page, and

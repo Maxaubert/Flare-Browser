@@ -1,15 +1,24 @@
 //! The page's colour under the quick message bar, for its glow (`quick_glow.rs`, docs/quick-message.md 2.2). Max,
 //! 2026-12-11: "can it adapt to the bg".
 //!
-//! How it is measured: the page's own picture of the stretch under the bar, through DevTools
-//! (`Page.captureScreenshot` with a small clip at a low scale, after `Page.getLayoutMetrics` for the scroll and the
-//! viewport's size, since the clip is in the document's CSS px). Why this way:
+//! How it is measured: the page's own picture of its whole viewport, through DevTools (`Page.captureScreenshot` with
+//! no clip, at scale 1, from its surface), of which a worker thread decodes only the rows of the stretch under the
+//! bar and keeps their average colour. Why this way:
+//! - It never changes what the page shows. A clip or a scale makes the engine emulate another viewport for the
+//!   capture (an offset and a scale for the page's compositor), and the page is drawn that way on the screen for a
+//!   frame or more: a flash. Max, 2026-12-12: "the screen flickers in flare browser, when I create a new tab or right
+//!   before a search finishes loading it flashes the screen", and "if I open the ctrl space message bar it flashes the
+//!   screen repeatedly like once a second, until I close it". e2e `quick-flicker` saw it (green share 0 in 39 of 200
+//!   frames over 12 clipped, scaled captures; 28 of 209 at scale 1 too) with no event in the page (no `resize`, no
+//!   `visualViewport` change, no new `devicePixelRatio`). A capture of the whole viewport at scale 1, and a page
+//!   script, flashed in none.
 //! - It is the page's real pixels (photos, gradients, a canvas), which a script reading the computed background
 //!   cannot see.
 //! - It is the page alone: the bar and its glow are another window, so it never measures the glow.
-//! - It is small and runs in the engine: about 160 by 30 px, nothing on the window's thread but a small PNG to
-//!   decode, so the open's motion does not stutter. A whole page still (`CapturePreview`) took over 250 ms on Max's
-//!   4K screen (PR 23).
+//! - Nothing heavy runs on the window's thread, so the open's motion does not stutter: the engine encodes the PNG
+//!   (`optimizeForSpeed`), and the base64, the PNG's rows and the average are a worker's. Only the stretch's rows are
+//!   kept, never the whole picture (`png_image::decode_png_part`). A whole page still through WebView2
+//!   (`CapturePreview`) took over 250 ms on Max's 4K screen (PR 23), on the window's thread.
 //! - It works headless (the e2e's page is parked off the screen), and reads nothing of the profile: only pixels of
 //!   the page in front, kept in memory, of which only the average colour is kept.
 //!
@@ -58,8 +67,6 @@ pub const FADE_IN_BY: Duration = Duration::from_millis(1500);
 pub const RETRY: Duration = Duration::from_secs(2);
 pub const RETRY_MAX: Duration = Duration::from_secs(32);
 pub const WARM_TRIES: u32 = 3;
-/// The clip's width in picture px at most (it is shrunk to this by the engine).
-const CLIP_PX: f64 = 160.0;
 
 /// A read under way: its call's id, its step, its tab and page, and when it was asked.
 struct Ask {
@@ -74,10 +81,11 @@ struct Ask {
 type PageKey = (u64, u32);
 
 enum Step {
-    /// `Page.getLayoutMetrics`, for the clip in fractions of the page area (x, y, w, h).
-    Metrics([f64; 4]),
-    /// `Page.captureScreenshot`.
-    Shot,
+    /// `Page.captureScreenshot` of the whole viewport; the stretch under the bar in fractions of the page area (x, y,
+    /// w, h).
+    Shot([f64; 4]),
+    /// A worker thread is decoding the picture's stretch.
+    Decode,
 }
 
 /// The bar's page colour.
@@ -271,40 +279,27 @@ impl Tone {
     }
 }
 
-/// The JSON number at `key` of `v`.
-fn num(v: &serde_json::Value, key: &str) -> Option<f64> {
-    v.get(key)?.as_f64()
+/// `Page.captureScreenshot`'s parameters: the whole viewport as the page shows it, with no `clip` and so no scale.
+/// Never add a clip or a scale: either makes the engine emulate another viewport for the capture, and the page
+/// flashes on the screen (Max, 2026-12-12; e2e `quick-flicker`).
+pub fn shot_params() -> String {
+    serde_json::json!({
+        "format": "png",
+        "fromSurface": true,
+        "captureBeyondViewport": false,
+        "optimizeForSpeed": true,
+    })
+    .to_string()
 }
 
-/// The clip in the document's CSS px for a stretch of the page area given in fractions (x, y, w, h), from
-/// `Page.getLayoutMetrics`' answer: its visual viewport's scroll and size (CSS px). None when the answer lacks them.
-pub fn clip_of(metrics: &str, f: [f64; 4]) -> Option<serde_json::Value> {
-    let v: serde_json::Value = serde_json::from_str(metrics).ok()?;
-    let vp = v
-        .get("cssVisualViewport")
-        .or_else(|| v.get("visualViewport"))?;
-    let (px, py) = (num(vp, "pageX")?, num(vp, "pageY")?);
-    let (cw, ch) = (num(vp, "clientWidth")?, num(vp, "clientHeight")?);
-    if cw <= 0.0 || ch <= 0.0 {
-        return None;
-    }
-    let (w, h) = ((f[2] * cw).max(1.0), (f[3] * ch).max(1.0));
-    Some(serde_json::json!({
-        "x": px + f[0] * cw,
-        "y": py + f[1] * ch,
-        "width": w,
-        "height": h,
-        "scale": (CLIP_PX / w).min(1.0),
-    }))
-}
-
-/// The average colour of `Page.captureScreenshot`'s answer (a base64 PNG).
-pub fn colour_of(shot: &str) -> Option<[f32; 3]> {
+/// The average colour of the stretch `f` (fractions of the viewport: x, y, w, h) of `Page.captureScreenshot`'s answer
+/// (a base64 PNG of the whole viewport). Run on a worker thread: the picture may be a whole 4K page.
+pub fn colour_in(shot: &str, f: [f64; 4]) -> Option<[f32; 3]> {
     let v: serde_json::Value = serde_json::from_str(shot).ok()?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(v.get("data")?.as_str()?)
         .ok()?;
-    let img = crate::png_image::decode_png(&bytes, 512 * 512)?;
+    let img = crate::png_image::decode_png_part(&bytes, crate::png_image::STILL_MAX_PIXELS, f)?;
     quick_glow::average(&img.pixels)
 }
 
@@ -479,7 +474,7 @@ impl Ctl {
         self.quick_tone_ask(false);
     }
 
-    /// Asks for the page's colour under the open bar (its first step: the page's scroll and viewport).
+    /// Asks for the page's colour under the open bar.
     pub(crate) fn quick_tone_read(&mut self) {
         self.quick_tone_ask(true);
     }
@@ -515,10 +510,13 @@ impl Ctl {
         };
         let id = self.qwin.tone.next_id();
         self.qwin.tone.last_read = Some(now);
-        if let Some(tab) = self.shell.tone_cdp(id, "Page.getLayoutMetrics", "{}") {
+        if let Some(tab) = self
+            .shell
+            .tone_cdp(id, "Page.captureScreenshot", &shot_params())
+        {
             self.qwin.tone.ask = Some(Ask {
                 id,
-                step: Step::Metrics(f),
+                step: Step::Shot(f),
                 tab,
                 page,
                 at: now,
@@ -570,72 +568,75 @@ impl Ctl {
             }
         };
         match ask.step {
-            Step::Metrics(f) => {
-                let Some(clip) = clip_of(&json, f) else {
-                    let why = "no viewport in the page's metrics".into();
-                    self.qwin.tone.failed(&ask.tab, ask.page, why, now);
-                    return;
-                };
-                let params = serde_json::json!({
-                    "format": "png",
-                    "clip": clip,
-                    "fromSurface": true,
-                    "captureBeyondViewport": false,
-                })
-                .to_string();
-                // Another tab came in front meanwhile: not a failure, that tab is read next.
-                if self.shell.active() != Some(ask.tab.as_str()) {
-                    return;
-                }
-                let id = self.qwin.tone.next_id();
-                if self
-                    .shell
-                    .tone_cdp(id, "Page.captureScreenshot", &params)
-                    .is_some()
-                {
-                    self.qwin.tone.ask = Some(Ask {
-                        id,
-                        step: Step::Shot,
-                        tab: ask.tab,
-                        page: ask.page,
-                        at: ask.at,
-                    });
-                } else {
-                    let why = "the page's picture could not be asked for".into();
-                    self.qwin.tone.failed(&ask.tab, ask.page, why, now);
+            Step::Shot(f) => {
+                // Decoded on a worker: the base64 and the PNG of a whole 4K page take some ms. The read stays under
+                // way (no other read starts) until its colour comes back.
+                let id = ask.id;
+                self.qwin.tone.ask = Some(Ask {
+                    step: Step::Decode,
+                    ..ask
+                });
+                let spawned =
+                    std::thread::Builder::new()
+                        .name("quick-tone".into())
+                        .spawn(move || {
+                            let c = colour_in(&json, f);
+                            let _ = slint::invoke_from_event_loop(move || {
+                                with_ctl(move |ctl| {
+                                    ctl.quick_tone_decoded(id, c, Instant::now());
+                                    // The e2e's state (as an engine event's answer writes it).
+                                    ctl.write_state();
+                                });
+                            });
+                        });
+                if spawned.is_err() {
+                    self.quick_tone_decoded(id, None, now);
                 }
             }
-            Step::Shot => {
-                let Some(c) = colour_of(&json) else {
-                    let why = "the page's picture did not decode".into();
-                    self.qwin.tone.failed(&ask.tab, ask.page, why, now);
-                    return;
-                };
-                let t = &mut self.qwin.tone;
-                t.reads += 1;
-                t.last_ms = now.saturating_duration_since(ask.at).as_secs_f64() * 1000.0;
-                t.last_error = None;
-                t.streak = None;
-                t.retry_at = None;
-                t.seen.insert(ask.tab, (ask.page, c));
-                if !self.qwin.shown {
-                    // Read ahead of an open: kept for it, and the glow's colour table is made for it now, so the
-                    // open's first frame finds it ready.
-                    let dims = self.backdrop.prefs.quick.dims();
-                    self.qwin.prepare_glow(c, dims);
-                    return;
-                }
-                let t = &mut self.qwin.tone;
-                if t.first_ms.is_none() {
-                    t.first_ms = t
-                        .opened
-                        .map(|o| now.saturating_duration_since(o).as_secs_f64() * 1000.0);
-                }
-                if t.to_k < 1.0 || t.to.iter().zip(c).any(|(a, b)| (a - b).abs() >= 0.5) {
-                    t.ease_to(c, now);
-                    self.quick_tone_ease();
-                }
-            }
+            // A decode's answer comes through `quick_tone_decoded`, never here.
+            Step::Decode => self.qwin.tone.ask = Some(ask),
+        }
+    }
+
+    /// The colour of a read's picture came back from its worker (None: it did not decode).
+    fn quick_tone_decoded(&mut self, id: u64, c: Option<[f32; 3]>, now: Instant) {
+        let Some(ask) = self
+            .qwin
+            .tone
+            .ask
+            .take_if(|a| a.id == id && matches!(a.step, Step::Decode))
+        else {
+            // Given up meanwhile (no answer in time, or the bar opened on another page): dropped.
+            return;
+        };
+        let Some(c) = c else {
+            let why = "the page's picture did not decode".into();
+            self.qwin.tone.failed(&ask.tab, ask.page, why, now);
+            return;
+        };
+        let t = &mut self.qwin.tone;
+        t.reads += 1;
+        t.last_ms = now.saturating_duration_since(ask.at).as_secs_f64() * 1000.0;
+        t.last_error = None;
+        t.streak = None;
+        t.retry_at = None;
+        t.seen.insert(ask.tab, (ask.page, c));
+        if !self.qwin.shown {
+            // Read ahead of an open: kept for it, and the glow's colour table is made for it now, so the
+            // open's first frame finds it ready.
+            let dims = self.backdrop.prefs.quick.dims();
+            self.qwin.prepare_glow(c, dims);
+            return;
+        }
+        let t = &mut self.qwin.tone;
+        if t.first_ms.is_none() {
+            t.first_ms = t
+                .opened
+                .map(|o| now.saturating_duration_since(o).as_secs_f64() * 1000.0);
+        }
+        if t.to_k < 1.0 || t.to.iter().zip(c).any(|(a, b)| (a - b).abs() >= 0.5) {
+            t.ease_to(c, now);
+            self.quick_tone_ease();
         }
     }
 
@@ -671,44 +672,45 @@ impl Ctl {
 mod tests {
     use super::*;
 
+    /// The capture never asks for a clip or a scale: either makes the engine emulate another viewport, and the page
+    /// flashes (Max, 2026-12-12).
     #[test]
-    fn the_clip_is_in_the_documents_css_px() {
-        let m = r#"{"cssVisualViewport":{"pageX":0,"pageY":1200,"clientWidth":1000,"clientHeight":800,"zoom":1}}"#;
-        let c = clip_of(m, [0.2, 0.75, 0.6, 0.25]).expect("a clip");
-        assert_eq!(c["x"], 200.0);
-        assert_eq!(c["y"], 1800.0);
-        assert_eq!(c["width"], 600.0);
-        assert_eq!(c["height"], 200.0);
-        // Shrunk to 160 px wide.
-        assert!((c["scale"].as_f64().unwrap() - 160.0 / 600.0).abs() < 1e-9);
-        // The older name of the viewport, and answers without one.
-        let old =
-            r#"{"visualViewport":{"pageX":5,"pageY":0,"clientWidth":100,"clientHeight":100}}"#;
-        assert_eq!(
-            clip_of(old, [0.0, 0.0, 1.0, 1.0]).expect("a clip")["scale"],
-            1.0
-        );
-        assert!(clip_of("{}", [0.0, 0.0, 1.0, 1.0]).is_none());
-        assert!(clip_of("not json", [0.0, 0.0, 1.0, 1.0]).is_none());
+    fn the_capture_asks_for_no_clip_and_no_scale() {
+        let p: serde_json::Value = serde_json::from_str(&shot_params()).expect("json");
+        assert!(p.get("clip").is_none() && p.get("scale").is_none());
+        assert_eq!(p["fromSurface"], true);
+        assert_eq!(p["captureBeyondViewport"], false);
     }
 
+    /// The colour is the stretch's average, not the whole picture's.
     #[test]
-    fn a_shots_colour_is_its_average() {
+    fn a_shots_colour_is_its_stretchs_average() {
+        let mut pixels = Vec::new();
+        for y in 0..4 {
+            for _ in 0..4 {
+                pixels.extend_from_slice(if y < 3 {
+                    &[31, 160, 64, 255]
+                } else {
+                    &[20, 133, 122, 255]
+                });
+            }
+        }
         let img = crate::png_image::Rgba {
-            width: 2,
-            height: 1,
-            pixels: vec![20, 133, 122, 255, 20, 133, 122, 255],
+            width: 4,
+            height: 4,
+            pixels,
         };
         let png = crate::png_image::encode_png(&img).expect("a png");
         let json =
             serde_json::json!({ "data": base64::engine::general_purpose::STANDARD.encode(png) });
-        let c = colour_of(&json.to_string()).expect("a colour");
+        let c = colour_in(&json.to_string(), [0.25, 0.75, 0.5, 0.25]).expect("a colour");
         assert!(
             (c[0] - 20.0).abs() < 0.01
                 && (c[1] - 133.0).abs() < 0.01
                 && (c[2] - 122.0).abs() < 0.01
         );
-        assert!(colour_of(r#"{"data":"!!"}"#).is_none());
+        assert!(colour_in(r#"{"data":"!!"}"#, [0.0, 0.0, 1.0, 1.0]).is_none());
+        assert!(colour_in("not json", [0.0, 0.0, 1.0, 1.0]).is_none());
     }
 
     #[test]

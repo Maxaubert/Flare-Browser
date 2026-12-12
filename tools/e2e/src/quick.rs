@@ -11,6 +11,7 @@
 //!   no session (see [`bar`]).
 //! - `quick-glow`: the bar's glow over a dark, a light and a coloured page: it reads the page's colour under the bar,
 //!   takes the strength Max picked for it, and looks that strong on a plain screen and on an HDR one (see [`glow`]).
+//! - `quick-flicker` (`quick_flicker.rs`): reading the page's colour never makes the page flash.
 //! - `quick-send`: the send into a stand-in for the AI tool, held while it starts, the send dot and its endings, and
 //!   the refusal in a bare shell (see [`send`]).
 //! - `quick-card`: the corner card: a gist, Read all, a click on the page, a question's pick, a reply, a notice (see
@@ -296,7 +297,7 @@ fn glow_read(s: &Value, c: [f64; 3]) -> bool {
 
 /// `quick-glow`: the bar's glow ("Rainbow echo", Max's pick of 2026-12-11) over a dark page (#121212), a light one
 /// (#f4f4f4) and a coloured one (#14857a, three screens tall, #f4f4f4 below). Each time the page's colour under the
-/// bar is read (DevTools: the page's own picture of that stretch) ahead, while the bar is closed, so the bar opens
+/// bar is read (DevTools: the page's own picture, that stretch cut from it) ahead, while the bar is closed, so the bar opens
 /// with it; it is read again once open, and its strength is Max's
 /// rule (0.16 + 0.22 * min(1, 1.6 * L)). Blended as a plain screen blends and as an HDR screen blends (forced, as
 /// the e2e's screen may be either), the glow just under the pill looks as strong as that rule says, and it fades out

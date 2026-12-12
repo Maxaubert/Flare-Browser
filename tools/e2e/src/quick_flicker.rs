@@ -1,0 +1,388 @@
+//! `quick-flicker`: reading the page's colour for the quick bar's glow never makes the page flash (Max, 2026-12-12:
+//! "the screen flickers in flare browser, when I create a new tab or right before a search finishes loading it
+//! flashes the screen", and "if I open the ctrl space message bar it flashes the screen repeatedly like once a
+//! second, until I close it").
+//!
+//! The page (`/flicker`) is green with a magenta band over its foot, where the bar's colour is read. Two detectors
+//! watch it:
+//! - What the window really shows (`frames::Recorder`, `PrintWindow` every few ms, the page's view included) in the
+//!   page's top half: once the page has shown green there, every frame must stay green. A frame drawn scaled or
+//!   moved (a viewport emulation) shows magenta or bare ground there.
+//! - What the page sees (its own script, `window.__fx`): `resize`, `visualViewport` resize and scroll, a change of
+//!   `matchMedia` for its resolution, a `ResizeObserver` call, and animation frames whose viewport facts changed.
+//!
+//! First a control: a real viewport emulation (`Emulation.setDeviceMetricsOverride`, then cleared) must be seen, or
+//! the detectors' silence proves nothing. Then each way to read the page's pixels is tried many times through
+//! DevTools (the bar closed, nothing else reading), and its flashes and times are printed; a clipped
+//! `Page.captureScreenshot` (the old read) must flash, a whole-viewport one must not. Then the app itself: a new tab,
+//! a navigation (each read ahead once loaded) and the bar open for a few seconds (read again and again): no flash,
+//! nothing seen by the page, and the colour read.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::frames::{Area, Frame, Recorder};
+use crate::server::FLICKER_TITLE;
+use crate::tabs::{WAIT, check, front_title, typed};
+use crate::{Ctx, Run, check_park};
+
+/// The page's green (top) and magenta (foot band).
+const GREEN: [u8; 3] = [0x1f, 0xa0, 0x40];
+const MAGENTA: [f64; 3] = [192.0, 32.0, 140.0];
+/// Times each way to read is tried.
+const TRIES: usize = 12;
+/// The page's counters that a viewport change moves.
+const COUNTERS: [&str; 6] = ["resize", "vv_resize", "vv_scroll", "mq", "ro", "jumps"];
+
+/// The page area's top half in the client area (physical px): green on `/flicker`, never under the bar.
+fn top_half(s: &Value) -> Area {
+    let p = &s["ui"]["page_rect"];
+    let px = |v: &Value| v.as_i64().and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+    Area {
+        x: px(&p[0]),
+        y: px(&p[1]),
+        w: px(&p[2]),
+        h: px(&p[3]) / 2,
+        skip: (0, 0),
+    }
+}
+
+/// What the detectors saw over a stretch.
+struct Seen {
+    /// Frames recorded, and frames after the page first showed green whose top half was not green.
+    frames: usize,
+    flashes: usize,
+    /// The lowest share of green after it first showed (1.0: none lower).
+    worst: f64,
+    /// The page's counters that moved (name, by how much), and its animation frames in the stretch.
+    moved: Vec<(String, i64)>,
+    page_frames: i64,
+    log: Value,
+}
+
+impl Seen {
+    fn clean(&self) -> bool {
+        self.flashes == 0 && self.moved.is_empty()
+    }
+
+    fn line(&self) -> String {
+        format!(
+            "{} of {} frames flashed (lowest green share {:.2}); page saw {:?} over {} animation frames",
+            self.flashes, self.frames, self.worst, self.moved, self.page_frames
+        )
+    }
+}
+
+/// Of `frames`, those after the first all-green one whose top half lost its green, and the lowest share then.
+fn flashes(frames: &[Frame]) -> (usize, f64) {
+    let Some(start) = frames.iter().position(|f| f.page_share >= 0.97) else {
+        return (0, 1.0);
+    };
+    let after = &frames[start..];
+    let n = after.iter().filter(|f| f.page_share < 0.9).count();
+    let worst = after.iter().map(|f| f.page_share).fold(1.0, f64::min);
+    (n, worst)
+}
+
+/// The page's counters now (all zero for a page without them). A view still being made answers "no web view": asked
+/// again for up to 5 s.
+fn fx(run: &mut Run) -> Result<Value, String> {
+    let t0 = Instant::now();
+    loop {
+        match run.script(false, "window.__fx ? window.__fx : {}") {
+            Err(e) if e.contains("no web view") && t0.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => return other,
+        }
+    }
+}
+
+fn count(v: &Value, k: &str) -> i64 {
+    v[k].as_i64().unwrap_or(0)
+}
+
+/// Records what the window shows and what the page sees while `act` runs. `same_page`: the counters are read on the
+/// same page before and after (else the page after is new, and its counts since its load are taken).
+fn watch(
+    run: &mut Run,
+    area: Area,
+    same_page: bool,
+    act: impl FnOnce(&mut Run) -> Result<(), String>,
+) -> Result<Seen, String> {
+    let before = if same_page { fx(run)? } else { json!({}) };
+    let rec = Recorder::start(run.hwnd()?, area, GREEN);
+    std::thread::sleep(Duration::from_millis(150));
+    let done = act(run);
+    std::thread::sleep(Duration::from_millis(300));
+    let frames = rec.finish()?;
+    done?;
+    let after = fx(run)?;
+    let (n, worst) = flashes(&frames);
+    let moved = COUNTERS
+        .iter()
+        .map(|k| ((*k).to_string(), count(&after, k) - count(&before, k)))
+        .filter(|(_, d)| *d != 0)
+        .collect();
+    Ok(Seen {
+        frames: frames.len(),
+        flashes: n,
+        worst,
+        moved,
+        page_frames: count(&after, "frames") - count(&before, "frames"),
+        log: after["log"].clone(),
+    })
+}
+
+/// A clip of the band under the bar (its middle half, the foot's 30 %) in the document's CSS px, from
+/// `Page.getLayoutMetrics`, at `scale`.
+fn foot_clip(run: &mut Run, scale_to_160: bool) -> Result<Value, String> {
+    let m = run.cdp("Page.getLayoutMetrics", &json!({}))?;
+    let vp = &m["cssVisualViewport"];
+    let n = |k: &str| vp[k].as_f64().unwrap_or(0.0);
+    let (cw, ch) = (n("clientWidth"), n("clientHeight"));
+    let w = cw * 0.5;
+    Ok(json!({
+        "x": n("pageX") + cw * 0.25,
+        "y": n("pageY") + ch * 0.7,
+        "width": w,
+        "height": ch * 0.3,
+        "scale": if scale_to_160 { (160.0 / w).min(1.0) } else { 1.0 },
+    }))
+}
+
+/// One way to read the page's pixels, tried [`TRIES`] times through DevTools: what the detectors saw and the median
+/// time of a call (ms).
+fn try_read(
+    run: &mut Run,
+    area: Area,
+    name: &str,
+    call: impl Fn(&mut Run) -> Result<(), String>,
+) -> Result<(Seen, f64), String> {
+    let mut times = Vec::new();
+    let seen = watch(run, area, true, |run| {
+        for _ in 0..TRIES {
+            let t0 = Instant::now();
+            call(run)?;
+            times.push(t0.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        Ok(())
+    })?;
+    times.sort_by(f64::total_cmp);
+    let median = times.get(times.len() / 2).copied().unwrap_or(0.0);
+    println!(
+        "  {name}: {} (a call takes {median:.0} ms through the hook)",
+        seen.line()
+    );
+    Ok((seen, median))
+}
+
+fn glow(s: &Value) -> &Value {
+    &s["quick"]["window"]["glow"]
+}
+
+fn reads(s: &Value) -> u64 {
+    glow(s)["reads"].as_u64().unwrap_or(0)
+}
+
+/// `quick-flicker`.
+pub fn flicker(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start(ctx, &format!("{}/flicker", ctx.base))?;
+    let s = run.wait_for("the flicker page", Duration::from_secs(45), |s| {
+        front_title(s, FLICKER_TITLE)
+    })?;
+    check_park(&s)?;
+    let s = run.wait_for("the bar's window made ahead", WAIT, |s| {
+        s["quick"]["window"]["styled"] == true
+    })?;
+    let area = top_half(&s);
+    check(
+        area.w > 0 && area.h > 0,
+        &format!("the page area is known ({})", s["ui"]["page_rect"]),
+        &s,
+    )?;
+    // The app's own read ahead of this page is done first, so nothing else reads while the ways are tried.
+    run.wait_for("the page's colour read ahead", WAIT, |s| {
+        s["quick"]["window"]["glow_ahead"] == true
+    })?;
+    std::thread::sleep(Duration::from_millis(300));
+    let quiet = watch(&mut run, area, true, |_| {
+        std::thread::sleep(Duration::from_millis(800));
+        Ok(())
+    })?;
+    println!("  nothing asked: {}", quiet.line());
+    check(
+        quiet.clean() && quiet.frames > 20,
+        &format!("a quiet page shows no flash ({})", quiet.line()),
+        &s,
+    )?;
+    check(
+        quiet.page_frames > 0,
+        "the page draws animation frames (its jump counter works)",
+        &s,
+    )?;
+
+    // The control: a real viewport emulation is seen.
+    let control = watch(&mut run, area, true, |run| {
+        run.cdp(
+            "Emulation.setDeviceMetricsOverride",
+            &json!({"width": 360, "height": 240, "deviceScaleFactor": 1, "mobile": false}),
+        )?;
+        std::thread::sleep(Duration::from_millis(250));
+        run.cdp("Emulation.clearDeviceMetricsOverride", &json!({}))?;
+        Ok(())
+    })?;
+    println!("  control, a viewport emulation: {}", control.line());
+    check(
+        control.flashes > 0 && !control.moved.is_empty(),
+        &format!(
+            "the detectors see a real viewport emulation ({})",
+            control.line()
+        ),
+        &s,
+    )?;
+    std::thread::sleep(Duration::from_millis(300));
+
+    // The ways to read the page's pixels.
+    let (old, _) = try_read(
+        &mut run,
+        area,
+        "clipped, at a low scale (the old read)",
+        |run| {
+            let clip = foot_clip(run, true)?;
+            run.cdp(
+            "Page.captureScreenshot",
+            &json!({"format": "png", "clip": clip, "fromSurface": true, "captureBeyondViewport": false}),
+        )?;
+            Ok(())
+        },
+    )?;
+    let (clip1, _) = try_read(&mut run, area, "clipped, at scale 1", |run| {
+        let clip = foot_clip(run, false)?;
+        run.cdp(
+            "Page.captureScreenshot",
+            &json!({"format": "png", "clip": clip, "fromSurface": true, "captureBeyondViewport": false}),
+        )?;
+        Ok(())
+    })?;
+    let (whole, whole_ms) = try_read(&mut run, area, "the whole viewport", |run| {
+        run.cdp(
+            "Page.captureScreenshot",
+            &json!({"format": "png", "fromSurface": true, "optimizeForSpeed": true}),
+        )?;
+        Ok(())
+    })?;
+    let (script, _) = try_read(&mut run, area, "a page script", |run| {
+        run.cdp(
+            "Runtime.evaluate",
+            &json!({"expression": "getComputedStyle(document.body).backgroundColor", "returnByValue": true}),
+        )?;
+        Ok(())
+    })?;
+    check(
+        !old.clean(),
+        &format!(
+            "the old read (a clipped, scaled capture) is seen to flash ({})",
+            old.line()
+        ),
+        &s,
+    )?;
+    println!(
+        "  clipped at scale 1 {}",
+        if clip1.clean() {
+            "did not flash"
+        } else {
+            "flashed too"
+        }
+    );
+    check(
+        whole.clean(),
+        &format!(
+            "a capture of the whole viewport does not flash ({})",
+            whole.line()
+        ),
+        &s,
+    )?;
+    check(
+        script.clean(),
+        &format!("a page script does not flash ({})", script.line()),
+        &s,
+    )?;
+    println!("  a whole-viewport capture takes {whole_ms:.0} ms through the hook");
+
+    // The app: a new tab, read ahead once loaded. The new tab's empty page is not green: the frames are judged from
+    // the first all-green one of its page on.
+    let r0 = reads(&run.state().ok_or("no state")?);
+    run.key("ctrl+t")?;
+    let new_tab = watch(&mut run, area, false, |run| {
+        run.cmd(json!({"do": "address", "text": typed(ctx, "/flicker?n=2")}))?;
+        run.wait_for("the new tab's page read ahead", WAIT, |s| {
+            front_title(s, FLICKER_TITLE)
+                && s["quick"]["window"]["glow_ahead"] == true
+                && reads(s) > r0
+        })?;
+        Ok(())
+    })?;
+    println!("  a new tab: {}", new_tab.line());
+    // A navigation in it, read ahead once loaded.
+    let r1 = reads(&run.state().ok_or("no state")?);
+    let nav = watch(&mut run, area, false, |run| {
+        run.cmd(json!({"do": "address", "text": typed(ctx, "/flicker?n=3")}))?;
+        run.wait_for("the navigation's page read ahead", WAIT, |s| {
+            s["quick"]["window"]["glow_ahead"] == true && reads(s) > r1
+        })?;
+        Ok(())
+    })?;
+    println!("  a navigation: {}", nav.line());
+    // The bar open for a few seconds: read again and again.
+    let r2 = reads(&run.state().ok_or("no state")?);
+    let mut open_reads = 0;
+    let open = watch(&mut run, area, true, |run| {
+        run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+        run.wait_for("the bar open", WAIT, |s| s["quick"]["state"] == "open")?;
+        std::thread::sleep(Duration::from_secs(4));
+        let s = run.state().ok_or("no state")?;
+        open_reads = reads(&s) - r2;
+        let g = glow(&s);
+        println!(
+            "  the bar open: {open_reads} reads, first colour {} ms after the open, the colour {} (one read {} ms)",
+            g["first_ms"], g["target"], g["last_ms"]
+        );
+        run.cmd(json!({"do": "press", "key": "escape"}))?;
+        run.wait_for("the bar closed", WAIT, |s| s["quick"]["state"] == "closed")?;
+        Ok(())
+    })?;
+    println!("  the bar open 4 s: {}", open.line());
+    let s = run.state().ok_or("no state")?;
+    for (what, seen) in [
+        ("a new tab", &new_tab),
+        ("a navigation", &nav),
+        ("the open bar", &open),
+    ] {
+        check(
+            seen.clean(),
+            &format!(
+                "{what} with its colour reads shows no flash ({}; page log {})",
+                seen.line(),
+                seen.log
+            ),
+            &s,
+        )?;
+    }
+    check(
+        open_reads >= 4,
+        &format!("the open bar read the colour again and again ({open_reads} reads in 4 s)"),
+        &s,
+    )?;
+    let t = &glow(&s)["target"];
+    let near = (0..3).all(|i| t[i].as_f64().is_some_and(|v| (v - MAGENTA[i]).abs() <= 3.0));
+    check(
+        near,
+        &format!("the colour read is the band under the bar ({t})"),
+        &s,
+    )?;
+    check_park(&s)?;
+    run.quit()
+}
