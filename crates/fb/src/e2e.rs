@@ -725,8 +725,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "face-look" => Cmd::FaceLook(v["on"].as_bool()?),
         "card" => Cmd::Card {
             method: match v["method"].as_str()? {
-                m @ ("card" | "question" | "notice" | "stop" | "tabs" | "hello" | "page"
-                | "turn") => m.to_string(),
+                m @ ("card" | "question" | "notice" | "stop" | "tabs" | "page_text" | "hello"
+                | "page" | "turn") => m.to_string(),
                 _ => return None,
             },
             params: v["params"].clone(),
@@ -1921,13 +1921,24 @@ mod tests {
             parse_cmd(r#"{"id":9,"do":"card","method":"navigate"}"#),
             None
         );
-        // A browser action that only reads (it lights the glow and ends the send dot's wait).
+        // A look at the tab list (PR 37: no action on a page, it lights no glow and ends no send dot's wait), and a
+        // read of the page (a browser action: it lights the glow and ends the dot's wait).
         assert_eq!(
             parse_cmd(r#"{"id":9,"do":"card","method":"tabs","params":{}}"#),
             Some((
                 9,
                 Cmd::Card {
                     method: "tabs".into(),
+                    params: serde_json::json!({})
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"page_text","params":{}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "page_text".into(),
                     params: serde_json::json!({})
                 }
             ))

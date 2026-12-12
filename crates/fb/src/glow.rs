@@ -322,9 +322,12 @@ impl Glow {
         self.ended
     }
 
-    /// The entrance sweep is over at `now` (the mask is all the way open), for the e2e's fade check.
+    /// The entrance is over at `now`: the mask is all the way open and the fade in is done, for the e2e's fade check.
+    /// With reduced motion the mask is open at once but the opacity still fades in for [`FADE_IN_S`] (review of PR 37:
+    /// the glow now comes in with the turn's first action, so the e2e's grown check fell inside that fade).
     pub fn opened(&self, now: f64) -> bool {
-        self.fade(now).1 >= R_OPEN - 1e-6
+        let (opacity, r) = self.fade(now);
+        r >= R_OPEN - 1e-6 && opacity >= 1.0 - 1e-6
     }
 
     /// The opacity and the opening at `now`, without moving anything.
@@ -1785,6 +1788,9 @@ mod tests {
         let a = g.frame(0.09, false).unwrap();
         assert!(near(a.opacity, 0.5, 1e-9));
         assert_eq!(a.r, R_OPEN);
+        // Review of PR 37: the mask is open at once, but the entrance is over only when the fade in is.
+        assert!(!g.opened(0.09) && !g.opened(0.128));
+        assert!(g.opened(FADE_IN_S + 1e-9));
         let b = g.frame(3.0, false).unwrap();
         assert_eq!(b.angles, [0.0; 2]);
         // With motion the hazes turn, the first one backwards.

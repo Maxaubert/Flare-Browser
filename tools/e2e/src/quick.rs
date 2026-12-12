@@ -1079,8 +1079,9 @@ fn helper(run: &mut Run, method: &str, params: Value) -> Result<Value, String> {
 }
 
 /// `quick-send`'s send dot (Max's pick of 2026-12-09, docs/quick-message.md 2.2 "After the send"): after the second
-/// send's pinch the dot waits, click-through and never activated, in the bar's middle; Claude's first browser action
-/// (a `tabs` request through the helper's path) bursts it into the glow. A third send's dot goes to the reply card's
+/// send's pinch the dot waits, click-through and never activated, in the bar's middle; a look at the tab list alone
+/// leaves it waiting (PR 37: no action on a page); Claude's first browser action (a `page_text` request through the
+/// helper's path) bursts it into the glow. A third send's dot goes to the reply card's
 /// corner when `show_card` comes. With a short wait a fourth send's dot fades by itself; a fifth fades when the turn
 /// ends with no card; a sixth goes at once when the bar opens again.
 fn send_dot(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
@@ -1100,8 +1101,15 @@ fn send_dot(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &format!("it waits from its start ({})", dot(&s)["seen"]),
         &s,
     )?;
-    // Claude's first browser action: it bursts into the glow and goes.
+    // PR 37: a look at the tab list touches no page, so the dot still waits.
     let s = run.cmd(json!({"do": "card", "method": "tabs", "params": {}}))?;
+    check(
+        dot(&s)["phase"] == "waiting" && dot(&s)["ended"].is_null(),
+        &format!("a list of the tabs leaves it waiting ({})", dot(&s)),
+        &s,
+    )?;
+    // Claude's first browser action: it bursts into the glow and goes.
+    let s = run.cmd(json!({"do": "card", "method": "page_text", "params": {}}))?;
     check(
         dot(&s)["ended"] == "work" && dot(&s)["phase"] != "waiting",
         &format!("the first action ends its wait ({})", dot(&s)),
@@ -1216,7 +1224,7 @@ fn send_dot_more(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     open_bar(ctx, run, "quick-send-dot-8")?;
     run.cmd(json!({"do": "type-here", "text": "and a 3 m one"}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
-    let s = helper(run, "tabs", json!({}))?;
+    let s = helper(run, "page_text", json!({}))?;
     println!(
         "  an action during the hand-over: pending {}",
         dot(&s)["pending"]
@@ -1239,7 +1247,7 @@ fn send_dot_more(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     )?;
     const QUEUED: &str = "after that, the cheapest one";
     send_for_dot_as(ctx, run, 9, QUEUED, false)?;
-    helper(run, "tabs", json!({}))?;
+    helper(run, "page_text", json!({}))?;
     let s = helper(run, "turn", json!({"phase": "stop", "again": true}))?;
     check(
         dot(&s)["phase"] == "waiting" && dot(&s)["armed"] == false,
@@ -1254,7 +1262,7 @@ fn send_dot_more(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &format!("its own turn armed it ({})", dot(&s)),
         &s,
     )?;
-    helper(run, "tabs", json!({}))?;
+    helper(run, "page_text", json!({}))?;
     run.wait_for("the queued text's dot gone into the glow", WAIT, |s| {
         dot_gone(s, "work")
     })?;
@@ -1270,7 +1278,7 @@ fn send_dot_more(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &format!("a still dot is not drawn again ({frames}, {})", dot(&s)),
         &s,
     )?;
-    let s = helper(run, "tabs", json!({}))?;
+    let s = helper(run, "page_text", json!({}))?;
     run.cmd(json!({"do": "motion-reduce", "on": false}))?;
     check(
         dot_gone(&s, "work")

@@ -2954,7 +2954,7 @@ impl Ctl {
                     }
                     // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
                     // send dot).
-                    m @ ("tabs" | "hello" | "page" | "turn") => {
+                    m @ ("tabs" | "page_text" | "hello" | "page" | "turn") => {
                         let (tx, _answer) = std::sync::mpsc::channel();
                         self.helper_request(m, &params, tx);
                         Ok(())

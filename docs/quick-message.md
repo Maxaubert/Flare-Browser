@@ -325,7 +325,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     at most about 5 ms (14 to 20 ms before the blocks, on a busy PC).
   - It stays until Claude starts on the message, whichever comes first:
     - Claude's first browser action in the turn, the same signal that lights the work glow (the helper's first request
-      that is not quiet, `helper_host.rs`): it bursts out into the glow, to 5 times its size as it fades (560 ms). With
+      that is not quiet and not a list of the tabs alone, `helper_host.rs`): it bursts out into the glow, to 5 times its size as it fades (560 ms). With
       the glow turned off ("show_work": false) it only fades.
     - A card (`show_card`, the stop hook's fallback, a notice or question, a refusal of a held text): it glides to the
       card's bottom-left corner, 28 px in (340 ms), shrinking to 60 %, and fades from 280 ms over 200 ms as the card
@@ -707,7 +707,8 @@ selects what you have there", and "for the engine picker I want only the icon to
      submit; a shell without bracketed paste gets the sad card and no text; a shell prompt with bracketed paste on and
      no session gets "Claude is not connected" and no text. The send dot (2.2, "After the send"): after a send it
      waits, shown, armed, click-through and never activated (its window's styles read back), at the bar's middle; a
-     `tabs` request through the helper's own path (`card` method `tabs`) bursts it and it goes; a `show_card` takes
+     list of the tabs alone (`card` method `tabs`) leaves it waiting (PR 37: it touches no page); a `page_text`
+     request through the helper's own path (`card` method `page_text`) bursts it and it goes; a `show_card` takes
      it to a point in the card's bottom-left quarter; with a 1.5 s wait (`quick-dot-wait`) it fades by itself; a
      stop with no card fades it; a new open of the bar takes it at once; quiet requests (`hello`, `page`, a notice
      that ends nothing) leave it waiting and an idle notice fades it; an action that comes before the hand-over
