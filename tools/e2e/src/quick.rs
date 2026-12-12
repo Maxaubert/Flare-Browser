@@ -11,7 +11,8 @@
 //!   no session (see [`bar`]).
 //! - `quick-glow`: the bar's glow over a dark, a light and a coloured page: it reads the page's colour under the bar,
 //!   takes the strength Max picked for it, and looks that strong on a plain screen and on an HDR one (see [`glow`]).
-//! - `quick-flicker` (`quick_flicker.rs`): reading the page's colour never makes the page flash.
+//! - `quick-flicker` and `quick-tone-cost` (`quick_flicker.rs`): reading the page's colour never makes the page flash,
+//!   and what it costs at about a 4K page area.
 //! - `quick-send`: the send into a stand-in for the AI tool, held while it starts, the send dot and its endings, and
 //!   the refusal in a bare shell (see [`send`]).
 //! - `quick-card`: the corner card: a gist, Read all, a click on the page, a question's pick, a reply, a notice (see

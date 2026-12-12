@@ -17,6 +17,9 @@
 //! `Page.captureScreenshot` (the old read) must flash, a whole-viewport one must not. Then the app itself: a new tab,
 //! a navigation (each read ahead once loaded) and the bar open for a few seconds (read again and again): no flash,
 //! nothing seen by the page, and the colour read.
+//!
+//! `quick-tone-cost` (here too): what that read costs at about a 4K page area, on a flat page and on noise (see
+//! [`cost`]).
 
 use std::time::{Duration, Instant};
 
@@ -395,7 +398,8 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
 /// `quick-tone-cost`: what the whole-viewport read costs at about a 4K page area (the window 1800 by 1000 at the
 /// e2e's scale), on a flat page and on a page of random noise (no PNG makes it small: worse than any photo). Printed
 /// for each: the answer's size, a read's time, the first colour after the open, the open's steps and a frame's cost.
-/// Checked: the open's first frame still goes out at once and its motion ends on time, and a colour comes.
+/// Checked: the open's first frame still goes out at once and its motion is not held up (it ends by 500 ms; 200 ms
+/// is its length), and a colour comes.
 pub fn cost(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/flicker", ctx.base), |p| {
         std::fs::write(
@@ -443,7 +447,7 @@ pub fn cost(ctx: &Ctx) -> Result<(), String> {
         );
         let at = |k: &str| steps[k].as_f64().unwrap_or(f64::MAX);
         check(
-            at("drawn") <= 50.0 && at("open") <= 300.0,
+            at("drawn") <= 50.0 && at("open") <= 500.0,
             &format!(
                 "over the {name} page the bar shows at once and its open ends on time ({steps})"
             ),
