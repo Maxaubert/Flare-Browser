@@ -1,4 +1,4 @@
-// The terminal panel (plan PR 8, spec section 11): a header with the terminal tabs and the dock button, a find row
+// The terminal panel (plan PR 8, spec section 11): a header with the dock button, a find row
 // while it is open, and the body, the grid as Rust paints it (the CPU painter, one image per frame). The same panel
 // sits in the browser window (docked right, bottom or left) or in its own window (detached). A skeleton in the
 // copied style; the visual design comes later through mockups.
@@ -6,11 +6,6 @@ import { Theme, Px, Motion } from "theme.slint";
 import { IconButton, Icon } from "page.slint";
 import { Glyphs } from "glyphs.slint";
 import { Tip } from "tip.slint";
-
-export struct TermTabItem {
-    title: string,
-    active: bool,
-}
 
 // A small labelled button (labelled, so it has no tooltip).
 component Chip inherits Rectangle {
@@ -39,7 +34,6 @@ component Chip inherits Rectangle {
 
 export component TermPanel inherits Rectangle {
     in property <image> frame;
-    in property <[TermTabItem]> tabs;
     // 0 right, 1 bottom, 2 left, 3 detached.
     in property <int> place;
     in property <bool> find-open;
@@ -139,9 +133,6 @@ export component TermPanel inherits Rectangle {
 
     // A key on the body: true when the panel took it.
     callback key(string, bool, bool, bool) -> bool;
-    callback pick-tab(int);
-    callback close-tab(int);
-    callback new-tab();
     // 0 right, 1 bottom, 2 left, 3 detach (or dock again when detached).
     callback dock(int);
     callback hide-panel();
@@ -207,94 +198,24 @@ export component TermPanel inherits Rectangle {
     }
 
     VerticalLayout {
-        // The header (audit 2026-12-06, 32): the terminal tabs at the left, then New and the dock button, and the
-        // close button's own slot at the right end. Nothing goes past the panel: the tabs share what is left (each at
-        // least 64 px, the strip scrolls past that), and in a narrow panel "+ New" folds to "+".
+        // The header (audit 2026-12-06, 32): the dock button, and the close button's own slot at the right end.
+        // The terminal has one tab only (Max, 2026-12-08: "remove the tab from the terminal, it should only be possible
+        // to ever have one tab open so there's no reason to show it"), so no tab strip and no New button.
         header := Rectangle {
             height: 30px;
             background: Theme.side;
             clip: true;
             property <length> slot-x: self.width - 32px;
-            property <length> min-tabs: root.tabs.length > 0 ? min(root.tabs.length, 3) * 68px + 10px : 0px;
-            // The width the buttons take with "+ New" spelled out.
-            property <length> wide-w: new-wide.preferred-width + 4px + 24px + 2px;
-            property <bool> folded: self.slot-x - self.wide-w - self.min-tabs < 0px;
+            // Nothing folds any more (kept for the e2e's layout readout).
+            property <bool> folded: false;
             property <length> chips-x: max(0px, self.slot-x - chips.width);
-            strip := Flickable {
-                x: 0px;
-                // A sliver too thin for a tab shows none.
-                visible: self.width >= 40px;
-                width: header.chips-x;
-                height: parent.height;
-                content-width: max(self.width, tabs-row.preferred-width);
-                interactive: self.content-width > self.width;
-                property <length> share: root.tabs.length > 0
-                    ? max(64px, (self.width - 10px - 4px * root.tabs.length) / root.tabs.length)
-                    : 0px;
-                tabs-row := HorizontalLayout {
-                    height: 30px;
-                    padding-left: 6px;
-                    padding-right: 4px;
-                    spacing: 4px;
-                    alignment: start;
-                    for t[i] in root.tabs: Rectangle {
-                        width: min(tt.preferred-width + 34px, 180px, strip.share);
-                        height: 22px;
-                        y: (30px - 22px) / 2;
-                        border-radius: Theme.radius-button;
-                        background: t.active ? Theme.hover-hi : (tab-ta.has-hover ? Theme.hover : transparent);
-                        accessible-role: tab;
-                        accessible-label: t.title;
-                        tab-ta := TouchArea {
-                            clicked => { root.pick-tab(i); }
-                        }
-                        tt := Text {
-                            x: 8px;
-                            width: max(0px, parent.width - 30px);
-                            text: t.title;
-                            color: t.active ? Theme.text : Theme.dim;
-                            font-size: 12px;
-                            font-family: Theme.font-ui;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Chip {
-                            x: parent.width - self.width - 2px;
-                            y: 0px;
-                            label: "x";
-                            clicked => { root.close-tab(i); }
-                        }
-                    }
-                }
-            }
             chips := HorizontalLayout {
                 x: header.chips-x;
                 y: 3px;
                 width: self.preferred-width;
                 height: 24px;
-                // The gaps are items of their own: a folded "+ New" (0 px, still in the layout) leaves no gap.
                 spacing: 0px;
                 padding-right: 2px;
-                // Measured whether it shows or not (the fold's test).
-                new-wide := Chip {
-                    y: 1px;
-                    visible: !header.folded;
-                    width: header.folded ? 0px : self.preferred-width;
-                    label: "+ New";
-                    clicked => { root.new-tab(); }
-                }
-                Rectangle {
-                    width: header.folded ? 0px : 4px;
-                }
-                // A panel squeezed below its least width keeps only the dock button.
-                if header.folded && header.slot-x >= 100px: Chip {
-                    y: 1px;
-                    label: "+";
-                    clicked => { root.new-tab(); }
-                }
-                if header.folded && header.slot-x >= 100px: Rectangle {
-                    width: 4px;
-                }
                 // The dock button: an icon of where the panel is, so it has a tooltip (`dock-tip` in the detached
                 // window). Keys while it holds them: Enter, Space or Down open the list.
                 dock-btn := Rectangle {
@@ -687,7 +608,6 @@ export component TermWindow inherits Window {
     min-height: 200px;
 
     in property <image> frame;
-    in property <[TermTabItem]> tabs;
     in property <bool> find-open;
     in-out property <string> find-query;
     in property <string> find-readout;
@@ -727,9 +647,6 @@ export component TermWindow inherits Window {
     property <length> tip-y: panel.close-hover ? panel.close-y + panel.close-h + 4px : panel.dock-chip-y + panel.dock-chip-h + 4px;
 
     callback key(string, bool, bool, bool) -> bool;
-    callback pick-tab(int);
-    callback close-tab(int);
-    callback new-tab();
     callback dock(int);
     callback hide-panel();
     callback pointer(int, int, float, float, int);
@@ -747,7 +664,6 @@ export component TermWindow inherits Window {
         width: root.width;
         height: root.height;
         frame: root.frame;
-        tabs: root.tabs;
         place: 3;
         find-open: root.find-open;
         find-query <=> root.find-query;
@@ -755,9 +671,6 @@ export component TermWindow inherits Window {
         status: root.status;
         loading: root.loading;
         key(t, c, s, a) => { return root.key(t, c, s, a); }
-        pick-tab(i) => { root.pick-tab(i); }
-        close-tab(i) => { root.close-tab(i); }
-        new-tab => { root.new-tab(); }
         dock(i) => { root.dock(i); }
         hide-panel => { root.hide-panel(); }
         mouse-owned: root.mouse-owned;
