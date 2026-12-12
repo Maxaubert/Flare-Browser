@@ -259,6 +259,17 @@ export component AppWindow inherits Window {
     out property <int> term-body-h: round(term.body-h / 1phx);
     // Only a docked panel holds the main window's keys: once detached, its hidden body never does.
     out property <bool> term-focused: root.term-docked && (term.has-focus || term.find-focused);
+    // The program in the docked panel's tab in front owns the mouse (PR 18).
+    in property <bool> term-mouse-owned;
+    // The docked panel's close button (logical pixels, window coordinates) and the header's right end, for the e2e.
+    out property <length> term-close-x: term.close-x;
+    out property <length> term-close-y: term.close-y;
+    out property <length> term-close-w: term.close-w;
+    out property <length> term-close-h: term.close-h;
+    out property <length> term-header-right: term.header-right;
+    // The docked panel's body corner (logical pixels, window coordinates), for the e2e's pointer events.
+    out property <length> term-body-x: term.body-x;
+    out property <length> term-body-y: term.body-y;
     // Where the first tab row starts (logical pixels, window coordinates), for the drag's lanes.
     out property <length> list-top: side.list-top;
     out property <bool> address-focused: bar.input-has-focus;
@@ -361,8 +372,8 @@ export component AppWindow inherits Window {
     callback term-new-tab();
     callback term-dock(int);
     callback term-hide();
-    callback term-pointer(int, float, float, bool);
-    callback term-wheel(float);
+    callback term-pointer(int, int, float, float, int);
+    callback term-wheel(float, float, float, int);
     callback term-body-resized();
     callback term-find-edited(string);
     callback term-find-step(bool);
@@ -671,8 +682,10 @@ export component AppWindow inherits Window {
                     new-tab => { root.term-new-tab(); }
                     dock(i) => { root.term-dock(i); }
                     hide-panel => { root.term-hide(); }
-                    pointer(k, x, y, c) => { root.term-pointer(k, x, y, c); }
-                    wheel(d) => { root.term-wheel(d); }
+                    mouse-owned: root.term-mouse-owned;
+                    pointer(k, b, x, y, m) => { root.term-pointer(k, b, x, y, m); }
+                    wheel(d, x, y, m) => { root.term-wheel(d, x, y, m); }
+                    tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     body-resized => { root.term-body-resized(); }
                     find-edited(t) => { root.term-find-edited(t); }
                     find-step(f) => { root.term-find-step(f); }

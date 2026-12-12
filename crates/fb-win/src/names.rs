@@ -24,6 +24,19 @@ pub const PIPE_PREFIX: &str = "FlareBrowser.Handoff";
 pub const ENV_PREFIX: &str = "FB_";
 /// Env var: carries a terminal tab id into a shell (PR 8).
 pub const ENV_TERM_ID: &str = "FB_TERM_ID";
+/// The prefix of the browsing helper's pipe (`\\.\pipe\<prefix>.<sid>.<session>.<hash>`, PR 18).
+pub const HELPER_PIPE_PREFIX: &str = "FlareBrowser.Helper";
+/// Env vars the terminal's shells get (PR 18): the helper pipe's name, the PID of the browser serving it, this
+/// run's token (never on disk), and the real `claude` the helper's shim runs.
+pub const ENV_HELPER_PIPE: &str = "FB_HELPER_PIPE";
+pub const ENV_HELPER_PID: &str = "FB_HELPER_PID";
+pub const ENV_HELPER_TOKEN: &str = "FB_HELPER_TOKEN";
+pub const ENV_HELPER_CLAUDE: &str = "FB_HELPER_CLAUDE";
+/// The helper's files, inside the profile folder: Claude Code's MCP config, settings (the prompt hook and the
+/// read-only tools' permissions) and system prompt note, and `bin\` with the `claude` shim.
+pub const HELPER_FOLDER: &str = "helper";
+/// The MCP server's name in Claude Code (its tools are `mcp__flare-browser__<tool>`).
+pub const HELPER_MCP_NAME: &str = "flare-browser";
 /// The prefix of every window class the app registers.
 pub const WINDOW_CLASS_PREFIX: &str = "FlareBrowser.";
 /// The registry prefix that a test sandbox writes under `HKCU` (never the real `Software\Classes`).
@@ -92,7 +105,7 @@ pub fn aumid_for_profile(user_data_dir: Option<&std::path::Path>) -> String {
 }
 
 /// Every name above, for the tests and the identity check.
-pub const ALL: [&str; 25] = [
+pub const ALL: [&str; 33] = [
     PRODUCT_TITLE,
     EXE_NAME,
     PROFILE_FOLDER,
@@ -115,10 +128,18 @@ pub const ALL: [&str; 25] = [
     ADBLOCK_FOLDER,
     EXTENSIONS_FOLDER,
     REPO_URL,
+    HELPER_PIPE_PREFIX,
+    ENV_HELPER_PIPE,
+    ENV_HELPER_PID,
+    ENV_HELPER_TOKEN,
+    ENV_HELPER_CLAUDE,
+    HELPER_FOLDER,
+    HELPER_MCP_NAME,
     // The ones the outside world only sees through a path or a prefix.
     "FlareBrowser.Single",
     "FlareBrowser.Handoff",
     "FlareBrowserE2E",
+    "FlareBrowser.Helper",
 ];
 
 #[cfg(test)]
@@ -163,7 +184,18 @@ mod tests {
             ["FLA", "RE_"].concat(),
             ["com.fla", "re.terminal"].concat(),
         ];
-        for name in [AUMID, MUTEX_PREFIX, PIPE_PREFIX, ENV_PREFIX, ENV_TERM_ID] {
+        for name in [
+            AUMID,
+            MUTEX_PREFIX,
+            PIPE_PREFIX,
+            ENV_PREFIX,
+            ENV_TERM_ID,
+            HELPER_PIPE_PREFIX,
+            ENV_HELPER_PIPE,
+            ENV_HELPER_PID,
+            ENV_HELPER_TOKEN,
+            ENV_HELPER_CLAUDE,
+        ] {
             for p in &flare_prefixes {
                 assert!(!name.starts_with(p.as_str()), "{name} starts with {p}");
             }

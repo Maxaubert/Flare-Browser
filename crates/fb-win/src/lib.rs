@@ -8,6 +8,8 @@ pub mod child_order;
 pub mod clipboard;
 pub mod debounce;
 pub mod dwm;
+#[cfg(windows)]
+pub mod helper_pipe;
 pub mod job;
 pub mod keyboard;
 pub mod languages;

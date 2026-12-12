@@ -3,6 +3,9 @@
 // sits in the browser window (docked right, bottom or left) or in its own window (detached). A skeleton in the
 // copied style; the visual design comes later through mockups.
 import { Theme, Px } from "theme.slint";
+import { IconButton } from "page.slint";
+import { Glyphs } from "glyphs.slint";
+import { Tip } from "tip.slint";
 
 export struct TermTabItem {
     title: string,
@@ -48,6 +51,18 @@ export component TermPanel inherits Rectangle {
     out property <length> body-h: body.height;
     out property <bool> has-focus: keys.has-focus;
     out property <bool> find-focused: find-input.has-focus;
+    // The program in the tab in front asked for mouse reports (and Shift is not held): an arrow, not a text cursor.
+    in property <bool> mouse-owned;
+    // The header's close button (PR 18), in the window's logical pixels, for the e2e.
+    out property <length> close-x: close-btn.absolute-position.x;
+    out property <length> close-y: close-btn.absolute-position.y;
+    out property <length> close-w: close-btn.width;
+    out property <length> close-h: close-btn.height;
+    out property <length> header-right: header.absolute-position.x + header.width;
+    out property <bool> close-hover: close-btn.over;
+    // The body's corner in the window's logical pixels, for the e2e's pointer events on the body.
+    out property <length> body-x: body.absolute-position.x;
+    out property <length> body-y: body.absolute-position.y;
 
     // A key on the body: true when the panel took it.
     callback key(string, bool, bool, bool) -> bool;
@@ -57,9 +72,13 @@ export component TermPanel inherits Rectangle {
     // 0 right, 1 bottom, 2 left, 3 detach (or dock again when detached).
     callback dock(int);
     callback hide-panel();
-    // A pointer on the body: 0 down, 1 move, 2 up; device pixels from the body's corner; Ctrl held.
-    callback pointer(int, float, float, bool);
-    callback wheel(float);
+    // A pointer on the body: kind (0 down, 1 move, 2 up, 3 cancel), button (0 left, 1 middle, 2 right, -1 none),
+    // device pixels from the body's corner, and the modifiers (1 Shift, 2 Alt, 4 Ctrl; 8 a move with no left press).
+    callback pointer(int, int, float, float, int);
+    // The wheel: logical pixels (60 a notch, up positive), where the pointer is (device pixels) and the modifiers.
+    callback wheel(float, float, float, int);
+    // The close button's tooltip (an icon-only button): its text, "" when it goes, and the button's box.
+    callback tip(string, length, length, length, length);
     callback body-resized();
     callback find-edited(string);
     callback find-step(bool);
@@ -74,9 +93,12 @@ export component TermPanel inherits Rectangle {
         header := Rectangle {
             height: 30px;
             background: Theme.side;
+            // The row leaves the close button's slot free at the right end, so no chip can cover it.
             HorizontalLayout {
+                x: 0px;
+                width: parent.width - 32px;
                 padding-left: 6px;
-                padding-right: 6px;
+                padding-right: 2px;
                 spacing: 4px;
                 alignment: start;
                 for t[i] in root.tabs: Rectangle {
@@ -144,6 +166,18 @@ export component TermPanel inherits Rectangle {
                     label: "Hide";
                     clicked => { root.hide-panel(); }
                 }
+            }
+            // The close button (PR 18): it only hides the panel, as Hide does. The terminal tabs and their shells
+            // stay; the next open shows them as they were.
+            close-btn := IconButton {
+                x: parent.width - self.width - 4px;
+                y: (parent.height - self.height) / 2;
+                size: 24px;
+                glyph: 12px;
+                path: Glyphs.close;
+                label: "Close panel";
+                clicked => { root.hide-panel(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
         }
         // Always made (its field keeps the text), shown as a row only while open.
@@ -237,23 +271,28 @@ export component TermPanel inherits Rectangle {
                     }
                     reject
                 }
+                // Every press, release and move of every button goes to Rust, which gives it to the program when it
+                // asked for the mouse (xterm mouse reporting, PR 18) and makes a selection otherwise.
                 TouchArea {
-                    mouse-cursor: text;
+                    mouse-cursor: root.mouse-owned ? default : text;
                     pointer-event(e) => {
-                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                             keys.focus();
-                            root.pointer(0, self.mouse-x / 1phx, self.mouse-y / 1phx, e.modifiers.control);
-                        } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
-                            root.pointer(2, self.mouse-x / 1phx, self.mouse-y / 1phx, e.modifiers.control);
                         }
-                    }
-                    moved => {
-                        if (self.pressed) {
-                            root.pointer(1, self.mouse-x / 1phx, self.mouse-y / 1phx, false);
-                        }
+                        root.pointer(
+                            e.kind == PointerEventKind.down ? 0 : (e.kind == PointerEventKind.move ? 1 : (e.kind == PointerEventKind.up ? 2 : 3)),
+                            e.button == PointerEventButton.left ? 0 : (e.button == PointerEventButton.middle ? 1 : (e.button == PointerEventButton.right ? 2 : -1)),
+                            self.mouse-x / 1phx,
+                            self.mouse-y / 1phx,
+                            (e.modifiers.shift ? 1 : 0) + (e.modifiers.alt ? 2 : 0) + (e.modifiers.control ? 4 : 0)
+                                + (e.kind == PointerEventKind.move && !self.pressed ? 8 : 0));
                     }
                     scroll-event(e) => {
-                        root.wheel(e.delta-y / 1px);
+                        root.wheel(
+                            e.delta-y / 1px,
+                            self.mouse-x / 1phx,
+                            self.mouse-y / 1phx,
+                            (e.modifiers.shift ? 1 : 0) + (e.modifiers.alt ? 2 : 0) + (e.modifiers.control ? 4 : 0));
                         accept
                     }
                 }
@@ -282,6 +321,20 @@ export component TermWindow inherits Window {
     out property <int> body-w: round(panel.body-w / 1phx);
     out property <int> body-h: round(panel.body-h / 1phx);
     out property <bool> term-focused: panel.has-focus;
+    in property <bool> mouse-owned;
+    // The close button's box (logical pixels), for the e2e.
+    out property <length> close-x: panel.close-x;
+    out property <length> close-y: panel.close-y;
+    out property <length> close-w: panel.close-w;
+    out property <length> close-h: panel.close-h;
+    out property <length> header-right: panel.header-right;
+    out property <length> body-x: panel.body-x;
+    out property <length> body-y: panel.body-y;
+    // The close button's tooltip, drawn by this window's own bubble (it has no timer: it shows while the pointer is
+    // on the button, under it, kept inside the window).
+    out property <string> tip-text: panel.close-hover ? "Close panel" : "";
+    property <length> tip-x: max(4px, min(panel.close-x + panel.close-w - tipper.tip-w, root.width - tipper.tip-w - 4px));
+    property <length> tip-y: panel.close-y + panel.close-h + 4px;
 
     callback key(string, bool, bool, bool) -> bool;
     callback pick-tab(int);
@@ -289,8 +342,8 @@ export component TermWindow inherits Window {
     callback new-tab();
     callback dock(int);
     callback hide-panel();
-    callback pointer(int, float, float, bool);
-    callback wheel(float);
+    callback pointer(int, int, float, float, int);
+    callback wheel(float, float, float, int);
     callback body-resized();
     callback find-edited(string);
     callback find-step(bool);
@@ -315,11 +368,22 @@ export component TermWindow inherits Window {
         new-tab => { root.new-tab(); }
         dock(i) => { root.dock(i); }
         hide-panel => { root.hide-panel(); }
-        pointer(k, x, y, c) => { root.pointer(k, x, y, c); }
-        wheel(d) => { root.wheel(d); }
+        mouse-owned: root.mouse-owned;
+        pointer(k, b, x, y, m) => { root.pointer(k, b, x, y, m); }
+        wheel(d, x, y, m) => { root.wheel(d, x, y, m); }
         body-resized => { root.body-resized(); }
         find-edited(t) => { root.find-edited(t); }
         find-step(f) => { root.find-step(f); }
         find-close => { root.find-close(); }
+    }
+
+    tipper := Tip {
+        width: root.width;
+        height: root.height;
+        text: root.tip-text;
+        at-x: root.tip-x;
+        at-y: root.tip-y;
+        visible-tip: root.tip-text != "";
+        side: 0;
     }
 }
