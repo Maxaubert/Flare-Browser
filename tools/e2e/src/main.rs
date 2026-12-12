@@ -170,6 +170,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ),
     ("pages-tabs", pages_nav::tabs_scenario, Needs::Nothing),
     (
+        "newtab-no-stale-page",
+        pages_nav::new_tab_stale,
+        Needs::Nothing,
+    ),
+    (
         "ext-options-reinstall",
         ext_install::options_reinstall,
         Needs::Nothing,

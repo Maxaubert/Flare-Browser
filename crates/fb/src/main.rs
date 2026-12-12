@@ -1805,6 +1805,9 @@ impl Ctl {
                 self.end_cover("tab");
             }
         }
+        if self.shell.take_reveal_request() {
+            reveal_after_draw(&app);
+        }
         if self.shell.take_uncovered_hide() {
             // The view hid by the shell's time-out, with no cover: the page area is drawn again as after any hide.
             repaint_page_area(&app);
@@ -3425,6 +3428,20 @@ fn repaint_page_area(app: &AppWindow) {
             }
         });
     }
+}
+
+/// How long the window has to draw the page area before a view shows over it (ms): a couple of frames.
+const REVEAL_AFTER_MS: u64 = 40;
+
+/// Draws the window now, then shows the view that waits for it ([`shell::Shell::reveal`]).
+fn reveal_after_draw(app: &AppWindow) {
+    ask_frame(app);
+    slint::Timer::single_shot(Duration::from_millis(REVEAL_AFTER_MS), || {
+        with_ctl(|c| {
+            c.shell.reveal();
+            c.sync();
+        });
+    });
 }
 
 /// Asks for a frame at once, straight from the OS window: Slint's own request waits for its frame timer.
