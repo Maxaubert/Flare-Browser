@@ -473,19 +473,8 @@ fn gui_probe(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
     Ok(probe)
 }
 
-/// Ends a process the scenario started, by its PID (never by name).
-fn end_pid(pid: u32) {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-    // SAFETY: a plain open by id; a null handle is checked; the handle is closed once.
-    unsafe {
-        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-        if !h.is_null() {
-            TerminateProcess(h, 1);
-            CloseHandle(h);
-        }
-    }
-}
+// Ends a process the scenario started, by its PID (never by name): fb-win's one copy (audit 2026-12-07, finding 31).
+use fb_win::test_proc::end_pid;
 
 /// `term-job` (audit 2026-12-06, 2): the app's own job holds the engine, but neither the terminal's shell and console
 /// host nor a window app started from the shell. That app outlives the app's quit (here it stays in the runner's own

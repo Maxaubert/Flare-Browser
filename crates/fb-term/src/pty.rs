@@ -1220,23 +1220,7 @@ mod tests {
     }
 
     #[cfg(windows)]
-    fn alive(pid: u32) -> bool {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        // SAFETY: plain values; null checked; handle closed once.
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() {
-                return false;
-            }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(h, &mut code);
-            CloseHandle(h);
-            ok != 0 && code == 259
-        }
-    }
+    use fb_win::test_proc::{alive, end_pid};
 
     #[cfg(windows)]
     /// Helper half: only runs when the parent test sets the variable. Starts shells, writes their
@@ -1319,13 +1303,6 @@ mod tests {
             CloseHandle(snap);
         }
         out
-    }
-
-    #[cfg(windows)]
-    fn end_pid(pid: u32) {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .output();
     }
 
     #[cfg(windows)]

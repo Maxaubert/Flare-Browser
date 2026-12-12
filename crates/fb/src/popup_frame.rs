@@ -17,21 +17,16 @@
 
 use std::cell::Cell;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HGDIOBJ,
-    ReleaseDC, ScreenToClient, SelectObject,
-};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, IsWindowVisible, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-    ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_NCDESTROY, WM_WINDOWPOSCHANGED, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowRect,
+    IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow, WM_NCDESTROY, WM_WINDOWPOSCHANGED,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 
+use fb_win::layered;
 use fb_win::popup_look::{geometry, pixels};
 
 /// The id of the main window's subclass that hides the frame on a move.
@@ -106,35 +101,7 @@ impl Frame {
         scale: f32,
     ) -> Result<Frame, &'static str> {
         let owner_h = owner as HWND;
-        // SAFETY: a plain window made here and owned by our own live window; class registered once (a second
-        // register fails harmlessly).
-        let hwnd = unsafe {
-            let inst = GetModuleHandleW(std::ptr::null());
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
-                hInstance: inst,
-                lpszClassName: CLASS.as_ptr(),
-                ..std::mem::zeroed()
-            };
-            RegisterClassW(&raw const class);
-            CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                CLASS.as_ptr(),
-                std::ptr::null(),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                owner_h,
-                std::ptr::null_mut(),
-                inst,
-                std::ptr::null(),
-            )
-        };
-        if hwnd.is_null() {
-            return Err("no-window");
-        }
+        let hwnd = layered::create_overlay(CLASS, owner, (0, 0, 1, 1)).ok_or("no-window")?;
         let mut f = Frame {
             hwnd,
             owner: owner_h,
@@ -173,7 +140,7 @@ impl Frame {
             y: origin.1 + y - m,
         };
         let (fw, fh, px) = pixels(w, h, scale);
-        layered(self.hwnd, at, fw, fh, &px)?;
+        layered::put_pixels(self.hwnd as isize, at, fw, fh, &px)?;
         PLACED_AT.with(|p| p.set(origin));
         self.rect = rect;
         self.scale = scale;
@@ -221,79 +188,5 @@ impl Frame {
             RemoveWindowSubclass(self.owner, Some(move_proc), MOVE_ID);
             DestroyWindow(self.hwnd);
         }
-    }
-}
-
-/// Puts `px` (premultiplied BGRA, `w` by `h`) on the layered window at `at` (screen px).
-pub(crate) fn layered(
-    hwnd: HWND,
-    at: POINT,
-    w: i32,
-    h: i32,
-    px: &[u8],
-) -> Result<(), &'static str> {
-    // SAFETY: GDI objects made here and let go before the return; the copy stays inside the DIB's `w * h * 4`
-    // (`px` is exactly that long, checked).
-    unsafe {
-        if px.len() != usize::try_from(w).unwrap_or(0) * usize::try_from(h).unwrap_or(0) * 4 {
-            return Err("no-picture");
-        }
-        let screen = GetDC(std::ptr::null_mut());
-        if screen.is_null() {
-            return Err("no-dc");
-        }
-        let dc = CreateCompatibleDC(screen);
-        let mut ok = false;
-        if !dc.is_null() {
-            let mut bi: BITMAPINFO = std::mem::zeroed();
-            bi.bmiHeader = BITMAPINFOHEADER {
-                biSize: u32::try_from(std::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or(40),
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            };
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bmp = CreateDIBSection(
-                dc,
-                &raw const bi,
-                DIB_RGB_COLORS,
-                &raw mut bits,
-                std::ptr::null_mut(),
-                0,
-            );
-            if !bmp.is_null() && !bits.is_null() {
-                std::ptr::copy_nonoverlapping(px.as_ptr(), bits.cast::<u8>(), px.len());
-                let old = SelectObject(dc, bmp as HGDIOBJ);
-                let size = SIZE { cx: w, cy: h };
-                let src = POINT { x: 0, y: 0 };
-                let blend = BLENDFUNCTION {
-                    BlendOp: u8::try_from(AC_SRC_OVER).unwrap_or(0),
-                    BlendFlags: 0,
-                    SourceConstantAlpha: 255,
-                    AlphaFormat: u8::try_from(AC_SRC_ALPHA).unwrap_or(1),
-                };
-                ok = UpdateLayeredWindow(
-                    hwnd,
-                    screen,
-                    &raw const at,
-                    &raw const size,
-                    dc,
-                    &raw const src,
-                    0,
-                    &raw const blend,
-                    ULW_ALPHA,
-                ) != 0;
-                SelectObject(dc, old);
-            }
-            if !bmp.is_null() {
-                DeleteObject(bmp as HGDIOBJ);
-            }
-            DeleteDC(dc);
-        }
-        ReleaseDC(std::ptr::null_mut(), screen);
-        if ok { Ok(()) } else { Err("no-picture") }
     }
 }

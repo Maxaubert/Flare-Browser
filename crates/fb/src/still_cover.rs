@@ -18,17 +18,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT, SIZE};
-use windows_sys::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HGDIOBJ,
-    ReleaseDC, ScreenToClient, SelectObject,
-};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use fb_win::layered;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumChildWindows, GetParent, GetWindowRect,
-    IsWindowVisible, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, ULW_ALPHA, UpdateLayeredWindow,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    DestroyWindow, EnumChildWindows, GetParent, GetWindowRect, IsWindowVisible, SW_SHOWNOACTIVATE,
+    ShowWindow,
 };
 
 /// The longest a cover stays. It hides whatever the window draws over the page area (the bar, its dim, a menu, a
@@ -157,103 +152,21 @@ impl Cover {
     ) -> Result<Cover, &'static str> {
         let px = still.sized(w, h).ok_or("no-area")?;
         let owner = owner as HWND;
-        // SAFETY: plain Win32 calls on a window and GDI objects made here; every object made is let go before the
-        // return, the window by `close` (or here on failure). The pixel copy stays inside the DIB's `w * h * 4`
-        // (`px` is exactly that long).
+        let mut at = POINT { x, y };
+        // SAFETY: a plain query on our own window; `at` is a valid in-out value.
+        if unsafe { ClientToScreen(owner, &raw mut at) } == 0 {
+            return Err("no-place");
+        }
+        let hwnd = layered::create_overlay(CLASS, owner as isize, (at.x, at.y, w, h))
+            .ok_or("no-window")?;
+        // Any failure to put the pixels on is "no-picture" here, as the cover always said (the hide log reads it).
+        if layered::put_pixels(hwnd as isize, at, w, h, &px).is_err() {
+            // SAFETY: the window made above, destroyed once.
+            unsafe { DestroyWindow(hwnd) };
+            return Err("no-picture");
+        }
+        // SAFETY: our own window, shown without activation; it is let go by `close`.
         unsafe {
-            let mut at = POINT { x, y };
-            if ClientToScreen(owner, &raw mut at) == 0 {
-                return Err("no-place");
-            }
-            let inst = GetModuleHandleW(std::ptr::null());
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
-                hInstance: inst,
-                lpszClassName: CLASS.as_ptr(),
-                ..std::mem::zeroed()
-            };
-            // A second register fails harmlessly (the class exists).
-            RegisterClassW(&raw const class);
-            let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                CLASS.as_ptr(),
-                std::ptr::null(),
-                WS_POPUP,
-                at.x,
-                at.y,
-                w,
-                h,
-                owner,
-                std::ptr::null_mut(),
-                inst,
-                std::ptr::null(),
-            );
-            if hwnd.is_null() {
-                return Err("no-window");
-            }
-            let screen = GetDC(std::ptr::null_mut());
-            let dc = if screen.is_null() {
-                std::ptr::null_mut()
-            } else {
-                CreateCompatibleDC(screen)
-            };
-            let mut ok = false;
-            if !dc.is_null() {
-                let mut bi: BITMAPINFO = std::mem::zeroed();
-                bi.bmiHeader = BITMAPINFOHEADER {
-                    biSize: u32::try_from(std::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or(40),
-                    biWidth: w,
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB,
-                    ..std::mem::zeroed()
-                };
-                let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-                let bmp = CreateDIBSection(
-                    dc,
-                    &raw const bi,
-                    DIB_RGB_COLORS,
-                    &raw mut bits,
-                    std::ptr::null_mut(),
-                    0,
-                );
-                if !bmp.is_null() && !bits.is_null() {
-                    std::ptr::copy_nonoverlapping(px.as_ptr(), bits.cast::<u8>(), px.len());
-                    let old = SelectObject(dc, bmp as HGDIOBJ);
-                    let size = SIZE { cx: w, cy: h };
-                    let src = POINT { x: 0, y: 0 };
-                    let blend = BLENDFUNCTION {
-                        BlendOp: u8::try_from(AC_SRC_OVER).unwrap_or(0),
-                        BlendFlags: 0,
-                        SourceConstantAlpha: 255,
-                        AlphaFormat: u8::try_from(AC_SRC_ALPHA).unwrap_or(1),
-                    };
-                    ok = UpdateLayeredWindow(
-                        hwnd,
-                        screen,
-                        &raw const at,
-                        &raw const size,
-                        dc,
-                        &raw const src,
-                        0,
-                        &raw const blend,
-                        ULW_ALPHA,
-                    ) != 0;
-                    SelectObject(dc, old);
-                }
-                if !bmp.is_null() {
-                    DeleteObject(bmp as HGDIOBJ);
-                }
-                DeleteDC(dc);
-            }
-            if !screen.is_null() {
-                ReleaseDC(std::ptr::null_mut(), screen);
-            }
-            if !ok {
-                DestroyWindow(hwnd);
-                return Err("no-picture");
-            }
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(Cover {
                 hwnd,

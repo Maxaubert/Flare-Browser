@@ -194,11 +194,7 @@ impl Ctl {
 /// The toolbar's callbacks.
 pub fn wire_toolbar(app: &AppWindow) {
     app.on_tool_menu(|i, x, y, w, h| with_ctl(move |c| c.open_tool_menu(i, x, y, w, h)));
-    app.on_tool_menu_picked(|i| {
-        with_ctl(move |c| c.tool_menu_picked(usize::try_from(i).unwrap_or(usize::MAX)))
-    });
+    app.on_tool_menu_picked(|i| with_ctl(move |c| c.tool_menu_picked(crate::row_index(i))));
     app.on_tool_menu_dismissed(|| with_ctl(Ctl::tool_menu_dismissed));
-    app.on_toolbar_toggled(|i| {
-        with_ctl(move |c| c.toolbar_toggled(usize::try_from(i).unwrap_or(usize::MAX)))
-    });
+    app.on_toolbar_toggled(|i| with_ctl(move |c| c.toolbar_toggled(crate::row_index(i))));
 }

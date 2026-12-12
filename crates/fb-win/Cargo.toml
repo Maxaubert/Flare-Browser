@@ -5,6 +5,10 @@ edition = "2024"
 license.workspace = true
 publish = false
 
+[features]
+# Process helpers for tests (`test_proc`): fb-term's tests and the e2e runner turn it on.
+test-util = []
+
 [dependencies]
 fb-theme = { path = "../fb-theme" }
 serde_json.workspace = true

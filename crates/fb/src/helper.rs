@@ -815,7 +815,13 @@ fn num(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
 }
 
-/// The `ref` argument, if it looks like one (`e` and digits).
+/// An element ref as a snapshot gives it: `e` and 1 to 11 digits (one rule for the tools' argument and the
+/// snapshot's lines, audit 2026-12-07 finding 32).
+fn is_ref(r: &str) -> bool {
+    (2..=12).contains(&r.len()) && r.starts_with('e') && r[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The `ref` argument, if it looks like one ([`is_ref`]).
 fn ref_arg(args: &Value) -> Result<Option<String>, String> {
     match args["ref"]
         .as_str()
@@ -823,14 +829,7 @@ fn ref_arg(args: &Value) -> Result<Option<String>, String> {
         .filter(|r| !r.is_empty())
     {
         None => Ok(None),
-        Some(r)
-            if r.len() <= 12
-                && r.starts_with('e')
-                && r.len() > 1
-                && r[1..].bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            Ok(Some(r.to_string()))
-        }
+        Some(r) if is_ref(r) => Ok(Some(r.to_string())),
         Some(_) => Err("ref is an element number from the last snapshot, such as e12".to_string()),
     }
 }
@@ -999,12 +998,7 @@ pub const COVERED: &str = "covered: ";
 /// One element of a snapshot as a line: `[e3] button "Buy" [disabled] at x=100 y=200 w=80 h=24`. Everything but
 /// the ref, the role, the states and the numbers is quoted.
 fn element_line(e: &Value) -> Option<String> {
-    let r = e["ref"].as_str().filter(|r| {
-        r.len() >= 2
-            && r.len() <= 12
-            && r.starts_with('e')
-            && r[1..].bytes().all(|b| b.is_ascii_digit())
-    })?;
+    let r = e["ref"].as_str().filter(|r| is_ref(r))?;
     let role: String = e["role"]
         .as_str()?
         .chars()
@@ -1247,6 +1241,26 @@ pub fn tabs_report(r: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One ref rule for the tools' argument and the snapshot's lines (audit 2026-12-07, finding 32): both take and
+    /// refuse the same refs.
+    #[test]
+    fn the_tool_argument_and_the_snapshot_line_share_the_ref_rule() {
+        let line = |r: &str| element_line(&json!({"ref": r, "role": "button", "name": "Go"}));
+        for good in ["e1", "e12", "e12345678901"] {
+            assert!(is_ref(good), "{good}");
+            assert_eq!(ref_arg(&json!({"ref": good})), Ok(Some(good.to_string())));
+            assert!(line(good).is_some(), "{good}");
+        }
+        for bad in ["e", "x1", "E1", "e1a", "e123456789012", "e-1", "e\u{e9}"] {
+            assert!(!is_ref(bad), "{bad}");
+            assert!(ref_arg(&json!({"ref": bad})).is_err(), "{bad}");
+            assert!(line(bad).is_none(), "{bad}");
+        }
+        // The argument is trimmed first; an empty one is no ref at all.
+        assert_eq!(ref_arg(&json!({"ref": " e7 "})), Ok(Some("e7".to_string())));
+        assert_eq!(ref_arg(&json!({"ref": ""})), Ok(None));
+    }
 
     #[test]
     fn hidden_characters_are_dropped_and_lines_kept() {

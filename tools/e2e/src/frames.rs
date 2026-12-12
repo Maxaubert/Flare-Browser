@@ -10,8 +10,7 @@ use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteDC, DeleteObject, GetDC, HGDIOBJ, ReleaseDC, SelectObject,
+    CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, HGDIOBJ, ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
@@ -110,33 +109,14 @@ fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<
     unsafe {
         let screen = GetDC(std::ptr::null_mut());
         let dc = CreateCompatibleDC(screen);
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader = BITMAPINFOHEADER {
-            biSize: u32::try_from(std::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or(40),
-            biWidth: cw,
-            biHeight: -ch,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            ..std::mem::zeroed()
-        };
-        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-        let bmp = CreateDIBSection(
-            dc,
-            &raw const bi,
-            DIB_RGB_COLORS,
-            &raw mut bits,
-            std::ptr::null_mut(),
-            0,
-        );
-        if bmp.is_null() || bits.is_null() {
+        let Some((bmp, bits)) = fb_win::layered::dib32(dc, cw, ch) else {
             DeleteDC(dc);
             ReleaseDC(std::ptr::null_mut(), screen);
             return Err("no bitmap for the recorder".into());
-        }
+        };
         let old = SelectObject(dc, bmp as HGDIOBJ);
         let len = usize::try_from(cw * ch).unwrap_or(0) * 4;
-        let px = std::slice::from_raw_parts(bits.cast::<u8>(), len);
+        let px = std::slice::from_raw_parts(bits, len);
         let mut frames = Vec::new();
         while !stop.load(Ordering::SeqCst) {
             if PrintWindow(hwnd, dc, PW_FLAGS) != 0 {
