@@ -282,6 +282,9 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - No animations longer than 150 ms, except the sidebar's slide between the rail and the full width: 240 ms on Flare's curve, as Max asked (PR 11, 2026-12-05). No blur effects that cost GPU memory.
 - The toolbar's tools (extensions, shield, downloads, terminal) sit at the top row's right end, next to the window buttons (PR 11).
 - Any UI change after the first skeleton starts with mockups that Max picks from.
+- Tab rows show no state marks (Max, 2026-12-12: "remove the dot and moon that shows in the tab bar to indicate loading
+  or sleeping and other stuff if there's that too"): no loading dot, no sleep crescent, no dimmed icon or title. Only
+  the pin and the close button stay. Loading shows in the address field's foot line; sleep in the tab menu.
 
 ## 14. Open points for Max
 
