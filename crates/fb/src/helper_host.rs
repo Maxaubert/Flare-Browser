@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::act_job::{self, Call, Ids, Job, JobError, Op, Out, RefMap, RefStore, Target};
 use crate::act_web::{self, Button, WaitFor};
+use crate::glow;
 use crate::helper;
 use crate::shell::{HELPER_IDS, HelperDone};
 use crate::{Ctl, with_ctl};
@@ -28,6 +29,10 @@ use fb_win::names;
 
 /// A request still waiting after this is dropped (its pipe thread gave up already).
 const WAIT_DROP: Duration = Duration::from_secs(60);
+
+/// A page's text or picture waited for counts as Claude at work this long at most: just past the time the pipe
+/// thread waits for its answer ([`helper::answer_wait`], 15 s), after which nobody reads it.
+const WAIT_BUSY: Duration = Duration::from_secs(16);
 
 /// A navigation the helper sent holds the tab's load waits until it begins, at most this long (one that never
 /// begins, such as a held tab's, does not hold later waits).
@@ -109,12 +114,78 @@ pub fn actions_allowed(settings: &Path) -> bool {
 
 /// Sets `"helper": {"allow_actions": on}` in `settings.json`, every other key kept.
 pub fn save_actions(settings: &Path, on: bool) -> Result<(), String> {
+    save_helper_switch(settings, "allow_actions", on)
+}
+
+/// Whether `settings.json` lets the glow show while Claude works (PR 25): on unless `"helper": {"show_work": false}`.
+pub fn glow_allowed(settings: &Path) -> bool {
+    crate::settings_file::read(settings).get("helper")["show_work"] != false
+}
+
+/// Sets `"helper": {key: on}` in `settings.json`, every other key kept.
+fn save_helper_switch(settings: &Path, key: &str, on: bool) -> Result<(), String> {
     let mut helper = crate::settings_file::read(settings).get("helper");
     if !helper.is_object() {
         helper = json!({});
     }
-    helper["allow_actions"] = json!(on);
+    helper[key] = json!(on);
     crate::settings_file::update(settings, "helper", helper)
+}
+
+/// The requests that do not count as Claude at work: the hook's own (`hello`, `page`, `turn`).
+fn quiet(method: &str) -> bool {
+    matches!(method, "hello" | "page" | "turn")
+}
+
+/// The requests answered at once (no job, nothing waited for): they grow the glow for a moment
+/// ([`glow::PULSE_S`]).
+fn instant(method: &str) -> bool {
+    matches!(method, "navigate" | "open_tab" | "switch_tab" | "tabs")
+}
+
+/// The middle of the first quad of a `DOM.getContentQuads` answer (CSS px of the viewport).
+fn quad_middle(result: &str) -> Option<(f64, f64)> {
+    let v: Value = serde_json::from_str(result).ok()?;
+    let q = v["quads"].get(0)?.as_array()?;
+    if q.len() < 8 {
+        return None;
+    }
+    let n: Vec<f64> = q.iter().filter_map(Value::as_f64).collect();
+    if n.len() < 8 {
+        return None;
+    }
+    Some((
+        (n[0] + n[2] + n[4] + n[6]) / 4.0,
+        (n[1] + n[3] + n[5] + n[7]) / 4.0,
+    ))
+}
+
+/// Where Claude's pointer goes for the calls of one step (CSS px of the viewport, and whether it is a press): a mouse
+/// press (a click), a wheel (a scroll); a `DOM.focus` (typing into an element) gives its node, whose box is asked.
+fn pointer_of(calls: &[Call]) -> (Vec<(f64, f64, bool)>, Vec<i64>) {
+    let mut goes = Vec::new();
+    let mut focus = Vec::new();
+    for c in calls {
+        match c.method.as_str() {
+            "Input.dispatchMouseEvent" => {
+                let press = match c.params["type"].as_str() {
+                    Some("mousePressed") => true,
+                    Some("mouseWheel") => false,
+                    _ => continue,
+                };
+                if let (Some(x), Some(y)) = (c.params["x"].as_f64(), c.params["y"].as_f64()) {
+                    goes.push((x, y, press));
+                }
+            }
+            "DOM.focus" => {
+                if let Some(b) = c.params["backendNodeId"].as_i64() {
+                    focus.push(b);
+                }
+            }
+            _ => {}
+        }
+    }
+    (goes, focus)
 }
 
 /// What a request waits for.
@@ -127,6 +198,14 @@ enum Want {
         title: String,
     },
     Shot,
+    /// The e2e's picture of the glow (PR 25): the still with the glow at `level` and the pointer at `pointer` (CSS
+    /// px) drawn over it at `scale`, written to `path`.
+    GlowShot {
+        path: PathBuf,
+        level: f64,
+        pointer: Option<(f64, f64)>,
+        scale: f32,
+    },
 }
 
 /// What comes after an action's job.
@@ -202,11 +281,32 @@ pub struct Host {
     t0: Instant,
     /// Actions done (for the e2e).
     acted: u64,
+    /// The glow around the page while Claude works (PR 25, `glow.rs`), and its switch (Settings page,
+    /// `settings.json` `helper.show_work`, on by default).
+    pub glow: glow::Glow,
+    pub show_glow: bool,
+    /// Claude's pointer (device px of the page area) and where it is asked to go next (CSS px, a press).
+    pub pointer: glow::Pointer,
+    pointer_goes: Vec<(f64, f64, bool)>,
+    /// The `DOM.getContentQuads` calls asked for the pointer (a field typed into), by id: the tab, and when.
+    pointer_asks: HashMap<u64, (String, Instant)>,
+    /// The glow's clock.
+    glow_t0: Instant,
+    /// The e2e's last picture of the glow: its path and whether it was written.
+    pub glow_shot: Option<Value>,
 }
 
 impl Host {
     pub fn new(profile: &Path) -> Self {
+        let file = profile.join(names::SETTINGS_FILE);
         Self {
+            glow: glow::Glow::new(glow::reduced_motion()),
+            show_glow: glow_allowed(&file),
+            pointer: glow::Pointer::default(),
+            pointer_goes: Vec::new(),
+            pointer_asks: HashMap::new(),
+            glow_t0: Instant::now(),
+            glow_shot: None,
             profile: profile.to_path_buf(),
             server: None,
             tried: false,
@@ -311,6 +411,81 @@ impl Host {
 
     fn now_ms(&self) -> u64 {
         u64::try_from(self.t0.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// The glow's clock, seconds.
+    pub fn glow_now(&self) -> f64 {
+        self.glow_t0.elapsed().as_secs_f64()
+    }
+
+    /// Claude is at work on the page: an action runs, or a page's text or picture is waited for. A wait counts only
+    /// while its request can still be answered ([`WAIT_BUSY`]): one whose answer never comes does not keep the rings
+    /// grown.
+    pub fn busy(&self) -> bool {
+        let now = Instant::now();
+        !self.jobs.is_empty()
+            || self
+                .waits
+                .values()
+                .any(|w| now.duration_since(w.2) < WAIT_BUSY)
+    }
+
+    /// Drops the waits and the pointer's asks whose answer did not come in [`WAIT_DROP`] (a tab closed, a view
+    /// gone). Run at each request and each frame of the glow.
+    pub fn prune(&mut self, now: Instant) {
+        self.waits
+            .retain(|_, w| now.saturating_duration_since(w.2) < WAIT_DROP);
+        self.pointer_asks
+            .retain(|_, a| now.saturating_duration_since(a.1) < WAIT_DROP);
+    }
+
+    /// Where the pointer was asked to go since the last frame (CSS px, a press).
+    pub fn take_pointer_goes(&mut self) -> Vec<(f64, f64, bool)> {
+        std::mem::take(&mut self.pointer_goes)
+    }
+
+    /// The glow's switch (Settings page): saved in `settings.json` and in force at once; off ends a glow that shows.
+    /// A switch that could not be saved stays as the file says.
+    pub fn set_show_glow(&mut self, on: bool) {
+        let file = self.profile.join(names::SETTINGS_FILE);
+        if let Err(e) = save_helper_switch(&file, "show_work", on) {
+            log::warn!("the glow's switch was not saved: {e}");
+            self.show_glow = glow_allowed(&file);
+        } else {
+            self.show_glow = on;
+        }
+        if !self.show_glow {
+            self.glow.clear("off");
+            self.pointer.hide();
+            self.pointer_goes.clear();
+        }
+    }
+
+    /// The e2e's view of the glow: the turn, the level and its target, the pointer.
+    pub fn glow_json(&self) -> Value {
+        let now = self.glow_now();
+        let at = self.pointer.at(now);
+        json!({
+            "switch": self.show_glow,
+            "on": self.glow.on(),
+            "visible": self.glow.visible(),
+            "level": self.glow.level(),
+            "target": self.glow.target(now),
+            "peak": self.glow.peak(),
+            "turns": self.glow.turns(),
+            "ended": self.glow.ended(),
+            "reduced": self.glow.reduced(),
+            "busy": self.busy(),
+            "shot": self.glow_shot,
+            "pointer": {
+                "shown": self.pointer.shown(),
+                "at": [at.0, at.1],
+                "to": [self.pointer.target().0, self.pointer.target().1],
+                "moves": self.pointer.moves,
+                "presses": self.pointer.presses,
+                "pressed_at": [self.pointer.pressed_at.0, self.pointer.pressed_at.1],
+            },
+        })
     }
 }
 
@@ -417,8 +592,7 @@ impl Ctl {
         let host = &mut self.term.helper;
         host.served += 1;
         let now = Instant::now();
-        host.waits
-            .retain(|_, w| now.duration_since(w.2) < WAIT_DROP);
+        host.prune(now);
         let actions = host.actions;
         let front = self.shell.active().map(str::to_string);
         let internal = self.shell.internal_page().map(|p| p.label());
@@ -430,11 +604,47 @@ impl Ctl {
             let _ = tx.send(helper::answer_err(ACTIONS_OFF));
             return;
         }
+        // The glow (PR 25): any request of Claude at work keeps its turn on (and starts one the prompt hook did not
+        // tell of); a quick one grows the rings for a moment, a job grows them while it runs (`Host::busy`).
+        let host = &mut self.term.helper;
+        if host.show_glow && helper::METHODS.contains(&method) && !quiet(method) {
+            let now = host.glow_now();
+            host.glow.request(now, instant(method));
+            self.glow_kick();
+        }
         let answer = match method {
             "hello" => {
                 helper::answer_ok(json!({"actions": actions, "product": names::PRODUCT_TITLE}))
             }
+            "turn" => {
+                let host = &mut self.term.helper;
+                let now = host.glow_now();
+                match params["phase"].as_str() {
+                    Some("start") if host.show_glow => host.glow.turn_start(now),
+                    Some("start") => {}
+                    Some("stop") => {
+                        host.glow.turn_stop(now, "stop");
+                        // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
+                        host.pointer_goes.clear();
+                    }
+                    _ => {
+                        let _ = tx.send(helper::answer_err("phase is start or stop"));
+                        return;
+                    }
+                }
+                let on = host.glow.on();
+                self.glow_kick();
+                helper::answer_ok(json!({ "glow": on }))
+            }
             "page" => {
+                // The prompt hook's one request (review of PR 25): `turn: "start"` begins Claude's turn as the
+                // `turn` method does, so the hook waits for one answer, not two.
+                let host = &mut self.term.helper;
+                if params["turn"] == "start" && host.show_glow {
+                    let now = host.glow_now();
+                    host.glow.turn_start(now);
+                    self.glow_kick();
+                }
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
@@ -442,6 +652,7 @@ impl Ctl {
                     "title": helper::clean_text(&p.title, helper::FIELD_MAX),
                     "loading": p.loading,
                     "internal": internal,
+                    "actions": actions,
                 }))
             }
             "tabs" => helper::answer_ok(json!({ "tabs": self.helper_tabs() })),
@@ -788,9 +999,23 @@ impl Ctl {
                     let _ = run.tx.send(helper::answer_err(NOT_SHOWN));
                     return;
                 }
+                // Claude's pointer (PR 25) goes where this step clicks, scrolls or types.
+                let (goes, focus) = pointer_of(&calls);
                 for c in calls {
                     self.shell
                         .helper_cdp(&tab, c.id, &c.method, &c.params.to_string());
+                }
+                let host = &mut self.term.helper;
+                if host.show_glow && host.glow.on() {
+                    host.pointer_goes.extend(goes);
+                    for node in focus {
+                        host.seq += 1;
+                        let id = host.seq;
+                        host.pointer_asks.insert(id, (tab.clone(), Instant::now()));
+                        let params = json!({ "backendNodeId": node }).to_string();
+                        self.shell
+                            .helper_cdp(&tab, id, "DOM.getContentQuads", &params);
+                    }
                 }
             }
             Out::Done(r) => {
@@ -947,6 +1172,20 @@ impl Ctl {
         let id = match &done {
             HelperDone::Script(id, _) | HelperDone::Still(id, _) => *id,
             HelperDone::Cdp(id, result) => {
+                // The box of a field typed into, asked for Claude's pointer: no job's call.
+                if let Some((tab, _)) = self.term.helper.pointer_asks.remove(id) {
+                    // Only for the tab still in front: the pointer is drawn over the front page.
+                    let front = self.shell.active() == Some(tab.as_str());
+                    if let Some((x, y)) = result.as_deref().ok().and_then(quad_middle)
+                        && front
+                    {
+                        let host = &mut self.term.helper;
+                        if host.glow.on() {
+                            host.pointer_goes.push((x, y, false));
+                        }
+                    }
+                    return;
+                }
                 let now = self.term.helper.now_ms();
                 self.helper_hold_loads();
                 let mut i = 0;
@@ -1000,11 +1239,85 @@ impl Ctl {
                         let _ = tx.send(shot_answer(&png));
                     });
             }
+            (
+                HelperDone::Still(_, png),
+                Want::GlowShot {
+                    path,
+                    level,
+                    pointer,
+                    scale,
+                },
+            ) => {
+                let r = glow_shot(png.as_deref(), &path, level, pointer, scale);
+                if let Err(e) = &r {
+                    log::warn!("e2e: the glow's picture: {e}");
+                }
+                self.term.helper.glow_shot = Some(json!({
+                    "path": path.to_string_lossy(),
+                    "ok": r.is_ok(),
+                    "error": r.err(),
+                }));
+                self.write_state();
+            }
             _ => {
                 let _ = tx.send(helper::answer_err("a mixed-up answer"));
             }
         }
     }
+
+    /// The e2e's picture of the glow (PR 25, `glow-shot`): a still of the front page is asked for; the glow at
+    /// `level` (0 to 1) and the pointer at `pointer` (CSS px) are drawn over it when it comes ([`glow_shot`]).
+    pub(crate) fn helper_glow_shot(
+        &mut self,
+        path: &str,
+        level: f64,
+        pointer: Option<(f64, f64)>,
+        scale: f32,
+    ) {
+        let host = &mut self.term.helper;
+        host.glow_shot = None;
+        let Some(tab) = self.shell.active().map(str::to_string) else {
+            host.glow_shot = Some(json!({"path": path, "ok": false, "error": "no tab"}));
+            return;
+        };
+        host.seq += 1;
+        let id = host.seq;
+        // Nobody waits on the answer line: the result is in the e2e's state.
+        let (tx, _) = channel::<String>();
+        let want = Want::GlowShot {
+            path: PathBuf::from(path),
+            level,
+            pointer,
+            scale,
+        };
+        host.waits.insert(id, (tx, want, Instant::now()));
+        self.shell.helper_still(&tab, id);
+        self.helper_drain();
+    }
+}
+
+/// Draws the glow at `level` (and the pointer) over the still `png` and writes it to `path` as a PNG.
+fn glow_shot(
+    png: Option<&[u8]>,
+    path: &Path,
+    level: f64,
+    pointer: Option<(f64, f64)>,
+    scale: f32,
+) -> Result<(), String> {
+    use crate::png_image::{STILL_MAX_PIXELS, decode_png, encode_png};
+    let png = png.ok_or("no still of the page")?;
+    let mut img = decode_png(png, STILL_MAX_PIXELS).ok_or("the still could not be read")?;
+    let look = glow::Look {
+        opacity: 1.0,
+        r: glow::R_OPEN,
+        level: level.clamp(0.0, 1.0),
+        // A fixed moment of the spin, so the pictures compare.
+        angles: [30.0, 300.0, 60.0],
+    };
+    let s = f64::from(scale);
+    crate::glow_window::compose(&mut img, scale, &look, pointer.map(|(x, y)| (x * s, y * s)));
+    let bytes = encode_png(&img).ok_or("the picture could not be made")?;
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A picture of the page as the answer: shrunk to [`helper::SHOT_SIDE`], PNG, base64.
@@ -1060,6 +1373,117 @@ mod tests {
         .unwrap();
         assert!(!actions_allowed(&f));
         assert!(f.exists());
+    }
+
+    /// PR 25: the glow's switch is on unless `false`, and keeps the action switch and every other key.
+    #[test]
+    fn the_glow_is_on_unless_turned_off() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("settings.json");
+        assert!(glow_allowed(&f), "on with no file");
+        std::fs::write(
+            &f,
+            r#"{"helper": {"allow_actions": false, "show_work": false}}"#,
+        )
+        .unwrap();
+        assert!(!glow_allowed(&f));
+        save_helper_switch(&f, "show_work", true).unwrap();
+        assert!(glow_allowed(&f));
+        assert!(!actions_allowed(&f), "the other switch kept");
+        let mut h = Host::new(d.path());
+        assert!(h.show_glow);
+        h.glow.turn_start(0.0);
+        h.pointer.go(0.0, (1.0, 1.0), true, (0.0, 0.0), false);
+        h.set_show_glow(false);
+        assert!(!h.show_glow && !glow_allowed(&f));
+        assert!(
+            !h.glow.visible() && !h.pointer.shown(),
+            "off takes the glow away at once"
+        );
+        assert_eq!(h.glow.ended(), "off");
+    }
+
+    /// Review of PR 25: a page's text or picture whose answer never comes keeps the glow grown only while its
+    /// request can still be answered, and is dropped (with the pointer's asks) after [`WAIT_DROP`].
+    #[test]
+    fn a_lost_wait_does_not_keep_the_glow_grown() {
+        let d = tempfile::tempdir().unwrap();
+        let mut h = Host::new(d.path());
+        assert!(!h.busy());
+        let now = Instant::now();
+        let (tx, _rx) = channel::<String>();
+        h.waits.insert(1, (tx, Want::Shot, now));
+        h.pointer_asks.insert(2, ("t1".into(), now));
+        assert!(h.busy());
+        // Past the pipe's wait it no longer counts as work, though it is still kept.
+        if let Some(old) = now.checked_sub(WAIT_BUSY + Duration::from_secs(1)) {
+            let (tx, _rx) = channel::<String>();
+            let mut h2 = Host::new(d.path());
+            h2.waits.insert(3, (tx, Want::Shot, old));
+            assert!(!h2.busy());
+            assert_eq!(h2.waits.len(), 1);
+        }
+        h.prune(now + Duration::from_secs(1));
+        assert_eq!((h.waits.len(), h.pointer_asks.len()), (1, 1));
+        h.prune(now + WAIT_DROP + Duration::from_secs(1));
+        assert!(h.waits.is_empty() && h.pointer_asks.is_empty());
+        assert!(!h.busy());
+    }
+
+    /// PR 25: the hook's own requests are not Claude at work; the requests answered at once grow the glow a moment.
+    #[test]
+    fn which_requests_count_as_work() {
+        for m in ["hello", "page", "turn"] {
+            assert!(quiet(m), "{m}");
+        }
+        for m in ["snapshot", "click", "page_text", "screenshot", "navigate"] {
+            assert!(!quiet(m), "{m}");
+        }
+        for m in ["navigate", "open_tab", "switch_tab", "tabs"] {
+            assert!(instant(m), "{m}");
+        }
+        for m in ["click", "type", "wait", "snapshot"] {
+            assert!(!instant(m), "{m}");
+        }
+    }
+
+    /// PR 25: Claude's pointer goes where a step presses or wheels, and to the box of a field it focuses to type.
+    #[test]
+    fn the_pointer_follows_presses_wheels_and_focus() {
+        let call = |method: &str, params: Value| Call {
+            id: 1,
+            method: method.into(),
+            params,
+        };
+        let (goes, focus) = pointer_of(&[
+            call(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseMoved", "x": 1.0, "y": 2.0}),
+            ),
+            call(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mousePressed", "x": 10.5, "y": 20.0}),
+            ),
+            call(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseReleased", "x": 10.5, "y": 20.0}),
+            ),
+            call(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseWheel", "x": 300.0, "y": 200.0, "deltaY": 100}),
+            ),
+            call("DOM.focus", json!({"backendNodeId": 42})),
+            call("Input.insertText", json!({"text": "x"})),
+        ]);
+        assert_eq!(goes, vec![(10.5, 20.0, true), (300.0, 200.0, false)]);
+        assert_eq!(focus, vec![42]);
+        assert_eq!(
+            quad_middle(r#"{"quads": [[10, 20, 30, 20, 30, 40, 10, 40]]}"#),
+            Some((20.0, 30.0))
+        );
+        assert_eq!(quad_middle(r#"{"quads": []}"#), None);
+        assert_eq!(quad_middle(r#"{"quads": [[1, 2]]}"#), None);
+        assert_eq!(quad_middle("not json"), None);
     }
 
     #[test]

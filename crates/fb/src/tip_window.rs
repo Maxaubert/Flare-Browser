@@ -232,6 +232,13 @@ impl Bubble {
             out
         }
     }
+
+    /// The bubble framed as its window shows it: the rounded box, the hairline and the shadow, premultiplied BGRA,
+    /// with the margin around the box (PR 25: Claude's pointer label is such a bubble).
+    pub fn framed(&self) -> Option<(i32, i32, Vec<u8>, i32)> {
+        let (w, h, px) = tip_look::pixels(self.w, self.h, self.scale, &self.inner, self.border)?;
+        Some((w, h, px, tip_look::margin(self.scale)))
+    }
 }
 
 const CLASS: &[u16] = &[
