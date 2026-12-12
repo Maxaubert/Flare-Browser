@@ -17,9 +17,14 @@
 //! - It is the page alone: the bar and its glow are another window, so it never measures the glow.
 //! - It is small and nothing heavy runs on the window's thread, so the open's motion does not stutter: a JPEG at
 //!   quality 40 (a PNG of a whole 4K page was 157 KB flat and 31 MB for noise, whose read took 1.3 s; the JPEG is
-//!   64 KB and 3.3 MB, read in about 85 to 120 and 190 to 230 ms), and the base64, the JPEG and the average are a worker's. e2e
-//!   `quick-tone-cost` measures it at about a 4K page area (the open's first frame stays 5 to 8 ms). A whole page still through WebView2 (`CapturePreview`) took over 250 ms on Max's 4K
-//!   screen (PR 23), on the window's thread.
+//!   64 KB and 3.3 MB, read in about 85 to 120 and 190 to 230 ms), and the base64, the JPEG and the average are a
+//!   worker's. e2e `quick-tone-cost` measures it at about a 4K page area (the open's first frame stays 5 to 15 ms,
+//!   and no frame of its motion waits long). A whole page still through WebView2 (`CapturePreview`) took over
+//!   250 ms on Max's 4K screen (PR 23), on the window's thread.
+//! - Its cost: each read is a capture of the whole viewport (at 4K about 85 to 230 ms of the engine's and a worker's
+//!   time, and a decoded picture of about 23 MB for that while). It runs once per loaded page (after [`WARM_AFTER`])
+//!   and every [`EVERY`] while the bar is open; one decode at a time. A cheaper way, if needed: one frame of
+//!   `Page.startScreencast` at a small `maxWidth` (screened as flash-free, needs DevTools events in `fb-web`).
 //! - It works headless (the e2e's page is parked off the screen), and reads nothing of the profile: only pixels of
 //!   the page in front, kept in memory, of which only the average colour is kept.
 //!
@@ -31,8 +36,9 @@
 //! page is given up after [`WARM_TRIES`] failures in a row (an internal page or a PDF viewer may never give a
 //! picture): no DevTools calls go on in the background for it. A new page or a navigation starts again at once.
 //!
-//! Ahead of an open: while the bar is closed, the page in front is read once each time it has loaded (its tab, its
-//! navigation and its load count are the key), so an open usually starts from its page's colour. The bar's window is
+//! Ahead of an open: while the bar is closed, the page in front is read once each time it has loaded and stayed in
+//! front for [`WARM_AFTER`] (its tab, its navigation and its load count are the key), so an open usually starts from
+//! its page's colour. The bar's window is
 //! placed over the page area's foot even while hidden, so the same stretch is read. The first read of a page through
 //! DevTools took 0.5 to 1.5 s in the e2e (later ones 40 to 140 ms), so reading only at the open was too late.
 //!
@@ -46,6 +52,8 @@
 //! queries ask the driver and may take some ms, and the open's motion runs on the window's thread.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -68,6 +76,9 @@ pub const FADE_IN_BY: Duration = Duration::from_millis(1500);
 pub const RETRY: Duration = Duration::from_secs(2);
 pub const RETRY_MAX: Duration = Duration::from_secs(32);
 pub const WARM_TRIES: u32 = 3;
+/// While the bar is closed, a page is read ahead only once it has been loaded and in front this long: a page passed
+/// through quickly (a redirect, a few tabs gone through with the keys) costs no capture.
+pub const WARM_AFTER: Duration = Duration::from_millis(500);
 
 /// A read under way: its call's id, its step, its tab and page, and when it was asked.
 struct Ask {
@@ -107,6 +118,11 @@ pub struct Tone {
     checking: bool,
     pub(crate) check_ms: Option<f64>,
     ask: Option<Ask>,
+    /// A worker thread is decoding a picture (even one whose read was given up): no new read starts meanwhile, so
+    /// two decodes of a whole 4K page never overlap. Cleared by the worker, also when it panics.
+    decoding: Arc<AtomicBool>,
+    /// The page in front while the bar is closed, and since when (for [`WARM_AFTER`]).
+    warm_since: Option<(String, PageKey, Instant)>,
     seq: u64,
     last_read: Option<Instant>,
     /// The last colour read on each tab, with the page's navigation and load count it was read on (an open on the
@@ -144,6 +160,8 @@ impl Tone {
             checking: false,
             check_ms: None,
             ask: None,
+            decoding: Arc::new(AtomicBool::new(false)),
+            warm_since: None,
             seq: 0,
             last_read: None,
             seen: HashMap::new(),
@@ -275,6 +293,7 @@ impl Tone {
             "fails_in_a_row": self.streak.as_ref().map_or(0, |s| s.2),
             "blend_check_ms": self.check_ms.map(|v| (v * 100.0).round() / 100.0),
             "asking": self.ask.is_some(),
+            "decoding": self.decoding.load(Ordering::Acquire),
             "last_ms": (self.last_ms * 10.0).round() / 10.0,
             "last_bytes": self.last_bytes,
             "last_error": self.last_error,
@@ -349,6 +368,15 @@ pub fn colour_in(shot: &str, f: [f64; 4]) -> Option<[f32; 3]> {
     quick_glow::average(&part)
 }
 
+/// Clears the "a worker is decoding" flag when the worker is done, also when it panics.
+struct Decoding(Arc<AtomicBool>);
+
+impl Drop for Decoding {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 impl Ctl {
     /// The bar opens: its glow starts from the colour last read on this tab, else it waits unseen for the first
     /// read. The read is asked for in the turn after the first frame, and how the screen blends is read again then.
@@ -372,17 +400,21 @@ impl Ctl {
             .ask
             .take()
             .filter(|a| a.tab == tab && Some(a.page) == page);
-        t.last_read = None;
         t.retry_at = None;
         t.opened = Some(Instant::now());
         t.first_ms = None;
         t.known_at_open = known.is_some();
-        slint::Timer::single_shot(Duration::ZERO, || {
-            with_ctl(|c| {
-                c.quick_blend_check();
-                c.quick_tone_read();
-            })
-        });
+        // With the colour known, the first read waits for the open's motion to end: a read's answer (a whole 4K page,
+        // megabytes over DevTools) held up a step of the motion by about 50 ms over a page of noise (e2e
+        // `quick-tone-cost`, 2026-12-12). With none known it is read at once: the glow waits for it.
+        let first = if known.is_some() {
+            crate::quick_window::OPEN_FOR
+        } else {
+            Duration::ZERO
+        };
+        t.last_read = known.map(|_| Instant::now());
+        slint::Timer::single_shot(Duration::ZERO, || with_ctl(Ctl::quick_blend_check));
+        slint::Timer::single_shot(first, || with_ctl(Ctl::quick_tone_read));
     }
 
     /// Reads how the screen the bar is on blends, now, on this thread (when the bar's window is made, before its
@@ -517,6 +549,19 @@ impl Ctl {
         {
             return;
         }
+        let now = Instant::now();
+        let t = &mut self.qwin.tone;
+        match &t.warm_since {
+            Some((wt, wp, since)) if *wt == tab && *wp == page => {
+                if now.saturating_duration_since(*since) < WARM_AFTER {
+                    return;
+                }
+            }
+            _ => {
+                t.warm_since = Some((tab, page, now));
+                return;
+            }
+        }
         self.quick_tone_ask(false);
     }
 
@@ -540,6 +585,7 @@ impl Ctl {
             || !live
             || self.qwin.hwnd.is_none()
             || self.qwin.tone.ask.is_some()
+            || self.qwin.tone.decoding.load(Ordering::Acquire)
         {
             return;
         }
@@ -623,11 +669,16 @@ impl Ctl {
                     step: Step::Decode,
                     ..ask
                 });
+                let busy = Arc::clone(&self.qwin.tone.decoding);
+                busy.store(true, Ordering::Release);
+                let guard = Decoding(Arc::clone(&busy));
                 let spawned =
                     std::thread::Builder::new()
                         .name("quick-tone".into())
                         .spawn(move || {
                             let c = colour_in(&json, f);
+                            // Free before the answer is handled, so the tick after it may read again.
+                            drop(guard);
                             let _ = slint::invoke_from_event_loop(move || {
                                 with_ctl(move |ctl| {
                                     ctl.quick_tone_decoded(id, c, Instant::now());
@@ -637,6 +688,7 @@ impl Ctl {
                             });
                         });
                 if spawned.is_err() {
+                    busy.store(false, Ordering::Release);
                     self.quick_tone_decoded(id, None, now);
                 }
             }

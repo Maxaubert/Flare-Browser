@@ -37,6 +37,12 @@ const MAGENTA: [f64; 3] = [192.0, 32.0, 140.0];
 const TRIES: usize = 12;
 /// The page's counters that a viewport change moves.
 const COUNTERS: [&str; 6] = ["resize", "vv_resize", "vv_scroll", "mq", "ro", "jumps"];
+/// A blip: the mean colour of the watched area leaves what it settled on by more than `BLIP_STEP` (in any channel)
+/// and comes back within `BLIP_MS`. A real change (a new page) does not come back.
+const BLIP_STEP: i32 = 24;
+const BLIP_MS: u64 = 150;
+/// The recorder's median gap between frames must stay under this, or a flash of a frame or two could pass unseen.
+const GAP_MAX_MS: f64 = 20.0;
 
 /// The page area's top half in the client area (physical px): green on `/flicker`, never under the bar.
 fn top_half(s: &Value) -> Area {
@@ -62,6 +68,15 @@ struct Seen {
     moved: Vec<(String, i64)>,
     page_frames: i64,
     log: Value,
+    /// Frames in blips of the mean colour (any colour: also over a page that is not green), and the recorder's
+    /// median and longest gap between frames (ms).
+    blips: usize,
+    first_blip: String,
+    /// Blips from the first frame in the colour the area ends on (a new tab: its view made, its page drawn).
+    late_blips: usize,
+    late_first: String,
+    gap: f64,
+    gap_max: f64,
 }
 
 impl Seen {
@@ -71,10 +86,96 @@ impl Seen {
 
     fn line(&self) -> String {
         format!(
-            "{} of {} frames flashed (lowest green share {:.2}); page saw {:?} over {} animation frames",
-            self.flashes, self.frames, self.worst, self.moved, self.page_frames
+            "{} of {} frames flashed (lowest green share {:.2}), {} in blips; page saw {:?} over {} animation frames; \
+             a frame every {:.1} ms (longest gap {:.0}){}",
+            self.flashes,
+            self.frames,
+            self.worst,
+            self.blips,
+            self.moved,
+            self.page_frames,
+            self.gap,
+            self.gap_max,
+            if self.first_blip.is_empty() {
+                String::new()
+            } else {
+                format!("; the first blip: {}", self.first_blip)
+            }
         )
     }
+
+    /// The recorder kept up: a flash of a frame or two would have been caught.
+    fn quick_enough(&self) -> bool {
+        self.gap <= GAP_MAX_MS
+    }
+}
+
+/// Frames in blips: the mean colour leaves the one it settled on and is back within [`BLIP_MS`] (a frame drawn moved or
+/// scaled). A change that stays (a new page, a fade) is not one.
+fn blips(frames: &[Frame]) -> (usize, String) {
+    let far = |a: [u8; 3], b: [u8; 3]| {
+        (0..3)
+            .map(|k| (i32::from(a[k]) - i32::from(b[k])).abs())
+            .max()
+            .unwrap_or(0)
+            > BLIP_STEP
+    };
+    let Some(first) = frames.first() else {
+        return (0, String::new());
+    };
+    let (mut settled, mut n, mut i) = (first.mean, 0, 1);
+    let mut first_blip = String::new();
+    while i < frames.len() {
+        if !far(frames[i].mean, settled) {
+            settled = frames[i].mean;
+            i += 1;
+            continue;
+        }
+        let back = frames[i..].iter().position(|f| !far(f.mean, settled));
+        match back {
+            Some(k) if frames[i + k].ms.saturating_sub(frames[i].ms) <= BLIP_MS => {
+                if first_blip.is_empty() {
+                    // The frames around it, as mean colours with their time from the recording's start (ms).
+                    let t0 = first.ms;
+                    first_blip = frames[i.saturating_sub(3)..(i + k + 3).min(frames.len())]
+                        .iter()
+                        .map(|f| format!("{}:{:?}", f.ms.saturating_sub(t0), f.mean))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                }
+                n += k;
+                i += k;
+            }
+            _ => {
+                settled = frames[i].mean;
+                i += 1;
+            }
+        }
+    }
+    (n, first_blip)
+}
+
+/// The first frame that shows the colour the area ends on (within 8 in each channel): a new tab's page first drawn.
+/// The view's own making before it (bare ground, a first white frame) is not judged; a read's flash on the page is.
+fn settled_at(frames: &[Frame]) -> usize {
+    let Some(last) = frames.last() else {
+        return 0;
+    };
+    frames
+        .iter()
+        .position(|f| (0..3).all(|k| (i32::from(f.mean[k]) - i32::from(last.mean[k])).abs() <= 8))
+        .unwrap_or(frames.len())
+}
+
+/// The recorder's median and longest gap between frames (ms).
+fn gaps(frames: &[Frame]) -> (f64, f64) {
+    let mut g: Vec<u64> = frames
+        .windows(2)
+        .map(|w| w[1].ms.saturating_sub(w[0].ms))
+        .collect();
+    g.sort_unstable();
+    let median = g.get(g.len() / 2).copied().unwrap_or(u64::MAX);
+    (median as f64, g.last().copied().unwrap_or(u64::MAX) as f64)
 }
 
 /// Of `frames`, those after the first all-green one whose top half lost its green, and the lowest share then.
@@ -123,6 +224,9 @@ fn watch(
     done?;
     let after = fx(run)?;
     let (n, worst) = flashes(&frames);
+    let (gap, gap_max) = gaps(&frames);
+    let (blips, first_blip) = self::blips(&frames);
+    let (late_blips, late_first) = self::blips(&frames[settled_at(&frames)..]);
     let moved = COUNTERS
         .iter()
         .map(|k| ((*k).to_string(), count(&after, k) - count(&before, k)))
@@ -135,6 +239,12 @@ fn watch(
         moved,
         page_frames: count(&after, "frames") - count(&before, "frames"),
         log: after["log"].clone(),
+        blips,
+        first_blip,
+        late_blips,
+        late_first,
+        gap,
+        gap_max,
     })
 }
 
@@ -290,10 +400,18 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
         Ok(())
     })?;
     check(
-        !old.clean(),
+        !old.clean() && old.blips > 0,
         &format!(
-            "the old read (a clipped, scaled capture) is seen to flash ({})",
+            "the old read (a clipped, scaled capture) is seen to flash, also as blips ({})",
             old.line()
+        ),
+        &s,
+    )?;
+    check(
+        whole.blips == 0 && script.blips == 0 && quiet.blips == 0,
+        &format!(
+            "no blips without a clipped capture (quiet {}, whole {}, script {})",
+            quiet.blips, whole.blips, script.blips
         ),
         &s,
     )?;
@@ -320,10 +438,56 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
     )?;
     println!("  a whole-viewport capture takes {whole_ms:.0} ms through the hook");
 
-    // The app: a new tab, read ahead once loaded. The new tab's empty page is not green: the frames are judged from
-    // the first all-green one of its page on.
+    // The app: a new tab is made (recorded from before Ctrl+T). Its page is not green, so only blips count: the mean
+    // colour leaving and coming back within 150 ms. Any flash on the new tab's page (its own read ahead included) and
+    // any other window drawn over it for a moment (the bar's, a row) shows as one, from its page's first frame on.
+    // Before that, while its view is being made, a single white frame over the bare ground was seen in some runs,
+    // about 120 ms after Ctrl+T, before the page's first frame and so before any read: printed, not failed.
     let r0 = reads(&run.state().ok_or("no state")?);
-    run.key("ctrl+t")?;
+    let made = watch(&mut run, area, false, |run| {
+        run.key("ctrl+t")?;
+        std::thread::sleep(Duration::from_millis(1500));
+        Ok(())
+    })?;
+    let made_reads = reads(&run.state().ok_or("no state")?) - r0;
+    println!(
+        "  a new tab made: {} ({made_reads} reads while recorded)",
+        made.line()
+    );
+    // The control on the new tab's page: a clipped capture there must show as blips, or a flash over that page
+    // cannot be seen by its colour and the step above proves nothing about it.
+    let made_control = watch(&mut run, area, true, |run| {
+        for _ in 0..4 {
+            let clip = foot_clip(run, true)?;
+            run.cdp(
+                "Page.captureScreenshot",
+                &json!({"format": "png", "clip": clip, "fromSurface": true, "captureBeyondViewport": false}),
+            )?;
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        Ok(())
+    });
+    let made_seen = match &made_control {
+        Ok(c) => {
+            println!(
+                "  control, clipped captures on the new tab's page: {}",
+                c.line()
+            );
+            c.blips > 0
+        }
+        Err(e) => {
+            println!("  control on the new tab's page not run: {e}");
+            false
+        }
+    };
+    if !made_seen {
+        println!(
+            "  NOTE: a flash over the new tab's own page cannot be seen by its colour here; the step only shows no \
+             blip came"
+        );
+    }
+    // Its page loads, read ahead once loaded. The frames are judged from the first all-green one of its page on.
+    let r0 = reads(&run.state().ok_or("no state")?);
     let new_tab = watch(&mut run, area, false, |run| {
         run.cmd(json!({"do": "address", "text": typed(ctx, "/flicker?n=2")}))?;
         run.wait_for("the new tab's page read ahead", WAIT, |s| {
@@ -333,7 +497,11 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
         })?;
         Ok(())
     })?;
-    println!("  a new tab: {}", new_tab.line());
+    let new_tab_reads = reads(&run.state().ok_or("no state")?) - r0;
+    println!(
+        "  a new tab's page: {} ({new_tab_reads} reads while recorded)",
+        new_tab.line()
+    );
     // A navigation in it, read ahead once loaded.
     let r1 = reads(&run.state().ok_or("no state")?);
     let nav = watch(&mut run, area, false, |run| {
@@ -343,7 +511,11 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
         })?;
         Ok(())
     })?;
-    println!("  a navigation: {}", nav.line());
+    let nav_reads = reads(&run.state().ok_or("no state")?) - r1;
+    println!(
+        "  a navigation: {} ({nav_reads} reads while recorded)",
+        nav.line()
+    );
     // The bar open for a few seconds: read again and again.
     let r2 = reads(&run.state().ok_or("no state")?);
     let mut open_reads = 0;
@@ -364,13 +536,54 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
     })?;
     println!("  the bar open 4 s: {}", open.line());
     let s = run.state().ok_or("no state")?;
+    if made.blips > made.late_blips {
+        println!(
+            "  NOTE: making a new tab: {} frames in blips while its view was being made (the first: {})",
+            made.blips - made.late_blips,
+            made.first_blip
+        );
+    }
+    check(
+        made.late_blips == 0,
+        &format!(
+            "a new tab's page, once drawn, shows no blip ({} frames; the first {}; {})",
+            made.late_blips,
+            made.late_first,
+            made.line()
+        ),
+        &s,
+    )?;
+    check(
+        new_tab_reads >= 1 && nav_reads >= 1,
+        &format!(
+            "the new tab's page and the navigation were read while recorded ({new_tab_reads}, {nav_reads})"
+        ),
+        &s,
+    )?;
+    for (what, seen) in [
+        ("making a new tab", &made),
+        ("a new tab", &new_tab),
+        ("a navigation", &nav),
+        ("the open bar", &open),
+    ] {
+        check(
+            seen.quick_enough(),
+            &format!(
+                "the recorder too slow for {what}: a frame every {:.1} ms (at most {GAP_MAX_MS}), a flash of a frame \
+                 or two could pass unseen ({})",
+                seen.gap,
+                seen.line()
+            ),
+            &s,
+        )?;
+    }
     for (what, seen) in [
         ("a new tab", &new_tab),
         ("a navigation", &nav),
         ("the open bar", &open),
     ] {
         check(
-            seen.clean(),
+            seen.clean() && seen.blips == 0,
             &format!(
                 "{what} with its colour reads shows no flash ({}; page log {})",
                 seen.line(),
@@ -395,6 +608,11 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// The longest wait between two steps of the open's motion (16 ms each) in `quick-tone-cost`, over the noise page:
+/// at most this much more than over the flat page (whose reads are small), so a busy machine slows both alike. A
+/// read's answer handled during the motion made it 49 ms against 23 (2026-12-12); the motion now waits for no read.
+const STEP_GAP_MORE_MS: f64 = 15.0;
+
 /// `quick-tone-cost`: what the whole-viewport read costs at about a 4K page area (the window 1800 by 1000 at the
 /// e2e's scale), on a flat page and on a page of random noise (no PNG makes it small: worse than any photo). Printed
 /// for each: the answer's size, a read's time, the first colour after the open, the open's steps and a frame's cost.
@@ -418,6 +636,7 @@ pub fn cost(ctx: &Ctx) -> Result<(), String> {
         "  the page area {} (scale {})",
         s["ui"]["page_rect"], s["ui"]["scale"]
     );
+    let mut flat_gap = 0.0;
     for (path, title, name) in [
         ("/flicker", FLICKER_TITLE, "flat"),
         ("/noise", crate::server::NOISE_TITLE, "noise"),
@@ -445,7 +664,23 @@ pub fn cost(ctx: &Ctx) -> Result<(), String> {
             "  {name}: the open took {steps} (a frame costs {} ms); first colour {} ms after the open",
             s["quick"]["window"]["present_ms"], g["first_ms"]
         );
+        let gap = s["quick"]["window"]["open_step_gap_ms"]
+            .as_f64()
+            .unwrap_or(f64::MAX);
+        println!("  {name}: the longest wait between two steps of the open's motion {gap:.1} ms");
         let at = |k: &str| steps[k].as_f64().unwrap_or(f64::MAX);
+        if name == "flat" {
+            flat_gap = gap;
+        }
+        let most = flat_gap.max(25.0) + STEP_GAP_MORE_MS;
+        check(
+            gap <= most,
+            &format!(
+                "over the {name} page no frame of the open's motion waits long ({gap:.1} ms, at most {most:.1}: \
+                 the flat page's {flat_gap:.1} and {STEP_GAP_MORE_MS})"
+            ),
+            &s,
+        )?;
         check(
             at("drawn") <= 50.0 && at("open") <= 500.0,
             &format!(
@@ -473,4 +708,40 @@ pub fn cost(ctx: &Ctx) -> Result<(), String> {
         run.wait_for("the bar closed", WAIT, |s| s["quick"]["state"] == "closed")?;
     }
     run.quit()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(colours: &[[u8; 3]]) -> Vec<Frame> {
+        colours
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Frame {
+                ms: i as u64 * 14,
+                page_share: 0.0,
+                mean: *c,
+            })
+            .collect()
+    }
+
+    /// A short excursion is a blip; a change that stays (a new page) is not; the judging starts at the page's first
+    /// frame in its final colour.
+    #[test]
+    fn blips_are_short_excursions_only() {
+        let (g, w, d, k) = ([31, 160, 64], [255; 3], [18; 3], [2; 3]);
+        assert_eq!(blips(&run(&[g, g, w, w, g, g])).0, 2);
+        assert_eq!(
+            blips(&run(&[g, g, d, d, d, d, d, d, d, d, d, d, d, d])).0,
+            0
+        );
+        let made = run(&[g, k, k, w, d, d, d, d]);
+        assert_eq!(blips(&made).0, 1);
+        assert_eq!(settled_at(&made), 4);
+        assert_eq!(blips(&made[settled_at(&made)..]).0, 0);
+        let old = run(&[g, k, d, w, w, d, d, d]);
+        assert_eq!(blips(&old[settled_at(&old)..]).0, 2);
+        assert_eq!(gaps(&made), (14.0, 14.0));
+    }
 }
