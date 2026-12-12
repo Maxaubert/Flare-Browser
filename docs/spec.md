@@ -75,8 +75,9 @@ Slint cannot draw a menu or a dropdown over the page. Each kind of UI has a fixe
 | UI | Rule |
 |---|---|
 | Sidebar, address bar, find bar, downloads bar, terminal dock | They take layout space. The page rectangle shrinks (`SetBounds`). Nothing overlaps. |
+| Settings, History, Downloads (since 2026-12-12) | Tabs of their own with no web view: the Slint page is drawn in the page area while its tab is in front, so nothing covers a page and no still is needed (section 7). |
 | Address suggestions, menus, dialogs over the page | Flare's proven pattern: capture a still image of the page, hide the web view, show the still in Slint, draw the overlay on top. Restore the web view on close. A still later than 250 ms is waited for (the page stays shown) up to 1.5 s, then given up on (PR 23). For that wait an unseen owned window over the page area drops clicks, so none reaches a page the person cannot see is still live. |
-| The glow while Claude works, Claude's pointer (PR 25) | Layered windows of their own over the page area's four edges (only as deep as the glow reaches) and a small one for the pointer, owned by the main window, click-through, never activated: nothing goes into the page. Shown only while the front page is live (not under a still, not an internal page, not under an extension's toolbar popup). |
+| The glow while Claude works, Claude's pointer (PR 25) | Layered windows of their own over the page area's four edges (only as deep as the glow reaches) and a small one for the pointer, owned by the main window, click-through, never activated: nothing goes into the page. Shown only while the front page is live (not under a still, not a page tab such as Settings, not under an extension's toolbar popup). |
 | Tooltips | A small layered window of their own, owned by the main window, above the page's view: no clicks, no keys, never the focus, drawn at the window's scale (PR 23). The page is never hidden or stilled for a tooltip. None shows while another app is in front; a long text is cut at 280 characters and 6 lines. |
 | Extension popups, permission prompts with web content | A second small WebView2 view. It is also a child window, placed above the page in z-order. |
 | Detached terminal | Its own top-level Slint window. |
@@ -242,8 +243,8 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 
 ## 8. Downloads and find
 
-- Downloads: the app handles `DownloadStarting`, hides the default WebView2 download UI and saves to the user's Downloads folder. A downloads list shows progress, pause, cancel, open and show in folder. Each download is a row in `browser.db`.
-- Find in page: a bar with next, previous, match count and Esc to close. It uses the WebView2 find API if the pinned SDK has it. If not, it uses the DevTools Protocol. This choice is made in the PR, after a check of the SDK. Unverified today.
+- Downloads: the app handles `DownloadStarting`, hides the default WebView2 download UI and saves to the user's Downloads folder. A downloads list shows progress, pause, cancel, open and show in folder; it is a tab of its own since 2026-12-12 (section 7). Each download is a row in `browser.db`.
+- Find in page: a bar with next, previous, match count and Esc to close. Ctrl+F does nothing on a page tab (Settings, History, Downloads; the settings page has its own search field). It uses the WebView2 find API if the pinned SDK has it. If not, it uses the DevTools Protocol. This choice is made in the PR, after a check of the SDK. Unverified today.
 
 ## 9. Ad and tracker blocking
 
@@ -365,6 +366,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - Icon-only controls get tooltips. Labelled controls get none.
 - No animations longer than 150 ms, except Claude's glow (PR 25, Max's own timings) and the sidebar's slide between the rail and the full width: 240 ms on Flare's curve, as Max asked (PR 11, 2026-12-05), and the terminal's loading ring (PR 30), which stands still when Windows' animation effects are off. No blur effects that cost GPU memory.
 - The toolbar's tools sit at the top row's right end, next to the window buttons (PR 11): pinned extension buttons, downloads, terminal and, since PR 28, one settings cog in place of the extensions and shield buttons (their pages are sections of the settings page). Since PR 30 a right click on a tool opens a small menu to unpin it, and the settings page's Toolbar section has a check box per tool to pin it back (`settings.json` `toolbar`; an extension's pin stays in `extensions.json`). The cog cannot be unpinned.
+- The browser's own pages (Settings, History, Downloads) open as tabs since 2026-12-12 (Max: "also settings and other different things should open as tabs when you click them"). Their rows reuse the tab row with the toolbar's glyph (cog, clock, download arrow) in place of a favicon. Section 7 has the behaviour.
 - Any UI change after the first skeleton starts with mockups that Max picks from.
 
 ## 14. Open points for Max
@@ -373,8 +375,9 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 2. Install by Chrome Web Store id: allowed or not (section 12). Decided 2026-12-05: yes (Max); on since PR 11.
 3. Installer and auto-update (Velopack in Flare) are not in this stack. Until they exist, "install" means a release build that runs from the target folder.
 4. macOS later would need CEF without extensions, or WKWebView. Extension support there will be weaker.
-5. The browsing helper's actions are on by default since PR 24, with a switch on the settings page (Ctrl+, or the title bar's cog since PR 28). Decided by the PR 24 task; Max to confirm.
-6. The read tools and the tools that only move around (`navigate`, `open_tab`, `switch_tab`, `scroll`, `wait`) are allowed without a question (PR 24); Claude Code asks before `click`, `type` and `press`. A pre-allowed `navigate` can carry data a page planted (a prompt injection) out in an address without a question, and it reaches `localhost` and private addresses too (the GET side of local services). Max to say if `navigate` and `open_tab` should ask too (the change: take them out of `PRE_ALLOWED` in `helper.rs`; the review of PR 24, 3, recommends it).
+5. Pages as tabs (2026-12-12), built with no mockups: whether Escape should keep closing a page tab, whether an address on a page tab should keep opening in its place (as Chrome does) or in a new tab, and whether an extension's toolbar popup should open over a page tab (it does not now). Max to decide.
+6. The browsing helper's actions are on by default since PR 24, with a switch on the settings page (Ctrl+, or the title bar's cog since PR 28). Decided by the PR 24 task; Max to confirm.
+7. The read tools and the tools that only move around (`navigate`, `open_tab`, `switch_tab`, `scroll`, `wait`) are allowed without a question (PR 24); Claude Code asks before `click`, `type` and `press`. A pre-allowed `navigate` can carry data a page planted (a prompt injection) out in an address without a question, and it reaches `localhost` and private addresses too (the GET side of local services). Max to say if `navigate` and `open_tab` should ask too (the change: take them out of `PRE_ALLOWED` in `helper.rs`; the review of PR 24, 3, recommends it).
 
 ## 15. Sources
 

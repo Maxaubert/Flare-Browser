@@ -3247,7 +3247,10 @@ impl Shell {
             return;
         }
         self.bounds = bounds;
-        if let Some(id) = self.active().map(str::to_string) {
+        // A page tab has no view to place; the web tab in front next is placed when it comes.
+        if let Some(id) = self.active().map(str::to_string)
+            && self.has_view(&id)
+        {
             self.placed.insert(id.clone(), bounds);
             self.web.set_bounds(&id, bounds);
         }
@@ -4358,6 +4361,10 @@ impl Shell {
     /// Ctrl+F: the bar opens (or its field takes the keys again, its text selected). A text it holds is
     /// searched again.
     pub fn open_find(&mut self) -> Vec<UiAct> {
+        // A page tab's Slint page has no find (its settings page has its own search field).
+        if self.internal_page().is_some() {
+            return Vec::new();
+        }
         self.close_menu();
         self.close_bookmark_menu();
         if !self.find.open {
@@ -4380,7 +4387,11 @@ impl Shell {
         self.find.query = text.to_string();
         self.find.matches = None;
         self.find.error = None;
-        let Some(id) = self.active().map(str::to_string) else {
+        let Some(id) = self
+            .active()
+            .map(str::to_string)
+            .filter(|id| self.has_view(id))
+        else {
             return;
         };
         if text.is_empty() {
@@ -4394,7 +4405,7 @@ impl Shell {
     /// made yet is searched once its page has loaded (`WebEvent::Nav`'s arm), not now.
     fn start_find(&mut self, id: &str) {
         self.find_seq += 1;
-        if !self.pages.get(id).is_some_and(|p| p.ready) {
+        if !self.has_view(id) || !self.pages.get(id).is_some_and(|p| p.ready) {
             return;
         }
         let ask = FindAsk::Start {
@@ -4409,7 +4420,9 @@ impl Shell {
         if !self.find.open || self.find.query.is_empty() {
             return;
         }
-        if let Some(id) = self.active().map(str::to_string) {
+        if let Some(id) = self.active().map(str::to_string)
+            && self.has_view(&id)
+        {
             let ask = if forward {
                 FindAsk::Next
             } else {
@@ -4430,6 +4443,7 @@ impl Shell {
         self.find.error = None;
         if !self.find.query.is_empty()
             && let Some(id) = self.active().map(str::to_string)
+            && self.has_view(&id)
         {
             self.web.find(&id, FindAsk::Stop);
         }
@@ -10202,6 +10216,48 @@ mod tests {
 
     /// Review of PR 16, 5: typing the page's own name (any case) is a search, as anywhere else; only Enter on the
     /// untouched name keeps the page.
+    #[test]
+    fn the_page_commands_on_a_page_tab_reach_no_view() {
+        for page in PAGES {
+            let (mut s, fake, seen) = with_page(page);
+            let id = s.active().unwrap().to_string();
+            // The find bar opened on the web tab stays up on the page tab, and does nothing there.
+            let web_tab = s.tabs.ids()[0].clone();
+            s.pick(&web_tab);
+            s.open_find();
+            s.pick(&id);
+            let before = fake.calls().len();
+            assert!(s.open_find().is_empty(), "{page:?}: no find on a page");
+            s.find_typed("needle");
+            s.find_step(true);
+            s.close_find();
+            assert_eq!(s.toggle_star(), None, "{page:?}: no star for a page tab");
+            for item in [
+                MenuItem::Reload,
+                MenuItem::Sleep,
+                MenuItem::KeepAwake,
+                MenuItem::Pin,
+            ] {
+                s.open_menu(&id, Instant::now());
+                s.menu_pick(item);
+            }
+            s.place(rect(700));
+            s.tick(Instant::now() + Duration::from_secs(3600));
+            s.focus_page();
+            drain(&mut s, &seen);
+            let named: Vec<Call> = fake.calls()[before..]
+                .iter()
+                .filter(|c| format!("{c:?}").contains(&format!("\"{id}\"")))
+                .cloned()
+                .collect();
+            assert!(
+                named.is_empty(),
+                "{page:?}: web calls for the page tab: {named:?}"
+            );
+            assert_eq!(s.internal_page(), Some(page), "{page:?}: the page stays");
+        }
+    }
+
     #[test]
     fn a_typed_name_of_the_page_is_a_search() {
         for page in PAGES {
