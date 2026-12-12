@@ -364,10 +364,13 @@ pub enum Cmd {
     /// The corner card's window as Slint draws it, written as a PNG to `path`.
     CardSnapshot(String),
     /// The quick message bar's window as it goes to the screen (with its alpha and its glow), written as a PNG to
-    /// `path`; with `seen`, also as the screen shows it over the page's colour.
+    /// `path`; with `seen`, also as the screen shows it over the page's colour. With `at` (0 to 1, the bar open and
+    /// still; in thousandths), the open's look that far into it for this shot only (the frames of the open,
+    /// docs/screenshots/quick).
     QuickSnapshot {
         path: String,
         seen: Option<String>,
+        at: Option<u32>,
     },
     /// How the screen blends the quick bar's window, for its glow: "srgb", "linear", or none (as Windows says).
     QuickBlend(Option<String>),
@@ -739,6 +742,9 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "quick-snapshot" => Cmd::QuickSnapshot {
             path: v["path"].as_str()?.to_string(),
             seen: v["seen"].as_str().map(str::to_string),
+            at: v["at"]
+                .as_f64()
+                .map(|t| (t.clamp(0.0, 1.0) * 1000.0).round() as u32),
         },
         "quick-blend" => Cmd::QuickBlend(v["blend"].as_str().map(str::to_string)),
         "detached-pointer" => Cmd::DetachedPointer {

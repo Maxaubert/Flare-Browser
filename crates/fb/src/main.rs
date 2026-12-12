@@ -42,6 +42,7 @@ mod quick_glue;
 mod quick_key_glue;
 mod quick_picker;
 mod quick_prefs;
+mod quick_ring;
 mod quick_send;
 mod quick_stamps;
 mod quick_tone;
@@ -2947,9 +2948,12 @@ impl Ctl {
             }
             Cmd::CardPress { what, n, text } => self.card_press(&what, n, &text),
             Cmd::CardSnapshot(path) => self.snapshot = self.card_snapshot(Path::new(&path)),
-            Cmd::QuickSnapshot { path, seen } => {
-                self.snapshot =
-                    self.quick_snapshot(Path::new(&path), seen.as_deref().map(Path::new));
+            Cmd::QuickSnapshot { path, seen, at } => {
+                self.snapshot = self.quick_snapshot_at(
+                    Path::new(&path),
+                    seen.as_deref().map(Path::new),
+                    at.map(|a| a as f32 / 1000.0),
+                );
             }
             Cmd::QuickBlend(b) => {
                 use crate::quick_glow::Blend;

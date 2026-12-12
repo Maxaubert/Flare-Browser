@@ -9,9 +9,9 @@
 // no still of the page is needed (Max, 2026-12-09: "ctrl space has a startup time, fix that so its more responsive").
 //
 // Its motions are stepped by the window's code (each step a new snapshot), not by Slint's animations: the window is
-// shown by its own pixels, so a frame is drawn exactly when it is put on the screen. Opening, a dot expands to the pill
-// (`o-*`, the reverse of the pinch: Max, "id like it to animate the opposite way of how it closes so expanding out");
-// a cancel plays the same backward; a send pinches to a dot (`pinch`, `said`).
+// shown by its own pixels, so a frame is drawn exactly when it is put on the screen. Opening is "Slit" (`o-*`, Max's
+// pick of 2026-12-12): a thin rainbow line, the bar's own edge, draws out to the pill's width, then opens up to its
+// height about its middle line; a cancel plays the same backward; a send pinches to a dot (`pinch`, `said`).
 //
 // The software renderer draws a gradient in a rounded box with square corners, so the ring is four corner arcs (SVG,
 // drawn by resvg) joined by straight gradient strips: the pill can take any width and height.
@@ -50,16 +50,28 @@ export struct PickRow {
     dim: bool,
 }
 
-// The rainbow ring around a box `width` by `height` with round ends 26 px wide.
+// The rainbow ring around a box `width` by `height` with round ends 26 px wide, or half the height when less tall
+// (the open starts as a 3 px line). Below the full radius the corners are drawn by the window's code at that radius
+// with the same 1.5 px stroke (`quick_ring.rs`; an SVG drawn smaller would thin its stroke with it).
 component Ring inherits Rectangle {
-    property <length> r: QuickLook.h / 2;
-    property <length> t: 1.5px;
+    in property <image> tl;
+    in property <image> tr;
+    in property <image> br;
+    in property <image> bl;
+    // Below the full height the radius is whole device px (as the corners are made), so the corners and the straight
+    // edges meet on whole pixels with no see-through column between them.
+    // (Within a device px of the full height counts as full: the one-line pill snapped at any scale.)
+    property <bool> small: root.height < QuickLook.h - 1phx;
+    property <length> r: root.small ? max(1phx, Px.snap(root.height / 2)) : QuickLook.h / 2;
+    // The straight edges' thickness: 1.5 px, or half the height for the open's first line (3 px, snapped to the
+    // device px, so up to one more), so its two edges meet with no see-through row between them.
+    property <length> t: root.height <= 3px + 1phx ? root.height / 2 : 1.5px;
     property <length> mid-w: max(0px, root.width - 2 * root.r);
     property <length> mid-h: max(0px, root.height - 2 * root.r);
-    Image { x: 0; y: 0; width: root.r; height: root.r; source: @image-url("quick/ring-tl.svg"); }
-    Image { x: root.width - root.r; y: 0; width: root.r; height: root.r; source: @image-url("quick/ring-tr.svg"); }
-    Image { x: root.width - root.r; y: root.height - root.r; width: root.r; height: root.r; source: @image-url("quick/ring-br.svg"); }
-    Image { x: 0; y: root.height - root.r; width: root.r; height: root.r; source: @image-url("quick/ring-bl.svg"); }
+    Image { x: 0; y: 0; width: root.r; height: root.r; source: root.small ? root.tl : @image-url("quick/ring-tl.svg"); }
+    Image { x: root.width - root.r; y: 0; width: root.r; height: root.r; source: root.small ? root.tr : @image-url("quick/ring-tr.svg"); }
+    Image { x: root.width - root.r; y: root.height - root.r; width: root.r; height: root.r; source: root.small ? root.br : @image-url("quick/ring-br.svg"); }
+    Image { x: 0; y: root.height - root.r; width: root.r; height: root.r; source: root.small ? root.bl : @image-url("quick/ring-bl.svg"); }
     // The straight edges, each a run of two-colour gradients (the software renderer drew only the first part of one
     // gradient with more stops).
     for seg in [
@@ -69,9 +81,10 @@ component Ring inherits Rectangle {
         { from: 0, to: 0.45, a: #ff8f62, b: #ff6b8b, top: false },
         { from: 0.45, to: 1, a: #ff6b8b, b: #e45cff, top: false },
     ]: Rectangle {
-        x: root.r + root.mid-w * seg.from;
+        // Whole device px at each end, so the runs meet with no seam.
+        x: Px.snap(root.r + root.mid-w * seg.from);
         y: seg.top ? 0 : root.height - root.t;
-        width: root.mid-w * (seg.to - seg.from);
+        width: Px.snap(root.r + root.mid-w * seg.to) - self.x;
         height: root.t;
         visible: root.mid-w > 0;
         background: @linear-gradient(90deg, seg.a 0%, seg.b 100%);
@@ -102,13 +115,19 @@ export component QuickBar inherits Rectangle {
     // What shows under the dot as it goes ("Queued", or nothing).
     in property <string> label;
     in-out property <string> text;
-    // How far the open has come, as the window steps it (`quick_window::open_look`): the pill's share of its full
-    // width (0: a dot), the dot's size and light, the pill's opacity and its content's. A cancel steps them back.
+    // How far the open has come, as the window steps it (`quick_window::open_look`): the pill's share of its way from
+    // a short line to its full width and from 3 px to its full height, the grey fill's opacity, the ring's, the
+    // content's and the glow's. A cancel steps them back. The ring's corners below the full height (`quick_ring.rs`).
     in property <float> o-wide: 1;
-    in property <float> o-dot: 1;
-    in property <float> o-lit: 0;
-    in property <float> o-alpha: 1;
+    in property <float> o-tall: 1;
+    in property <float> o-fill: 1;
+    in property <float> o-ring: 1;
     in property <float> o-content: 1;
+    in property <float> o-glow: 1;
+    in property <image> ring-tl;
+    in property <image> ring-tr;
+    in property <image> ring-br;
+    in property <image> ring-bl;
     // The pinch after a send, 0 to 1 over its 360 ms, and the label's own beat (0 to 1 over 1 s), stepped by the window.
     in property <float> pinch;
     in property <float> said;
@@ -268,16 +287,16 @@ export component QuickBar inherits Rectangle {
     property <length> full-w: max(QuickLook.h, root.width - 2 * QuickLook.side);
     property <length> text-h: min(max(QuickLook.line-h, input.preferred-height), QuickLook.line-h * QuickLook.max-lines);
     property <length> full-h: max(QuickLook.h, root.text-h + 32px);
-    // The open grows it out of a dot in its middle; the pinch narrows it back to one.
-    property <length> open-w: QuickLook.h + (root.full-w - QuickLook.h) * root.o-wide;
+    // The open draws a line out from a fifth of the pill's height to its full width, then opens it up from 3 px to
+    // its full height; the pinch narrows it to a dot.
+    property <length> open-w: QuickLook.h * 0.2 + (root.full-w - QuickLook.h * 0.2) * root.o-wide;
+    property <length> open-h: 3px + (root.full-h - 3px) * root.o-tall;
     property <length> pill-w: root.sent ? root.full-w - (root.full-w - QuickLook.h) * root.narrow : root.open-w;
-    property <length> pill-h: root.sent ? QuickLook.h + (root.full-h - QuickLook.h) * (1 - root.narrow)
-        : QuickLook.h + (root.full-h - QuickLook.h) * root.o-wide;
-    property <float> pill-opacity: root.sent ? 1 - root.vanish : root.o-alpha;
-    // The dot: lit in the pinch as the pill becomes round, then it shrinks and fades; in the open it is where the bar
-    // starts, a small lit dot that grows to the pill's height and goes out as the pill widens.
-    property <float> dot-lit: root.sent ? root.lit : root.o-lit;
-    property <length> dot-s: root.sent ? QuickLook.h * (1 - root.vanish * 0.9) : QuickLook.h * root.o-dot;
+    property <length> pill-h: root.sent ? QuickLook.h + (root.full-h - QuickLook.h) * (1 - root.narrow) : root.open-h;
+    property <float> pill-opacity: root.sent ? 1 - root.vanish : 1;
+    // The dot of the pinch: lit as the pill becomes round, then it shrinks and fades. The open has none.
+    property <float> dot-lit: root.sent ? root.lit : 0;
+    property <length> dot-s: QuickLook.h * (1 - root.vanish * 0.9);
     // Where the pill's middle and foot sit (raised for the restart line under it).
     property <length> mid-x: root.width / 2;
     property <length> foot-y: root.height - QuickLook.foot - (root.note-on ? QuickLook.note-lift : 0px);
@@ -285,16 +304,22 @@ export component QuickBar inherits Rectangle {
     // The glow under the pill (Max's pick of 2026-12-11, "Rainbow echo": the ring's colours along the bar, faint on
     // dark pages and stronger on light ones) is drawn by the window's code under this window's picture
     // (`quick_glow.rs`): the software renderer draws no blur, and a colour per column and a strength per page need
-    // exact sums. It fades with the pill and goes as the dot lights.
-    out property <float> glow-o: root.pill-opacity * (1 - root.dot-lit);
+    // exact sums. It comes in over the open's second half, and in the pinch it fades with the pill and goes as the
+    // dot lights.
+    out property <float> glow-o: root.sent ? root.pill-opacity * (1 - root.dot-lit) : root.o-glow;
     pill := Rectangle {
         width: Px.snap(root.pill-w);
         height: Px.snap(root.pill-h);
         x: Px.snap(root.mid-x - self.width / 2);
-        y: Px.snap(root.foot-y - self.height);
+        // The pinch keeps its foot; the open opens up about the full pill's middle line.
+        y: root.sent ? Px.snap(root.foot-y - self.height) : Px.snap(root.foot-y - root.full-h / 2 - self.height / 2);
         opacity: root.pill-opacity;
-        border-radius: QuickLook.h / 2;
-        background: Theme.side-flat;
+        // The grey fill, its round ends half its height while it is less tall than one line.
+        Rectangle {
+            border-radius: min(QuickLook.h / 2, parent.height / 2);
+            background: Theme.side-flat;
+            opacity: root.sent ? 1 : root.o-fill;
+        }
         // Clicks on the bar stay on it.
         TouchArea {
             enabled: root.open;
@@ -302,12 +327,18 @@ export component QuickBar inherits Rectangle {
         Ring {
             width: parent.width;
             height: parent.height;
+            opacity: root.sent ? 1 : root.o-ring;
+            tl: root.ring-tl;
+            tr: root.ring-tr;
+            br: root.ring-br;
+            bl: root.ring-bl;
         }
-        // The content: the mark, the field and the send button. It fades in at the end of the open, and squeezes
-        // out first in the pinch.
+        // The content: the mark, the field and the send button. It fades in at the end of the open at its full size
+        // about the pill's middle (cut to the pill's width), and squeezes out first in the pinch.
         content := Rectangle {
             width: parent.width;
-            height: parent.height;
+            height: root.sent ? parent.height : root.full-h;
+            y: root.sent ? 0 : (parent.height - root.full-h) / 2;
             clip: true;
             opacity: root.sent ? 1 - root.content-out : root.o-content;
             // Left: the agent's icon only (Max, 2026-12-09: "only the icon ... and when you open the drop up menu it
@@ -552,7 +583,7 @@ export component QuickBar inherits Rectangle {
                 }
             }
         }
-        // The dot the bar starts from and the pinch ends in.
+        // The dot the pinch ends in.
         Image {
             x: (parent.width - root.dot-s) / 2;
             y: (parent.height - root.dot-s) / 2;
@@ -788,10 +819,15 @@ export component QuickWindow inherits Window {
     in property <string> label;
     in-out property <string> text <=> bar.text;
     in property <float> o-wide;
-    in property <float> o-dot;
-    in property <float> o-lit;
-    in property <float> o-alpha;
+    in property <float> o-tall;
+    in property <float> o-fill;
+    in property <float> o-ring;
     in property <float> o-content;
+    in property <float> o-glow;
+    in property <image> ring-tl;
+    in property <image> ring-tr;
+    in property <image> ring-br;
+    in property <image> ring-bl;
     in property <float> pinch;
     in property <float> said;
     out property <bool> focused: bar.input-has-focus;
@@ -891,10 +927,15 @@ export component QuickWindow inherits Window {
         hand-off: root.hand-off;
         label: root.label;
         o-wide: root.o-wide;
-        o-dot: root.o-dot;
-        o-lit: root.o-lit;
-        o-alpha: root.o-alpha;
+        o-tall: root.o-tall;
+        o-fill: root.o-fill;
+        o-ring: root.o-ring;
         o-content: root.o-content;
+        o-glow: root.o-glow;
+        ring-tl: root.ring-tl;
+        ring-tr: root.ring-tr;
+        ring-br: root.ring-br;
+        ring-bl: root.ring-bl;
         pinch: root.pinch;
         said: root.said;
         submit(t) => { root.submit(t); }
