@@ -1,9 +1,9 @@
-// The terminal panel (plan PR 8, spec section 11): a header with the terminal tabs and the dock buttons, a find row
+// The terminal panel (plan PR 8, spec section 11): a header with the terminal tabs and the dock button, a find row
 // while it is open, and the body, the grid as Rust paints it (the CPU painter, one image per frame). The same panel
 // sits in the browser window (docked right, bottom or left) or in its own window (detached). A skeleton in the
 // copied style; the visual design comes later through mockups.
 import { Theme, Px } from "theme.slint";
-import { IconButton } from "page.slint";
+import { IconButton, Icon } from "page.slint";
 import { Glyphs } from "glyphs.slint";
 import { Tip } from "tip.slint";
 
@@ -60,36 +60,76 @@ export component TermPanel inherits Rectangle {
     out property <length> close-h: close-btn.height;
     out property <length> header-right: header.absolute-position.x + header.width;
     out property <bool> close-hover: close-btn.over;
-    // The dock chips folded into one "Dock" chip (a narrow panel), its menu open, and the chips' right end in the
-    // window's logical pixels, for the e2e's layout check.
+    // The New chip folded to "+" (a narrow panel), and the header's buttons' right end in the window's logical
+    // pixels, for the e2e's layout check.
     out property <bool> chips-folded: header.folded;
+    out property <length> chips-right: header.absolute-position.x + header.chips-x + chips.width;
+    // The dock list (PR 28; Max, 2026-12-07: "where the terminal sits like left, right top etc. that should be one icon
+    // in the terminal top row, not 4 options in the row, that icon should show a list on hover with those options").
+    // One icon button shows where the panel is; on hover (a short wait), on a click or from the keyboard it shows a
+    // list (Right, Bottom, Left, Detached, the current one checked). A hover's list goes a moment after the pointer
+    // left the button and the list; a click's (or the keyboard's) stays until a pick, Escape, a click outside or a
+    // second click. The list is drawn inside the panel, never over the page (the page is a window of its own that
+    // would hide it, and a still would grey the page for a hover): under the header, right-aligned to the button,
+    // or, in a panel too low for the column (a bottom panel near its least height), as a row of four.
     in-out property <bool> menu-open;
-    out property <length> chips-right: header.absolute-position.x + header.chips-x
-        + (header.folded ? small-chips.width : full-chips.width);
+    in-out property <bool> menu-pinned;
+    // The item the keyboard or the pointer is on (-1: none).
+    in-out property <int> menu-hl: -1;
     changed chips-folded => { root.menu-open = false; }
-    // A hidden panel (Ctrl+`, its close button) drops the menu, so the next open does not show it again.
+    // A hidden panel (its key, its close button) drops the list, so the next open does not show it again.
     changed visible => {
         if (!self.visible) {
             root.menu-open = false;
         }
     }
-    // The folded chips' menu's box inside the panel: under the Dock chip, no taller than the panel leaves under the
-    // header (a low bottom panel: its items scroll; review of PR 20, 7).
-    property <length> menu-full-h: 6 * 26px + 8px;
-    property <length> menu-w: min(130px, root.width - 8px);
-    property <length> menu-h: max(0px, min(root.menu-full-h, root.height - header.height - 6px));
-    property <length> menu-x: max(4px, min(header.chips-x + small-chips.width - root.menu-w, root.width - root.menu-w - 4px));
+    changed menu-open => {
+        root.menu-shown(self.menu-open);
+        if (self.menu-open) {
+            // The button's tooltip goes: its window would sit on the list.
+            root.tip("", 0px, 0px, 0px, 0px);
+            root.menu-hl = root.place;
+        } else {
+            root.menu-pinned = false;
+            root.menu-hl = -1;
+            // Closed with the pointer still on the button: its tooltip now (`dock-tip`). Only then: an empty tip
+            // would also cancel another button's tooltip on its way (the close button's).
+            if (root.dock-tip != "") {
+                root.show-dock-tip();
+            }
+        }
+    }
+    property <[string]> places: ["Right", "Bottom", "Left", "Detached"];
+    property <string> place-name: root.place >= 0 && root.place < 4 ? root.places[root.place] : "";
+    property <length> menu-pad: 4px;
+    // The pointer is on the list (its touch area lives only while the list is open).
+    property <bool> menu-hovered;
+    property <length> col-item-h: 28px;
+    property <length> col-full-h: 4 * root.col-item-h + 2 * root.menu-pad;
+    // A column when the panel has room under the header, else a row.
+    out property <bool> menu-across: root.height - header.height - 6px < root.col-full-h;
+    out property <length> menu-item-w: root.menu-across ? (root.menu-w - 2 * root.menu-pad) / 4 : root.menu-w - 2 * root.menu-pad;
+    out property <length> menu-item-h: root.menu-across ? 28px : root.col-item-h;
+    property <length> menu-w: root.menu-across ? min(4 * 84px + 2 * root.menu-pad, root.width - 8px) : min(150px, root.width - 8px);
+    property <length> menu-h: root.menu-across ? 28px + 2 * root.menu-pad : root.col-full-h;
+    property <length> menu-x: max(4px, min(header.chips-x + chips.width - root.menu-w, root.width - root.menu-w - 4px));
     property <length> menu-y: header.height + 2px;
-    // For the e2e: the Dock chip's box and the menu's box (window coordinates), and whether its items scroll.
-    out property <length> dock-chip-x: dock-chip.absolute-position.x;
-    out property <length> dock-chip-y: dock-chip.absolute-position.y;
-    out property <length> dock-chip-w: dock-chip.width;
-    out property <length> dock-chip-h: dock-chip.height;
+    // For the e2e: the dock button's box and the list's box (window coordinates).
+    out property <length> dock-chip-x: dock-btn.absolute-position.x;
+    out property <length> dock-chip-y: dock-btn.absolute-position.y;
+    out property <length> dock-chip-w: dock-btn.width;
+    out property <length> dock-chip-h: dock-btn.height;
     out property <length> menu-box-x: root.absolute-position.x + root.menu-x;
     out property <length> menu-box-y: root.absolute-position.y + root.menu-y;
     out property <length> menu-box-w: root.menu-open ? root.menu-w : 0px;
     out property <length> menu-box-h: root.menu-open ? root.menu-h : 0px;
-    out property <bool> menu-scrolls: root.menu-h < root.menu-full-h;
+    // The list was closed (a second click, Escape, a pick) with the pointer still on the button: the hover does not
+    // open it again until the pointer has left the button (review of PR 28, 1).
+    property <bool> shut-hovered;
+    // The dock button's tooltip (the detached window draws it). The list names the places, so the tip shows only
+    // while a hover cannot open the list: after it was closed with the pointer still on the button (review of PR 28,
+    // 4: a tip asked for on every hover was cut by the list 150 ms later, or never shown at all).
+    out property <string> dock-tip: dock-ta.has-hover && !root.menu-open && root.shut-hovered ? "Terminal position: " + root.place-name : "";
     // The body's corner in the window's logical pixels, for the e2e's pointer events on the body.
     out property <length> body-x: body.absolute-position.x;
     out property <length> body-y: body.absolute-position.y;
@@ -107,8 +147,10 @@ export component TermPanel inherits Rectangle {
     callback pointer(int, int, float, float, int);
     // The wheel: logical pixels (60 a notch, up positive), where the pointer is (device pixels) and the modifiers.
     callback wheel(float, float, float, int);
-    // The close button's tooltip (an icon-only button): its text, "" when it goes, and the button's box.
+    // The icon buttons' tooltips: the text, "" when it goes, and the button's box.
     callback tip(string, length, length, length, length);
+    // The dock list opened or closed (PR 28): the e2e's state is written again.
+    callback menu-shown(bool);
     callback body-resized();
     callback find-edited(string);
     callback find-step(bool);
@@ -116,23 +158,65 @@ export component TermPanel inherits Rectangle {
 
     public function focus-term() { keys.focus(); }
     public function focus-find() { find-input.focus(); find-input.select-all(); }
+    // The list opened from the keyboard or a click: it stays, and the keys go to it (Up, Down, Enter, Escape).
+    public function open-dock-menu() {
+        root.menu-hovered = false;
+        root.menu-open = true;
+        root.menu-pinned = true;
+        dock-keys.focus();
+    }
+    // A place picked in the list: the panel moves there (the one it is in: nothing to do).
+    function pick-place(i: int) {
+        root.shut-hovered = dock-ta.has-hover;
+        root.menu-open = false;
+        if (i != root.place && i >= 0 && i < 4) {
+            root.dock(i);
+        } else {
+            keys.focus();
+        }
+    }
+    function close-menu() {
+        root.shut-hovered = dock-ta.has-hover;
+        root.menu-open = false;
+        keys.focus();
+    }
+    // The main window's tooltip for the dock button: shown or taken away as `dock-tip` says.
+    function show-dock-tip() {
+        root.tip(root.dock-tip, dock-btn.absolute-position.x, dock-btn.absolute-position.y, dock-btn.width, dock-btn.height);
+    }
 
     background: Theme.ground;
 
+    // A hover's list opens after a short wait, and goes a moment after the pointer left the button and the list.
+    Timer {
+        interval: 150ms;
+        running: dock-ta.has-hover && !root.menu-open && !root.shut-hovered;
+        triggered => {
+            root.menu-hovered = false;
+            root.menu-open = true;
+            root.menu-pinned = false;
+        }
+    }
+    Timer {
+        interval: 350ms;
+        running: root.menu-open && !root.menu-pinned && !dock-ta.has-hover && !root.menu-hovered;
+        triggered => { root.menu-open = false; }
+    }
+
     VerticalLayout {
-        // The header (audit 2026-12-06, 32): the terminal tabs at the left, then New and the dock chips, and the close
-        // button's own slot at the right end. Nothing goes past the panel: the tabs share what is left (each at least
-        // 64 px, the strip scrolls past that), and when the dock chips do not fit they fold into one "Dock" chip with a
-        // menu inside the panel.
+        // The header (audit 2026-12-06, 32): the terminal tabs at the left, then New and the dock button, and the
+        // close button's own slot at the right end. Nothing goes past the panel: the tabs share what is left (each at
+        // least 64 px, the strip scrolls past that), and in a narrow panel "+ New" folds to "+".
         header := Rectangle {
             height: 30px;
             background: Theme.side;
             clip: true;
-            // The chips' row at full width, measured whether it shows or not.
             property <length> slot-x: self.width - 32px;
             property <length> min-tabs: root.tabs.length > 0 ? min(root.tabs.length, 3) * 68px + 10px : 0px;
-            property <bool> folded: self.slot-x - full-chips.preferred-width - self.min-tabs < 0px;
-            property <length> chips-x: max(0px, self.slot-x - (self.folded ? small-chips.preferred-width : full-chips.preferred-width));
+            // The width the buttons take with "+ New" spelled out.
+            property <length> wide-w: new-wide.preferred-width + 4px + 24px + 2px;
+            property <bool> folded: self.slot-x - self.wide-w - self.min-tabs < 0px;
+            property <length> chips-x: max(0px, self.slot-x - chips.width);
             strip := Flickable {
                 x: 0px;
                 // A sliver too thin for a tab shows none.
@@ -180,64 +264,104 @@ export component TermPanel inherits Rectangle {
                     }
                 }
             }
-            full-chips := HorizontalLayout {
+            chips := HorizontalLayout {
                 x: header.chips-x;
-                y: 4px;
+                y: 3px;
                 width: self.preferred-width;
-                height: 22px;
-                visible: !header.folded;
-                spacing: 4px;
+                height: 24px;
+                // The gaps are items of their own: a folded "+ New" (0 px, still in the layout) leaves no gap.
+                spacing: 0px;
                 padding-right: 2px;
-                Chip {
+                // Measured whether it shows or not (the fold's test).
+                new-wide := Chip {
+                    y: 1px;
+                    visible: !header.folded;
+                    width: header.folded ? 0px : self.preferred-width;
                     label: "+ New";
                     clicked => { root.new-tab(); }
                 }
-                Chip {
-                    label: "Right";
-                    on: root.place == 0;
-                    clicked => { root.dock(0); }
+                Rectangle {
+                    width: header.folded ? 0px : 4px;
                 }
-                Chip {
-                    label: "Bottom";
-                    on: root.place == 1;
-                    clicked => { root.dock(1); }
-                }
-                Chip {
-                    label: "Left";
-                    on: root.place == 2;
-                    clicked => { root.dock(2); }
-                }
-                Chip {
-                    label: root.place == 3 ? "Dock" : "Detach";
-                    on: root.place == 3;
-                    clicked => { root.dock(3); }
-                }
-                Chip {
-                    label: "Hide";
-                    clicked => { root.hide-panel(); }
-                }
-            }
-            small-chips := HorizontalLayout {
-                x: header.chips-x;
-                y: 4px;
-                width: self.preferred-width;
-                height: 22px;
-                visible: header.folded;
-                spacing: 4px;
-                padding-right: 2px;
-                // A panel squeezed below its least width keeps only the Dock chip (New tab is in its menu).
-                if header.slot-x >= 100px: Chip {
+                // A panel squeezed below its least width keeps only the dock button.
+                if header.folded && header.slot-x >= 100px: Chip {
+                    y: 1px;
                     label: "+";
                     clicked => { root.new-tab(); }
                 }
-                dock-chip := Chip {
-                    label: "Dock";
-                    on: root.menu-open;
-                    clicked => { root.menu-open = !root.menu-open; }
+                if header.folded && header.slot-x >= 100px: Rectangle {
+                    width: 4px;
+                }
+                // The dock button: an icon of where the panel is, so it has a tooltip (`dock-tip` in the detached
+                // window). Keys while it holds them: Enter, Space or Down open the list.
+                dock-btn := Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: Theme.radius-row;
+                    background: root.menu-open ? Theme.hover-hi : dock-ta.has-hover || dock-keys.has-focus ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "Terminal position: " + root.place-name;
+                    accessible-action-default => { root.open-dock-menu(); }
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 14px;
+                        path: root.place == 0 ? Glyphs.dock-right
+                            : root.place == 1 ? Glyphs.dock-bottom
+                            : root.place == 2 ? Glyphs.dock-left : Glyphs.dock-detached;
+                        ink: dock-ta.has-hover || root.menu-open ? Theme.text : Theme.icon;
+                        stroke-units: 1.9;
+                    }
+                    dock-keys := FocusScope {
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                if (root.menu-open) {
+                                    root.close-menu();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                            if (!root.menu-open) {
+                                if (event.text == Key.Return || event.text == " " || event.text == Key.DownArrow) {
+                                    root.open-dock-menu();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                            if (event.text == Key.DownArrow || event.text == Key.RightArrow) {
+                                root.menu-hl = Math.mod(root.menu-hl + 1, 4);
+                                return accept;
+                            }
+                            if (event.text == Key.UpArrow || event.text == Key.LeftArrow) {
+                                root.menu-hl = Math.mod(root.menu-hl + 3, 4);
+                                return accept;
+                            }
+                            if (event.text == Key.Return || event.text == " ") {
+                                root.pick-place(root.menu-hl);
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                    dock-ta := TouchArea {
+                        clicked => {
+                            if (root.menu-open && root.menu-pinned) {
+                                root.close-menu();
+                            } else {
+                                root.open-dock-menu();
+                            }
+                        }
+                        changed has-hover => {
+                            if (!self.has-hover) {
+                                root.shut-hovered = false;
+                            }
+                            root.show-dock-tip();
+                        }
+                    }
                 }
             }
-            // The close button (PR 18): it only hides the panel, as Hide does. The terminal tabs and their shells
-            // stay; the next open shows them as they were.
+            // The close button (PR 18): it only hides the panel, as the terminal's key does. The terminal tabs and their
+            // shells stay; the next open shows them as they were.
             close-btn := IconButton {
                 x: parent.width - self.width - 4px;
                 y: (parent.height - self.height) / 2;
@@ -369,12 +493,46 @@ export component TermPanel inherits Rectangle {
         }
     }
 
-    // The folded dock chips' menu: under the Dock chip, kept inside the panel (the page's view beside it would hide
-    // anything drawn past the panel). A press outside it closes it.
-    if root.menu-open: TouchArea {
+    // The dock list (PR 28): under the header, inside the panel. A press outside it closes it; one touch area over the
+    // list takes the pointer (its item by where the pointer is), so the list knows it is hovered as one.
+    // The press-outside area leaves the dock button out (review of PR 28, 1): the button keeps the pointer's hover,
+    // so a list closed with the pointer on it is known (`shut-hovered`), and a second click is the button's own.
+    if root.menu-open && root.menu-pinned: Rectangle {
+        property <length> bx: dock-btn.absolute-position.x - root.absolute-position.x;
+        property <length> by: dock-btn.absolute-position.y - root.absolute-position.y;
+        property <length> bw: dock-btn.width;
+        property <length> bh: dock-btn.height;
         width: root.width;
         height: root.height;
-        clicked => { root.menu-open = false; }
+        // Left of the button, right of it, above it and below it (the rest of the panel).
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: max(0px, parent.bx);
+            height: parent.height;
+            clicked => { root.close-menu(); }
+        }
+        TouchArea {
+            x: parent.bx + parent.bw;
+            y: 0px;
+            width: max(0px, parent.width - parent.bx - parent.bw);
+            height: parent.height;
+            clicked => { root.close-menu(); }
+        }
+        TouchArea {
+            x: parent.bx;
+            y: 0px;
+            width: parent.bw;
+            height: max(0px, parent.by);
+            clicked => { root.close-menu(); }
+        }
+        TouchArea {
+            x: parent.bx;
+            y: parent.by + parent.bh;
+            width: parent.bw;
+            height: max(0px, parent.height - parent.by - parent.bh);
+            clicked => { root.close-menu(); }
+        }
     }
     if root.menu-open: Rectangle {
         width: root.menu-w;
@@ -389,49 +547,75 @@ export component TermPanel inherits Rectangle {
         drop-shadow-blur: 18px;
         drop-shadow-color: #0000008c;
         clip: true;
-        TouchArea { }
-        Flickable {
-            width: parent.width;
-            height: parent.height;
-            content-height: root.menu-full-h;
-            interactive: root.menu-h < root.menu-full-h;
-            VerticalLayout {
-                width: parent.width;
-                padding: 4px;
-                for item[k] in [
-                    { label: "New tab", on: false, place: -2 },
-                    { label: "Right", on: root.place == 0, place: 0 },
-                    { label: "Bottom", on: root.place == 1, place: 1 },
-                    { label: "Left", on: root.place == 2, place: 2 },
-                    { label: root.place == 3 ? "Dock" : "Detach", on: root.place == 3, place: 3 },
-                    { label: "Hide", on: false, place: -1 },
-                ]: Rectangle {
-                    height: 26px;
-                    border-radius: Theme.radius-button;
-                    background: item.on ? Theme.hover-hi : (item-ta.has-hover ? Theme.hover : transparent);
-                    accessible-role: button;
-                    accessible-label: item.label;
-                    Text {
-                        x: 10px;
-                        height: parent.height;
-                        text: item.label;
-                        color: item.on ? Theme.text : Theme.text-soft;
-                        font-size: 12px;
-                        font-family: Theme.font-ui;
-                        vertical-alignment: center;
-                    }
-                    item-ta := TouchArea {
-                        clicked => {
-                            root.menu-open = false;
-                            if (item.place == -2) {
-                                root.new-tab();
-                            } else if (item.place < 0) {
-                                root.hide-panel();
-                            } else {
-                                root.dock(item.place);
-                            }
-                        }
-                    }
+        accessible-role: list;
+        accessible-label: "Terminal position";
+        for name[k] in root.places: Rectangle {
+            x: root.menu-pad + (root.menu-across ? k * root.menu-item-w : 0px);
+            y: root.menu-pad + (root.menu-across ? 0px : k * root.menu-item-h);
+            width: root.menu-item-w;
+            height: root.menu-item-h;
+            border-radius: Theme.radius-button;
+            background: root.menu-hl == k ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: root.place == k ? name + ", the panel's place now" : name;
+            accessible-action-default => { root.pick-place(k); }
+            Icon {
+                x: 8px;
+                y: (parent.height - self.height) / 2;
+                size: 13px;
+                path: k == 0 ? Glyphs.dock-right : k == 1 ? Glyphs.dock-bottom : k == 2 ? Glyphs.dock-left : Glyphs.dock-detached;
+                ink: root.place == k ? Theme.text : Theme.icon;
+                stroke-units: 1.9;
+            }
+            Text {
+                x: 28px;
+                width: max(0px, parent.width - 28px - (root.menu-across ? 4px : 26px));
+                height: parent.height;
+                text: name;
+                color: root.place == k ? Theme.text : Theme.text-soft;
+                font-size: 12px;
+                font-weight: root.place == k ? 600 : 400;
+                font-family: Theme.font-ui;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            // The check on the place the panel is in (in a row, the item's own fill and ink say it).
+            if root.place == k && !root.menu-across: Icon {
+                x: parent.width - self.width - 8px;
+                y: (parent.height - self.height) / 2;
+                size: 12px;
+                path: Glyphs.check;
+                ink: Theme.accent;
+                stroke-units: 2.2;
+            }
+            if root.place == k && root.menu-across: Rectangle {
+                x: 6px;
+                y: parent.height - 3px;
+                width: parent.width - 12px;
+                height: 2px;
+                border-radius: 1px;
+                background: Theme.accent;
+            }
+        }
+        menu-ta := TouchArea {
+            property <int> at: root.menu-across
+                ? Math.floor((self.mouse-x - root.menu-pad) / root.menu-item-w)
+                : Math.floor((self.mouse-y - root.menu-pad) / root.menu-item-h);
+            property <int> item: self.at >= 0 && self.at < 4 ? self.at : -1;
+            changed item => {
+                if (self.has-hover) {
+                    root.menu-hl = self.item;
+                }
+            }
+            changed has-hover => {
+                root.menu-hovered = self.has-hover;
+                if (self.has-hover) {
+                    root.menu-hl = self.item;
+                }
+            }
+            clicked => {
+                if (self.item >= 0) {
+                    root.pick-place(self.item);
                 }
             }
         }
@@ -467,11 +651,25 @@ export component TermWindow inherits Window {
     out property <length> header-right: panel.header-right;
     out property <length> body-x: panel.body-x;
     out property <length> body-y: panel.body-y;
-    // The close button's tooltip, drawn by this window's own bubble (it has no timer: it shows while the pointer is
-    // on the button, under it, kept inside the window).
-    out property <string> tip-text: panel.close-hover ? "Close panel" : "";
-    property <length> tip-x: max(4px, min(panel.close-x + panel.close-w - tipper.tip-w, root.width - tipper.tip-w - 4px));
-    property <length> tip-y: panel.close-y + panel.close-h + 4px;
+    // The dock button and its list (PR 28), in logical pixels, for the e2e.
+    out property <length> dock-x: panel.dock-chip-x;
+    out property <length> dock-y: panel.dock-chip-y;
+    out property <length> dock-w: panel.dock-chip-w;
+    out property <length> dock-h: panel.dock-chip-h;
+    out property <length> menu-x: panel.menu-box-x;
+    out property <length> menu-y: panel.menu-box-y;
+    out property <length> menu-w: panel.menu-box-w;
+    out property <length> menu-h: panel.menu-box-h;
+    out property <length> menu-item-w: panel.menu-item-w;
+    out property <length> menu-item-h: panel.menu-item-h;
+    out property <bool> menu-across: panel.menu-across;
+    // The close and dock buttons' tooltips, drawn by this window's own bubble (it has no timer: it shows while the
+    // pointer is on the button, under it, kept inside the window).
+    out property <string> tip-text: panel.close-hover ? "Close panel" : panel.dock-tip;
+    property <length> tip-x: panel.close-hover
+        ? max(4px, min(panel.close-x + panel.close-w - tipper.tip-w, root.width - tipper.tip-w - 4px))
+        : max(4px, min(panel.dock-chip-x + panel.dock-chip-w - tipper.tip-w, root.width - tipper.tip-w - 4px));
+    property <length> tip-y: panel.close-hover ? panel.close-y + panel.close-h + 4px : panel.dock-chip-y + panel.dock-chip-h + 4px;
 
     callback key(string, bool, bool, bool) -> bool;
     callback pick-tab(int);
@@ -485,6 +683,7 @@ export component TermWindow inherits Window {
     callback find-edited(string);
     callback find-step(bool);
     callback find-close();
+    callback menu-shown(bool);
 
     public function focus-term() { panel.focus-term(); }
     public function focus-find() { panel.focus-find(); }
@@ -512,6 +711,7 @@ export component TermWindow inherits Window {
         find-edited(t) => { root.find-edited(t); }
         find-step(f) => { root.find-step(f); }
         find-close => { root.find-close(); }
+        menu-shown(b) => { root.menu-shown(b); }
     }
 
     tipper := Tip {

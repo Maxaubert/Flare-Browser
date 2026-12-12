@@ -3,8 +3,8 @@
 // (spec section 13). Enter opens what is typed; Escape puts the page's address back and hands the keys to
 // the page. The store's own Add button installs (PR 14), so the row has no button of its own for it.
 // The tools (`ToolRow`, PR 11) sit apart at the row's right end, next to the window buttons: the pinned
-// extensions' buttons and the extensions button (PR 9), the shield button (PR 7) with the page's blocked count,
-// the downloads button (PR 6) with a small mark while downloads run, and the terminal button (PR 8).
+// extensions' buttons (PR 9), the downloads button (PR 6) with a small mark while downloads run, the terminal button
+// (PR 8) and the settings cog (PR 28).
 import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 
@@ -311,44 +311,49 @@ export component WebBar inherits Rectangle {
     }
 }
 
-// The tools at the right end of the top row, next to the window buttons (PR 11): the pinned extensions' buttons,
-// the extensions button, the shield, the downloads and the terminal buttons. Its width is what they take.
+// The tools at the right end of the top row, next to the window buttons (PR 11; PR 28): the pinned extensions'
+// buttons, the downloads and the terminal buttons, and the settings cog. Extensions and ad blocking are sections of
+// the settings page since PR 28 (Max, 2026-12-07: "move extensions and ad blocking / tracking into a settings page
+// and have a settings cog icon instead in the title bar"); the shield's blocked count is on that section's head.
+// Its width is what they take.
 export component ToolRow inherits Rectangle {
     // Downloads under way (the button's mark), and how far they are together (below 0: not known).
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
     in property <bool> downloads-open;
-    // Requests the ad blocker blocked on the page in front, whether blocking is on for it, and the shield page.
-    in property <int> shield-count;
-    in property <bool> shield-on: true;
-    in property <bool> shield-open;
-    // The terminal panel is open (PR 8).
+    // The terminal panel is open (PR 8), and its key's name for the tooltip (PR 28: the key can be changed).
     in property <bool> terminal-open;
-    // The extensions' buttons and the extensions page (PR 9).
+    in property <string> terminal-key: "Ctrl+`";
+    // The pinned extensions' buttons (PR 9).
     in property <[ExtButtonItem]> ext-buttons;
-    in property <bool> extensions-open;
+    // The settings page is open (any of its sections).
+    in property <bool> settings-open;
     // The most pinned extensions' buttons the row may show (a narrow window, audit 2026-12-06, 31); the rest are
     // left out until the row is wide enough again.
     in property <int> max-pinned: 1000;
     out property <int> pinned-shown: min(root.ext-buttons.length, max(0, root.max-pinned));
     // The row's width without the pinned buttons.
-    out property <length> base-w: ext-btn.width + shield-btn.width + dl-btn.width + term-btn.width + Px.snap(2px) * 3 + Px.snap(4px) * 2;
+    out property <length> base-w: dl-btn.width + term-btn.width + cog-btn.width + Px.snap(2px) * 2 + Px.snap(4px) * 2;
     // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
     out property <length> ext-row-x: ext-row.absolute-position.x;
     out property <length> ext-row-y: ext-row.absolute-position.y;
-    // Where the extensions button and the terminal button sit in the window, for the e2e's order check.
-    out property <length> ext-btn-x: ext-btn.absolute-position.x;
-    out property <length> term-btn-right: term-btn.absolute-position.x + term-btn.width;
+    // The first fixed button's left end (the downloads button) and the last one's right end (the cog), in the window,
+    // for the e2e's order check; the cog's box, for its click and the added bubble's arrow.
+    out property <length> first-btn-x: dl-btn.absolute-position.x;
+    out property <length> last-btn-right: cog-btn.absolute-position.x + cog-btn.width;
+    out property <length> cog-x: cog-btn.absolute-position.x;
+    out property <length> cog-y: cog-btn.absolute-position.y;
+    out property <length> cog-w: cog-btn.width;
+    out property <length> cog-h: cog-btn.height;
     callback downloads();
-    callback shield();
     callback terminal();
-    callback extensions();
+    callback settings();
     // An extension's button (its place) at its box in the window.
     callback ext-action(int, length, length, length, length);
     callback tip(string, length, length, length, length);
-    width: term-btn.x + term-btn.width + Px.snap(4px);
+    width: cog-btn.x + cog-btn.width + Px.snap(4px);
 
-    // The extensions' buttons, then the extensions button.
+    // The extensions' buttons.
     ext-row := Rectangle {
         x: Px.snap(4px);
         y: (parent.height - Px.snap(26px)) / 2;
@@ -363,69 +368,10 @@ export component ToolRow inherits Rectangle {
             hovered(on) => { root.tip(on ? b.title : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         }
     }
-    ext-btn := WebButton {
-        x: ext-row.x + ext-row.width;
-        y: (parent.height - self.height) / 2;
-        path: Glyphs.puzzle;
-        label: "Extensions";
-        activated => { root.extensions(); }
-        hovered(on) => { root.tip(on ? "Extensions" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
-        if root.extensions-open: Rectangle {
-            y: parent.height - Px.hair() * 2;
-            height: Px.hair() * 2;
-            background: Theme.text.with-alpha(0.35);
-        }
-    }
-    // The shield button: an icon only, so it has a tooltip. The page's blocked count sits on its corner; the icon
-    // dims while blocking is off for the page.
-    shield-btn := WebButton {
-        x: ext-btn.x + ext-btn.width + Px.snap(2px);
-        y: (parent.height - self.height) / 2;
-        path: Glyphs.shield;
-        label: "Ad blocking";
-        opacity: root.shield-on ? 1 : 0.45;
-        activated => { root.shield(); }
-        hovered(on) => { root.tip(on ? "Ad blocking" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
-        if root.shield-open: Rectangle {
-            y: parent.height - Px.hair() * 2;
-            height: Px.hair() * 2;
-            background: Theme.text.with-alpha(0.35);
-        }
-        if root.shield-count > 0 && root.shield-on: Rectangle {
-            x: parent.width - self.width;
-            y: 0px;
-            width: max(Px.snap(12px), badge.preferred-width + Px.snap(4px));
-            height: Px.snap(11px);
-            border-radius: self.height / 2;
-            background: Theme.accent;
-            badge := Text {
-                text: root.shield-count > 99 ? "99+" : root.shield-count;
-                font-family: Theme.font-ui;
-                font-size: 8px;
-                color: #ffffff;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-    }
-    // The terminal button (PR 8): an icon only, so it has a tooltip. Opens and hides the panel, like Ctrl+`.
-    term-btn := WebButton {
-        x: dl-btn.x + dl-btn.width + Px.snap(2px);
-        y: (parent.height - self.height) / 2;
-        path: Glyphs.terminal;
-        label: "Terminal (Ctrl+`)";
-        activated => { root.terminal(); }
-        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
-        if root.terminal-open: Rectangle {
-            y: parent.height - Px.hair() * 2;
-            height: Px.hair() * 2;
-            background: Theme.text.with-alpha(0.35);
-        }
-    }
     // The downloads button: an icon only, so it has a tooltip. While downloads run, a line under it shows how
     // far they are (a short one when a size is not known).
     dl-btn := WebButton {
-        x: shield-btn.x + shield-btn.width + Px.snap(2px);
+        x: ext-row.x + ext-row.width;
         y: (parent.height - self.height) / 2;
         path: Glyphs.download;
         label: "Downloads";
@@ -448,6 +394,34 @@ export component ToolRow inherits Rectangle {
                 height: parent.height;
                 background: Theme.accent;
             }
+        }
+    }
+    // The terminal button (PR 8): an icon only, so it has a tooltip. Opens and hides the panel, like its key.
+    term-btn := WebButton {
+        x: dl-btn.x + dl-btn.width + Px.snap(2px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.terminal;
+        label: "Terminal (" + root.terminal-key + ")";
+        activated => { root.terminal(); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.terminal-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+    }
+    // The settings cog (PR 28): an icon only, so it has a tooltip. Opens and closes the settings page, like Ctrl+,.
+    cog-btn := WebButton {
+        x: term-btn.x + term-btn.width + Px.snap(2px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.cog;
+        label: "Settings (Ctrl+,)";
+        activated => { root.settings(); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.settings-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
         }
     }
 }

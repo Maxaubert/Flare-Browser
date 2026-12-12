@@ -753,8 +753,10 @@ impl Panel {
         self.tabs.get(self.active)
     }
 
-    /// A new tab in front, its shell starting.
-    pub fn new_tab(&mut self) -> Result<(), String> {
+    /// A new tab in front, its shell starting. `start` (PR 28, the settings page's "New terminal tabs start with") is
+    /// typed into the shell as soon as its pipe exists, as if the person typed it first: a command that is not found
+    /// leaves the shell's own error and its prompt.
+    pub fn new_tab(&mut self, start: Option<Vec<u8>>) -> Result<(), String> {
         let (cols, rows) = if self.body.0 > 0 && self.body.1 > 0 {
             self.view.dims(self.body.0, self.body.1)
         } else {
@@ -771,6 +773,10 @@ impl Panel {
             },
         )
         .map_err(|e| format!("a terminal tab: {e}"))?;
+        if let Some(bytes) = start {
+            // Held by the writer until the shell's pipe exists, then written before anything typed later.
+            tab.write(bytes);
+        }
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         Ok(())

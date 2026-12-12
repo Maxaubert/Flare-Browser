@@ -47,6 +47,7 @@ mod term;
 mod term_caret;
 mod term_glue;
 mod term_mouse;
+mod term_prefs;
 mod tip_window;
 
 use std::cell::RefCell;
@@ -358,7 +359,8 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "term": [f.term_x, f.term_y, f.term_w, f.term_h],
         "dock_chip": [f.dock_chip_x, f.dock_chip_y, f.dock_chip_w, f.dock_chip_h],
         "term_menu": [f.menu_x, f.menu_y, f.menu_w, f.menu_h],
-        "term_menu_scrolls": f.menu_scrolls,
+        "term_menu_across": f.menu_across,
+        "term_menu_item": [f.menu_item_w, f.menu_item_h],
         "badge": [f.badge_x, f.badge_y, f.badge_w, f.badge_h],
     });
     if let (Some(a), Some(b)) = (v.as_object_mut(), more.as_object()) {
@@ -874,6 +876,30 @@ impl Ctl {
             .collect();
         // A progress step sets its row in place: the bar glides, and a hover or a press on another row stays.
         set_rows(&self.download_model, rows, |a, b| a.id == b.id);
+    }
+
+    /// Shows the terminal's settings (PR 28): its key, the wait for a new one, and what new tabs start with. The wait
+    /// ends when the page or its Terminal section goes, and the lines under the key and the start go with it (review
+    /// of PR 28, 10: "X opens and hides the terminal." stayed for the whole session). The command field is filled
+    /// only while it is not being typed in (the saved text is trimmed, which would eat a space as it is typed).
+    fn show_term_prefs(&mut self, app: &AppWindow, settings_open: bool) {
+        if !(settings_open && app.get_settings_sub() == 1) {
+            self.term.recording = false;
+            self.term.key_note = None;
+            self.term.start_note = None;
+        }
+        let p = &self.term.prefs;
+        app.set_term_key_label(p.key_label().into());
+        app.set_term_key_default(p.key == keymap::DEFAULT_TERMINAL_KEY);
+        app.set_key_recording(self.term.recording);
+        let (note, error) = self.term.key_note.clone().unwrap_or_default();
+        app.set_key_note(note.into());
+        app.set_key_note_error(error);
+        app.set_term_start(p.start.index());
+        app.set_start_note(self.term.start_note.clone().unwrap_or_default().into());
+        if !app.get_settings_focused() {
+            app.set_term_command(p.custom.as_str().into());
+        }
     }
 
     /// Shows the shield button and page.
@@ -1611,6 +1637,7 @@ impl Ctl {
         self.show_shield(&app, &v);
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
+        self.show_term_prefs(&app, v.settings_open);
         app.set_helper_actions(self.term.helper.actions());
         app.set_helper_glow(self.term.helper.show_glow);
         self.show_records(&app, &v);
@@ -2030,6 +2057,38 @@ impl Ctl {
             }),
         });
         state["term"] = self.term_json(&app);
+        // PR 28: the settings frame's section, the terminal's key and start, the cog's and the nav's boxes.
+        state["settings"]["any"] = serde_json::json!(app.get_settings_any());
+        state["settings"]["section"] = serde_json::json!(app.get_settings_current());
+        state["settings"]["sub"] = serde_json::json!(app.get_settings_sub());
+        state["settings"]["across"] = serde_json::json!(app.get_settings_across());
+        state["settings"]["nav_item"] = serde_json::json!([
+            app.get_nav_item_x(),
+            app.get_nav_item_y(),
+            app.get_nav_item_w(),
+            app.get_nav_item_h()
+        ]);
+        state["settings"]["nav_step"] =
+            serde_json::json!([app.get_nav_step_x(), app.get_nav_step_y()]);
+        state["settings"]["key_change"] = serde_json::json!([
+            app.get_key_change_x(),
+            app.get_key_change_y(),
+            app.get_key_change_w(),
+            app.get_key_change_h()
+        ]);
+        state["settings"]["term_key"] = serde_json::json!(app.get_term_key_label().to_string());
+        state["settings"]["term_key_default"] = serde_json::json!(app.get_term_key_default());
+        state["settings"]["recording"] = serde_json::json!(app.get_key_recording());
+        state["settings"]["key_note"] = serde_json::json!(app.get_key_note().to_string());
+        state["settings"]["key_note_error"] = serde_json::json!(app.get_key_note_error());
+        state["settings"]["term_start"] = serde_json::json!(app.get_term_start());
+        state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
+        state["toolbar"]["cog"] = serde_json::json!([
+            app.get_cog_x(),
+            app.get_cog_y(),
+            app.get_cog_w(),
+            app.get_cog_h()
+        ]);
         hook.write(&state);
     }
 
@@ -2591,10 +2650,12 @@ impl Ctl {
                     app.invoke_ext_dialog_toggle_details();
                 }
             }
-            Cmd::ClickAt { x, y } => {
+            Cmd::ClickAt { x, y, stay } => {
                 click_at(&app, x as f32, y as f32);
-                app.window()
-                    .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                if !stay {
+                    app.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                }
             }
             Cmd::WheelAt { x, y, dy } => {
                 use slint::platform::WindowEvent;
@@ -2609,6 +2670,36 @@ impl Ctl {
                 w.dispatch_event(WindowEvent::PointerExited);
             }
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
+            Cmd::TermKeyReset => self.term_key_reset(),
+            Cmd::TermStart { index, command } => {
+                if let Some(text) = command {
+                    self.set_term_custom(&text);
+                    if let Some(app) = self.app.upgrade() {
+                        app.set_term_command(self.term.prefs.custom.as_str().into());
+                    }
+                }
+                self.set_term_start(index);
+            }
+            Cmd::DetachedSnapshot(path) => {
+                self.snapshot = match self.term.window.as_ref() {
+                    Some(w) => window_snapshot(w.window(), Path::new(&path)),
+                    None => serde_json::json!({ "error": "no detached window" }),
+                };
+            }
+            Cmd::Chord { key, detached } => {
+                let target = match (detached, self.term.window.as_ref()) {
+                    (true, Some(w)) => w.window(),
+                    _ => app.window(),
+                };
+                if let Some(parts) = e2e::chord_parts(&key) {
+                    chord_in(target, &parts);
+                }
+            }
+            Cmd::DetachedPointer { x, y, hover, off } => {
+                if let Some(w) = self.term.window.as_ref() {
+                    pointer_in(w.window(), x as f32, y as f32, hover, off);
+                }
+            }
             Cmd::SlideHold(ms) => self.hold_slide(ms.map(f64::from)),
             Cmd::SidebarAt(ms) => {
                 self.shell.toggle_sidebar();
@@ -2762,6 +2853,92 @@ fn key_event_in(w: &slint::Window, text: slint::SharedString) {
     w.dispatch_event(WindowEvent::KeyReleased { text });
 }
 
+/// A key with its modifiers through `w` (e2e, PR 28): Ctrl, Shift and Alt go down as keys of their own (Slint keeps
+/// the modifiers from them), then the key, then all come up in turn.
+fn chord_in(w: &slint::Window, (ctrl, shift, alt, name): &(bool, bool, bool, String)) {
+    use slint::platform::{Key, WindowEvent};
+    let mods: Vec<slint::SharedString> = [
+        (*ctrl, Key::Control),
+        (*shift, Key::Shift),
+        (*alt, Key::Alt),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, k)| slint::SharedString::from(k))
+    .collect();
+    let text: slint::SharedString = match name.as_str() {
+        "esc" => Key::Escape.into(),
+        "space" => " ".into(),
+        "enter" => Key::Return.into(),
+        n if n.len() > 1 && n.starts_with('f') => {
+            let keys = [
+                Key::F1,
+                Key::F2,
+                Key::F3,
+                Key::F4,
+                Key::F5,
+                Key::F6,
+                Key::F7,
+                Key::F8,
+                Key::F9,
+                Key::F10,
+                Key::F11,
+                Key::F12,
+            ];
+            let i = n[1..].parse::<usize>().unwrap_or(1).clamp(1, 12) - 1;
+            keys[i].into()
+        }
+        // A letter with Shift comes as its capital, as the keyboard sends it.
+        n if *shift => n.to_uppercase().into(),
+        n => n.into(),
+    };
+    for m in &mods {
+        w.dispatch_event(WindowEvent::KeyPressed { text: m.clone() });
+    }
+    w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    w.dispatch_event(WindowEvent::KeyReleased { text });
+    for m in mods.iter().rev() {
+        w.dispatch_event(WindowEvent::KeyReleased { text: m.clone() });
+    }
+}
+
+/// A left click, or the pointer resting, at a logical point of `w`, or the pointer out of it (e2e, PR 28).
+fn pointer_in(w: &slint::Window, x: f32, y: f32, hover: bool, off: bool) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    if off {
+        w.dispatch_event(WindowEvent::PointerExited);
+        w.request_redraw();
+        return;
+    }
+    let position = slint::LogicalPosition::new(x, y);
+    w.dispatch_event(WindowEvent::PointerMoved { position });
+    if !hover {
+        w.dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        w.dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
+    }
+    w.request_redraw();
+}
+
+/// Any window as Slint draws it, written as a PNG to `path` (e2e, PR 28): the file and its size.
+fn window_snapshot(w: &slint::Window, path: &Path) -> serde_json::Value {
+    let shot = match write_shot(w, path) {
+        Ok(shot) => shot,
+        Err(e) => return e,
+    };
+    serde_json::json!({
+        "path": path.to_string_lossy(),
+        "w": shot.width,
+        "h": shot.height,
+        "colours": png_image::colours(&shot, 4096),
+    })
+}
+
 /// The pointer onto the window's point (x, y), logical pixels, resting there (e2e): it leaves the window first and
 /// comes onto the point a moment later, so what is there sees it come (a click may have left it there). A hover's
 /// `changed over` (a tooltip) runs at a frame: one is asked for each time, as a person's pointer does by drawing the
@@ -2779,6 +2956,25 @@ fn hover_at(app: &AppWindow, x: f32, y: f32) {
             app.window().request_redraw();
         }
     });
+}
+
+/// A window as Slint draws it, written as a PNG to `path` (e2e): the picture, or the error's answer.
+fn write_shot(w: &slint::Window, path: &Path) -> Result<png_image::Rgba, serde_json::Value> {
+    let shot = match w.take_snapshot() {
+        Ok(buf) => png_image::Rgba {
+            width: buf.width(),
+            height: buf.height(),
+            pixels: buf.as_bytes().to_vec(),
+        },
+        Err(e) => return Err(serde_json::json!({ "error": format!("no snapshot: {e}") })),
+    };
+    let Some(bytes) = png_image::encode_png(&shot) else {
+        return Err(serde_json::json!({ "error": "the snapshot did not encode" }));
+    };
+    if let Err(e) = std::fs::write(path, bytes) {
+        return Err(serde_json::json!({ "error": format!("{}: {e}", path.display()) }));
+    }
+    Ok(shot)
 }
 
 /// A left click at a logical point of the window, through the window (e2e).
@@ -2801,20 +2997,10 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
 /// size, how many colours the shot and its page area have (up to 4096), the page area's ink and hash, and the open
 /// page's opacity when it was taken; or the error.
 fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
-    let shot = match app.window().take_snapshot() {
-        Ok(buf) => png_image::Rgba {
-            width: buf.width(),
-            height: buf.height(),
-            pixels: buf.as_bytes().to_vec(),
-        },
-        Err(e) => return serde_json::json!({ "error": format!("no snapshot: {e}") }),
+    let shot = match write_shot(app.window(), path) {
+        Ok(shot) => shot,
+        Err(e) => return e,
     };
-    let Some(bytes) = png_image::encode_png(&shot) else {
-        return serde_json::json!({ "error": "the snapshot did not encode" });
-    };
-    if let Err(e) = std::fs::write(path, bytes) {
-        return serde_json::json!({ "error": format!("{}: {e}", path.display()) });
-    }
     // The page area alone (where the pages draw), in device pixels; its hash tells two shots of it apart.
     let r = page_rect(app);
     let page = png_image::crop(&shot, r.x, r.y, r.w, r.h);
@@ -3318,6 +3504,12 @@ fn wire_tabs(app: &AppWindow) {
     app.on_key({
         let weak = app.as_weak();
         move |text, ctrl, shift, alt, repeat| {
+            // The settings page waits for the terminal's new key (PR 28): every key is its, none acts.
+            if weak.upgrade().is_some_and(|a| a.get_key_recording()) {
+                let text = text.to_string();
+                with_ctl(move |c| c.term_key_recorded(&text, ctrl, shift, alt));
+                return true;
+            }
             let Some(vk) = slint_vk(&text, ctrl) else {
                 return false;
             };
@@ -3633,6 +3825,43 @@ fn wire_settings(app: &AppWindow) {
     });
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
+    // The title bar's cog (PR 28): the settings page opens on the section it had, or any settings section closes.
+    app.on_settings_clicked(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_settings();
+            c.apply(acts);
+        })
+    });
+    // The settings page's sections (PR 28): General and Terminal are the settings page's own; Extensions and Ad
+    // blocking are the pages that had their own buttons, shown in the same frame.
+    app.on_settings_section(|i| {
+        with_ctl(move |c| {
+            let page = match i {
+                2 => shell::InternalPage::Extensions,
+                3 => shell::InternalPage::Shield,
+                _ => {
+                    if let Some(app) = c.app.upgrade() {
+                        app.set_settings_sub(i.clamp(0, 1));
+                    }
+                    shell::InternalPage::Settings
+                }
+            };
+            let acts = c.shell.open_section(page);
+            c.apply(acts);
+        })
+    });
+    app.on_key_record(|on| with_ctl(move |c| c.term_key_record(on)));
+    app.on_key_reset(|| with_ctl(|c| c.term_key_reset()));
+    app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
+    app.on_command_edited(|t| {
+        let t = t.to_string();
+        with_ctl(move |c| c.set_term_custom(&t))
+    });
+    app.on_command_done(|t| {
+        let t = t.to_string();
+        with_ctl(move |c| c.term_custom_done(&t))
+    });
 }
 
 /// The extensions button's, page's and buttons' callbacks.
