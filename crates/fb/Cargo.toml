@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 fb-adblock = { path = "../fb-adblock" }
 fb-ext = { path = "../fb-ext" }
+fb-guard = { path = "../fb-guard" }
 fb-store = { path = "../fb-store" }
 fb-tabs = { path = "../fb-tabs" }
 fb-render = { path = "../fb-render" }
@@ -24,8 +25,11 @@ slint.workspace = true
 log.workspace = true
 env_logger.workspace = true
 serde_json.workspace = true
+base64.workspace = true
 raw-window-handle.workspace = true
 png.workspace = true
+zune-jpeg.workspace = true
+pulldown-cmark.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]

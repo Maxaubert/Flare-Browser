@@ -11,6 +11,7 @@ url.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+fb-win = { path = "../fb-win" }
 webview2-com.workspace = true
 windows.workspace = true
 windows-sys.workspace = true

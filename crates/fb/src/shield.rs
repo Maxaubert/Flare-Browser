@@ -40,6 +40,14 @@ pub const ENGINE_NOTICE: &str = "Ad blocking uses adblock-rust 0.13.6 by Brave S
 Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Its source code is at \
 https://github.com/brave/adblock-rust.";
 
+/// Slint's site, opened in a tab by a press on the About block's badge.
+pub const SLINT_URL: &str = "https://slint.dev/";
+
+/// The About block's first line: the app's name and version (audit 2026-12-06, finding 1).
+pub fn about_line(version: &str) -> String {
+    format!("Flare Browser {version}")
+}
+
 /// The lists' state in one line, for the About section (`now`: ms since the epoch).
 pub fn lists_line(s: &Status, now: i64) -> String {
     let lists = match s.lists.len() {
@@ -321,5 +329,11 @@ mod tests {
         assert_eq!(c.len(), lists.len() + 1);
         assert!(c[0].starts_with("EasyList: "));
         assert!(ENGINE_NOTICE.contains("Mozilla Public License 2.0"));
+    }
+
+    #[test]
+    fn the_about_line_names_the_app_and_its_version() {
+        assert_eq!(about_line("1.2.3"), "Flare Browser 1.2.3");
+        assert_eq!(SLINT_URL, "https://slint.dev/");
     }
 }

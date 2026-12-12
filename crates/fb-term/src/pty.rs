@@ -1,7 +1,5 @@
-// The tree walk, the kill set and the PE probe serve the Windows kill; macOS has its own (macos/pty.rs).
-#![cfg_attr(not(windows), allow(dead_code))]
-
-//! PtyProcess trait, SpawnSpec, PortablePty.
+//! PtyProcess trait, SpawnSpec, PortablePty. Windows only, like the app: the tree walk, the kill set and the
+//! PE probe serve the Windows kill.
 
 #[cfg(windows)]
 use portable_pty::ChildKiller;
@@ -33,11 +31,6 @@ pub trait PtyProcess: Send {
     fn exit_code(&mut self) -> Option<u32>;
     /// `cb` runs once on another thread when the process has exited (or at once, on this thread, if it already has).
     fn on_exit(&mut self, cb: Box<dyn FnOnce(Option<u32>) + Send>);
-    /// The leader of the process group in the terminal's foreground: the shell at its prompt, or the
-    /// job it runs (`tcgetpgrp`). None when unknown, and on Windows, where ConPTY has no such thing.
-    fn foreground_pid(&self) -> Option<u32> {
-        None
-    }
 }
 
 pub trait PtySpawner: Send + Sync {
@@ -50,7 +43,7 @@ pub struct PortableSpawner;
 impl PtySpawner for PortableSpawner {
     fn spawn(&self, spec: &SpawnSpec) -> Result<Box<dyn PtyProcess>, String> {
         #[cfg(windows)]
-        crate::conpty::load_bundled().map_err(|e| e.to_string())?;
+        crate::conpty::verify_bundled().map_err(|e| e.to_string())?;
         if !std::path::Path::new(&spec.cwd).is_dir() {
             return Err(format!("The folder does not exist: {}", spec.cwd));
         }
@@ -71,9 +64,6 @@ pub struct PortablePty {
     master: Option<Box<dyn MasterPty + Send>>,
     #[cfg(windows)]
     killer: Box<dyn ChildKiller + Send + Sync>,
-    /// The shell's session, which the tab owns: what a kill ends (macOS).
-    #[cfg(not(windows))]
-    tab: macos::Tab,
     reader: Option<Box<dyn Read + Send>>,
     writer: Option<Box<dyn Write + Send>>,
     pid: u32,
@@ -84,32 +74,13 @@ pub struct PortablePty {
 /// How often a start that failed for a passing reason is tried again, and the pause before each try.
 const SPAWN_RETRY_MS: [u64; 3] = [20, 80, 250];
 
-/// Pure: whether a start that failed with this OS error may work a moment later. A loaded machine
-/// can refuse a fork (EAGAIN), a pty or a descriptor (EMFILE, ENFILE, ENXIO, EBUSY, EIO), or the new
-/// session its terminal (EPERM from setsid or TIOCSCTTY while a dying shell's session lets go of the
-/// pty). A missing program or folder (ENOENT, ENOTDIR, EACCES, ENOEXEC) never comes right by waiting.
+/// Pure: whether a start that failed with this error may work a moment later. A Windows error code
+/// (a missing program or folder, access denied) never comes right by waiting; only an error with no
+/// OS code that says "busy", "interrupted" or "out of memory" is tried again.
 pub fn spawn_error_is_transient(e: &std::io::Error) -> bool {
     use std::io::ErrorKind as K;
-    if let Some(code) = e.raw_os_error() {
-        // The POSIX numbers below 35 are the same on macOS and Linux.
-        const EPERM: i32 = 1;
-        const EINTR: i32 = 4;
-        const EIO: i32 = 5;
-        const ENXIO: i32 = 6;
-        const EAGAIN: i32 = 35;
-        const EAGAIN_LINUX: i32 = 11;
-        const ENOMEM: i32 = 12;
-        const EBUSY: i32 = 16;
-        const ENFILE: i32 = 23;
-        const EMFILE: i32 = 24;
-        if cfg!(windows) {
-            return false;
-        }
-        return matches!(
-            code,
-            EPERM | EINTR | EIO | ENXIO | ENOMEM | EBUSY | ENFILE | EMFILE
-        ) || (cfg!(target_os = "macos") && code == EAGAIN)
-            || (cfg!(target_os = "linux") && code == EAGAIN_LINUX);
+    if e.raw_os_error().is_some() {
+        return false;
     }
     matches!(e.kind(), K::WouldBlock | K::Interrupted | K::OutOfMemory)
 }
@@ -144,6 +115,18 @@ fn retry_spawn<T>(
     }
 }
 
+/// What runs around each shell's start, when the app set it ([`set_around_spawn`]).
+type AroundSpawn = Box<dyn Fn(&mut dyn FnMut()) + Send + Sync>;
+static AROUND_SPAWN: std::sync::OnceLock<AroundSpawn> = std::sync::OnceLock::new();
+
+/// Sets what runs around each shell's start (once; a later call is ignored): it gets the start and must call it
+/// once. The app lets the shell leave its own job there (audit 2026-12-06, 2): a window app the person starts from
+/// a shell then leaves the shell's job and outlives the app, which it could not while the shell was in the app's
+/// job (a silent breakaway stops at a job that allows a breakaway only on request).
+pub fn set_around_spawn(f: impl Fn(&mut dyn FnMut()) + Send + Sync + 'static) {
+    let _ = AROUND_SPAWN.set(Box::new(f));
+}
+
 impl PortablePty {
     /// Opens a pty and starts the program in it. A start the OS refused for a passing reason (see
     /// `spawn_error_is_transient`) is tried again after a short pause, up to three times: a busy
@@ -161,14 +144,6 @@ impl PortablePty {
     /// tried again; once the program runs, a later failure is final (a second try would leave it behind).
     fn spawn_once(spec: &SpawnSpec) -> Result<Self, (String, bool)> {
         let fail = |e: anyhow::Error| (e.to_string(), anyhow_is_transient(&e));
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: spec.rows,
-                cols: spec.cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(fail)?;
         let mut cmd = CommandBuilder::new(&spec.exe);
         cmd.args(&spec.args);
         // portable-pty starts from the process and registry environment; Flare passes its own exactly.
@@ -177,17 +152,40 @@ impl PortablePty {
             cmd.env(k, v);
         }
         cmd.cwd(&spec.cwd);
-        let mut child = pair.slave.spawn_command(cmd).map_err(fail)?;
+        // The console host (started with the pty) and the shell, inside the app's start when it set one: both leave
+        // the app's job then. The console host ends on its own once the app is gone, and its console's programs
+        // with it; one ended by a job would leave them running.
+        let mut cmd = Some(cmd);
+        let mut made = None;
+        let mut start = || {
+            let Some(cmd) = cmd.take() else { return };
+            made = Some(
+                native_pty_system()
+                    .openpty(PtySize {
+                        rows: spec.rows,
+                        cols: spec.cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .and_then(|pair| {
+                        let child = pair.slave.spawn_command(cmd)?;
+                        Ok((pair, child))
+                    }),
+            );
+        };
+        match AROUND_SPAWN.get() {
+            Some(around) => around(&mut start),
+            None => start(),
+        }
+        let (pair, mut child) = made
+            .unwrap_or_else(|| Err(anyhow::anyhow!("the shell was not started")))
+            .map_err(fail)?;
         let pid = child.process_id().unwrap_or(0);
         // Every shell joins the kill-on-close job: nothing outlives the process that started it.
         #[cfg(windows)]
         join_kill_on_close_job(pid);
         #[cfg(windows)]
         let killer = child.clone_killer();
-        // macOS: portable-pty made the shell a session and group leader (setsid, TIOCSCTTY) before exec;
-        // the tab records which session that is.
-        #[cfg(not(windows))]
-        let tab = macos::Tab::of(pid, pair.master.as_raw_fd());
         let reader = pair
             .master
             .try_clone_reader()
@@ -219,8 +217,6 @@ impl PortablePty {
             master: Some(pair.master),
             #[cfg(windows)]
             killer,
-            #[cfg(not(windows))]
-            tab,
             reader: Some(reader),
             writer: Some(writer),
             pid,
@@ -260,21 +256,14 @@ impl PtyProcess for PortablePty {
     #[cfg(windows)]
     fn kill(&mut self) {
         // The shell's children (an agent, a ping) would keep the pseudo console open after the shell is
-        // gone, and closing it waits for them: end the tree first, while the shell still names them.
-        let running = !self.exit.lock().unwrap_or_else(|p| p.into_inner()).done;
-        if running && self.pid != 0 {
+        // gone, and closing it waits for them: end the tree first. A shell that already exited still names its
+        // children (their parent id stays), and `killer` holds its process handle, so its id is not reused yet
+        // (review of PR 31, 2: after `exit` with a background child the close waited for that child).
+        if self.pid != 0 {
             kill_descendants(self.pid);
         }
         // Errors mean the process is already gone.
         let _ = self.killer.kill();
-    }
-
-    /// macOS: the whole session the shell leads, its jobs, and what they started, get SIGHUP now,
-    /// then SIGTERM and SIGKILL after a short grace (on a reaper thread). Also after the shell has
-    /// exited on its own: a background job it left keeps the session. Never blocks.
-    #[cfg(not(windows))]
-    fn kill(&mut self) {
-        self.tab.end();
     }
 
     fn exit_code(&mut self) -> Option<u32> {
@@ -291,12 +280,6 @@ impl PtyProcess for PortablePty {
         } else {
             st.cb = Some(cb);
         }
-    }
-
-    #[cfg(not(windows))]
-    fn foreground_pid(&self) -> Option<u32> {
-        let leader = self.master.as_ref()?.process_group_leader()?;
-        u32::try_from(leader).ok().filter(|p| *p != 0)
     }
 }
 
@@ -355,9 +338,10 @@ fn kill_set(rows: &[(u32, u32)], root: u32, info: &dyn Fn(u32) -> ProcInfo) -> V
         if c.gui {
             return false;
         }
-        if let (Some(mine), Some(theirs)) = (root_console, c.console)
-            && mine != theirs
-            && c.console_visible
+        // A shell that already exited has no console to compare: any child with a visible console is spared then.
+        if c.console_visible
+            && c.console.is_some()
+            && root_console.is_none_or(|mine| Some(mine) != c.console)
         {
             return false;
         }
@@ -656,28 +640,33 @@ mod tests {
     #[cfg(windows)]
     use std::time::{Duration, Instant};
 
-    #[cfg(not(windows))]
     #[test]
-    fn a_busy_machine_is_tried_again_a_missing_program_is_not() {
-        let os = std::io::Error::from_raw_os_error;
-        let eagain = if cfg!(target_os = "macos") { 35 } else { 11 };
-        for code in [1, 4, 5, 6, 12, 16, 23, 24, eagain] {
-            assert!(spawn_error_is_transient(&os(code)), "errno {code}");
+    fn an_os_error_is_final_and_a_busy_kind_is_tried_again() {
+        use std::io::{Error, ErrorKind};
+        // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_ACCESS_DENIED, ERROR_BAD_EXE_FORMAT.
+        for code in [2, 3, 5, 193] {
+            assert!(
+                !spawn_error_is_transient(&Error::from_raw_os_error(code)),
+                "code {code}"
+            );
         }
-        // ENOENT, EACCES, ENOTDIR, ENOEXEC.
-        for code in [2, 13, 20, 8] {
-            assert!(!spawn_error_is_transient(&os(code)), "errno {code}");
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::Interrupted,
+            ErrorKind::OutOfMemory,
+        ] {
+            assert!(spawn_error_is_transient(&Error::from(kind)), "{kind:?}");
         }
-        let wrapped = anyhow::Error::from(os(eagain)).context("spawn");
+        assert!(!spawn_error_is_transient(&Error::from(ErrorKind::NotFound)));
+        let wrapped = anyhow::Error::from(Error::from(ErrorKind::Interrupted)).context("spawn");
         assert!(anyhow_is_transient(&wrapped));
         assert!(!anyhow_is_transient(&anyhow::anyhow!("no such program")));
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn a_missing_program_fails_at_once_without_retries() {
         let spec = SpawnSpec {
-            exe: "/nonexistent/flare-no-such-shell".into(),
+            exe: "C:\\nonexistent\\fb-no-such-shell.exe".into(),
             args: vec![],
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             env: vec![],
@@ -797,6 +786,29 @@ mod tests {
         let mut k = kill_set(&rows, 10, &info);
         k.sort();
         assert_eq!(k, vec![40]);
+    }
+
+    /// Review of PR 31, 2: a shell that exited (`exit` after `start /b ping -t localhost`) is read as nothing. Its
+    /// background child on the pseudo console still ends; a child with a visible console window of its own is spared.
+    #[test]
+    fn an_exited_shells_children_end_but_a_visible_console_is_spared() {
+        // dead shell 10 -> ping 20 (the tab's host 7, hidden); dead shell 10 -> `start cmd /k` 30 (host 8, visible).
+        let rows = [(20, 10), (30, 10)];
+        let info = |pid: u32| match pid {
+            10 => ProcInfo {
+                created: None,
+                gui: false,
+                console: None,
+                console_visible: false,
+            },
+            _ => ProcInfo {
+                created: Some(100 + u64::from(pid)),
+                gui: false,
+                console: Some(if pid == 20 { 7 } else { 8 }),
+                console_visible: pid == 30,
+            },
+        };
+        assert_eq!(kill_set(&rows, 10, &info), vec![20]);
     }
 
     #[test]
@@ -1007,6 +1019,57 @@ mod tests {
         assert!(p.exit_code().is_some());
     }
 
+    /// Review of PR 31, 2: the shell exits on its own and leaves a background child on the pseudo console. Dropping
+    /// the pty ends that child and returns; it used to wait for the child, so the tab never closed.
+    #[cfg(windows)]
+    #[test]
+    fn dropping_after_exit_ends_a_background_child() {
+        let p = PortableSpawner
+            .spawn(&cmd_spec(&[], &temp_cwd(), std_env()))
+            .unwrap();
+        let mut g = Reap(Some(p));
+        let (buf, w, _h) = pump(g.0.as_mut().unwrap());
+        assert!(wait_for(&buf, "Microsoft Windows", 1));
+        let shell = g.0.as_ref().unwrap().pid();
+        w.lock()
+            .unwrap()
+            .write_all(b"start /b ping -n 120 localhost >nul\r")
+            .unwrap();
+        // The child shows up under the shell.
+        let end = Instant::now() + Duration::from_secs(10);
+        let child = loop {
+            if let Some(&(pid, _)) = process_rows().iter().find(|r| r.1 == shell) {
+                break pid;
+            }
+            assert!(Instant::now() < end, "the background child never started");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        w.lock().unwrap().write_all(b"exit\r").unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while g.0.as_mut().unwrap().exit_code().is_none() {
+            assert!(Instant::now() < end, "the shell did not exit");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let p = g.0.take().unwrap();
+        let dropper = std::thread::spawn(move || drop(p));
+        let end = Instant::now() + Duration::from_secs(10);
+        while !dropper.is_finished() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let finished = dropper.is_finished();
+        let running = || process_rows().iter().any(|r| r.0 == child && r.1 == shell);
+        let end = Instant::now() + Duration::from_secs(5);
+        while running() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let alive = running();
+        if alive {
+            kill_tree(child);
+        }
+        assert!(finished, "dropping the pty waited for the background child");
+        assert!(!alive, "the background child {child} still runs");
+    }
+
     #[test]
     fn a_missing_folder_is_an_error_not_home() {
         let r = PortableSpawner.spawn(&cmd_spec(&[], r"C:\no\such\folder\flare", std_env()));
@@ -1157,23 +1220,7 @@ mod tests {
     }
 
     #[cfg(windows)]
-    fn alive(pid: u32) -> bool {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-        // SAFETY: plain values; null checked; handle closed once.
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() {
-                return false;
-            }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(h, &mut code);
-            CloseHandle(h);
-            ok != 0 && code == 259
-        }
-    }
+    use fb_win::test_proc::{alive, end_pid};
 
     #[cfg(windows)]
     /// Helper half: only runs when the parent test sets the variable. Starts shells, writes their
@@ -1259,13 +1306,6 @@ mod tests {
     }
 
     #[cfg(windows)]
-    fn end_pid(pid: u32) {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .output();
-    }
-
-    #[cfg(windows)]
     /// A cmd shell that starts the console probe and the GUI probe, both under the shell.
     fn start_probes(dir: &std::path::Path, con: &str, gui: &str) -> Box<dyn PtyProcess> {
         let script = dir.join("go.cmd");
@@ -1346,12 +1386,75 @@ start \"\" /b \"{d}\\{gui}\" -n 120 127.0.0.1 >nul\r
                 std::env::var("FB_GUI_JOB_TAG").unwrap()
             ),
         );
+        if let Ok(how) = std::env::var("FB_GUI_JOB_IN_APP_JOB") {
+            // The app's own job, and (as the app does) its shells started out of it.
+            let job = fb_win::job::Job::kill_on_close_breakaway_ok().expect("a job");
+            job.assign_self().expect("in the job");
+            let raw = job.raw();
+            std::mem::forget(job);
+            if how == "around" {
+                set_around_spawn(move |start| fb_win::job::with_silent_breakaway(raw, start));
+            }
+        }
         let p = start_probes(&dir, &con, &gui);
         let gui_pid = wait_pid(&gui).expect("the GUI child started");
         let con_pid = wait_pid(&con).expect("the console child started");
         std::mem::forget(p);
         std::fs::write(&out, format!("{gui_pid} {con_pid}")).unwrap();
         std::process::abort();
+    }
+
+    /// A crash of a helper in the app's job whose shell started a GUI probe and a console probe: whether each is
+    /// still alive after it. `how`: "plain" starts the shell in the app's job, "around" as the app does.
+    #[cfg(windows)]
+    fn gui_and_console_after_an_app_crash(how: &str) -> (bool, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let tag = format!("app{how}{}", std::process::id());
+        probes(dir.path(), &format!("job{tag}"));
+        let out = dir.path().join("pids.txt");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pty::tests::gui_job_helper_starts_a_gui_app_then_aborts",
+                "--nocapture",
+            ])
+            .env("FB_GUI_JOB_HELPER_OUT", &out)
+            .env("FB_GUI_JOB_HELPER_DIR", dir.path())
+            .env("FB_GUI_JOB_TAG", &tag)
+            .env("FB_GUI_JOB_IN_APP_JOB", how)
+            .status()
+            .unwrap();
+        assert!(!status.success(), "the helper aborts");
+        let pids: Vec<u32> = std::fs::read_to_string(&out)
+            .expect("helper wrote its pids")
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        std::thread::sleep(Duration::from_secs(2));
+        let end = Instant::now() + Duration::from_secs(10);
+        while alive(pids[1]) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let gui_alive = alive(pids[0]);
+        let con_alive = alive(pids[1]);
+        for p in &pids {
+            end_pid(*p);
+        }
+        (gui_alive, con_alive)
+    }
+
+    /// Audit 2026-12-06, 2: a window app the person starts from a shell outlives the app, also inside the app's own
+    /// job (which allows a breakaway only on request): the app starts its shells out of that job
+    /// ([`set_around_spawn`]). A console child still ends with the app. Started the plain way, the window app ended
+    /// with the app (a silent breakaway from the shell's job stopped at the app's).
+    #[cfg(windows)]
+    #[test]
+    fn a_gui_app_started_in_the_apps_job_outlives_the_app() {
+        let (gui, con) = gui_and_console_after_an_app_crash("around");
+        assert!(gui, "a GUI app started from a shell outlives the app");
+        assert!(!con, "a console child still ends with the app");
+        let (gui, _) = gui_and_console_after_an_app_crash("plain");
+        assert!(!gui, "without the app's start the GUI app ended with it");
     }
 
     #[cfg(windows)]

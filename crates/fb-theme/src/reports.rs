@@ -52,11 +52,6 @@ pub const NUDGE_AFTER_MS: u64 = 250;
 /// How long the one-column-narrower size stands.
 pub const NUDGE_HOLD_MS: u64 = 80;
 
-/// The two widths of a nudge (one narrower, then back), or None for a terminal under 3 columns.
-pub fn nudge_widths(cols: i64) -> Option<(i64, i64)> {
-    (cols >= 3).then_some((cols - 1, cols))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,19 +103,5 @@ mod tests {
         assert_eq!(s.last, Some(Mode::Light));
         let (send, _) = theme_push(s, Mode::Light);
         assert_eq!(send, None);
-    }
-
-    #[test]
-    fn the_nudge_is_one_column_narrower_and_back() {
-        assert_eq!(nudge_widths(120), Some((119, 120)));
-        assert_eq!(NUDGE_AFTER_MS, 250);
-        assert_eq!(NUDGE_HOLD_MS, 80);
-    }
-
-    #[test]
-    fn the_nudge_is_nothing_for_a_terminal_too_narrow_or_unmeasured() {
-        assert_eq!(nudge_widths(2), None);
-        assert_eq!(nudge_widths(0), None);
-        assert_eq!(nudge_widths(-1), None);
     }
 }

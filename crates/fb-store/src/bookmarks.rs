@@ -234,22 +234,33 @@ impl Bookmarks {
     }
 }
 
+/// The columns a bookmark is read from, in [`bookmark_of`]'s order, with the text capped (audit 2026-12-07, finding
+/// 14: one list for every query that reads bookmarks).
+fn bookmark_cols() -> String {
+    format!(
+        "id, parent, folder, substr(url, 1, {URL_MAX}), substr(title, 1, {TITLE_MAX}), position"
+    )
+}
+
+/// A row of [`bookmark_cols`] as a bookmark.
+fn bookmark_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Bookmark> {
+    Ok(Bookmark {
+        id: r.get(0)?,
+        parent: r.get(1)?,
+        folder: r.get::<_, i64>(2)? != 0,
+        url: r.get(3)?,
+        title: r.get(4)?,
+        position: r.get(5)?,
+    })
+}
+
 /// Every bookmark in the file (at most `limit` rows, text capped).
 pub(crate) fn load(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Bookmark>> {
     let mut st = conn.prepare(&format!(
-        "SELECT id, parent, folder, substr(url, 1, {URL_MAX}), substr(title, 1, {TITLE_MAX}), position
-         FROM bookmarks ORDER BY position, id LIMIT {limit}"
+        "SELECT {} FROM bookmarks ORDER BY position, id LIMIT {limit}",
+        bookmark_cols()
     ))?;
-    let rows = st.query_map([], |r| {
-        Ok(Bookmark {
-            id: r.get(0)?,
-            parent: r.get(1)?,
-            folder: r.get::<_, i64>(2)? != 0,
-            url: r.get(3)?,
-            title: r.get(4)?,
-            position: r.get(5)?,
-        })
-    })?;
+    let rows = st.query_map([], bookmark_of)?;
     rows.collect()
 }
 
@@ -284,19 +295,10 @@ pub(crate) fn matching(
 ) -> rusqlite::Result<Vec<Bookmark>> {
     let (filter, args) = crate::history::word_filter(words, "url", "title");
     let mut st = conn.prepare(&format!(
-        "SELECT id, parent, folder, substr(url, 1, {URL_MAX}), substr(title, 1, {TITLE_MAX}), position
-         FROM bookmarks WHERE folder = 0 AND {filter} ORDER BY position, id LIMIT {limit}"
+        "SELECT {} FROM bookmarks WHERE folder = 0 AND {filter} ORDER BY position, id LIMIT {limit}",
+        bookmark_cols()
     ))?;
-    let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
-        Ok(Bookmark {
-            id: r.get(0)?,
-            parent: r.get(1)?,
-            folder: r.get::<_, i64>(2)? != 0,
-            url: r.get(3)?,
-            title: r.get(4)?,
-            position: r.get(5)?,
-        })
-    })?;
+    let rows = st.query_map(rusqlite::params_from_iter(args.iter()), bookmark_of)?;
     // Only web pages are suggested (the app writes no other; a changed file may hold one).
     rows.filter(|b| b.as_ref().map_or(true, |b| web_address(&b.url)))
         .collect()
@@ -322,6 +324,43 @@ mod tests {
                 other => panic!("not a bookmark write: {other:?}"),
             }
         }
+    }
+
+    /// Finding 14: `load` and `matching` read a bookmark through one column list and one mapper, so every field
+    /// (the parent, the folder flag, the capped text, the place) comes back the same from both.
+    #[test]
+    fn load_and_matching_read_a_bookmark_the_same_way() {
+        let c = db();
+        let folder = Bookmark {
+            id: 1,
+            parent: None,
+            folder: true,
+            url: String::new(),
+            title: "F".into(),
+            position: 0,
+        };
+        let page = Bookmark {
+            id: 2,
+            parent: Some(1),
+            folder: false,
+            url: format!("https://word.example/{}", "u".repeat(URL_MAX + 50)),
+            title: format!("word {}", "t".repeat(TITLE_MAX + 50)),
+            position: 7,
+        };
+        put(&c, &folder).unwrap();
+        put(&c, &page).unwrap();
+        let loaded = load(&c, 10).unwrap();
+        let found = matching(&c, &["word".to_string()], 10).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0], folder);
+        assert_eq!(found, vec![loaded[1].clone()]);
+        let b = &found[0];
+        assert_eq!(
+            (b.id, b.parent, b.folder, b.position),
+            (2, Some(1), false, 7)
+        );
+        assert_eq!(b.url.chars().count(), URL_MAX);
+        assert_eq!(b.title.chars().count(), TITLE_MAX);
     }
 
     #[test]

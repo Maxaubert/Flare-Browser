@@ -7,10 +7,12 @@
 
 pub mod crx;
 pub mod install;
+pub mod locales;
 pub mod manifest;
 pub mod registry;
 pub mod store;
 pub mod verify;
+pub mod warnings;
 
 pub use crx::{CrxError, Unpacked, id_from_key, unpack};
 pub use manifest::{Manifest, ManifestError};

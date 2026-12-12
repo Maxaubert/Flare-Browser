@@ -68,9 +68,6 @@ impl Probe for RealProbe {
         }
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
-        // macOS: the probe leads a process group of its own, so a timeout can end all of it.
-        #[cfg(not(windows))]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let Ok(mut child) = cmd
             .args(args)
             .stdin(Stdio::null())
@@ -128,6 +125,23 @@ impl Probe for RealProbe {
             ok: status.success(),
             stdout,
         }
+    }
+}
+
+/// `wsl -l -q`'s output as text. `wsl.exe` writes UTF-16LE, but UTF-8 when `WSL_UTF8=1` is set in the environment
+/// the probe inherits (audit 2026-12-06, 45): a byte order mark says which, else a NUL byte means UTF-16 (a distro
+/// name is ASCII, so each of its characters carries one), else it is UTF-8.
+fn decode_wsl_list(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return decode_utf16le(rest);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    if bytes.contains(&0) {
+        decode_utf16le(bytes)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
     }
 }
 
@@ -193,7 +207,7 @@ pub fn detect_shells_with(probe: &dyn Probe, sys: &SysTools, cwd: &str) -> Vec<S
 
     let wsl = probe.run(&sys.wsl, &["-l", "-q"]);
     if wsl.ok && !wsl.stdout.is_empty() {
-        for name in parse_wsl_list(&decode_utf16le(&wsl.stdout)) {
+        for name in parse_wsl_list(&decode_wsl_list(&wsl.stdout)) {
             list.push(ShellDef {
                 id: format!("wsl-{name}"),
                 name: format!("WSL: {name}"),
@@ -217,20 +231,12 @@ pub fn get_or_detect<'a>(
 
 /// Detected once per run and cached. The FIRST call blocks (up to two probes): worker threads only.
 pub fn cached_shells() -> &'static [ShellDef] {
-    // macOS: zsh, bash, fish and pwsh, the login shell first (`macos::detect`).
-    #[cfg(not(windows))]
-    {
-        crate::macos::detect::cached()
-    }
-    #[cfg(windows)]
-    {
-        // sync-ok: runs only on the spawn worker, cached for the run
-        static CELL: OnceLock<Vec<ShellDef>> = OnceLock::new();
-        let cwd = std::env::current_dir()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        get_or_detect(&CELL, &RealProbe::default(), sys_tools(), &cwd)
-    }
+    // sync-ok: runs only on the spawn worker, cached for the run
+    static CELL: OnceLock<Vec<ShellDef>> = OnceLock::new();
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    get_or_detect(&CELL, &RealProbe::default(), sys_tools(), &cwd)
 }
 
 #[cfg(test)]
@@ -364,6 +370,28 @@ mod tests {
         );
     }
 
+    /// Audit 2026-12-06, 45: with `WSL_UTF8=1` set, `wsl.exe` writes UTF-8, which the UTF-16 reading turned into
+    /// junk and no distro was listed.
+    #[test]
+    fn wsl_distros_are_read_in_utf8_and_utf16_with_or_without_a_mark() {
+        let wsl = |bytes: Vec<u8>| {
+            let f = Fake::new(false, "", true, bytes);
+            let l = detect_shells_with(&f, &f.sys, "C:\\x");
+            ids(&l)
+                .into_iter()
+                .filter(|i| i.starts_with("wsl-"))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let want = ["wsl-Ubuntu", "wsl-Debian"];
+        assert_eq!(wsl(b"Ubuntu\nDebian\n".to_vec()), want, "UTF-8");
+        assert_eq!(wsl(b"\xEF\xBB\xBFUbuntu\r\nDebian\r\n".to_vec()), want);
+        let mut marked = vec![0xFF, 0xFE];
+        marked.extend(utf16("Ubuntu\r\nDebian\r\n"));
+        assert_eq!(wsl(marked), want, "UTF-16 with its mark");
+        assert_eq!(wsl(utf16("Ubuntu\r\nDebian\r\n")), want, "UTF-16");
+    }
+
     #[test]
     fn a_failed_wsl_probe_adds_nothing() {
         let f = Fake::new(false, "", false, utf16("Ubuntu\r\n"));
@@ -426,14 +454,6 @@ mod tests {
         let r = p.run(&sys.cmd, &["/c", "ping -n 6 127.0.0.1 >nul"]);
         assert!(!r.ok);
         assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn real_probe_reads_stdout_on_macos() {
-        let r = RealProbe::default().run("/bin/sh", &["-c", "echo flare"]);
-        assert!(r.ok);
-        assert!(String::from_utf8_lossy(&r.stdout).contains("flare"));
     }
 
     #[cfg(windows)]

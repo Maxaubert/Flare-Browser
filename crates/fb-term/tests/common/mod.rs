@@ -333,25 +333,8 @@ pub fn temp_dir_named(name: &str) -> NamedDir {
     NamedDir { _base: base, path }
 }
 
-/// True while process `pid` runs (its exit code is still STILL_ACTIVE).
+/// True while process `pid` runs (its exit code is still STILL_ACTIVE): fb-win's one copy (audit 2026-12-07,
+/// finding 31).
 #[cfg(windows)]
-pub fn process_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-    use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    // SAFETY: OpenProcess takes no pointers. A null handle means the process is gone (or not ours
-    // to query), so it is not alive.
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return false;
-        }
-        let mut code: u32 = 0;
-        // SAFETY: `handle` is a live handle we just opened, and `code` is a valid out-pointer.
-        let ok = GetExitCodeProcess(handle, &mut code);
-        // SAFETY: `handle` was opened above and is closed exactly once, here.
-        CloseHandle(handle);
-        ok != 0 && code == STILL_ACTIVE as u32
-    }
-}
+#[allow(unused_imports)]
+pub use fb_win::test_proc::alive as process_alive;

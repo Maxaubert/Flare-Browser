@@ -45,6 +45,85 @@ pub fn make_unfocusable(hwnd: isize) {
     }
 }
 
+/// The name of a desktop handle (`Default`, or the e2e's own), empty when it cannot be read.
+fn desktop_name(desk: windows_sys::Win32::System::StationsAndDesktops::HDESK) -> String {
+    use windows_sys::Win32::System::StationsAndDesktops::{GetUserObjectInformationW, UOI_NAME};
+    let mut buf = [0u16; 256];
+    let mut needed = 0u32;
+    // SAFETY: `desk` is a desktop handle (or null, which fails); `buf` is a valid out buffer of its byte size.
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            desk,
+            UOI_NAME,
+            buf.as_mut_ptr().cast(),
+            u32::try_from(std::mem::size_of_val(&buf)).unwrap_or(0),
+            &mut needed,
+        )
+    };
+    if ok == 0 {
+        return String::new();
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
+
+/// The name of the desktop this thread's windows live on.
+pub fn thread_desktop() -> String {
+    use windows_sys::Win32::System::StationsAndDesktops::GetThreadDesktop;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    // SAFETY: plain reads; the thread's desktop handle is not owned (never closed).
+    desktop_name(unsafe { GetThreadDesktop(GetCurrentThreadId()) })
+}
+
+/// Whether this thread's windows are on the desktop that takes the person's input (the one on the screen). When
+/// that cannot be told, it counts as the person's (so a test never takes the keys there).
+pub fn on_input_desktop() -> bool {
+    use windows_sys::Win32::System::StationsAndDesktops::{
+        CloseDesktop, DESKTOP_READOBJECTS, OpenInputDesktop,
+    };
+    // SAFETY: the input desktop is opened for reading its name only, and closed once below.
+    let input = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+    if input.is_null() {
+        return true;
+    }
+    let name = desktop_name(input);
+    // SAFETY: `input` came from OpenInputDesktop above.
+    unsafe { CloseDesktop(input) };
+    let mine = thread_desktop();
+    name.is_empty() || mine.is_empty() || name.eq_ignore_ascii_case(&mine)
+}
+
+/// The start of the name of the e2e's hidden desktop (`tools/e2e/hidden.ps1` makes `fb-e2e-<pid>`).
+pub const TEST_DESKTOP_PREFIX: &str = "fb-e2e-";
+
+/// Pure: whether a desktop's name is one the e2e made. `Default`, `Winlogon` and an unknown name are not.
+pub fn is_test_desktop_name(name: &str) -> bool {
+    name.len() > TEST_DESKTOP_PREFIX.len()
+        && name
+            .get(..TEST_DESKTOP_PREFIX.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(TEST_DESKTOP_PREFIX))
+}
+
+/// Whether this thread's windows are on the e2e's own hidden desktop, told positively: the thread's desktop has the
+/// e2e's name and is not the one that takes the input. A locked screen or a UAC prompt (input desktop `Winlogon`,
+/// the thread's `Default`) is not a hidden desktop, so a test there never takes the keys.
+pub fn on_test_desktop() -> bool {
+    is_test_desktop_name(&thread_desktop()) && !on_input_desktop()
+}
+
+/// Makes the window the active one of its thread and gives it the keys (`--e2e-focus` on a hidden desktop only:
+/// the caller checks [`on_test_desktop`] first).
+pub fn activate(hwnd: isize) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    // SAFETY: plain window-manager calls on a handle the caller owns, from its own thread.
+    unsafe {
+        SetForegroundWindow(hwnd as HWND);
+        SetActiveWindow(hwnd as HWND);
+        SetFocus(hwnd as HWND);
+    }
+}
+
 /// What the harness checks of an `--e2e` window: where it is, how it is styled, whether it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParkReport {
@@ -239,6 +318,24 @@ mod tests {
         assert_eq!((r.left, r.top), (-32000, -32000));
         assert_eq!(parked_origin(), (-32000, -32000));
         assert_eq!((r.right - r.left, r.bottom - r.top), (100, 100));
+    }
+
+    #[test]
+    fn only_the_e2e_desktop_name_counts_as_hidden() {
+        assert!(is_test_desktop_name("fb-e2e-1234"));
+        assert!(is_test_desktop_name("FB-E2E-1"));
+        assert!(!is_test_desktop_name("Default"));
+        assert!(!is_test_desktop_name("default"));
+        assert!(!is_test_desktop_name("Winlogon"));
+        assert!(!is_test_desktop_name(""));
+        assert!(!is_test_desktop_name("fb-e2e-"));
+        assert!(!is_test_desktop_name("x-fb-e2e-1"));
+    }
+
+    #[test]
+    fn a_test_run_here_is_not_on_a_hidden_desktop() {
+        // The unit tests run on the person's (or CI's) own desktop, never one named by the e2e.
+        assert!(!on_test_desktop());
     }
 
     #[test]

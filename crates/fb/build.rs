@@ -10,6 +10,9 @@ mod rc_text;
 /// The ConPTY files the terminal loads (fetched by tools/fetch-conpty.ps1, hash-checked again at run time).
 const BUNDLED: [&str; 2] = ["conpty.dll", "OpenConsole.exe"];
 
+/// The third-party notices at the repo's root, shipped next to the exe.
+const NOTICES: [&str; 2] = ["THIRD-PARTY-NOTICES.md", "THIRD-PARTY-CRATES.md"];
+
 fn main() {
     slint_build::compile("ui/app.slint").expect("Slint UI failed to compile");
     // The target, not the host: `cfg!(windows)` in a build script describes the machine running it.
@@ -17,6 +20,7 @@ fn main() {
     if target_windows {
         write_resource();
         copy_bundled_conpty();
+        copy_notices();
         // An 8 MiB main thread stack, as macOS and Linux give. Windows gives 1 MiB, and in a debug build
         // Slint's window constructor puts several copies of the window struct on it (Flare, #346).
         if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
@@ -68,6 +72,25 @@ fn copy_bundled_conpty() {
             );
             continue;
         }
+        if let Err(e) = fs::copy(&from, profile.join(name)) {
+            println!(
+                "cargo:warning=cannot copy {} next to the exe: {e}",
+                from.display()
+            );
+        }
+    }
+}
+
+/// The third-party notices (PR 21, audit finding 1) go next to the built exe, so they ship with it, as the shield
+/// page's About block says. A missing file is a build warning.
+fn copy_notices() {
+    let Some(profile) = profile_dir() else {
+        println!("cargo:warning=cannot find the profile folder; the notices are not copied");
+        return;
+    };
+    for name in NOTICES {
+        let from = Path::new("../..").join(name);
+        println!("cargo:rerun-if-changed={}", from.display());
         if let Err(e) = fs::copy(&from, profile.join(name)) {
             println!(
                 "cargo:warning=cannot copy {} next to the exe: {e}",

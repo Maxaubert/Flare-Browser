@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick send bar: 10 variants</title>
+<style>
+  :root {
+    --ground: #171717; --side: #131313; --side-flat: #1f1f1e; --field: #ffffff0a;
+    --text: #dedacf; --text-soft: #c2bfb5; --dim: #929089; --dim2: #716f6a;
+    --hover: #ffffff0f; --hover-hi: #ffffff1c; --divider: #ffffff12;
+    --accent: #fe8f34; --accent-hi: #f6a25b;
+    --ui: "Segoe UI", system-ui, sans-serif; --mono: Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  ::selection { background: rgba(254,143,52,.35); color: var(--text); }
+  body { margin: 0; background: #0d0d0d; color: var(--text); font: 14px/1.45 var(--ui); }
+  header.top { max-width: 1240px; margin: 28px auto 14px; padding: 0 20px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; }
+  .lead { color: var(--dim); margin: 0; max-width: 72ch; }
+  nav.pick { max-width: 1240px; margin: 0 auto 14px; padding: 0 20px; display: flex; gap: 6px; flex-wrap: wrap; }
+  nav.pick button { font: 13px var(--ui); color: var(--text-soft); background: var(--field); border: 1px solid var(--divider);
+    border-radius: 6px; padding: 6px 11px; cursor: pointer; }
+  nav.pick button:hover { background: var(--hover-hi); }
+  nav.pick button[aria-pressed="true"] { background: rgba(254,143,52,.16); color: var(--accent-hi); border-color: rgba(254,143,52,.35); }
+  nav.pick button:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .stage { max-width: 1240px; margin: 0 auto; padding: 0 20px 40px; display: grid; grid-template-columns: 1fr 300px; gap: 22px; }
+  .about h2 { font-size: 16px; margin: 4px 0 6px; font-weight: 600; }
+  .about p { color: var(--text-soft); margin: 0 0 10px; }
+  .about ul { margin: 0; padding-left: 18px; color: var(--dim); }
+  .about li { margin-bottom: 4px; }
+  .about .states { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+  .about .states button { text-align: left; font: 13px var(--ui); color: var(--text-soft); background: var(--field);
+    border: 1px solid var(--divider); border-radius: 6px; padding: 7px 10px; cursor: pointer; }
+  .about .states button[aria-pressed="true"] { border-color: rgba(254,143,52,.45); color: var(--text); }
+  kbd { font: 12px var(--mono); background: var(--hover-hi); border-radius: 4px; padding: 1px 5px; color: var(--text); }
+
+  /* The browser window. */
+  .win { position: relative; height: 720px; border-radius: 10px; overflow: hidden; background: var(--ground);
+    box-shadow: 0 24px 60px rgba(0,0,0,.55); border: 1px solid #ffffff10; }
+  .side { position: absolute; left: 0; top: 0; bottom: 0; width: 224px; background: var(--side); padding: 8px; }
+  .side .row { height: 32px; border-radius: 6px; display: flex; align-items: center; gap: 9px; padding: 0 9px; color: var(--text-soft); font-size: 13px; }
+  .side .row.on { background: var(--hover-hi); color: var(--text); }
+  .side .mark { width: 16px; height: 16px; border-radius: 4px; flex: none; }
+  .side .head { height: 28px; display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: #ffffff1a; }
+  .bar { position: absolute; left: 224px; right: 0; top: 0; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+  .bar .addr { flex: 1; height: 26px; border-radius: 6px; background: var(--field); color: var(--dim); font-size: 12.5px; display: flex; align-items: center; padding: 0 10px; }
+  .bar .ib { width: 26px; height: 26px; border-radius: 4px; display: grid; place-items: center; color: var(--dim); }
+  .page { position: absolute; left: 224px; right: 0; top: 36px; bottom: 0; background: #f4f2ee; color: #2a2a28; overflow: hidden; border-top-left-radius: 8px; }
+  .page .hero { height: 220px; background: linear-gradient(135deg, #d9d3c7, #c9c1b2); }
+  .page .copy { padding: 26px 40px; max-width: 70ch; }
+  .page .copy h3 { margin: 0 0 8px; font-size: 22px; color: #1d1d1b; }
+  .page .copy p { margin: 0 0 10px; color: #55534e; }
+  .page .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 0 40px; }
+  .page .grid div { height: 120px; border-radius: 8px; background: #e4e0d8; }
+  .dimmer { position: absolute; left: 224px; right: 0; top: 36px; bottom: 0; background: rgba(0,0,0,.32); pointer-events: none; }
+
+  /* Shared bar pieces. */
+  .qs { position: absolute; font-family: var(--ui); color: var(--text); }
+  .qs input { all: unset; flex: 1; min-width: 0; font: 15px var(--ui); color: var(--text); caret-color: var(--accent); }
+  .qs input::placeholder { color: var(--dim); }
+  .send { flex: none; width: 32px; height: 32px; border-radius: 8px; border: 0; display: grid; place-items: center; cursor: pointer;
+    background: var(--hover); color: var(--dim); transition: background .09s ease-out, color .09s ease-out; }
+  .has-text .send { background: var(--accent); color: #1b1408; }
+  .has-text .send:hover { background: var(--accent-hi); }
+  .claude { flex: none; color: var(--accent); }
+  .hint { color: var(--dim); font-size: 12px; display: flex; gap: 12px; align-items: center; }
+  .hint b { color: var(--text-soft); font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-soft); }
+  .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .sent { color: var(--accent-hi); }
+  .warn { color: #e8a2a2; }
+  .link { color: var(--accent-hi); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .shadow { box-shadow: 0 16px 44px rgba(0,0,0,.69), 0 2px 6px rgba(0,0,0,.25); }
+  .chip { flex: none; font-size: 12px; height: 24px; padding: 0 9px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(254,143,52,.16); color: var(--accent-hi); font-weight: 600; cursor: pointer; border: 0; font-family: var(--ui); }
+  .chip.off { background: var(--hover); color: var(--dim); font-weight: 400; }
+  .reply { font-size: 13px; color: var(--text-soft); line-height: 1.5; }
+  .reply .who { color: var(--accent-hi); font-weight: 600; margin-right: 6px; }
+  .recent { list-style: none; margin: 0; padding: 6px; }
+  .recent li { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 8px; color: var(--text-soft); font-size: 13.5px; }
+  .recent li.sel { background: rgba(254,143,52,.16); color: var(--text); }
+  .recent li .when { margin-left: auto; color: var(--dim2); font-size: 12px; }
+  .sep { height: 1px; background: var(--text); opacity: .1; }
+  textarea { all: unset; flex: 1; font: 14.5px/1.5 var(--ui); color: var(--text); caret-color: var(--accent); white-space: pre-wrap; min-height: 22px; max-height: 132px; overflow-y: auto; }
+  textarea::placeholder { color: var(--dim); }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Quick send bar</h1>
+  <p class="lead">A hotkey (here <kbd>Ctrl+Space</kbd>) opens a bar over the page. Type, then press <kbd>Enter</kbd> or click send. The message goes to Claude in the terminal, and the terminal stays closed. Each variant works: type in it and press Enter. The buttons on the right show the other states.</p>
+</header>
+<nav class="pick" id="pick" aria-label="Variants"></nav>
+<div class="stage">
+  <div class="win" id="win">
+    <div class="side">
+      <div class="head"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+      <div class="row on"><span class="mark" style="background:#c9a36a"></span>Cable shop: USB-C 2 m</div>
+      <div class="row"><span class="mark" style="background:#6a8fc9"></span>Docs: Slint layouts</div>
+      <div class="row"><span class="mark" style="background:#7fb07a"></span>Mail</div>
+      <div class="row"><span class="mark" style="background:#b07aa8"></span>Flare Browser issues</div>
+      <div id="sideSlot"></div>
+    </div>
+    <div class="bar">
+      <span class="ib"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></span>
+      <span class="ib"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></span>
+      <div class="addr">shop.example.com/cables/usb-c-2m</div>
+      <span class="ib"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span>
+    </div>
+    <div class="page">
+      <div class="hero"></div>
+      <div class="copy"><h3>USB-C cable, 2 m, 240 W</h3><p>Braided, e-marked, rated for 40 Gbps data. In stock at three stores near you. Compare prices and reviews below.</p></div>
+      <div class="grid"><div></div><div></div><div></div></div>
+    </div>
+    <div class="dimmer" id="dimmer" hidden></div>
+    <div id="slot"></div>
+  </div>
+  <aside class="about">
+    <h2 id="vName"></h2>
+    <p id="vWhy"></p>
+    <ul id="vNotes"></ul>
+    <div class="states" id="states" aria-label="States"></div>
+  </aside>
+</div>
+
+<script>
+const CLAUDE = '<svg class="claude" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>';
+const SEND = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const TERM = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>';
+const PAGE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>';
+const PH = 'Message Claude...';
+
+// The foot line of a bar, by state.
+function foot(state) {
+  if (state === 'sent') return '<span class="status sent">' + SEND.replace('width="16" height="16"','width="13" height="13"') + 'Sent to Claude. It is working in the terminal.</span>';
+  if (state === 'busy') return '<span class="status"><span class="pulse"></span>Claude is working. Your message waits until it is done.</span>';
+  if (state === 'off') return '<span class="status warn">Claude is not running in the terminal.</span><span class="link">Start it</span>';
+  return '<span class="hint"><span><b>Enter</b> sends</span><span><b>Esc</b> closes</span><span>Goes to Claude in the terminal</span></span>';
+}
+
+const V = [
+  { name: '1. Address bar twin', why: 'The same box, place and dim as the centered address bar (Ctrl+L). Nothing new to learn: one look, the browser\'s own.',
+    notes: ['640 px wide, top 35 % down the window, page dims 32 %', 'Claude mark where the search glyph sits', 'Hint row under the field'], dim: true,
+    html: s => `<div class="qs shadow" style="left:calc(224px + (100% - 224px - 640px)/2);top:34%;width:640px;background:var(--side-flat);border:1px solid #dedacf1a;border-radius:14px;overflow:hidden">
+      <div style="height:54px;display:flex;align-items:center;gap:12px;padding:0 11px 0 16px">${CLAUDE}<input placeholder="${PH}" autofocus><button class="send" aria-label="Send">${SEND}</button></div>
+      <div class="sep"></div><div style="padding:9px 16px">${foot(s)}</div></div>` },
+  { name: '2. Composer pill at the foot', why: 'A chat composer floating near the bottom of the page. The page stays readable above it, so you can type about what you see.',
+    notes: ['No dim: the page stays clear', '560 px pill, 24 px above the window foot', 'Status shows in the pill after a send'], dim: false,
+    html: s => `<div class="qs shadow" style="left:calc(224px + (100% - 224px - 560px)/2);bottom:24px;width:560px;background:var(--side-flat);border:1px solid #dedacf1a;border-radius:26px">
+      <div style="height:52px;display:flex;align-items:center;gap:11px;padding:0 10px 0 18px">${CLAUDE}<input placeholder="${PH}" autofocus><button class="send" aria-label="Send" style="border-radius:50%">${SEND}</button></div>
+      ${s==='idle'?'':`<div style="padding:0 20px 12px">${foot(s)}</div>`}</div>` },
+  { name: '3. Drop from the address row', why: 'A slim bar that drops just under the toolbar, as wide as the address field. It feels like part of the chrome, and covers almost nothing.',
+    notes: ['44 px tall, under the address field', 'The page does not dim', 'Hint on the right of the field'], dim: false,
+    html: s => `<div class="qs shadow" style="left:calc(224px + 70px);right:52px;top:40px;background:var(--side-flat);border:1px solid #dedacf1a;border-radius:10px">
+      <div style="height:44px;display:flex;align-items:center;gap:10px;padding:0 6px 0 12px">${CLAUDE}<input placeholder="${PH}" autofocus style="font-size:14px"><span style="flex:none">${s==='idle'?'<span class="hint"><span><b>Enter</b> sends</span></span>':foot(s)}</span><button class="send" aria-label="Send" style="width:30px;height:30px">${SEND}</button></div></div>` },
+  { name: '4. With "This page" chip', why: 'Like 1, plus a chip that sends the tab\'s address and title with your message, so "compare this" works without explaining which page.',
+    notes: ['Chip is on by default, a click turns it off', 'Claude gets: the message, then the page\'s title and address', 'Same box as the address bar'], dim: true,
+    html: s => `<div class="qs shadow" style="left:calc(224px + (100% - 224px - 640px)/2);top:34%;width:640px;background:var(--side-flat);border:1px solid #dedacf1a;border-radius:14px;overflow:hidden">
+      <div style="height:54px;display:flex;align-items:center;gap:12px;padding:0 11px 0 16px">${CLAUDE}<input placeholder="Ask Claude about this page..." autofocus><button class="send" aria-label="Send">${SEND}</button></div>
+      <div class="sep"></div><div style="padding:8px 12px 9px;display:flex;align-items:center;gap:10px"><button class="chip" onclick="this.classList.toggle('off')">${PAGE}This page: USB-C cable, 2 m</button><span style="margin-left:auto">${s==='idle'?'<span class="hint"><span><b>Enter</b> sends</span></span>':foot(s)}</span></div></div>` },
+  { name: '5. Grows for long messages', why: 'A text area that grows to 6 lines. Shift+Enter makes a new line, Enter sends. For instructions longer than one line.',
+    notes: ['Starts one line tall, grows to 132 px then scrolls', 'Shift+Enter: new line', 'Send button sits at the last line'], dim: true, multi: true,
+    html: s => `<div class="qs shadow" style="left:calc(224px + (100% - 224px - 640px)/2);top:30%;width:640px;background:var(--side-flat);border:1px solid #dedacf1a;border-radius:14px;overflow:hidden">
+      <div style="display:flex;align-items:flex-end;gap:12px;padding:15px 11px 11px 16px"><span style="padding-bottom:5px">${CLAUDE}</span><textarea rows="1" placeholder="${PH}" autofocus></textarea><button class="send" aria-label="Send">${SEND}</button></div>
+      <div class="sep"></div><div style="padding:9px 16px">${s==='idle'?'<span class="hint"><span><b>Enter</b> sends</span><span><b>Shift+Enter</b> new line</span><span><b>Esc</b> closes</span></span>':foot(s)}</div></div>` },
+  { name: '6. Shows Claude\'s answer', why: 'After a send the bar stays a moment and shows Claude\'s latest line from the terminal. You see it understood, without opening the terminal.',
+    notes: ['The last line Claude wrote, updated live, up to 3 lines', '"Open terminal" to see all of it', 'Closes by itself 4 s after Claude stops, unless the pointer is on it'], dim: true,
+    html: s => `<div class="qs shadow" style="left:calc(224px + (100% - 224px - 640px)/2);top:34%;width:640px;background:var(--side-flat);border:1px solid #dedacf1a;border-radius:14px;overflow:hidden">
+      <div style="height:54px;display:flex;align-items:center;gap:12px;padding:0 11px 0 16px">${CLAUDE}<input placeholder="${PH}" autofocus><button class="send" aria-label="Send">${SEND}</button></div>
+      <div class="sep"></div><div style="padding:11px 16px">${s==='sent'||s==='busy'?`<div class="reply"><span class="who">Claude</span>Found the cable at three shops. The cheapest is 189 kr at Kjell, in stock. Opening it in a new tab now.</div><div style="display:flex;gap:12px;margin-top:9px;align-items:center"><span class="status"><span class="pulse"></span>Working</span><span class="link" style="margin-left:auto;font-size:12.5px">Open terminal</span></div>`:foot(s)}</div></div>` },
+  { name: '7. Corner composer by the terminal', why: 'A small card in the bottom right, where the terminal opens. It reads as a mini terminal you can type into, and leaves the middle of the page free.',
+    notes: ['380 px card, bottom right', 'Terminal icon in its head, a click opens the full terminal', 'No dim'], dim: false,
+    html: s => `<div class="qs shadow" style="right:18px;bottom:18px;width:380px;background:var(--side-flat);border:1px solid #dedacf1a;border-radius:12px;overflow:hidden">
+      <div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;color:var(--dim);font-size:12px">${CLAUDE.replace('width="18" height="18"','width="13" height="13"')}<span style="color:var(--text-soft)">Claude</span><span style="margin-left:auto;display:flex;align-items:center;gap:6px" class="link">${TERM}Open</span></div>
+      <div class="sep"></div>
+      <div style="height:48px;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px"><input placeholder="${PH}" autofocus style="font-size:14px"><button class="send" aria-label="Send" style="width:30px;height:30px">${SEND}</button></div>
+      ${s==='idle'?'':`<div style="padding:0 12px 11px">${foot(s)}</div>`}</div>` },
+  { name: '8. With recent messages', why: 'Spotlight with a list of what you sent before. Up and Down pick one, Enter sends it again. Good for repeated asks like "summarize this page".',
+    notes: ['Up to 5 recent messages, newest first', 'Typing filters the list', 'Same box as the address bar'], dim: true,
+    html: s => `<div class="qs shadow" style="left:calc(224px + (100% - 224px - 640px)/2);top:28%;width:640px;background:var(--side-flat);border:1px solid #dedacf1a;border-radius:14px;overflow:hidden">
+      <div style="height:54px;display:flex;align-items:center;gap:12px;padding:0 11px 0 16px">${CLAUDE}<input placeholder="${PH}" autofocus><button class="send" aria-label="Send">${SEND}</button></div>
+      <div class="sep"></div>${s==='idle'?`<ul class="recent"><li class="sel">Summarize this page in 5 lines<span class="when">2 min ago</span></li><li>Find this cheaper on FINN<span class="when">1 h ago</span></li><li>Close all tabs but this one<span class="when">Yesterday</span></li><li>Fill the form with my address<span class="when">Yesterday</span></li></ul>`:`<div style="padding:9px 16px">${foot(s)}</div>`}</div>` },
+  { name: '9. Bare field with the AI glow', why: 'No box chrome: a wide field with the same orange glow the page gets while the AI works. It ties the bar to the glow you already know means Claude.',
+    notes: ['Edge glow in the accent colour, soft, offset down', 'Send icon only while there is text', 'Status below the field, outside the box'], dim: true,
+    html: s => `<div class="qs" style="left:calc(224px + (100% - 224px - 600px)/2);top:36%;width:600px">
+      <div style="height:58px;display:flex;align-items:center;gap:13px;padding:0 12px 0 20px;background:#1b1a19;border-radius:16px;border:1px solid rgba(254,143,52,.45);box-shadow:0 10px 36px rgba(254,143,52,.18),0 18px 50px rgba(0,0,0,.6)">${CLAUDE}<input placeholder="${PH}" autofocus style="font-size:16px"><button class="send" aria-label="Send" data-only-text="1">${SEND}</button></div>
+      <div style="padding:10px 6px">${foot(s)}</div></div>` },
+  { name: '10. In the sidebar', why: 'The field lives at the foot of the tab sidebar and grows up when the hotkey is pressed. Always one place, never over the page.',
+    notes: ['Under the tab list, 208 px wide', 'Hotkey puts the keys there; Esc gives them back', 'Status line shows under the field'], dim: false, side: true,
+    html: s => `<div style="position:absolute;left:8px;bottom:10px;width:208px">
+      <div class="qs" style="position:relative;background:var(--side-flat);border:1px solid rgba(254,143,52,.4);border-radius:10px">
+      <div style="display:flex;align-items:center;gap:8px;padding:8px 6px 8px 10px">${CLAUDE.replace('width="18" height="18"','width="14" height="14"')}<input placeholder="Message Claude" autofocus style="font-size:13px"><button class="send" aria-label="Send" style="width:26px;height:26px;border-radius:6px">${SEND.replace('width="16" height="16"','width="13" height="13"')}</button></div></div>
+      <div style="padding:7px 4px 0;font-size:12px">${s==='idle'?'<span class="hint"><span><b>Enter</b> sends</span><span><b>Esc</b> back</span></span>':foot(s).replace(/font-size:12.5px/,'')}</div></div>` },
+];
+const STATES = [['idle','Open, empty'],['typed','Open, with text'],['sent','Just sent'],['busy','Claude is busy'],['off','Claude is not running']];
+let cur = 0, st = 'idle';
+const pick = document.getElementById('pick');
+V.forEach((v, i) => { const b = document.createElement('button'); b.textContent = (i + 1); b.title = v.name; b.onclick = () => { cur = i; st = 'idle'; draw(); }; pick.appendChild(b); });
+const states = document.getElementById('states');
+STATES.forEach(([k, label]) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { st = k; draw(); }; b.dataset.k = k; states.appendChild(b); });
+function draw() {
+  const v = V[cur];
+  [...pick.children].forEach((b, i) => b.setAttribute('aria-pressed', i === cur));
+  [...states.children].forEach(b => b.setAttribute('aria-pressed', b.dataset.k === st));
+  document.getElementById('vName').textContent = v.name;
+  document.getElementById('vWhy').textContent = v.why;
+  document.getElementById('vNotes').innerHTML = v.notes.map(n => '<li>' + n + '</li>').join('');
+  document.getElementById('dimmer').hidden = !v.dim;
+  const slot = document.getElementById(v.side ? 'sideSlot' : 'slot');
+  document.getElementById('slot').innerHTML = ''; document.getElementById('sideSlot').innerHTML = '';
+  const shown = st === 'typed' ? 'idle' : st;
+  slot.innerHTML = v.html(shown);
+  const field = slot.querySelector('input, textarea');
+  const box = slot.querySelector('.qs');
+  const sendBtn = slot.querySelector('.send');
+  const only = sendBtn && sendBtn.dataset.onlyText;
+  const sync = () => { const t = field.value.trim() !== ''; box.classList.toggle('has-text', t); if (only) sendBtn.style.visibility = t ? 'visible' : 'hidden';
+    if (field.tagName === 'TEXTAREA') { field.style.height = 'auto'; field.style.height = Math.min(field.scrollHeight, 132) + 'px'; } };
+  if (st === 'typed') field.value = cur === 4 ? 'Compare this cable with the two in my other tabs.\nPick the one with the best warranty.' : 'Find this cable cheaper and open the best deal';
+  if (st === 'sent' || st === 'busy') field.value = '';
+  field.addEventListener('input', sync);
+  const go = () => { if (field.value.trim() === '') return; st = 'sent'; draw(); };
+  field.addEventListener('keydown', e => { if (e.key === 'Enter' && !(e.shiftKey && field.tagName === 'TEXTAREA')) { e.preventDefault(); go(); } if (e.key === 'Escape') { st = 'idle'; draw(); } });
+  if (sendBtn) sendBtn.onclick = go;
+  sync(); field.focus();
+}
+draw();
+</script>
+</body>
+</html>

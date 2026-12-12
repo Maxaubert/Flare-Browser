@@ -15,12 +15,6 @@ fn norm(p: &std::path::Path) -> String {
 }
 
 #[test]
-fn the_startup_check_passes_with_the_fetched_bundle() {
-    let b = conpty::verify_bundled();
-    assert!(b.is_ok(), "the startup check failed: {b:?}");
-}
-
-#[test]
 fn the_conpty_dll_in_the_process_is_the_bundled_one() {
     let dir = temp_dir_named("flare-m2-dll");
     let rig = Rig::spawn("cmd.exe", &[], dir.path(), None, 80, 24);

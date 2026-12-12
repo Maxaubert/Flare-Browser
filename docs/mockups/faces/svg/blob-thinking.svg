@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-labelledby="title">
+  <title id="title">Blob thinking face</title>
+  <defs><linearGradient id="tile" x1="0" y1="0" x2=".8" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#d3c2ff"/><stop offset=".7" stop-color="#a98bff"/></linearGradient></defs>
+  <path fill="url(#tile)" d="M12 0C21 0 24 3 24 12s-3 12-12 12S0 21 0 12 3 0 12 0Z"/>
+  <g fill="#170f2b"><rect x="7.5" y="9" width="3" height="4" rx="1.5"/><rect x="15.5" y="9" width="3" height="4" rx="1.5"/><path d="M5.5 5.5Q7.5 4.6 10 5.5L9.7 7.2Q7.5 6.4 5.8 7.2ZM14 4.5h4.5v2H14ZM10 15.5q2.5-1.8 5.5-.4l-.6 2q-2.4-1-4.3.3Z"/></g>
+</svg>

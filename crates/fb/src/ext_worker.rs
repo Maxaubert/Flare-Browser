@@ -50,14 +50,16 @@ impl ExtWorker {
             std::thread::Builder::new()
                 .name("fb-ext-stage".into())
                 .spawn(move || {
+                    // An extension's `__MSG_` name is filled in for the person's languages (PR 14), so the
+                    // prompt and the list name it as the engine will.
+                    let langs = fb_win::languages::ui_languages();
                     for text in stage_rx {
                         let version = store::prod_version(engine.get().map(String::as_str));
-                        done(ExtDone::Staged(stage(
-                            &root,
-                            store.as_ref(),
-                            &version,
-                            &text,
-                        )));
+                        let staged = stage(&root, store.as_ref(), &version, &text).map(|mut s| {
+                            fb_ext::locales::localize(&mut s.manifest, &s.folder, &langs);
+                            s
+                        });
+                        done(ExtDone::Staged(staged));
                     }
                 })?;
         }

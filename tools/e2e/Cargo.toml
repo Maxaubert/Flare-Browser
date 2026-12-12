@@ -8,7 +8,7 @@ description = "Headless end-to-end runner for Flare Browser"
 
 [dependencies]
 fb-ext = { path = "../../crates/fb-ext", features = ["test-sign"] }
-fb-win = { path = "../../crates/fb-win" }
+fb-win = { path = "../../crates/fb-win", features = ["test-util"] }
 serde_json.workspace = true
 tempfile.workspace = true
 windows-sys.workspace = true

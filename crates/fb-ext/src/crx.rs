@@ -485,43 +485,6 @@ fn extract(zip_bytes: &[u8], dest: &Path, limits: Limits) -> Result<usize, CrxEr
     Ok(files)
 }
 
-/// Windows device names, which open a device instead of a file whatever the extension. Windows also reads
-/// the superscript digits 1, 2 and 3 as the plain ones.
-const DEVICE_NAMES: &[&str] = &[
-    "con",
-    "prn",
-    "aux",
-    "nul",
-    "com0",
-    "com1",
-    "com2",
-    "com3",
-    "com4",
-    "com5",
-    "com6",
-    "com7",
-    "com8",
-    "com9",
-    "com\u{b9}",
-    "com\u{b2}",
-    "com\u{b3}",
-    "lpt0",
-    "lpt1",
-    "lpt2",
-    "lpt3",
-    "lpt4",
-    "lpt5",
-    "lpt6",
-    "lpt7",
-    "lpt8",
-    "lpt9",
-    "lpt\u{b9}",
-    "lpt\u{b2}",
-    "lpt\u{b3}",
-    "conin$",
-    "conout$",
-];
-
 /// The relative path an entry may be written to, or None when its name is unsafe.
 pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
     let trimmed = name.strip_suffix('/').unwrap_or(name);
@@ -542,13 +505,7 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
             return None;
         }
         // Windows drops the spaces before an extension too: `con .txt` is the device.
-        let stem = seg
-            .split('.')
-            .next()
-            .unwrap_or(seg)
-            .trim_end_matches(' ')
-            .to_ascii_lowercase();
-        if DEVICE_NAMES.contains(&stem.as_str()) {
+        if fb_guard::is_device_name(seg) {
             return None;
         }
         out.push(seg);
@@ -558,7 +515,17 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
 
 /// Writes the public key into `manifest.json` as `"key"` when it has none; true when it was written. The
 /// file is read with the manifest's size limit, and its comments are dropped (the rewritten file has none).
-fn add_key(dest: &Path, der: &[u8]) -> Result<bool, CrxError> {
+pub(crate) fn add_key(dest: &Path, der: &[u8]) -> Result<bool, CrxError> {
+    write_key(dest, der, false)
+}
+
+/// Writes the key into `manifest.json` as `"key"`, over one already there (an empty or not valid one, which gives
+/// no id; review of PR 31, 8).
+pub(crate) fn set_key(dest: &Path, der: &[u8]) -> Result<(), CrxError> {
+    write_key(dest, der, true).map(|_| ())
+}
+
+fn write_key(dest: &Path, der: &[u8], over: bool) -> Result<bool, CrxError> {
     let path = dest.join(MANIFEST_FILE);
     let text = read_manifest_text(dest).map_err(CrxError::Manifest)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -569,7 +536,7 @@ fn add_key(dest: &Path, der: &[u8]) -> Result<bool, CrxError> {
             "not an object".into(),
         )));
     };
-    if obj.contains_key("key") {
+    if !over && obj.contains_key("key") {
         return Ok(false);
     }
     obj.insert("key".into(), serde_json::Value::String(base64_encode(der)));

@@ -6,11 +6,15 @@
 //! where a view sits, `switches` the engine's Chromium switches.
 
 pub mod backend;
+#[cfg(windows)]
+pub mod bridge;
 pub mod fake;
 #[cfg(windows)]
 pub mod filter;
 #[cfg(windows)]
 pub mod host;
+#[cfg(windows)]
+pub mod sizer;
 pub mod slot;
 pub mod switches;
 pub mod url;

@@ -1394,12 +1394,14 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fb"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "embed-resource",
  "env_logger",
  "fb-adblock",
  "fb-ext",
+ "fb-guard",
  "fb-render",
  "fb-shells",
  "fb-store",
@@ -1409,19 +1411,22 @@ dependencies = [
  "fb-win",
  "log",
  "png",
+ "pulldown-cmark",
  "raw-window-handle",
  "serde_json",
  "slint",
  "slint-build",
  "tempfile",
  "windows-sys 0.61.2",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "fb-adblock"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adblock",
+ "fb-guard",
  "log",
  "serde",
  "serde_json",
@@ -1433,7 +1438,7 @@ dependencies = [
 
 [[package]]
 name = "fb-e2e"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-ext",
  "fb-win",
@@ -1444,8 +1449,9 @@ dependencies = [
 
 [[package]]
 name = "fb-ext"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "fb-guard",
  "serde",
  "serde_json",
  "sha2",
@@ -1456,8 +1462,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-guard"
+version = "0.2.0"
+
+[[package]]
 name = "fb-ram"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-win",
  "serde_json",
@@ -1467,26 +1477,23 @@ dependencies = [
 
 [[package]]
 name = "fb-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text",
  "log",
+ "skrifa 0.44.0",
  "tempfile",
- "ttf-parser",
  "unicode-width",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "fb-shells"
-version = "0.1.0"
-dependencies = [
- "log",
-]
+version = "0.2.0"
 
 [[package]]
 name = "fb-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "rusqlite",
@@ -1495,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "fb-tabs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-win",
  "log",
@@ -1505,7 +1512,7 @@ dependencies = [
 
 [[package]]
 name = "fb-term"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1513,6 +1520,7 @@ dependencies = [
  "fb-render",
  "fb-shells",
  "fb-theme",
+ "fb-win",
  "log",
  "memchr",
  "portable-pty",
@@ -1520,21 +1528,21 @@ dependencies = [
  "sha2",
  "tempfile",
  "url",
- "uuid",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "fb-theme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "fb-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "fb-win",
  "log",
  "serde_json",
  "url",
@@ -1545,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "fb-win"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fb-theme",
  "log",
@@ -4479,9 +4487,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap",
@@ -5426,7 +5434,6 @@ version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
- "getrandom",
  "js-sys",
  "serde_core",
  "wasm-bindgen",

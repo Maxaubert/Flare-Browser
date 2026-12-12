@@ -59,6 +59,8 @@ pub struct Args {
     pub switches_off: Vec<String>,
     /// `--ram-baseline`: a stock WebView2 (no switches, no low memory target, no sleeping).
     pub ram_baseline: bool,
+    /// `--e2e-focus`: the e2e window takes the keys for real (only on a hidden desktop, PR 16).
+    pub e2e_focus: bool,
     /// The address or search text the person gave, as typed.
     pub url: Option<String>,
     /// Flags that were not understood (logged, never fatal).
@@ -79,6 +81,8 @@ impl Args {
                 out.no_request_filter = true;
             } else if a == "--ram-baseline" {
                 out.ram_baseline = true;
+            } else if a == "--e2e-focus" {
+                out.e2e_focus = true;
             } else if a == "--sleep-after-ms" || a == "--discard-after-ms" {
                 if let Some(ms) = it
                     .next_if(|d| !d.starts_with('-'))
@@ -121,11 +125,11 @@ impl Args {
             } else if a == "--user-data-dir" {
                 // A following flag is not a folder: it is left to be read as the flag it is.
                 if let Some(dir) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
-                    out.user_data_dir = Some(PathBuf::from(dir));
+                    out.user_data_dir = Some(absolute_dir(dir));
                 }
             } else if let Some(dir) = a.strip_prefix("--user-data-dir=") {
                 if !dir.is_empty() {
-                    out.user_data_dir = Some(PathBuf::from(dir));
+                    out.user_data_dir = Some(absolute_dir(dir));
                 }
             } else if a.starts_with('-') {
                 out.unknown.push(a);
@@ -235,6 +239,12 @@ impl Args {
                 || self.ram_baseline)
     }
 
+    /// `--e2e-focus` asks for the window to take the keys for real: only in the e2e mode on a profile of its own
+    /// (the start also checks that the window is on a hidden desktop).
+    pub fn focus_mode(&self) -> bool {
+        self.probe_allowed() && self.e2e_focus
+    }
+
     fn probe_allowed(&self) -> bool {
         self.e2e && self.user_data_dir.is_some()
     }
@@ -254,6 +264,14 @@ pub struct RamFlags {
 /// restore and a hand-off only brings the window forward.
 pub fn given_url(given: &str) -> Option<String> {
     fb_web::url::address_or_search(given).ok()
+}
+
+/// `--user-data-dir` as a whole path, from the folder the app started in (audit 2026-12-07, finding 34: the same
+/// relative folder typed in two folders shared one instance lock, helper pipe and AUMID). Left as typed when it
+/// cannot be made whole.
+fn absolute_dir(dir: impl AsRef<std::path::Path>) -> PathBuf {
+    let dir = dir.as_ref();
+    std::path::absolute(dir).unwrap_or_else(|_| PathBuf::from(dir))
 }
 
 #[cfg(test)]
@@ -358,6 +376,21 @@ mod tests {
         );
         assert_eq!(parse(&["--user-data-dir"]).user_data_dir, None);
         assert_eq!(parse(&["--user-data-dir="]).user_data_dir, None);
+    }
+
+    /// Audit 2026-12-07, finding 34: a relative profile folder is made whole from the current folder, so the same
+    /// words typed in two folders name two profiles (two instance locks).
+    #[test]
+    fn a_relative_profile_folder_is_made_whole() {
+        let here = std::env::current_dir().unwrap();
+        for a in [
+            parse(&["--user-data-dir", "p"]),
+            parse(&["--user-data-dir=p"]),
+        ] {
+            let dir = a.user_data_dir.unwrap();
+            assert!(dir.is_absolute(), "{dir:?}");
+            assert_eq!(dir, here.join("p"));
+        }
     }
 
     #[test]
