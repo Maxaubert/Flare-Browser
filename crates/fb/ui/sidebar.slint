@@ -22,6 +22,9 @@ export struct TabRow {
     keep-awake: bool,
     // The carry's offset of the row along the list.
     offset: length,
+    // The browser's own page the tab shows (2026-12-12: pages open as tabs): 0 a web page, 1 Settings, 2 History,
+    // 3 Downloads. Its icon is the page's glyph.
+    page: int,
 }
 
 // One row of the bookmarks section: a page or a folder (its pages under it when it is open).
@@ -38,21 +41,36 @@ export struct BookmarkItem {
     tint: color,
 }
 
-// A 16 px page icon, or a globe when the page has none.
+// A 16 px page icon, or a globe when the page has none. A page tab (`glyph` set) draws its page's glyph.
 component PageIcon inherits Rectangle {
     in property <image> icon;
     in property <bool> has-icon;
     in property <bool> dim;
+    in property <string> glyph;
     width: 16px;
     height: 16px;
-    if root.has-icon: Image {
+    if root.glyph != "": Path {
+        width: 14px + self.stroke-width;
+        height: 14px + self.stroke-width;
+        x: 1px - self.stroke-width / 2;
+        y: 1px - self.stroke-width / 2;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.glyph;
+        fill: transparent;
+        stroke: Theme.icon;
+        stroke-width: 1.6 * 14px / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    if root.glyph == "" && root.has-icon: Image {
         width: 16px;
         height: 16px;
         source: root.icon;
         image-fit: contain;
         opacity: root.dim ? 0.55 : 1;
     }
-    if !root.has-icon: Path {
+    if root.glyph == "" && !root.has-icon: Path {
         width: 14px + self.stroke-width;
         height: 14px + self.stroke-width;
         x: 1px - self.stroke-width / 2;
@@ -180,6 +198,7 @@ component SideRow inherits Rectangle {
             y: (parent.height - 16px) / 2;
             icon: root.tab.icon;
             has-icon: root.tab.has-icon;
+            glyph: root.tab.page == 1 ? Glyphs.cog : root.tab.page == 2 ? Glyphs.clock : root.tab.page == 3 ? Glyphs.download : "";
             dim: root.tab.loading || root.tab.sleep > 0;
         }
         // A sleeping tab: a small crescent over its icon's corner (a plain mark until the design pass).

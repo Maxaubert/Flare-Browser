@@ -2077,6 +2077,7 @@ impl Ctl {
             sleep: r.sleep,
             keep_awake: r.keep_awake,
             offset: r.offset,
+            page: r.app_page.map_or(0, shell::AppPage::number),
         }
     }
 
@@ -2611,8 +2612,8 @@ impl Ctl {
                 self.apply(acts);
             }
             Cmd::HistoryClose => {
-                self.shell.close_history();
-                self.apply(vec![UiAct::FocusPage]);
+                let acts = self.shell.close_history();
+                self.apply(acts);
             }
             Cmd::BookmarkClick(i) => {
                 let acts = self.shell.bookmark_click(i);
@@ -2748,8 +2749,8 @@ impl Ctl {
                 self.apply(acts);
             }
             Cmd::ShieldClose => {
-                self.shell.close_shield();
-                self.apply(vec![UiAct::FocusPage]);
+                let acts = self.shell.close_shield();
+                self.apply(acts);
             }
             Cmd::ShieldScrollEnd => app.invoke_shield_scroll_to_end(),
             Cmd::Settings => {
@@ -2768,8 +2769,8 @@ impl Ctl {
                 self.helper_glow_shot(&path, f64::from(level) / 100.0, pointer, scale);
             }
             Cmd::SettingsClose => {
-                self.shell.close_settings();
-                self.apply(vec![UiAct::FocusPage]);
+                let acts = self.shell.close_settings();
+                self.apply(acts);
             }
             Cmd::TermDock(i) => self.term_dock(i),
             Cmd::TermNewTab => self.term_new_tab(),
@@ -2816,8 +2817,8 @@ impl Ctl {
                 self.apply(acts);
             }
             Cmd::ExtClose => {
-                self.shell.close_extensions();
-                self.apply(vec![UiAct::FocusPage]);
+                let acts = self.shell.close_extensions();
+                self.apply(acts);
             }
             // The page's field: its text, then its Install. The page's callbacks would run the same shell call,
             // but from inside this command they are put off to a later turn of the loop (the window's state is
@@ -4029,8 +4030,8 @@ fn wire_records(app: &AppWindow) {
     app.on_history_close(|| {
         with_ctl(|c| {
             c.hide_tip();
-            c.shell.close_history();
-            c.apply(vec![UiAct::FocusPage]);
+            let acts = c.shell.close_history();
+            c.apply(acts);
         })
     });
     app.on_bookmark_clicked(|i| {
@@ -4107,8 +4108,8 @@ fn wire_find_downloads(app: &AppWindow) {
     });
     app.on_downloads_close(|| {
         with_ctl(|c| {
-            c.shell.close_downloads();
-            c.apply(vec![UiAct::FocusPage]);
+            let acts = c.shell.close_downloads();
+            c.apply(acts);
         })
     });
     let control = |control: DownloadControl| {
@@ -4157,8 +4158,8 @@ fn wire_shield(app: &AppWindow) {
     });
     app.on_shield_close(|| {
         with_ctl(|c| {
-            c.shell.close_shield();
-            c.apply(vec![UiAct::FocusPage]);
+            let acts = c.shell.close_shield();
+            c.apply(acts);
         })
     });
     app.on_shield_site_toggled(|| {
@@ -4191,13 +4192,13 @@ fn wire_shield(app: &AppWindow) {
 fn wire_settings(app: &AppWindow) {
     app.on_settings_close(|| {
         with_ctl(|c| {
-            c.shell.close_settings();
-            c.apply(vec![UiAct::FocusPage]);
+            let acts = c.shell.close_settings();
+            c.apply(acts);
         })
     });
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
-    // The title bar's cog (PR 28): the settings page opens on the section it had, or any settings section closes.
+    // The title bar's cog (PR 28): the settings tab opens on the section it had, or comes to the front (2026-12-12).
     app.on_settings_clicked(|| {
         with_ctl(|c| {
             c.hide_tip();
@@ -4243,8 +4244,8 @@ fn wire_extensions(app: &AppWindow) {
     });
     app.on_extensions_close(|| {
         with_ctl(|c| {
-            c.shell.close_extensions();
-            c.apply(vec![UiAct::FocusPage]);
+            let acts = c.shell.close_extensions();
+            c.apply(acts);
         })
     });
     app.on_ext_install(|text| {

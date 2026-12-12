@@ -597,6 +597,9 @@ Acceptance checks:
 
 ### PR 16: `fix/popup-and-pages-nav`
 
+Superseded on 2026-12-12 by "Pages as tabs" below: the internal pages are tabs of their own, so Back from them and
+`LeftPage` are gone, and the e2e `pages-leave` became `pages-tabs`.
+
 Asked for by Max on 2026-12-06: "bitwarden extension still don't work, it doesn't open the panel", and "when you're on
 the extension page you can't get away from it ... it's just a normal page like any other". Based on PR 15
 (`fix/omni-position-flash`).
@@ -2106,6 +2109,47 @@ Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite.
 - Max: Ctrl+Space on a page, a message to Claude, the card in the corner; say if the look and the timing stand.
 
+### Pages as tabs: `feat/pages-as-tabs`
+
+Base: `feat/omni-recents-newtab` (the settings page exists only in the stack). Max, 2026-12-12: "also settings and
+other different things should open as tabs when you click them". Spec section 7 has the behaviour.
+
+Which surfaces became tabs:
+- Settings (the cog, Ctrl+,, the toolbar menu's "Toolbar settings"), with its sections General, Terminal, Toolbar,
+  Extensions and Ad blocking in the one tab: the extensions and shield ways in open their sections there (PR 28 made
+  them sections).
+- History (Ctrl+H) and Downloads (its button, Ctrl+J): full pages before, a tab each now.
+- Not tabs: the tab menu, the bookmark menu, the toolbar menus, the extensions' install dialog and added bubble, the
+  find bar, the centered bar (Ctrl+L), the quick message bar (Ctrl+Space), tooltips and an extension's toolbar popup.
+  They are small, belong to the page or the toolbar, and close on their own.
+
+Code:
+- `fb-tabs/src/app_tabs.rs`: `AppTabs<K>`, the pure open-or-switch (one tab per page, made after the tab in front,
+  the opener kept), `return_to` (the close goes back to the opener while it is open), `adopt` for the restore.
+- `shell.rs`: `AppPage` (Settings, History, Downloads; saved as `fb:settings` and the like), `open_page` (every way in),
+  `close_page` (every page's own close, Escape included), `show_page` (the flags the Slint pages are drawn by, set
+  only for the page tab in front), `front_changed` and `follow_overlay` with no view to place, hide or cover for a page
+  tab, `page_tab_goes` (an address on a page tab makes a web tab in its place), `site_tab` (the ad blocking's site).
+  PR 16's `LeftPage`/`Leg` (Back from where an internal page went) is gone: a page tab has no history.
+- Sidebar rows: `TabRow.page` picks the page's glyph (`PageIcon.glyph`). The e2e state's tabs carry `app_page`.
+- Claude's helper: `tabs` names a page tab with its title and `internal`; `navigate` on one opens in its place; Back
+  is off there.
+
+Known gaps:
+- Escape on a page still closes it (its tab now), as before; Max to say if Escape should do nothing on a tab.
+- A page tab's state (scroll, search text, section) is kept while it is open; closing it forgets it. Only the settings
+  section shown last is kept after a close.
+- An extension's toolbar popup does not open while a page tab is in front (the popup hangs from the tab's view, which a
+  page tab has none of): the press is noted in the popup log and nothing opens.
+- The ad blocking section shows the web tab used last; with no web tab open it shows no site.
+
+Acceptance checks:
+- Unit tests: `app_tabs` (open, switch, one per page, close back to the opener, forget, adopt) and the shell's page
+  tab tests (rows, no view, sections, switching, closing, the last tab, an address on a page tab, the session).
+- E2E `pages-tabs` (replaces `pages-leave`): every page's way in, again, switching away and back, Ctrl+W, the row's
+  close, the pages' own closes, an address; `settings-cog` opens, keeps and closes the settings tab; the scenarios that
+  opened the pages as overlays wait for a live page tab now.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -2147,6 +2191,9 @@ Acceptance checks:
   modules in fb-term, most of fb-theme): wire them or cut them in a later PR.
 - PR 33: the updated [arch-split-plan.md](arch-split-plan.md) (issue #44): approve the order (C1, C2, then the shell
   split, then `url.rs`), say whether the `Ctl` groups (D1, `E2eFacts` first) are wanted, and when to start.
+- Pages as tabs (2026-12-12): built straight in code (no mockups; the rows reuse the tab row and the toolbar's
+  glyphs). Max to say if Escape should keep closing a page tab, if the history row and the address bar should open in
+  the page tab's place (as now, like Chrome) or in a new tab, and if a toolbar popup should open over a page tab.
 - PR 36: whether Ctrl+Space may be taken from pages (editors, the CJK IME toggle); the opaque card on light pages; the
   card's 20 s and the 900 ms blur wait; the live check of Claude Code's picker keys (docs/quick-message.md 2.3), by
   hand, before question cards may pick.
