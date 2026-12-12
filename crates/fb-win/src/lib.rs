@@ -9,6 +9,7 @@ pub mod debounce;
 pub mod dwm;
 pub mod job;
 pub mod keyboard;
+pub mod languages;
 pub mod mem;
 pub mod monitors;
 pub mod names;

@@ -1,0 +1,333 @@
+// The extensions' dialog (PR 14): a compact card over the page, as Chrome's is, for an install from the store's own
+// button or the extensions page's field ("Add <name>?", with the extension's icon and what it may do in plain words,
+// the raw list behind "Details"), for a remove from the store's button ("Remove <name>?"), while an install is got
+// ready, and when it could not go on. The page under it is covered by its still and dimmed (spec section 3).
+// Escape cancels; Enter does nothing, so a key meant for the page never adds an extension.
+//
+// And the bubble under the toolbar's extensions button once an extension was added; it goes by itself.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { TextButton, Icon, Ink } from "page.slint";
+
+// The extension's icon, or a puzzle piece on a soft tile.
+component DialogIcon inherits Rectangle {
+    in property <bool> has-icon;
+    in property <image> icon;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: root.has-icon ? transparent : Theme.text.with-alpha(0.06);
+    if root.has-icon: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.icon;
+        image-fit: contain;
+    }
+    if !root.has-icon: Icon {
+        x: 10px;
+        y: 10px;
+        size: 20px;
+        path: Glyphs.puzzle;
+        ink: Theme.dim;
+    }
+}
+
+export component ExtDialog inherits Rectangle {
+    // 0: getting it ready, 1: the install's prompt, 2: a remove's question, 3: it could not go on.
+    in property <int> mode;
+    in property <string> name;
+    // Under the name: the version, or the update it is ("Updates 1.0 to 1.1").
+    in property <string> version-line;
+    in property <bool> has-icon;
+    in property <image> icon;
+    // What it may do, in Chrome's words.
+    in property <[string]> warnings;
+    // The raw permissions, sites and pages behind "Details", and where it came from.
+    in property <[string]> details;
+    in property <string> source;
+    in property <string> error;
+    // The page area (window coordinates): the card centres over it and the dim covers it.
+    in property <length> area-x;
+    in property <length> area-y;
+    in property <length> area-w;
+    in property <length> area-h;
+    callback confirm();
+    callback cancel();
+    property <bool> show-details;
+    public function focus-dialog() { keys.focus(); }
+    out property <bool> dialog-has-focus: keys.has-focus;
+    // The yes button's box and Cancel's (window coordinates), for the e2e's clicks.
+    out property <length> yes-x: yes-box.absolute-position.x;
+    out property <length> yes-y: yes-box.absolute-position.y;
+    out property <length> yes-w: yes-box.width;
+    out property <length> yes-h: yes-box.height;
+    out property <length> no-x: no-box.absolute-position.x;
+    out property <length> no-y: no-box.absolute-position.y;
+    out property <length> no-w: no-box.width;
+    out property <length> no-h: no-box.height;
+
+    changed mode => { root.show-details = false; }
+
+    // The page's still, dimmed.
+    Rectangle {
+        x: root.area-x;
+        y: root.area-y;
+        width: root.area-w;
+        height: root.area-h;
+        background: #00000059;
+        // A click outside the card does nothing (Chrome's dialog stays until it is answered).
+        TouchArea { }
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancel();
+                return accept;
+            }
+            // Enter does not confirm: an extension is added only by its button.
+            if (event.text == Key.Return) {
+                return accept;
+            }
+            reject
+        }
+    }
+
+    card := Rectangle {
+        width: min(420px, max(260px, root.area-w - 32px));
+        x: root.area-x + (root.area-w - self.width) / 2;
+        y: root.area-y + min(72px, max(12px, (root.area-h - self.height) / 3));
+        height: col.preferred-height;
+        background: Theme.side-flat;
+        border-radius: 12px;
+        border-width: Px.hair();
+        border-color: Theme.divider;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000080;
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 20px;
+            padding-bottom: 16px;
+            spacing: 0px;
+            HorizontalLayout {
+                spacing: 14px;
+                if root.mode == 1 || root.mode == 2: VerticalLayout {
+                    alignment: start;
+                    DialogIcon {
+                        has-icon: root.has-icon;
+                        icon: root.icon;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.mode == 0 ? "Getting the extension ready..."
+                            : root.mode == 1 ? "Add \"" + root.name + "\"?"
+                            : root.mode == 2 ? "Remove \"" + root.name + "\"?"
+                            : "The extension could not be added";
+                        font-family: Theme.font-ui;
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if root.mode == 1 && root.version-line != "": Text {
+                        text: root.version-line;
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if root.mode == 1: VerticalLayout {
+                padding-top: 16px;
+                spacing: 7px;
+                Text {
+                    text: root.warnings.length == 0 ? "It asks for no special permissions." : "It can:";
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: Theme.text-soft;
+                }
+                for w in root.warnings: HorizontalLayout {
+                    spacing: 9px;
+                    padding-left: 4px;
+                    VerticalLayout {
+                        padding-top: 6px;
+                        alignment: start;
+                        Rectangle {
+                            width: 4px;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Theme.text-soft;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: w;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if root.mode == 1 && root.show-details: VerticalLayout {
+                padding-top: 10px;
+                spacing: 3px;
+                Text {
+                    text: root.source;
+                    font-family: Theme.font-ui;
+                    font-size: 11.5px;
+                    color: Theme.dim;
+                    wrap: word-wrap;
+                }
+                for d in root.details: Text {
+                    text: d;
+                    font-family: "Consolas";
+                    font-size: 11px;
+                    color: Theme.dim;
+                    wrap: word-wrap;
+                }
+            }
+            if root.mode == 2: VerticalLayout {
+                padding-top: 12px;
+                Text {
+                    text: "It is turned off and its data in this browser is deleted.";
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: Theme.text-soft;
+                    wrap: word-wrap;
+                }
+            }
+            if root.mode == 3: VerticalLayout {
+                padding-top: 10px;
+                Text {
+                    text: root.error;
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: Ink.danger;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                padding-top: 20px;
+                spacing: 8px;
+                if root.mode == 1: TextButton {
+                    kind: 2;
+                    label: root.show-details ? "Hide details" : "Details";
+                    clicked => { root.show-details = !root.show-details; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                // Always here (0 wide when the mode has no yes), so the e2e can find its box.
+                yes-box := Rectangle {
+                    width: root.mode == 1 || root.mode == 2 ? yes-btn.width : 0px;
+                    height: yes-btn.height;
+                    visible: root.mode == 1 || root.mode == 2;
+                    yes-btn := TextButton {
+                        kind: 1;
+                        label: root.mode == 2 ? "Remove" : "Add extension";
+                        clicked => { root.confirm(); }
+                    }
+                }
+                no-box := Rectangle {
+                    width: no-btn.width;
+                    height: no-btn.height;
+                    no-btn := TextButton {
+                        kind: 0;
+                        label: root.mode == 3 ? "Close" : "Cancel";
+                        clicked => { root.cancel(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// "<name> was added", under the toolbar's extensions button. It goes by itself (the shell's timer), or at once on
+// a click on it or on the page, a key, a toolbar button or another tab in front.
+export component ExtAddedBubble inherits Rectangle {
+    in property <string> name;
+    // The extensions button's left end and the bubble's top (window coordinates).
+    in property <length> anchor-x;
+    in property <length> anchor-y;
+    in property <length> limit-w;
+    // The page area (window coordinates): the bubble covers it with the page's still, so a click or a wheel on it
+    // ends the bubble and the page comes back live at once.
+    in property <length> area-x;
+    in property <length> area-y;
+    in property <length> area-w;
+    in property <length> area-h;
+    callback dismissed();
+    property <length> w: 300px;
+    TouchArea {
+        x: root.area-x;
+        y: root.area-y;
+        width: root.area-w;
+        height: root.area-h;
+        clicked => { root.dismissed(); }
+        scroll-event(e) => {
+            root.dismissed();
+            accept
+        }
+    }
+    Rectangle {
+        x: max(8px, min(root.anchor-x + 14px - root.w + 22px, root.limit-w - root.w - 8px));
+        y: root.anchor-y;
+        width: root.w;
+        height: inner.preferred-height;
+        background: Theme.side-flat;
+        border-radius: 10px;
+        border-width: Px.hair();
+        border-color: Theme.accent.with-alpha(0.45);
+        drop-shadow-offset-y: 8px;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
+        TouchArea {
+            clicked => { root.dismissed(); }
+        }
+        inner := HorizontalLayout {
+            padding: 14px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: Theme.accent;
+                    Icon {
+                        x: 5px;
+                        y: 5px;
+                        size: 12px;
+                        path: Glyphs.check;
+                        ink: Ink.on-accent;
+                        stroke-units: 2.6;
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 3px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.name + " was added";
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Its button is in the toolbar. Manage it from the extensions button.";
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    color: Theme.dim;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

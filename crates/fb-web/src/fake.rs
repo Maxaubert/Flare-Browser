@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::backend::{
     ControllerProbe, DownloadControl, ExtChange, FindAsk, KeyFilter, LoadedExtension, Nav,
-    PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
+    PageBridge, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
 };
 use crate::url::PhysRect;
 
@@ -59,6 +59,8 @@ pub enum Call {
     Zoom(String, f64),
     /// A DevTools Protocol call: tab, id, method and params.
     Cdp(String, u64, String, String),
+    /// An answer to the bridge's script: tab, context and the script.
+    BridgeReply(String, i64, String),
     /// A view was asked for in a slot that is not a tab's page (an overlay).
     OpenView {
         slot: Slot,
@@ -101,6 +103,8 @@ pub struct FakeState {
     /// The request filter and the page scripts the window handed over (a test asks them as the engine would).
     pub requests: Option<RequestFilter>,
     pub page_scripts: Option<PageScripts>,
+    /// The page bridge the window handed over (PR 14).
+    pub bridge: Option<PageBridge>,
     /// Answers a DevTools call at once with this (else the call stays unanswered, like a hung page).
     pub cdp: Option<CdpResponder>,
     /// Answers `add_extension` at once with this when a view exists (else the call stays unanswered). With no
@@ -136,6 +140,11 @@ impl FakeWeb {
 
     pub fn calls(&self) -> Vec<Call> {
         self.state.borrow().calls.clone()
+    }
+
+    /// The page bridge the window handed over (PR 14).
+    pub fn bridge(&self) -> Option<PageBridge> {
+        self.state.borrow().bridge.clone()
     }
 
     /// The view of `slot`, as the fake holds it.
@@ -389,6 +398,17 @@ impl WebBackend for FakeWeb {
 
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>) {
         self.state.borrow_mut().page_scripts = scripts;
+    }
+
+    fn set_page_bridge(&mut self, bridge: Option<PageBridge>) {
+        self.state.borrow_mut().bridge = bridge;
+    }
+
+    fn bridge_reply(&mut self, tab: &str, context: i64, js: &str) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::BridgeReply(tab.into(), context, js.into()));
     }
 
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {

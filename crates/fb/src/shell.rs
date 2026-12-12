@@ -49,6 +49,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
@@ -66,7 +67,7 @@ use fb_web::{
 };
 
 use crate::downloads::{DOWNLOADS_TOKEN, Downloads, Mark};
-use crate::extensions::{EngineOp, ExtDone, ExtJob, Extensions, Settle};
+use crate::extensions::{DialogView, EngineOp, ExtDone, ExtJob, Extensions, Settle};
 use crate::library::{
     BookmarkAct, BookmarkRow, HistoryPage, Library, Picked, StoreOp, TabHit, match_tabs, now_ms,
 };
@@ -123,6 +124,8 @@ pub enum UiAct {
     ToggleTerminal,
     /// The toolbar popup takes the keys (it is ready): Escape and typing go to it, not to the page under it.
     FocusPopup,
+    /// The extensions' dialog takes the keys (Escape cancels it; Enter does not confirm, PR 14).
+    FocusDialog,
 }
 
 /// The find bar.
@@ -276,6 +279,10 @@ const SCRIPTS_KEPT: usize = 8;
 pub const POPUP_W: i32 = 360;
 pub const POPUP_H: i32 = 480;
 const POPUP_GAP: i32 = 8;
+/// How many shows and hides of the tabs' views the log keeps.
+const SHOWN_LOG: usize = 64;
+/// How long the bubble for an extension just added stays (PR 14).
+pub const BUBBLE_TIME: Duration = Duration::from_secs(5);
 
 /// Where the popup view sits: the page's top right corner, kept inside the page.
 pub fn popup_rect(page: PhysRect) -> PhysRect {
@@ -292,10 +299,27 @@ pub fn popup_rect(page: PhysRect) -> PhysRect {
 
 /// Where a toolbar button's popup sits: under the button `anchor`, its right edge at the button's, kept inside
 /// the page area `page`.
+#[cfg(test)]
 pub fn popup_under(anchor: PhysRect, page: PhysRect) -> PhysRect {
-    let w = POPUP_W.min(page.w.max(0));
+    popup_under_scaled(anchor, page, 1.0)
+}
+
+/// [popup_under] for a window at scale device pixels per logical pixel: the popup's size is in logical pixels,
+/// as Chrome's is in CSS pixels, so it is not cramped on a high-DPI screen (PR 14: Bitwarden's popup was 160 x 213
+/// logical pixels at 225 %).
+pub fn popup_under_scaled(anchor: PhysRect, page: PhysRect, scale: f32) -> PhysRect {
+    let scale = if scale.is_finite() {
+        scale.clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
+    let (pw, ph) = (
+        (POPUP_W as f32 * scale).round() as i32,
+        (POPUP_H as f32 * scale).round() as i32,
+    );
+    let w = pw.min(page.w.max(0));
     let top = anchor.y.saturating_add(anchor.h).max(page.y);
-    let h = POPUP_H.min((page.bottom() - top).max(0));
+    let h = ph.min((page.bottom() - top).max(0));
     let x = (anchor.right() - w).min(page.right() - w).max(page.x);
     PhysRect { x, y: top, w, h }
 }
@@ -372,8 +396,10 @@ pub struct ShellView {
     pub extensions_open: bool,
     /// The toolbar button whose popup is open (its entry id).
     pub ext_popup: Option<String>,
-    /// The page in front is a store detail page: the address row offers "Add to Flare Browser" (PR 11).
-    pub store_add: bool,
+    /// The extensions' dialog over the page: an install's prompt, or a remove's question (PR 14).
+    pub ext_dialog: Option<DialogView>,
+    /// The name of the extension just added: the bubble under the toolbar's extensions says so (PR 14).
+    pub ext_bubble: Option<String>,
     /// The centered address bar is open (Ctrl+L, PR 13); false while it fades out.
     pub omni: bool,
 }
@@ -573,6 +599,15 @@ pub struct Shell {
     own_seq: u64,
     /// The centered address bar (PR 13).
     omni: Omni,
+    /// The last shows and hides of the tabs' views (see [Shell::shown_log]), and their count in the run.
+    shown_log: Vec<(u64, String, bool)>,
+    shown_seq: u64,
+    /// The bubble for an extension just added, and when it showed (PR 14).
+    bubble: Option<(String, Instant)>,
+    /// The store pages whose bridge has spoken: the tab and the bridge's world there (PR 14).
+    store_tabs: BTreeMap<String, i64>,
+    /// The window's scale (device pixels per logical pixel), for the popup's size.
+    ui_scale: f32,
 }
 
 impl Shell {
@@ -634,6 +669,11 @@ impl Shell {
             scroll_reads: BTreeMap::new(),
             own_seq: OWN_SCRIPTS,
             omni: Omni::Closed,
+            shown_log: Vec::new(),
+            shown_seq: 0,
+            bubble: None,
+            store_tabs: BTreeMap::new(),
+            ui_scale: 1.0,
         }
     }
 
@@ -652,6 +692,11 @@ impl Shell {
     /// Install by store id is on (PR 11): "Get extensions" opens the store, and its detail pages offer "Add to
     /// Flare Browser".
     pub fn with_store(mut self, store: Option<StoreSite>) -> Self {
+        // The store's pages get the bridge to their own Add button (PR 14).
+        let bridge = store
+            .clone()
+            .map(|s| Rc::new(crate::store_page::StoreBridge::new(s)) as fb_web::PageBridge);
+        self.web.set_page_bridge(bridge);
         self.store = store;
         self
     }
@@ -776,6 +821,9 @@ impl Shell {
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, &url);
         self.web.open(id, first, self.bounds, visible);
+        if visible {
+            self.log_shown(id, true);
+        }
         let behind = self.active() != Some(id);
         self.web.set_background(id, behind);
         true
@@ -807,6 +855,9 @@ impl Shell {
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, url);
         self.web.open(id, first, self.bounds, visible);
+        if visible {
+            self.log_shown(id, true);
+        }
         // Behind the front tab or not, whether an overlay hides it now or not.
         self.web.set_background(id, !front);
     }
@@ -961,7 +1012,8 @@ impl Shell {
             shield: self.shield.view(&page.url, page.blocked),
             extensions_open: self.exts.is_open(),
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
-            store_add: self.store_page().is_some(),
+            ext_dialog: self.exts.dialog(),
+            ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
             omni: self.omni == Omni::Open,
         }
     }
@@ -1132,12 +1184,16 @@ impl Shell {
         self.omni = Omni::Closed;
         self.downloads.set_open(false);
         self.exts.set_open(false);
+        // The dialog belonged to the page before (its store page): it is cancelled. The added bubble goes too: it
+        // covers the page with its still, and the new front page (often the extension's welcome page) must show.
+        self.exts.dialog_cancel();
+        self.bubble = None;
         self.bookmark_menu = None;
         self.close_ext_popup();
         if let Some(b) = before
             && self.has_view(b)
         {
-            self.web.set_visible(b, false);
+            self.set_shown(b, false);
             self.web.set_background(b, true);
             // The find's marks stay with nobody: the old page's go, and the new front page is searched below.
             if self.find.open && !self.find.query.is_empty() {
@@ -1174,7 +1230,7 @@ impl Shell {
         } else {
             self.air.phase = Phase::Live;
             if !woke {
-                self.web.set_visible(&now, true);
+                self.set_shown(&now, true);
             }
         }
         // The find bar stays open and searches the new front page (a woken one once its page has loaded).
@@ -1183,6 +1239,27 @@ impl Shell {
         if self.find.open && !self.find.query.is_empty() && !woke {
             self.start_find(&now);
         }
+    }
+
+    /// Shows or hides the view of the tab `id`, and keeps it in the log of what was shown.
+    fn set_shown(&mut self, id: &str, on: bool) {
+        self.web.set_visible(id, on);
+        self.log_shown(id, on);
+    }
+
+    /// Keeps the last [`SHOWN_LOG`] shows and hides of the tabs' views, in order (the e2e reads it: "Get
+    /// extensions" never shows another tab on its way to the store's, PR 14).
+    fn log_shown(&mut self, id: &str, on: bool) {
+        if self.shown_log.len() >= SHOWN_LOG {
+            self.shown_log.remove(0);
+        }
+        self.shown_seq += 1;
+        self.shown_log.push((self.shown_seq, id.to_string(), on));
+    }
+
+    /// The log of shows and hides: (its number in the run, the tab, shown).
+    pub fn shown_log(&self) -> &[(u64, String, bool)] {
+        &self.shown_log
     }
 
     /// The tab `id` has a view (it is open and not asleep).
@@ -1305,6 +1382,11 @@ impl Shell {
     /// An overlay is open over the page: the menu, a tooltip, the suggestions, the history page or the
     /// bookmark menu.
     fn overlay_open(&self) -> bool {
+        self.other_overlay_open() || self.bubble.is_some()
+    }
+
+    /// An overlay other than the added bubble is open.
+    fn other_overlay_open(&self) -> bool {
         self.omni != Omni::Closed
             || self.menu.is_some()
             || self.tip
@@ -1313,11 +1395,17 @@ impl Shell {
             || self.downloads.is_open()
             || self.shield.is_open()
             || self.exts.is_open()
+            || self.exts.dialog_open()
             || self.bookmark_menu.is_some()
     }
 
     /// Moves the front tab's view toward what the overlays want (spec section 3).
     fn follow_overlay(&mut self, now: Instant) {
+        // Another overlay ends the added bubble: the bubble's catch of clicks on the page area must never sit over
+        // the extensions page, a menu or the dialog.
+        if self.bubble.is_some() && self.other_overlay_open() {
+            self.bubble = None;
+        }
         let Some(active) = self.active().map(str::to_string) else {
             return;
         };
@@ -1338,8 +1426,8 @@ impl Shell {
         use fb_web::url::Act;
         for a in acts {
             match a {
-                Act::Show => self.web.set_visible(tab, true),
-                Act::Hide => self.web.set_visible(tab, false),
+                Act::Show => self.set_shown(tab, true),
+                Act::Hide => self.set_shown(tab, false),
                 Act::Capture(t) => {
                     self.air.asked = Some(now);
                     self.web.capture_still(tab, *t);
@@ -1670,9 +1758,39 @@ impl Shell {
     }
 
     /// The extensions' thread answered.
-    pub fn ext_done(&mut self, done: ExtDone) {
+    pub fn ext_done(&mut self, done: ExtDone) -> Vec<UiAct> {
+        let before = self.exts.dialog();
         self.exts.on_done(done);
         self.flush_ext();
+        // The dialog may have closed (the same version was there already).
+        self.follow_overlay(Instant::now());
+        // A dialog that changed (getting ready to the prompt, or to why it failed) keeps the keys: Escape cancels.
+        let after = self.exts.dialog();
+        if after.is_some() && after != before {
+            vec![UiAct::FocusDialog]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// An install or a remove ended in the engine: the bubble shows for a new extension, and the store's pages
+    /// read Add or Remove again.
+    fn exts_changed(&mut self) {
+        if let Some(added) = self.exts.take_added() {
+            self.bubble = Some((added.name, Instant::now()));
+        }
+        // The bubble may have come, or a remove question may have closed (its extension went another way): the
+        // page follows.
+        self.follow_overlay(Instant::now());
+        self.tell_store_pages();
+    }
+
+    /// The added bubble ends before its time: a click on it or on the page's still, a key, a toolbar button. The
+    /// page it covered comes back live.
+    pub fn dismiss_bubble(&mut self) {
+        if self.bubble.take().is_some() {
+            self.follow_overlay(Instant::now());
+        }
     }
 
     /// The extensions page opens over the page area, or closes.
@@ -1699,9 +1817,16 @@ impl Shell {
         }
     }
 
-    /// The page's install field.
-    pub fn ext_install(&mut self, text: &str) {
+    /// The page's install field. The dialog it opens takes the keys, as for the store's button (Escape cancels).
+    pub fn ext_install(&mut self, text: &str) -> Vec<UiAct> {
         self.exts.install(text);
+        self.flush_ext();
+        self.follow_overlay(Instant::now());
+        if self.exts.dialog_open() {
+            vec![UiAct::FocusDialog]
+        } else {
+            Vec::new()
+        }
     }
 
     /// The store, when install by store id is on.
@@ -1727,35 +1852,155 @@ impl Shell {
         let Some(home) = self.store.as_ref().and_then(|s| s.home.clone()) else {
             return Vec::new();
         };
-        self.close_extensions();
+        // The page is not closed first: that would show the tab under it live for a moment before the new one
+        // comes (Max's flash, PR 14). The new tab in front closes it (`front_changed`), straight to the store.
         let id = self.new_tab(&home, Place::End, true);
         self.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
     }
 
-    /// The address row's "Add to Flare Browser" on a store detail page: the extensions page opens and that id is
-    /// installed the usual way (fetched, its signature checked against the id, then the prompt with what it asks
-    /// for). A prompt left open for another extension is replaced; while an install is under way the page says
-    /// so. Nothing on any other page.
-    pub fn store_add(&mut self) -> Vec<UiAct> {
-        let Some(id) = self.store_page() else {
-            return Vec::new();
+    /// The store's extension id of the page in the tab `tab`, when it is a store detail page.
+    fn store_id_of(&self, tab: &str) -> Option<String> {
+        let store = self.store.as_ref()?;
+        let page = self.pages.get(tab)?;
+        let url = if page.committed.is_empty() {
+            &page.url
+        } else {
+            &page.committed
         };
-        let mut acts = Vec::new();
-        if !self.exts.is_open() {
-            acts = self.toggle_extensions();
-        }
-        self.exts.install_store(&id);
-        acts
+        store.detail_id(url).or_else(|| store.detail_id(&page.url))
     }
 
-    /// The prompt's Add, or its Cancel.
-    pub fn ext_confirm(&mut self, yes: bool) {
-        if yes {
-            self.exts.confirm();
-        } else {
-            self.exts.cancel();
+    /// The store page's bridge spoke (PR 14): `{"kind":"page"}` when it starts or its address changed (it is told
+    /// what is installed), `{"kind":"click"}` when the person pressed the store's own Add or Remove button. The id
+    /// is the one of the tab's address as the shell knows it, never one the page names.
+    fn on_store_bridge(&mut self, tab: &str, context: i64, payload: &str) -> Vec<UiAct> {
+        let kind = serde_json::from_str::<serde_json::Value>(payload)
+            .ok()
+            .and_then(|v| v.get("kind")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        // Only a tab at a store page has the bridge (a word from a page it left is dropped; a store page that is
+        // not answered asks again).
+        if !self.tab_on_store(tab) {
+            return Vec::new();
         }
+        self.store_tabs.insert(tab.to_string(), context);
+        match kind.as_str() {
+            "page" => self.tell_store_page(tab),
+            "click" => {
+                // Only the page in front, with no dialog open already: repeated clicks open one dialog.
+                if self.active() != Some(tab) || self.exts.dialog_open() {
+                    return Vec::new();
+                }
+                let Some(id) = self.store_id_of(tab) else {
+                    return Vec::new();
+                };
+                self.close_ext_popup();
+                if self.exts.has(&id) {
+                    self.exts.ask_remove(&id);
+                } else {
+                    self.exts.install_store(&id);
+                }
+                self.flush_ext();
+                self.follow_overlay(Instant::now());
+                return vec![UiAct::FocusDialog];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Whether `url` is a store page with the bridge (the store is on).
+    fn is_store_url(&self, url: &str) -> bool {
+        self.store
+            .as_ref()
+            .is_some_and(|s| crate::store_page::is_store_page(s, url))
+    }
+
+    /// Whether the tab `tab` is at a store page now (its committed address; before its first commit, the address
+    /// asked for, as for `store_id_of`).
+    fn tab_on_store(&self, tab: &str) -> bool {
+        self.pages.get(tab).is_some_and(|p| {
+            let url = if p.committed.is_empty() {
+                &p.url
+            } else {
+                &p.committed
+            };
+            self.is_store_url(url)
+        })
+    }
+
+    /// Tells the store page in `tab` which extensions are installed: its button reads Add or Remove. Only while
+    /// the tab is at a store page: a context id of a page it left is never used.
+    fn tell_store_page(&mut self, tab: &str) {
+        if !self.tab_on_store(tab) {
+            self.store_tabs.remove(tab);
+            return;
+        }
+        let Some(&context) = self.store_tabs.get(tab) else {
+            return;
+        };
+        let ids: Vec<&str> = self
+            .exts
+            .registry()
+            .entries
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        let js = format!(
+            "globalThis.__fbStore && globalThis.__fbStore({})",
+            serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())
+        );
+        self.web.bridge_reply(tab, context, &js);
+    }
+
+    /// Every store page is told what is installed now (an install or a remove ended).
+    fn tell_store_pages(&mut self) {
+        let tabs: Vec<String> = self.store_tabs.keys().cloned().collect();
+        for tab in tabs {
+            if self.tabs.index_of(&tab).is_some() {
+                self.tell_store_page(&tab);
+            } else {
+                self.store_tabs.remove(&tab);
+            }
+        }
+    }
+
+    /// The dialog's yes ("Add extension", "Remove"), or its Cancel (Escape too).
+    pub fn ext_dialog(&mut self, yes: bool) -> Vec<UiAct> {
+        if !self.exts.dialog_open() {
+            return Vec::new();
+        }
+        if yes {
+            self.exts.dialog_confirm();
+        } else {
+            self.exts.dialog_cancel();
+        }
+        self.flush_ext();
+        self.follow_overlay(Instant::now());
+        if self.exts.dialog_open() {
+            return vec![UiAct::FocusDialog];
+        }
+        if self.exts.is_open() {
+            vec![UiAct::FocusExtensions]
+        } else {
+            vec![UiAct::FocusPage]
+        }
+    }
+
+    /// The tabs whose store page's bridge has spoken (the e2e waits for it).
+    pub fn store_bridged(&self) -> Vec<String> {
+        self.store_tabs.keys().cloned().collect()
+    }
+
+    /// The window's scale (device pixels per logical pixel).
+    pub fn set_ui_scale(&mut self, scale: f32) {
+        self.ui_scale = scale;
+    }
+
+    /// A toolbar popup is open.
+    pub fn ext_popup_open(&self) -> bool {
+        self.ext_popup.is_some()
     }
 
     /// The id of the page's row at `index`.
@@ -1798,7 +2043,7 @@ impl Shell {
         else {
             return Vec::new();
         };
-        self.close_extensions();
+        // As for "Get extensions": the new tab closes the page, with no other tab shown on the way.
         let id = self.new_tab(&url, Place::End, true);
         self.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
@@ -1810,6 +2055,10 @@ impl Shell {
         let Some(button) = self.exts.buttons().into_iter().nth(index) else {
             return Vec::new();
         };
+        // The dialog asks first: no popup opens over it (its still would close the popup at once).
+        if self.exts.dialog_open() {
+            return vec![UiAct::FocusDialog];
+        }
         let reopen = self
             .ext_popup
             .as_ref()
@@ -1826,6 +2075,8 @@ impl Shell {
         self.close_downloads();
         self.close_shield();
         self.close_extensions();
+        // The added bubble points at this button: it ends as the popup opens.
+        self.dismiss_bubble();
         let Some(url) = self.exts.popup_url(&button.id) else {
             log::info!("extensions: the button has no popup (its click event is not reachable)");
             return Vec::new();
@@ -1841,7 +2092,7 @@ impl Shell {
         self.web.open_view(
             &Slot::overlay(&tab),
             &url,
-            popup_under(anchor, self.bounds),
+            popup_under_scaled(anchor, self.bounds, self.ui_scale),
             true,
         );
         Vec::new()
@@ -1914,6 +2165,8 @@ impl Shell {
         if repeat && !repeats(chord) {
             return Vec::new();
         }
+        // A key ends the added bubble, so the page it covers comes back.
+        self.dismiss_bubble();
         // Another chord from the centered bar closes it at once (no fade: the chord's own result shows), and the
         // page takes the keys unless the chord gives them to something else.
         if chord == Chord::Address || self.omni == Omni::Closed {
@@ -2056,6 +2309,13 @@ impl Shell {
             log::error!("the extension: {EXT_TIMEOUT_ERROR}");
             self.ext_state.error = Some(EXT_TIMEOUT_ERROR.to_string());
             self.release_held();
+            changed = true;
+        }
+        if let Some((_, at)) = &self.bubble
+            && now.saturating_duration_since(*at) >= BUBBLE_TIME
+        {
+            self.bubble = None;
+            self.follow_overlay(now);
             changed = true;
         }
         if let Some(at) = self.settle_at
@@ -3023,6 +3283,7 @@ impl Shell {
                         self.settled();
                     }
                     self.flush_ext();
+                    self.exts_changed();
                 }
                 None => self.extension_answered(result),
             },
@@ -3050,8 +3311,14 @@ impl Shell {
                     self.settled();
                 }
                 self.flush_ext();
+                self.exts_changed();
             }
             WebEvent::View { event, .. } => return self.on_popup_event(*event),
+            WebEvent::Bridge {
+                tab,
+                context,
+                payload,
+            } => return self.on_store_bridge(&tab, context, &payload),
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
@@ -3229,6 +3496,14 @@ impl Shell {
                 }
                 _ => {}
             }
+        }
+        // A new document off the store: the store bridge's context of the old one is let go. Its id may name a world
+        // of the new page once the renderer changes (a cross-site move). A new store page's bridge speaks again
+        // with its own context.
+        if let WebEvent::Url { url, .. } = &e
+            && !self.is_store_url(url)
+        {
+            self.store_tabs.remove(&tab);
         }
         // A closed tab's last words are dropped.
         let Some(p) = self.pages.get_mut(&tab) else {
@@ -5136,6 +5411,40 @@ mod tests {
     }
 
     #[test]
+    fn a_toolbar_popup_is_sized_in_logical_pixels_and_kept_inside_the_page() {
+        let page = PhysRect {
+            x: 0,
+            y: 80,
+            w: 2000,
+            h: 1600,
+        };
+        let anchor = PhysRect {
+            x: 1900,
+            y: 10,
+            w: 60,
+            h: 60,
+        };
+        let r = popup_under_scaled(anchor, page, 2.25);
+        assert_eq!((r.w, r.h), (810, 1080));
+        assert_eq!(r.right(), 1960);
+        assert_eq!(
+            popup_under_scaled(anchor, page, 1.0),
+            popup_under(anchor, page)
+        );
+        let small = popup_under_scaled(
+            anchor,
+            PhysRect {
+                x: 0,
+                y: 80,
+                w: 500,
+                h: 300,
+            },
+            2.0,
+        );
+        assert!(small.w <= 500 && small.bottom() <= 380);
+    }
+
+    #[test]
     fn the_popup_rect_stays_inside_the_page() {
         let r = popup_rect(rect(800));
         assert_eq!((r.w, r.h), (POPUP_W, POPUP_H));
@@ -5606,6 +5915,45 @@ mod tests {
     }
 
     #[test]
+    fn get_extensions_never_shows_the_tab_under_the_page_on_its_way_to_the_store() {
+        // Max's flash (PR 14): the page closed first, so the tab under it showed live for a moment.
+        let (s, fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        let first = s.active().unwrap().to_string();
+        s.toggle_extensions();
+        s.still_arrived(&first, s.air.token, Some(vec![1]));
+        let before = fake.calls().len();
+        let seq = s.shown_log().last().map_or(0, |(n, _, _)| *n);
+        s.ext_get();
+        let calls = fake.calls()[before..].to_vec();
+        assert!(
+            !calls
+                .iter()
+                .any(|c| matches!(c, Call::Visible(t, true) if *t == first)),
+            "the old tab showed: {calls:?}"
+        );
+        let store = s.active().unwrap().to_string();
+        assert_ne!(store, first);
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, Call::Visible(t, true) if *t == store))
+                || calls
+                    .iter()
+                    .any(|c| matches!(c, Call::Open { visible: true, .. })),
+            "the store's tab shows: {calls:?}"
+        );
+        // The log the e2e reads says the same.
+        assert!(
+            !s.shown_log()
+                .iter()
+                .any(|(n, t, on)| *n > seq && *on && *t == first)
+        );
+    }
+
+    #[test]
     fn an_e2e_store_with_no_fake_site_has_no_home_and_no_real_store_pages() {
         let real = format!("https://chromewebstore.google.com/detail/x/{STORE_ID}");
         let off_net = StoreSite::test(None);
@@ -5623,45 +5971,86 @@ mod tests {
             StoreSite::real().detail_id(&real).as_deref(),
             Some(STORE_ID)
         );
-        // In the shell: Get extensions opens nothing, a real store page offers nothing.
-        let (s, _fake, seen) = shell();
+        // In the shell: Get extensions opens nothing, and the real store's page gets no bridge.
+        let (s, fake, seen) = shell();
         let mut s = s.with_store(Some(StoreSite::test(None)));
         s.open(&real, rect(800));
         drain(&mut s, &seen);
         assert!(s.ext_get().is_empty());
         assert_eq!(s.tabs().len(), 1);
-        assert!(!s.view().store_add);
-        assert!(s.store_add().is_empty());
+        assert!(fake.bridge().is_some_and(|b| b.script(&real).is_none()));
+        click_store(&mut s);
+        assert!(s.take_ext_jobs().is_empty());
+    }
+
+    /// The store page's bridge says the person clicked its own button.
+    fn click_store(s: &mut Shell) -> Vec<UiAct> {
+        let tab = s.active().unwrap().to_string();
+        s.on_event(WebEvent::Bridge {
+            tab,
+            context: 3,
+            payload: r#"{"kind":"click"}"#.into(),
+        })
     }
 
     #[test]
-    fn a_store_detail_page_offers_add_and_installs_its_id_through_the_prompt() {
-        let (s, _fake, seen) = shell();
+    fn the_stores_own_button_installs_through_one_dialog_and_removes_with_a_question() {
+        let (s, fake, seen) = shell();
         let mut s = s.with_store(Some(StoreSite::real()));
         s.open("https://example.com/", rect(800));
         drain(&mut s, &seen);
-        assert!(!s.view().store_add);
-        assert!(s.store_add().is_empty(), "no store page: nothing");
+        assert!(click_store(&mut s).is_empty(), "no store page: nothing");
         assert!(s.take_ext_jobs().is_empty());
         let page = format!("https://chromewebstore.google.com/detail/dark-reader/{STORE_ID}?hl=en");
         assert!(s.submit_address(&page));
         drain(&mut s, &seen);
-        assert!(s.view().store_add, "the address row offers Add");
-        assert_eq!(s.store_page().as_deref(), Some(STORE_ID));
-        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
-        assert!(s.exts().is_open(), "the extensions page shows the prompt");
-        assert!(s.exts().busy());
+        // The page's bridge starts: it is told what is installed (nothing).
+        let tab = s.active().unwrap().to_string();
+        s.on_event(WebEvent::Bridge {
+            tab: tab.clone(),
+            context: 3,
+            payload: r#"{"kind":"page"}"#.into(),
+        });
+        assert!(fake.calls().iter().any(|c| matches!(
+            c, Call::BridgeReply(t, 3, js) if *t == tab && js.contains("__fbStore([])")
+        )));
+        assert_eq!(click_store(&mut s), vec![UiAct::FocusDialog]);
+        assert!(!s.exts().is_open(), "no jump to the extensions page");
+        assert_eq!(s.view().ext_dialog, Some(DialogView::Getting));
+        assert!(s.overlay_open(), "the dialog covers the page");
         assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(STORE_ID.into())]);
-        // Pressed again while it is under way: no second fetch, and the page says why.
-        assert!(s.store_add().is_empty());
+        // Pressed again and again while it is got ready: one dialog, no second fetch.
+        assert!(click_store(&mut s).is_empty());
+        assert!(click_store(&mut s).is_empty());
         assert!(s.take_ext_jobs().is_empty());
+        assert_eq!(s.exts().stages(), 1);
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
         assert!(
-            s.exts()
-                .message()
-                .is_some_and(|(error, text)| *error && text.contains("under way")),
-            "{:?}",
-            s.exts().message()
+            matches!(s.view().ext_dialog, Some(DialogView::Prompt(ref p)) if p.name == "Probe")
         );
+        assert!(click_store(&mut s).is_empty(), "the prompt is not stacked");
+        // Add extension: it is installed, the dialog closes.
+        assert_eq!(s.ext_dialog(true), vec![UiAct::FocusPage]);
+        assert_eq!(s.view().ext_dialog, None);
+        assert!(matches!(&s.take_ext_jobs()[..], [ExtJob::Commit(_)]));
+        // Once in place the store page reads Remove; a click asks before it removes.
+        let staged = store_staged(STORE_ID);
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{STORE_ID}\1.0"));
+        s.ext_done(ExtDone::Committed(Ok((staged, folder))));
+        assert!(s.exts().has(STORE_ID));
+        assert_eq!(click_store(&mut s), vec![UiAct::FocusDialog]);
+        assert!(
+            matches!(s.view().ext_dialog, Some(DialogView::Remove { ref id, .. }) if id == STORE_ID)
+        );
+        assert!(
+            s.take_ext_jobs()
+                .iter()
+                .all(|j| !matches!(j, ExtJob::Stage(_)))
+        );
+        // Cancel keeps it.
+        assert_eq!(s.ext_dialog(false), vec![UiAct::FocusPage]);
+        assert!(s.exts().has(STORE_ID));
+        assert!(!s.overlay_open(), "the page is live again");
     }
 
     fn store_staged(id: &str) -> fb_ext::install::Staged {
@@ -5678,59 +6067,275 @@ mod tests {
     }
 
     #[test]
-    fn add_on_another_store_page_replaces_a_prompt_left_open_and_keeps_the_same_one() {
-        const OTHER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    fn a_dialog_closed_while_it_is_got_ready_drops_its_extension_unasked() {
         let (s, _fake, seen) = shell();
         let mut s = s.with_store(Some(StoreSite::real()));
-        s.open(
-            &format!("https://chromewebstore.google.com/detail/x/{OTHER}"),
-            rect(800),
-        );
-        drain(&mut s, &seen);
-        s.store_add();
-        assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(OTHER.into())]);
-        s.ext_done(ExtDone::Staged(Ok(store_staged(OTHER))));
-        assert_eq!(s.exts().prompt().map(|p| p.name), Some("Probe".into()));
-        // The person leaves without an answer.
-        s.close_extensions();
-        // Add on the same page again: the prompt that waits is the right one, nothing is fetched.
-        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
-        assert!(s.take_ext_jobs().is_empty());
-        assert!(s.exts().prompt().is_some());
-        s.close_extensions();
-        // Add on another store page: the old prompt goes (its folder too), and this page's id is fetched.
-        assert!(s.submit_address(&format!(
-            "https://chromewebstore.google.com/detail/y/{STORE_ID}"
-        )));
-        drain(&mut s, &seen);
-        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
-        assert_eq!(
-            s.take_ext_jobs(),
-            vec![
-                ExtJob::Discard(PathBuf::from(format!(r"C:\p\extensions\.staging\{OTHER}"))),
-                ExtJob::Stage(STORE_ID.into()),
-            ]
-        );
-        assert!(
-            s.exts().prompt().is_none(),
-            "no prompt of another extension"
-        );
-        assert!(s.exts().busy());
-    }
-
-    #[test]
-    fn with_the_store_off_a_store_page_offers_nothing() {
-        let (mut s, _fake, seen) = shell();
         s.open(
             &format!("https://chromewebstore.google.com/detail/x/{STORE_ID}"),
             rect(800),
         );
         drain(&mut s, &seen);
-        assert!(!s.view().store_add);
-        assert!(s.store_add().is_empty());
-        assert!(s.take_ext_jobs().is_empty());
+        click_store(&mut s);
+        assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(STORE_ID.into())]);
+        s.ext_dialog(false);
+        assert_eq!(s.view().ext_dialog, None);
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
+        assert_eq!(s.view().ext_dialog, None, "no prompt comes back");
+        assert!(s.exts().prompt().is_none());
+        assert_eq!(
+            s.take_ext_jobs(),
+            vec![ExtJob::Discard(PathBuf::from(format!(
+                r"C:\p\extensions\.staging\{STORE_ID}"
+            )))]
+        );
+        // A new click works again.
+        click_store(&mut s);
+        assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(STORE_ID.into())]);
     }
 
+    #[test]
+    fn the_same_version_from_the_store_is_never_asked_again() {
+        let (s, _fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.ext_install(STORE_ID);
+        s.take_ext_jobs();
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
+        s.ext_dialog(true);
+        s.take_ext_jobs();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{STORE_ID}\1.0"));
+        s.ext_done(ExtDone::Committed(Ok((store_staged(STORE_ID), folder))));
+        s.take_ext_jobs();
+        // The page's field again with the same id: fetched, then found to be the same version: no prompt.
+        s.ext_install(STORE_ID);
+        s.take_ext_jobs();
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
+        assert_eq!(s.view().ext_dialog, None);
+        assert!(s.exts().prompt().is_none());
+        assert!(
+            s.exts()
+                .message()
+                .is_some_and(|(e, t)| !*e && t.contains("already installed"))
+        );
+    }
+
+    /// Installs the store's extension `STORE_ID` from the page's field through to the engine: the bubble shows.
+    fn install_to_bubble(s: &mut Shell, seen: &Seen) {
+        s.ext_install(STORE_ID);
+        s.take_ext_jobs();
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
+        s.ext_dialog(true);
+        s.take_ext_jobs();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{STORE_ID}\1.0"));
+        s.ext_done(ExtDone::Committed(Ok((store_staged(STORE_ID), folder))));
+        drain(s, seen);
+        assert!(s.view().ext_bubble.is_some(), "the bubble shows");
+    }
+
+    #[test]
+    fn a_tab_that_comes_to_the_front_under_the_bubble_is_shown_and_the_bubble_goes() {
+        let (mut s, fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        assert!(
+            s.overlay_open(),
+            "the bubble covers the page with its still"
+        );
+        // The extension's welcome page opens in a new tab in front.
+        let welcome = s.new_tab("http://127.0.0.1:1/welcome", Place::End, true);
+        assert_eq!(s.view().ext_bubble, None);
+        assert!(!s.overlay_open());
+        assert!(fake.calls().iter().any(|c| matches!(
+            c,
+            Call::Open { tab, visible: true, .. } if *tab == welcome
+        ) || matches!(c, Call::Visible(t, true) if *t == welcome)));
+    }
+
+    #[test]
+    fn a_click_or_a_key_ends_the_bubble_and_the_page_comes_back() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.dismiss_bubble();
+        assert_eq!(s.view().ext_bubble, None);
+        assert!(!s.overlay_open(), "the page is live again");
+        // A key (Alt+Left, back) ends it too.
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.on_key(&Key::new(vk::LEFT, false, false, true), false);
+        assert_eq!(s.view().ext_bubble, None);
+        assert!(!s.overlay_open());
+    }
+
+    #[test]
+    fn another_overlay_ends_the_bubble() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.toggle_extensions();
+        assert_eq!(
+            s.view().ext_bubble,
+            None,
+            "no catch of clicks over the page"
+        );
+        assert!(s.exts().is_open() && s.overlay_open());
+    }
+
+    #[test]
+    fn a_remove_question_closed_by_a_remove_elsewhere_gives_the_page_back() {
+        let (s, fake, seen) = shell();
+        fake.state.borrow_mut().extension = Some(Ok(probe_ext()));
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open(
+            &format!("https://chromewebstore.google.com/detail/x/{STORE_ID}"),
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.dismiss_bubble();
+        assert_eq!(click_store(&mut s), vec![UiAct::FocusDialog]);
+        assert!(matches!(
+            s.view().ext_dialog,
+            Some(DialogView::Remove { .. })
+        ));
+        assert!(s.overlay_open());
+        // The extension goes another way (its row on the extensions page is not open: the engine's remove alone).
+        let row = s
+            .exts()
+            .registry()
+            .entries
+            .iter()
+            .position(|e| e.id == STORE_ID)
+            .unwrap();
+        // The still was taken: the page is hidden under the question.
+        let tab = s.active().unwrap().to_string();
+        let capture = fake
+            .calls()
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Call::Capture(t, token) if *t == tab => Some(*token),
+                _ => None,
+            })
+            .unwrap();
+        s.on_event(WebEvent::Still {
+            tab: tab.clone(),
+            token: capture,
+            png: None,
+        });
+        let before = fake.calls().len();
+        s.ext_remove(row);
+        drain(&mut s, &seen);
+        assert!(!s.exts().has(STORE_ID));
+        assert_eq!(s.view().ext_dialog, None);
+        assert!(!s.overlay_open());
+        assert!(
+            fake.calls()[before..]
+                .iter()
+                .any(|c| matches!(c, Call::Visible(t, true) if *t == tab)),
+            "the page is shown live again"
+        );
+    }
+
+    #[test]
+    fn a_toolbar_popup_opened_under_the_bubble_stays_open() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        let anchor = PhysRect {
+            x: 700,
+            y: 5,
+            w: 26,
+            h: 26,
+        };
+        assert!(s.ext_action(0, anchor).is_empty());
+        assert!(s.ext_popup().is_some());
+        assert_eq!(s.view().ext_bubble, None, "the button ends the bubble");
+        // The next look at the overlays keeps it.
+        s.follow_overlay(Instant::now());
+        assert!(s.ext_popup().is_some());
+        // With the dialog up, a toolbar button opens no popup: the dialog keeps the keys.
+        s.close_ext_popup();
+        s.ext_install("C:\\x\\ext");
+        assert_eq!(s.ext_action(0, anchor), vec![UiAct::FocusDialog]);
+        assert!(s.ext_popup().is_none());
+    }
+
+    #[test]
+    fn the_install_field_s_dialog_takes_the_keys_and_keeps_them_when_it_changes() {
+        let (s, _fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_extensions();
+        assert_eq!(s.ext_install(STORE_ID), vec![UiAct::FocusDialog]);
+        assert_eq!(s.view().ext_dialog, Some(DialogView::Getting));
+        assert_eq!(
+            s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID)))),
+            vec![UiAct::FocusDialog]
+        );
+        // An empty field opens no dialog.
+        s.ext_dialog(false);
+        assert!(s.ext_install("  ").is_empty());
+    }
+
+    #[test]
+    fn a_tab_that_left_the_store_is_never_told_what_is_installed() {
+        let (s, fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        let page = format!("https://chromewebstore.google.com/detail/x/{STORE_ID}");
+        s.open(&page, rect(800));
+        drain(&mut s, &seen);
+        let tab = s.active().unwrap().to_string();
+        s.on_event(WebEvent::Bridge {
+            tab: tab.clone(),
+            context: 3,
+            payload: r#"{"kind":"page"}"#.into(),
+        });
+        let replies = |fake: &FakeWeb| {
+            fake.calls()
+                .iter()
+                .filter(|c| matches!(c, Call::BridgeReply(..)))
+                .count()
+        };
+        assert_eq!(replies(&fake), 1);
+        // The tab goes to another site: a new document in place.
+        s.on_event(WebEvent::Url {
+            tab: tab.clone(),
+            url: "https://example.com/".into(),
+        });
+        assert!(s.store_bridged().is_empty());
+        s.tell_store_pages();
+        assert_eq!(replies(&fake), 1, "no reply into the new page's worlds");
+        // A word from a page that is not the store's is not taken as the bridge's.
+        s.on_event(WebEvent::Bridge {
+            tab: tab.clone(),
+            context: 3,
+            payload: r#"{"kind":"page"}"#.into(),
+        });
+        assert_eq!(replies(&fake), 1);
+        assert!(s.store_bridged().is_empty());
+    }
+
+    #[test]
+    fn with_the_store_off_a_store_page_offers_nothing() {
+        let (mut s, fake, seen) = shell();
+        s.open(
+            &format!("https://chromewebstore.google.com/detail/x/{STORE_ID}"),
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        assert!(fake.bridge().is_none(), "no bridge at all");
+        assert!(click_store(&mut s).is_empty());
+        assert!(s.take_ext_jobs().is_empty());
+    }
     #[test]
     fn the_first_page_waits_until_the_saved_extensions_are_in_the_engine() {
         let (mut s, fake, seen) = installed_shell(true);
