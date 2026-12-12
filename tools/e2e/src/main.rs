@@ -24,6 +24,9 @@ mod omni;
 mod pages;
 mod pages_nav;
 mod popup_size;
+mod quick;
+mod quick_flicker;
+mod quick_keys;
 mod server;
 mod session;
 mod settings_cog;
@@ -180,6 +183,21 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tabs-nav", tabs::navigate, Needs::Nothing),
     ("omni-bar", omni::bar, Needs::Nothing),
     ("omni-first-open", omni::first_open, Needs::Nothing),
+    ("backdrop-blur", quick::backdrop_blur, Needs::Nothing),
+    ("quick-face-look", quick::face_look, Needs::Nothing),
+    ("quick-bar", quick::bar, Needs::Nothing),
+    ("quick-glow", quick::glow, Needs::Nothing),
+    ("quick-flicker", quick_flicker::flicker, Needs::Nothing),
+    ("quick-tone-cost", quick_flicker::cost, Needs::Nothing),
+    ("quick-send", quick::send, Needs::Nothing),
+    ("quick-pick", quick::pick, Needs::Nothing),
+    ("quick-card", quick::card, Needs::Nothing),
+    ("quick-card-click", quick::card_click, Needs::Nothing),
+    (
+        "quick-page-keys",
+        quick_keys::page_keys,
+        Needs::HiddenDesktop,
+    ),
     ("omni-cover", omni::cover, Needs::Nothing),
     ("tabs-popup", tabs::popup, Needs::Nothing),
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
@@ -221,6 +239,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-caret", term::caret_follow, Needs::Nothing),
     ("settings-cog", settings_cog::cog_page, Needs::Nothing),
     ("settings-term-key", settings_cog::term_key, Needs::Nothing),
+    (
+        "settings-quick-key",
+        settings_cog::quick_key_row,
+        Needs::Nothing,
+    ),
     (
         "settings-term-start",
         settings_cog::term_start,

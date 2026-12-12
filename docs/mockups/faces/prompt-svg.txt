@@ -1,0 +1,8 @@
+Hand-write SVG icons (no image generation) and save them in the current folder. Do not change any other file.
+Make 3 styles x 5 moods = 15 files named <style>-<mood>.svg, styles: pixel, line, blob; moods: happy, thinking, unsure, sad, upset.
+They are tiny status badges shown at 24 to 28 px in the corner of a notification card in a dark UI, so they must read at that size: few bold shapes, no hairlines, optically centered faces, consistent eye height across moods.
+Colors per mood (tile/fill): happy #6fd391, thinking #a98bff, unsure #f0b43c, sad #7fa6ec, upset #ff6a4d. Features in a very dark tint of the same hue (e.g. #0f2016, #170f2b, #2a1d04, #0b1730, #2b0a04).
+- pixel: viewBox 0 0 16 16, a rounded square tile (rx 3.5) in the mood color, a hand-crafted pixel-art face of whole-pixel rects (shape-rendering crispEdges), expressive and charming, eyebrows where they help (thinking: eyes looking up to one side and one raised brow; unsure: crooked mouth; sad: sloped brows and a down mouth; upset: angry V brows and a tight mouth). Use 1 or 2 accent pixels in a lighter tint (blush, a tear, a sweat drop) only if they read at 24 px.
+- line: viewBox 0 0 24 24, a rounded square tile (rx 6) in the mood color, features as round-cap strokes (stroke-width 2) and filled circles for eyes, carefully drawn curves.
+- blob: viewBox 0 0 24 24, a soft squircle tile with a subtle top-left lighter gradient, chunky filled shapes for eyes and mouth (no strokes), friendly and bold.
+Also write preview.html that shows all 15 at 28 px and at 96 px on a #1c1c1b background, with labels. When done, list the files.

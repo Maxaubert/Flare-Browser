@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "LicenseRef-FlareBrowser-Proprietary"
 rust-version = "1.99"
@@ -39,7 +39,7 @@ slint = { version = "=1.18.1", default-features = false, features = ["std", "com
 slint-build = "=1.18.1"
 log = "=0.4.35"
 env_logger = "=0.11.12"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_System_StationsAndDesktops", "Wdk_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Devices_Display", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_System_StationsAndDesktops", "Wdk_System_Threading"] }
 windows = { version = "=0.62.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
 raw-window-handle = "=0.6.2"
 url = "=2.5.9"
@@ -57,6 +57,12 @@ sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
 png = "=0.18.1"
+# JPEG bytes from the engine (the quick bar's page colour, quick_tone.rs) decoded on a worker. The version Slint
+# already pulls in (through image), so no new code ships.
+zune-jpeg = "=0.5.15"
+# A card's markdown read as Slint's StyledText reads it (fb card_body: no link, tag or image the card did not mean).
+# The version Slint already pulls in, default features off as Slint has it.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 # History, bookmarks and downloads (fb-store): SQLite, built from the bundled C source so no system library is
 # needed. Default features off (no statement cache, no wasm build).
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }

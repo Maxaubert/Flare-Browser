@@ -1922,6 +1922,190 @@ Acceptance checks:
   scenarios check the overlay windows' facts).
 - Max: read [arch-split-plan.md](arch-split-plan.md) and say yes, or what to change.
 
+### PR 36: `feat/quick-message`
+
+Base: `feat/term-one-tab`. Max's settled picks of 2026-12-08 (mockups `docs/mockups/2026-12-08-*`). Spec and plan:
+[quick-message.md](quick-message.md); spec section 4.2 has the short form.
+
+Scope:
+- Keys: `Chord::QuickMessage` (Ctrl+Space by default, no repeat). A saved terminal key equal to the quick key falls
+  back to Ctrl+` and the settings page says so once. A focused terminal still gets NUL for Ctrl+Space.
+- Remappable and every page (Max, 2026-12-09, after trying the build: "let it be reamppable", and Ctrl+Space did
+  nothing on komplett.no): the quick key gets a row in the Terminal section's Keys card (`KeyRow`, `quick_prefs.rs`,
+  `settings.json` `quick_message {key}`, the terminal key's rules, the two keys refuse each other). While the window
+  is in front it takes the key from Windows (`fb_win::front_key`, `RegisterHotKey` only while active, never under
+  `--e2e`), and a blur of the bar's field no longer closes it unless another control or app has the keys (the blur
+  guard and watch in `quick_glue.rs`). Root cause (unconfirmed: the e2e passes with the old blur-close too) and what
+  was ruled out: quick-message.md 2.1. The key follows the terminal's focus (`changed term-focused`); a press that
+  comes anyway goes to the terminal's body as typing, and one after another window came to the front does nothing.
+- Settings: `backdrop_prefs.rs`, `settings.json` `overlay_backdrop {search: dim, quick: off}`, a "Backgrounds" card
+  in General. Blur is the still shrunk 4x, three box-blur passes and scaled back (`still_blur.rs`, its own thread),
+  one per still, shared by the cover and the Slint image (`backdrop_glue.rs`); the view waits up to 900 ms for it.
+- Faces and look (`ui/faces.slint`, `ui/faces/*.svg`): happy, excited (three sparkles), sad, lots; the Read all pill.
+- The bar (`ui/quick.slint`, `quick_glue.rs`, `Shell::quick`): unfold, pinch to a dot ("Queued" when the AI is busy
+  or the session is starting), Shift+Enter lines up to 4, Escape and a click outside close it.
+- Sending (`quick_send.rs`, `Panel::send_text`, `send_enter`): one bracketed paste, Enter 80 ms later; the gates (a
+  ready tab, a live Claude Code session in it, bracketed paste on, no menu waiting); no session starts `claude` hidden
+  and holds the text up to 15 s; refusals are sad cards ("Claude is not running" with Start Claude, "Claude is not
+  connected" and "Claude is waiting for you" with Open terminal). Live: the helper's MCP server sends `session` (its
+  `FB_TERM_ID` and pid) at its start, and the app watches that process by its handle (`fb_win::proc_watch`).
+  Under `--e2e` only the test's own start command starts, never a real tool.
+- Agent and model pickers (Max, 2026-12-09, mockup `2026-12-09-agent-model-picker.html`; quick-message.md 2.7): the
+  agent's icon on the left (Alt+A), the model's chip next to send (Ctrl+M), plain drop-up menus with a check. Another
+  agent restarts the terminal with it (a line with Undo first); a model change types `/model` for Claude and restarts
+  Codex (`-m`) and Antigravity (`--continue --model`). Codex, Antigravity and a custom agent (settings, Terminal,
+  "Quick message agent") take texts by paste and Enter, with a "replies in the terminal" card. Picks saved in
+  `settings.json` `quick_message`. `quick_agent.rs`, `quick_picker.rs`; e2e `quick-pick`. Review of PR 52
+  (2026-12-10): a restart keeps the old tab until the new agent took the text and goes back to it when the start
+  fails ("X did not start"); hookless agents settle 1.5 s and a known start prompt holds the text; a `/model` line
+  waits for a running turn's end; held lines never carry over to another agent; command lines are read with
+  PowerShell's quoting. Open: real Codex and Antigravity start screens, `/model` in a real Claude Code.
+- Helper: `show_card` (always listed, pre-allowed, quiet), the bar's rule in the prompt hook's note (the prompt hook
+  sends a key of the prompt; `BarSends` matches it), the stop hook's stdin read and fallback card, `PreToolUse` and
+  `PostToolUse` on `AskUserQuestion`, `Notification` and `PermissionRequest` hooks.
+- The corner card (`card_glue.rs`, `card_body.rs`, `ui/card.slint`): gist, full with a reply field, question with
+  keycap picks and Other, notices.
+- After Max's second try (2026-12-09: "dont have a x to close button ... disappear automatically after 15 seconds and
+  clicking it makes it disappear ... make that length adjustable or turn it off ... the open animation doesnt look
+  nice ... id like it to be more responsive"): no close button on any card; a click on a card that is not on a button
+  closes it (not the full reply); a reply goes after the time on the settings page's new "Quick message" card (Off,
+  5, 10, 15, 30, 60 s; default 15 s; `settings.json` `quick_message.card_close_s`, any whole 0 to 600 by hand), the
+  time stopping while the pointer is over the card. Only cards that wait for an answer (`CardModel::waits`: a question,
+  a refused send, "Claude needs you") skip the time; every reply goes, also one with a button. The card rises 10 px
+  and fades in (180 ms, ease-out) and fades out (120 ms) by its window's alpha (layered once and for good, so no
+  style change around a motion), and its window is made ahead a second after the start. The bar waits 40 % open
+  under the still's cover and unfolds the rest in 150 ms from the frame the cover goes (it played under the cover).
+  The bar's time to its first seen frame did not improve (bound by the still); the card's did (about 55 to 5 ms).
+  Times in quick-message.md 2.6.
+- Replaced after Max's fourth try (2026-12-09: "not time based but you remove them by clicking them or clicking
+  something on the site otherwise assume the user is reading the message" and "the names in the tables could be links
+  and it would open the page in the tab that im currently in, and the message should not disappear"): no card goes by
+  time any more. The "Quick message" settings card, `quick_message.card_close_s` (an older file's value is ignored)
+  and `CardModel::waits` are gone. A card goes on a click on it (not a link or a button) or a click in the main window,
+  the page or the chrome (a question stays on that one). Links: `card_body` keeps markdown links, `<...>` and bare
+  addresses to `http`/`https` pages (`link_target`: the address field's rule; any other scheme shows its words), in the
+  verdict, the gist table's cells (a cell with a link is one link, `CellText`: link colour, hand cursor, underline on
+  hover) and the full reply's text and tables. A click opens the page in the front tab (`Shell::helper_navigate`,
+  checked again) and the card stays. `StyledText` takes every click in its box, so a click on a reply's words that is no
+  link is told apart after the fact (a release pending until Slint's callbacks ran: a link, a button or an option claims
+  it). `show_card`'s description asks for linked names; a link's address does not count toward a cell's 40 or the
+  verdict's 240 characters and is never cut (`card_body::cut_words`, at most 512 bytes, one per cell, four per verdict).
+  After the review of 2026-12-09: the host a link opens always shows (after its words in running text, "Opens host"
+  at the card's top left over a cell); every `[` `]` the card did not write is escaped and the result is read by
+  pulldown-cmark as `StyledText` reads it (any HTML, image or refused link: plain words); the scans are bounded; a
+  kept link is written with its parsed address and a dropped one as `https\://`; the raw cut drops a link it runs
+  through; a notice's text has no links; a cell's link takes clicks on its words only; the page click also counts
+  Windows' "pressed since" bit, so a tap between two ticks closes the card.
+- After Max's third try (2026-12-09: "it still has the issue where ctrl space has a startup time ... animate the
+  opposite way of how it closes so expanding out, and also make sure ctrl space closes the bar as well as opening
+  it"): the bar is a window of its own over the live page (`quick_window.rs`, `QuickWindow` in `ui/quick.slint`),
+  made ahead: an invisible Slint window (layered at alpha 1) holds the keys, and a pointer-through layered window it
+  owns shows its snapshots with their alpha. No still for Off and Dim; Dim is a dark layered window
+  (`fb_win::dim_window`); Blur and Both still blur the still, which comes under the bar after it shows
+  (`Shell::set_quick_still`). The first frame is on the screen 2 to 13 ms after the key, every open (was 100 to 230).
+  It opens by a dot that expands to the pill (200 ms, ease-out, stepped by Rust), a cancel plays that backward
+  (160 ms), and its key toggles it (`UiAct::CloseQuick` replaces `RefocusQuick`; the hot key, kept while the bar's
+  window is in front by `front_key::install_companion`, and the field's forwarded chords). quick-message.md 2.1,
+  2.2, 2.6 and 4.
+- Its review (2026-12-09): only the pill takes the pointer (the window's shape, `SetWindowRgn`; empty once it goes);
+  the hidden window goes with the page area so it has that monitor's scale, and an open with another scale waits for
+  it (at most 150 ms); the open bar follows page area changes with no window move (50 ms tick) and hides with a
+  minimised window; its focus is read from its own window procedure (winit sent it no `Focused` on the hidden
+  desktop, so the blur guard had never run there; on a screen it is the first by-hand check); take-backs count from 0 after 3 s; the main window's Slint focus leaves its controls at each open;
+  the corner card stays under the bar; a key before the window is styled plays the whole open; a reopen from a cancel
+  does not flash the dot. Not changed: the main window's frame going inactive while the bar has the keys (to check by
+  eye). e2e: the shape, the scale, a resize while open, the card's order; `quick-page-keys` adds a click outside by
+  Windows' activation and an open from the address field with Blur.
+- The send dot (Max's pick of 2026-12-09, variant 5 "Pulsing rainbow dot" of
+  `docs/mockups/2026-12-09-send-indicator.html`; `quick_dot.rs`): after Enter the pinch hands its lit dot at 60 % to a
+  dot in the work glow's colours that turns and breathes in a pointer-through layered window of its own (drawn in
+  Rust: no conic gradient or blur in the software renderer). It waits until Claude starts: the first helper request
+  that is not quiet bursts it into the glow (fades with the glow off), a card takes it to the card's bottom-left
+  corner, the turn's end with no card or 60 s fades it, a new open of the bar takes it at once. A text queued behind
+  a running turn arms its dot only when its own prompt starts a turn. Still and gone at once without animation
+  effects. quick-message.md 2.2 "After the send". e2e: `quick-send`'s dot part (`card` `tabs`, `quick-dot-wait`).
+  Review fixes: the card's raise over the glow leaves the dot out and raises it again, so the dot glides in above the
+  card; an ending before the hand-over is kept and played once the dot comes; an idle notice's card comes before the
+  fade; the burst is raised over the glow; the dot's window is made before the hand-over (no window, no hand-over);
+  about 30 frames a second while it only waits, none minimised, a still dot put once. Not done: tying the dot (and the
+  glow) to the session it was sent to (the helper's requests carry no tab). e2e adds quiet requests, the idle notice,
+  an early action, a queued text, `motion-reduce` and a refused send.
+- E2E: `quick-face-look`, `backdrop-blur`, `quick-bar`, `quick-send` (a Node stand-in for the AI tool),
+  `quick-card`, `quick-page-keys` (hidden desktop: keys posted into the engine's window on a page that traps every Ctrl
+  key, a frame from another site, the posted hot key, a click on the terminal's body that syncs the key away and the
+  key from Windows reaching the shell as typed, a remapped key) and `settings-quick-key`; a hidden terminal's change
+  now writes the e2e state (`Panel::state_key`).
+
+Changes from the spec (each is in the commits):
+- The ring is SVG corner arcs and two-colour strips: the software renderer drew only the first part of a gradient
+  with more than two stops. No burst ring after the pinch. A refused send fades instead of pinching. Ctrl+Space on an
+  open bar closes it (`CloseQuick`; until Max's third try it gave the field the keys back, `RefocusQuick`).
+- The Read all fill is solid #8f73ff with a plain gloss bar (no gradient in a rounded box); the excited face's glow is
+  a second, larger star at low opacity; the sparkles grow and fade but do not rotate. The look test is an e2e-only panel.
+- The card window is opaque with Windows' 8 px round corners (the software renderer presents with no alpha); no outer
+  glow, no DWM border. No x (Max, 2026-12-09): a click on the card closes it. A click on the page is read from the left button's state on the
+  50 ms tick (the page's own focus event would close new cards). Only the first question shows; picks work for one
+  single-choice question with under 9 options, once per card, and only once the picker's keys are confirmed on a live
+  Claude Code (`PICKER_KEYS_CONFIRMED`, false for now: the card shows Open terminal only). No card goes by time
+  (2026-12-09, fourth try).
+- Extra hooks: `PostToolUse` on `AskUserQuestion` ends the wait; `PermissionRequest` sets it at once (the permission
+  notification comes about 6 s later). An idle prompt only ends a wait, with no card. Escape in the terminal ends one.
+- The fallback card also has a verdict (the message's second line); bodies keep their lines (`clean_body`).
+
+Tests:
+- Unit: the keymap, `term_prefs` fallback, `backdrop_prefs`, `still_blur` (6), the shell's quick states (fake
+  backend), `quick_send` (the gates, the hold, the paste bytes), helper (`show_card`'s checks and caps, the pipe fit,
+  the note rule, `BarSends`, the hooks' requests and silent stdout, bounded stdin reads, the transcript tail),
+  `quick_glue` (cards, the bar's turn, the wait), `card_body` (7), `card_glue` (place, size, picks, modes).
+- E2E, headless: `quick-bar` (four background shots, lines, Escape, a click outside, a send with no session),
+  `quick-send` (no session: the stand-in starts hidden, the text is held, then read as `ESC[200~text ESC[201~` and a
+  separate CR; a second text at once; a bare shell gets the card and nothing; a prompt with bracketed paste on and no
+  session gets "not connected" and nothing), `quick-card` (gist at the corner over the live page, Read all at most
+  70 % high, a page click, a question card with no picks while its keys are unconfirmed, the waiting refusal, a reply
+  from the full card, the notice and its button), `quick-card-click` (an older file's 1 s is ignored: a reply comes in
+  and stays past it; a click in the main window closes it with its fade before its window hides; a click on a reply,
+  a question and a permission notice closes them, a question stays on a page click, its wait kept; the window made
+  ahead and layered for good; real pointer clicks into the card's window: Read all and an option keep it, its text or
+  a question's header close it; a click on the verdict's link and on a table cell's link each open their page in the
+  front tab, no new tab, the card kept; a `javascript:` or `file:` link opens nothing; a link in the full reply opens
+  and the full card stays (its focus loss is not driven: the e2e's card window never takes the keys); a click on the
+  verdict's words closes it; the same through posted mouse messages, so winit and the window's hook run, and a
+  notice's address opens nothing; the page click through the tick's own decision, `page-tick`). The
+  stand-ins start the build's own `--helper-mcp`. Unit: `quick_prefs` (an old card time ignored and kept by a save),
+  `card_body` (links in text and tables, a `|` in an address, refused schemes, escaping, bare addresses, the cut and
+  its second pass, CommonMark forms checked by pulldown-cmark, the host shown, long lines, the raw cut), `card_glue`
+  (the risen box, the motion curves, no close button, no time left, a click in the main window, a press between two
+  ticks, a link's click claimed), helper (`show_card` keeps links, a second check gives the same card), `quick_stamps`.
+
+Known gaps:
+- The registered hot key is not driven end to end: its plan, `combo_of`, `RegisterHotKey` with its flags on a
+  message-only test window (Ctrl+Alt+Shift+F24) and the drop on deactivation are unit tested, the e2e posts
+  `WM_HOTKEY`. That Windows delivers it ahead of a focused page is proven only by Max's manual check on komplett.no.
+  The komplett.no cause is unconfirmed: `quick-page-keys` passes with the old blur-close put back (2026-12-09).
+  Through the engine's hook a page still gets the `keypress` of the key (not its `keydown`).
+- Nothing was checked against a real Claude Code: the paste and Enter timing, the prompt field for a queued or
+  collapsed paste, `last_assistant_message`, whether `PermissionRequest` fires for `AskUserQuestion`, `idle_prompt`
+  after an interrupt, and the picker's keys (a digit, Other's digit then text then Enter).
+- Bracketed paste on does not prove an AI tool runs: bash and zsh (WSL, ssh, Git Bash) turn it on too. Fixed after
+  review: the helper's MCP server process is the second signal (see Sending). It is tested with stand-ins only; a real
+  Claude Code whose MCP server does not start makes the bar refuse ("not connected"), never write into a shell.
+- The card's on-screen paths ran only under `--e2e` (parked): its place on screen, the round corners, the
+  no-activate toggle and Read all's activation, the full card's close on focus loss, the left-button poll (the e2e
+  calls its handler; a tap under 50 ms is missed) and the raise above the glow windows. The hover pause of the gist's
+  20 s is off under the e2e.
+- A wait lasts until the turn's stop after an answered permission prompt (or Escape, the next prompt, an idle prompt,
+  the shell's end); sends in that time are refused. A question card stays after Escape or the shell's end, and a card
+  with a button after its prompt is answered, until its x or the next card. An interrupted turn's "Queued" ends at
+  Escape in the terminal or Claude's idle notification.
+- Pages lose Ctrl+Space (some editors' autocomplete, the IME toggle on CJK layouts). The blur strength is fixed (about
+  10 device px) whatever the scale. Sessions started before this build lack `show_card` until restarted (the stop
+  hook's card covers them).
+- `quick-send` needs Node on PATH (its stand-in; the CI's Windows image has it).
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite.
+- Max: Ctrl+Space on a page, a message to Claude, the card in the corner; say if the look and the timing stand.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
@@ -1963,6 +2147,9 @@ Acceptance checks:
   modules in fb-term, most of fb-theme): wire them or cut them in a later PR.
 - PR 33: the updated [arch-split-plan.md](arch-split-plan.md) (issue #44): approve the order (C1, C2, then the shell
   split, then `url.rs`), say whether the `Ctl` groups (D1, `E2eFacts` first) are wanted, and when to start.
+- PR 36: whether Ctrl+Space may be taken from pages (editors, the CJK IME toggle); the opaque card on light pages; the
+  card's 20 s and the 900 ms blur wait; the live check of Claude Code's picker keys (docs/quick-message.md 2.3), by
+  hand, before question cards may pick.
 
 - Ad-block cost: ~0.27 ms per request on loopback; 10%-of-load rule replaced by 1 ms/request budget; narrowing the filter by resource kind would lose pixel/image ad blocking; Max to confirm. (Measured again 2026-12-05 with the new `adblock-perf`: 0.24 ms per request, median of 3 runs.)
 

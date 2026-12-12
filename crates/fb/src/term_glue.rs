@@ -52,6 +52,9 @@ pub struct TermUi {
     /// The settings page is waiting for a new terminal key (PR 28), and its line under the key.
     pub recording: bool,
     pub key_note: Option<(String, bool)>,
+    /// The saved key was refused at the start (Ctrl+Space, taken by the quick message bar since): the line the
+    /// Terminal section shows the first time it is opened.
+    pub refused_note: Option<String>,
     /// A failed save of what new tabs start with: the line under "Start with" (review of PR 28, 10).
     pub start_note: Option<String>,
     /// The command field's text is not written yet: it is saved a moment after the last keystroke, on Enter, and
@@ -60,6 +63,8 @@ pub struct TermUi {
     custom_save: slint::Timer,
     /// The panel was made at launch, hidden (PR 30), for the e2e.
     pub prestarted: bool,
+    /// What the e2e state last said of a hidden panel's tab ([`crate::term::Panel::state_key`]).
+    hidden_key: u64,
 }
 
 /// How long the command field rests before its text is written to `settings.json`.
@@ -104,8 +109,14 @@ impl TermUi {
     pub fn new(profile: &Path) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
         let dock = read_settings(&settings_file);
-        let prefs = crate::term_prefs::read(&settings_file);
+        let (prefs, refused) = crate::term_prefs::read_noting(&settings_file);
         fb_tabs::keymap::set_terminal_key(prefs.key);
+        // A saved key the browser took since (Ctrl+Space): Ctrl+` is saved in its place, so the page says it once.
+        let refused_note = refused.inspect(|_| {
+            if let Err(e) = crate::term_prefs::save(&settings_file, &prefs) {
+                log::warn!("the terminal's settings: {e}");
+            }
+        });
         Self {
             panel: None,
             dock,
@@ -122,10 +133,12 @@ impl TermUi {
             prefs,
             recording: false,
             key_note: None,
+            refused_note,
             start_note: None,
             custom_unsaved: false,
             custom_save: slint::Timer::default(),
             prestarted: false,
+            hidden_key: 0,
         }
     }
 }
@@ -233,6 +246,11 @@ impl Ctl {
             .term
             .recording
             .then(|| ("Press the new keys. Esc cancels.".to_string(), false));
+        if on {
+            // One wait at a time: the quick message key's stops.
+            self.quick_keys.recording = false;
+            self.quick_keys.key_note = None;
+        }
         self.sync();
     }
 
@@ -303,9 +321,14 @@ impl Ctl {
     }
 
     /// The panel, its first tab, the helper and the timer, made once: at the first open, or at launch in the
-    /// background ([`Ctl::prestart_terminal`]). `body` is the body's size in device pixels the first tab's grid
-    /// takes (None: the open sizes it).
-    fn make_terminal(&mut self, app: &AppWindow, body: Option<(u32, u32)>) {
+    /// background ([`Ctl::prestart_terminal`]), or hidden by the quick message bar. `body` is the body's size in device
+    /// pixels the first tab's grid takes (None: the open sizes it); `start` what the first tab types first.
+    fn make_terminal(
+        &mut self,
+        app: &AppWindow,
+        body: Option<(u32, u32)>,
+        start: Option<crate::term::StartCmd>,
+    ) {
         let t0 = Instant::now();
         // The helper first: the first shell gets its environment.
         self.helper.start();
@@ -313,7 +336,7 @@ impl Ctl {
         if let Some((w, h)) = body {
             panel.set_body(w, h);
         }
-        if let Err(e) = panel.new_tab(self.term.prefs.start_cmd()) {
+        if let Err(e) = panel.new_tab(start) {
             log::warn!("the terminal: {e}");
         }
         self.term.panel = Some(panel);
@@ -330,11 +353,35 @@ impl Ctl {
     /// hidden, so the tool is up when the panel first opens. The shell only starts nothing (spec 10.1, lever 5). The
     /// panel stays closed: nothing is placed, nothing takes the keys, no window is made.
     pub(crate) fn prestart_terminal(&mut self) {
-        if self.term.panel.is_some() || self.term.prefs.start_cmd().is_none() || self.ending {
+        if self.term.panel.is_some() || self.ending {
             return;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(start) = self.term.prefs.start_cmd() else {
             return;
+        };
+        if self.start_terminal_hidden(start) {
+            self.term.prestarted = true;
+            self.write_state();
+        }
+    }
+
+    /// A tab that types `start` first, made with the panel hidden: the panel too when there is none yet (sized as it
+    /// would open), else a new tab in front (the panel's tabs all ended). Nothing is placed, nothing takes the keys.
+    /// The quick message bar's send with no session (docs/quick-message.md 2.1). False when nothing could start.
+    pub(crate) fn start_terminal_hidden(&mut self, start: crate::term::StartCmd) -> bool {
+        if self.ending {
+            return false;
+        }
+        if let Some(panel) = self.term.panel.as_mut() {
+            if let Err(e) = panel.new_tab(Some(start)) {
+                log::warn!("the terminal: {e}");
+                return false;
+            }
+            self.set_tick_rate();
+            return true;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return false;
         };
         let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
         let (lw, lh) = self.term.dock.body_when_open(area);
@@ -344,10 +391,9 @@ impl Ctl {
             (lh * scale).round().max(0.0) as u32,
         );
         log::info!("the terminal starts in the background ({body:?} device px)");
-        self.make_terminal(&app, Some(body));
-        self.term.prestarted = true;
+        self.make_terminal(&app, Some(body), Some(start));
         self.set_tick_rate();
-        self.write_state();
+        self.term.panel.as_ref().is_some_and(|p| !p.tabs.is_empty())
     }
 
     fn show_terminal(&mut self) {
@@ -355,7 +401,8 @@ impl Ctl {
             return;
         };
         if self.term.panel.is_none() {
-            self.make_terminal(&app, None);
+            let start = self.term.prefs.start_cmd();
+            self.make_terminal(&app, None, start);
         } else if self.term.panel.as_ref().is_some_and(|p| p.tabs.is_empty())
             && let Some(p) = self.term.panel.as_mut()
             && let Err(e) = p.new_tab(self.term.prefs.start_cmd())
@@ -373,14 +420,15 @@ impl Ctl {
     }
 
     /// The timer runs fast while the panel shows or something is due (a settings write, the e2e state, the
-    /// detached window's styles), else slowly.
-    fn set_tick_rate(&self) {
+    /// detached window's styles, a quick message held until its session is ready), else slowly.
+    pub(crate) fn set_tick_rate(&self) {
         let Some(timer) = self.term.timer.as_ref() else {
             return;
         };
         let fast = self.term.dock.open
             || self.term.settings_due.is_some()
             || self.term.state_owed
+            || self.quick.holding()
             || (self.term.window.is_some() && !self.term.window_styled);
         let want = if fast { TICK } else { IDLE_TICK };
         if timer.interval() != want {
@@ -618,6 +666,8 @@ impl Ctl {
     /// the magnifiers' caret follows the cursor.
     pub(crate) fn term_tick(&mut self) {
         self.term_tick_inner();
+        // A quick message held until its session is ready goes now, or gives up (its loading cover was looked at).
+        self.quick_hold_tick();
         self.sync_caret();
     }
 
@@ -634,6 +684,26 @@ impl Ctl {
             return;
         };
         let mut changed = panel.drop_ended();
+        // The quick message bar's agents with no hooks: found once up, forgotten once ended.
+        if panel.watch_agents(&self.picker.prefs.custom, now) {
+            changed = true;
+            // An open bar shows what runs now: its icon and its restart line (at the next turn of the loop: the panel
+            // is borrowed).
+            if self.qwin.shown {
+                slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                    with_ctl(Ctl::sync_picker);
+                });
+            }
+        }
+        if changed && panel.tabs.is_empty() {
+            // The session ended with its shell: no turn of it runs any more, and no menu of it waits.
+            self.helper.turn_on = false;
+            self.quick.session_ended();
+            // A send dot that waits for that session fades (at the next turn of the loop: the panel is borrowed).
+            slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                with_ctl(Ctl::quick_dot_turn_over);
+            });
+        }
         // A tab waiting for its tool (PR 30): its cover goes once the tool drew (looked at hidden too, at the slow rate).
         if panel.any_loading() && panel.loading_tick(now) {
             changed = true;
@@ -661,6 +731,15 @@ impl Ctl {
             ),
         };
         let showing = self.term.dock.open;
+        // Nothing paints a hidden panel, so under the e2e its tab's change (a hidden session's output, the quick
+        // message's send) is looked for here: the state the runner reads follows it.
+        if !showing && self.hook.is_some() {
+            let key = panel.state_key();
+            if self.term.hidden_key != key {
+                self.term.hidden_key = key;
+                changed = true;
+            }
+        }
         if showing && panel.find_tick(now) {
             changed = true;
         }
@@ -771,6 +850,16 @@ impl Ctl {
         if taken {
             // A key opens the caret hold's window: its echo holds the caret on the line being typed.
             self.term.caret.follower.on_key(crate::term_caret::now_ms());
+            if text == "\u{1b}" && !ctrl && !shift && !alt {
+                // Escape closes the AI's menu or stops its turn (no stop hook comes then): the quick bar sends again.
+                self.quick.escaped();
+                // Nor is a send after it "Queued" behind a turn that no longer runs.
+                self.helper.turn_on = false;
+                // A send dot that waits for that turn fades (at the next turn of the loop: the panel is borrowed).
+                slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                    crate::with_ctl(Ctl::quick_dot_turn_over);
+                });
+            }
         }
         if panel.find_open && !was_find {
             match self.term.window.as_ref() {
@@ -885,6 +974,8 @@ impl Ctl {
 
     /// The quit: every shell ends (within a limit), the detached window goes, the dock is written.
     pub(crate) fn close_terminal(&mut self) {
+        // The quick message bar's custom agent, if its last edit waits to be written.
+        self.flush_custom_agent();
         if self.term.custom_unsaved {
             let _ = self.save_term_prefs();
         }

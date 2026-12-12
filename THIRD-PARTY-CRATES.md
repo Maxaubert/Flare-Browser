@@ -4637,7 +4637,7 @@ Used by:
 - serde 1.0.229 (https://github.com/serde-rs/serde)
 - serde_core 1.0.229 (https://github.com/serde-rs/serde)
 - serde_derive 1.0.229 (https://github.com/serde-rs/serde)
-- serde_json 1.0.154 (https://github.com/serde-rs/json)
+- serde_json 1.0.157 (https://github.com/serde-rs/json)
 - smol_str 0.2.2 (https://github.com/rust-analyzer/smol_str)
 - smol_str 0.3.7 (https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str)
 - spin_on 0.1.1

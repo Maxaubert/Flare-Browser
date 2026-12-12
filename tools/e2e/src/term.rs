@@ -1434,8 +1434,15 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         .and_then(|v| v["result"]["tools"].as_array().cloned())
         .unwrap_or_default();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    if names.len() != 13
-        || names[..4] != ["current_page", "list_tabs", "screenshot", "snapshot"]
+    if names.len() != 14
+        || names[..5]
+            != [
+                "current_page",
+                "list_tabs",
+                "screenshot",
+                "snapshot",
+                "show_card",
+            ]
         || ![
             "navigate",
             "open_tab",
@@ -1600,7 +1607,15 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         .iter()
         .filter_map(|t| t["name"].as_str().map(str::to_string))
         .collect();
-    if names != ["current_page", "list_tabs", "screenshot", "snapshot"] {
+    if names
+        != [
+            "current_page",
+            "list_tabs",
+            "screenshot",
+            "snapshot",
+            "show_card",
+        ]
+    {
         return Err(format!("tools/list with actions off: {names:?}"));
     }
     for id in [3, 4] {
@@ -1624,7 +1639,7 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("a refused action moved the browser: {}", s["url"]));
     }
     println!(
-        "  actions: on by default (12 tools; file: and javascript: refused); off in settings.json: 4 tools, actions refused"
+        "  actions: on by default (14 tools; file: and javascript: refused); off in settings.json: 5 tools, actions refused"
     );
     run.quit()
 }
@@ -1977,11 +1992,11 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
         .get(&3)
         .and_then(|v| v["result"]["tools"].as_array().map(Vec::len))
         .unwrap_or(0);
-    if n != 4 {
+    if n != 5 {
         return Err(format!("tools/list after the switch: {n} tools"));
     }
     println!(
-        "  the settings page's switch: saved, the prompt written again, actions refused, 4 tools"
+        "  the settings page's switch: saved, the prompt written again, actions refused, 5 tools"
     );
     run.quit()
 }

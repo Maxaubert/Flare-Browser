@@ -17,9 +17,13 @@ import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settin
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { OmniBar } from "omni.slint";
+import { FaceLook } from "faces.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
+export { CardWindow, CardRow, CardCell, CardOption, CardBlock } from "card.slint";
+export { QuickWindow, PickRow } from "quick.slint";
+export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
 
 // Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
@@ -193,6 +197,7 @@ export component AppWindow inherits Window {
     callback omni-picked(int);
     // The centered bar's field lost the keys while it was open.
     callback omni-blurred();
+    // The quick message bar (Ctrl+Space) is drawn in a window of its own (`QuickWindow`, `quick_window.rs`).
     // The history page.
     in property <bool> history-open;
     in property <[HistRow]> history-rows;
@@ -268,6 +273,24 @@ export component AppWindow inherits Window {
     callback start-picked(int);
     callback command-edited(string);
     callback command-done(string);
+    // The quick message bar's custom agent (settings, Terminal; `quick_picker.rs`).
+    in-out property <string> custom-name;
+    in-out property <string> custom-letter;
+    in property <string> custom-letter-shown: "?";
+    in-out property <string> custom-command;
+    in-out property <string> custom-models;
+    in property <int> custom-how;
+    in-out property <string> custom-template: "--model {model}";
+    in property <string> custom-example;
+    in property <string> custom-note;
+    callback custom-edited(string, string);
+    callback custom-how-picked(int);
+    // The Backgrounds card (General): see SettingsPage. `search-backdrop` also drives the centered address bar.
+    in property <int> search-backdrop: 1;
+    in property <int> quick-backdrop: 0;
+    in property <string> backdrop-note;
+    callback search-backdrop-picked(int);
+    callback quick-backdrop-picked(int);
     // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the title
     // bar's cog.
     callback settings-section(int);
@@ -277,6 +300,18 @@ export component AppWindow inherits Window {
     out property <length> key-change-y: settings.change-y;
     out property <length> key-change-w: settings.change-w;
     out property <length> key-change-h: settings.change-h;
+    // The quick message bar's key on the settings page (see SettingsPage), and its Change button for the e2e.
+    in property <string> quick-key-label: "Ctrl+Space";
+    in property <bool> quick-key-default: true;
+    in property <bool> quick-key-recording;
+    in property <string> quick-key-note;
+    in property <bool> quick-key-note-error;
+    callback quick-key-record(bool);
+    callback quick-key-reset();
+    out property <length> quick-change-x: settings.quick-change-x;
+    out property <length> quick-change-y: settings.quick-change-y;
+    out property <length> quick-change-w: settings.quick-change-w;
+    out property <length> quick-change-h: settings.quick-change-h;
     in property <[ExtRowItem]> ext-rows;
     in property <string> ext-message;
     in property <bool> ext-message-error;
@@ -461,6 +496,9 @@ export component AppWindow inherits Window {
     in property <length> split-box-h;
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
+    // No still's cover is over the page area (`still_cover`): what the window draws there can be seen. The quick bar's
+    // unfold plays from then (under the cover it waits part way open), so none of its motion is lost under the cover.
+    in property <bool> page-bare: true;
     in property <image> still;
     in property <bool> has-still;
     // Counts the redraws of the page area asked for after the view hid (PR 15).
@@ -520,6 +558,12 @@ export component AppWindow inherits Window {
     out property <int> term-body-h: round(term.body-h / 1phx);
     // Only a docked panel holds the main window's keys: once detached, its hidden body never does.
     out property <bool> term-focused: root.term-docked && (term.has-focus || term.find-focused);
+    // The docked panel's body has the keys (not its find field): a key handed to the terminal goes to its shell.
+    out property <bool> term-body-focused: root.term-docked && term.has-focus;
+    // The terminal took the keys or gave them up (a click, Tab, the find field): the quick message key Windows hands
+    // the window follows (`quick_key_glue`).
+    callback term-focus-changed();
+    changed term-focused => { root.term-focus-changed(); }
     // The program in the docked panel's tab in front owns the mouse (PR 18).
     in property <bool> term-mouse-owned;
     // The docked panel's close button (logical pixels, window coordinates) and the header's right end, for the e2e.
@@ -964,10 +1008,33 @@ export component AppWindow inherits Window {
                         term-command <=> root.term-command;
                         key-record(on) => { root.key-record(on); }
                         key-reset => { root.key-reset(); }
+                        quick-key: root.quick-key-label;
+                        quick-key-default: root.quick-key-default;
+                        quick-recording: root.quick-key-recording;
+                        quick-key-note: root.quick-key-note;
+                        quick-key-note-error: root.quick-key-note-error;
+                        quick-key-record(on) => { root.quick-key-record(on); }
+                        quick-key-reset => { root.quick-key-reset(); }
                         start-picked(i) => { root.start-picked(i); }
                         command-edited(t) => { root.command-edited(t); }
                         command-done(t) => { root.command-done(t); }
                         start-note: root.start-note;
+                        custom-name <=> root.custom-name;
+                        custom-letter <=> root.custom-letter;
+                        custom-letter-shown: root.custom-letter-shown;
+                        custom-command <=> root.custom-command;
+                        custom-models <=> root.custom-models;
+                        custom-how: root.custom-how;
+                        custom-template <=> root.custom-template;
+                        custom-example: root.custom-example;
+                        custom-note: root.custom-note;
+                        custom-edited(f, t) => { root.custom-edited(f, t); }
+                        custom-how-picked(i) => { root.custom-how-picked(i); }
+                        search-backdrop: root.search-backdrop;
+                        quick-backdrop: root.quick-backdrop;
+                        backdrop-note: root.backdrop-note;
+                        search-backdrop-picked(i) => { root.search-backdrop-picked(i); }
+                        quick-backdrop-picked(i) => { root.quick-backdrop-picked(i); }
                         helper-actions: root.helper-actions;
                         helper-actions-toggled => { root.helper-actions-toggled(); }
                         helper-glow: root.helper-glow;
@@ -1045,6 +1112,7 @@ export component AppWindow inherits Window {
             height: root.height;
             open: root.omni-open;
             covered: root.show-still;
+            backdrop: root.search-backdrop;
             rows: root.omni-open ? root.suggestions : [];
             dim-x: page.absolute-position.x;
             dim-y: page.absolute-position.y;
@@ -1156,5 +1224,13 @@ export component AppWindow inherits Window {
         at-y: root.tip-y;
         visible-tip: root.tip-shown;
         side: 0;
+    }
+
+    // The quick message's faces and Read all button, for the e2e's look check (`face-look`): over everything, in a
+    // snapshot only (the e2e window is parked off the screen).
+    in property <bool> face-look;
+    if root.face-look: FaceLook {
+        x: 16px;
+        y: 16px;
     }
 }

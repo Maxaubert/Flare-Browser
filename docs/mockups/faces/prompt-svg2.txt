@@ -1,0 +1,7 @@
+Hand-write SVG icons and save them in the current folder. Do not change any other file.
+The user liked the "line" style in ../svg/ (line-happy.svg, line-sad.svg, line-upset.svg): a 24x24 viewBox, a rounded square tile (rx 6), eyes as r=1.5 filled circles near y=10, features as round-cap strokes of width 2. Read those three files first and match them exactly in weight, spacing and feel.
+The user did NOT like line-thinking.svg and line-unsure.svg. Make new options for those two moods:
+- thinking (tile #a98bff, features #170f2b): Claude is weighing a few options and wants the user to choose. 6 different takes, files thinking-c1.svg to thinking-c6.svg.
+- unsure (tile #f0b43c, features #2a1d04): Claude found an answer but there is a catch. 6 different takes, files unsure-c1.svg to unsure-c6.svg.
+They are shown at 24 to 28 px, so each must read at that size: few bold shapes, no hairlines, no tiny text. Make the six takes truly different from each other (eye direction, brows, mouth shape, a small extra sign like a sweat drop or thought dots), and keep each one consistent with happy, sad and upset as one family.
+When done, list the files with a one-line description of each.

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-labelledby="title">
+  <title id="title">Line unsure c5 face</title>
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="7.5" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/><circle cx="18" cy="19" r="1"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h4M14 5l4 1.5M7 16q3-2 6 0M18 14v2"/></g>
+</svg>

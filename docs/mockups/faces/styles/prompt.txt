@@ -1,0 +1,18 @@
+Use your imagegen skill (gpt-image-2) to make SIX images and save them in the current folder with the exact names below. Do not change any other file.
+
+Every image: a 4 by 1 row of icons on a flat dark background (#1c1c1b), each icon about 220 px with generous spacing, and a small light-gray label under each: happy, excited, sad, lots. They are tiny status badges (shown at 28 px) in the corner of a notification card in a dark desktop browser UI, so they must read at very small sizes: bold simple shapes, strong contrast, no text inside the icons.
+
+The four expressions (keep them the same in every image, only the art style changes):
+- happy: green #6fd391. Eyes squeezed shut as upward arcs (^ ^), a big open D-shaped grin.
+- excited: the same green and the same face as happy, plus three small glowing four-point sparkles at the corners of the tile.
+- sad: blue #7fa6ec. Round dot eyes, worried brows slanting down outward, a frown.
+- lots: coral red #ff6f6f. Big round wide eyes, raised brows, a small open round "o" mouth (surprised, "that is a lot").
+
+Styles, one per file:
+1. style-robot.png: each face is a cute small robot head (rounded metal head with the mood color as its main paint, a tiny antenna, a dark visor screen showing the expression as glowing shapes).
+2. style-led.png: each face is a dark rounded square LED dot-matrix display; the expression is drawn by glowing lit LEDs in the mood color, with soft bloom glow, unlit LEDs faintly visible.
+3. style-crt.png: each face is a tiny retro CRT monitor; the expression glows on the curved screen in the mood color, with scanlines and a slight phosphor glow.
+4. style-neon.png: each face is a neon sign: the tile outline and the expression made from glowing neon tubes in the mood color on a dark brick-free plain backing.
+5. style-clay.png: each face is a soft 3D clay / plasticine rounded square tile in the mood color, with the expression pressed in dark clay, soft studio lighting.
+6. style-glass.png: each face is a glossy glass / jelly rounded square tile in the mood color, translucent with highlights, the expression in a dark tint inside.
+When done, print the six file paths.

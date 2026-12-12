@@ -453,6 +453,27 @@ fn get_bool(f: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
     f(&mut b).is_ok() && b.as_bool()
 }
 
+thread_local! {
+    /// The last key downs the engine's accelerator hook heard (the e2e reads them: whether a key reached the hook).
+    static HEARD: std::cell::RefCell<Vec<(KeyPress, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn note_heard(key: &KeyPress, taken: bool) {
+    HEARD.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.len() >= 16 {
+            h.remove(0);
+        }
+        h.push((*key, taken));
+    });
+}
+
+/// The last key downs (up to 16) the page engine's accelerator hook heard on this thread, oldest first, with whether
+/// the app took each.
+pub fn heard_keys() -> Vec<(KeyPress, bool)> {
+    HEARD.with(|h| h.borrow().clone())
+}
+
 /// Is this modifier down in the thread's message queue now.
 fn modifier_down(vk: i32) -> bool {
     // SAFETY: GetKeyState takes a plain key code and reads the calling thread's key state.
@@ -1370,6 +1391,16 @@ impl WebHost {
                     overlay,
                 };
                 let taken = filter.borrow().as_ref().is_some_and(|f| f(&key));
+                note_heard(&key, taken);
+                log::debug!(
+                    "page key {:#x} scan {:#x} ctrl {} shift {} alt {}: {}",
+                    key.vk,
+                    key.scan,
+                    key.ctrl,
+                    key.shift,
+                    key.alt,
+                    if taken { "taken" } else { "to the page" }
+                );
                 if taken {
                     // SAFETY: as above.
                     let _ = unsafe { args.SetHandled(true) };

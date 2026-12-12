@@ -1,0 +1,777 @@
+// The corner card (docs/quick-message.md 2.4; the look is docs/mockups/2026-12-08-quick-send-flow.html and
+// 2026-12-08-gist-cards.html, Max's picks of 2026-12-08): Claude's answers to the quick message bar, in a window of its
+// own at the page area's bottom right, over the live page.
+//
+// - Gist: the face top right, a short title, the verdict, a small table, Read all when there is more. It does not
+//   take the keys (a page's form keeps its caret).
+// - Full (Read all): the whole reply, scrolled, and a field to reply in. It takes the keys and closes when it loses
+//   them.
+// - Question: Claude's question with its options as keycaps; a click (or the number key once the card has the keys)
+//   types the option's number into the terminal. "Other" opens a field.
+// - Notice: a refused send or a prompt that waits, with one button.
+//
+// No card has a close button and none goes by time (Max, 2026-12-09): a click on it anywhere but on a link or a button
+// closes it (`clicked`, or `card_glue`'s check of a release nothing took: a `StyledText` takes every click in its box),
+// except the full reply, whose text and field take clicks (a click outside it or Escape closes it).
+//
+// Links (a reply's verdict, its table's cells, the full reply's text and tables) are in the link colour with a hand
+// cursor; a click on one calls `link` with its address (opened in the front tab; the card stays). A cell's link is
+// underlined on hover and says its host at the card's top left (`link-hint`); a link in running text is always
+// underlined (`StyledText` draws it so, and tells no hover) and has its host written after it (`card_body`).
+//
+// The window is opaque with the system's round corners (the software renderer presents with no alpha), so the ring
+// runs at that radius and there is no glow around it. The rest of the look is the mockup's.
+import { Theme, Px, Motion } from "theme.slint";
+import { Mood, Face, ReadAllButton, ReadAllLook } from "faces.slint";
+
+// A table cell: its words, the web page it opens and that page's host ("" for none; `card_body::cell`).
+export struct CardCell { text: string, link: string, host: string }
+
+export struct CardRow { cells: [CardCell] }
+
+export struct CardOption {
+    n: int,
+    label: string,
+    description: string,
+    suggested: bool,
+}
+
+// One block of a full reply (`card_body.rs`): kind 0 text (paragraphs and lists, styled), 1 heading, 2 code, 3 a
+// table row (`head`: its header row), 4 a rule.
+export struct CardBlock {
+    kind: int,
+    styled: styled-text,
+    text: string,
+    cells: [CardCell],
+    head: bool,
+}
+
+export global CardLook {
+    out property <color> ground: #1c1c1b;
+    out property <color> ground-alt: #1c1c1c;
+    // The system's round corners (`fb_win::dwm::set_round_corners`): the ring follows them.
+    out property <length> r: 8px;
+    out property <length> ring: 1.5px;
+    out property <color> left: #ffa64a;
+    out property <color> right: #a964ff;
+    out property <color> caret: #a98bff;
+    out property <color> focus-edge: #7a6cff80;
+    // A link's words.
+    out property <color> link: #b9a8ff;
+    // A gist table's row (its line and its words).
+    out property <length> row-h: 25px;
+}
+
+// A table cell's words; a cell with a link is in the link colour, underlined on hover, with a hand cursor, and a click
+// on it calls `link` (its touch area takes the click, so the card stays). Only the words take it: a click on the
+// cell's room beside them closes the card as any click does. On hover it says the host it opens (`hover`), as the
+// words are Claude's and may name another shop. A cell with no link takes no click.
+component CellText inherits Rectangle {
+    in property <CardCell> cell;
+    in property <length> font-size: 12.5px;
+    in property <int> font-weight: 400;
+    in property <color> ink;
+    in property <TextHorizontalAlignment> align: left;
+    callback link(string);
+    callback hover(string);
+    property <length> words-w: min(txt.preferred-width, root.width);
+    property <length> words-x: root.align == TextHorizontalAlignment.left ? 0px : root.width - root.words-w;
+    min-width: 0px;
+    preferred-width: 0px;
+    height: txt.preferred-height;
+    txt := Text {
+        width: parent.width;
+        text: root.cell.text;
+        font-family: Theme.font-ui;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.cell.link != "" ? CardLook.link : root.ink;
+        horizontal-alignment: root.align;
+        overflow: elide;
+    }
+    if root.cell.link != "" && ta.has-hover: Rectangle {
+        x: root.words-x;
+        y: root.height - 2px;
+        width: root.words-w;
+        height: 1px;
+        background: CardLook.link;
+    }
+    ta := TouchArea {
+        x: root.words-x;
+        width: root.words-w;
+        enabled: root.cell.link != "";
+        mouse-cursor: root.cell.link != "" ? pointer : default;
+        clicked => { root.link(root.cell.link); }
+        changed has-hover => { root.hover(self.has-hover ? root.cell.host : ""); }
+    }
+}
+
+// The rainbow ring at the window's edge: four corner arcs (SVG) joined by straight two-colour strips (the software
+// renderer draws only the first part of a gradient with more stops).
+component CardRing inherits Rectangle {
+    property <length> r: CardLook.r;
+    property <length> t: CardLook.ring;
+    property <length> mid-w: max(0px, root.width - 2 * root.r);
+    property <length> mid-h: max(0px, root.height - 2 * root.r);
+    Image { x: 0; y: 0; width: root.r; height: root.r; source: @image-url("card/ring-tl.svg"); }
+    Image { x: root.width - root.r; y: 0; width: root.r; height: root.r; source: @image-url("card/ring-tr.svg"); }
+    Image { x: root.width - root.r; y: root.height - root.r; width: root.r; height: root.r; source: @image-url("card/ring-br.svg"); }
+    Image { x: 0; y: root.height - root.r; width: root.r; height: root.r; source: @image-url("card/ring-bl.svg"); }
+    for seg in [
+        { from: 0, to: 0.36, a: #ffb03a, b: #4fe08a, top: true },
+        { from: 0.36, to: 0.7, a: #4fe08a, b: #4f8bff, top: true },
+        { from: 0.7, to: 1, a: #4f8bff, b: #7a6cff, top: true },
+        { from: 0, to: 0.45, a: #ff8f62, b: #ff6b8b, top: false },
+        { from: 0.45, to: 1, a: #ff6b8b, b: #e45cff, top: false },
+    ]: Rectangle {
+        x: root.r + root.mid-w * seg.from;
+        y: seg.top ? 0 : root.height - root.t;
+        width: root.mid-w * (seg.to - seg.from);
+        height: root.t;
+        background: @linear-gradient(90deg, seg.a 0%, seg.b 100%);
+    }
+    Rectangle { x: 0; y: root.r; width: root.t; height: root.mid-h; background: CardLook.left; }
+    Rectangle { x: root.width - root.t; y: root.r; width: root.t; height: root.mid-h; background: CardLook.right; }
+}
+
+// A pill button with a label (a notice's one button).
+component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> strong;
+    callback clicked();
+    height: 30px;
+    width: label-text.preferred-width + 28px;
+    border-radius: 15px;
+    background: root.strong ? (ta.has-hover ? #8f73ff : #7a5cff) : (ta.has-hover ? #ffffff1f : #ffffff12);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    label-text := Text {
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: root.strong ? #ffffff : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The round send button of the reply field: grey when the field is empty, purple with text.
+component SendButton inherits Rectangle {
+    in property <bool> on;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.on ? (ta.has-hover ? #8f73ff : #7a5cff) : Theme.hover;
+    accessible-role: button;
+    accessible-label: "Send";
+    accessible-action-default => { root.clicked(); }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 19V5M6 11l6-6 6 6";
+        stroke: root.on ? #ffffff : Theme.dim;
+        stroke-width: 2px;
+        fill: transparent;
+    }
+    ta := TouchArea {
+        mouse-cursor: root.on ? pointer : default;
+        clicked => {
+            if (root.on) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// One option of a question: its keycap, label, description and the "Suggested" mark.
+component OptionRow inherits Rectangle {
+    in property <CardOption> option;
+    in property <bool> enabled: true;
+    in property <bool> chosen;
+    callback clicked();
+    // Any click on it, picks on or off: it takes the click, so the card stays.
+    callback touched();
+    border-radius: 12px;
+    background: root.chosen ? #7a6cff1c : ta.has-hover && root.enabled ? #ffffff0d : #ffffff06;
+    accessible-role: button;
+    accessible-label: "\{root.option.n}. \{root.option.label}";
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: root.chosen ? #7a5cff : #ffffff0d;
+                border-width: root.chosen ? 0 : 1px;
+                border-color: #ffffff14;
+                Text {
+                    text: root.option.n;
+                    font-family: Theme.font-ui;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    color: root.chosen ? #ffffff : Theme.dim;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: root.option.label;
+                font-family: Theme.font-ui;
+                font-size: 14px;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if root.option.description != "": Text {
+                text: root.option.description;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                wrap: word-wrap;
+            }
+        }
+        if root.option.suggested: VerticalLayout {
+            alignment: center;
+            Text {
+                text: "Suggested";
+                font-family: Theme.font-ui;
+                font-size: 11.5px;
+                font-weight: 600;
+                color: #c9a0ff;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.touched();
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// A small table (the gist's, from `show_card`): the first column left, the others right, the last one dim. Each row
+// is `CardLook.row-h` tall (its line and its words), so the e2e knows where a row is.
+component MiniTable inherits VerticalLayout {
+    in property <[CardRow]> rows;
+    callback link(string);
+    callback hover(string);
+    spacing: 0;
+    for row in root.rows: VerticalLayout {
+        height: CardLook.row-h;
+        Rectangle { height: 1px; background: #ffffff0d; }
+        HorizontalLayout {
+            spacing: 10px;
+            for cell[i] in row.cells: VerticalLayout {
+                // The first column (names) gets twice the room of each other one.
+                horizontal-stretch: i == 0 ? 2 : 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                alignment: center;
+                CellText {
+                    cell: cell;
+                    ink: i > 1 && i == row.cells.length - 1 ? Theme.dim : Theme.text-soft;
+                    align: i == 0 ? left : right;
+                    link(l) => { root.link(l); }
+                    hover(h) => { root.hover(h); }
+                }
+            }
+        }
+    }
+}
+
+// The reply field: a round box with a text field and the send button. Enter sends.
+component ReplyField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "Reply to Claude";
+    out property <bool> has-focus: input.has-focus;
+    callback send(string);
+    public function take() {
+        input.focus();
+    }
+    height: 44px;
+    border-radius: 22px;
+    background: #ffffff08;
+    border-width: 1px;
+    border-color: input.has-focus ? CardLook.focus-edge : #ffffff12;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 6px;
+        spacing: 8px;
+        alignment: stretch;
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            input := TextInput {
+                y: (parent.height - self.height) / 2;
+                width: parent.width;
+                height: self.preferred-height;
+                text <=> root.text;
+                font-family: Theme.font-ui;
+                font-size: 14px;
+                color: Theme.text;
+                selection-background-color: #7a6cff66;
+                single-line: true;
+                accessible-role: text-input;
+                accessible-label: root.placeholder;
+                accepted => {
+                    if (root.text != "") {
+                        root.send(root.text);
+                    }
+                }
+            }
+            if root.text == "": Text {
+                x: 0;
+                text: root.placeholder;
+                font-family: Theme.font-ui;
+                font-size: 14px;
+                color: Theme.dim;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            SendButton {
+                on: root.text != "";
+                clicked => { root.send(root.text); }
+            }
+        }
+    }
+}
+
+export component CardWindow inherits Window {
+    title: "Flare Browser card";
+    no-frame: true;
+    background: CardLook.ground;
+    default-font-family: Theme.font-ui;
+
+    // 0 gist (a reply), 1 full (Read all), 2 a question, 3 a notice.
+    in property <int> mode;
+    in property <Mood> mood: Mood.happy;
+    in property <string> heading;
+    in property <styled-text> verdict;
+    in property <bool> has-verdict;
+    in property <[CardRow]> table;
+    in property <bool> has-body;
+    in property <[CardBlock]> blocks;
+    in property <string> question-header;
+    in property <[CardOption]> options;
+    // Its options type into the terminal (one single-choice question); else they only show.
+    in property <bool> can-pick;
+    // The option typed (0: none yet): the card takes no second pick.
+    in property <int> picked;
+    // The "Other" option's number (0: none).
+    in property <int> other-n;
+    in property <bool> other-open;
+    // The one button's label ("" for none).
+    in property <string> action;
+    in-out property <string> reply;
+    // The host of the table link under the pointer ("" for none), shown at the card's top left.
+    in-out property <string> link-hint;
+    // The window's height as its content wants it (the window sizes itself to it, up to a cap).
+    out property <length> want-h: root.mode == 1 ? full-want : root.mode == 2 ? question-lay.preferred-height
+        : max(gist-lay.preferred-height, 74px);
+    out property <bool> field-focused: reply-field.has-focus || other-field.has-focus;
+    // Points the e2e clicks through the window's own pointer events (logical, in the window): the gist's Read all
+    // button (the last row of the gist, at its left), the gist's title text, a question's first option.
+    out property <length> tap-read-all-x: 14px + ReadAllLook.w / 2;
+    out property <length> tap-read-all-y: gist-lay.preferred-height - 12px - ReadAllLook.h / 2;
+    out property <length> tap-text-x: 20px;
+    out property <length> tap-text-y: 18px;
+    out property <length> tap-option-x: 16px + 80px;
+    out property <length> tap-option-y: options-lay.y + 6px + 14px;
+    // The verdict's first word (a link in the e2e's card), its first line right of its words (no link there), and the
+    // gist table's second row's first cell (its first row is the header).
+    out property <length> tap-link-x: 14px + 8px;
+    out property <length> tap-link-y: verdict-text.y + 9px;
+    out property <length> tap-words-x: root.width - 44px - 12px;
+    out property <length> tap-words-y: verdict-text.y + 9px;
+    out property <length> tap-cell-x: 14px + 10px;
+    out property <length> tap-cell-y: verdict-text.y + verdict-text.height + 4px + 6px + CardLook.row-h * 1.5;
+    out property <float> scale: 1px / 1phx;
+    changed scale => { Px.scale = root.scale; }
+    init => { Px.scale = root.scale; }
+
+    // Escape, and a click on the card that is not on a button.
+    callback dismiss();
+    callback clicked();
+    // Bumped by the window to draw all of it again (it was made layered, once).
+    in property <int> repaint;
+    callback read-all();
+    callback act();
+    callback pick(int);
+    callback other-chosen();
+    callback send-reply(string);
+    callback send-other(string);
+    // A link was clicked (its address as the text holds it; `card_glue` checks it again and opens it in the front
+    // tab), and a question's option took a click.
+    callback link(string);
+    callback option-touched();
+
+    // The keys come to the card: the reply field in full mode, the Other field when open, else the card's keys.
+    public function take-keys() {
+        if (root.mode == 1) {
+            reply-field.take();
+        } else if (root.mode == 2 && root.other-open) {
+            other-field.focus();
+        } else {
+            keys.focus();
+        }
+    }
+
+    property <length> full-want: full-head.preferred-height + body-col.preferred-height + 44px + 12px + 14px + 2 * 10px;
+
+    keys := FocusScope {
+        width: root.width;
+        height: root.height;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            if (root.mode == 2 && root.can-pick && root.picked == 0 && event.text.character-count == 1
+                && event.text.is-float() && event.text.to-float() >= 1) {
+                root.pick(event.text.to-float());
+                return accept;
+            }
+            reject
+        }
+
+        // The whole window, drawn again when `repaint` changes (two all but equal colours, so the change is seen).
+        Rectangle {
+            width: root.width;
+            height: root.height;
+            background: Math.mod(root.repaint, 2) == 0 ? CardLook.ground : CardLook.ground-alt;
+        }
+        // A click anywhere that no button takes closes the card (not the full reply, and not a question while its
+        // Other field is open: a click by the field would lose what is typed in it).
+        TouchArea {
+            width: root.width;
+            height: root.height;
+            enabled: root.mode != 1 && !root.other-open;
+            clicked => { root.clicked(); }
+        }
+
+        // Gist and notice: the face top right.
+        Rectangle {
+            visible: root.mode == 0 || root.mode == 3;
+            gist-lay := VerticalLayout {
+                padding-left: 14px;
+                padding-right: 44px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: root.heading;
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.dim;
+                    wrap: word-wrap;
+                    max-lines: 2;
+                    overflow: elide;
+                }
+                // Always made (the e2e taps it), no room when there is no verdict.
+                verdict-text := StyledText {
+                    visible: root.has-verdict;
+                    height: root.has-verdict ? self.preferred-height : 0px;
+                    text: root.verdict;
+                    default-color: Theme.text;
+                    default-font-family: Theme.font-ui;
+                    default-font-size: 14px;
+                    link-color: CardLook.link;
+                    link-clicked(l) => { root.link(l); }
+                }
+                if root.table.length > 0: MiniTable {
+                    padding-top: 6px;
+                    rows: root.table;
+                    link(l) => { root.link(l); }
+                    hover(h) => { root.link-hint = h; }
+                }
+                if root.has-body || root.action != "": HorizontalLayout {
+                    padding-top: 8px;
+                    alignment: start;
+                    if root.has-body: ReadAllButton {
+                        clicked => { root.read-all(); }
+                    }
+                    if !root.has-body && root.action != "": PillButton {
+                        label: root.action;
+                        strong: true;
+                        clicked => { root.act(); }
+                    }
+                }
+            }
+            Face {
+                x: parent.width - 9px - self.width;
+                y: 9px;
+                mood: root.mood;
+                size: 28px;
+            }
+        }
+
+        // Full: the whole reply, scrolled, and the reply field.
+        Rectangle {
+            visible: root.mode == 1;
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                padding-top: 12px;
+                padding-bottom: 14px;
+                spacing: 10px;
+                full-head := HorizontalLayout {
+                    spacing: 8px;
+                    Face {
+                        mood: root.mood;
+                        size: 22px;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.heading;
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                body := Flickable {
+                    vertical-stretch: 1;
+                    content-height: body-col.preferred-height;
+                    body-col := VerticalLayout {
+                        width: body.width - 8px;
+                        spacing: 8px;
+                        alignment: start;
+                        for b in root.blocks: VerticalLayout {
+                            if b.kind == 0: StyledText {
+                                text: b.styled;
+                                default-color: Theme.text-soft;
+                                default-font-family: Theme.font-ui;
+                                default-font-size: 14px;
+                                link-color: CardLook.link;
+                                link-clicked(l) => { root.link(l); }
+                            }
+                            if b.kind == 1: Text {
+                                text: b.text;
+                                font-family: Theme.font-ui;
+                                font-size: 14.5px;
+                                font-weight: 600;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                            }
+                            if b.kind == 2: Rectangle {
+                                background: #ffffff0a;
+                                border-radius: 6px;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    Text {
+                                        text: b.text;
+                                        font-family: Theme.font-mono;
+                                        font-size: 12.5px;
+                                        color: Theme.text;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            if b.kind == 3: VerticalLayout {
+                                HorizontalLayout {
+                                    padding-top: 4px;
+                                    padding-bottom: 4px;
+                                    spacing: 10px;
+                                    for cell[i] in b.cells: CellText {
+                                        horizontal-stretch: 1;
+                                        cell: cell;
+                                        font-size: b.head ? 11.5px : 13px;
+                                        font-weight: b.head ? 600 : 400;
+                                        ink: b.head ? Theme.dim : Theme.text-soft;
+                                        link(l) => { root.link(l); }
+                                        hover(h) => { root.link-hint = h; }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: b.head ? #ffffff14 : #ffffff0a; }
+                            }
+                            if b.kind == 4: Rectangle { height: 1px; background: #ffffff14; }
+                        }
+                    }
+                }
+                reply-field := ReplyField {
+                    text <=> root.reply;
+                    send(t) => { root.send-reply(t); }
+                }
+            }
+        }
+
+        // A question: its options as keycaps, Other, and the terminal's button.
+        Rectangle {
+            visible: root.mode == 2;
+            question-lay := VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 6px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 7px;
+                    Face {
+                        mood: root.mood;
+                        size: 20px;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.question-header != "" ? root.question-header : "Claude asks";
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                Text {
+                    text: root.heading;
+                    font-family: Theme.font-ui;
+                    font-size: 16px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.picked > 0 ? "Sent to the terminal."
+                        : root.can-pick ? "Pick one: it is typed into the terminal." : "Answer in the terminal.";
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: Theme.dim;
+                    wrap: word-wrap;
+                }
+                options-lay := VerticalLayout {
+                    padding-top: 6px;
+                    spacing: 4px;
+                    for o in root.options: OptionRow {
+                        option: o;
+                        enabled: root.can-pick && root.picked == 0;
+                        chosen: root.picked == o.n;
+                        touched => { root.option-touched(); }
+                        clicked => { root.pick(o.n); }
+                    }
+                    Rectangle {
+                        visible: root.other-n > 0;
+                        height: root.other-n > 0 ? 44px : 0px;
+                        border-radius: 12px;
+                        background: other-field.has-focus ? #ffffff08 : transparent;
+                        border-width: 1px;
+                        border-color: other-field.has-focus ? CardLook.focus-edge : #ffffff0d;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 6px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    background: #ffffff0d;
+                                    Text {
+                                        text: root.other-n;
+                                        font-family: Theme.font-ui;
+                                        font-size: 11.5px;
+                                        font-weight: 600;
+                                        color: Theme.dim;
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                clip: true;
+                                other-field := TextInput {
+                                    y: (parent.height - self.height) / 2;
+                                    width: parent.width;
+                                    height: self.preferred-height;
+                                    enabled: root.other-open && root.picked == 0;
+                                    font-family: Theme.font-ui;
+                                    font-size: 14px;
+                                    color: Theme.text;
+                                    single-line: true;
+                                    accessible-role: text-input;
+                                    accessible-label: "Other answer";
+                                    accepted => {
+                                        if (self.text != "") {
+                                            root.send-other(self.text);
+                                        }
+                                    }
+                                }
+                                if other-field.text == "": Text {
+                                    x: 0;
+                                    text: root.other-open ? "Type your answer, then Enter" : "Other";
+                                    font-family: Theme.font-ui;
+                                    font-size: 14px;
+                                    color: Theme.dim;
+                                    vertical-alignment: center;
+                                }
+                                if !root.other-open && root.can-pick && root.picked == 0: TouchArea {
+                                    mouse-cursor: text;
+                                    clicked => { root.other-chosen(); }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: 8px;
+                    alignment: end;
+                    if root.action != "": PillButton {
+                        label: root.action;
+                        clicked => { root.act(); }
+                    }
+                }
+            }
+        }
+
+        // Where the table link under the pointer goes, over the card's top left (a browser's status line).
+        if root.link-hint != "": Rectangle {
+            x: 8px;
+            y: 6px;
+            width: min(hint-text.preferred-width + 16px, root.width - 16px);
+            height: 20px;
+            border-radius: 10px;
+            background: #2a2a29;
+            border-width: 1px;
+            border-color: #ffffff14;
+            hint-text := Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: "Opens " + root.link-hint;
+                font-family: Theme.font-ui;
+                font-size: 11px;
+                color: Theme.text-soft;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    CardRing {
+        width: root.width;
+        height: root.height;
+    }
+}

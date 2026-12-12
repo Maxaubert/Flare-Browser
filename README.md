@@ -26,6 +26,9 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
 - **Claude as a browsing helper:** Claude in the terminal can read the page in front and, when Settings allow
   it, act in pages (click, type, scroll, navigate, tabs). A glow around the page and a labelled pointer show
   what it does.
+- **Quick message:** Ctrl+Space opens a bar over the page; Enter sends the text to Claude in the terminal with
+  the panel closed. The reply comes back as a small card in the page's corner, with Read all for the whole answer
+  and a field to reply. Claude's questions show there too, with numbered picks.
 - **Settings:** one page behind the cog in the title bar (Ctrl+,), with General, Terminal, Extensions, Ad
   blocking and Toolbar sections.
 

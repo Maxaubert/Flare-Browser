@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick message: the whole flow</title>
+<style>
+  :root {
+    --ground: #171717; --side: #131313; --side-flat: #1f1f1e; --field: #ffffff0a;
+    --text: #dedacf; --text-soft: #c2bfb5; --dim: #929089; --dim2: #716f6a;
+    --hover: #ffffff0f; --hover-hi: #ffffff1c; --divider: #ffffff12;
+    --accent: #fe8f34; --accent-hi: #f6a25b; --ok: #6fd391;
+    --ui: "Segoe UI", system-ui, sans-serif; --mono: Consolas, monospace;
+    --ring: conic-gradient(from 20deg, #4f8bff, #7a6cff, #e45cff, #ff6b8b, #ffb03a, #4fe08a, #4f8bff);
+    --glow: rgba(122,108,255,.4);
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  * { box-sizing: border-box; }
+  ::selection { background: rgba(122,108,255,.4); color: var(--text); }
+  body { margin: 0; background: #0d0d0d; color: var(--text); font: 14px/1.45 var(--ui); }
+  header.top { max-width: 1280px; margin: 28px auto 16px; padding: 0 20px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; }
+  .lead { color: var(--dim); margin: 0; max-width: 80ch; }
+  .stage { max-width: 1280px; margin: 0 auto; padding: 0 20px 40px; display: grid; grid-template-columns: 1fr 320px; gap: 22px; }
+  button { font-family: var(--ui); }
+  button:focus-visible, input:focus-visible { outline: 2px solid #7a6cff; outline-offset: 2px; }
+  .b { font-size: 13px; color: var(--text-soft); background: var(--field); border: 1px solid var(--divider); border-radius: 6px; padding: 7px 11px; cursor: pointer; text-align: left; }
+  .b:hover { background: var(--hover-hi); color: var(--text); }
+  .about h3 { font-size: 12.5px; color: var(--dim); font-weight: 600; margin: 18px 0 7px; }
+  .about h3:first-child { margin-top: 2px; }
+  .col { display: flex; flex-direction: column; gap: 6px; }
+  .about p { color: var(--dim); font-size: 12.5px; margin: 6px 0 0; }
+  kbd { font: 12px var(--mono); background: var(--hover-hi); border-radius: 4px; padding: 1px 5px; color: var(--text); }
+
+  /* Settings rows, as the settings page draws them. */
+  .set { background: #1b1b1a; border: 1px solid var(--divider); border-radius: 10px; }
+  .set .r { padding: 11px 12px; }
+  .set .r + .r { border-top: 1px solid var(--divider); }
+  .set .t { font-size: 13.5px; } .set .l { font-size: 12px; color: var(--dim); margin: 1px 0 8px; }
+  .seg { display: flex; background: var(--field); border-radius: 7px; padding: 2px; gap: 2px; }
+  .seg button { flex: 1; font-size: 12.5px; color: var(--text-soft); background: transparent; border: 0; border-radius: 5px; padding: 5px 0; cursor: pointer; }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--hover-hi); color: var(--text); }
+
+  /* The browser window. */
+  .win { position: relative; height: 740px; border-radius: 10px; overflow: hidden; background: var(--ground); box-shadow: 0 24px 60px rgba(0,0,0,.55); border: 1px solid #ffffff10; }
+  .side { position: absolute; left: 0; top: 0; bottom: 0; width: 224px; background: var(--side); padding: 8px; }
+  .side .row { height: 32px; border-radius: 6px; display: flex; align-items: center; gap: 9px; padding: 0 9px; color: var(--text-soft); font-size: 13px; }
+  .side .row.on { background: var(--hover-hi); color: var(--text); }
+  .side .mark { width: 16px; height: 16px; border-radius: 4px; flex: none; }
+  .side .head { height: 28px; display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: #ffffff1a; }
+  .bar { position: absolute; left: 224px; right: 0; top: 0; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+  .bar .addr { flex: 1; height: 26px; border-radius: 6px; background: var(--field); color: var(--dim); font-size: 12.5px; display: flex; align-items: center; padding: 0 10px; cursor: text; }
+  .page { position: absolute; left: 224px; right: 0; top: 36px; bottom: 0; background: #f4f2ee; color: #2a2a28; overflow: hidden; border-top-left-radius: 8px; }
+  .page .hero { height: 220px; background: linear-gradient(135deg, #d9d3c7, #c9c1b2); }
+  .page .copy { padding: 26px 40px; max-width: 70ch; }
+  .page .copy h3 { margin: 0 0 8px; font-size: 22px; color: #1d1d1b; }
+  .page .copy p { margin: 0 0 10px; color: #55534e; }
+  .page .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 0 40px; }
+  .page .grid div { height: 120px; border-radius: 8px; background: #e4e0d8; }
+  .veil { position: absolute; left: 224px; right: 0; top: 36px; bottom: 0; pointer-events: none; border-top-left-radius: 8px;
+    transition: background .14s ease-out, backdrop-filter .14s ease-out; }
+  .veil.dim { background: rgba(0,0,0,.32); } .veil.blur { backdrop-filter: blur(6px); } .veil.both { background: rgba(0,0,0,.28); backdrop-filter: blur(6px); }
+
+  /* One surface for every floating piece: the pill, the toasts, the question and the reply. Style 2 (Gemini's). */
+  .float { position: absolute; left: calc(224px + (100% - 224px - var(--w)) / 2); bottom: 26px; width: var(--w); z-index: 5;
+    transition: transform .26s var(--ease), opacity .2s ease-out, filter .26s var(--ease); }
+  .surf { position: relative; background: var(--side-flat); color: var(--text); box-shadow: 0 14px 38px var(--glow), 0 18px 40px rgba(0,0,0,.55); }
+  .surf::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; background: var(--ring); pointer-events: none;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .float.enter { transform: translateY(14px) scale(.97); opacity: 0; }
+  /* Sent: it drops toward the foot, narrows and fades, out of the way. */
+  .float.away { transform: translateY(46px) scale(.86); opacity: 0; filter: blur(3px); }
+  @media (prefers-reduced-motion: reduce) { .float { transition: opacity .01s; } .float.enter, .float.away { transform: none; filter: none; } }
+
+  .pill { border-radius: 26px; margin: 0 auto; overflow: hidden; }
+  .pill .in { transition: opacity .08s ease-out; }
+  .pickrow { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pickrow .b[aria-pressed="true"] { border-color: rgba(122,108,255,.55); color: var(--text); background: rgba(122,108,255,.14); }
+  .omni .row { opacity: 1; }
+  .pill .in { height: 52px; display: flex; align-items: center; gap: 11px; padding: 0 10px 0 18px; }
+  .pill input, .q input { all: unset; flex: 1; min-width: 0; font: 15px var(--ui); color: var(--text); caret-color: #a98bff; }
+  .pill input::placeholder, .q input::placeholder { color: var(--dim); }
+  .mk { flex: none; display: grid; place-items: center; }
+  .send { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; background: var(--hover); color: var(--dim); transition: background .09s, color .09s; }
+  .has-text .send, .send.on { background: linear-gradient(135deg, #4f8bff, #a35cff, #ff6b8b); color: #fff; }
+
+  .toast { border-radius: 22px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px; font-size: 13.5px; cursor: pointer; }
+  .toast .ic { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .toast .ic.ok { background: rgba(111,211,145,.16); color: var(--ok); }
+  .toast .ic.ask { background: rgba(122,108,255,.2); color: #b9a8ff; }
+  .toast .sub { color: var(--dim); }
+  .toast .act { margin-left: auto; font-size: 12.5px; color: var(--text); background: var(--hover-hi); border: 0; border-radius: 14px; padding: 5px 11px; cursor: pointer; }
+
+  .float.corner { left: auto; right: 18px; bottom: 18px; }
+  .float.corner.enter { transform: translate(16px, 0) scale(.98); }
+  .float.corner.away { transform: translate(24px, 0) scale(.96); filter: blur(2px); }
+  .gist { border-radius: 14px; padding: 12px 40px 12px 14px; cursor: pointer; background: #1c1c1b; }
+  .gist .who { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dim); margin-bottom: 4px; }
+  .gist .verdict { font-size: 14px; line-height: 1.45; color: var(--text); }
+  .gist .verdict b { font-weight: 600; }
+  .gist .more { margin-top: 8px; font-size: 12px; color: #b9a8ff; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .gist .badge { position: absolute; top: 10px; right: 10px; width: 22px; height: 22px; border-radius: 50%; background: var(--ok); color: #0f2016; display: grid; place-items: center; box-shadow: 0 0 0 4px rgba(111,211,145,.14); }
+  .gist .badge.none { background: #d9c37a; color: #241d08; box-shadow: 0 0 0 4px rgba(217,195,122,.14); }
+  /* The question card: the question, then a clean list of answers. */
+  .gist .badge.ok { background: var(--ok); color: #0f2016; box-shadow: 0 0 0 4px rgba(111,211,145,.14); }
+  .gist .badge.fail, .lg.fail { background: #f06a6a; color: #2a0b0b; box-shadow: 0 0 0 4px rgba(240,106,106,.16); }
+  .gist .badge.warn, .lg.warn { background: #f0b43c; color: #2a1d04; box-shadow: 0 0 0 4px rgba(240,180,60,.16); }
+  .gist .badge.pick, .lg.pick { background: #a98bff; color: #170f2b; box-shadow: 0 0 0 4px rgba(169,139,255,.18); }
+  .gist .badge.table, .lg.table { background: #6aa8ff; color: #07172d; box-shadow: 0 0 0 4px rgba(106,168,255,.16); }
+  .lg.ok { background: var(--ok); }
+  .lg { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; box-shadow: none !important; }
+  .about .b { display: flex; align-items: center; }
+  /* Wants a look: the badge pulses a ring twice when the card lands. */
+  .gist .badge.look::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; animation: ping 1.1s .35s 2 ease-out; }
+  .gist .badge.fail.look::after { border-color: #f06a6a; } .gist .badge.warn.look::after { border-color: #f0b43c; } .gist .badge.pick.look::after { border-color: #a98bff; }
+  @keyframes ping { 0% { transform: scale(.8); opacity: .9; } 100% { transform: scale(2.1); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .gist .badge.look::after { animation: none; } }
+  .reply .badge.sm { position: static; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .reply .badge.sm svg { width: 10px; height: 10px; }
+  .reply .badge.ok { background: var(--ok); color: #0f2016; } .reply .badge.fail { background: #f06a6a; color: #2a0b0b; } .reply .badge.warn { background: #f0b43c; color: #2a1d04; }
+  .reply .badge.pick { background: #a98bff; color: #170f2b; } .reply .badge.table { background: #6aa8ff; color: #07172d; }
+  .choices { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
+  .choice { text-align: left; font: 13.5px var(--ui); color: var(--text); background: #ffffff08; border: 0; box-shadow: inset 0 0 0 1px #ffffff12; border-radius: 10px; padding: 9px 12px; cursor: pointer; }
+  .choice:hover { background: rgba(122,108,255,.12); box-shadow: inset 0 0 0 1px rgba(122,108,255,.45); }
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 13px; margin: 2px 0 8px; }
+  table.cmp th { text-align: left; font-weight: 600; font-size: 11.5px; color: var(--dim); padding: 0 8px 6px 0; border-bottom: 1px solid #ffffff14; }
+  table.cmp td { padding: 7px 8px 7px 0; border-bottom: 1px solid #ffffff0a; font-variant-numeric: tabular-nums; }
+  .float.corner .reply { max-height: 520px; }  .gist .badge { width: 26px; height: 26px; top: 9px; right: 9px; }
+  .gist .badge.fail, .lg.fail { background: #7fa6ec; color: #0b1730; box-shadow: 0 0 0 4px rgba(127,166,236,.18); }
+  .gist .badge.fail.look::after { border-color: #7fa6ec; } .reply .badge.fail { background: #7fa6ec; color: #0b1730; }
+  .gist .badge.err, .lg.err { background: #ff6a4d; color: #2b0a04; box-shadow: 0 0 0 4px rgba(255,106,77,.18); }
+  .gist .badge.err.look::after { border-color: #ff6a4d; }
+  .reply .badge.sm { width: 20px; height: 20px; } .reply .badge.sm svg { width: 14px; height: 14px; }
+  .reply .badge.err { background: #ff6a4d; color: #2b0a04; }
+  .gist .soft { display: block; margin-top: 3px; font-size: 12.5px; color: var(--dim); }
+  table.mini { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  table.mini td { padding: 4px 0; border-top: 1px solid #ffffff0d; color: var(--text-soft); }
+  table.mini td:nth-child(2) { text-align: right; padding-right: 14px; } table.mini td:nth-child(3) { text-align: right; color: var(--dim); }
+  .float.corner .reply .body { max-height: 360px; }  .q { border-radius: 20px; padding: 16px 16px 14px; }
+  .q .head { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dim); margin-bottom: 10px; }
+  .q .dots { margin-left: auto; display: flex; gap: 5px; }
+  .q .dots i { width: 6px; height: 6px; border-radius: 3px; background: #ffffff22; transition: width .25s var(--ease); }
+  .q .dots i.past { background: #a98bff88; } .q .dots i.now { width: 18px; background: linear-gradient(90deg, #4f8bff, #a35cff, #ff6b8b); }
+  .q h4 { margin: 0; font-size: 16.5px; font-weight: 600; line-height: 1.35; letter-spacing: -.012em; text-wrap: balance; }
+  .q .sub { font-size: 12.5px; color: var(--dim); margin: 3px 0 12px; }
+  .opts { display: flex; flex-direction: column; gap: 4px; }
+  .opt { position: relative; width: 100%; display: flex; gap: 12px; align-items: center; text-align: left; background: #ffffff06; border: 0; border-radius: 12px; padding: 10px 12px; cursor: pointer; color: var(--text); font: inherit;
+    transition: background .12s ease-out, transform .12s var(--ease); }
+  .opt:hover { background: #ffffff0d; }
+  .opt:active { transform: scale(.99); }
+  /* The selected row gets a thin rainbow edge, the same ring as the card. */
+  .opt::after { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; background: var(--ring); opacity: 0; transition: opacity .15s;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
+  button.opt[aria-checked="true"] { background: rgba(122,108,255,.11); }
+  button.opt[aria-checked="true"]::after { opacity: .85; }
+  .opt .key { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: #ffffff0d; box-shadow: inset 0 0 0 1px #ffffff14; color: var(--dim); font: 600 11.5px var(--ui); transition: background .15s, color .15s; }
+  .multi .opt .key { border-radius: 7px; }
+  .opt .key svg { display: none; }
+  button.opt[aria-checked="true"] .key { background: linear-gradient(135deg, #4f8bff, #a35cff, #ff6b8b); box-shadow: none; color: #fff; }
+  button.opt[aria-checked="true"] .key .n { display: none; } button.opt[aria-checked="true"] .key svg { display: block; }
+  .opt .tx { flex: 1; min-width: 0; }
+  .opt .lb { display: block; font-size: 14px; } .opt .ds { display: block; font-size: 12px; color: var(--dim); margin-top: 1px; }
+  .opt .rec { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600;
+    background: linear-gradient(90deg, #8fb2ff, #c9a0ff, #ff9cb3); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .opt .rec svg { flex: none; }
+  .opt.other { cursor: text; background: transparent; box-shadow: inset 0 0 0 1px #ffffff0d; }
+  .opt.other:focus-within { background: #ffffff08; box-shadow: inset 0 0 0 1px rgba(122,108,255,.45); }
+  .opt .key.pen { background: transparent; box-shadow: none; } .opt .key.pen svg { display: block; }
+  .opt:focus-visible { outline: none; background: #ffffff10; }
+  .opt.other input { all: unset; flex: 1; font: 14px var(--ui); color: var(--text); caret-color: #a98bff; }
+  .opt.other input::placeholder { color: var(--dim); }
+  .q .foot { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 11.5px; color: var(--dim2); }
+  .q .foot kbd { font-size: 10.5px; padding: 0 4px; color: var(--dim); background: #ffffff0d; }
+  .q .foot .go { margin-left: auto; height: 34px; padding: 0 16px; border-radius: 17px; border: 0; cursor: pointer; font-size: 13px; font-weight: 600; background: #ffffff0d; color: var(--dim2); transition: background .15s, color .15s; }
+  .q .foot .go.on { background: linear-gradient(135deg, #4f8bff, #a35cff, #ff6b8b); color: #fff; box-shadow: 0 6px 18px rgba(163,92,255,.35); }
+
+  /* The reply card is a small chat: the reply, your answers, and a field to write more. */
+  .reply .msg.me { align-self: flex-end; max-width: 80%; margin: 4px 0 10px auto; padding: 8px 12px; border-radius: 14px 14px 4px 14px; background: rgba(122,108,255,.16); color: var(--text); font-size: 13.5px; width: fit-content; }
+  .reply .body { display: flex; flex-direction: column; }
+  .reply .compose { display: flex; align-items: center; gap: 8px; margin-top: 10px; height: 44px; padding: 0 6px 0 14px; border-radius: 22px; background: #ffffff08; box-shadow: inset 0 0 0 1px #ffffff12; cursor: text; }
+  .reply .compose:focus-within { box-shadow: inset 0 0 0 1px rgba(122,108,255,.5); }
+  .reply .compose input { all: unset; flex: 1; min-width: 0; font: 14px var(--ui); color: var(--text); caret-color: #a98bff; }
+  .reply .compose input::placeholder { color: var(--dim); }
+  .reply.has-text .send { background: linear-gradient(135deg, #4f8bff, #a35cff, #ff6b8b); color: #fff; }
+
+  .reply { border-radius: 18px; padding: 14px 16px 12px; max-height: 430px; display: flex; flex-direction: column; }
+  .reply .head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); margin-bottom: 8px; }
+  .reply .head .who { color: var(--text); font-weight: 600; font-size: 13px; }
+  .reply .head .x { margin-left: auto; width: 24px; height: 24px; border-radius: 6px; border: 0; background: transparent; color: var(--dim); cursor: pointer; display: grid; place-items: center; }
+  .reply .head .x:hover { background: var(--hover-hi); color: var(--text); }
+  .reply .body { overflow-y: auto; font-size: 14px; line-height: 1.55; color: var(--text-soft); padding-right: 6px; }
+  .reply .body p { margin: 0 0 8px; } .reply .body b { color: var(--text); font-weight: 600; }
+  .reply .body ul { margin: 0 0 8px; padding-left: 18px; }
+  .reply .hint { font-size: 11.5px; color: var(--dim2); margin-top: 6px; }
+  .reply .body::-webkit-scrollbar { width: 6px; } .reply .body::-webkit-scrollbar-thumb { background: #ffffff22; border-radius: 3px; }
+
+  .omni { position: absolute; left: calc(224px + (100% - 224px - 600px) / 2); top: 34%; width: 600px; border-radius: 14px; background: var(--side-flat); border: 1px solid #dedacf1a; box-shadow: 0 16px 44px rgba(0,0,0,.69); overflow: hidden; z-index: 5; }
+  .omni .in { height: 54px; display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: 15px; }
+  .omni .row { height: 44px; display: flex; flex-direction: column; justify-content: center; padding: 0 16px 0 48px; margin: 0 6px; border-radius: 8px; }
+  .omni .row.sel { background: rgba(254,143,52,.16); }
+  .omni .row b { font-weight: 400; font-size: 13.5px; } .omni .row span { font-size: 11.5px; color: var(--dim); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="gem" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f8bff"/><stop offset=".5" stop-color="#a35cff"/><stop offset="1" stop-color="#ff6b8b"/></linearGradient></defs></svg>
+<header class="top">
+  <h1>Quick message: the whole flow</h1>
+  <p class="lead">Style 2 with Gemini's rainbow border and glow, for every AI. Press <kbd>Ctrl+Space</kbd> (or the first button), type, press <kbd>Enter</kbd>. The bar collapses in on itself (pick how on the right). Then pick what the AI does next: it finishes, asks a question, or writes a reply. Everything here is clickable.</p>
+</header>
+<div class="stage">
+  <div class="win" id="win">
+    <div class="side">
+      <div class="head"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+      <div class="row on"><span class="mark" style="background:#c9a36a"></span>Cable shop: USB-C 2 m</div>
+      <div class="row"><span class="mark" style="background:#6a8fc9"></span>Kjell: USB-C kabel</div>
+      <div class="row"><span class="mark" style="background:#7fb07a"></span>Mail</div>
+    </div>
+    <div class="bar"><div class="addr" id="addr">shop.example.com/cables/usb-c-2m</div></div>
+    <div class="page">
+      <div class="hero"></div>
+      <div class="copy"><h3>USB-C cable, 2 m, 240 W</h3><p>Braided, e-marked, rated for 40 Gbps data. In stock at three stores near you. Compare prices and reviews below.</p></div>
+      <div class="grid"><div></div><div></div><div></div></div>
+    </div>
+    <div class="veil" id="veil"></div>
+    <div id="slot"></div>
+  </div>
+  <aside class="about">
+    <div class="col"><button class="b" id="copyPicks" style="text-align:center;border-color:rgba(122,108,255,.55);background:rgba(122,108,255,.14);color:var(--text)">Copy picks</button><pre id="picksText" hidden style="margin:0;padding:8px 10px;border-radius:6px;background:#ffffff08;color:var(--text-soft);font:12px/1.5 var(--mono);white-space:pre-wrap;user-select:all"></pre></div>
+    <h3>1. You</h3>
+    <div class="col">
+      <button class="b" id="openMsg">Open the quick message (Ctrl+Space)</button>
+      <button class="b" id="openOmni">Open the search bar (Ctrl+L)</button>
+    </div>
+    <h3>Send: how the bar collapses</h3>
+    <div class="pickrow" id="collapsePick"></div>
+    <div class="pickrow" id="speedPick" style="margin-top:6px"></div>
+    <div class="col" style="margin-top:6px"><button class="b" id="replay">Play it again</button></div>
+    <p>A click on a style plays it by itself: the bar opens, a message is typed and sent.</p>
+    <h3>Search bar: how it opens and closes</h3>
+    <div class="pickrow" id="omniPick"></div>
+    <p>Esc or a click on the page closes the search bar, with the same motion played back.</p>
+    <h3>2. Then the AI</h3>
+    <div class="col">
+      <button class="b" data-next="ok"><span class="lg ok"></span>Happy: it went well</button>
+      <button class="b" data-next="fail"><span class="lg fail"></span>Sad: tried, but no result</button>
+      <button class="b" data-next="warn"><span class="lg warn"></span>Unsure: found it, with a catch</button>
+      <button class="b" data-next="pick"><span class="lg pick"></span>Thinking: a few options, your call</button>
+      <button class="b" data-next="err"><span class="lg err"></span>Upset: something broke</button>
+      <button class="b" data-next="small"><span class="lg ok"></span>Compared 3 cables (small table)</button>
+      <button class="b" data-next="big"><span class="lg ok"></span>Compared 18 cables (big table)</button>
+      <button class="b" data-next="ask1">Asks a question, pick one</button>
+      <button class="b" data-next="askm">Asks two questions, one is pick several</button>
+    </div>
+    <p>Every reply lands in the bottom right corner as a short gist. The icon tells you how much it needs you: green is fine, red, yellow and purple want a look (their icon pulses once). Click the link to open the whole reply in the same corner. A send also plays the next one by itself after 1.5 s.</p>
+    <h3>Settings (General page)</h3>
+    <div class="set">
+      <div class="r"><div class="t">Search bar background</div><div class="l">What the page does while the search bar is open.</div><div class="seg" data-key="omni"></div></div>
+      <div class="r"><div class="t">Quick message background</div><div class="l">What the page does while the quick message bar is open.</div><div class="seg" data-key="msg"></div></div>
+    </div>
+  </aside>
+</div>
+<script>
+const MARK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="url(#gem)" stroke-width="2.1" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>';
+const SEND = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const CHECK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const ASK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9.2 9a3 3 0 1 1 4.3 2.7c-.9.4-1.5 1.2-1.5 2.1v.4M12 18h.01"/></svg>';
+const X = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const STAR = '<svg width="11" height="11" viewBox="0 0 24 24" fill="#c9a0ff"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg>';
+const PEN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#929089" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
+const slot = document.getElementById('slot'), veil = document.getElementById('veil');
+const bg = { omni: 'dim', msg: 'off' };
+let queue = ['ok', 'ask1', 'fail', 'warn', 'small', 'askm', 'pick', 'err', 'big'], timer = null;
+let collapse = 'pinch', omniAnim = 'rise';
+const COLLAPSES = [['pinch','Pinch to a dot'],['send','Into the send button'],['line','Squeeze to a line'],['away','Drop away (old)']];
+const OMNIS = [['rise','Rise and sharpen'],['unfold','Unfold the list'],['morph','Grow from the address field']];
+function picks(id, list, get, set) { const box = document.getElementById(id); box.innerHTML = '';
+  list.forEach(([k, l]) => { const b = document.createElement('button'); b.className = 'b'; b.textContent = l; b.setAttribute('aria-pressed', get() === k); b.onclick = () => { set(k); picks(id, list, get, set); }; box.appendChild(b); }); }
+let speed = 1;
+picks('collapsePick', COLLAPSES, () => collapse, k => { collapse = k; demoCollapse(); });
+picks('speedPick', [[1,'Real speed'],[3,'Slow motion (3x)']], () => speed, k => { speed = k; demoCollapse(); });
+document.getElementById('replay').onclick = demoCollapse;
+picks('omniPick', OMNIS, () => omniAnim, k => { omniAnim = k; closeOmni(() => openOmni()); });
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const E = 'cubic-bezier(0.16, 1, 0.3, 1)', IN = 'cubic-bezier(0.7, 0, 0.84, 0)', IO = 'cubic-bezier(0.65, 0, 0.35, 1)';
+// The send's collapse: the bar folds in on itself until it is gone.
+async function collapseBar(then) {
+  const f = slot.querySelector('.float'), pill = f && f.querySelector('.pill'), inner = pill && pill.querySelector('.in');
+  setVeil(null); slot.dataset.kind = '';
+  if (!pill || reduce || collapse === 'away') { away(then); return; }
+  const w = pill.offsetWidth, d = ms => ms * speed;
+  inner.querySelector('input').blur();
+  const fade = [...inner.children].filter(c => !(collapse === 'send' && c.classList.contains('send')));
+  if (collapse === 'pinch') {
+    // 1. Both ends close in on the middle. The text squeezes with them.
+    fade.forEach(c => c.animate([{ opacity: 1, transform: 'scaleX(1)' }, { opacity: 0, transform: 'scaleX(.2)' }], { duration: d(260), easing: IN, fill: 'forwards' }));
+    await pill.animate([{ width: w + 'px' }, { width: '52px' }], { duration: d(520), easing: IO, fill: 'forwards' }).finished;
+    // 2. The dot charges up, then pops with a ring of light.
+    await pill.animate([{ filter: 'brightness(1)' }, { filter: 'brightness(2.2)', transform: 'scale(.82)' }], { duration: d(200), easing: 'ease-in', fill: 'forwards' }).finished;
+    burst(pill, 'ring');
+    await pill.animate([{ transform: 'scale(.82)', opacity: 1, filter: 'brightness(2.2)' }, { transform: 'scale(1.35)', opacity: .9, offset: .3 }, { transform: 'scale(0)', opacity: 0, filter: 'brightness(3)' }], { duration: d(340), easing: IN, fill: 'forwards' }).finished;
+  } else if (collapse === 'send') {
+    // 1. The bar slides right, into its own send button. 2. The button shoots up and away.
+    await Promise.all(fade.map(c => c.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(60px)' }], { duration: d(240), easing: IN, fill: 'forwards' }).finished));
+    fade.forEach(c => c.style.display = 'none'); inner.style.padding = '0 10px';
+    pill.style.marginRight = '0';
+    await pill.animate([{ width: w + 'px' }, { width: '52px' }], { duration: d(460), easing: IO, fill: 'forwards' }).finished;
+    await pill.animate([{ transform: 'none' }, { transform: 'translateY(6px) scale(.9)' }], { duration: d(140), easing: 'ease-out', fill: 'forwards' }).finished;
+    await pill.animate([{ transform: 'translateY(6px) scale(.9)', opacity: 1 }, { transform: 'translateY(-160px) scale(.35)', opacity: 0 }], { duration: d(380), easing: IN, fill: 'forwards' }).finished;
+  } else if (collapse === 'line') {
+    // 1. The bar flattens into a thin rainbow line. 2. The line pulls in from both ends to nothing.
+    fade.forEach(c => c.animate([{ opacity: 1, transform: 'scaleY(1)' }, { opacity: 0, transform: 'scaleY(.1)' }], { duration: d(200), easing: IN, fill: 'forwards' }));
+    await pill.animate([{ height: '52px', background: '#1f1f1e' }, { height: '3px', background: '#a35cff' }], { duration: d(360), easing: IN, fill: 'forwards' }).finished;
+    pill.style.background = 'var(--ring)';
+    await pill.animate([{ transform: 'scaleY(1)' }, { transform: 'scaleY(1.6)' }], { duration: d(160), fill: 'forwards' }).finished;
+    await pill.animate([{ width: w + 'px', opacity: 1 }, { width: '0px', opacity: .4 }], { duration: d(480), easing: IO, fill: 'forwards' }).finished;
+  }
+  f.remove(); then && then();
+}
+// A ring of light that grows out from the middle of an element, then fades.
+function burst(el, kind) {
+  const r = el.getBoundingClientRect(), win = document.getElementById('win').getBoundingClientRect();
+  const b = document.createElement('div');
+  b.style.cssText = `position:absolute;left:${r.left - win.left + r.width / 2 - 26}px;top:${r.top - win.top + r.height / 2 - 26}px;width:52px;height:52px;border-radius:50%;pointer-events:none;z-index:6;border:2px solid #b9a8ff;box-shadow:0 0 18px #a35cff`;
+  document.getElementById('win').appendChild(b);
+  b.animate([{ transform: 'scale(.6)', opacity: 1 }, { transform: 'scale(3.2)', opacity: 0 }], { duration: 520 * speed, easing: E, fill: 'forwards' }).finished.then(() => b.remove());
+}
+// Plays the picked collapse by itself: opens the bar, types a message, sends it.
+function demoCollapse() {
+  clearTimeout(timer); openMsg();
+  setTimeout(() => {
+    const field = document.getElementById('msg'); if (!field || !field.oninput) return;
+    const text = 'Find this cheaper'; let i = 0;
+    const type = () => { if (!document.getElementById('msg')) return; field.value = text.slice(0, ++i); field.oninput();
+      if (i < text.length) setTimeout(type, 35); else setTimeout(() => collapseBar(), 450); };
+    type();
+  }, 500);
+}
+function omniBox() { return slot.querySelector('.omni'); }
+function openOmni() {
+  if (slot.dataset.kind === 'omni') return;
+  away(); setVeil('omni');
+  setTimeout(() => {
+    slot.dataset.kind = 'omni';
+    slot.innerHTML = `<div class="omni"><div class="in"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fe8f34" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>shop.example.com/cables/usb-c-2m</div><div class="sepl" style="height:1px;background:#dedacf1a"></div><div class="list" style="padding:6px 0"><div class="row sel"><b>USB-C cable, 2 m, 240 W</b><span>shop.example.com/cables/usb-c-2m</span></div><div class="row"><b>Kjell: USB-C kabel 2 m</b><span>kjell.com/no/produkter/usb-c-2m</span></div><div class="row"><b>Elkjop: USB-C til USB-C 2 m</b><span>elkjop.no/product/usb-c-2m</span></div></div></div>`;
+    const o = omniBox(); if (reduce) return;
+    const rows = [...o.querySelectorAll('.row')];
+    if (omniAnim === 'rise') {
+      o.animate([{ opacity: 0, transform: 'translateY(12px) scale(.96)', filter: 'blur(6px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }], { duration: 220, easing: E });
+    } else if (omniAnim === 'unfold') {
+      const list = o.querySelector('.list'), h = list.offsetHeight;
+      o.animate([{ opacity: 0, transform: 'scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 140, easing: E });
+      list.animate([{ height: '0px' }, { height: h + 'px' }], { duration: 240, delay: 70, easing: E, fill: 'backwards' });
+      rows.forEach((r, i) => r.animate([{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, delay: 110 + i * 40, easing: E, fill: 'backwards' }));
+    } else if (omniAnim === 'morph') {
+      const a = document.getElementById('addr').getBoundingClientRect(), b = o.getBoundingClientRect();
+      const dx = a.left - b.left, dy = a.top - b.top, sx = a.width / b.width, sy = a.height / b.height;
+      o.style.transformOrigin = '0 0';
+      o.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: .4, borderRadius: '6px' }, { transform: 'none', opacity: 1, borderRadius: '14px' }], { duration: 300, easing: E });
+      rows.forEach((r, i) => r.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: 180 + i * 35, fill: 'backwards' }));
+    }
+  }, slot.firstElementChild ? 200 : 0);
+}
+async function closeOmni(then) {
+  const o = omniBox(); if (!o) { then && then(); return; }
+  setVeil(null); slot.dataset.kind = '';
+  if (!reduce) {
+    if (omniAnim === 'morph') {
+      const a = document.getElementById('addr').getBoundingClientRect(), b = o.getBoundingClientRect();
+      o.style.transformOrigin = '0 0';
+      await o.animate([{ transform: 'none', opacity: 1 }, { transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})`, opacity: 0, borderRadius: '6px' }], { duration: 220, easing: IN, fill: 'forwards' }).finished;
+    } else if (omniAnim === 'unfold') {
+      const list = o.querySelector('.list');
+      await list.animate([{ height: list.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 150, easing: IN, fill: 'forwards' }).finished;
+      await o.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(.97)' }], { duration: 100, fill: 'forwards' }).finished;
+    } else {
+      await o.animate([{ opacity: 1, transform: 'none', filter: 'blur(0)' }, { opacity: 0, transform: 'translateY(8px) scale(.97)', filter: 'blur(5px)' }], { duration: 160, easing: IN, fill: 'forwards' }).finished;
+    }
+  }
+  o.remove(); then && then();
+}
+
+// The settings rows: Off, Dim, Blur, Both.
+document.querySelectorAll('.seg').forEach(seg => {
+  const draw = () => { seg.innerHTML = ''; [['off','Off'],['dim','Dim'],['blur','Blur'],['both','Both']].forEach(([k, l]) => {
+    const b = document.createElement('button'); b.textContent = l; b.setAttribute('aria-pressed', bg[seg.dataset.key] === k);
+    b.onclick = () => { bg[seg.dataset.key] = k; draw(); if (slot.dataset.kind === seg.dataset.key) setVeil(seg.dataset.key); }; seg.appendChild(b); }); };
+  draw();
+});
+function setVeil(which) { veil.className = 'veil' + (which && bg[which] !== 'off' ? ' ' + bg[which] : ''); }
+
+// Shows one floating piece; the old one leaves first.
+function show(html, w, kind, cls, ready) {
+  clearTimeout(timer);
+  const old = slot.firstElementChild;
+  const put = () => {
+    slot.innerHTML = `<div class="float enter ${cls || ''}" style="--w:${w}px">${html}</div>`; slot.dataset.kind = kind || '';
+    const f = slot.firstElementChild; requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('enter')));
+    ready && ready(f);
+  };
+  if (old && old.classList.contains('float')) { old.classList.add('away'); setTimeout(put, 200); } else put();
+}
+function away(then) {
+  const f = slot.firstElementChild; setVeil(null); slot.dataset.kind = '';
+  if (!f) { then && then(); return; }
+  if (f.classList.contains('float')) f.classList.add('away'); else f.remove();
+  setTimeout(() => { if (slot.firstElementChild === f) f.remove(); then && then(); }, 260);
+}
+
+function openMsg() {
+  if (omniBox()) { closeOmni(openMsg); return; }
+  setVeil('msg');
+  show(`<div class="surf pill"><div class="in"><span class="mk">${MARK}</span><input id="msg" placeholder="Message Claude..." aria-label="Message Claude"><button class="send" id="send" aria-label="Send">${SEND}</button></div></div>`, 560, 'msg', '', pill => {
+    const field = pill.querySelector('#msg');
+    field.value = ''; field.focus();
+    field.oninput = () => pill.classList.toggle('has-text', field.value.trim() !== '');
+    const go = () => { if (!field.value.trim()) return; collapseBar(() => { timer = setTimeout(() => next(queue[0]), 1500); }); };
+    field.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } if (e.key === 'Escape') away(); };
+    pill.querySelector('#send').onclick = go;
+  });
+}
+function next(kind) {
+  if (omniBox()) { closeOmni(() => next(kind)); return; }
+  queue = queue.filter(k => k !== kind).concat(kind);
+  setVeil(null);
+  if (kind === 'ask1' || kind === 'askm') { question(kind === 'askm' ? QS2 : QS1, 0, []); return; }
+  const S = STATES[kind] || STATES.ok;
+  // Every reply lands in the corner as a short gist. The icon says how much it needs you.
+  show(`<div class="surf gist" id="t" title="Click to hide"><span class="badge ${S.cls}${S.look ? ' look' : ''}">${MOODS[S.mood]}</span>
+    <div class="who">${MARK.replace('width="18" height="18"','width="13" height="13"')}${S.who}</div>
+    <div class="verdict">${S.gist}</div>
+    <button class="more" id="seeReply">${S.more}</button></div>`, 340, 'toast', 'corner', f => {
+    f.querySelector('#t').onclick = e => { if (e.target.closest('#seeReply')) return; away(); };
+    f.querySelector('#seeReply').onclick = () => openReply(kind); });
+}
+// The whole reply, opened from the gist. It grows in the same corner and stays until you click outside it.
+function openReply(kind) {
+  const S = STATES[kind] || STATES.ok;
+  show(`<div class="surf reply" id="r"><div class="head"><span class="badge sm ${S.cls}">${MOODS[S.mood]}</span><span class="who">Claude</span><span>${S.who.toLowerCase()}</span><button class="x" aria-label="Close">${X}</button></div>
+    <div class="body" id="thread"><div class="msg ai">${S.full}</div></div>
+    <div class="compose"><input id="rin" placeholder="Reply to Claude..." aria-label="Reply to Claude"><button class="send" id="rsend" aria-label="Send">${SEND}</button></div>
+    <div class="hint">Stays open until you click outside it or press <kbd>Esc</kbd>.</div></div>`, 440, 'reply', 'corner', f => {
+    const r = f.querySelector('#r'), inp = f.querySelector('#rin'), th = f.querySelector('#thread');
+    f.querySelector('.x').onclick = () => away();
+    th.querySelectorAll('.choice').forEach(c => c.onclick = () => { inp.value = c.textContent; inp.oninput(); inp.focus(); });
+    inp.oninput = () => r.classList.toggle('has-text', inp.value.trim() !== '');
+    const send = () => {
+      const v = inp.value.trim(); if (!v) return;
+      th.insertAdjacentHTML('beforeend', `<div class="msg me"></div>`); th.lastElementChild.textContent = v;
+      inp.value = ''; inp.oninput(); th.scrollTop = th.scrollHeight;
+      setTimeout(() => { if (!th.isConnected) return;
+        th.insertAdjacentHTML('beforeend', `<div class="msg ai"><p>Done. The Kjell cable is in your cart, <b>189 kr</b>. Checkout is one click away in that tab.</p></div>`);
+        th.lastElementChild.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: E });
+        th.scrollTop = th.scrollHeight; }, 1400);
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); send(); } if (e.key === 'Escape') away(); };
+    f.querySelector('#rsend').onclick = send;
+    setTimeout(() => inp.focus(), 60);
+  });
+}
+// Moods: a small face tells you at a glance how it went and whether it needs you.
+const face = (eyes, mouth, extra = '') => `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${eyes}${mouth}${extra}</svg>`;
+const EYES = '<circle cx="8.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.3" fill="currentColor" stroke="none"/>';
+const MOODS = {
+  happy:    face(EYES, '<path d="M7.5 14.2q4.5 4.3 9 0"/>'),
+  thinking: face('<circle cx="9.5" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="16" cy="9" r="1.3" fill="currentColor" stroke="none"/>', '<path d="M10 16h4.5"/>', '<path d="M13.6 5.6l3.6-.9"/>'),
+  unsure:   face(EYES, '<path d="M8 16l8-1.6"/>', '<path d="M6.8 6.6l3.2.6"/>'),
+  sad:      face(EYES, '<path d="M8 17.2q4-3.6 8 0"/>', '<path d="M6.6 7.4l3-1.1M17.4 7.4l-3-1.1"/>'),
+  upset:    face('<circle cx="8.5" cy="11" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11" r="1.3" fill="currentColor" stroke="none"/>', '<path d="M8.5 17.2q3.5-2.4 7 0"/>', '<path d="M6.5 7.2l4 1.8M17.5 7.2l-4 1.8"/>'),
+};
+const BIG = (() => { const shops = ['Kjell','Proshop','Elkjop','Komplett','Power','NetOnNet','Dustin','Multicom','Clas Ohlson','Biltema','Jula','Expert','Lefdal','Webhallen','Inet','CDON','Amazon','This shop'];
+  return '<p>I compared 18 cables on price, speed, power, length and stock.</p><table class="cmp"><tr><th>Shop</th><th>Price</th><th>Speed</th><th>Power</th><th>Stock</th></tr>' +
+    shops.map((n, k) => `<tr><td>${n}</td><td>${k ? 189 + k * 7 : '<b>189</b>'} kr</td><td>${k % 4 === 3 ? 20 : 40} Gbps</td><td>${k % 5 === 4 ? 100 : 240} W</td><td>${k % 6 === 5 ? 'No' : 'Yes'}</td></tr>`).join('') + '</table>'; })();
+const STATES = {
+  ok: { mood: 'happy', cls: 'ok', look: false, who: 'Done', more: 'Read the whole reply',
+    gist: 'The cheapest is <b>Kjell, 189 kr</b>, in stock. I opened it in a new tab.',
+    full: '<p>I compared the 2 m USB-C cables on the three shops you had open.</p><ul><li><b>Kjell, 189 kr:</b> 240 W, 40 Gbps, in stock. Best price.</li><li><b>Elkjop, 249 kr:</b> same specs, 2 year warranty.</li><li><b>This shop, 299 kr:</b> braided, but only 20 Gbps.</li></ul><p>I opened the Kjell one in a new tab. Want me to add it to the cart?</p>' },
+  pick: { mood: 'thinking', cls: 'pick', look: true, who: 'Your call', more: 'See the 3 options',
+    gist: 'Three good cables, from <b>189 to 249 kr</b>. Which one do you want?',
+    full: '<p>Three cables fit what you asked for. Click one to answer:</p><div class="choices"><button class="choice">Kjell, 189 kr: cheapest</button><button class="choice">Elkjop, 249 kr: 2 year warranty</button><button class="choice">Proshop, 219 kr: fastest delivery</button></div>' },
+  warn: { mood: 'unsure', cls: 'warn', look: true, who: 'Found it, with a catch', more: 'Read the catch',
+    gist: '<b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.',
+    full: '<p><b>Komplett has it for 159 kr</b>, the lowest price.</p><p>The catch: it is on back order and ships in 2 to 3 weeks. The next best is <b>Kjell, 189 kr</b>, in stock today.</p><p>Which one do you want?</p>' },
+  fail: { mood: 'sad', cls: 'fail', look: true, who: 'No luck', more: 'See what I tried',
+    gist: 'I could not find it cheaper. <b>299 kr here</b> is the lowest of 6 shops.',
+    full: '<p>I checked 6 shops: Kjell, Elkjop, Komplett, Proshop, Power and NetOnNet.</p><p>None had the same cable (240 W, 40 Gbps, 2 m) for less than <b>299 kr</b>. Two were out of stock.</p><p>Want me to look at cables with 20 Gbps instead? They start at 149 kr.</p>' },
+  err: { mood: 'upset', cls: 'err', look: true, who: 'Something broke', more: 'See the error',
+    gist: 'I could not open the shop pages. <b>Kjell blocked me</b> with a captcha.',
+    full: '<p>I got stuck on Kjell: it showed a captcha, and I cannot solve those.</p><p>Solve it in the Kjell tab, then tell me to go on, and I will pick up where I stopped.</p>' },
+  small: { mood: 'happy', cls: 'ok', look: false, who: 'Done, a quick comparison', more: 'Read the whole reply',
+    gist: 'I compared 3 cables. <b>Kjell</b> is cheapest.<table class="mini"><tr><td>Kjell</td><td><b>189 kr</b></td><td>40 Gbps</td></tr><tr><td>Proshop</td><td>219 kr</td><td>40 Gbps</td></tr><tr><td>Elkjop</td><td>249 kr</td><td>40 Gbps</td></tr></table>',
+    full: '<table class="cmp"><tr><th>Shop</th><th>Price</th><th>Speed</th><th>Stock</th></tr><tr><td>Kjell</td><td><b>189 kr</b></td><td>40 Gbps</td><td>Yes</td></tr><tr><td>Proshop</td><td>219 kr</td><td>40 Gbps</td><td>Yes</td></tr><tr><td>Elkjop</td><td>249 kr</td><td>40 Gbps</td><td>Yes</td></tr></table><p>Kjell is cheapest and in stock. Want it in the cart?</p>' },
+  big: { mood: 'happy', cls: 'ok', look: false, who: 'Done, a big comparison', more: 'Open the full table',
+    gist: '<b>Kjell, 189 kr</b> wins out of 18 cables. <span class="soft">The full reply has all 18, with 5 features each.</span>',
+    full: BIG },
+};
+// A click outside the reply card closes it. Clicks inside never do.
+document.getElementById('win').addEventListener('mousedown', e => {
+  if (slot.dataset.kind === 'reply' && !e.target.closest('.float')) away();
+});
+// Copy picks: what is chosen right now, as text, for pasting into the chat.
+document.getElementById('copyPicks').onclick = async () => {
+  const name = (list, k) => (list.find(x => x[0] === k) || [, k])[1];
+  const BG = { off: 'Off', dim: 'Dim', blur: 'Blur', both: 'Both' };
+  const text = [`Send collapse: ${name(COLLAPSES, collapse)}`, `Search bar animation: ${name(OMNIS, omniAnim)}`,
+    `Search bar background: ${BG[bg.omni]}`, `Quick message background: ${BG[bg.msg]}`].join('\n');
+  // The old copy command first: it runs right inside the click, which file:// pages allow. The async API is a backup.
+  const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;left:-9999px';
+  document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove();
+  if (!ok) { try { await navigator.clipboard.writeText(text); ok = true; } catch {} }
+  const out = document.getElementById('picksText'); out.textContent = text; out.hidden = false;
+  const b = document.getElementById('copyPicks'); b.textContent = ok ? 'Copied as text' : 'Could not copy: select the text below'; setTimeout(() => b.textContent = 'Copy picks', 2200);
+};
+
+const QS1 = [{ q: 'Which cable should I add to the cart?', multi: false, opts: [
+  ['Kjell, 189 kr', '240 W, 40 Gbps, in stock', true], ['Elkjop, 249 kr', 'Same, with a 2 year warranty'], ['This shop, 299 kr', 'Braided, 20 Gbps']] }];
+const QS2 = [
+  { q: 'Which shops should I check?', multi: true, opts: [['Kjell', 'kjell.com'], ['Elkjop', 'elkjop.no'], ['Komplett', 'komplett.no'], ['Proshop', 'proshop.no']] },
+  { q: 'How should I sort what I find?', multi: false, opts: [['Cheapest first', '', true], ['Best reviews first', ''], ['Fastest delivery first', '']] }];
+function question(qs, i, answers) {
+  const Q = qs[i], picked = new Set();
+  const opts = Q.opts.map((o, k) => `<button class="opt" role="${Q.multi ? 'checkbox' : 'radio'}" aria-checked="false" data-k="${k}"><span class="key"><span class="n">${k + 1}</span>${CHECK.replace('width="13" height="13"','width="11" height="11"')}</span><span class="tx"><span class="lb">${o[0]}</span>${o[1] ? `<span class="ds">${o[1]}</span>` : ''}</span>${o[2] ? `<span class="rec" title="Claude recommends this">${STAR}Suggested</span>` : ''}</button>`).join('');
+  const dots = qs.length > 1 ? `<span class="dots" aria-label="Question ${i + 1} of ${qs.length}">${qs.map((_, j) => `<i class="${j < i ? 'past' : j === i ? 'now' : ''}"></i>`).join('')}</span>` : '';
+  show(`<div class="surf q ${Q.multi ? 'multi' : ''}"><div class="head">${MARK.replace('width="18" height="18"','width="14" height="14"')}<span>Claude asks</span>${dots}</div>
+    <h4>${Q.q}</h4><div class="sub">${Q.multi ? 'Pick as many as you like' : 'Pick one'}</div>
+    <div class="opts" role="${Q.multi ? 'group' : 'radiogroup'}">${opts}
+    <label class="opt other"><span class="key pen">${PEN}</span><input id="oth" placeholder="Something else..." aria-label="Your own answer"></label></div>
+    <div class="foot"><span class="keys"><kbd>1</kbd>-<kbd>${Q.opts.length}</kbd> pick <kbd>Enter</kbd> ${i + 1 < qs.length ? 'next' : 'send'} <kbd>Esc</kbd> later</span><button class="go" id="go">${i + 1 < qs.length ? 'Next' : 'Send answer'}</button></div></div>`, 500, 'q', '', f => setTimeout(() => {
+    const root = f.querySelector('.q'); if (!root.isConnected) return;
+    const go = root.querySelector('#go'), oth = root.querySelector('#oth');
+    const ready = () => go.classList.toggle('on', picked.size > 0 || oth.value.trim() !== '');
+    root.querySelectorAll('button.opt').forEach(b => b.onclick = () => {
+      const k = +b.dataset.k;
+      if (Q.multi) { picked.has(k) ? picked.delete(k) : picked.add(k); }
+      else { picked.clear(); picked.add(k); oth.value = ''; }
+      root.querySelectorAll('button.opt').forEach(x => x.setAttribute('aria-checked', picked.has(+x.dataset.k)));
+      ready();
+    });
+    oth.oninput = () => { if (!Q.multi && oth.value) { picked.clear(); root.querySelectorAll('button.opt').forEach(x => x.setAttribute('aria-checked', 'false')); } ready(); };
+    const submit = () => {
+      if (!go.classList.contains('on')) return;
+      const a = answers.concat([[...picked].map(k => Q.opts[k][0]).concat(oth.value.trim() ? [oth.value.trim()] : [])]);
+      if (i + 1 < qs.length) question(qs, i + 1, a);
+      else away(() => { timer = setTimeout(() => next('ok'), 1400); });
+    };
+    go.onclick = submit;
+    root.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } if (e.key === 'Escape') away();
+      const n = +e.key; if (e.target !== oth && n >= 1 && n <= Q.opts.length) root.querySelectorAll('.opt')[n - 1].click(); };
+    root.querySelector('.opt').focus();
+  }, 30));
+}
+
+document.getElementById('openMsg').onclick = openMsg;
+document.getElementById('openOmni').onclick = openOmni;
+document.getElementById('addr').onclick = openOmni;
+document.querySelectorAll('[data-next]').forEach(b => b.onclick = () => next(b.dataset.next));
+document.addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'Space') { e.preventDefault(); openMsg(); }
+  if (e.ctrlKey && e.key === 'l') { e.preventDefault(); openOmni(); }
+  if (e.key === 'Escape' && slot.dataset.kind === 'omni') closeOmni(); });
+document.querySelector('.veil').style.pointerEvents = 'none';
+document.querySelector('.page').onclick = () => { if (slot.dataset.kind === 'omni') closeOmni(); };
+openMsg();
+</script>
+</body>
+</html>

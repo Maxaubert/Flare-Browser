@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick message glow that adapts to the page</title>
+<style>
+  :root { --ink:#e8e6e1; --dim:#9a978f; --line:#2c2c2a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#101010; color:var(--ink); font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; min-width:1500px; }
+  header { position:sticky; top:0; z-index:10; background:#101010ee; backdrop-filter:blur(8px); border-bottom:1px solid var(--line);
+    padding:14px 28px; display:flex; gap:24px; align-items:center; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header p { margin:0; color:var(--dim); }
+  header label { margin-left:auto; display:flex; gap:10px; align-items:center; color:var(--dim); }
+  header input[type=color] { width:44px; height:28px; border:1px solid var(--line); background:none; padding:0; cursor:pointer; }
+  main { padding:8px 28px 60px; }
+  section { padding:22px 0 26px; border-bottom:1px solid var(--line); }
+  section h2 { margin:0 0 2px; font-size:15px; font-weight:600; }
+  section h2 b { display:inline-block; min-width:26px; color:#fe8f34; }
+  section .how { color:var(--dim); margin:0 0 12px 26px; max-width:1100px; }
+  .row { display:grid; grid-template-columns:repeat(5, 1fr); gap:12px; }
+  .tile { position:relative; height:190px; border-radius:10px; overflow:hidden; border:1px solid #ffffff12; }
+  .tile .cap { position:absolute; left:10px; top:8px; font-size:11px; letter-spacing:.02em; padding:2px 7px; border-radius:99px;
+    background:#0008; color:#ddd; z-index:3; }
+  /* Fake page content */
+  .page { position:absolute; inset:0; }
+  .lines { position:absolute; left:22px; right:22px; top:36px; display:grid; gap:9px; }
+  .lines i { display:block; height:8px; border-radius:4px; }
+  /* The bar */
+  .bar { position:absolute; left:50%; bottom:26px; transform:translateX(-50%); width:84%; height:44px; z-index:2; }
+  .glow { position:absolute; inset:0; border-radius:99px; pointer-events:none; }
+  .pill { position:absolute; inset:0; border-radius:99px; padding:1.5px;
+    background:linear-gradient(90deg,#f7a23c,#f0c43c 18%,#3fd18a 38%,#3b8cf0 62%,#8a5cf6 82%,#c050f0); }
+  .pill .in { height:100%; border-radius:99px; background:#1f1f1e; display:flex; align-items:center; gap:10px; padding:0 8px 0 14px; }
+  .pill .star { color:#d97757; font-size:17px; line-height:1; }
+  .pill .ph { color:#8b8983; font-size:13px; flex:1; }
+  .pill .send { width:30px; height:30px; border-radius:50%; background:#2d2d2b; display:grid; place-items:center; color:#bbb; font-size:14px; }
+  .pill.light .in { background:#f4f3ef; } .pill.light .ph { color:#77746d; } .pill.light .send { background:#e4e2dc; color:#555; }
+  .note { margin:10px 0 0 26px; color:var(--dim); font-size:12.5px; }
+  .note b { color:var(--ink); font-weight:600; }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:99px; border:1px solid #fe8f3466; color:#fe8f34; margin-left:8px; vertical-align:1px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Quick message glow that adapts to the page</h1>
+  <p>Each row is one idea. Each tile is the same bar over a different page. The 5th tile uses the colour you pick.</p>
+  <label>Your page colour <input id="mine" type="color" value="#2b6cb0"></label>
+</header>
+<main id="main"></main>
+
+<script>
+// The pages: what Flare Browser would measure under the bar (the average colour of the page there).
+const SCENES = [
+  { name:'Dark site',  bg:'#141414', avg:'#141414', lines:['#2a2a2a','#242424','#2a2a2a'] },
+  { name:'Light site', bg:'#fbfbf9', avg:'#fbfbf9', lines:['#e3e2de','#ebeae6','#e3e2de'] },
+  { name:'Colour hero', bg:'linear-gradient(135deg,#0d5e56,#14907f 60%,#1aa38f)', avg:'#14857a', lines:['#ffffff33','#ffffff22','#ffffff33'] },
+  { name:'Photo', bg:'radial-gradient(120% 90% at 20% 110%,#e8743b 0%,#b2416a 35%,transparent 60%),radial-gradient(90% 80% at 90% 0%,#f3c87a,transparent 55%),linear-gradient(180deg,#3a2f5c,#7a3f6a 60%,#c46a4a)', avg:'#8a4560', lines:[] },
+  { name:'Your colour', bg:null, avg:null, lines:['#ffffff22','#ffffff18','#ffffff22'], mine:true },
+];
+
+// Colour helpers
+const hex2 = h => { h=h.replace('#',''); return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16)); };
+const rgba = (c,a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a.toFixed(3)})`;
+const lum = c => { const f=v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)}; return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2]); };
+const mix = (a,b,t) => a.map((v,i)=>v+(b[i]-v)*t);
+const toHsl = ([r,g,b]) => { r/=255;g/=255;b/=255; const mx=Math.max(r,g,b),mn=Math.min(r,g,b); let h=0,s=0,l=(mx+mn)/2;
+  if(mx!==mn){const d=mx-mn; s=l>.5?d/(2-mx-mn):d/(mx+mn); h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4; h/=6;} return [h,s,l]; };
+const fromHsl = ([h,s,l]) => { if(!s) return [l*255,l*255,l*255]; const q=l<.5?l*(1+s):l+s-l*s,p=2*l-q;
+  const t=x=>{x<0&&x++;x>1&&x--; return x<1/6?p+(q-p)*6*x:x<1/2?q:x<2/3?p+(q-p)*(2/3-x)*6:p}; return [t(h+1/3)*255,t(h)*255,t(h-1/3)*255]; };
+// A soft, gradual glow: several stacked Gaussian blurs (each wider and fainter) so no band shows.
+const soft = (c, peak, reach, drop=5) => [0.55,0.3,0.15].map((w,i)=>`0 ${drop}px ${reach*(0.45+i*0.55)}px ${rgba(c,peak*w*1.6)}`).join(',');
+const VIOLET=[0x8c,0x84,0xe6];
+
+const VARIANTS = [
+  { title:'Today (for comparison)', how:'One violet glow at the same strength on every page. Matched to your screenshot: about 47% violet right under the bar, fading out over about 18 px.',
+    glow:(bg)=>({ shadow: `0 6px 16px 8px ${rgba(VIOLET,.47)}` }),
+    note:'<b>The problem:</b> it reads as a solid purple slab on dark pages and fades into a pale lavender on light ones.' },
+
+  { title:'Same violet, strength follows brightness', rec:true,
+    how:'Keep the violet. Fade it to about a third on dark pages, full on light pages, in between on the rest.',
+    glow:(bg)=>{ const L=lum(bg); const k=.07+.2*Math.min(1,L*1.6); return { shadow: soft(VIOLET,k,22) }; },
+    note:'<b>Smallest change.</b> One number (the page brightness) sets the glow\'s opacity. Same picture as today.' },
+
+  { title:'Halo on dark, shadow on light',
+    how:'Dark pages get a faint light halo. Light pages get a soft grey drop shadow, like a floating card.',
+    glow:(bg)=>{ const L=lum(bg); if(L<.18) return { shadow: soft([200,196,240],.07+L*.3,22,3) };
+      return { shadow: soft([20,18,30],.12+.12*L,24,8) }; },
+    note:'<b>Feels like Windows and macOS menus.</b> The bar lifts off the page without colour.' },
+
+  { title:'The page\'s own colour, lifted',
+    how:'The glow takes the hue under the bar, made brighter and a bit stronger in colour, so it looks lit by the page.',
+    glow:(bg)=>{ const [h,s,l]=toHsl(bg); const L=lum(bg); const c=fromHsl([h,Math.min(1,s*1.15+.1),Math.min(.78,l+.28)]);
+      return { shadow: soft(c, L<.1?.12:.22, 22) }; },
+    note:'<b>Blends in the most.</b> On grey pages it turns grey, so it can feel like no glow at all.' },
+
+  { title:'Rainbow echo',
+    how:'The glow repeats the border\'s colours (orange left, green middle, violet right). Weaker on dark pages.',
+    glow:(bg)=>{ const L=lum(bg); const a=.16+.22*Math.min(1,L*1.6);
+      return { layer:`linear-gradient(90deg,rgba(247,162,60,${a}),rgba(63,209,138,${a}) 40%,rgba(59,140,240,${a}) 65%,rgba(192,80,240,${a}))`, blur:16, spread:6 }; },
+    note:'<b>Most "Flare".</b> Ties the glow to the border. Busier than the others.' },
+
+  { title:'AI colour',
+    how:'The glow takes the colour of the AI you send to: Claude orange, Codex grey-white, agy blue. Strength follows brightness.',
+    glow:(bg)=>{ const L=lum(bg); const c=[217,119,87]; return { shadow: soft(c,.08+.18*Math.min(1,L*1.6),22) }; },
+    note:'<b>Tells you who gets the message</b> at a glance. Shown here with Claude.' },
+
+  { title:'Contrast moat',
+    how:'A wide, very soft patch of the opposite brightness behind the bar: dark under it on light pages, a lighter veil on dark ones.',
+    glow:(bg)=>{ const L=lum(bg); const c=L>.35?[10,10,14]:[255,255,255]; const a=L>.35?.22:(L<.05?.05:.1);
+      return { layer:rgba(c,a), blur:22, spread:10 }; },
+    note:'<b>Keeps the bar readable on busy photos.</b> No colour of its own.' },
+
+  { title:'Bottom fade (video-player style)',
+    how:'No ring. The page darkens toward its foot, behind the bar, like the controls on a video. Lighter fade on light pages.',
+    glow:(bg)=>({ scrim:true, L:lum(bg) }),
+    note:'<b>Calmest look.</b> Covers more of the page than a glow does.' },
+
+  { title:'Border only on dark, shadow on light',
+    how:'On dark pages no glow at all: the rainbow border is the only light. On light pages a short soft shadow.',
+    glow:(bg)=>{ const L=lum(bg); if(L<.12) return { shadow:'none' }; return { shadow: soft([20,18,30],.1+.08*L,16,6) }; },
+    note:'<b>Most minimal.</b> The bar glows only through its own border.' },
+
+  { title:'The bar follows the page too',
+    how:'Light pages get a light bar with a soft shadow. Dark pages keep the dark bar with a faint violet halo.',
+    glow:(bg)=>{ const L=lum(bg); if(L>.45) return { shadow: soft([20,18,30],.16,22,8), light:true }; return { shadow: soft(VIOLET,.07+.15*L,22) }; },
+    note:'<b>Goes past the glow.</b> The bar never looks like a dark hole in a white page.' },
+];
+
+function render(){
+  const mine = document.getElementById('mine').value;
+  const main = document.getElementById('main'); main.innerHTML='';
+  VARIANTS.forEach((v,vi)=>{
+    const s=document.createElement('section');
+    s.innerHTML=`<h2><b>${vi+1}</b>${v.title}${v.rec?'<span class="tag">Recommended</span>':''}</h2><p class="how">${v.how}</p><div class="row"></div><p class="note">${v.note}</p>`;
+    const row=s.querySelector('.row');
+    SCENES.forEach(sc=>{
+      const bgCss = sc.mine ? mine : sc.bg; const avg = hex2(sc.mine ? mine : sc.avg);
+      const g=v.glow(avg);
+      const t=document.createElement('div'); t.className='tile';
+      const lines = sc.lines.map((c,i)=>`<i style="background:${c};width:${[92,70,84][i]}%"></i>`).join('');
+      let scrim='';
+      if(g.scrim){ const L=g.L; const c=L>.45?[255,255,255]:[0,0,0]; const a=L>.45?.0:(L<.05?.55:.45);
+        const c2=L>.45?[20,20,24]:[0,0,0]; const a2=L>.45?.14:a;
+        scrim=`<div style="position:absolute;left:0;right:0;bottom:0;height:62%;background:linear-gradient(180deg,transparent,${rgba(c2,a2*.5)} 45%,${rgba(c2,a2)});z-index:1"></div>`; }
+      let glow='';
+      if(g.layer) glow=`<div class="glow" style="inset:${-g.spread}px;top:${-g.spread+5}px;bottom:${-g.spread-5}px;background:${g.layer};filter:blur(${g.blur}px)"></div>`;
+      else if(g.shadow) glow=`<div class="glow" style="box-shadow:${g.shadow}"></div>`;
+      t.innerHTML=`<div class="page" style="background:${bgCss}"><div class="lines">${lines}</div></div>${scrim}<span class="cap">${sc.name}</span>
+        <div class="bar">${glow}<div class="pill${g.light?' light':''}"><div class="in"><span class="star">✳</span><span class="ph">Message Claude…</span><span class="send">↑</span></div></div></div>`;
+      row.appendChild(t);
+    });
+    main.appendChild(s);
+  });
+}
+document.getElementById('mine').addEventListener('input', render);
+render();
+</script>
+</body>
+</html>

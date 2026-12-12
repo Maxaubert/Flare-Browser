@@ -1,0 +1,836 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Faces: thinking and unsure</title><style>
+:root { --text:#dedacf; --dim:#929089; --ui:"Segoe UI",system-ui,sans-serif; --ring:conic-gradient(from 20deg,#4f8bff,#7a6cff,#e45cff,#ff6b8b,#ffb03a,#4fe08a,#4f8bff); }
+* { box-sizing:border-box; } body { margin:0; background:#0d0d0d; color:var(--text); font:14px/1.45 var(--ui); }
+header { max-width:1240px; margin:28px auto 4px; padding:0 20px; display:flex; gap:20px; align-items:flex-end; } header div { flex:1; }
+h1 { font-size:20px; font-weight:600; margin:0 0 4px; } h2 { font-size:15px; font-weight:600; margin:30px 0 4px; }
+.lead { color:var(--dim); margin:0; max-width:84ch; } main { max-width:1240px; margin:0 auto; padding:0 20px 60px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(285px,1fr)); gap:14px; margin-top:12px; }
+.cell { background:#1a1a19; border:1px solid #ffffff10; border-radius:12px; padding:12px 14px 14px; cursor:pointer; outline:2px solid transparent; outline-offset:2px; }
+.cell[aria-pressed="true"] { outline-color:#7a6cff; }
+.lab { font-size:12.5px; font-weight:600; margin-bottom:10px; min-height:34px; } .lab em { font-style:normal; font-weight:600; font-size:10.5px; color:#b9a8ff; background:rgba(122,108,255,.16); border-radius:8px; padding:1px 6px; margin-left:4px; }
+.lab span { display:block; font-weight:400; color:var(--dim); }
+.t { display:inline-grid; width:28px; height:28px; } .t svg { width:100%; height:100%; display:block; } .t.xl { width:84px; height:84px; } .t.sm { width:20px; height:20px; }
+.hero { display:flex; align-items:flex-end; gap:14px; margin-bottom:12px; }
+.fam { display:flex; gap:10px; padding:8px 10px; border-radius:10px; background:#222221; } figure { margin:0; display:flex; flex-direction:column; align-items:center; gap:3px; width:46px; }
+figcaption { font-size:10px; color:var(--dim); }
+.gist { position:relative; margin-top:10px; border-radius:14px; padding:11px 44px 12px 14px; background:#1f1f1e; box-shadow:0 10px 28px rgba(122,108,255,.3); }
+.gist::before { content:""; position:absolute; inset:0; border-radius:inherit; padding:1.5px; background:var(--ring); -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0); }
+.gist .badge { position:absolute; top:9px; right:9px; } .who { font-size:12px; color:var(--dim); margin-bottom:3px; } .verdict { font-size:13px; }
+.copy { font:600 13px var(--ui); color:var(--text); background:rgba(122,108,255,.16); border:1px solid rgba(122,108,255,.55); border-radius:7px; padding:8px 14px; cursor:pointer; }
+#out { margin:8px 0 0; font:12px Consolas,monospace; color:#c2bfb5; user-select:all; white-space:pre-wrap; }
+</style></head><body><header><div><h1>New thinking and unsure faces</h1><p class="lead">In the Codex line style you picked. Each option is shown big, at real size and smaller, next to happy, sad and upset so you can see it as one family, and on a card. Pick one of each (or more), then Copy picks.</p></div>
+<div><button class="copy" id="copy">Copy picks</button><pre id="out" hidden></pre></div></header><main><h2>Thinking: a few options, your call</h2><div class="grid"><div class="cell" data-pick="thinking 1. Eyes up, one brow raised"><div class="lab">1. Eyes up, one brow raised <em>Mine</em><span>looks up and to the side, mouth pulled to one side</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9" cy="8.8" r="1.5"/><circle cx="17" cy="8.8" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.2q2-1.3 4 0M11 16h4"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9" cy="8.8" r="1.5"/><circle cx="17" cy="8.8" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.2q2-1.3 4 0M11 16h4"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9" cy="8.8" r="1.5"/><circle cx="17" cy="8.8" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.2q2-1.3 4 0M11 16h4"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9" cy="8.8" r="1.5"/><circle cx="17" cy="8.8" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.2q2-1.3 4 0M11 16h4"/></g></svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9" cy="8.8" r="1.5"/><circle cx="17" cy="8.8" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.2q2-1.3 4 0M11 16h4"/></g></svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 2. Hmm, mouth to the side"><div class="lab">2. Hmm, mouth to the side <em>Mine</em><span>eyes look up-left, a short tilted mouth</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="7" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.6h3.5M14.5 5.6h3.5M11 16.2l4.2-.9"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="7" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.6h3.5M14.5 5.6h3.5M11 16.2l4.2-.9"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="7" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.6h3.5M14.5 5.6h3.5M11 16.2l4.2-.9"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="7" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.6h3.5M14.5 5.6h3.5M11 16.2l4.2-.9"/></g></svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="7" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.6h3.5M14.5 5.6h3.5M11 16.2l4.2-.9"/></g></svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 3. Thought dots"><div class="lab">3. Thought dots <em>Mine</em><span>three dots rise toward the corner, eyes follow them</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="10" r="1.5"/><circle cx="16.8" cy="10" r="1.5"/></g><g fill="#170f2b"><circle cx="15.6" cy="5.4" r=".9"/><circle cx="18" cy="4.2" r="1.1"/><circle cx="20.4" cy="3.6" r="1.3"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 16h4"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="10" r="1.5"/><circle cx="16.8" cy="10" r="1.5"/></g><g fill="#170f2b"><circle cx="15.6" cy="5.4" r=".9"/><circle cx="18" cy="4.2" r="1.1"/><circle cx="20.4" cy="3.6" r="1.3"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 16h4"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="10" r="1.5"/><circle cx="16.8" cy="10" r="1.5"/></g><g fill="#170f2b"><circle cx="15.6" cy="5.4" r=".9"/><circle cx="18" cy="4.2" r="1.1"/><circle cx="20.4" cy="3.6" r="1.3"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 16h4"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="10" r="1.5"/><circle cx="16.8" cy="10" r="1.5"/></g><g fill="#170f2b"><circle cx="15.6" cy="5.4" r=".9"/><circle cx="18" cy="4.2" r="1.1"/><circle cx="20.4" cy="3.6" r="1.3"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 16h4"/></g></svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="10" r="1.5"/><circle cx="16.8" cy="10" r="1.5"/></g><g fill="#170f2b"><circle cx="15.6" cy="5.4" r=".9"/><circle cx="18" cy="4.2" r="1.1"/><circle cx="20.4" cy="3.6" r="1.3"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 16h4"/></g></svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 4. One eye squints"><div class="lab">4. One eye squints <em>Mine</em><span>weighing it up: a squint, a raised brow, pursed lips</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 10.2h3M14 5.6q2-1.2 4 .2M10.5 16h3"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 10.2h3M14 5.6q2-1.2 4 .2M10.5 16h3"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 10.2h3M14 5.6q2-1.2 4 .2M10.5 16h3"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 10.2h3M14 5.6q2-1.2 4 .2M10.5 16h3"/></g></svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 10.2h3M14 5.6q2-1.2 4 .2M10.5 16h3"/></g></svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 5. Side glance"><div class="lab">5. Side glance <em>Mine</em><span>both eyes look right, at the options</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9.6" cy="10" r="1.5"/><circle cx="17.6" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h4M14 7h4M11.5 16h3"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9.6" cy="10" r="1.5"/><circle cx="17.6" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h4M14 7h4M11.5 16h3"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9.6" cy="10" r="1.5"/><circle cx="17.6" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h4M14 7h4M11.5 16h3"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9.6" cy="10" r="1.5"/><circle cx="17.6" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h4M14 7h4M11.5 16h3"/></g></svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="9.6" cy="10" r="1.5"/><circle cx="17.6" cy="10" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h4M14 7h4M11.5 16h3"/></g></svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 6. Concentrating"><div class="lab">6. Concentrating <em>Mine</em><span>low level brows, a small flat mouth</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7.4h4.2M14 7.4h4.2M10.5 16h3"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7.4h4.2M14 7.4h4.2M10.5 16h3"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7.4h4.2M14 7.4h4.2M10.5 16h3"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7.4h4.2M14 7.4h4.2M10.5 16h3"/></g></svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7.4h4.2M14 7.4h4.2M10.5 16h3"/></g></svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 7. Question mark"><div class="lab">7. Question mark <em>Mine</em><span>eyes up at a small ? in the corner</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.6" cy="10" r="1.5"/><circle cx="15.6" cy="10" r="1.5"/></g><circle cx="19.3" cy="8.3" r="1" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16h3.5M17.2 4.4q.6-1.6 2.2-1.2t1 1.8l-1.1.8v.8"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.6" cy="10" r="1.5"/><circle cx="15.6" cy="10" r="1.5"/></g><circle cx="19.3" cy="8.3" r="1" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16h3.5M17.2 4.4q.6-1.6 2.2-1.2t1 1.8l-1.1.8v.8"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.6" cy="10" r="1.5"/><circle cx="15.6" cy="10" r="1.5"/></g><circle cx="19.3" cy="8.3" r="1" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16h3.5M17.2 4.4q.6-1.6 2.2-1.2t1 1.8l-1.1.8v.8"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.6" cy="10" r="1.5"/><circle cx="15.6" cy="10" r="1.5"/></g><circle cx="19.3" cy="8.3" r="1" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16h3.5M17.2 4.4q.6-1.6 2.2-1.2t1 1.8l-1.1.8v.8"/></g></svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.6" cy="10" r="1.5"/><circle cx="15.6" cy="10" r="1.5"/></g><circle cx="19.3" cy="8.3" r="1" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16h3.5M17.2 4.4q.6-1.6 2.2-1.2t1 1.8l-1.1.8v.8"/></g></svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 8. Finger on chin"><div class="lab">8. Finger on chin <em>Mine</em><span>eyes up, a knuckle at the chin</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="9" r="1.5"/><circle cx="16.8" cy="9" r="1.5"/></g><rect x="14" y="16.4" width="5.2" height="3.4" rx="1.7" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 5.4q2-1.1 4 .2M9 15.5h4.5"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="9" r="1.5"/><circle cx="16.8" cy="9" r="1.5"/></g><rect x="14" y="16.4" width="5.2" height="3.4" rx="1.7" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 5.4q2-1.1 4 .2M9 15.5h4.5"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="9" r="1.5"/><circle cx="16.8" cy="9" r="1.5"/></g><rect x="14" y="16.4" width="5.2" height="3.4" rx="1.7" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 5.4q2-1.1 4 .2M9 15.5h4.5"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="9" r="1.5"/><circle cx="16.8" cy="9" r="1.5"/></g><rect x="14" y="16.4" width="5.2" height="3.4" rx="1.7" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 5.4q2-1.1 4 .2M9 15.5h4.5"/></g></svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#a98bff"/><g fill="#170f2b"><circle cx="8.8" cy="9" r="1.5"/><circle cx="16.8" cy="9" r="1.5"/></g><rect x="14" y="16.4" width="5.2" height="3.4" rx="1.7" fill="#170f2b"/><g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.2 5.4q2-1.1 4 .2M9 15.5h4.5"/></g></svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 9. Codex take 1"><div class="lab">9. Codex take 1 <em>Codex</em><span>Rightward glance, raised brow, flat mouth.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="9" cy="10" r="1.5"/><circle cx="17" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5.5h4M9 16h6"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="9" cy="10" r="1.5"/><circle cx="17" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5.5h4M9 16h6"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="9" cy="10" r="1.5"/><circle cx="17" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5.5h4M9 16h6"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="9" cy="10" r="1.5"/><circle cx="17" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5.5h4M9 16h6"/></g>
+</svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="9" cy="10" r="1.5"/><circle cx="17" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5.5h4M9 16h6"/></g>
+</svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 10. Codex take 2"><div class="lab">10. Codex take 2 <em>Codex</em><span>Upper-left glance with a questioning half-smile.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="7" cy="9.5" r="1.5"/><circle cx="15" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M14.5 6.5l4-1.5M8 17q3-3 7-1"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="7" cy="9.5" r="1.5"/><circle cx="15" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M14.5 6.5l4-1.5M8 17q3-3 7-1"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="7" cy="9.5" r="1.5"/><circle cx="15" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M14.5 6.5l4-1.5M8 17q3-3 7-1"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="7" cy="9.5" r="1.5"/><circle cx="15" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M14.5 6.5l4-1.5M8 17q3-3 7-1"/></g>
+</svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="7" cy="9.5" r="1.5"/><circle cx="15" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M14.5 6.5l4-1.5M8 17q3-3 7-1"/></g>
+</svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 11. Codex take 3"><div class="lab">11. Codex take 3 <em>Codex</em><span>Soft smile with a thought dot above.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/><circle cx="12" cy="3" r="1"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M14.5 6h4M9 16q3 2 6 0"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/><circle cx="12" cy="3" r="1"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M14.5 6h4M9 16q3 2 6 0"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/><circle cx="12" cy="3" r="1"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M14.5 6h4M9 16q3 2 6 0"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/><circle cx="12" cy="3" r="1"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M14.5 6h4M9 16q3 2 6 0"/></g>
+</svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/><circle cx="12" cy="3" r="1"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M14.5 6h4M9 16q3 2 6 0"/></g>
+</svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 12. Codex take 4"><div class="lab">12. Codex take 4 <em>Codex</em><span>Raised brows and a split mouth suggesting two choices.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M7 16h3m4 0h3"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M7 16h3m4 0h3"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M7 16h3m4 0h3"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M7 16h3m4 0h3"/></g>
+</svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M7 16h3m4 0h3"/></g>
+</svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 13. Codex take 5"><div class="lab">13. Codex take 5 <em>Codex</em><span>Upward gaze with a small hand at the chin.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="9.5" r="1.5"/><circle cx="16" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M15 5.5h3.5M8 16q3 2 6-1M16 14v4h3"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="9.5" r="1.5"/><circle cx="16" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M15 5.5h3.5M8 16q3 2 6-1M16 14v4h3"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="9.5" r="1.5"/><circle cx="16" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M15 5.5h3.5M8 16q3 2 6-1M16 14v4h3"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="9.5" r="1.5"/><circle cx="16" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M15 5.5h3.5M8 16q3 2 6-1M16 14v4h3"/></g>
+</svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="9.5" r="1.5"/><circle cx="16" cy="9.5" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5H9M15 5.5h3.5M8 16q3 2 6-1M16 14v4h3"/></g>
+</svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div><div class="cell" data-pick="thinking 14. Codex take 6"><div class="lab">14. Codex take 6 <em>Codex</em><span>Uneven brows with a wavering mouth.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16q2-2 4 0t4 0"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16q2-2 4 0t4 0"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16q2-2 4 0t4 0"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16q2-2 4 0t4 0"/></g>
+</svg></span><figcaption>thinking</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16q2-2 4 0t4 0"/></g>
+</svg></span><div class="who">Your call</div><div class="verdict">Three good cables, from <b>189 to 249 kr</b>. Which one do you want?</div></div></div></div><h2>Unsure: found it, with a catch</h2><div class="grid"><div class="cell" data-pick="unsure 1. Smaller wave"><div class="lab">1. Smaller wave <em>Mine</em><span>today&#x27;s idea, calmer: one brow up, a soft wavy mouth</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.6h3.6M14.6 5.6l3.4 1M8.5 15.6q1.75-1.6 3.5 0t3.5 0"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.6h3.6M14.6 5.6l3.4 1M8.5 15.6q1.75-1.6 3.5 0t3.5 0"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.6h3.6M14.6 5.6l3.4 1M8.5 15.6q1.75-1.6 3.5 0t3.5 0"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.6h3.6M14.6 5.6l3.4 1M8.5 15.6q1.75-1.6 3.5 0t3.5 0"/></g></svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.6h3.6M14.6 5.6l3.4 1M8.5 15.6q1.75-1.6 3.5 0t3.5 0"/></g></svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 2. Sweat drop"><div class="lab">2. Sweat drop <em>Mine</em><span>a tilted mouth and a drop at the corner</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g><path d="M19 3.6q-1.9 2.7 0 3.8q1.9-1.1 0-3.8z" fill="#7cc7ff"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.4l3.4.6M9 16l6-.9"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g><path d="M19 3.6q-1.9 2.7 0 3.8q1.9-1.1 0-3.8z" fill="#7cc7ff"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.4l3.4.6M9 16l6-.9"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g><path d="M19 3.6q-1.9 2.7 0 3.8q1.9-1.1 0-3.8z" fill="#7cc7ff"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.4l3.4.6M9 16l6-.9"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g><path d="M19 3.6q-1.9 2.7 0 3.8q1.9-1.1 0-3.8z" fill="#7cc7ff"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.4l3.4.6M9 16l6-.9"/></g></svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g><path d="M19 3.6q-1.9 2.7 0 3.8q1.9-1.1 0-3.8z" fill="#7cc7ff"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.4l3.4.6M9 16l6-.9"/></g></svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 3. Grimace"><div class="lab">3. Grimace <em>Mine</em><span>teeth showing: it worked, but...</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="9.8" r="1.5"/><circle cx="16" cy="9.8" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.2l3.4.8M14.8 7l3.4-.8M8 14.4h8v3.4H8zM10.7 14.4v3.4M13.3 14.4v3.4"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="9.8" r="1.5"/><circle cx="16" cy="9.8" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.2l3.4.8M14.8 7l3.4-.8M8 14.4h8v3.4H8zM10.7 14.4v3.4M13.3 14.4v3.4"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="9.8" r="1.5"/><circle cx="16" cy="9.8" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.2l3.4.8M14.8 7l3.4-.8M8 14.4h8v3.4H8zM10.7 14.4v3.4M13.3 14.4v3.4"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="9.8" r="1.5"/><circle cx="16" cy="9.8" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.2l3.4.8M14.8 7l3.4-.8M8 14.4h8v3.4H8zM10.7 14.4v3.4M13.3 14.4v3.4"/></g></svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="9.8" r="1.5"/><circle cx="16" cy="9.8" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.2l3.4.8M14.8 7l3.4-.8M8 14.4h8v3.4H8zM10.7 14.4v3.4M13.3 14.4v3.4"/></g></svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 4. Lopsided smile"><div class="lab">4. Lopsided smile <em>Mine</em><span>half a smile, one brow raised: good, with a catch</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.4 5.4q2-1.2 4 .2M8.4 15.6q3.8 1.6 7.2-1.6"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.4 5.4q2-1.2 4 .2M8.4 15.6q3.8 1.6 7.2-1.6"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.4 5.4q2-1.2 4 .2M8.4 15.6q3.8 1.6 7.2-1.6"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.4 5.4q2-1.2 4 .2M8.4 15.6q3.8 1.6 7.2-1.6"/></g></svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.4 5.4q2-1.2 4 .2M8.4 15.6q3.8 1.6 7.2-1.6"/></g></svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 5. Side eye"><div class="lab">5. Side eye <em>Mine</em><span>eyes slide left, mouth tilts</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="6.6" cy="10" r="1.5"/><circle cx="14.6" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.4 5.6l3.4 1M9 16.2l5.6-.8"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="6.6" cy="10" r="1.5"/><circle cx="14.6" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.4 5.6l3.4 1M9 16.2l5.6-.8"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="6.6" cy="10" r="1.5"/><circle cx="14.6" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.4 5.6l3.4 1M9 16.2l5.6-.8"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="6.6" cy="10" r="1.5"/><circle cx="14.6" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.4 5.6l3.4 1M9 16.2l5.6-.8"/></g></svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="6.6" cy="10" r="1.5"/><circle cx="14.6" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.4 5.6l3.4 1M9 16.2l5.6-.8"/></g></svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 6. Little &quot;oh&quot;"><div class="lab">6. Little &quot;oh&quot; <em>Mine</em><span>worried brows, a small round mouth</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><circle cx="12" cy="16.2" r="1.7" fill="none" stroke="#2a1d04" stroke-width="2"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7l3.4-1.1M14.8 5.9l3.4 1.1"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><circle cx="12" cy="16.2" r="1.7" fill="none" stroke="#2a1d04" stroke-width="2"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7l3.4-1.1M14.8 5.9l3.4 1.1"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><circle cx="12" cy="16.2" r="1.7" fill="none" stroke="#2a1d04" stroke-width="2"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7l3.4-1.1M14.8 5.9l3.4 1.1"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><circle cx="12" cy="16.2" r="1.7" fill="none" stroke="#2a1d04" stroke-width="2"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7l3.4-1.1M14.8 5.9l3.4 1.1"/></g></svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10.4" r="1.5"/><circle cx="16" cy="10.4" r="1.5"/></g><circle cx="12" cy="16.2" r="1.7" fill="none" stroke="#2a1d04" stroke-width="2"/><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7l3.4-1.1M14.8 5.9l3.4 1.1"/></g></svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 7. Meh"><div class="lab">7. Meh <em>Mine</em><span>flat short mouth, brows at two heights</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.6 5.6h3.6M10 16h4"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.6 5.6h3.6M10 16h4"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.6 5.6h3.6M10 16h4"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.6 5.6h3.6M10 16h4"/></g></svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 7h3.6M14.6 5.6h3.6M10 16h4"/></g></svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 8. Zigzag mouth"><div class="lab">8. Zigzag mouth <em>Mine</em><span>a nervous zigzag, one brow up</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.8h3.6M14.6 5.6l3.4 1M7.8 16l2.1-1.4 2.1 1.4 2.1-1.4 2.1 1.4"/></g></svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.8h3.6M14.6 5.6l3.4 1M7.8 16l2.1-1.4 2.1 1.4 2.1-1.4 2.1 1.4"/></g></svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.8h3.6M14.6 5.6l3.4 1M7.8 16l2.1-1.4 2.1 1.4 2.1-1.4 2.1 1.4"/></g></svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.8h3.6M14.6 5.6l3.4 1M7.8 16l2.1-1.4 2.1 1.4 2.1-1.4 2.1 1.4"/></g></svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#f0b43c"/><g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g><g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.8 6.8h3.6M14.6 5.6l3.4 1M7.8 16l2.1-1.4 2.1 1.4 2.1-1.4 2.1 1.4"/></g></svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 9. Codex take 1"><div class="lab">9. Codex take 1 <em>Codex</em><span>Raised brow and a slanted, hesitant mouth.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5.5h4M8 17l8-2"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5.5h4M8 17l8-2"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5.5h4M8 17l8-2"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5.5h4M8 17l8-2"/></g>
+</svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5.5h4M8 17l8-2"/></g>
+</svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 10. Codex take 2"><div class="lab">10. Codex take 2 <em>Codex</em><span>Tentative smile with a sweat drop.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15" cy="10" r="1.5"/><path d="M19 6q-3 4 0 4t0-4Z"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M13.5 6h3M8 16q3 2 6 0"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15" cy="10" r="1.5"/><path d="M19 6q-3 4 0 4t0-4Z"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M13.5 6h3M8 16q3 2 6 0"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15" cy="10" r="1.5"/><path d="M19 6q-3 4 0 4t0-4Z"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M13.5 6h3M8 16q3 2 6 0"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15" cy="10" r="1.5"/><path d="M19 6q-3 4 0 4t0-4Z"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M13.5 6h3M8 16q3 2 6 0"/></g>
+</svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="15" cy="10" r="1.5"/><path d="M19 6q-3 4 0 4t0-4Z"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6h4M13.5 6h3M8 16q3 2 6 0"/></g>
+</svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 11. Codex take 3"><div class="lab">11. Codex take 3 <em>Codex</em><span>Worried brows and a crooked mouth.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 5l4 1.5M7 16l3-1 4 2 3-1"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 5l4 1.5M7 16l3-1 4 2 3-1"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 5l4 1.5M7 16l3-1 4 2 3-1"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 5l4 1.5M7 16l3-1 4 2 3-1"/></g>
+</svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 5l4 1.5M7 16l3-1 4 2 3-1"/></g>
+</svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 12. Codex take 4"><div class="lab">12. Codex take 4 <em>Codex</em><span>Raised brows with a small open mouth.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M10 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M10 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M10 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M10 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></g>
+</svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5L9 5M14.5 5l4 1.5M10 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></g>
+</svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 13. Codex take 5"><div class="lab">13. Codex take 5 <em>Codex</em><span>Sideways glance with a small exclamation mark.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="7.5" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/><circle cx="18" cy="19" r="1"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h4M14 5l4 1.5M7 16q3-2 6 0M18 14v2"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="7.5" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/><circle cx="18" cy="19" r="1"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h4M14 5l4 1.5M7 16q3-2 6 0M18 14v2"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="7.5" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/><circle cx="18" cy="19" r="1"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h4M14 5l4 1.5M7 16q3-2 6 0M18 14v2"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="7.5" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/><circle cx="18" cy="19" r="1"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h4M14 5l4 1.5M7 16q3-2 6 0M18 14v2"/></g>
+</svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="7.5" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/><circle cx="18" cy="19" r="1"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h4M14 5l4 1.5M7 16q3-2 6 0M18 14v2"/></g>
+</svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div><div class="cell" data-pick="unsure 14. Codex take 6"><div class="lab">14. Codex take 6 <em>Codex</em><span>Skeptical brow with a mouth that dips at one corner.</span></div>
+          <div class="hero"><span class="t xl"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16h5q2 0 3 2"/></g>
+</svg></span><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16h5q2 0 3 2"/></g>
+</svg></span><span class="t sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16h5q2 0 3 2"/></g>
+</svg></span></div>
+          <div class="fam"><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#6fd391"/>
+  <g fill="#0f2016"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0f2016" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14.5Q12 20 17 14.5"/></g>
+</svg></span><figcaption>happy</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16h5q2 0 3 2"/></g>
+</svg></span><figcaption>unsure</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#7fa6ec"/>
+  <g fill="#0b1730"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#0b1730" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5l4-1.5M14.5 5l4 1.5M8 17q4-4 8 0"/></g>
+</svg></span><figcaption>sad</figcaption></figure><figure><span class="t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#ff6a4d"/>
+  <g fill="#2b0a04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2b0a04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M15 7l3.5-1.5M8.5 16h7"/></g>
+</svg></span><figcaption>upset</figcaption></figure></div>
+          <div class="gist"><span class="badge t"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  
+  <rect width="24" height="24" rx="6" fill="#f0b43c"/>
+  <g fill="#2a1d04"><circle cx="8" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#2a1d04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5L9 7M14.5 6h4M8 16h5q2 0 3 2"/></g>
+</svg></span><div class="who">Found it, with a catch</div><div class="verdict"><b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.</div></div></div></div></main>
+<script>
+const picked = new Set();
+document.querySelectorAll('.cell').forEach(c => c.onclick = () => { const k = c.dataset.pick; picked.has(k) ? picked.delete(k) : picked.add(k); c.setAttribute('aria-pressed', picked.has(k)); });
+document.getElementById('copy').onclick = async () => {
+  const text = 'Faces: line style. Picks: ' + ([...picked].join('; ') || 'none');
+  const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(t); t.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} t.remove(); if (!ok) { try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {} }
+  const o = document.getElementById('out'); o.textContent = text; o.hidden = false; document.getElementById('copy').textContent = ok ? 'Copied as text' : 'Select the text below';
+};
+</script></body></html>
