@@ -1,0 +1,69 @@
+/* Bitwarden's popup sizing (2026.11.0, popup/main.css): the root's minimum height and the body filling it. */
+html {
+  overflow: hidden;
+  min-height: 600px;
+  height: 100%;
+}
+html.short {
+  min-height: 300px;
+}
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+  overflow: hidden;
+  position: relative;
+  background: #f3f6f9;
+  color: #1b2029;
+  font: 14px "Segoe UI", sans-serif;
+}
+/* No width of its own: the popup is as narrow as its longest word, as in Chrome. */
+html.auto {
+  min-height: 0;
+}
+html.auto body {
+  width: auto !important;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 48px;
+  padding: 0 8px;
+  background: #175ddc;
+  color: #fff;
+}
+main {
+  padding: 8px;
+}
+#menu {
+  position: absolute;
+  top: 44px;
+  right: 4px;
+  width: 160px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  box-shadow: 0 4px 12px #0004;
+}
+#dialog {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 300px;
+  height: 160px;
+  background: #fff;
+  border: 1px solid #ccc;
+}
+#menu[hidden],
+#dialog[hidden] {
+  display: none;
+}
+#close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+}

@@ -40,7 +40,7 @@ use crate::{Ctx, Run, check_park};
 const VERSION: &str = "1.0.0";
 
 /// Starts the app on the test page and waits until the start's extensions are settled and the page loaded.
-fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
+pub(crate) fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
     let url = format!("{}/ext-page", ctx.base);
     let mut run = Run::start_with(ctx, &url, flags, |_| Ok(()))?;
     let s = run.wait_for("the page", Duration::from_secs(45), |s| {
@@ -667,7 +667,9 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "ext-action", "index": 0}))?;
     let s = run.wait_for("the popup", Duration::from_secs(30), |s| {
         let p = &s["extensions"]["popup"];
-        p["page"]["loaded"].as_u64().unwrap_or(0) >= 1 && !s["extensions"]["popup_probe"].is_null()
+        p["page"]["loaded"].as_u64().unwrap_or(0) >= 1
+            && !s["extensions"]["popup_probe"].is_null()
+            && p["fit"]["shown"] == true
     })?;
     let x = &s["extensions"];
     let want = format!("chrome-extension://{engine}/popup.html");
@@ -693,9 +695,10 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
         ));
     }
     let inside = px >= gx && py >= gy && px + pw <= gx + gw && py + ph <= gy + gh;
-    // Under the button: its top on the page's top edge (the button sits above it), its right edge on the
-    // button's (or pushed inside the page).
-    let under = py == gy.max(ay + ah) && (px + pw == (ax + aw).min(gx + gw) || px == gx);
+    // Under the button: its top on the page's top edge (the button sits above it), its left edge on the button's,
+    // or its right edge (near the window's right edge), or pushed inside the page (PR 17).
+    let under = py == gy.max(ay + ah)
+        && (px == ax || px + pw == (ax + aw).min(gx + gw) || px == gx || px + pw == gx + gw);
     if pw <= 0 || ph <= 0 || !inside || !under {
         return Err(format!(
             "the popup {pop} is not under the button {anchor} inside the page {page}"
@@ -728,6 +731,7 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "ext-action", "index": 0}))?;
     run.wait_for("the popup again", Duration::from_secs(30), |s| {
         !s["extensions"]["popup_probe"].is_null()
+            && s["extensions"]["popup"]["fit"]["shown"] == true
     })?;
     let s = run.cmd(json!({"do": "press", "key": "escape"}))?;
     if !closed(&s) {
@@ -742,6 +746,7 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "ext-action", "index": 0}))?;
     run.wait_for("the popup again", Duration::from_secs(30), |s| {
         !s["extensions"]["popup_probe"].is_null()
+            && s["extensions"]["popup"]["fit"]["shown"] == true
     })?;
     let s = run.cmd(json!({"do": "ext-action", "index": 0}))?;
     if !closed(&s) {
@@ -764,7 +769,9 @@ fn popup_stays(run: &mut Run, what: &str) -> Result<Value, String> {
         Duration::from_secs(30),
         |s| {
             let x = &s["extensions"];
-            !x["popup_probe"].is_null() && x["popup"]["page"]["loaded"].as_u64().unwrap_or(0) >= 1
+            !x["popup_probe"].is_null()
+                && x["popup"]["page"]["loaded"].as_u64().unwrap_or(0) >= 1
+                && x["popup"]["fit"]["shown"] == true
         },
     );
     let opened = opened.map_err(|e| {
@@ -882,7 +889,7 @@ pub fn upgrade_popup(ctx: &Ctx) -> Result<(), String> {
 
 /// Installs whatever `text` names through the extensions page (no check of the permissions), and waits until the
 /// engine has it. The answer is its entry.
-fn install_any(run: &mut Run, text: &str) -> Result<Value, String> {
+pub(crate) fn install_any(run: &mut Run, text: &str) -> Result<Value, String> {
     run.cmd(json!({"do": "extensions"}))?;
     run.cmd(json!({"do": "ext-install", "text": text}))?;
     let s = run.wait_for("the install prompt", Duration::from_secs(90), |s| {

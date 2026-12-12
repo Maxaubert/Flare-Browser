@@ -42,7 +42,7 @@ struct Shot {
 }
 
 /// Where the shots go: `--shots`, or the run's profile.
-fn shots_dir(ctx: &Ctx, run: &Run) -> Result<PathBuf, String> {
+pub(crate) fn shots_dir(ctx: &Ctx, run: &Run) -> Result<PathBuf, String> {
     let dir = ctx
         .shots
         .clone()

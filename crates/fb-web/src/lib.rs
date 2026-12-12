@@ -13,6 +13,8 @@ pub mod fake;
 pub mod filter;
 #[cfg(windows)]
 pub mod host;
+#[cfg(windows)]
+pub mod sizer;
 pub mod slot;
 pub mod switches;
 pub mod url;

@@ -71,6 +71,10 @@ pub enum Call {
     ViewBounds(Slot, PhysRect),
     ViewVisible(Slot, bool),
     CloseView(Slot),
+    /// `set_view_zoom` of an overlay (a page's is `Zoom`).
+    ViewZoom(Slot, f64),
+    /// `set_view_corners`: the slot and the radius.
+    ViewCorners(Slot, f64),
 }
 
 /// How a test plays the page's DevTools: method and params in, the answer out.
@@ -86,6 +90,10 @@ pub struct FakeView {
     pub suspended: bool,
     /// Behind the front tab (`set_background`): its memory target is Low.
     pub background: bool,
+    /// The zoom asked for (`set_view_zoom`), kept as the host keeps it, also before the view is live.
+    pub zoom: f64,
+    /// The radius of its rounded corners (`set_view_corners`); 0: square.
+    pub corners: f64,
 }
 
 /// What a test sees of the fake from outside (the window owns the fake itself).
@@ -214,6 +222,8 @@ impl WebBackend for FakeWeb {
                 visible,
                 suspended: false,
                 background: slot.is_page() && !visible,
+                zoom: 1.0,
+                corners: 0.0,
             },
         );
         drop(s);
@@ -431,11 +441,24 @@ impl WebBackend for FakeWeb {
         }
     }
 
-    fn set_zoom(&mut self, tab: &str, factor: f64) {
-        self.state
-            .borrow_mut()
-            .calls
-            .push(Call::Zoom(tab.into(), factor));
+    fn set_view_zoom(&mut self, slot: &Slot, factor: f64) {
+        let mut s = self.state.borrow_mut();
+        if let Some(v) = s.views.get_mut(slot) {
+            v.zoom = factor;
+        }
+        s.calls.push(if slot.is_page() {
+            Call::Zoom(slot.owner.clone(), factor)
+        } else {
+            Call::ViewZoom(slot.clone(), factor)
+        });
+    }
+
+    fn set_view_corners(&mut self, slot: &Slot, radius: f64) {
+        let mut s = self.state.borrow_mut();
+        if let Some(v) = s.views.get_mut(slot) {
+            v.corners = radius;
+        }
+        s.calls.push(Call::ViewCorners(slot.clone(), radius));
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {

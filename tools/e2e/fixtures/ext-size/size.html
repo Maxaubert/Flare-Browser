@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>fb size popup</title>
+    <link rel="stylesheet" href="size.css" />
+  </head>
+  <body>
+    <header>
+      <span>fb size probe</span>
+      <button id="kebab" aria-label="More">...</button>
+    </header>
+    <main>
+      <p>
+        Like Bitwarden's popup: the body's width is set by a script after the start, the root has a minimum height,
+        and a menu and a dialog open at the right and bottom edges.
+      </p>
+    </main>
+    <div id="menu" hidden>
+      <button>Edit</button>
+      <button>Copy</button>
+      <button id="last">Delete item</button>
+    </div>
+    <div id="dialog" hidden>
+      <button id="close" aria-label="Close">X</button>
+      <p>A dialog at the bottom right.</p>
+    </div>
+    <script src="size.js"></script>
+  </body>
+</html>
