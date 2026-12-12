@@ -555,9 +555,9 @@ fn cover_landed(run: &mut Run, covers_before: usize, what: &str) -> Result<Value
 }
 
 /// `omni-cover` (PR 15 review): the still's cover with NOTHING recording the window (a `PrintWindow` loop changes
-/// what the parked window does). Ctrl+L on the first open after the start, Ctrl+L after a navigation, and Ctrl+H
-/// (the history page, opaque over the page area): each cover goes because the view's window hid and the window
-/// began frames since, within [`COVER_QUICK_MS`], never by its time-out.
+/// what the parked window does). Ctrl+L on the first open after the start and Ctrl+L after a navigation: each cover
+/// goes because the view's window hid and the window began frames since, within [`COVER_QUICK_MS`], never by its
+/// time-out. Ctrl+H opens the history tab (2026-12-12) and makes no cover.
 ///
 /// It checks the app's own facts only, not pixels: the parked window's own DC clips everything away (an empty
 /// clip box, `GetPixel` gives CLR_INVALID), and its GDI paints reach `PrintWindow` only while one is running, so
@@ -583,16 +583,19 @@ pub fn cover(ctx: &Ctx) -> Result<(), String> {
         run.wait_for(&format!("the page live again ({what})"), WAIT, live_again)?;
         std::thread::sleep(Duration::from_millis(400));
     }
+    // Ctrl+H: the history page is a tab of its own (2026-12-12), so nothing of the page is covered.
     let n = count(&run.state().ok_or("no state")?);
     run.key("ctrl+h")?;
-    run.wait_for("the history page over the page's still", WAIT, |s| {
-        s["overlay"]["phase"] == "still"
+    let s = run.wait_for("the history tab, live", WAIT, |s| {
+        s["internal_page"] == "History" && s["overlay"]["phase"] == "live"
     })?;
-    cover_landed(&mut run, n, "the history page")?;
-    run.key("ctrl+h")?;
-    run.wait_for("the history page closed", WAIT, |s| {
-        s["overlay"]["phase"] == "live"
-    })?;
+    check(
+        count(&s) == n,
+        "the history tab made no cover of the page",
+        &s,
+    )?;
+    run.key("ctrl+w")?;
+    run.wait_for("the history tab closed", WAIT, live_again)?;
     run.quit()
 }
 

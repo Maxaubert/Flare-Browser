@@ -168,7 +168,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         ext_install::popup_focus,
         Needs::HiddenDesktop,
     ),
-    ("pages-leave", pages_nav::leave, Needs::Nothing),
+    ("pages-tabs", pages_nav::tabs_scenario, Needs::Nothing),
     (
         "ext-options-reinstall",
         ext_install::options_reinstall,

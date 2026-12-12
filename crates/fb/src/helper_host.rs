@@ -758,9 +758,9 @@ impl Ctl {
                             self.sync();
                             self.helper.acted += 1;
                             helper::answer_ok(json!({ "url": url }))
-                        } else if let Some(tab) = front.clone()
-                            && self.shell.helper_navigate(&url)
-                        {
+                        } else if front.is_some() && self.shell.helper_navigate(&url) {
+                            // A page tab (Settings, History, Downloads) became a web tab with a new id.
+                            let tab = self.shell.active().unwrap_or_default().to_string();
                             self.helper_went(&tab);
                             self.sync();
                             self.helper.acted += 1;
@@ -783,7 +783,7 @@ impl Ctl {
                 };
                 let p = self.shell.page();
                 let can = match nav {
-                    fb_web::Nav::Back => p.can_back || internal.is_some(),
+                    fb_web::Nav::Back => p.can_back,
                     fb_web::Nav::Forward => p.can_forward,
                     _ => front.is_some(),
                 };
@@ -894,6 +894,15 @@ impl Ctl {
             .iter()
             .map(|id| {
                 let p = self.shell.page_of(id);
+                // A page tab (Settings, History, Downloads) has no web page: its title, and `internal`.
+                if let Some(page) = self.shell.app_page_of(id) {
+                    return json!({
+                        "front": front == Some(id.as_str()),
+                        "url": "",
+                        "title": page.title(),
+                        "internal": page.title(),
+                    });
+                }
                 json!({
                     "front": front == Some(id.as_str()),
                     "url": helper::clean_text(p.map_or("", |p| p.url.as_str()), helper::HREF_MAX),

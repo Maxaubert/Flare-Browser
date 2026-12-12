@@ -1938,14 +1938,24 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
         "  switch_tab fronts its tab, wait load waits for the slow page, a load ends the refs, scroll moves the page, the terminal keeps the keys"
     );
 
-    // The settings page: Ctrl+, from the terminal opens it and again closes it; Ctrl+, from the page opens it, it
-    // holds the keys, and Escape closes it.
+    // The settings page: Ctrl+, from the terminal opens its tab, and again keeps it (2026-12-12: pages are tabs);
+    // its close closes the tab. Ctrl+, from the page opens it, it holds the keys, and Escape closes it.
     run.cmd(json!({"do": "term-key", "key": ",", "ctrl": true}))?;
     run.wait_for("the settings page from the terminal", WAIT, |s| {
         s["settings"]["open"] == true && s["settings"]["shown"] == true
     })?;
     run.cmd(json!({"do": "term-key", "key": ",", "ctrl": true}))?;
-    run.wait_for("the settings page closed from the terminal", WAIT, |s| {
+    let s = run.wait_for("Ctrl+, again keeps the settings tab", WAIT, |s| {
+        s["settings"]["open"] == true
+    })?;
+    if s["tabs"].as_array().map_or(0, |t| {
+        t.iter().filter(|t| t["app_page"] == "Settings").count()
+    }) != 1
+    {
+        return Err(format!("one settings tab: {}", s["tabs"]));
+    }
+    run.cmd(json!({"do": "settings-close"}))?;
+    run.wait_for("the settings page closed", WAIT, |s| {
         s["settings"]["open"] == false
     })?;
     run.cmd(json!({"do": "key", "key": "ctrl+comma"}))?;
@@ -2478,7 +2488,7 @@ fn glow_hidden_and_back(run: &mut Run, dir: &std::path::Path, ctx: &Ctx) -> Resu
     glow_shown(run, "the glow hidden on the settings page", false, |s| {
         s["settings"]["any"] == true && !s["internal_page"].is_null()
     })?;
-    run.cmd(json!({"do": "settings"}))?;
+    run.cmd(json!({"do": "settings-close"}))?;
     glow_shown(run, "the glow back after the settings page", true, |s| {
         s["settings"]["any"] == false && s["internal_page"].is_null()
     })?;

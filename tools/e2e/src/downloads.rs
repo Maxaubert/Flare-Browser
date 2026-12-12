@@ -115,13 +115,14 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
         "the page is still the boot page",
         &s,
     )?;
-    // Ctrl+J: the list covers the page with its still and holds the keys (so Escape closes it); Open and Show in
+    // Ctrl+J: the list in a tab of its own (2026-12-12), holding the keys (so Escape closes it); Open and Show in
     // folder launch nothing under the e2e.
     run.key("ctrl+j")?;
-    let s = run.wait_for("the list over the page with the keys", WAIT, |s| {
+    let s = run.wait_for("the list in its tab with the keys", WAIT, |s| {
         downloads(s)["shown"] == true
             && downloads(s)["focused"] == true
-            && s["overlay"]["phase"] == "still"
+            && s["overlay"]["phase"] == "live"
+            && s["active_index"] == 1
     })?;
     check_park(&s)?;
     run.cmd(json!({"do": "press", "key": "escape"}))?;
@@ -163,7 +164,7 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
         &format!("open and show were noted, not launched: {}", s["launched"]),
         &s,
     )?;
-    run.key("ctrl+j")?;
+    run.key("ctrl+w")?;
     run.wait_for("the list closed and the page back", WAIT, |s| {
         downloads(s)["open"] == false && s["overlay"]["phase"] == "live"
     })?;
