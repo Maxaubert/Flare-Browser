@@ -249,6 +249,14 @@ pub enum Cmd {
         x: i32,
         y: i32,
     },
+    /// The pointer onto the window's point (x, y), logical pixels, resting there (a tooltip comes), no click: it leaves
+    /// the window first, as `ext-hover` does (PR 23).
+    HoverAt {
+        x: i32,
+        y: i32,
+    },
+    /// Each still of a page is held back `ms` before the shell takes it, as on a slow screen (PR 23; 0: as it comes).
+    StillHold(u64),
     /// A wheel turn through the window at a logical point (`"dy"` logical pixels, up positive), then the pointer leaves
     /// the window (review of PR 20).
     WheelAt {
@@ -509,6 +517,11 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             x: i32::try_from(v["x"].as_i64()?).ok()?,
             y: i32::try_from(v["y"].as_i64()?).ok()?,
         },
+        "hover-at" => Cmd::HoverAt {
+            x: i32::try_from(v["x"].as_i64()?).ok()?,
+            y: i32::try_from(v["y"].as_i64()?).ok()?,
+        },
+        "still-hold" => Cmd::StillHold(v["ms"].as_u64()?),
         "wheel-at" => Cmd::WheelAt {
             x: i32::try_from(v["x"].as_i64()?).ok()?,
             y: i32::try_from(v["y"].as_i64()?).ok()?,
@@ -743,6 +756,11 @@ pub struct UiFacts {
     /// The tools' left end (the extensions button), their right end (the terminal button) and where the window
     /// buttons start (logical pixels, window coordinates) (PR 11).
     pub tools: (f32, f32, f32),
+    /// The extension buttons' row (its left end and top) and the address field's left end, logical pixels (PR 23:
+    /// the e2e rests the pointer on each icon of the top row).
+    pub tool_row: (f32, f32, f32),
+    /// The box the tooltip asked for belongs to (logical pixels), while one is asked for (PR 23).
+    pub tip_box: Option<[f32; 4]>,
     /// The extensions' dialog (PR 14): drawn, it holds the keys, its yes and Cancel buttons' boxes, and the added
     /// bubble is drawn (logical pixels, window coordinates; x, y, width, height).
     pub dialog_drawn: bool,
@@ -755,6 +773,12 @@ pub struct UiFacts {
     pub ext_get_btn: [f32; 4],
     /// The toolbar's tooltip: shown, and the text asked for (none: no rest under way) (PR 16).
     pub tip: (bool, Option<String>),
+    /// The tooltip's own window (PR 23, `tip_window.rs`) as the system has it, or null when none shows.
+    pub tip_window: Value,
+    /// The tooltip's window shows and its bubble reaches over the page area (PR 23: the page stays live under it).
+    pub tip_over_page: bool,
+    /// The page area's click guard (`click_guard.rs`) as the system has it, or null when none shows.
+    pub click_guard: Value,
     /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
     /// (1: fully shown), its box and its first row's top (logical pixels, window coordinates).
     pub omni_drawn: bool,
@@ -1044,8 +1068,8 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         "popup_probe": probe_json(popup_probe.as_ref()),
         // Each open and close of the toolbar popup with its reason (PR 16).
         "popup_log": shell.popup_log(),
-        "tip_over_page": shell.tip_shown(),
-        "tip": {"shown": ui.tip.0, "want": ui.tip.1},
+        "tip_over_page": ui.tip_over_page,
+        "tip": {"shown": ui.tip.0, "want": ui.tip.1, "box": ui.tip_box, "window": ui.tip_window},
     })
 }
 
@@ -1110,6 +1134,9 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "ext_x": ui.tools.0,
         "right": ui.tools.1,
         "window_buttons_x": ui.tools.2,
+        "row_x": ui.tool_row.0,
+        "row_y": ui.tool_row.1,
+        "field_x": ui.tool_row.2,
     });
     let (still, _) = shell.still();
     v["overlay"] = json!({
@@ -1120,6 +1147,12 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "still_shown": ui.still_shown,
         "still_picture": ui.still_picture,
         "hides": shell.hide_log().iter().map(|(ms, how)| json!([ms, how])).collect::<Vec<_>>(),
+        // PR 23: how long the last stills took (ms from the ask, bytes or null when the engine gave none).
+        "still_times": shell.still_times().iter().map(|(ms, b)| json!([ms, b])).collect::<Vec<_>>(),
+        // The last still asked for (its token, null before the first): a tooltip asks for none.
+        "still_ask": shell.last_still_ask(),
+        // The click guard over the page area while the view waits for its still (null when none).
+        "click_guard": ui.click_guard,
     });
     v["ui"] = json!({
         "address": ui.address,
@@ -1421,6 +1454,16 @@ mod tests {
             Some((3, Cmd::ClickAt { x: 10, y: -4 }))
         );
         assert_eq!(parse_cmd(r#"{"id":4,"do":"click-at","x":10}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"hover-at","x":10,"y":4}"#),
+            Some((3, Cmd::HoverAt { x: 10, y: 4 }))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"hover-at","y":10}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"still-hold","ms":600}"#),
+            Some((4, Cmd::StillHold(600)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"still-hold"}"#), None);
         assert_eq!(
             parse_cmd(r#"{"id":5,"do":"wheel-at","x":1,"y":2,"dy":-300}"#),
             Some((

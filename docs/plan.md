@@ -60,6 +60,7 @@ E2E command: `cargo run -p fb-e2e --release -- --exe <target>\release\FlareBrows
 | 20 | `fix/audit-ui-layout` | Audit layout bugs (issue #19): the window's parts fit small, portrait and short windows. |
 | 21 | `chore/audit-cleanup` | Audit gaps, bloat and dead code (issues #20, #21, #22): Slint attribution, third-party notices, dependabot, dead code out. |
 | 22 | `refactor/audit-smell` | Audit code smells (issue #23): shared helpers for copied code, macOS leftovers out, safe extractions; a split plan for issue #24. |
+| 23 | `fix/tooltip-no-grey` | Tooltips in a window of their own, so the page never goes grey under one; a late still is waited for, not given up on. |
 
 The order differs from the first idea in two ways.
 The extension probe moved up to PR 2, because its result can change the engine.
@@ -1080,6 +1081,92 @@ Known gaps:
 Acceptance checks:
 - The gates of build rule 11 pass, and the whole e2e suite.
 - Max: read [arch-split-plan.md](arch-split-plan.md) and say yes, or what to change.
+
+### PR 23: `fix/tooltip-no-grey`
+
+Base: `refactor/audit-smell`. Max on 2026-12-07, on his real screen: hovering a toolbar icon (the ad blocking shield)
+shows its tooltip, and the whole page area turns flat grey while the tooltip is up. His log said at each hover "the
+page's still did not come in time: hidden without one". A tooltip that reached over the page counted as an overlay:
+the page's view was hidden behind a still, and on his 4K screen (page area 3732 x 1971) the still came after its
+250 ms time-out, so the view hid with no still and the bare page area showed. Max was away: no mockups.
+
+Cause, measured (e2e `still-big`, the window at 3840 x 2160, page area 3325 x 2068): `CapturePreview` encodes a PNG
+of the whole page area, and its time grows with the pixels and what they hold. A plain page took 65 ms (150 ms the
+first time); a page of noise (the worst case for PNG, as photos are) took about 605 ms for a 19 MB PNG, each time.
+Headless runs passed because their windows were small. The flaky local `tabs-menu-still` "no-picture" of PR 16 is
+very likely the same time-out on a slow machine.
+
+Scope:
+- Tooltips never hide or still the page. Every tooltip of the main window (toolbar, sidebar, tab strip, terminal
+  header, the pages' icon buttons; all go through `Ctl::tip`) shows in a small layered window of its own,
+  `crates/fb/src/tip_window.rs`: owned by the main window (so above the page's child window), click-through
+  (`WS_EX_TRANSPARENT`), never activated (`WS_EX_NOACTIVATE`), off the taskbar (`WS_EX_TOOLWINDOW`), at the
+  window's scale in device pixels. The bubble is `tip.slint`'s look (radius 6, hairline, the drop shadow), drawn with
+  GDI ClearType text on the opaque fill, the edge, border and shadow with per-pixel alpha
+  (`fb_win::tip_look::pixels`, unit-tested). It goes when the pointer leaves, on a press, a new front tab, a move,
+  resize, scale change or focus loss of the window. If the window cannot be made, Slint's bubble shows only where
+  it does not reach over the page; else no tooltip shows (never a grey page).
+- The shell no longer knows tooltips (`Shell::set_tip` and its overlay entry are gone).
+- A late still is waited for, not given up on: past `CAPTURE_LATE_MS` (250 ms) the log says so with the page area's
+  size, and the view stays shown until the still comes; only after `CAPTURE_TIMEOUT_MS` (now 1500 ms, a hung page)
+  is it given up on. The overlay sits under the page's view for that wait (on a busy page at 4K about 0.3 to 0.6 s),
+  which is better than a flat grey page area.
+- A click guard over the page area for that wait (review of PR 23), `crates/fb/src/click_guard.rs`: a layered
+  pop-up owned by the main window, alpha 1 of 255 (unseen, but the system still sends it the pointer), never
+  activated. While the shell's phase is `Capturing` or `Covering` the page's view is shown above the overlay that
+  asked for the still, so a click meant for a menu row not yet seen went to the page (a link). The guard drops it.
+  It follows the phase on every sync and every 50 ms, follows the page area as the window moves, and goes with its
+  value (`Drop`).
+- Review of PR 23, tooltips: no tooltip shows, and a shown one goes, while another app is in front
+  (`tip_window::may_show`, the foreground window's root owner against the main window; looked at every 50 ms, since
+  `Focused(false)` came long before while the page holds the keys). A long text is cut at 280 characters and 6
+  lines, and a word wider than the line breaks (`DT_EDITCONTROL`). The hairline is the theme's `divider` with its
+  alpha. `TipWindow` is destroyed on `Drop`. Slint's fallback bubble hides when it would now reach over the page.
+- The log says how long each still took (ms, KiB; info when late, debug otherwise) and when the engine gave none.
+  The e2e reads the last 16 times (`overlay.still_times`).
+- E2E hooks: `hover-at` (the pointer rests at a point, as `ext-hover` does), `still-hold` (each still held back,
+  as on a slow screen), the tooltip's window facts (`extensions.tip.window`), the icon's box (`tip.box`) and the
+  top row's place (`toolbar.row_x`, `row_y`, `field_x`).
+
+Tests:
+- E2E `tip-no-grey` (new): the pointer rests on every icon of the top row (the sidebar button, reload, extensions,
+  shield, terminal, downloads, and back and forward when they show a tooltip). Each tooltip shows in its own window
+  (owned, layered, click-through, not activated, a tool window), and through the rest and the tooltip the page's
+  view stays live and shown: no still asked (`overlay.still_ask` unchanged), no hide, no show. The shield's tooltip
+  reaches over the page area. Moving onto the page ends it; so do, each with a fresh tooltip on reload, a resize of
+  the window, a press on the icon and a new tab in front.
+- E2E `still-late` (new): each still held back 700 ms (from its ask); the tab menu opens; at every look the page area
+  is never bare (the view shows until the still is drawn), then the view hides once, behind the still, covered. While
+  the still is late the click guard is up over the shown page (owned, and the system's hit test at its middle
+  reaches it), and it is gone once the menu closes.
+- E2E `still-big` (new): the window at 3840 x 2160; the tab menu three times on a plain page and three times on a
+  page of noise; never bare, each still taken and drawn; the times are printed, also on a failure. The noise opens
+  are report-only once the still passes the app's 1.5 s time-out (a slow runner), and the noise canvas's size is
+  checked from the script's answer.
+- Unit: the bubble's pixels (opaque fill, the hairline, the shadow below, premultiplied, the margin and hairline at
+  each scale), the border from the theme's divider, GDI's bubble (its size and some ink on the fill), a 5000
+  character word (bounded width and lines), `may_show`, the click guard's phases, the tooltip's place, a late still
+  keeps the page shown and is then taken (on the test's clock), the e2e commands' parse. The tooltip tests of the
+  shell were rewritten: a tooltip is no overlay.
+
+Known gaps:
+- The still is still a full-size PNG from `CapturePreview`. A faster still is possible: JPEG (lossy, so text under a
+  menu would show artifacts) or the DevTools `Page.captureScreenshot` with `optimizeForSpeed`. Not done: Max to
+  say if JPEG is fine.
+- A hung page (no still in 1.5 s) still hides with no still: the bare page area for as long as the overlay is open.
+- The tooltip's window has no 120 ms entrance (it shows at once), and its text is GDI's (Segoe UI with ClearType),
+  not Slint's: the same size and colours, the glyphs may differ by a pixel. The detached terminal window keeps its
+  own Slint bubble (it has no page view under it).
+- The click guard drops a click on the page area while the still is on its way; it does not hand it to the menu row
+  under it (that row is not seen yet). The mouse wheel still goes where Windows sends it. The e2e's clicks are
+  Slint events, so no e2e clicks through the guard; its hit test is checked instead.
+- The close on another app in front is not reached by the e2e (its window never takes the foreground); `may_show` is
+  unit-tested.
+
+Acceptance checks:
+- The gates of build rule 11 pass, and the whole e2e suite with the three new scenarios, also on the hidden desktop.
+- Max: hover the shield and the other toolbar icons on a busy page: the page stays, the tooltip shows over it. Open
+  the tab menu and Ctrl+L on a busy page: no grey; `fb.log` says how long the stills took.
 
 ## Open decisions for Max
 

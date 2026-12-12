@@ -31,6 +31,7 @@ mod sleep;
 mod store;
 mod tabs;
 mod term;
+mod tips;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -216,6 +217,9 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("page-design", pages::design, Needs::Nothing),
     ("layout-small", layout::small, Needs::Nothing),
     ("about-slint", layout::about, Needs::Nothing),
+    ("tip-no-grey", tips::no_grey, Needs::Nothing),
+    ("still-late", tips::late, Needs::Nothing),
+    ("still-big", tips::big, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.

@@ -27,6 +27,7 @@ pub mod shell_open;
 pub mod single_instance;
 #[cfg(target_arch = "x86_64")]
 pub mod thread_stack;
+pub mod tip_look;
 pub mod window_app_id;
 pub mod window_edge;
 pub mod window_park;
