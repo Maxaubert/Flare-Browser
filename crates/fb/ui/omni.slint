@@ -1,6 +1,7 @@
 // The centered address bar (PR 13, Max's ask of 2026-12-05, after Zen's): Ctrl+L opens it in the middle of the
 // window, its top 35 % down (PR 15; raised on a short window so its fullest list fits), raised over the page with a
-// soft shadow; the page area dims behind it. It opens with
+// soft shadow; the page area dims behind it. On a window too short for the list, the list scrolls (the selected row
+// kept in view). It opens with
 // the page's address selected. Its list holds the open tabs that match ("Switch to tab"), then the history and the
 // bookmarks, each with its site's mark. Up and down pick a row, Enter goes, Escape or a click outside closes it.
 // A click on the toolbar's own field types there (no centered bar).
@@ -35,6 +36,21 @@ component OmniRow inherits Rectangle {
     // Takes clicks (not while the bar fades out).
     in property <bool> live: true;
     callback picked();
+    // The row became the selected one (the list scrolls it into view).
+    callback came-selected();
+    property <bool> sel: root.item.selected;
+    changed sel => {
+        if (self.sel) {
+            root.came-selected();
+        }
+    }
+    // The window gives the list as a new model on each change, so the rows are made again: a row made selected says
+    // so too (review of PR 20, 6: else the list never scrolled to the selected row).
+    init => {
+        if (self.sel) {
+            root.came-selected();
+        }
+    }
     height: OmniLook.row-h;
     border-radius: 8px;
     background: root.item.selected ? Theme.accent.with-alpha(0.16) : ta.has-hover ? Theme.hover-hi : transparent;
@@ -133,7 +149,7 @@ export component OmniBar inherits Rectangle {
     out property <length> box-y: panel.absolute-position.y;
     out property <length> box-w: panel.width;
     out property <length> box-h: panel.height;
-    out property <length> rows-y: panel.absolute-position.y + OmniLook.input-h + Px.hair() + OmniLook.pad;
+    out property <length> rows-y: panel.absolute-position.y + OmniLook.input-h + Px.hair() + OmniLook.pad + rows-view.content-y;
     out property <float> shown: root.grow;
     callback submit(string);
     callback escape();
@@ -198,7 +214,31 @@ export component OmniBar inherits Rectangle {
     }
 
     property <length> full-w: min(OmniLook.max-w, root.width - 48px);
-    property <length> list-h: root.rows.length > 0 ? Px.hair() + OmniLook.pad * 2 + root.rows.length * OmniLook.row-h : 0px;
+    // The rows' own height, and the part of it shown: on a short window the list ends `bottom-gap` above the window's
+    // foot and scrolls, one row at least (audit 2026-12-06, 40).
+    property <length> rows-h: root.rows.length * OmniLook.row-h;
+    property <length> rows-room: max(OmniLook.row-h, root.height - OmniLook.bottom-gap - root.rest-y - OmniLook.input-h - Px.hair() - OmniLook.pad * 2);
+    property <length> rows-shown-h: min(root.rows-h, root.rows-room);
+    property <length> list-h: root.rows.length > 0 ? Px.hair() + OmniLook.pad * 2 + root.rows-shown-h : 0px;
+    // The list's foot and whether it scrolls, for the e2e's layout check.
+    out property <length> list-bottom: panel.absolute-position.y + panel.height;
+    out property <bool> list-scrolls: root.rows-h > root.rows-room;
+    // The shown part of the list (its top in the window, its height) and how far it is scrolled, for the e2e's check
+    // that the selected row is in view (review of PR 20, 5 and 6).
+    out property <length> view-top: rows-view.absolute-position.y;
+    out property <length> view-h: rows-view.height;
+    out property <length> view-scrolled: -rows-view.content-y;
+    // Brings row `i` into the shown part of the list.
+    function show-row(i: int) {
+        if (i * OmniLook.row-h + rows-view.content-y < 0px) {
+            rows-view.content-y = -i * OmniLook.row-h;
+        } else if ((i + 1) * OmniLook.row-h + rows-view.content-y > rows-view.height) {
+            rows-view.content-y = rows-view.height - (i + 1) * OmniLook.row-h;
+        }
+    }
+    // New rows start at the list's top.
+    property <int> row-count: root.rows.length;
+    changed row-count => { rows-view.content-y = 0px; }
     // The bar's top once shown: 35 % down the window, raised on a short window so the bar with its fullest list
     // still ends inside it (never under the address row). The fullest list, not the one shown, so the bar does not
     // move as the person types.
@@ -297,6 +337,9 @@ export component OmniBar inherits Rectangle {
                 accessible-role: text-input;
                 accessible-label: "Search or type an address";
                 edited => {
+                    // New text: the best matches at the list's top come into view, even when the row count stays
+                    // the same (review of PR 20, 5).
+                    rows-view.content-y = 0px;
                     if (root.open) {
                         root.typed(self.text);
                     }
@@ -325,13 +368,22 @@ export component OmniBar inherits Rectangle {
             height: Px.hair();
             background: Theme.divider;
         }
-        for row[i] in root.rows: OmniRow {
-            x: Px.snap(6px);
-            y: OmniLook.input-h + Px.hair() + OmniLook.pad + i * OmniLook.row-h;
-            width: parent.width - Px.snap(12px);
-            item: row;
-            live: root.open;
-            picked => { root.picked(i); }
+        rows-view := Flickable {
+            x: 0px;
+            y: OmniLook.input-h + Px.hair() + OmniLook.pad;
+            width: parent.width;
+            height: root.rows-shown-h;
+            content-height: root.rows-h;
+            interactive: root.open;
+            for row[i] in root.rows: OmniRow {
+                x: Px.snap(6px);
+                y: i * OmniLook.row-h;
+                width: parent.width - Px.snap(12px);
+                item: row;
+                live: root.open;
+                picked => { root.picked(i); }
+                came-selected => { root.show-row(i); }
+            }
         }
     }
 }

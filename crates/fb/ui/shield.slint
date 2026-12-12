@@ -91,19 +91,22 @@ export component ShieldPage inherits Rectangle {
     }
     public function focus-page() { keys.focus(); }
     out property <bool> page-has-focus: keys.has-focus;
+    // The head's close button's right end (window coordinates), for the e2e's layout check.
+    out property <length> close-right: page-head.close-right;
 
     list := Flickable {
         width: parent.width;
         height: parent.height;
         content-height: body.preferred-height + 48px;
         body := VerticalLayout {
-            width: min(parent.width - 48px, PageColumn.max);
+            width: PageColumn.width(parent.width);
             x: (parent.width - self.width) / 2;
             padding-top: 24px;
             spacing: 0px;
             alignment: start;
-            PageHead {
+            page-head := PageHead {
                 title: "Ad and tracker blocking";
+                compact: body.width < 300px;
                 subtitle: !root.all-on ? "Blocking is off everywhere."
                     : root.site == "" ? "Nothing to block on this page."
                     : !root.site-on ? "Blocking is off for " + root.site + "."
