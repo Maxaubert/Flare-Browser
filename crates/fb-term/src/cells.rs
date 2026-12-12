@@ -55,22 +55,6 @@ pub fn cell_text(cells: &[CellInfo]) -> CellText {
     }
 }
 
-/// Where a cursor `back` cells before (or, negative, after) the position (`row`, `col`)
-/// lands on a screen `cols` wide, following the wrap. Rows are never walked above 0.
-pub fn cell_from(row: i32, col: i32, back: i32, cols: i32) -> (i32, i32) {
-    let mut r = row;
-    let mut c = col - back;
-    while c < 0 && r > 0 {
-        c += cols;
-        r -= 1;
-    }
-    while c >= cols {
-        c -= cols;
-        r += 1;
-    }
-    (r, c.max(0))
-}
-
 /// One cell read into the reusable scratch: its chars and its width.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScratchCell {
@@ -356,22 +340,6 @@ mod tests {
         assert!(on(first_h));
         assert!(on(after_x - 1));
         assert!(!on(after_x));
-    }
-
-    #[test]
-    fn cell_from_walks_back_over_wraps() {
-        assert_eq!(cell_from(5, 2, 4, 10), (4, 8));
-    }
-
-    #[test]
-    fn cell_from_moves_right_wrapping() {
-        assert_eq!(cell_from(5, 9, -1, 10), (6, 0));
-        assert_eq!(cell_from(5, 7, -1, 10), (5, 8));
-    }
-
-    #[test]
-    fn cell_from_never_above_row_zero() {
-        assert_eq!(cell_from(0, 1, 5, 10), (0, 0));
     }
 
     struct Row {

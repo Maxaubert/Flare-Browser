@@ -3,16 +3,31 @@
 A fast native browser for Windows with vertical tabs. Built with Rust, Slint and Microsoft Edge WebView2.
 It has a style of its own and reuses code from [Flare](https://github.com/Maxaubert/Flare), the terminal for AI CLIs.
 
-Status: early work. The first version is being built.
+> [!NOTE]
+> Status: pre-release. The v1 features below are built and tested headless, as a stack of pull requests that are
+> not all merged yet. There is no installer and no release download yet: build it from source.
 
-## Planned for v1
-- Vertical tab sidebar
-- Address bar, back, forward, reload
-- Session restore: tabs reopen on start, logins stay
-- Bookmarks and searchable history
-- Downloads list and find in page (Ctrl+F)
-- Built-in ad and tracker blocking
-- A terminal panel (Ctrl+`), docked right, bottom or left, or in its own window
+## Features
+- **Tabs:** a vertical tab sidebar with drag to reorder, pinned tabs, Ctrl+Tab through the most recent, and
+  Ctrl+Shift+T for the tab closed last. Tabs nobody looks at go to sleep to save memory.
+- **Address bar:** back, forward, reload, and Ctrl+L for a centered address bar over the dimmed page, with
+  suggestions from history, bookmarks and open tabs ("Switch to tab").
+- **Session restore:** the tabs reopen on start, logins stay, and a second launch hands its address to the
+  window that is open.
+- **Bookmarks and history:** Ctrl+D to bookmark, a bookmarks list in the sidebar, and a searchable history page
+  (Ctrl+H).
+- **Downloads and find:** a downloads list (Ctrl+J) and find in page (Ctrl+F, F3).
+- **Ad and tracker blocking:** built in (adblock-rust), with a shield page to turn it off per site. Filter lists
+  are fetched at run time.
+- **Extensions:** install from the Chrome Web Store or from a folder or zip, an extensions page, and toolbar
+  buttons with popups. Unpin and pin buttons back by a right click or in Settings.
+- **Terminal panel:** Ctrl+` (the key can be changed) opens a terminal docked right, bottom or left, or in its
+  own window, with tabs. A new tab can start Claude, Codex, Antigravity or a command of your own.
+- **Claude as a browsing helper:** Claude in the terminal can read the page in front and, when Settings allow
+  it, act in pages (click, type, scroll, navigate, tabs). A glow around the page and a labelled pointer show
+  what it does.
+- **Settings:** one page behind the cog in the title bar (Ctrl+,), with General, Terminal, Extensions, Ad
+  blocking and Toolbar sections.
 
 ## Build
 Needs Windows 10 or 11 with the WebView2 Runtime (part of Windows 11) and Rust (the version in `rust-toolchain.toml`).

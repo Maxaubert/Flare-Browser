@@ -186,16 +186,6 @@ pub fn to_stored(c: &Rgba) -> String {
     )
 }
 
-/// A stored colour read back: the stored form of a 6 or 8 digit hex (with the `#`), or None.
-pub fn canonical_stored(v: Option<&str>) -> Option<String> {
-    let v = v?;
-    let h = v.strip_prefix('#')?;
-    if (h.len() == 6 || h.len() == 8) && h.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return parse_colour(v).map(|c| to_stored(&c));
-    }
-    None
-}
-
 /// Alpha as text, at most two decimals, no trailing zeros.
 fn alpha_text(a: f64) -> String {
     format!("{}", js_round(clamp(a, 0.0, 1.0) * 100.0) / 100.0)
@@ -241,34 +231,6 @@ fn hue_of(r: f64, g: f64, b: f64, max: f64, d: f64) -> f64 {
     ((h * 60.0) % 360.0 + 360.0) % 360.0
 }
 
-pub fn rgb_to_hsv(c: &Rgba) -> Hsva {
-    let (r, g, b) = (c.r / 255.0, c.g / 255.0, c.b / 255.0);
-    let max = r.max(g).max(b);
-    let d = max - r.min(g).min(b);
-    Hsva {
-        h: hue_of(r, g, b, max, d),
-        s: if max != 0.0 { d / max * 100.0 } else { 0.0 },
-        v: max * 100.0,
-        a: c.a,
-    }
-}
-
-pub fn hsv_to_rgb(c: &Hsva) -> Rgba {
-    let s = clamp(c.s, 0.0, 100.0) / 100.0;
-    let v = clamp(c.v, 0.0, 100.0) / 100.0;
-    let h = ((c.h % 360.0) + 360.0) % 360.0;
-    let f = |n: f64| {
-        let k = (n + h / 60.0) % 6.0;
-        (v - v * s * 0.0f64.max(k.min(4.0 - k).min(1.0))) * 255.0
-    };
-    Rgba {
-        r: f(5.0),
-        g: f(3.0),
-        b: f(1.0),
-        a: c.a,
-    }
-}
-
 pub fn rgb_to_hsl(c: &Rgba) -> Hsla {
     let (r, g, b) = (c.r / 255.0, c.g / 255.0, c.b / 255.0);
     let max = r.max(g).max(b);
@@ -308,17 +270,6 @@ pub fn hsl_to_rgb(c: &Hsla) -> Rgba {
 /// The two hex digits for an alpha, `round(a * 255)`. No clamp: that is the caller's.
 pub fn alpha_hex(a: f64) -> String {
     format!("{:02x}", js_round(a * 255.0) as i64)
-}
-
-/// An alpha in whole percent, where only opaque reads 100 and only clear reads 0.
-pub fn alpha_pct(a: f64) -> u32 {
-    if a >= 1.0 {
-        100
-    } else if a <= 0.0 {
-        0
-    } else {
-        clamp(js_round(a * 100.0), 1.0, 99.0) as u32
-    }
 }
 
 /// `#rrggbb` of any parseable colour, its alpha dropped; `fallback` else.
@@ -478,26 +429,6 @@ mod tests {
     }
 
     #[test]
-    fn hsv_to_rgb_to_hsv_within_half_a_unit() {
-        for h in (0..360).step_by(30) {
-            for s in [20.0, 50.0, 100.0] {
-                for v in [30.0, 60.0, 100.0] {
-                    let from = Hsva {
-                        h: f64::from(h),
-                        s,
-                        v,
-                        a: 1.0,
-                    };
-                    let back = rgb_to_hsv(&hsv_to_rgb(&from));
-                    assert!((back.h - from.h).abs() <= 0.5, "h {from:?} {back:?}");
-                    assert!((back.s - from.s).abs() <= 0.5, "s {from:?} {back:?}");
-                    assert!((back.v - from.v).abs() <= 0.5, "v {from:?} {back:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn alpha_hex_is_round_a_255_in_two_digits_no_clamp() {
         assert_eq!(alpha_hex(1.0), "ff");
         assert_eq!(alpha_hex(0.0), "00");
@@ -513,42 +444,6 @@ mod tests {
         assert_eq!(alpha_of("#aabbcc"), 1.0);
         assert_eq!(with_alpha("#aabbcc", 0.5), "#aabbcc80");
         assert_eq!(with_alpha("#aabbcc80", 1.0), "#aabbcc");
-    }
-
-    #[test]
-    fn alpha_pct_only_opaque_reads_100_and_only_clear_reads_0() {
-        assert_eq!(alpha_pct(1.0), 100);
-        assert_eq!(alpha_pct(254.0 / 255.0), 99);
-        assert_eq!(alpha_pct(0.995), 99);
-        assert_eq!(alpha_pct(0.0), 0);
-        assert_eq!(alpha_pct(1.0 / 255.0), 1);
-    }
-
-    #[test]
-    fn alpha_pct_is_the_whole_percent_elsewhere() {
-        assert_eq!(alpha_pct(0.5), 50);
-        assert_eq!(alpha_pct(0.3), 30);
-        assert_eq!(alpha_pct(128.0 / 255.0), 50);
-    }
-
-    #[test]
-    fn canonical_stored_accepts_only_six_or_eight_digits() {
-        assert_eq!(
-            canonical_stored(Some("#E07A2F")).as_deref(),
-            Some("#e07a2f")
-        );
-        assert_eq!(
-            canonical_stored(Some("#e07a2fff")).as_deref(),
-            Some("#e07a2f")
-        );
-        assert_eq!(
-            canonical_stored(Some("#e07a2f80")).as_deref(),
-            Some("#e07a2f80")
-        );
-        for s in ["#fff", "orange", "#1234567", "#123456789", "#12345g"] {
-            assert_eq!(canonical_stored(Some(s)), None, "{s}");
-        }
-        assert_eq!(canonical_stored(None), None);
     }
 
     #[test]

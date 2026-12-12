@@ -5,8 +5,6 @@
 
 use std::time::Instant;
 
-use alacritty_terminal::index::{Column, Line, Point, Side};
-use alacritty_terminal::selection::{Selection, SelectionType};
 use fb_term::emulator::{DecorReq, Emulator};
 use fb_term::find::{CountJob, FindOpts, Finder};
 use fb_term::sel_text::selection_text;
@@ -44,13 +42,9 @@ fn decor_once(emu: &mut Emulator, find_open: bool) -> usize {
 fn m5_decor_200x60_with_links_selection_and_find() {
     let mut emu = Emulator::new(200, 60);
     fill(&mut emu, 40);
-    let mut sel = Selection::new(
-        SelectionType::Simple,
-        Point::new(Line(2), Column(0)),
-        Side::Left,
-    );
-    sel.update(Point::new(Line(5), Column(40)), Side::Right);
-    emu.term_mut().selection = Some(sel);
+    // Screen rows 2 to 5, columns 0 to 40 (absolute rows count the scrollback first).
+    let top = emu.history_size();
+    emu.sel_cells((top + 2, 0), (top + 5, 41));
     emu.find_set("example");
 
     let t = Instant::now();
@@ -146,7 +140,7 @@ fn m5_count_job_find_next_and_selection_text_over_10000_lines() {
     let clock = move || clock_start.elapsed().as_secs_f64() * 1000.0;
     loop {
         let s = Instant::now();
-        let _ = emu.find_step(&clock);
+        emu.find_step(&clock);
         longest_step = longest_step.max(s.elapsed().as_secs_f64() * 1000.0);
         steps += 1;
         if emu.find_view().done {

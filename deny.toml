@@ -5,12 +5,11 @@ targets = ["x86_64-pc-windows-msvc"]
 [advisories]
 version = 2
 ignore = [
-    # ttf-parser is unmaintained (RUSTSEC-2026-0192). It reaches us two ways: cosmic-text 0.19.0 (the terminal's
-    # text, plan PR 8, pinned as Flare pins it) via fontdb 0.23, and fb-render itself, whose fallback.rs reads font
-    # collections with it directly (audit 2026-12-06, finding 51). No patched ttf-parser exists. An unmaintained
-    # notice, not a vulnerability. Drop this once both are gone: fallback.rs moved to skrifa (already in the tree
-    # through Slint) and a cosmic-text release on fontdb 0.24. That move is not done yet (see docs/plan.md, PR 21).
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, used by fb-render's fallback.rs and by cosmic-text 0.19.0 via fontdb; no safe upgrade" },
+    # ttf-parser is unmaintained (RUSTSEC-2026-0192). It reaches us only through cosmic-text 0.19.0 (the terminal's
+    # text, plan PR 8, pinned as Flare pins it) via fontdb 0.23. fb-render's fallback.rs reads its cmaps with skrifa
+    # since PR 32 (audit 2026-12-07, finding 38). No patched ttf-parser exists. An unmaintained notice, not a
+    # vulnerability. Drop this once cosmic-text ships on fontdb 0.24 (check on each cosmic-text bump).
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, pulled only by cosmic-text 0.19.0 via fontdb 0.23; no safe upgrade" },
     # chrono is unmaintained (no patched release, not a vulnerability). It reaches us only through Slint's
     # i-slint-core 1.18.1. Drop this when Slint moves off chrono (check on each Slint bump).
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, pulled by slint 1.18.1 via i-slint-core; no safe upgrade, not a vulnerability" },

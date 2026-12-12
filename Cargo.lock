@@ -1479,8 +1479,8 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "log",
+ "skrifa 0.44.0",
  "tempfile",
- "ttf-parser",
  "unicode-width",
  "windows-sys 0.61.2",
 ]

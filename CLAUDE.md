@@ -96,8 +96,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   then copy the table into `docs/ram.md`. CI runs `--quick` only. Results: [docs/ram.md](docs/ram.md).
 
 ## Build rules (from docs/plan.md, every PR)
-1. Own target folder: `export CARGO_TARGET_DIR=C:/Users/Admin/Documents/Claude/Github/Flare-Browser/target`
-   in every shell before cargo (the session may point it at Flare's). Never pass `--target-dir`.
+1. Own target folder: `export CARGO_TARGET_DIR=<repo>/target` (`<repo>` is the main checkout's absolute
+   path, not a worktree's: one shared target) in every shell before cargo (the session may point it at Flare's). Never pass `--target-dir`.
 2. One cargo build at a time, in any worktree.
 3. Tests are headless. `--e2e` parks the window at (-32000, -32000), unfocusable, shown without activation.
 4. Kill test processes by PID or job only, never by image name: Flare and its `msedgewebview2.exe` run on this PC.

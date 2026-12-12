@@ -58,20 +58,6 @@ pub fn hit_cell_in(
     }
 }
 
-/// How far (device pixels) the pointer is beyond the cell area vertically: 0.0 inside, negative above
-/// the top of row 0 (`y - pad`), positive below the bottom of the last row (`y - (pad + rows*cell_h)`).
-pub fn past_edge_px(y: f64, m: &CellMetrics, rows: usize) -> f64 {
-    let top = m.padding as f64;
-    let bottom = top + rows as f64 * m.cell_h as f64;
-    if y < top {
-        y - top
-    } else if y > bottom {
-        y - bottom
-    } else {
-        0.0
-    }
-}
-
 /// The eight scales every geometry test runs at.
 pub const SCALES: [f32; 8] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0];
 
@@ -184,15 +170,5 @@ mod tests {
         assert_eq!(hit_cell(pad, 0.0, &m, 80, 24).row, -1);
         assert_eq!(hit_cell(pad, pad + 24.0 * ch + 1.0, &m, 80, 24).row, 24);
         assert_eq!(hit_cell(pad, pad + 3.0 * ch, &m, 80, 24).row, 3);
-    }
-
-    #[test]
-    fn past_edge_is_signed_distance() {
-        let m = metrics_at(2.0);
-        let pad = m.padding as f64;
-        let ch = m.cell_h as f64;
-        assert_eq!(past_edge_px(pad - 10.0, &m, 24), -10.0);
-        assert_eq!(past_edge_px(pad + 5.0, &m, 24), 0.0);
-        assert_eq!(past_edge_px(pad + 24.0 * ch + 7.0, &m, 24), 7.0);
     }
 }

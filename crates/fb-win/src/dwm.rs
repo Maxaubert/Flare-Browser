@@ -27,7 +27,7 @@ mod native {
     use super::Hwnd;
     use core::ffi::c_void;
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute};
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 
     pub fn set_attr<T>(hwnd: Hwnd, attr: i32, value: &T) -> bool {
         // sync-ok: DWM call, returns in microseconds
@@ -43,20 +43,9 @@ mod native {
         };
         hr >= 0
     }
-
-    pub fn get_i32(hwnd: Hwnd, attr: u32) -> Option<i32> {
-        let mut v: i32 = 0;
-        // sync-ok: DWM call, returns in microseconds
-        // SAFETY: `v` is a valid, writable i32 and the size passed is its size.
-        let hr = unsafe {
-            DwmGetWindowAttribute(hwnd as HWND, attr, &mut v as *mut i32 as *mut c_void, 4)
-        };
-        (hr >= 0).then_some(v)
-    }
 }
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
-const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
 const DWMWA_BORDER_COLOR: i32 = 34;
 const DWMWA_COLOR_NONE: u32 = 4294967294;
 const DWMWA_COLOR_DEFAULT: u32 = 4294967295;
@@ -73,17 +62,6 @@ pub fn set_border(hwnd: Hwnd, b: &Border) -> bool {
 /// The window's dark or light frame, following the theme's ground.
 pub fn set_immersive_dark(hwnd: Hwnd, dark: bool) -> bool {
     native::set_attr(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &i32::from(dark))
-}
-
-/// DWMWCP_DEFAULT (0) when rounded, DWMWCP_DONOTROUND (1) otherwise.
-pub fn set_corners_rounded(hwnd: Hwnd, rounded: bool) -> bool {
-    let v: i32 = if rounded { 0 } else { 1 };
-    native::set_attr(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &v)
-}
-
-/// For tests and the diagnostics log.
-pub fn read_back_i32(hwnd: Hwnd, attr: u32) -> Option<i32> {
-    native::get_i32(hwnd, attr)
 }
 
 #[cfg(test)]
@@ -103,7 +81,5 @@ mod tests {
         assert!(!set_border(0, &Border::Colour("#112233".into())));
         assert!(!set_border(0, &Border::None));
         assert!(!set_immersive_dark(0, true));
-        assert!(!set_corners_rounded(0, false));
-        assert_eq!(read_back_i32(0, 34), None);
     }
 }

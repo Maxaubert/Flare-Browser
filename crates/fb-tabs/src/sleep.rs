@@ -213,6 +213,7 @@ impl Sleeper {
     }
 
     /// For how long the tab has been idle at `now` (None: its clock does not run).
+    #[cfg(test)]
     pub fn idle_for(&self, id: &str, now: Instant) -> Option<Duration> {
         self.tabs
             .get(id)?

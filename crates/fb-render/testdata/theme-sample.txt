@@ -1,4 +1,4 @@
-PS C:\Users\Admin\Documents> Get-ChildItem -Recurse
+PS C:\Users\user1\Documents> Get-ChildItem -Recurse
 
 \e[1mFlare theme sample\e[0m  https://example.com/themes
 normal : \e[30m 0 \e[0m\e[31m 1 \e[0m\e[32m 2 \e[0m\e[33m 3 \e[0m\e[34m 4 \e[0m\e[35m 5 \e[0m\e[36m 6 \e[0m\e[37m 7 \e[0m
@@ -7,4 +7,4 @@ blocks : \e[40m  \e[0m\e[41m  \e[0m\e[42m  \e[0m\e[43m  \e[0m\e[44m  \e[0m\e[45m
 bold   : \e[1;31mred\e[0m \e[1;32mgreen\e[0m \e[1;33myellow\e[0m \e[1;34mblue\e[0m \e[1;35mmagenta\e[0m \e[1;36mcyan\e[0m
 style  : \e[4munderline\e[0m \e[7minverse\e[0m \e[90mprediction\e[0m
 
-PS C:\Users\Admin\Documents> 
+PS C:\Users\user1\Documents> 
