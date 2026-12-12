@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick message: model picker (10 variants)</title>
+<style>
+  :root {
+    --ground: #171717; --side: #131313; --side-flat: #1f1f1e; --field: #ffffff0a;
+    --text: #dedacf; --text-soft: #c2bfb5; --dim: #929089; --dim2: #716f6a;
+    --hover: #ffffff0f; --hover-hi: #ffffff1c; --divider: #ffffff12;
+    --accent: #fe8f34; --ok: #6fd391;
+    --ui: "Segoe UI", system-ui, sans-serif; --mono: Consolas, monospace;
+    --ring: conic-gradient(from 20deg, #4f8bff, #7a6cff, #e45cff, #ff6b8b, #ffb03a, #4fe08a, #4f8bff);
+    --gem: linear-gradient(135deg, #4f8bff, #a35cff, #ff6b8b);
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  * { box-sizing: border-box; }
+  ::selection { background: rgba(122,108,255,.4); color: var(--text); }
+  body { margin: 0; background: #0d0d0d; color: var(--text); font: 14px/1.45 var(--ui); }
+  button { font-family: var(--ui); }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid #7a6cff; outline-offset: 2px; }
+  kbd { font: 11.5px var(--mono); background: var(--hover-hi); border-radius: 4px; padding: 1px 5px; color: var(--text); }
+  header.top { max-width: 1200px; margin: 28px auto 10px; padding: 0 20px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; }
+  .lead { color: var(--dim); margin: 0 0 12px; max-width: 92ch; }
+  .how { background: #1b1b1a; border: 1px solid var(--divider); border-radius: 10px; padding: 12px 16px; color: var(--text-soft); font-size: 13px; max-width: 1160px; }
+  .how ul { margin: 6px 0 0; padding-left: 18px; } .how li { margin: 3px 0; }
+  .how b { color: var(--text); font-weight: 600; }
+  .picks { position: sticky; top: 0; z-index: 50; background: #0d0d0de8; backdrop-filter: blur(6px); border-bottom: 1px solid var(--divider); }
+  .picks .in { max-width: 1200px; margin: 0 auto; padding: 10px 20px; display: flex; gap: 12px; align-items: center; font-size: 13px; color: var(--dim); }
+  .picks .out { font: 13px var(--mono); color: var(--text); }
+  .btn { font-size: 13px; color: var(--text-soft); background: var(--field); border: 1px solid var(--divider); border-radius: 6px; padding: 6px 11px; cursor: pointer; }
+  .btn:hover { background: var(--hover-hi); color: var(--text); }
+  .btn.pri { background: rgba(122,108,255,.18); border-color: rgba(122,108,255,.5); color: var(--text); }
+  main { max-width: 1200px; margin: 0 auto; padding: 14px 20px 60px; display: flex; flex-direction: column; gap: 22px; }
+
+  /* A variant card: the frame left, the notes right. Click the card (outside the frame) to pick it. */
+  .card { display: grid; grid-template-columns: 800px 1fr; gap: 18px; padding: 14px; border-radius: 14px; background: #121212; border: 1px solid var(--divider); cursor: pointer; transition: border-color .12s, background .12s; }
+  .card:hover { border-color: #ffffff22; }
+  .card.sel { border-color: rgba(122,108,255,.7); background: #15131c; box-shadow: 0 0 0 3px rgba(122,108,255,.18); }
+  .card .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--hover-hi); font-weight: 600; font-size: 13px; margin-right: 8px; }
+  .card.sel .num { background: var(--gem); color: #fff; }
+  .card h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; display: flex; align-items: center; }
+  .card .one { color: var(--text-soft); font-size: 13px; margin: 0 0 8px; }
+  .card .keys { color: var(--dim); font-size: 12.5px; margin: 0 0 10px; }
+  .card .keys li { margin: 2px 0; }
+  .card .keys ul { margin: 0; padding-left: 16px; }
+  .ctl { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .ctl .btn { padding: 4px 9px; font-size: 12.5px; }
+  .ctl .btn[aria-pressed="true"] { border-color: rgba(122,108,255,.55); color: var(--text); background: rgba(122,108,255,.14); }
+  .term { font: 12px/1.5 var(--mono); background: #0b0b0b; border: 1px solid var(--divider); border-radius: 8px; padding: 8px 10px; color: var(--dim); min-height: 76px; }
+  .term .ttl { font: 11px var(--ui); color: var(--dim2); margin-bottom: 3px; }
+  .term .l { color: var(--text-soft); white-space: pre-wrap; word-break: break-word; }
+  .term .l.mod { color: #b9a8ff; }
+  .term .l.next { color: var(--dim2); font-style: italic; }
+  .selbadge { margin-left: auto; font-size: 11.5px; color: #b9a8ff; display: none; } .card.sel .selbadge { display: inline; }
+
+  /* The browser frame at real size: sidebar 168, page area 632, so the pill is at its widest (560). */
+  .frame { position: relative; width: 800px; height: 340px; border-radius: 10px; overflow: hidden; background: var(--ground); border: 1px solid #ffffff10; box-shadow: 0 18px 44px rgba(0,0,0,.5); cursor: default; }
+  .fside { position: absolute; left: 0; top: 0; bottom: 0; width: 168px; background: var(--side); padding: 8px; }
+  .fside .head { height: 28px; display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; }
+  .fside .dt { width: 11px; height: 11px; border-radius: 50%; background: #ffffff1a; }
+  .fside .row { height: 30px; border-radius: 6px; display: flex; align-items: center; gap: 8px; padding: 0 8px; color: var(--text-soft); font-size: 12.5px; white-space: nowrap; overflow: hidden; }
+  .fside .row.on { background: var(--hover-hi); color: var(--text); }
+  .fside .mk { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+  .fbar { position: absolute; left: 168px; right: 0; top: 0; height: 36px; display: flex; align-items: center; padding: 0 10px; }
+  .fbar .addr { flex: 1; height: 26px; border-radius: 6px; background: var(--field); color: var(--dim); font-size: 12.5px; display: flex; align-items: center; padding: 0 10px; }
+  .fpage { position: absolute; left: 168px; right: 0; top: 36px; bottom: 0; background: #f4f2ee; color: #2a2a28; overflow: hidden; border-top-left-radius: 8px; }
+  .fpage .h { padding: 20px 28px 10px; } .fpage .h b { font-size: 19px; color: #1d1d1b; } .fpage .h span { display: block; color: #6a6860; font-size: 12.5px; }
+  .fpage .g { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 0 28px; }
+  .fpage .g div { height: 150px; border-radius: 8px; background: #e4e0d8; position: relative; }
+  .fpage .g div::after { content: ""; position: absolute; left: 10px; right: 30px; bottom: 12px; height: 8px; border-radius: 4px; background: #d3cec4; }
+  .keycap { position: absolute; right: 12px; top: 46px; z-index: 20; font: 600 13px var(--mono); color: #fff; background: #000000c0; border: 1px solid #ffffff30; border-radius: 7px; padding: 5px 10px; opacity: 0; transform: translateY(-4px); transition: opacity .12s, transform .12s; pointer-events: none; }
+  .keycap.on { opacity: 1; transform: none; }
+
+  /* The quick bar. */
+  .qwrap { position: absolute; left: 204px; width: 560px; bottom: 26px; z-index: 5; display: flex; flex-direction: column; align-items: center; }
+  .qline { position: relative; width: 100%; display: flex; justify-content: center; }
+  .pill { position: relative; width: 100%; min-height: 52px; display: flex; align-items: flex-end; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 26px; background: var(--side-flat);
+    box-shadow: 0 4px 10px rgba(122,108,255,.10), 0 10px 28px rgba(122,108,255,.16); transition: width .2s var(--ease), opacity .2s ease-out, transform .2s var(--ease); }
+  .pill::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; background: var(--ring); pointer-events: none;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .pill.sent { width: 52px; padding: 0; } .pill.sent > * { opacity: 0; } .pill.gone { opacity: 0; transform: scale(.4); }
+  .pill > * { transition: opacity .08s; }
+  .ls, .rs { flex: none; height: 32px; display: flex; align-items: center; gap: 6px; }
+  .ls { align-self: flex-start; } .rs { align-self: flex-end; }
+  .pill textarea { all: unset; flex: 1; min-width: 0; font: 15px/20px var(--ui); color: var(--text); caret-color: #a98bff; padding: 6px 0; height: 32px; box-sizing: border-box; resize: none; overflow-y: auto; white-space: pre-wrap; word-wrap: break-word; }
+  .pill textarea::placeholder { color: var(--dim); }
+  .send { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; background: var(--hover); color: var(--dim); transition: background .09s, color .09s; }
+  .has-text .send { background: var(--gem); color: #fff; }
+  .mark { width: 18px; height: 18px; flex: none; display: block; margin: 0 4px 0 2px; }
+
+  /* Shared bits. */
+  .chip { height: 28px; border-radius: 14px; padding: 0 10px 0 9px; display: inline-flex; align-items: center; gap: 6px; background: #ffffff0a; border: 0; color: var(--text-soft); font: 12.5px var(--ui); cursor: pointer; box-shadow: inset 0 0 0 1px #ffffff12; white-space: nowrap; transition: background .1s, box-shadow .1s; }
+  .chip:hover { background: var(--hover-hi); color: var(--text); }
+  .chip.chg { color: var(--text); background: color-mix(in srgb, var(--mc) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mc) 60%, transparent); }
+  .chip.open { background: var(--hover-hi); }
+  .chip svg { opacity: .7; }
+  .chip kbd { font-size: 10px; padding: 0 4px; background: #ffffff10; color: var(--dim); }
+  .md { width: 8px; height: 8px; border-radius: 50%; background: var(--mc); flex: none; }
+  .menu { position: absolute; bottom: calc(100% + 10px); left: 0; width: 230px; background: var(--side-flat); border-radius: 12px; padding: 5px; box-shadow: 0 16px 44px rgba(0,0,0,.6); border: 1px solid #dedacf1a; animation: pop .14s var(--ease); z-index: 8; }
+  .menu.r { left: auto; right: 0; }
+  .menu .it { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 5px 9px; border-radius: 7px; font-size: 13px; color: var(--text-soft); cursor: pointer; }
+  .menu .it.hi { background: var(--hover-hi); color: var(--text); }
+  .menu .it .k { font: 600 10.5px var(--mono); width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; background: #ffffff0d; color: var(--dim); flex: none; }
+  .menu .it .nm { flex: 1; } .menu .it .ds { display: block; font-size: 11.5px; color: var(--dim); }
+  .menu .it .tag { font-size: 10.5px; color: var(--dim); background: #ffffff0a; border-radius: 4px; padding: 0 5px; }
+  .menu .it .ck { width: 14px; color: #b9a8ff; flex: none; }
+  .menu .ft { font-size: 11px; color: var(--dim2); padding: 6px 9px 3px; border-top: 1px solid var(--divider); margin-top: 4px; }
+  .menu .ft kbd { font-size: 10px; padding: 0 4px; background: #ffffff0d; color: var(--dim); }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+  .rich { width: 300px; border-radius: 16px; padding: 8px; background: var(--side-flat); border: 0; box-shadow: 0 14px 38px rgba(122,108,255,.25), 0 18px 40px rgba(0,0,0,.55); }
+  .rich::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; background: var(--ring); pointer-events: none;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .rich .it { min-height: 44px; border-radius: 10px; }
+  .rich .it .k { width: 22px; height: 22px; border-radius: 50%; font-size: 11px; }
+  .rich .it.on .k { background: var(--gem); color: #fff; }
+
+  /* 2: the flash name over a chip after a change. */
+  .flash { position: absolute; bottom: calc(100% + 8px); font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: var(--side-flat); color: var(--mc); box-shadow: 0 6px 18px rgba(0,0,0,.5), inset 0 0 0 1px #ffffff14; animation: flashin 1.2s ease-out forwards; white-space: nowrap; pointer-events: none; }
+  @keyframes flashin { 0% { opacity: 0; transform: translateY(4px); } 15%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+  .rs, .ls { position: relative; }
+
+  /* 3: the coloured mark. */
+  .cdot { width: 22px; height: 22px; border-radius: 50%; border: 0; padding: 0; background: transparent; display: grid; place-items: center; cursor: pointer; margin: 0 2px; }
+  .cdot i { width: 12px; height: 12px; border-radius: 50%; background: var(--mc); box-shadow: 0 0 0 4px color-mix(in srgb, var(--mc) 22%, transparent), 0 0 12px color-mix(in srgb, var(--mc) 55%, transparent); transition: background .18s, box-shadow .18s; }
+  .cdot.def i { box-shadow: 0 0 0 4px color-mix(in srgb, var(--mc) 16%, transparent); }
+  .cdot .tip { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--side-flat); color: var(--text); white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .1s; }
+  .cdot:hover .tip { opacity: 1; }
+
+  /* 4 and 8: rows under the pill. */
+  .under { margin-top: 8px; display: flex; gap: 2px; padding: 2px; border-radius: 14px; background: #1b1b1af0; box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px #ffffff10; }
+  .under button { border: 0; background: transparent; color: var(--dim); font: 12px var(--ui); height: 24px; padding: 0 12px; border-radius: 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .under button:hover { color: var(--text); }
+  .under button.on { background: var(--hover-hi); color: var(--text); }
+  .under button.on .md { box-shadow: 0 0 8px var(--mc); }
+  .hints { margin-top: 7px; display: flex; gap: 12px; font-size: 11.5px; color: var(--dim); padding: 3px 10px; border-radius: 12px; background: #1b1b1ae6; box-shadow: 0 6px 18px rgba(0,0,0,.3); }
+  .hints button { all: unset; cursor: pointer; display: inline-flex; gap: 5px; align-items: center; padding: 1px 4px; border-radius: 4px; }
+  .hints button:hover { color: var(--text-soft); }
+  .hints kbd { font-size: 10px; padding: 0 4px; background: #ffffff0d; color: var(--dim); }
+  .hints button.on { color: var(--text); } .hints button.on kbd { background: color-mix(in srgb, var(--mc) 30%, transparent); color: #fff; }
+
+  /* 5: the slash token and its suggestions. */
+  .tok { height: 26px; border-radius: 7px; padding: 0 6px 0 8px; display: inline-flex; align-items: center; gap: 5px; font: 12.5px var(--mono); color: var(--text); background: color-mix(in srgb, var(--mc) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mc) 55%, transparent); border: 0; cursor: pointer; }
+  .tok span { opacity: .6; font-family: var(--ui); }
+  .sug { position: absolute; bottom: calc(100% + 10px); left: 0; width: 100%; background: var(--side-flat); border-radius: 14px; border: 1px solid #dedacf1a; box-shadow: 0 16px 44px rgba(0,0,0,.6); padding: 5px; animation: pop .14s var(--ease); }
+  .sug .it { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 8px; font-size: 13px; color: var(--text-soft); cursor: pointer; }
+  .sug .it.hi { background: rgba(254,143,52,.16); color: var(--text); }
+  .sug .it code { font: 13px var(--mono); color: var(--text); width: 80px; }
+  .sug .it .ds { color: var(--dim); font-size: 12px; }
+  .sug .ft { font-size: 11px; color: var(--dim2); padding: 5px 12px 2px; }
+
+  /* 6: the letter badge that rolls. */
+  .badge { width: 28px; height: 28px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; overflow: hidden; background: color-mix(in srgb, var(--mc) 18%, #1f1f1e); box-shadow: inset 0 0 0 1.5px var(--mc); color: var(--mc); font: 700 13px var(--ui); }
+  .badge span { display: block; animation: roll .22s var(--ease); }
+  @keyframes roll { from { transform: translateY(110%); opacity: 0; } to { transform: none; opacity: 1; } }
+  .badge.same { box-shadow: inset 0 0 0 1px #ffffff22; background: #ffffff0a; }
+
+  /* 9: the split send button. */
+  .split { display: flex; align-items: center; height: 32px; border-radius: 16px; background: var(--hover); }
+  .split .send { background: transparent; }
+  .has-text .split { background: var(--mc); }
+  .has-text .split .send { background: transparent; color: #121212; }
+  .split .cv { height: 32px; width: 22px; border: 0; background: transparent; color: var(--dim); cursor: pointer; display: grid; place-items: center; border-left: 1px solid #00000030; border-radius: 0 16px 16px 0; padding: 0 4px 0 0; }
+  .has-text .split .cv { color: #121212; }
+  .split .let { font: 700 11px var(--ui); color: var(--dim); padding-left: 10px; }
+  .has-text .split .let { color: #121212; }
+
+  /* 10: the chip that opens in place. */
+  .inl { display: flex; gap: 2px; padding: 2px; height: 30px; border-radius: 15px; background: #ffffff0a; box-shadow: inset 0 0 0 1px #ffffff14; animation: grow .16s var(--ease); transform-origin: left center; }
+  .inl button { border: 0; background: transparent; color: var(--dim); font: 12.5px var(--ui); height: 26px; padding: 0 10px; border-radius: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .inl button.hi { background: var(--hover-hi); color: var(--text); }
+  .inl button.cur { color: var(--text); }
+  @keyframes grow { from { transform: scaleX(.4); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition-duration: .001s !important; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="gm" gradientUnits="userSpaceOnUse" x1="3" y1="3" x2="21" y2="21"><stop offset="0" stop-color="#4f8bff"/><stop offset=".5" stop-color="#a35cff"/><stop offset="1" stop-color="#ff6b8b"/></linearGradient></defs></svg>
+<div class="picks"><div class="in">
+  <span>Click a card (outside its browser frame) to pick it.</span>
+  <button class="btn pri" id="copy">Copy picks</button>
+  <span class="out" id="out">Model picker: none yet</span>
+</div></div>
+<header class="top">
+  <h1>Quick message: a model picker in the Ctrl+Space bar</h1>
+  <p class="lead">Ten ways to choose Opus, Sonnet, Haiku or Default from the pill. Every frame is live: click in the pill and type, use the keys listed, press Enter to send. "Replay" plays the keyboard path. "Closed", "Open" and "Long text" jump to that state.</p>
+  <div class="how"><b>How it would work (the same for every variant)</b>
+    <ul>
+      <li>The chip (or dot, or badge) shows <b>the session's current model</b>, read from the Claude Code session in the terminal tab. Here the session starts on Opus.</li>
+      <li><b>Default</b> means "no change": the message goes as it is, on whatever the session runs now.</li>
+      <li>A pick that differs from the session's model is marked (a coloured outline). On Enter the bar writes <kbd>/model sonnet</kbd> to the session first, then the message. So the pick <b>stays for the session</b>, and the chip shows it next time.</li>
+      <li>The "Terminal gets" box beside each frame shows what would be written. The session model updates after a send.</li>
+      <li>Keys stay inside the bar's own window (its field takes them first), so <kbd>Tab</kbd>, <kbd>Ctrl+M</kbd> and <kbd>Alt+1</kbd> never reach the page.</li>
+    </ul>
+  </div>
+</header>
+<main id="main"></main>
+
+<script>
+const ORDER = ['default', 'opus', 'sonnet', 'haiku'];
+const M = {
+  default: { n: 'Default', c: '#929089', k: '0', l: 'D', d: 'Keep the session\'s model' },
+  opus:    { n: 'Opus',    c: '#c9a0ff', k: '1', l: 'O', d: 'Deepest, slower' },
+  sonnet:  { n: 'Sonnet',  c: '#6aa8ff', k: '2', l: 'S', d: 'Balanced, quick' },
+  haiku:   { n: 'Haiku',   c: '#6fd391', k: '3', l: 'H', d: 'Fastest, light tasks' },
+};
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const MARK = '<svg class="mark" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" fill="none" stroke="url(#gm)" stroke-width="2.1" stroke-linecap="round"/></svg>';
+const CHEV = '<svg width="10" height="10" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHEVD = '<svg width="10" height="10" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHECK = '<svg width="14" height="14" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ARROW = '<svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const MSG = 'Find me a USB-C charger, 100 W or more';
+const LONG = 'Find me a USB-C charger, at least 100 W, two ports, under 600 kr, that ships to Norway this week. Compare four and pick one, and say why the others lost. Put the names in a table as links.';
+
+const eff = s => s.pick === 'default' ? s.session : s.pick;
+const changed = s => s.pick !== 'default' && s.pick !== s.session;
+const mc = k => `--mc:${M[k].c}`;
+
+function chip(s, o = {}) {
+  const e = eff(s);
+  return `<button class="chip ${changed(s) ? 'chg' : ''} ${s.open ? 'open' : ''}" data-act="${o.act || 'toggle'}" style="${mc(e)}" aria-label="Model: ${M[e].n}"><i class="md"></i><span>${M[e].n}</span>${o.caret ? (o.down ? CHEVD : CHEV) : ''}${o.kbd ? `<kbd>${o.kbd}</kbd>` : ''}</button>`;
+}
+function menu(s, o = {}) {
+  const rows = ORDER.map((k, i) => {
+    const sel = s.pick === k;
+    const sub = k === 'default' ? `Keep ${M[s.session].n}` : M[k].d;
+    return `<div class="it ${s.hi === i ? 'hi' : ''} ${sel ? 'on' : ''}" data-act="pick:${k}" style="${mc(k)}">
+      ${o.keys !== false ? `<span class="k">${o.digits ? i + (o.base1 ? 1 : 0) : M[k].k}</span>` : ''}
+      ${k === 'default' ? '' : '<i class="md"></i>'}
+      <span class="nm">${M[k].n}${o.desc ? `<span class="ds">${sub}</span>` : ''}</span>
+      ${k === s.session ? '<span class="tag">Session</span>' : ''}
+      <span class="ck">${sel ? CHECK : ''}</span></div>`;
+  }).join('');
+  return `<div class="menu ${o.right ? 'r' : ''} ${o.rich ? 'rich' : ''}">${rows}${o.foot ? `<div class="ft">${o.foot}</div>` : ''}</div>`;
+}
+
+/* The ten variants. Each gives its slots and its keys; the frame, the field, the send and the demo are shared. */
+const V = [
+  {
+    t: 'Chip on the left, menu above',
+    one: 'The mark makes room for a small chip with the model. Click it or press Ctrl+M: a menu opens above, arrows and Enter pick.',
+    keys: ['<kbd>Ctrl+M</kbd> opens and closes the menu', '<kbd>Up</kbd> <kbd>Down</kbd> move, <kbd>Enter</kbd> picks, <kbd>Esc</kbd> closes it', '<kbd>0</kbd> to <kbd>3</kbd> pick at once while it is open'],
+    ls: s => chip(s, { caret: true }),
+    above: s => s.open ? menu(s, { foot: '<kbd>Ctrl+M</kbd> menu &nbsp; <kbd>Up</kbd><kbd>Down</kbd> move &nbsp; <kbd>Enter</kbd> pick' }) : '',
+    key(e, s, h) {
+      if (e.ctrlKey && e.key.toLowerCase() === 'm') return h.toggle();
+      if (s.open) return h.menuKeys(e);
+    },
+    demo: [['wait', 500], ['key', { key: 'm', ctrlKey: true }, 'Ctrl+M'], ['wait', 600], ['key', { key: 'ArrowDown' }, 'Down'], ['wait', 350], ['key', { key: 'ArrowDown' }, 'Down'], ['wait', 450], ['key', { key: 'Enter' }, 'Enter'], ['wait', 400], ['type', MSG], ['wait', 600], ['long']],
+  },
+  {
+    t: 'Chip on the right, Tab cycles',
+    one: 'A compact chip beside the send button. Tab steps Opus, Sonnet, Haiku; the name flashes above it. Click does the same.',
+    keys: ['<kbd>Tab</kbd> next model, <kbd>Shift+Tab</kbd> the one before', 'Landing back on the session model clears the change', 'Click the chip to step it too'],
+    rs: s => `${s.flash ? `<span class="flash" style="${mc(eff(s))};right:0">${M[eff(s)].n}</span>` : ''}${chip(s, { act: 'cycle', kbd: 'Tab' })}`,
+    key(e, s, h) { if (e.key === 'Tab') return h.cycle(e.shiftKey ? -1 : 1); },
+    demo: [['wait', 500], ['type', MSG], ['wait', 400], ['key', { key: 'Tab' }, 'Tab'], ['wait', 800], ['key', { key: 'Tab' }, 'Tab'], ['wait', 800], ['key', { key: 'Tab', shiftKey: true }, 'Shift+Tab'], ['wait', 900], ['long']],
+  },
+  {
+    t: 'The mark turns into a model-coloured dot',
+    one: 'No new control: the rainbow mark becomes a glowing dot in the model\'s colour. Alt+0 to Alt+3 pick; hover names it.',
+    keys: ['<kbd>Alt+1</kbd> Opus, <kbd>Alt+2</kbd> Sonnet, <kbd>Alt+3</kbd> Haiku, <kbd>Alt+0</kbd> Default', 'A click on the dot steps to the next', 'The name shows above the dot for a moment after a change'],
+    ls: s => `<button class="cdot ${changed(s) ? '' : 'def'}" data-act="cycle" style="${mc(eff(s))}" aria-label="Model: ${M[eff(s)].n}"><i></i><span class="tip">${M[eff(s)].n}</span></button>${s.flash ? `<span class="flash" style="${mc(eff(s))};left:-6px">${M[eff(s)].n}</span>` : ''}`,
+    key(e, s, h) { if (e.altKey && /^[0-3]$/.test(e.key)) return h.pick(ORDER[+e.key]); },
+    demo: [['wait', 500], ['type', MSG], ['wait', 400], ['key', { key: '2', altKey: true }, 'Alt+2'], ['wait', 1100], ['key', { key: '3', altKey: true }, 'Alt+3'], ['wait', 1100], ['key', { key: '0', altKey: true }, 'Alt+0'], ['wait', 900], ['long']],
+  },
+  {
+    t: 'Segmented strip under the pill',
+    one: 'A slim four-way switch hangs under the pill while it is open. Everything is visible, one click picks. The bar sits 34 px higher.',
+    keys: ['<kbd>Alt+Left</kbd> <kbd>Alt+Right</kbd> move along the strip', 'Click any segment', 'The pill itself keeps its rainbow mark'],
+    foot: 60,
+    ls: () => MARK,
+    below: s => `<div class="under">${ORDER.map(k => `<button class="${s.pick === k ? 'on' : ''}" data-act="pick:${k}" style="${mc(k)}">${k === 'default' ? '' : '<i class="md"></i>'}${k === 'default' ? `Default (${M[s.session].n})` : M[k].n}</button>`).join('')}</div>`,
+    key(e, s, h) { if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { const i = ORDER.indexOf(s.pick); return h.pick(ORDER[(i + (e.key === 'ArrowRight' ? 1 : 3)) % 4]); } },
+    demo: [['wait', 500], ['type', MSG], ['wait', 400], ['key', { key: 'ArrowRight', altKey: true }, 'Alt+Right'], ['wait', 600], ['key', { key: 'ArrowRight', altKey: true }, 'Alt+Right'], ['wait', 600], ['key', { key: 'ArrowRight', altKey: true }, 'Alt+Right'], ['wait', 700], ['click', '[data-act="pick:default"]'], ['wait', 700], ['long']],
+  },
+  {
+    t: 'Type a slash: /opus, /sonnet, /haiku',
+    one: 'Keyboard first, nothing new to see until you need it. A slash at the start lists the models; the pick becomes a token in the pill.',
+    keys: ['<kbd>/</kbd> at the start opens the list, typing filters it', '<kbd>Tab</kbd> or <kbd>Enter</kbd> takes the top match', '<kbd>Backspace</kbd> in an empty field removes the token'],
+    ls: s => `${MARK}${changed(s) ? `<button class="tok" data-act="pick:default" style="${mc(s.pick)}">/${s.pick} <span>x</span></button>` : ''}`,
+    ph: s => `Message Claude... ( / for a model, ${M[s.session].n} now)`,
+    above: s => {
+      if (!s.text.startsWith('/') || s.text.includes(' ')) return '';
+      const q = s.text.slice(1).toLowerCase();
+      const list = ORDER.filter(k => k.startsWith(q));
+      if (!list.length) return '';
+      s._sug = list;
+      const hi = Math.min(s.hi, list.length - 1);
+      return `<div class="sug">${list.map((k, i) => `<div class="it ${i === hi ? 'hi' : ''}" data-act="pick:${k}" style="${mc(k)}"><code>/${k}</code><span class="ds">${k === 'default' ? `keep ${M[s.session].n}` : M[k].d}</span>${k === s.session ? '<span class="ds" style="margin-left:auto">Session</span>' : ''}</div>`).join('')}<div class="ft"><kbd>Tab</kbd> take &nbsp; <kbd>Up</kbd><kbd>Down</kbd> move &nbsp; <kbd>Esc</kbd> plain text</div></div>`;
+    },
+    onInput: () => true,
+    key(e, s, h) {
+      const open = s.text.startsWith('/') && !s.text.includes(' ') && s._sug && s._sug.length && ORDER.some(k => k.startsWith(s.text.slice(1).toLowerCase()));
+      if (open) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { s.hi = Math.max(0, Math.min(s._sug.length - 1, s.hi + (e.key === 'ArrowDown' ? 1 : -1))); h.render(); return true; }
+        if (e.key === 'Tab' || e.key === 'Enter') { const k = s._sug[Math.min(s.hi, s._sug.length - 1)]; h.setText(''); return h.pick(k); }
+        if (e.key === 'Escape') { h.setText(s.text + ' '); return true; }
+      }
+      if (e.key === 'Backspace' && s.text === '' && changed(s)) return h.pick('default');
+    },
+    demo: [['wait', 500], ['type', '/'], ['wait', 700], ['type', 'so'], ['wait', 700], ['key', { key: 'Tab' }, 'Tab'], ['wait', 500], ['type', MSG], ['wait', 700], ['long']],
+  },
+  {
+    t: 'A letter badge that rolls',
+    one: 'The mark becomes a round badge with the model\'s letter (O, S, H). Ctrl+M rolls it to the next, like a counter.',
+    keys: ['<kbd>Ctrl+M</kbd> next model, <kbd>Ctrl+Shift+M</kbd> back', 'Click the badge to roll it', 'Outlined in colour only when it differs from the session'],
+    ls: s => `<button class="badge ${changed(s) ? '' : 'same'}" data-act="cycle" style="${mc(eff(s))}" aria-label="Model: ${M[eff(s)].n}"><span>${M[eff(s)].l}</span></button>${s.flash ? `<span class="flash" style="${mc(eff(s))};left:-4px">${M[eff(s)].n}</span>` : ''}`,
+    key(e, s, h) { if (e.ctrlKey && e.key.toLowerCase() === 'm') return h.cycle(e.shiftKey ? -1 : 1); },
+    demo: [['wait', 500], ['type', MSG], ['wait', 400], ['key', { key: 'm', ctrlKey: true }, 'Ctrl+M'], ['wait', 900], ['key', { key: 'm', ctrlKey: true }, 'Ctrl+M'], ['wait', 900], ['key', { key: 'M', ctrlKey: true, shiftKey: true }, 'Ctrl+Shift+M'], ['wait', 900], ['long']],
+  },
+  {
+    t: 'Rich popover with what each model is for',
+    one: 'The chip sits on the right; it opens a card in the bar\'s own style (rainbow edge, round keycaps) with a line per model.',
+    keys: ['<kbd>Ctrl+M</kbd> or a click opens it', '<kbd>1</kbd> to <kbd>4</kbd> pick at once, or arrows and <kbd>Enter</kbd>', 'The session model carries a "Session" tag'],
+    rs: s => chip(s, { caret: true }),
+    above: s => s.open ? menu(s, { right: true, rich: true, desc: true, digits: true, base1: true }) : '',
+    key(e, s, h) {
+      if (e.ctrlKey && e.key.toLowerCase() === 'm') return h.toggle();
+      if (s.open && /^[1-4]$/.test(e.key)) return h.pick(ORDER[+e.key - 1]);
+      if (s.open) return h.menuKeys(e, true);
+    },
+    demo: [['wait', 500], ['type', MSG], ['wait', 400], ['key', { key: 'm', ctrlKey: true }, 'Ctrl+M'], ['wait', 1100], ['key', { key: '4' }, '4'], ['wait', 800], ['long']],
+  },
+  {
+    t: 'Key hints under the pill',
+    one: 'A faint row of shortcuts under the pill; the live one is lit in its colour. Teaches the keys, and each hint is clickable.',
+    keys: ['<kbd>Alt+0</kbd> to <kbd>Alt+3</kbd> pick', 'Click a hint to pick it', 'Could hide after the first few uses'],
+    foot: 50,
+    ls: () => MARK,
+    ph: s => `Message Claude on ${M[eff(s)].n}...`,
+    below: s => `<div class="hints">${ORDER.map(k => `<button class="${s.pick === k ? 'on' : ''}" data-act="pick:${k}" style="${mc(k)}"><kbd>Alt+${M[k].k}</kbd>${k === 'default' ? `Default (${M[s.session].n})` : M[k].n}</button>`).join('')}</div>`,
+    key(e, s, h) { if (e.altKey && /^[0-3]$/.test(e.key)) return h.pick(ORDER[+e.key]); },
+    demo: [['wait', 500], ['key', { key: '3', altKey: true }, 'Alt+3'], ['wait', 700], ['key', { key: '2', altKey: true }, 'Alt+2'], ['wait', 600], ['type', MSG], ['wait', 600], ['long']],
+  },
+  {
+    t: 'The send button carries the model',
+    one: 'A split send button: its left half shows the model\'s letter and fills with its colour, the small arrow opens the menu.',
+    keys: ['<kbd>Shift+Tab</kbd> steps the model', 'The arrow (or <kbd>Ctrl+M</kbd>) opens the menu above the button', 'The placeholder names the model too'],
+    ls: () => MARK,
+    ph: s => `Message Claude (${M[eff(s)].n})...`,
+    send: s => `<div class="split" style="${mc(eff(s))}"><span class="let">${M[eff(s)].l}</span><button class="send" data-act="send" aria-label="Send">${ARROW}</button><button class="cv" data-act="toggle" aria-label="Choose model">${CHEV}</button></div>`,
+    above: s => s.open ? menu(s, { right: true }) : '',
+    key(e, s, h) {
+      if (e.key === 'Tab' && e.shiftKey) return h.cycle(1);
+      if (e.ctrlKey && e.key.toLowerCase() === 'm') return h.toggle();
+      if (s.open) return h.menuKeys(e);
+    },
+    demo: [['wait', 500], ['type', MSG], ['wait', 500], ['key', { key: 'Tab', shiftKey: true }, 'Shift+Tab'], ['wait', 800], ['click', '[data-act="toggle"]'], ['wait', 900], ['key', { key: 'ArrowDown' }, 'Down'], ['wait', 400], ['key', { key: 'Enter' }, 'Enter'], ['wait', 700], ['long']],
+  },
+  {
+    t: 'The chip opens in place, inside the pill',
+    one: 'No popover over the page: the chip widens into the four choices right in the pill, the field gives way, Enter folds it back.',
+    keys: ['<kbd>Ctrl+M</kbd> or a click opens it', '<kbd>Left</kbd> <kbd>Right</kbd> move, <kbd>Enter</kbd> picks, <kbd>Esc</kbd> folds back', 'Nothing covers the page above the bar'],
+    ls: s => s.open
+      ? `<div class="inl">${ORDER.map((k, i) => `<button class="${s.hi === i ? 'hi' : ''} ${s.pick === k ? 'cur' : ''}" data-act="pick:${k}" style="${mc(k)}">${k === 'default' ? '' : '<i class="md"></i>'}${k === 'default' ? 'Default' : M[k].n}</button>`).join('')}</div>`
+      : chip(s),
+    key(e, s, h) {
+      if (e.ctrlKey && e.key.toLowerCase() === 'm') return h.toggle();
+      if (s.open) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { s.hi = (s.hi + (e.key === 'ArrowRight' ? 1 : 3)) % 4; h.render(); return true; }
+        return h.menuKeys(e);
+      }
+    },
+    demo: [['wait', 500], ['type', MSG], ['wait', 400], ['key', { key: 'm', ctrlKey: true }, 'Ctrl+M'], ['wait', 700], ['key', { key: 'ArrowRight' }, 'Right'], ['wait', 400], ['key', { key: 'ArrowRight' }, 'Right'], ['wait', 400], ['key', { key: 'Enter' }, 'Enter'], ['wait', 900], ['long']],
+  },
+];
+
+const main = document.getElementById('main');
+const picked = new Set();
+
+V.forEach((v, idx) => {
+  const n = idx + 1;
+  const card = document.createElement('section');
+  card.className = 'card';
+  card.innerHTML = `
+    <div class="frame">
+      <div class="fside"><div class="head"><span class="dt"></span><span class="dt"></span><span class="dt"></span></div>
+        <div class="row on"><span class="mk" style="background:#c9a36a"></span>Chargers 100 W</div>
+        <div class="row"><span class="mk" style="background:#6a8fc9"></span>Kjell: USB-C</div>
+        <div class="row"><span class="mk" style="background:#7fb07a"></span>Mail</div></div>
+      <div class="fbar"><div class="addr">shop.example.com/chargers/usb-c?w=100</div></div>
+      <div class="fpage"><div class="h"><b>USB-C chargers, 100 W and up</b><span>24 products, sorted by popularity</span></div>
+        <div class="g"><div></div><div></div><div></div><div></div></div></div>
+      <div class="keycap"></div>
+      <div class="qwrap" style="bottom:${v.foot || 26}px">
+        <div class="qline">
+          <div class="above"></div>
+          <div class="pill">
+            <div class="ls"></div>
+            <textarea rows="1" spellcheck="false" aria-label="Message Claude"></textarea>
+            <div class="rs"></div>
+          </div>
+        </div>
+        <div class="below"></div>
+      </div>
+    </div>
+    <div class="notes">
+      <h2><span class="num">${n}</span>${v.t}<span class="selbadge">Picked</span></h2>
+      <p class="one">${v.one}</p>
+      <div class="keys"><ul>${v.keys.map(k => `<li>${k}</li>`).join('')}</ul></div>
+      <div class="ctl">
+        <button class="btn" data-c="replay">Replay</button>
+        <button class="btn" data-c="closed">Closed</button>
+        <button class="btn" data-c="open">Open</button>
+        <button class="btn" data-c="long">Long text</button>
+        <button class="btn" data-c="reset">Reset</button>
+      </div>
+      <div class="term"><div class="ttl">Terminal gets (session: <span class="sess"></span>)</div><div class="lines"></div></div>
+    </div>`;
+  main.appendChild(card);
+
+  const q = sel => card.querySelector(sel);
+  const ta = q('textarea'), pill = q('.pill'), ls = q('.ls'), rs = q('.rs'), above = q('.above'), below = q('.below');
+  const s = { session: 'opus', pick: 'default', open: false, hi: 0, text: '', flash: false, log: [] };
+  let flashT = 0, run = 0;
+
+  function grow() {
+    ta.style.height = '32px';
+    ta.style.height = Math.min(ta.scrollHeight, 92) + 'px';
+    pill.classList.toggle('has-text', s.text.trim() !== '');
+  }
+  function render() {
+    ls.innerHTML = v.ls ? v.ls(s) : '';
+    ls.style.display = v.ls ? '' : 'none';
+    rs.innerHTML = (v.rs ? v.rs(s) : '') + (v.send ? v.send(s) : `<button class="send" data-act="send" aria-label="Send">${ARROW}</button>`);
+    above.innerHTML = v.above ? v.above(s) : '';
+    below.innerHTML = v.below ? v.below(s) : '';
+    ta.placeholder = v.ph ? v.ph(s) : 'Message Claude...';
+    q('.sess').textContent = M[s.session].n;
+    const L = s.log.slice(-3).map(l => `<div class="l ${l.startsWith('/model') ? 'mod' : ''}">${esc(l)}</div>`).join('');
+    const next = s.text.trim() ? `<div class="l next">On Enter: ${changed(s) ? `/model ${s.pick}, then ` : ''}the message</div>` : (changed(s) ? `<div class="l next">On Enter: /model ${s.pick}, then the message</div>` : '');
+    q('.lines').innerHTML = L + next || '<div class="l next">Nothing sent yet</div>';
+    grow();
+  }
+  function setText(t) { s.text = t; ta.value = t; }
+  function doFlash() {
+    s.flash = true; clearTimeout(flashT);
+    flashT = setTimeout(() => { s.flash = false; render(); }, 1200);
+  }
+  const h = {
+    render, setText,
+    toggle() { s.open = !s.open; s.hi = ORDER.indexOf(s.pick); render(); return true; },
+    pick(k) {
+      s.pick = (k === s.session) ? 'default' : k;
+      if (k === 'default') s.pick = 'default';
+      s.open = false; s.hi = ORDER.indexOf(s.pick); doFlash(); render(); return true;
+    },
+    cycle(d) {
+      const ms = ['opus', 'sonnet', 'haiku'];
+      const i = ms.indexOf(eff(s));
+      return h.pick(ms[(i + d + 3) % 3]);
+    },
+    menuKeys(e, digitsTaken) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { s.hi = (s.hi + (e.key === 'ArrowDown' ? 1 : 3)) % 4; render(); return true; }
+      if (e.key === 'Enter') return h.pick(ORDER[s.hi]);
+      if (e.key === 'Escape') { s.open = false; render(); return true; }
+      if (!digitsTaken && /^[0-3]$/.test(e.key)) return h.pick(ORDER[+e.key]);
+    },
+  };
+  function send() {
+    if (!s.text.trim()) return;
+    if (changed(s)) { s.log.push('/model ' + s.pick); s.session = s.pick; }
+    s.log.push(s.text.trim().length > 70 ? s.text.trim().slice(0, 68) + '...' : s.text.trim());
+    s.pick = 'default'; s.open = false;
+    pill.classList.add('sent');
+    setTimeout(() => pill.classList.add('gone'), 260);
+    setTimeout(() => { setText(''); pill.classList.remove('sent', 'gone'); render(); }, 900);
+  }
+  function key(e) {
+    showKey(e);
+    if (v.key && v.key(e, s, h)) return true;
+    if (e.key === 'Enter' && !e.shiftKey) { send(); return true; }
+    if (e.key === 'Escape' && s.open) { s.open = false; render(); return true; }
+    return false;
+  }
+  function showKey(e) {
+    const parts = [];
+    if (e.ctrlKey) parts.push('Ctrl'); if (e.altKey) parts.push('Alt'); if (e.shiftKey && e.key.length > 1) parts.push('Shift');
+    const nice = { ArrowDown: 'Down', ArrowUp: 'Up', ArrowLeft: 'Left', ArrowRight: 'Right' }[e.key] || (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+    if (!e.ctrlKey && !e.altKey && e.key.length === 1 && !e.label) return; // plain typing
+    const kc = q('.keycap');
+    kc.textContent = e.label || [...parts, nice].join('+');
+    kc.classList.add('on'); clearTimeout(kc._t); kc._t = setTimeout(() => kc.classList.remove('on'), 700);
+  }
+
+  ta.addEventListener('keydown', e => { if (['Control', 'Alt', 'Shift'].includes(e.key)) return; if (key(e)) e.preventDefault(); });
+  ta.addEventListener('input', () => { s.text = ta.value; if (v.onInput && v.onInput(s)) { s.hi = 0; render(); } else { render(); } });
+  q('.qwrap').addEventListener('mousedown', e => { if (e.target.closest('[data-act]')) e.preventDefault(); });
+  q('.qwrap').addEventListener('click', e => {
+    const a = e.target.closest('[data-act]');
+    if (!a) { ta.focus(); return; }
+    const act = a.dataset.act;
+    if (act === 'toggle') h.toggle();
+    else if (act === 'cycle') h.cycle(1);
+    else if (act === 'send') send();
+    else if (act.startsWith('pick:')) { if (v.onInput) setText(''); h.pick(act.slice(5)); }
+  });
+  q('.frame').addEventListener('click', e => { if (!e.target.closest('.qwrap') && s.open) { s.open = false; render(); } });
+
+  function reset() { run++; s.session = 'opus'; s.pick = 'default'; s.open = false; s.hi = 0; s.log = []; setText(''); pill.classList.remove('sent', 'gone'); render(); }
+  const wait = ms => new Promise(r => setTimeout(r, RM ? Math.min(ms, 60) : ms));
+  async function replay() {
+    reset(); const me = run;
+    for (const [t, a, label] of v.demo) {
+      if (me !== run) return;
+      if (t === 'wait') await wait(a);
+      else if (t === 'type') { for (const ch of a) { if (me !== run) return; setText(s.text + ch); if (v.onInput && v.onInput(s)) s.hi = 0; render(); await wait(RM ? 0 : 28); } }
+      else if (t === 'key') key({ ...a, label, shiftKey: !!a.shiftKey, ctrlKey: !!a.ctrlKey, altKey: !!a.altKey });
+      else if (t === 'click') { const el = q('.qwrap ' + a); if (el) el.click(); }
+      else if (t === 'long') { if (s.text && !s.text.startsWith('/')) setText(''); for (let i = 0; i < LONG.length; i += 3) { if (me !== run) return; setText(LONG.slice(0, i + 3)); render(); await wait(RM ? 0 : 14); } }
+    }
+  }
+  card.querySelector('.ctl').addEventListener('click', e => {
+    const c = e.target.closest('[data-c]'); if (!c) return;
+    e.stopPropagation();
+    const k = c.dataset.c;
+    if (k === 'replay') replay();
+    else if (k === 'reset') reset();
+    else if (k === 'closed') { run++; s.open = false; render(); }
+    else if (k === 'open') {
+      run++;
+      const kind = [0, 6, 8, 9].includes(idx) ? 'menu' : idx === 4 ? 'slash' : 'pick';
+      if (kind === 'menu') { s.open = true; s.hi = ORDER.indexOf(s.pick); }
+      else if (kind === 'slash') { setText('/'); s.hi = 0; }
+      else { h.pick('sonnet'); }
+      render();
+    }
+    else if (k === 'long') { run++; s.open = false; setText(LONG); render(); }
+  });
+  card.addEventListener('click', e => {
+    if (e.target.closest('.frame') || e.target.closest('button')) return;
+    card.classList.toggle('sel');
+    card.classList.contains('sel') ? picked.add(n) : picked.delete(n);
+    showPicks();
+  });
+  render();
+  card._replay = replay;
+});
+
+function esc(t) { return t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+function picksText() { return 'Model picker: ' + ([...picked].sort((a, b) => a - b).join(', ') || 'none'); }
+function showPicks() { document.getElementById('out').textContent = picksText(); }
+document.getElementById('copy').addEventListener('click', async () => {
+  const t = picksText();
+  document.getElementById('out').textContent = t + '  (copied)';
+  try { await navigator.clipboard.writeText(t); }
+  catch { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }
+});
+</script>
+</body>
+</html>

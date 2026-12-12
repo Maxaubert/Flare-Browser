@@ -2,7 +2,7 @@
 //! lines 196 to 425 and the rest of `colour.test.ts`.
 
 use crate::ansi::{contrast_ratio, mix_hex, toward_room};
-use crate::colour::{format, opaque, parse_colour, to_stored, with_alpha, ColourFormat, Rgba};
+use crate::colour::{opaque, parse_colour, to_stored, with_alpha, Rgba};
 use crate::num::{clamp, js_round};
 
 /// The opaque `#rrggbb` the eye gets when `c`, with its alpha, lies on the opaque `ground`.
@@ -52,38 +52,6 @@ pub fn legible_on(c: &str, ground: &str, floor: f64) -> String {
     let g = opaque(ground, "#000000");
     let f = floor.min(contrast_ratio(&opaque(c, "#000000"), &g));
     towards_floor(&composite(c, &g), &g, f)
-}
-
-/// The plain floor, for what is floored even when opaque (PT `legibleOnStrict`).
-pub fn legible_on_strict(c: &str, ground: &str, floor: f64) -> String {
-    let g = opaque(ground, "#000000");
-    towards_floor(&composite(c, &g), &g, floor)
-}
-
-/// Black or white text for a fill, chosen on what the eye sees (PT `inkOn`). An opaque fill keeps the strip's
-/// rule: white unless the fill reads 12:1 against black. A see-through fill takes the better of the two on its
-/// composite over `ground`.
-pub fn ink_on(tint: &str, ground: &str) -> &'static str {
-    let t = parse_colour(tint);
-    if let Some(t) = t {
-        if t.a < 1.0 && parse_colour(ground).is_some() {
-            let fill = composite(tint, ground);
-            return if contrast_ratio("#000000", &fill) >= contrast_ratio("#ffffff", &fill) {
-                "#000000"
-            } else {
-                "#ffffff"
-            };
-        }
-    }
-    let fill = match t {
-        Some(t) => to_stored(&Rgba { a: 1.0, ..t }),
-        None => tint.to_string(),
-    };
-    if contrast_ratio("#000000", &fill) < 12.0 {
-        "#ffffff"
-    } else {
-        "#000000"
-    }
 }
 
 /// `(opaque fill, ink)` for a text-bearing selection fill (PT `selectionFor`). The ink clears 4.5:1 on the fill
@@ -220,34 +188,6 @@ pub fn says_alpha(text: &str) -> bool {
     args(body).is_some_and(|a| a.len() == 4)
 }
 
-/// What a code field's blur or Enter commits, or None (PT `colourCommit`): only a typed draft that parses AND
-/// names another colour, alpha included, in the stored form. A code with no alpha keeps the alpha in force.
-pub fn colour_commit(draft: Option<&str>, value: &str, range: &AlphaRange) -> Option<String> {
-    let draft = draft?;
-    let typed = parse_colour(draft)?;
-    let squash = |s: &str| s.to_lowercase().split_whitespace().collect::<String>();
-    let was = parse_colour(value);
-    if let Some(was) = was {
-        let shown = fit_alpha(&was, range);
-        let d = squash(draft);
-        if [ColourFormat::Hex, ColourFormat::Rgba, ColourFormat::Hsla]
-            .into_iter()
-            .any(|f| squash(&format(&shown, f)) == d)
-        {
-            return None;
-        }
-    }
-    let own = match was {
-        Some(w) if !says_alpha(draft) => Rgba { a: w.a, ..typed },
-        _ => typed,
-    };
-    let next = to_stored(&fit_alpha(&own, range));
-    match was {
-        Some(w) if next == to_stored(&fit_alpha(&w, range)) => None,
-        _ => Some(next),
-    }
-}
-
 /// Options for `snap_alpha_step` (PT `SnapOpts`). Default: min 0, max 1, no host steps.
 #[derive(Clone, Copy, Default)]
 pub struct SnapOpts<'a> {
@@ -285,8 +225,6 @@ pub fn snap_alpha_step(a: f64, held: f64, key: bool, opts: &SnapOpts) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::colour::{hsl_to_rgb, Hsla};
-    use crate::testutil::fixture;
 
     fn steps95(a: f64) -> f64 {
         if a >= 1.0 {
@@ -352,46 +290,6 @@ mod tests {
     }
 
     #[test]
-    fn legible_on_strict_floors_even_an_opaque_pick() {
-        assert!(contrast_ratio(&legible_on_strict("#222222", "#111111", 3.0), "#111111") >= 3.0);
-    }
-
-    #[test]
-    fn ink_on_a_see_through_light_tint_over_dark_takes_white() {
-        assert_eq!(ink_on("#ffd0a040", "#101010"), "#ffffff");
-    }
-
-    #[test]
-    fn ink_on_a_see_through_tint_over_a_light_ground_takes_black() {
-        assert_eq!(ink_on("#3b82f680", "#fafafa"), "#000000");
-    }
-
-    #[test]
-    fn an_opaque_tint_keeps_the_strip_rule() {
-        assert_eq!(ink_on("#ec9448", "#101010"), "#ffffff");
-        assert_eq!(ink_on("#f0f0f0", "#101010"), "#000000");
-    }
-
-    #[test]
-    fn any_see_through_tint_reads_4_5_on_its_composite() {
-        for ground in ["#000000", "#1e1f29", "#808080", "#d4d4d4", "#ffffff"] {
-            for h in (0..360).step_by(30) {
-                let solid = to_stored(&hsl_to_rgb(&Hsla {
-                    h: f64::from(h),
-                    s: 80.0,
-                    l: 55.0,
-                    a: 1.0,
-                }));
-                for a in 1..10 {
-                    let tint = with_alpha(&solid, f64::from(a) / 10.0);
-                    let ratio = contrast_ratio(ink_on(&tint, ground), &composite(&tint, ground));
-                    assert!(ratio >= 4.5, "{tint} on {ground}: {ratio}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn selection_for_ink_clears_4_5_over_every_ground() {
         let grounds = ["#0b0b0f", "#1b1d24"];
         for accent in ["#4682fb", "#ec9448", "#5b5bd6", "#a6e22e"] {
@@ -413,98 +311,6 @@ mod tests {
     }
 
     #[test]
-    fn commit_nothing_typed() {
-        assert_eq!(colour_commit(None, "#aabbcc", &AlphaRange::default()), None);
-    }
-
-    #[test]
-    fn commit_nothing_for_the_same_colour_in_any_form() {
-        let r = AlphaRange::default();
-        assert_eq!(colour_commit(Some("#AABBCC"), "#aabbcc", &r), None);
-        assert_eq!(colour_commit(Some("abc"), "#aabbcc", &r), None);
-        assert_eq!(
-            colour_commit(Some("rgb(170, 187, 204)"), "#aabbcc", &r),
-            None
-        );
-        assert_eq!(colour_commit(Some("#aabbccff"), "#aabbcc", &r), None);
-    }
-
-    #[test]
-    fn commit_a_new_alpha() {
-        let r = AlphaRange::default();
-        assert_eq!(
-            colour_commit(Some("#aabbcc80"), "#aabbcc", &r).as_deref(),
-            Some("#aabbcc80")
-        );
-        let hsla = "hsla(200, 50%, 40%, 0.5)";
-        assert_eq!(
-            colour_commit(Some(hsla), "#aabbcc", &r),
-            Some(to_stored(&parse_colour(hsla).unwrap()))
-        );
-    }
-
-    #[test]
-    fn commit_nothing_for_junk() {
-        assert_eq!(
-            colour_commit(Some("zz"), "#aabbcc", &AlphaRange::default()),
-            None
-        );
-    }
-
-    #[test]
-    fn alpha_false_drops_a_typed_alpha() {
-        let r = AlphaRange {
-            alpha: false,
-            ..AlphaRange::default()
-        };
-        assert_eq!(
-            colour_commit(Some("#11223380"), "#aabbcc", &r).as_deref(),
-            Some("#112233")
-        );
-        assert_eq!(colour_commit(Some("#aabbcc80"), "#aabbcc", &r), None);
-    }
-
-    #[test]
-    fn a_code_with_no_alpha_keeps_the_alpha_in_force() {
-        let r = AlphaRange::default();
-        assert_eq!(
-            colour_commit(Some("#203040"), "#0b0d12cb", &r).as_deref(),
-            Some("#203040cb")
-        );
-        assert_eq!(
-            colour_commit(Some("203040"), "#0b0d12cb", &r).as_deref(),
-            Some("#203040cb")
-        );
-        assert_eq!(
-            colour_commit(Some("rgb(32, 48, 64)"), "#0b0d1280", &r).as_deref(),
-            Some("#20304080")
-        );
-        let hsl = "hsl(210, 33%, 19%)";
-        let want = to_stored(&Rgba {
-            a: 128.0 / 255.0,
-            ..parse_colour(hsl).unwrap()
-        });
-        assert_eq!(colour_commit(Some(hsl), "#0b0d1280", &r), Some(want));
-    }
-
-    #[test]
-    fn a_code_that_says_an_alpha_sets_it_solid_included() {
-        let r = AlphaRange::default();
-        assert_eq!(
-            colour_commit(Some("#203040ff"), "#0b0d12cb", &r).as_deref(),
-            Some("#203040")
-        );
-        assert_eq!(
-            colour_commit(Some("#20304080"), "#0b0d12cb", &r).as_deref(),
-            Some("#20304080")
-        );
-        assert_eq!(
-            colour_commit(Some("rgba(32, 48, 64, 1)"), "#0b0d1280", &r).as_deref(),
-            Some("#203040")
-        );
-    }
-
-    #[test]
     fn says_alpha_reads_the_code_not_the_colour() {
         assert_eq!(
             [
@@ -523,52 +329,6 @@ mod tests {
             ],
             [false, true, true]
         );
-    }
-
-    #[test]
-    fn commit_clamps_to_alpha_min_and_max() {
-        let low = AlphaRange {
-            alpha_min: 0.3,
-            ..AlphaRange::default()
-        };
-        assert_eq!(
-            colour_commit(Some("#11223300"), "#aabbcc", &low).as_deref(),
-            Some("#1122334d")
-        );
-        let high = AlphaRange {
-            alpha_max: 254.0 / 255.0,
-            ..AlphaRange::default()
-        };
-        assert_eq!(
-            colour_commit(Some("#112233"), "#aabbcc", &high).as_deref(),
-            Some("#112233fe")
-        );
-    }
-
-    #[test]
-    fn shown_strings_reparse_and_commit_nothing() {
-        let steps = [0.0, 51.0, 102.0, 153.0, 204.0, 255.0];
-        for r in steps {
-            for g in steps {
-                for a in [0u32, 1, 37, 127, 128, 200, 255] {
-                    let value = to_stored(&Rgba {
-                        r,
-                        g,
-                        b: 77.0,
-                        a: f64::from(a) / 255.0,
-                    });
-                    for f in [ColourFormat::Hex, ColourFormat::Rgba, ColourFormat::Hsla] {
-                        let shown = format(&parse_colour(&value).unwrap(), f);
-                        assert!(parse_colour(&shown).is_some(), "{shown}");
-                        assert_eq!(
-                            colour_commit(Some(&shown), &value, &AlphaRange::default()),
-                            None,
-                            "{shown}"
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[test]
@@ -606,69 +366,5 @@ mod tests {
     #[test]
     fn below_the_steps_a_key_press_moves_one_percent() {
         assert_eq!(snap_alpha_step(0.6, 0.61, true, &snap_opts()), 0.6);
-    }
-
-    #[test]
-    fn oracle_commit_vectors() {
-        let vectors = fixture("commit_vectors.json");
-        let rows = vectors.as_array().unwrap();
-        assert_eq!(rows.len(), 12);
-        for row in rows {
-            let draft = row["draft"].as_str();
-            let value = row["value"].as_str().unwrap();
-            let want = row["out"].as_str().map(str::to_string);
-            assert_eq!(
-                colour_commit(draft, value, &AlphaRange::default()),
-                want,
-                "{row}"
-            );
-        }
-    }
-
-    #[test]
-    fn oracle_legible_selection_vectors() {
-        let legible = fixture("legible_vectors.json");
-        for row in legible.as_array().unwrap() {
-            let c = row["c"].as_str().unwrap();
-            let g = row["g"].as_str().unwrap();
-            assert_eq!(
-                legible_on(c, g, 4.5),
-                row["floor45"].as_str().unwrap(),
-                "floor45 {c} {g}"
-            );
-            assert_eq!(
-                legible_on(c, g, 3.0),
-                row["floor3"].as_str().unwrap(),
-                "floor3 {c} {g}"
-            );
-            assert_eq!(
-                legible_on_strict(c, g, 3.0),
-                row["strict3"].as_str().unwrap(),
-                "strict3 {c} {g}"
-            );
-            assert_eq!(ink_on(c, g), row["ink"].as_str().unwrap(), "ink {c} {g}");
-            assert_eq!(
-                composite(c, g),
-                row["composite"].as_str().unwrap(),
-                "composite {c} {g}"
-            );
-        }
-        let selection = fixture("selection_vectors.json");
-        for row in selection.as_array().unwrap() {
-            let fill = row["fill"].as_str().unwrap();
-            let grounds: Vec<&str> = row["grounds"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|g| g.as_str().unwrap())
-                .collect();
-            let (got_fill, got_ink) = selection_for(fill, &grounds);
-            assert_eq!(
-                got_fill,
-                row["out"]["fill"].as_str().unwrap(),
-                "fill {fill}"
-            );
-            assert_eq!(got_ink, row["out"]["ink"].as_str().unwrap(), "ink {fill}");
-        }
     }
 }

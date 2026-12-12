@@ -5,7 +5,9 @@
 use std::ptr;
 
 #[cfg(windows)]
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{
+    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
+};
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -247,54 +249,29 @@ fn shell_execute(verb: &str, target: &str, params: Option<&str>) -> Result<(), S
     let verb = utf16_with_nul(verb);
     let target = utf16_with_nul(target);
     let params = params.map(utf16_with_nul);
-    // SAFETY: every string is a zero-terminated UTF-16 buffer that lives across the call; a null window and
-    // directory are allowed by ShellExecuteW.
-    let code = unsafe {
-        ShellExecuteW(
-            ptr::null_mut(),
-            verb.as_ptr(),
-            target.as_ptr(),
-            params.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
-            ptr::null(),
-            SW_SHOWNORMAL,
-        )
-    } as isize;
-    if code > 32 {
+    // SEE_MASK_NOASYNC: the call returns only once the launch is done. The opener copy (`crate::detached`) ends right
+    // after it, and Microsoft's documentation asks for the flag then: an activation that goes on after the return
+    // (a packaged app, a DelegateExecute handler) could otherwise be cut off (review of PR 19, 2).
+    // SAFETY: a zeroed record is valid; the size and the fields read are set below.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOASYNC;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = target.as_ptr();
+    info.lpParameters = params.as_ref().map_or(ptr::null(), |p| p.as_ptr());
+    info.nShow = SW_SHOWNORMAL;
+    // SAFETY: `info` is a live record of the size given; every string is a zero-terminated UTF-16 buffer that lives
+    // across the call; a null window and directory are allowed.
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok != 0 {
         Ok(())
     } else {
-        Err(format!("ShellExecuteW failed with {code}"))
+        let code = info.hInstApp as isize;
+        Err(format!(
+            "ShellExecuteExW failed with {code}: {}",
+            std::io::Error::last_os_error()
+        ))
     }
-}
-
-/// Is an app registered for `scheme` (`HKEY_CLASSES_ROOT\<scheme>` with a `URL Protocol` value)? A read of the
-/// registry only; a scheme that is not letters, digits, `+`, `-` and `.` is never looked up.
-#[cfg(windows)]
-pub fn url_handler_registered(scheme: &str) -> bool {
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_ANY, RegGetValueW};
-    let proper = !scheme.is_empty()
-        && scheme.len() <= 32
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    if !proper {
-        return false;
-    }
-    let key = utf16_with_nul(scheme);
-    let name = utf16_with_nul("URL Protocol");
-    // SAFETY: both strings are zero-terminated and outlive the call; no data is asked for (null buffer and size).
-    let rc = unsafe {
-        RegGetValueW(
-            HKEY_CLASSES_ROOT,
-            key.as_ptr(),
-            name.as_ptr(),
-            RRF_RT_ANY,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    };
-    rc == ERROR_SUCCESS
 }
 
 #[cfg(test)]
@@ -369,15 +346,6 @@ mod tests {
                 "{bad:?} must be refused on a worker too"
             );
         }
-    }
-
-    #[test]
-    fn a_scheme_that_is_not_one_is_never_looked_up() {
-        for bad in ["", "a\\b", "x y", "..\\..\\x", "a/b", &"a".repeat(40)] {
-            assert!(!url_handler_registered(bad), "{bad:?}");
-        }
-        // `http` has a handler on every Windows and every Mac (the browser); reading it changes nothing.
-        assert!(url_handler_registered("http"));
     }
 
     #[test]

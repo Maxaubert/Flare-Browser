@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick send pill: border variants</title>
+<style>
+  :root {
+    --ground: #171717; --side: #131313; --side-flat: #1f1f1e; --field: #ffffff0a;
+    --text: #dedacf; --text-soft: #c2bfb5; --dim: #929089; --dim2: #716f6a;
+    --hover: #ffffff0f; --hover-hi: #ffffff1c; --divider: #ffffff12;
+    --accent: #fe8f34; --accent-hi: #f6a25b;
+    --ui: "Segoe UI", system-ui, sans-serif; --mono: Consolas, monospace;
+    --rainbow: #ff4d4d, #ffb03a, #f5e663, #4fe08a, #3ab6ff, #7a6cff, #e45cff, #ff4d4d;
+  }
+  /* The AI's colours: a solid tint, a second tint and the ring's paint. */
+  .p-claude { --c1: #fe8f34; --c2: #ffc48a; --ring: conic-gradient(from var(--a), #fe8f34, #ffc48a, #fe8f34); --solid: #fe8f34; --glow: rgba(254,143,52,.38); }
+  .p-chatgpt { --c1: #f2f2ee; --c2: #9a9a96; --ring: conic-gradient(from var(--a), #ffffff, #8d8d89, #ffffff); --solid: #ecebe6; --glow: rgba(255,255,255,.22); }
+  .p-gemini { --c1: #4f8bff; --c2: #e45cff; --ring: conic-gradient(from var(--a), #4f8bff, #7a6cff, #e45cff, #ff6b8b, #ffb03a, #4fe08a, #4f8bff); --solid: #7a8cff; --glow: rgba(122,108,255,.4); }
+  @property --a { syntax: '<angle>'; initial-value: 0deg; inherits: true; }
+  * { box-sizing: border-box; }
+  ::selection { background: rgba(254,143,52,.35); color: var(--text); }
+  body { margin: 0; background: #0d0d0d; color: var(--text); font: 14px/1.45 var(--ui); }
+  header.top { max-width: 1240px; margin: 28px auto 14px; padding: 0 20px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; }
+  .lead { color: var(--dim); margin: 0; max-width: 78ch; }
+  nav.pick { max-width: 1240px; margin: 0 auto 14px; padding: 0 20px; display: flex; gap: 6px; flex-wrap: wrap; }
+  button.b { font: 13px var(--ui); color: var(--text-soft); background: var(--field); border: 1px solid var(--divider); border-radius: 6px; padding: 6px 11px; cursor: pointer; }
+  button.b:hover { background: var(--hover-hi); }
+  button.b[aria-pressed="true"] { background: rgba(254,143,52,.16); color: var(--accent-hi); border-color: rgba(254,143,52,.35); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .stage { max-width: 1240px; margin: 0 auto; padding: 0 20px 40px; display: grid; grid-template-columns: 1fr 300px; gap: 22px; }
+  .about h2 { font-size: 16px; margin: 4px 0 6px; font-weight: 600; }
+  .about p { color: var(--text-soft); margin: 0 0 10px; }
+  .about .note { color: var(--dim); font-size: 12.5px; }
+  .about h3 { font-size: 12.5px; color: var(--dim); font-weight: 600; margin: 16px 0 6px; }
+  .group { display: flex; flex-wrap: wrap; gap: 6px; }
+  kbd { font: 12px var(--mono); background: var(--hover-hi); border-radius: 4px; padding: 1px 5px; color: var(--text); }
+
+  .win { position: relative; height: 720px; border-radius: 10px; overflow: hidden; background: var(--ground); box-shadow: 0 24px 60px rgba(0,0,0,.55); border: 1px solid #ffffff10; }
+  .side { position: absolute; left: 0; top: 0; bottom: 0; width: 224px; background: var(--side); padding: 8px; }
+  .side .row { height: 32px; border-radius: 6px; display: flex; align-items: center; gap: 9px; padding: 0 9px; color: var(--text-soft); font-size: 13px; }
+  .side .row.on { background: var(--hover-hi); color: var(--text); }
+  .side .mark { width: 16px; height: 16px; border-radius: 4px; flex: none; }
+  .side .head { height: 28px; display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: #ffffff1a; }
+  .bar { position: absolute; left: 224px; right: 0; top: 0; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+  .bar .addr { flex: 1; height: 26px; border-radius: 6px; background: var(--field); color: var(--dim); font-size: 12.5px; display: flex; align-items: center; padding: 0 10px; }
+  .bar .ib { width: 26px; height: 26px; display: grid; place-items: center; color: var(--dim); }
+  .page { position: absolute; left: 224px; right: 0; top: 36px; bottom: 0; background: #f4f2ee; color: #2a2a28; overflow: hidden; border-top-left-radius: 8px; }
+  .page .hero { height: 220px; background: linear-gradient(135deg, #d9d3c7, #c9c1b2); }
+  .page .copy { padding: 26px 40px; max-width: 70ch; }
+  .page .copy h3 { margin: 0 0 8px; font-size: 22px; color: #1d1d1b; }
+  .page .copy p { margin: 0 0 10px; color: #55534e; }
+  .page .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 0 40px; }
+  .page .grid div { height: 120px; border-radius: 8px; background: #e4e0d8; }
+  .page.dark { background: #1c1d20; } .page.dark .hero { background: linear-gradient(135deg, #2b2e35, #24262b); }
+  .page.dark .copy h3 { color: #e9e7e1; } .page.dark .copy p { color: #a6a49e; } .page.dark .grid div { background: #2a2b2f; }
+
+  /* What the page does behind an open bar (the setting). */
+  .veil { position: absolute; left: 224px; right: 0; top: 36px; bottom: 0; pointer-events: none; transition: background .14s ease-out, backdrop-filter .14s ease-out; border-top-left-radius: 8px; }
+  .veil.dim { background: rgba(0,0,0,.32); }
+  .veil.blur { backdrop-filter: blur(6px); }
+  .veil.both { background: rgba(0,0,0,.28); backdrop-filter: blur(6px); }
+  .omni { position: absolute; left: calc(224px + (100% - 224px - 600px) / 2); top: 34%; width: 600px; border-radius: 14px; background: var(--side-flat); border: 1px solid #dedacf1a; box-shadow: 0 16px 44px rgba(0,0,0,.69); overflow: hidden; }
+  .omni .in { height: 54px; display: flex; align-items: center; gap: 12px; padding: 0 16px; color: var(--text); font-size: 15px; }
+  .omni .row { height: 44px; display: flex; flex-direction: column; justify-content: center; padding: 0 16px 0 48px; margin: 0 6px; border-radius: 8px; }
+  .omni .row.sel { background: rgba(254,143,52,.16); }
+  .omni .row b { font-weight: 400; font-size: 13.5px; } .omni .row span { font-size: 11.5px; color: var(--dim); }
+  .setrow { margin-top: 18px; background: #1b1b1a; border: 1px solid var(--divider); border-radius: 10px; padding: 12px; }
+  .setrow .t { font-size: 13.5px; color: var(--text); } .setrow .l { font-size: 12px; color: var(--dim); margin: 2px 0 9px; }
+  .seg { display: flex; background: var(--field); border-radius: 7px; padding: 2px; gap: 2px; }
+  .seg button { flex: 1; font: 12.5px var(--ui); color: var(--text-soft); background: transparent; border: 0; border-radius: 5px; padding: 5px 0; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--hover-hi); color: var(--text); }
+  /* The pill. */
+  .pill-wrap { position: absolute; left: calc(224px + (100% - 224px - 560px) / 2); bottom: 26px; width: 560px; }
+  .pill { position: relative; border-radius: 26px; background: var(--side-flat); color: var(--text); }
+  .pill .in { position: relative; z-index: 2; height: 52px; display: flex; align-items: center; gap: 11px; padding: 0 10px 0 18px; }
+  .pill input { all: unset; flex: 1; min-width: 0; font: 15px var(--ui); color: var(--text); caret-color: var(--c1); }
+  .pill input::placeholder { color: var(--dim); }
+  .mk { flex: none; color: var(--c1); display: grid; place-items: center; }
+  .p-gemini .mk svg path { stroke: url(#gem); }
+  .send { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; background: var(--hover); color: var(--dim); transition: background .09s ease-out, color .09s ease-out; }
+  .has-text .send { background: var(--solid); color: #17130d; }
+  .p-gemini.has-text .send { background: linear-gradient(135deg, #4f8bff, #a35cff, #ff6b8b); color: #fff; }
+  .foot { position: relative; z-index: 2; padding: 0 20px 12px; font-size: 12.5px; color: var(--text-soft); display: flex; gap: 8px; align-items: center; }
+  .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--c1); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .warn { color: #e8a2a2; } .link { color: var(--c1); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+  /* A frame: an edge-only layer (the middle cut out by a mask). */
+  .ring { position: absolute; inset: 0; border-radius: inherit; padding: var(--bw, 1.5px); pointer-events: none; z-index: 1;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .ring.soft { filter: blur(7px); opacity: .9; padding: 3px; }
+  .beam { position: absolute; top: 0; left: 0; width: var(--bl, 150px); height: 40px; border-radius: 50%;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--c1) 45%, transparent) 30%, var(--c1) 75%, #fff);
+    offset-path: rect(0 100% 100% 0 round 26px); offset-anchor: 100% 50%; offset-rotate: auto; animation: run var(--bs, 5s) linear infinite; }
+  .p-gemini .beam { background: linear-gradient(90deg, transparent, #4f8bff66 20%, #7a6cff 45%, #e45cff 65%, #ffb03a 85%, #fff); }
+  .beam.two { animation-delay: calc(var(--bs, 5s) / -2); }
+  @keyframes run { to { offset-distance: 100%; } }
+  @keyframes spin { to { --a: 360deg; } }
+  @keyframes breathe { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .beam { animation: none; offset-distance: 30%; } .spin { animation: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="gem" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f8bff"/><stop offset=".5" stop-color="#a35cff"/><stop offset="1" stop-color="#ff6b8b"/></linearGradient></defs></svg>
+<header class="top">
+  <h1>Quick send: the pill, 12 border styles</h1>
+  <p class="lead">Variant 2 from the first round, with different borders. The border takes the AI's colour: Claude orange, ChatGPT white, Gemini a rainbow. Switch the AI and the page on the right. Type and press <kbd>Enter</kbd> to see the sent state.</p>
+</header>
+<nav class="pick" id="pick" aria-label="Variants"></nav>
+<div class="stage">
+  <div class="win">
+    <div class="side">
+      <div class="head"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+      <div class="row on"><span class="mark" style="background:#c9a36a"></span>Cable shop: USB-C 2 m</div>
+      <div class="row"><span class="mark" style="background:#6a8fc9"></span>Docs: Slint layouts</div>
+      <div class="row"><span class="mark" style="background:#7fb07a"></span>Mail</div>
+    </div>
+    <div class="bar"><span class="ib">&#8249;</span><div class="addr">shop.example.com/cables/usb-c-2m</div></div>
+    <div class="page" id="page">
+      <div class="hero"></div>
+      <div class="copy"><h3>USB-C cable, 2 m, 240 W</h3><p>Braided, e-marked, rated for 40 Gbps data. In stock at three stores near you. Compare prices and reviews below.</p></div>
+      <div class="grid"><div></div><div></div><div></div></div>
+    </div>
+    <div class="veil" id="veil"></div>
+    <div id="slot"></div>
+  </div>
+  <aside class="about">
+    <h2 id="vName"></h2>
+    <p id="vWhy"></p>
+    <p class="note" id="vBuild"></p>
+    <h3>AI</h3><div class="group" id="prov"></div>
+    <h3>State</h3><div class="group" id="states"></div>
+    <h3>Bar</h3><div class="group" id="bars"></div>
+    <h3>Page behind</h3><div class="group" id="pages"></div>
+    <div class="setrow"><div class="t">Behind the search and message bars</div><div class="l">What the page does while a bar is open.</div><div class="seg" id="seg"></div></div>
+  </aside>
+</div>
+<script>
+const MARK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>';
+const SEND = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const NAMES = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini' };
+const RB = 'conic-gradient(from var(--a), var(--rainbow))';
+// Each variant: the layers behind/around the pill, and extra style on the pill.
+const V = [
+  { name: '1. Tinted hairline', why: 'A thin border in the AI\'s colour (Gemini gets a gradient). Calm, and you always see which AI you write to.',
+    build: 'Slint: easy. A border, or for Gemini a gradient ring drawn as a Rust image.',
+    layers: () => `<div class="ring" style="background:var(--ring);--bw:1.5px"></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+  { name: '2. Tint and coloured shadow', why: 'The hairline, plus a soft shadow in the AI\'s colour under the pill. It lifts off the page a little more.',
+    build: 'Slint: drop-shadow takes a colour, so this is cheap.',
+    layers: () => `<div class="ring" style="background:var(--ring)"></div>`, pill: 'box-shadow:0 14px 38px var(--glow),0 18px 40px rgba(0,0,0,.55)' },
+  { name: '3. One beam', why: 'Your example: one bright streak runs around the edge every 5 s. The rest of the border is a faint line.',
+    build: 'Slint: painted in Rust each frame (like the page glow). About 30 fps while open.',
+    layers: () => `<div class="ring" style="background:rgba(255,255,255,.08)"><i class="beam"></i></div><div class="ring soft" style="opacity:.7"><i class="beam"></i></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+  { name: '4. Two beams', why: 'Two streaks on opposite sides, like the card in your screenshot. Busier, more "alive".',
+    build: 'Same painter as 3, two streaks.',
+    layers: () => `<div class="ring" style="background:rgba(255,255,255,.08)"><i class="beam"></i><i class="beam two"></i></div><div class="ring soft" style="opacity:.7"><i class="beam"></i><i class="beam two"></i></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+  { name: '5. Full rainbow, still', why: 'A full rainbow border for every AI. Loud, playful, the same for all.',
+    build: 'Slint: a conic ring image, painted once.',
+    layers: () => `<div class="ring" style="background:${RB};--bw:2px;--a:20deg"></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+  { name: '6. Rainbow, turning', why: 'The rainbow ring slowly turns (8 s a turn). The colour moves, the shape stays.',
+    build: 'Rust repaints the ring each frame.',
+    layers: () => `<div class="ring spin" style="background:${RB};--bw:2px;animation:spin 8s linear infinite"></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+  { name: '7. Rainbow neon', why: 'A crisp rainbow line with a wide blurred copy behind it, like a neon tube. Glows on dark and light pages.',
+    build: 'The blur is painted in Rust (the software renderer has no blur), as the page glow already is.',
+    layers: () => `<div class="ring spin soft" style="background:${RB};padding:5px;filter:blur(12px);opacity:.85;animation:spin 8s linear infinite"></div><div class="ring spin" style="background:${RB};--bw:2px;animation:spin 8s linear infinite"></div>`, pill: '' },
+  { name: '8. AI neon', why: 'The neon of 7, in the AI\'s own colours: orange neon for Claude, white for ChatGPT, rainbow for Gemini.',
+    build: 'Same painter as 7.',
+    layers: () => `<div class="ring spin soft" style="background:var(--ring);padding:5px;filter:blur(12px);opacity:.8;animation:spin 8s linear infinite"></div><div class="ring spin" style="background:var(--ring);--bw:2px;animation:spin 8s linear infinite"></div>`, pill: '' },
+  { name: '9. Rainbow beam', why: 'One beam, but the streak itself is a rainbow for every AI. Your "rainbow beam border".',
+    build: 'Same painter as 3.',
+    layers: () => `<div class="ring" style="background:rgba(255,255,255,.08)"><i class="beam" style="background:linear-gradient(90deg,transparent,#3ab6ff66 15%,#7a6cff 35%,#e45cff 55%,#ff4d4d 70%,#ffb03a 85%,#fff);--bl:220px"></i></div><div class="ring soft"><i class="beam" style="background:linear-gradient(90deg,transparent,#7a6cff,#e45cff,#ffb03a);--bl:220px"></i></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+  { name: '10. Beam only while working', why: 'Still tinted border while you type. After a send, the beam runs until the AI is done, so the bar tells you it is working.',
+    build: 'Painter runs only in the busy state, so no cost while idle.',
+    layers: s => s === 'busy' || s === 'sent' ? `<div class="ring" style="background:rgba(255,255,255,.08)"><i class="beam" style="--bs:2.4s"></i></div><div class="ring soft"><i class="beam" style="--bs:2.4s"></i></div>` : `<div class="ring" style="background:var(--ring)"></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+  { name: '11. Breathing edge', why: 'The AI\'s colour gently fades in and out on the border (3 s). Softer than a beam, still alive.',
+    build: 'Slint: an animated border colour, no Rust painting.',
+    layers: () => `<div class="ring" style="background:var(--ring);--bw:2px;animation:breathe 3s ease-in-out infinite"></div><div class="ring soft" style="background:var(--ring);animation:breathe 3s ease-in-out infinite"></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+  { name: '12. Lit top edge', why: 'Only the top edge lights, fading to nothing at the sides, as if lit from above. Quiet and premium.',
+    build: 'Slint: a gradient line on the top edge, cheap.',
+    layers: () => `<div class="ring" style="background:linear-gradient(180deg,var(--c1),transparent 55%);--bw:1.5px"></div><div style="position:absolute;left:18%;right:18%;top:-1px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--c1),var(--c2),transparent);filter:blur(2px);z-index:1"></div>`, pill: 'box-shadow:0 16px 40px rgba(0,0,0,.6)' },
+];
+const STATES = [['idle','Open, empty'],['typed','With text'],['sent','Just sent'],['busy','AI working'],['off','AI not running']];
+let cur = 2, st = 'idle', prov = 'claude', dark = false, bg = 'none', bar = 'msg';
+function btns(id, items, get, set) {
+  const box = document.getElementById(id); box.innerHTML = '';
+  items.forEach(([k, l]) => { const b = document.createElement('button'); b.className = 'b'; b.textContent = l; b.dataset.k = k; b.onclick = () => { set(k); draw(); }; box.appendChild(b); });
+  [...box.children].forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k) === String(get())));
+}
+function foot(s) {
+  const n = NAMES[prov];
+  if (s === 'sent') return `<div class="foot"><span class="pulse"></span>Sent to ${n}. It is working in the terminal.</div>`;
+  if (s === 'busy') return `<div class="foot"><span class="pulse"></span>${n} is working. Your message waits until it is done.</div>`;
+  if (s === 'off') return `<div class="foot"><span class="warn">${n} is not running in the terminal.</span><span class="link">Start it</span></div>`;
+  return '';
+}
+function draw() {
+  const v = V[cur];
+  btns('pick', V.map((x, i) => [i, String(i + 1)]), () => cur, k => { cur = +k; st = 'idle'; });
+  [...document.getElementById('pick').children].forEach((b, i) => b.title = V[i].name);
+  btns('prov', Object.entries(NAMES), () => prov, k => prov = k);
+  btns('states', STATES, () => st, k => st = k);
+  btns('pages', [['0','Light'],['1','Dark']], () => dark ? '1' : '0', k => dark = k === '1');
+  btns('bars', [['msg','Message bar'],['omni','Search bar']], () => bar, k => bar = k);
+  const seg = document.getElementById('seg'); seg.innerHTML = '';
+  [['none','Nothing'],['dim','Dim'],['blur','Blur'],['both','Both']].forEach(([k,l]) => { const b = document.createElement('button'); b.textContent = l; b.setAttribute('aria-pressed', k === bg); b.onclick = () => { bg = k; draw(); }; seg.appendChild(b); });
+  document.getElementById('veil').className = 'veil ' + bg;
+  document.getElementById('page').classList.toggle('dark', dark);
+  if (bar === 'omni') {
+    document.getElementById('slot').innerHTML = `<div class="omni"><div class="in"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fe8f34" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>shop.example.com/cables/usb-c-2m</div><div style="height:1px;background:#dedacf1a"></div><div style="padding:6px 0"><div class="row sel"><b>USB-C cable, 2 m, 240 W</b><span>shop.example.com/cables/usb-c-2m</span></div><div class="row"><b>Cables: all USB-C</b><span>shop.example.com/cables</span></div><div class="row"><b>Kjell: USB-C kabel 2 m</b><span>kjell.com/no/produkter/usb-c-2m</span></div></div></div>`;
+    document.getElementById('vName').textContent = 'The search bar (Ctrl+L)';
+    document.getElementById('vWhy').textContent = 'The same setting applies here. Today it always dims; with the setting it can blur, do both, or leave the page as it is.';
+    document.getElementById('vBuild').textContent = 'Slint: blur means blurring the still image of the page once when a bar opens (the page is its own window). Cheap: one blur per open, not per frame.';
+    return;
+  }
+  document.getElementById('vName').textContent = v.name;
+  document.getElementById('vWhy').textContent = v.why;
+  document.getElementById('vBuild').textContent = v.build;
+  const shown = st === 'typed' ? 'idle' : st;
+  document.getElementById('slot').innerHTML = `<div class="pill-wrap p-${prov}"><div class="pill" style="${v.pill}">${v.layers(shown)}
+    <div class="in"><span class="mk">${MARK}</span><input placeholder="Message ${NAMES[prov]}..." aria-label="Message ${NAMES[prov]}"><button class="send" aria-label="Send">${SEND}</button></div>${foot(shown)}</div></div>`;
+  const wrap = document.querySelector('.pill-wrap'), field = wrap.querySelector('input');
+  const sync = () => wrap.classList.toggle('has-text', field.value.trim() !== '');
+  if (st === 'typed') field.value = 'Find this cable cheaper and open the best deal';
+  field.addEventListener('input', sync);
+  const go = () => { if (field.value.trim()) { st = 'sent'; draw(); } };
+  field.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } if (e.key === 'Escape') { st = 'idle'; draw(); } });
+  wrap.querySelector('.send').onclick = go;
+  sync(); field.focus();
+}
+draw();
+</script>
+</body>
+</html>

@@ -148,7 +148,7 @@ fn icon_list(v: Option<&serde_json::Value>) -> Vec<(u32, String)> {
 }
 
 /// The icon closest to `want` pixels: the smallest at least that large, else the largest.
-fn pick_icon(list: &[(u32, String)], want: u32) -> Option<&str> {
+pub fn pick_icon(list: &[(u32, String)], want: u32) -> Option<&str> {
     list.iter()
         .find(|(size, _)| *size >= want)
         .or_else(|| list.last())
@@ -266,21 +266,16 @@ impl Manifest {
 /// checked before the read and the read stops one byte past the limit, so a file that grows meanwhile is
 /// refused too.
 pub fn read_manifest_text(folder: &Path) -> Result<String, ManifestError> {
-    use std::io::Read;
     let path = folder.join(MANIFEST_FILE);
     let meta = std::fs::metadata(&path).map_err(|e| ManifestError::Missing(e.to_string()))?;
     if meta.len() > MANIFEST_MAX {
         return Err(ManifestError::TooLarge);
     }
     let file = std::fs::File::open(&path).map_err(|e| ManifestError::Missing(e.to_string()))?;
-    let mut text = String::new();
-    file.take(MANIFEST_MAX + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| ManifestError::Missing(e.to_string()))?;
-    if text.len() as u64 > MANIFEST_MAX {
-        return Err(ManifestError::TooLarge);
-    }
-    Ok(text)
+    fb_guard::read_capped_string(file, MANIFEST_MAX).map_err(|e| match e {
+        fb_guard::Capped::TooLarge => ManifestError::TooLarge,
+        fb_guard::Capped::Io(e) => ManifestError::Missing(e.to_string()),
+    })
 }
 
 /// Drops `//` line comments and `/* */` block comments that are outside JSON strings, as Chrome does for a

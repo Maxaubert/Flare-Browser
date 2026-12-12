@@ -1,7 +1,10 @@
 // The centered address bar (PR 13, Max's ask of 2026-12-05, after Zen's): Ctrl+L opens it in the middle of the
-// window, in its upper third, raised over the page with a soft shadow; the page area dims behind it. It opens with
+// window, its top 35 % down (PR 15; raised on a short window so its fullest list fits), raised over the page with a
+// soft shadow; the page area dims behind it. On a window too short for the list, the list scrolls (the selected row
+// kept in view). It opens with
 // the page's address selected. Its list holds the open tabs that match ("Switch to tab"), then the history and the
-// bookmarks, each with its site's mark. Up and down pick a row, Enter goes, Escape or a click outside closes it.
+// bookmarks, each with its site's mark. With its field empty (and as it opens, the page's address selected) the list
+// shows the recent pages, newest first, then the bookmarks, each part under a small label (Max, 2026-12-11). Up and down pick a row, Enter goes, Escape or a click outside closes it.
 // A click on the toolbar's own field types there (no centered bar).
 //
 // The page is a child window above everything Slint draws, so the bar shows only once the page is covered by its
@@ -17,8 +20,18 @@ export global OmniLook {
     out property <length> max-w: 640px;
     out property <length> input-h: 54px;
     out property <length> row-h: 44px;
+    // A section label's height (the empty field's "Recent" and "Bookmarks"; two at most, inside the fullest list's
+    // room, as that list is 8 rows then).
+    out property <length> head-h: 26px;
     // The list's padding above and below its rows.
     out property <length> pad: 6px;
+    // The most rows the list can hold: 3 open tabs (`TAB_HITS_MAX`) and 8 records (`SUGGESTIONS_MAX`).
+    out property <int> max-rows: 11;
+    // Where the bar's top sits, as a share of the window's height (PR 15, Max on 2026-12-06: 18 % was "a bit too
+    // far up"): the field near the middle, the list growing down.
+    out property <float> top-share: 0.35;
+    // The room kept under the fullest list on a short window.
+    out property <length> bottom-gap: 16px;
 }
 
 // One row of the list: the site's mark, the title over the address, and "Switch to tab" or a star at its end.
@@ -27,6 +40,21 @@ component OmniRow inherits Rectangle {
     // Takes clicks (not while the bar fades out).
     in property <bool> live: true;
     callback picked();
+    // The row became the selected one (the list scrolls it into view).
+    callback came-selected();
+    property <bool> sel: root.item.selected;
+    changed sel => {
+        if (self.sel) {
+            root.came-selected();
+        }
+    }
+    // The window gives the list as a new model on each change, so the rows are made again: a row made selected says
+    // so too (review of PR 20, 6: else the list never scrolled to the selected row).
+    init => {
+        if (self.sel) {
+            root.came-selected();
+        }
+    }
     height: OmniLook.row-h;
     border-radius: 8px;
     background: root.item.selected ? Theme.accent.with-alpha(0.16) : ta.has-hover ? Theme.hover-hi : transparent;
@@ -125,8 +153,11 @@ export component OmniBar inherits Rectangle {
     out property <length> box-y: panel.absolute-position.y;
     out property <length> box-w: panel.width;
     out property <length> box-h: panel.height;
-    out property <length> rows-y: panel.absolute-position.y + OmniLook.input-h + Px.hair() + OmniLook.pad;
+    out property <length> rows-y: panel.absolute-position.y + OmniLook.input-h + Px.hair() + OmniLook.pad + rows-view.content-y;
     out property <float> shown: root.grow;
+    out property <length> head-h: OmniLook.head-h;
+    // What it draws over the page behind it: 0 off, 1 dim (the default), 2 blur, 3 both (`backdrop_prefs.rs`).
+    in property <int> backdrop: 1;
     callback submit(string);
     callback escape();
     // A click outside the bar.
@@ -180,17 +211,55 @@ export component OmniBar inherits Rectangle {
             }
         }
     }
-    // The page area dims a little behind the bar.
+    // The page area dims a little behind the bar: Dim and Both of the settings page's "Search bar background" (Blur
+    // is the still itself, blurred by the window before it shows; Off draws nothing).
     Rectangle {
         x: root.dim-x;
         y: root.dim-y;
         width: root.dim-w;
         height: root.dim-h;
-        background: #000000.with-alpha(0.32 * root.grow);
+        background: #000000.with-alpha((root.backdrop == 1 || root.backdrop == 3 ? 0.32 : 0) * root.grow);
     }
 
     property <length> full-w: min(OmniLook.max-w, root.width - 48px);
-    property <length> list-h: root.rows.length > 0 ? Px.hair() + OmniLook.pad * 2 + root.rows.length * OmniLook.row-h : 0px;
+    // The rows' own height, and the part of it shown: on a short window the list ends `bottom-gap` above the window's
+    // foot and scrolls, one row at least (audit 2026-12-06, 40).
+    // The section labels push the rows down: the last row counts them all.
+    property <int> heads: root.rows.length > 0 ? root.rows[root.rows.length - 1].lead : 0;
+    property <length> rows-h: root.rows.length * OmniLook.row-h + root.heads * OmniLook.head-h;
+    property <length> rows-room: max(OmniLook.row-h, root.height - OmniLook.bottom-gap - root.rest-y - OmniLook.input-h - Px.hair() - OmniLook.pad * 2);
+    property <length> rows-shown-h: min(root.rows-h, root.rows-room);
+    property <length> list-h: root.rows.length > 0 ? Px.hair() + OmniLook.pad * 2 + root.rows-shown-h : 0px;
+    // The list's foot and whether it scrolls, for the e2e's layout check.
+    out property <length> list-bottom: panel.absolute-position.y + panel.height;
+    out property <bool> list-scrolls: root.rows-h > root.rows-room;
+    // The shown part of the list (its top in the window, its height) and how far it is scrolled, for the e2e's check
+    // that the selected row is in view (review of PR 20, 5 and 6).
+    out property <length> view-top: rows-view.absolute-position.y;
+    out property <length> view-h: rows-view.height;
+    out property <length> view-scrolled: -rows-view.content-y;
+    // Where row `i` starts in the list (under the section labels above it).
+    function row-top(i: int) -> length {
+        i * OmniLook.row-h + root.rows[i].lead * OmniLook.head-h
+    }
+    // Brings row `i` into the shown part of the list (with its label, when it has one).
+    function show-row(i: int) {
+        let top = root.row-top(i) - (root.rows[i].head != "" ? OmniLook.head-h : 0px);
+        let bottom = root.row-top(i) + OmniLook.row-h;
+        if (top + rows-view.content-y < 0px) {
+            rows-view.content-y = -top;
+        } else if (bottom + rows-view.content-y > rows-view.height) {
+            rows-view.content-y = rows-view.height - bottom;
+        }
+    }
+    // New rows start at the list's top.
+    property <int> row-count: root.rows.length;
+    changed row-count => { rows-view.content-y = 0px; }
+    // The bar's top once shown: 35 % down the window, raised on a short window so the bar with its fullest list
+    // still ends inside it (never under the address row). The fullest list, not the one shown, so the bar does not
+    // move as the person types.
+    property <length> full-h: OmniLook.input-h + Px.hair() + OmniLook.pad * 2 + OmniLook.max-rows * OmniLook.row-h;
+    out property <length> rest-y: Px.snap(max(Theme.bar-height + 32px, min(root.height * OmniLook.top-share, root.height - OmniLook.bottom-gap - root.full-h)));
     // The soft shadow under the bar, drawn as layers (the software renderer draws no blur): each a little wider and
     // lower, fainter as it spreads.
     for layer[i] in [
@@ -213,7 +282,7 @@ export component OmniBar inherits Rectangle {
         width: Px.snap(root.full-w * (0.96 + 0.04 * root.grow));
         height: OmniLook.input-h + root.list-h;
         x: Px.snap((root.width - self.width) / 2);
-        y: Px.snap(max(Theme.bar-height + 32px, root.height * 0.18) - 10px * (1 - root.grow));
+        y: Px.snap(root.rest-y - 10px * (1 - root.grow));
         opacity: root.grow;
         border-radius: 14px;
         background: Theme.side-flat;
@@ -284,6 +353,9 @@ export component OmniBar inherits Rectangle {
                 accessible-role: text-input;
                 accessible-label: "Search or type an address";
                 edited => {
+                    // New text: the best matches at the list's top come into view, even when the row count stays
+                    // the same (review of PR 20, 5).
+                    rows-view.content-y = 0px;
                     if (root.open) {
                         root.typed(self.text);
                     }
@@ -312,13 +384,43 @@ export component OmniBar inherits Rectangle {
             height: Px.hair();
             background: Theme.divider;
         }
-        for row[i] in root.rows: OmniRow {
-            x: Px.snap(6px);
-            y: OmniLook.input-h + Px.hair() + OmniLook.pad + i * OmniLook.row-h;
-            width: parent.width - Px.snap(12px);
-            item: row;
-            live: root.open;
-            picked => { root.picked(i); }
+        rows-view := Flickable {
+            x: 0px;
+            y: OmniLook.input-h + Px.hair() + OmniLook.pad;
+            width: parent.width;
+            height: root.rows-shown-h;
+            content-height: root.rows-h;
+            interactive: root.open;
+            for row[i] in root.rows: Rectangle {
+                property <length> label-h: row.head != "" ? OmniLook.head-h : 0px;
+                x: 0px;
+                y: i * OmniLook.row-h + row.lead * OmniLook.head-h - self.label-h;
+                width: parent.width;
+                height: self.label-h + OmniLook.row-h;
+                // The section's label, in the sidebar's "Bookmarks" header look.
+                if row.head != "": Text {
+                    x: Px.snap(20px);
+                    y: 0px;
+                    width: parent.width - Px.snap(40px);
+                    height: OmniLook.head-h;
+                    text: row.head;
+                    font-family: Theme.font-ui;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    letter-spacing: 0.2px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+                OmniRow {
+                    x: Px.snap(6px);
+                    y: parent.label-h;
+                    width: parent.width - Px.snap(12px);
+                    item: row;
+                    live: root.open;
+                    picked => { root.picked(i); }
+                    came-selected => { root.show-row(i); }
+                }
+            }
         }
     }
 }

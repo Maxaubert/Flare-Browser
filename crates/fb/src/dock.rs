@@ -90,6 +90,8 @@ impl Rect {
     }
 }
 
+/// The panel's header row (`term.slint`'s `header`, logical pixels).
+pub const HEADER_H: f32 = 30.0;
 /// The splitter's thickness (logical pixels).
 pub const SPLITTER: f32 = 5.0;
 /// The smallest panel along its size: a side panel's width, a bottom panel's height.
@@ -247,6 +249,22 @@ impl Dock {
     pub fn layout(&self, area: Rect) -> Layout {
         let side = self.docked_side();
         layout(area, side, side.map_or(0.0, |s| self.size(s)))
+    }
+
+    /// The body's size (logical pixels) the panel will have at its next open, at its place (PR 30: a tab started
+    /// in the background gets the grid it will show at, so the tool draws once at the right size). The panel's
+    /// header ([`HEADER_H`]) is taken off.
+    pub fn body_when_open(&self, area: Rect) -> (f32, f32) {
+        let (w, h) = match self.place {
+            Place::Docked(side) => {
+                let p = layout(area, Some(side), self.size(side))
+                    .panel
+                    .unwrap_or_default();
+                (p.w, p.h)
+            }
+            Place::Detached => self.detached,
+        };
+        (w.max(0.0), (h - HEADER_H).max(0.0))
     }
 
     /// Moves the panel (it opens too). Docking remembers the side for a later re-dock.
@@ -464,6 +482,26 @@ mod tests {
         assert_eq!(d.size(Side::Bottom), 222.0);
         d.set_size(Side::Left, 1e12);
         assert_eq!(d.size(Side::Left), MAX_SIZE);
+    }
+
+    #[test]
+    fn the_body_at_the_next_open_is_the_panel_less_its_header() {
+        let area = Rect::new(0.0, 0.0, 1000.0, 700.0);
+        let mut d = Dock::default();
+        assert!(!d.open);
+        assert_eq!(d.body_when_open(area), (1000.0, DEFAULT_BOTTOM - HEADER_H));
+        d.move_to(Place::Docked(Side::Right));
+        d.open = false;
+        assert_eq!(d.body_when_open(area), (DEFAULT_SIDE, 700.0 - HEADER_H));
+        d.move_to(Place::Detached);
+        assert_eq!(
+            d.body_when_open(area),
+            (DEFAULT_DETACHED.0, DEFAULT_DETACHED.1 - HEADER_H)
+        );
+        // A tiny area: the page wins, never a negative body.
+        d.move_to(Place::Docked(Side::Bottom));
+        let (w, h) = d.body_when_open(Rect::new(0.0, 0.0, 50.0, 20.0));
+        assert!(w >= 0.0 && h >= 0.0);
     }
 
     #[test]

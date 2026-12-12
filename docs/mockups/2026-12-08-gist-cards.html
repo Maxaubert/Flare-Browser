@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Corner cards: read more and faces</title>
+<style>
+  :root {
+    --ground: #171717; --side-flat: #1f1f1e; --field: #ffffff0a;
+    --text: #dedacf; --text-soft: #c2bfb5; --dim: #929089; --dim2: #716f6a;
+    --hover: #ffffff0f; --hover-hi: #ffffff1c; --divider: #ffffff12;
+    --ui: "Segoe UI", system-ui, sans-serif; --mono: Consolas, monospace;
+    --ring: conic-gradient(from 20deg, #4f8bff, #7a6cff, #e45cff, #ff6b8b, #ffb03a, #4fe08a, #4f8bff);
+    --grad: linear-gradient(135deg, #4f8bff, #a35cff, #ff6b8b);
+    --glow: rgba(122,108,255,.4);
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --happy: #6fd391; --think: #a98bff; --unsure: #f0b43c; --sad: #7fa6ec; --upset: #ff6a4d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0d0d0d; color: var(--text); font: 14px/1.45 var(--ui); }
+  header.top { max-width: 1240px; margin: 28px auto 6px; padding: 0 20px; display: flex; gap: 20px; align-items: flex-end; }
+  header.top div { flex: 1; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; }
+  h2 { font-size: 15px; font-weight: 600; margin: 34px 0 4px; }
+  .lead { color: var(--dim); margin: 0; max-width: 84ch; }
+  main { max-width: 1240px; margin: 0 auto; padding: 0 20px 60px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(370px, 1fr)); gap: 16px; margin-top: 14px; }
+  /* Each variant sits on a slice of page, like the corner of the browser. */
+  .cell { position: relative; border-radius: 10px; background: linear-gradient(160deg, #e9e5dd, #d6cfc2); padding: 34px 16px 16px; min-height: 230px; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-end; cursor: pointer; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color .15s; }
+  .cell[aria-pressed="true"] { outline-color: #7a6cff; }
+  .cell .lab { position: absolute; left: 12px; top: 9px; font-size: 12px; font-weight: 600; color: #3b3a36; }
+  .cell .lab span { font-weight: 400; color: #6b6963; margin-left: 6px; }
+  .copy { font: 600 13px var(--ui); color: var(--text); background: rgba(122,108,255,.16); border: 1px solid rgba(122,108,255,.55); border-radius: 7px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+  #picksText { margin: 8px 0 0; font: 12px/1.5 var(--mono); color: var(--text-soft); white-space: pre-wrap; user-select: all; }
+
+  /* The corner card itself: style 2, Gemini ring, for all. */
+  .gist { position: relative; width: 340px; border-radius: 14px; padding: 12px 44px 12px 14px; background: #1c1c1b; color: var(--text); box-shadow: 0 14px 38px var(--glow), 0 18px 40px rgba(0,0,0,.45); cursor: default; }
+  .gist::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; background: var(--ring); pointer-events: none;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  .who { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dim); margin-bottom: 4px; }
+  .verdict { font-size: 14px; line-height: 1.45; }
+  .verdict b { font-weight: 600; }
+  .badge { position: absolute; top: 9px; right: 9px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--unsure); color: #2a1d04; box-shadow: 0 0 0 4px rgba(240,180,60,.16); }
+  button { font-family: var(--ui); }
+
+  /* ---------- Read more variants ---------- */
+  .rm-link { margin-top: 8px; font-size: 12px; color: #b9a8ff; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .rm-pill { margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 13px; border-radius: 14px; border: 0; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--text); background: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff14; transition: background .15s, gap .2s var(--ease); }
+  .rm-pill:hover { background: #ffffff1a; gap: 9px; }
+  .rm-grad { margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: 15px; border: 0; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #fff; background: var(--grad); box-shadow: 0 6px 16px rgba(163,92,255,.35); }
+  .rm-ghost { margin-left: 8px; height: 30px; padding: 0 10px; border: 0; background: none; color: var(--dim); font-size: 12.5px; cursor: pointer; border-radius: 15px; }
+  .rm-ghost:hover { color: var(--text); background: #ffffff0c; }
+  .rm-corner { position: absolute; right: 9px; bottom: 9px; width: 28px; height: 28px; border-radius: 50%; border: 0; cursor: pointer; display: grid; place-items: center; color: var(--text); background: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff18; transition: transform .2s var(--ease), background .15s; }
+  .rm-corner:hover { transform: scale(1.1); background: var(--grad); }
+  .rm-foot { margin: 10px -44px -12px -14px; padding: 0 14px; height: 38px; display: flex; align-items: center; gap: 8px; border-top: 1px solid #ffffff10; font-size: 12.5px; color: var(--text-soft); cursor: pointer; border-radius: 0 0 14px 14px; transition: background .15s; }
+  .rm-foot:hover { background: #ffffff08; color: var(--text); }
+  .rm-foot .k { margin-left: auto; font: 11px var(--mono); color: var(--dim); background: #ffffff0d; border-radius: 4px; padding: 1px 5px; }
+  .fade { position: relative; max-height: 64px; overflow: hidden; }
+  .fade::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: linear-gradient(transparent, #1c1c1b); }
+  .rm-more { position: relative; margin-top: -2px; font-size: 12px; font-weight: 600; color: #c9b8ff; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  .rm-tab { position: absolute; left: 50%; bottom: -15px; transform: translateX(-50%); height: 22px; padding: 0 12px; border-radius: 0 0 11px 11px; border: 0; cursor: pointer; font-size: 11.5px; color: var(--text-soft); background: #1c1c1b; box-shadow: 0 6px 12px rgba(0,0,0,.35); display: flex; align-items: center; gap: 4px; }
+  .rm-tab:hover { color: var(--text); }
+  .rm-inline { white-space: nowrap; margin-left: 4px; font-size: 12px; font-weight: 600; color: #c9b8ff; background: rgba(122,108,255,.16); border: 0; border-radius: 9px; padding: 1px 8px; cursor: pointer; vertical-align: 1px; }
+  .rm-inline:hover { background: rgba(122,108,255,.28); }
+  .gist.side { padding-right: 58px; }
+  .rm-side { position: absolute; right: 0; top: 0; bottom: 0; width: 46px; border: 0; border-left: 1px solid #ffffff10; background: transparent; color: var(--dim); cursor: pointer; border-radius: 0 14px 14px 0; display: grid; place-items: center; transition: background .15s, color .15s; }
+  .rm-side:hover { background: #ffffff0a; color: var(--text); }
+  .gist.side .badge { right: 56px; }
+  .gist.whole { cursor: pointer; transition: transform .2s var(--ease); }
+  .gist.whole:hover { transform: translateY(-2px); }
+  .gist.whole .hint { margin-top: 8px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+  .gist.whole:hover .hint { color: #c9b8ff; }
+  .gist.whole .xs { position: absolute; left: -8px; top: -8px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: #2a2a29; color: var(--dim); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .15s; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  .gist.whole:hover .xs { opacity: 1; }
+  .rm-split { display: flex; gap: 6px; margin-top: 10px; }
+  .rm-split button { flex: 1; height: 30px; border-radius: 8px; border: 0; cursor: pointer; font-size: 12.5px; font-weight: 600; }
+  .rm-split .a { color: #fff; background: var(--grad); }
+  .rm-split .b { color: var(--text-soft); background: #ffffff0d; }
+  .rm-split .b:hover { background: #ffffff16; }
+
+  /* ---------- Face variants ---------- */
+  .faces { display: flex; gap: 14px; align-self: stretch; justify-content: flex-start; margin-bottom: 16px; padding: 10px 12px; border-radius: 10px; background: #1c1c1bdd; }
+  .faces figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; width: 54px; }
+  .faces figcaption { font-size: 10.5px; color: var(--dim); }
+  .f { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .gist .f { position: absolute; top: 9px; right: 9px; }
+  /* A: line face on a color disc (today). */
+  .fA { color: #1a1a19; }
+  /* B: system emoji, bare. */
+  .fB { font: 21px/1 "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
+  /* C: emoji in a tinted ring. */
+  .fC { font: 17px/1 "Segoe UI Emoji", "Apple Color Emoji", sans-serif; width: 30px; height: 30px; }
+  /* D: soft 3D blob. */
+  .fD { width: 30px; height: 30px; color: #1b1407; box-shadow: inset 0 -3px 6px rgba(0,0,0,.25), inset 0 3px 5px rgba(255,255,255,.45), 0 4px 10px rgba(0,0,0,.3); }
+  /* E: eyes only, in a small pill. */
+  .fE { width: 34px; height: 22px; border-radius: 11px; color: #161615; }
+  /* F: kaomoji chip. */
+  .fF { width: auto; height: 22px; border-radius: 11px; padding: 0 8px; font: 600 11.5px var(--mono); white-space: nowrap; }
+  .gist.wide { padding-right: 96px; }
+  /* G: outline face with a glow, no disc. */
+  .fG { width: 28px; height: 28px; background: none; }
+  /* H: the Claude spark, in the mood's color and motion. */
+  .fH { width: 28px; height: 28px; background: none; }
+  .fH svg { overflow: visible; }
+  .m-happy .spin { animation: bob 1.6s ease-in-out infinite; }
+  .m-thinking .spin { animation: spin 3.2s linear infinite; }
+  .m-unsure .spin { animation: tilt 1.8s ease-in-out infinite; }
+  .m-sad .spin { animation: droop 2.4s ease-in-out infinite; }
+  .m-upset .spin { animation: shake .5s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-3px) scale(1.08); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes tilt { 50% { transform: rotate(-18deg); } }
+  @keyframes droop { 50% { transform: translateY(2px) scale(.9); opacity: .7; } }
+  @keyframes shake { 25% { transform: translateX(-1.5px) rotate(-6deg); } 75% { transform: translateX(1.5px) rotate(6deg); } }
+  /* I: pixel faces. */
+  .fI { border-radius: 7px; }
+  /* J: line face that blinks and moves. */
+  .fJ .eye { transform-box: fill-box; transform-origin: center; animation: blink 4s infinite; }
+  @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+  .fJ.m-thinking .eyes { animation: look 3s ease-in-out infinite; }
+  @keyframes look { 0%, 100% { transform: translate(0, 0); } 30% { transform: translate(1.5px, -1px); } 60% { transform: translate(-1.5px, -1px); } }
+  .fJ.m-upset svg { animation: shake .4s ease-in-out 3; }
+  .fJ.m-sad .tear { animation: tear 2.2s ease-in infinite; }
+  @keyframes tear { 0% { transform: translateY(-2px); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(5px); opacity: 0; } }
+  /* ---------- "Read all" button: variations of 2 (ideas from ui-lexicon: CTA, shine sweep, text roll, liquid fill, magnetic, squash press) ---------- */
+  .ra { position: relative; margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 13px 0 14px; border-radius: 15px; border: 0; cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--text); background: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff14; overflow: hidden; isolation: isolate;
+    transition: transform .35s var(--ease), box-shadow .35s var(--ease), background .2s, gap .3s var(--ease); }
+  .ra .ar { display: inline-grid; transition: transform .35s var(--ease); }
+  .ra:hover .ar { transform: translateX(3px); }
+  .ra:active { transform: scale(.96); }
+  /* ---------- Read all, round 3: rebuilt from ui-lexicon's own code (sizes in em, base 13px) ---------- */
+  .x { --fg: #f3f1ec; --ink: #0d0c12; --lilac: #c9b8ff; --pur: linear-gradient(160deg, #a58bff, #7a5cff 55%, #6643ee);
+    position: relative; margin-top: 10px; display: inline-flex; align-items: center; gap: .5em; border: 0; border-radius: 999px; padding: .78em 1.25em; font: 700 13px/1 var(--ui); white-space: nowrap; cursor: pointer;
+    outline: 2px solid transparent; outline-offset: 8px; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+    transition: transform .35s var(--ease), box-shadow .35s var(--ease), background-color .25s, color .25s, outline-color .2s, outline-offset .35s var(--ease); }
+  .x:focus-visible { outline-color: var(--fg); outline-offset: 3px; }
+  .x .ic { position: relative; width: 1em; height: 1em; flex: none; transition: transform .35s var(--ease); }
+  .x .ic svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; transition: opacity .2s, transform .4s var(--ease); }
+  .x .ic .ok { opacity: 0; transform: translateY(6px) scale(.6); }
+  .x.is-done .ic .go { opacity: 0; transform: translateX(8px); }
+  .x.is-done .ic .ok { opacity: 1; transform: none; }
+  /* call to action: primary (cream) and secondary (outline) */
+  .x.p { background: var(--fg); color: var(--ink); box-shadow: 0 10px 26px -10px rgba(243,241,236,.45), inset 0 1px 0 rgba(255,255,255,.7); }
+  .x.p:hover { transform: translateY(-2px); box-shadow: 0 16px 34px -10px rgba(243,241,236,.6), inset 0 1px 0 rgba(255,255,255,.7); }
+  .x:hover .ic { transform: translateX(3px); }
+  .x.p:active { transform: translateY(1px) scale(.96); background: #e2dfd6; transition-duration: .1s; }
+  .x.s { background: rgba(255,255,255,.02); color: var(--fg); box-shadow: inset 0 0 0 1px #3a3746; }
+  .x.s:hover { transform: translateY(-2px); background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px #5a566c; }
+  .x.s:active { transform: translateY(1px) scale(.96); transition-duration: .1s; }
+  /* attention pulse: two rings leave the edge, fade out once you are on it */
+  .apw { position: relative; display: inline-grid; margin-top: 10px; }
+  .apw .x { margin-top: 0; }
+  .aph { position: absolute; inset: 0; border-radius: 999px; pointer-events: none; opacity: 0; transition: opacity .6s ease; }
+  .apw.on .aph { opacity: 1; transition-duration: .3s; }
+  .aph i { position: absolute; inset: 0; border-radius: inherit; animation: ring 1.6s cubic-bezier(.2,.6,.35,1) infinite both; }
+  .aph i + i { animation-delay: .8s; }
+  @keyframes ring { from { box-shadow: 0 0 0 0 var(--rc, rgba(165,139,255,.55)); } to { box-shadow: 0 0 0 14px rgba(0,0,0,0); } }
+  .x.pur { background: var(--pur); color: #fff; box-shadow: 0 14px 30px -12px rgba(122,92,255,.75), inset 0 1px 0 rgba(255,255,255,.35); }
+  .x.pur:hover { transform: translateY(-2px); }
+  .x.pur:active { transform: translateY(1px) scale(.96); transition-duration: .1s; }
+  .x.soft { background: #26242f; color: var(--fg); box-shadow: inset 0 0 0 1px #363341; }
+  .x.soft:hover { background: #2d2b38; }
+  /* text roll: each letter rolls up, 24 ms apart, a copy comes in from below */
+  .tw { display: inline-flex; overflow: hidden; line-height: 1.2; }
+  .tc { position: relative; display: inline-block; white-space: pre; transition: transform .55s var(--ease) calc(var(--i) * 24ms); }
+  .tc::after { content: attr(data-c); position: absolute; left: 0; top: 100%; color: var(--to, inherit); }
+  .x.roll:hover .tc, .x.roll:focus-visible .tc, .x.roll.is-on .tc { transform: translateY(-100%); }
+  .x.p.roll { --to: var(--ink); transition: background-color .35s, transform .35s var(--ease), box-shadow .35s var(--ease); }
+  .x.p.roll:hover { background: var(--lilac); transform: none; }
+  .x.link { padding: .5em .1em; background: none; color: #d8d5cc; --to: var(--lilac); border-radius: .4em; }
+  .x.link .ic { color: var(--lilac); }
+  /* press feedback: 3D edge, flat, and springy scale */
+  .x.d3 { border-radius: .9em; margin-bottom: .32em; background: var(--fg); color: var(--ink); transform: translateY(0); box-shadow: 0 .32em 0 #9d998d, 0 .55em 1.1em -.35em rgba(243,241,236,.4), inset 0 1px 0 #fff;
+    transition: transform .45s cubic-bezier(.3,1.6,.6,1), box-shadow .45s cubic-bezier(.3,1.6,.6,1), background-color .2s; }
+  .x.d3:hover { background: #fffdf7; }
+  .x.d3.is-down { transform: translateY(.32em); box-shadow: 0 0 0 #9d998d, 0 .1em .3em -.2em rgba(243,241,236,.3), inset 0 1px 0 #fff; transition-duration: .07s; transition-timing-function: ease-out; }
+  .x.d3p { border-radius: .9em; margin-bottom: .32em; background: var(--pur); color: #fff; box-shadow: 0 .32em 0 #4a2fb0, 0 .55em 1.1em -.35em rgba(122,92,255,.6), inset 0 1px 0 rgba(255,255,255,.35);
+    transition: transform .45s cubic-bezier(.3,1.6,.6,1), box-shadow .45s cubic-bezier(.3,1.6,.6,1); }
+  .x.d3p.is-down { transform: translateY(.32em); box-shadow: 0 0 0 #4a2fb0, 0 .1em .3em -.2em rgba(122,92,255,.4), inset 0 1px 0 rgba(255,255,255,.25); transition-duration: .07s; transition-timing-function: ease-out; }
+  .x.flat { border-radius: .9em; background: #26242f; color: var(--fg); box-shadow: inset 0 0 0 1px #363341, 0 1px 0 rgba(255,255,255,.04); transition: background-color .3s, box-shadow .3s, transform .35s var(--ease); }
+  .x.flat:not(.is-down):hover { background: #2d2b38; }
+  .x.flat.is-down { background: #1a1922; box-shadow: inset 0 0 0 1px #2a2834, inset 0 2px 8px rgba(0,0,0,.55); transform: translateY(1px); transition-duration: .06s; }
+  .x.sc { transition: transform .55s cubic-bezier(.34,1.9,.5,1), box-shadow .4s var(--ease); }
+  .x.sc.is-down { transform: scale(.9); transition: transform .1s ease-out, box-shadow .1s; }
+  /* ripple: from the press point, big enough to reach the far corner */
+  .x.rip { overflow: hidden; isolation: isolate; }
+  .x.rip .lb { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: .5em; pointer-events: none; }
+  .rw { position: absolute; border-radius: 50%; pointer-events: none; background: rgba(255,255,255,.34); }
+  .x.soft.rip .rw { background: rgba(201,184,255,.28); }
+  /* shine sweep: one skewed band of light per hover */
+  .x.shn { overflow: hidden; isolation: isolate; transition: box-shadow .45s var(--ease); }
+  .x.shn:hover { box-shadow: 0 10px 30px -8px rgba(243,241,236,.5), inset 0 1px 0 #fff; transform: none; }
+  .band { position: absolute; top: -10%; bottom: -10%; left: 0; width: 42%; z-index: 1; pointer-events: none; transform: translateX(-140%) skewX(-20deg);
+    background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.1) 28%, rgba(255,255,255,.8) 50%, rgba(255,255,255,.1) 72%, rgba(255,255,255,0)); }
+  .x.soft.shn .band { background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.04) 28%, rgba(255,255,255,.22) 50%, rgba(255,255,255,.04) 72%, rgba(255,255,255,0)); }
+  /* liquid wave fill: an outline that fills with a sloshing wave (spring + two sines) */
+  .x.lwf { padding: 0; width: 8.6em; height: 2.6em; border-radius: 999px; background: #14161c; box-shadow: inset 0 0 0 1.5px #6f5ae0; overflow: hidden; isolation: isolate; transition: transform .14s cubic-bezier(.3,.7,.4,1.4), box-shadow .3s; }
+  .x.lwf.full { box-shadow: inset 0 0 0 1.5px #b9a8ff, 0 8px 28px -8px rgba(122,92,255,.55); }
+  .x.lwf:active { transform: scale(.96); transition-duration: .07s; }
+  .x.lwf svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .x.lwf text { font: 700 13px var(--ui); }
+  /* magnetic: pulled toward the pointer, springs home */
+  .x.mag { transition: transform .6s cubic-bezier(.16,1,.3,1), box-shadow .35s var(--ease); }
+  .x.mag.live { transition: transform .12s linear; }
+  .x.mag > span { display: inline-flex; align-items: center; gap: .5em; transition: transform .6s cubic-bezier(.16,1,.3,1); }
+  .x.mag.live > span { transition: transform .12s linear; }
+  /* squash and stretch: a real spring, origin at the bottom, a shadow that spreads */
+  .sqw { position: relative; display: inline-flex; margin-top: 12px; }
+  .sqw .x { margin-top: 0; transform-origin: 50% 100%; will-change: transform; transition: none; }
+  .sqw .x.p { background: radial-gradient(120% 140% at 30% 10%, #ffffff 0%, #f3f1ec 45%, #cfcabd 100%); box-shadow: inset 0 -3px 0 rgba(0,0,0,.12), inset 0 2px 0 rgba(255,255,255,.8); }
+  .sqw .x.pur { background: radial-gradient(120% 140% at 30% 10%, #d9ccff 0%, #8f73ff 45%, #5b3be6 100%); box-shadow: inset 0 -3px 0 rgba(0,0,0,.18), inset 0 2px 0 rgba(255,255,255,.4); }
+  .sqs { position: absolute; left: 50%; bottom: -6px; width: 76%; height: 8px; margin-left: -38%; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.7), transparent); pointer-events: none; opacity: .75; }
+  /* boop: the arrow jumps to a pose, lets go after 150 ms, a spring brings it home */
+  .x.boop .ic svg { will-change: transform; overflow: visible; }
+  .x.boop .ic, .x.boop:hover .ic { transform: none; }
+  /* ---------- Pixel faces, round 2 ---------- */
+  .px { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; flex: none; position: relative; }
+  .gist .px { position: absolute; top: 9px; right: 9px; }
+  .px svg { display: block; }
+  .px.gloss { box-shadow: inset 0 -2.5px 0 rgba(0,0,0,.2), inset 0 1.5px 0 rgba(255,255,255,.55), 0 4px 10px -4px rgba(0,0,0,.5); }
+  .px.gloss::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(120% 120% at 25% 10%, rgba(255,255,255,.4), transparent 45%); pointer-events: none; }
+  .px.led { background: #111114; box-shadow: inset 0 0 0 1px #2a2a30; }
+  .px.lcd { background: #b9c49a; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25), 0 0 0 2px var(--mc); }
+  .px.lcd::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: repeating-linear-gradient(0deg, rgba(0,0,0,.05) 0 1px, transparent 1px 2px); }
+  .px.chunk { width: 30px; height: 30px; border-radius: 10px; }
+  .px .glyph { position: absolute; right: -7px; top: -8px; animation: gb 1.6s ease-in-out infinite; }
+  @keyframes gb { 50% { transform: translateY(-2px); } }
+  .px.shake { animation: pshake .45s ease-in-out infinite; }
+  @keyframes pshake { 25% { transform: translateX(-1px); } 75% { transform: translateX(1px); } }
+  .px.hop { animation: hop 1.4s cubic-bezier(.3,1.6,.6,1) infinite; }
+  @keyframes hop { 0%, 60%, 100% { transform: none; } 70% { transform: translateY(-3px) scale(1.05, .95); } 80% { transform: translateY(0) scale(1.04, .96); } }
+  .gist.pxg .verdict, .gist.pxg .who { padding-right: 6px; }  /* ---------- Combo: liquid wave fill + squash and stretch ---------- */
+  .cbw { position: relative; display: inline-flex; margin-top: 12px; }
+  .cb { position: relative; padding: 0; width: 8.8em; height: 2.75em; border: 0; border-radius: 999px; cursor: pointer; overflow: hidden; isolation: isolate; background: #14161c; box-shadow: inset 0 0 0 1.5px #6f5ae0;
+    transform-origin: 50% 100%; will-change: transform; -webkit-tap-highlight-color: transparent; touch-action: manipulation; font: 700 13px var(--ui); transition: box-shadow .3s; }
+  .cb:focus-visible { outline: 2px solid #f3f1ec; outline-offset: 3px; }
+  .cb svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .cb text { font: 700 13px var(--ui); }
+  /* the gloss of the squash button, faded in as the liquid rises */
+  .cb .gl { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+    background: radial-gradient(120% 140% at 30% 10%, rgba(255,255,255,.42), transparent 42%); box-shadow: inset 0 -3px 0 rgba(0,0,0,.18), inset 0 2px 0 rgba(255,255,255,.4); }
+  .cb.full { box-shadow: inset 0 0 0 1.5px #b9a8ff, 0 10px 26px -10px rgba(122,92,255,.7); }
+  .cb.cream { box-shadow: inset 0 0 0 1.5px #8d897e; }
+  .cb.cream.full { box-shadow: inset 0 0 0 1.5px #f3f1ec, 0 10px 26px -10px rgba(243,241,236,.5); }
+  .cbw .sqs { opacity: .75; }  @media (prefers-reduced-motion: reduce) { .tc { transition: none !important; } .aph i { animation: none; } }  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Corner cards: two things to pick</h1>
+    <p class="lead">1. How the card asks you to read the full reply. 2. How the mood faces look. Click a card to pick it, then Copy picks. Every card uses the same reply: "found it, with a catch" (unsure).</p>
+  </div>
+  <div style="flex:none"><button class="copy" id="copy">Copy picks</button><pre id="picksText" hidden></pre></div>
+</header>
+<main>
+  <h2>Pixel faces: 10 takes on I</h2>
+  <p class="lead">The square pixel face, pushed in different ways: sharper, with details, alive, lit up, glossy like your button, an old LCD, a little sign that pops out, or chunkier. Some move, so watch them a moment.</p>
+  <div class="grid" id="px"></div>  <h2>Mood faces: pick one (button: your combo 1)</h2>
+  <p class="lead">All five moods on top, one card below with your picked button. Some faces move (H and J), so watch them a moment. Happy, thinking, unsure, sad, upset.</p>
+  <div class="grid" id="fc"></div>
+  <h2>New: the "Read all" button, 20 takes on your pick (2), rebuilt from ui-lexicon</h2>
+  <p class="lead">Rebuilt from the ui-lexicon code itself, not just its names: Call to action, Attention pulse, Text roll, Press feedback, Ripple, Shine sweep, Liquid wave fill, Magnetic button, Squash and stretch press, Boop. Each comes in two looks where it helps: cream, outline, the dark soft pill, purple, or no button at all. Hover, press and hold each one.</p>
+  <div class="grid" id="ra"></div>
+  <h2>Combo: liquid wave fill + squash and stretch (16 + 19)</h2>
+  <p class="lead">Hover to fill, press and hold to squash, let go to stretch. The squash makes the liquid slosh. The gloss of the purple squash button fades in as it fills.</p>
+  <div class="grid" id="cb"></div>
+  <h2>1. Read the full reply (first round)</h2>  <p class="lead">Hover each one: most react. A click on the card itself still hides it, except in 9, where the click opens.</p>
+  <div class="grid" id="rm"></div>
+
+</main>
+<script>
+const MARK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#a98bff" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>';
+const ARROW = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const EXPAND = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>';
+const CHEV = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+const XS = '<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const UNSURE = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><path d="M8 16l8-1.6M6.8 6.6l3.2.6"/></svg>';
+const WHO = `<div class="who">${MARK}Found it, with a catch</div>`;
+const V = '<b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks.';
+const VLONG = '<b>Komplett, 159 kr</b> is cheapest, but it ships in 2 to 3 weeks. The next best is Kjell, 189 kr, in stock today. Elkjop has a 2 year warranty for 249 kr.';
+const B = `<span class="badge">${UNSURE}</span>`;
+
+const RM = [
+  ['Text link', 'today', `<div class="gist">${B}${WHO}<div class="verdict">${V}</div><button class="rm-link">Read the whole reply</button></div>`],
+  ['Soft pill button', 'arrow slides on hover', `<div class="gist">${B}${WHO}<div class="verdict">${V}</div><button class="rm-pill">Read all ${ARROW}</button></div>`],
+  ['Two buttons', 'open or dismiss', `<div class="gist">${B}${WHO}<div class="verdict">${V}</div><div class="rm-split"><button class="a">Open reply</button><button class="b">Got it</button></div></div>`],
+  ['Gradient button + later', 'strongest pull', `<div class="gist">${B}${WHO}<div class="verdict">${V}</div><button class="rm-grad">Read the reply ${ARROW}</button><button class="rm-ghost">Later</button></div>`],
+  ['Expand icon, bottom right', 'icon only', `<div class="gist" style="padding-bottom:16px">${B}${WHO}<div class="verdict">${V}</div><button class="rm-corner" aria-label="Open the whole reply">${EXPAND}</button></div>`],
+  ['Footer row', 'with a key', `<div class="gist">${B}${WHO}<div class="verdict">${V}</div><div class="rm-foot">${EXPAND} Open the full reply <span class="k">Ctrl+Space</span></div></div>`],
+  ['Text fades out', 'there is clearly more', `<div class="gist">${B}${WHO}<div class="verdict fade">${VLONG}</div><button class="rm-more">Show the rest ${CHEV}</button></div>`],
+  ['Pull tab under the card', 'like a drawer', `<div class="gist" style="margin-bottom:14px">${B}${WHO}<div class="verdict">${V}</div><button class="rm-tab">${CHEV} more</button></div>`],
+  ['Whole card opens', 'X on hover hides', `<div class="gist whole"><button class="xs" aria-label="Hide">${XS}</button>${B}${WHO}<div class="verdict">${V}</div><div class="hint">${ARROW} Click to read the whole reply</div></div>`],
+  ['Inline chip after the text', 'part of the sentence', `<div class="gist">${B}${WHO}<div class="verdict">${V} <button class="rm-inline">+3 lines</button></div></div>`],
+  ['Side handle', 'a tall strip to click', `<div class="gist side">${B}${WHO}<div class="verdict">${V}</div><button class="rm-side" aria-label="Open the whole reply">${ARROW}</button></div>`],
+];
+
+// Faces. Each style draws all five moods.
+const MOODS = ['happy', 'thinking', 'unsure', 'sad', 'upset'];
+const COL = { happy: '#6fd391', thinking: '#a98bff', unsure: '#f0b43c', sad: '#7fa6ec', upset: '#ff6a4d' };
+const DARK = { happy: '#0f2016', thinking: '#170f2b', unsure: '#2a1d04', sad: '#0b1730', upset: '#2b0a04' };
+const EMOJI = { happy: '😊', thinking: '🤔', unsure: '😬', sad: '😞', upset: '😤' };
+const KAO = { happy: '(^‿^)', thinking: '(・・?)', unsure: '(°_°;)', sad: '(╥_╥)', upset: '(ಠ益ಠ)' };
+const LINE = {
+  happy: '<circle cx="8.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><path d="M7.5 14.2q4.5 4.3 9 0"/>',
+  thinking: '<circle cx="9.5" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="16" cy="9" r="1.3" fill="currentColor" stroke="none"/><path d="M10 16h4.5M13.6 5.6l3.6-.9"/>',
+  unsure: '<circle cx="8.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><path d="M8 16l8-1.6M6.8 6.6l3.2.6"/>',
+  sad: '<circle cx="8.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><path d="M8 17.2q4-3.6 8 0M6.6 7.4l3-1.1M17.4 7.4l-3-1.1"/>',
+  upset: '<circle cx="8.5" cy="11" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="11" r="1.3" fill="currentColor" stroke="none"/><path d="M8.5 17.2q3.5-2.4 7 0M6.5 7.2l4 1.8M17.5 7.2l-4 1.8"/>',
+};
+const svg = (inner, w = 21, sw = 2) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+// Eyes only: the eye shape carries the mood.
+const EYES = {
+  happy: '<path d="M5 13q2.5-4 5 0M14 13q2.5-4 5 0"/>',
+  thinking: '<circle cx="8.5" cy="10.5" r="1.8" fill="currentColor" stroke="none"/><circle cx="16.5" cy="10.5" r="1.8" fill="currentColor" stroke="none"/><path d="M14 6.5l4.5-1"/>',
+  unsure: '<circle cx="7.5" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="16.5" cy="12" r="1.8" fill="currentColor" stroke="none"/><path d="M5 8l4 .8"/>',
+  sad: '<path d="M5 10.5q2.5 3 5 0M14 10.5q2.5 3 5 0M4.5 7.5l4-1.5M19.5 7.5l-4-1.5"/>',
+  upset: '<path d="M5 8l5 2.5M19 8l-5 2.5"/><circle cx="8" cy="14" r="1.6" fill="currentColor" stroke="none"/><circle cx="16" cy="14" r="1.6" fill="currentColor" stroke="none"/>',
+};
+// Pixel faces on an 8x8 grid: one string per row, # is a dark pixel.
+const PIX = {
+  happy:    ['........','........','..#..#..','..#..#..','........','.#....#.','..####..','........'],
+  thinking: ['........','.....##.','...#..#.','...#..#.','........','........','...###..','........'],
+  unsure:   ['........','.##.....','..#..#..','..#..#..','........','.....##.','.####...','........'],
+  sad:      ['........','.#....#.','..#..#..','..#..#..','........','..####..','.#....#.','........'],
+  upset:    ['.#....#.','..#..#..','........','..#..#..','........','........','.######.','........'],
+};
+const pixel = m => `<svg width="20" height="20" viewBox="0 0 8 8" shape-rendering="crispEdges">${PIX[m].map((r, y) => [...r].map((c, x) => c === '#' ? `<rect x="${x}" y="${y}" width="1" height="1" fill="${DARK[m]}"/>` : '').join('')).join('')}</svg>`;
+const SPARK = m => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${COL[m]}" stroke-width="2.6" stroke-linecap="round" style="filter:drop-shadow(0 0 5px ${COL[m]}aa)"><g class="spin" style="transform-origin:12px 12px"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></g></svg>`;
+const JFACE = m => {
+  const eyes = m === 'upset' ? '<g class="eyes"><circle class="eye" cx="8.5" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle class="eye" cx="15.5" cy="11" r="1.4" fill="currentColor" stroke="none"/></g>'
+    : `<g class="eyes"><circle class="eye" cx="${m === 'thinking' ? 9.5 : 8.5}" cy="${m === 'thinking' ? 9 : 10}" r="1.4" fill="currentColor" stroke="none"/><circle class="eye" cx="${m === 'thinking' ? 16 : 15.5}" cy="${m === 'thinking' ? 9 : 10}" r="1.4" fill="currentColor" stroke="none"/></g>`;
+  const rest = LINE[m].replace(/<circle[^>]*\/>/g, '');
+  const tear = m === 'sad' ? '<path class="tear" d="M17.5 12.5q-1 1.6 0 2.3q1 -.7 0-2.3z" fill="#cfe0ff" stroke="none"/>' : '';
+  return svg(eyes + rest + tear);
+};
+const FACES = [
+  ['A', 'Line face on a color disc', 'today', m => `<span class="f fA" style="background:${COL[m]}">${svg(LINE[m])}</span>`],
+  ['B', 'System emoji, bare', 'Windows emoji font', m => `<span class="f fB">${EMOJI[m]}</span>`],
+  ['C', 'Emoji in a tinted ring', 'softer, still emoji', m => `<span class="f fC" style="background:${COL[m]}26;box-shadow:inset 0 0 0 1.5px ${COL[m]}88">${EMOJI[m]}</span>`],
+  ['D', 'Soft 3D blob', 'shaded disc, dark features', m => `<span class="f fD" style="background:radial-gradient(circle at 35% 30%, ${COL[m]}, ${COL[m]} 45%, color-mix(in srgb, ${COL[m]} 70%, #000))">${svg(LINE[m], 22, 2.2)}</span>`],
+  ['E', 'Eyes only', 'a small pill, the eyes carry it', m => `<span class="f fE" style="background:${COL[m]}">${svg(EYES[m], 20, 2.2)}</span>`],
+  ['F', 'Kaomoji chip', 'text faces', m => `<span class="f fF" style="background:${COL[m]}22;color:${COL[m]};box-shadow:inset 0 0 0 1px ${COL[m]}55">${KAO[m]}</span>`],
+  ['G', 'Outline face with glow', 'no disc, colored lines', m => `<span class="f fG" style="color:${COL[m]};filter:drop-shadow(0 0 6px ${COL[m]}99)">${svg('<circle cx="12" cy="12" r="9.5"/>' + LINE[m], 26, 1.7)}</span>`],
+  ['H', 'Claude spark that moves', 'happy bobs, thinking spins, upset shakes', m => `<span class="f fH m-${m}">${SPARK(m)}</span>`],
+  ['I', 'Pixel face', '8 by 8, retro', m => `<span class="f fI" style="background:${COL[m]}">${pixel(m)}</span>`],
+  ['J', 'Line face that lives', 'blinks, looks around, a tear, a shake', m => `<span class="f fA fJ m-${m}" style="background:${COL[m]};color:${DARK[m]}">${JFACE(m)}</span>`],
+];
+
+const AR = `<span class="ar">${ARROW}</span>`;
+// Read all, round 3. Rebuilt from ui-lexicon's own code: Call to action, Attention pulse, Text roll, Press feedback,
+// Ripple, Shine sweep, Liquid wave fill, Magnetic button, Squash and stretch press and Boop. Variations, not copies.
+const RMO = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const IC = '<span class="ic"><svg class="go" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg><svg class="ok" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>';
+const rollTxt = t => `<span class="tw" aria-hidden="true">${[...t].map((c, i) => `<span class="tc" style="--i:${i}" data-c="${c}">${c}</span>`).join('')}</span>`;
+const RA = [
+  ['Soft pill', 'your pick, as it is', `<button class="ra">Read all ${AR}</button>`],
+  ['Call to action, cream', 'lifts, arrow nudges, click turns it into a check', `<button class="x p cta">Read all${IC}</button>`],
+  ['Call to action, outline', 'the secondary one: no fill', `<button class="x s cta">Read all${IC}</button>`],
+  ['Attention pulse, soft', 'mood-colored rings until you are on it', `<span class="apw on" style="--rc:rgba(240,180,60,.55)"><span class="aph"><i></i><i></i></span><button class="x soft cta">Read all${IC}</button></span>`],
+  ['Attention pulse, purple', 'rings from the edge, fade out on hover', `<span class="apw on"><span class="aph"><i></i><i></i></span><button class="x pur cta">Read all${IC}</button></span>`],
+  ['Text roll, cream', 'each letter rolls, the pill turns lilac', `<button class="x p roll" aria-label="Read all">${rollTxt('Read all')}${IC}</button>`],
+  ['Text roll, bare', 'no button at all, just text that rolls', `<button class="x link roll" aria-label="Read all">${rollTxt('Read all')}${IC}</button>`],
+  ['3D press, cream', 'sinks onto its own edge, springs up', `<button class="x d3 press">Read all${IC}</button>`],
+  ['3D press, purple', 'same, in purple', `<button class="x d3p press">Read all${IC}</button>`],
+  ['Flat press', 'dark, goes darker and one pixel lower', `<button class="x flat press">Read all${IC}</button>`],
+  ['Scale press, outline', 'squishes, overshoots on release', `<button class="x s sc press">Read all${IC}</button>`],
+  ['Ripple, purple', 'a wave from where you press', `<button class="x pur rip"><span class="lb">Read all${IC}</span></button>`],
+  ['Ripple, soft', 'a lilac wave on the dark pill', `<button class="x soft rip"><span class="lb">Read all${IC}</span></button>`],
+  ['Shine sweep, cream', 'one band of light per hover', `<button class="x p shn">Read all${IC}<i class="band"></i></button>`],
+  ['Shine sweep, soft', 'a faint band on the dark pill', `<button class="x soft shn">Read all${IC}<i class="band"></i></button>`],
+  ['Liquid wave fill', 'fills with a sloshing wave on hover', `<button class="x lwf" aria-label="Read all"></button>`],
+  ['Magnetic, cream', 'pulled toward your pointer, springs home', `<button class="x p mag"><span>Read all${IC}</span></button>`],
+  ['Squash and stretch, cream', 'press and hold, then let go', `<span class="sqw"><button class="x p sq">Read all${IC}</button><i class="sqs"></i></span>`],
+  ['Squash and stretch, purple', 'same spring, in purple', `<span class="sqw"><button class="x pur sq">Read all${IC}</button><i class="sqs"></i></span>`],
+  ['Boop, outline', 'the arrow hops forward and settles by itself', `<button class="x s boop">Read all${IC}</button>`],
+];
+// Combo: one button that is both the liquid wave fill (16) and the squash and stretch spring (19).
+const CB = [
+  ['Fill on hover, squash on press', 'empty outline at rest; full and glossy on hover', { rest: 0 }],
+  ['Half full, always moving', 'liquid waits at 40 % and sways; hover fills it', { rest: .4 }],
+  ['Full, splashes when pressed', 'looks like 19 at rest; a press pushes the liquid down', { rest: 1, dip: .55 }],
+  ['Fills up by itself', 'fills slowly when the card lands, then stays full', { rest: 0, auto: true }],
+  ['Cream liquid', 'same as the first, in cream', { rest: 0, cream: true }],
+  ['Squash first, then fill', 'no hover fill: each press pours in a third', { rest: 0, pour: true }],
+];
+function combo(wrap, n, o) {
+  const btn = wrap.querySelector('.cb'), sh = wrap.querySelector('.sqs'), W = 114, H = 36, id = 'cbw' + n;
+  const top = o.cream ? ['#ffffff', '#d9d4c7'] : ['#d9ccff', '#5b3be6'], inTxt = o.cream ? '#17161a' : '#ffffff';
+  btn.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><defs><clipPath id="${id}c"><path class="cp"/></clipPath><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top[0]}"/><stop offset=".5" stop-color="${o.cream ? '#f3f1ec' : '#8f73ff'}"/><stop offset="1" stop-color="${top[1]}"/></linearGradient></defs>
+    <text x="${W / 2}" y="${H / 2 + .5}" text-anchor="middle" dominant-baseline="central" fill="#f3f1ec">Read all \u2192</text><path class="bk" fill="${o.cream ? 'rgba(243,241,236,.35)' : 'rgba(185,168,255,.4)'}"/><path class="fr" fill="url(#${id}g)"/>
+    <g clip-path="url(#${id}c)"><text x="${W / 2}" y="${H / 2 + .5}" text-anchor="middle" dominant-baseline="central" fill="${inTxt}">Read all \u2192</text></g></svg><span class="gl"></span>`;
+  if (o.cream) btn.classList.add('cream');
+  const fr = btn.querySelector('.fr'), bk = btn.querySelector('.bk'), cp = btn.querySelector('.cp'), gl = btn.querySelector('.gl');
+  // The liquid: a spring for the level, two sines for the surface.
+  let L = o.rest, V = 0, TG = o.rest, p1 = n, p2 = 1.7 + n, sp = 0;
+  // The body: press is a stiff spring, release a soft one, so it rebounds into a stretch.
+  const PRESS = { k: 1400, c: 2 * Math.sqrt(1400) * .9 }, REL = { k: 400, c: 10 };
+  let s = 0, v = 0, tg = 0, spr = REL, down = false, t0 = 0, hover = false, raf = 0, last = 0;
+  const wave = (surf, A, k, ph, k2, pb) => { let d = `M0 ${H + 4}`; for (let i = 0; i <= 28; i++) { const x = W * i / 28; d += ` L${x.toFixed(1)} ${(surf + A * Math.sin(k * x + ph) + A * .35 * Math.sin(k2 * x + pb)).toFixed(2)}`; } return d + ` L${W} ${H + 4}Z`; };
+  const draw = () => {
+    const calm = 1 - .6 * Math.max(0, L - .85) / .15, A = RMO ? 0 : (2 + Math.min(4, Math.abs(V) * 5) + sp + Math.abs(v) * .25) * calm;
+    const lv = Math.min(1.08, Math.max(-.05, L)), surf = (H + A + 3) - lv * (H + 2 * A + 6), k = 2 * Math.PI / (W * .62);
+    const d = wave(surf, A, k, p1, k * 2.3, p1 * 1.6); fr.setAttribute('d', d); cp.setAttribute('d', d); bk.setAttribute('d', wave(surf - 2, A * .85, k * .8, p2, k * 1.7, -p2 * 1.3));
+    gl.style.opacity = Math.max(0, Math.min(1, (L - .6) / .4)).toFixed(3); btn.classList.toggle('full', L > .9);
+    btn.style.transform = `scale(${(1 + s * .8).toFixed(4)},${(1 - s).toFixed(4)})`; sh.style.transform = `scaleX(${(1 + s * 1.6).toFixed(4)})`; sh.style.opacity = Math.min(1, Math.max(0, .75 + s * 2.5)).toFixed(3);
+  };
+  const frame = now => { raf = 0; const dt = Math.min(.05, (now - last) / 1000); last = now;
+    for (let t = 0; t < dt; t += 1 / 240) {
+      const rise = TG > L, w = 2 * Math.PI / (rise ? 1.05 : .7), c = 2 * (rise ? .75 : 1) * w;
+      V += (-w * w * (L - TG) - c * V) / 240; L += V / 240; p1 += 3.1 / 240; p2 -= 2.2 / 240; sp *= Math.exp(-3 / 240);
+      v += (spr.k * (tg - s) - spr.c * v) / 240; s += v / 240;
+    }
+    draw();
+    const still = Math.abs(L - TG) < .0015 && Math.abs(V) < .002 && sp < .05 && !down && Math.abs(s - tg) < .0004 && Math.abs(v) < .01;
+    if (still && !(TG > 0 && TG < 1)) { L = TG; V = 0; s = tg; v = 0; draw(); return; } // a half-full one keeps swaying
+    raf = requestAnimationFrame(frame); };
+  const run = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
+  const level = x => { TG = x; if (RMO) { L = x; draw(); return; } run(); };
+  if (!o.pour) {
+    btn.addEventListener('pointerenter', () => { hover = true; level(1); });
+    btn.addEventListener('pointerleave', () => { hover = false; if (!o.auto) level(o.rest); });
+  }
+  btn.addEventListener('pointerdown', e => { if (e.button || RMO) return; try { btn.setPointerCapture(e.pointerId); } catch {} down = true; t0 = performance.now(); tg = .1; spr = PRESS;
+    if (o.dip) { TG = o.dip; } sp = 1.5; run(); });
+  const up = () => { if (!down) return; setTimeout(() => { down = false; tg = 0; spr = REL; sp = 3; V -= .5;
+      if (o.dip) TG = hover ? 1 : o.rest;
+      if (o.pour) TG = TG >= .99 ? 0 : Math.min(1, TG + 1 / 3);
+      run(); }, Math.max(0, 90 - (performance.now() - t0))); };
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => btn.addEventListener(ev, up));
+  if (o.auto) setTimeout(() => { const iv = setInterval(() => { TG = Math.min(1, TG + .04); run(); if (TG >= 1) clearInterval(iv); }, 100); }, 600); // about 2.5 s to full
+  draw(); if (o.rest > 0 && o.rest < 1) run();
+}
+// Pixel faces, round 2. '#' is a dark pixel, 'o' a light detail (blush, tear, sweat), '*' a lit detail.
+const P12 = {
+  happy:    ['............','............','...##..##...','...##..##...','............','.oo......oo.','.#........#.','.##......##.','..########..','...######...','............','............'],
+  thinking: ['............','.......###..','............','....##..##..','....##..##..','............','............','............','......####..','............','............','............'],
+  unsure:   ['............','..###.......','............','...##..##...','...##..##..o','..........oo','............','.......###..','..#####.....','............','............','............'],
+  sad:      ['............','....#..#....','..##....##..','............','...##..##...','...##..##...','........o...','........o...','...######...','..##....##..','.#........#.','............'],
+  upset:    ['............','.##......##.','...##..##...','............','...##..##...','...##..##...','............','............','..########..','..#......#..','............','............'],
+};
+const EYE12 = { happy: [2, 3], thinking: [3, 4], unsure: [3, 4], sad: [4, 5], upset: [4, 5] };
+const P6 = {
+  happy: ['......', '.#..#.', '......', '#....#', '.####.', '......'],
+  thinking: ['....##', '.#..#.', '......', '......', '..###.', '......'],
+  unsure: ['##....', '.#..#.', '......', '....##', '.###..', '......'],
+  sad: ['......', '.#..#.', '......', '.####.', '#....#', '......'],
+  upset: ['#....#', '.#..#.', '......', '......', '.####.', '#....#'],
+};
+const LITE = { happy: '#d8ffe6', thinking: '#ece4ff', unsure: '#fff2c9', sad: '#e3edff', upset: '#ffd9cf' };
+const noDetail = g => g.map(r => r.replace(/o/g, '.'));
+function pxSvg(g, o = {}) {
+  const n = g.length, size = o.size || 20, dark = o.dark, cells = [];
+  g.forEach((r, y) => [...r].forEach((c, x) => {
+    if (c === '#') cells.push(o.dot ? `<circle cx="${x + .5}" cy="${y + .5}" r=".42" fill="${dark}"/>` : `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${dark}"/>`);
+    else if (c === 'o' && o.lite) cells.push(o.dot ? `<circle cx="${x + .5}" cy="${y + .5}" r=".42" fill="${o.lite}"/>` : `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${o.lite}"/>`);
+    else if (o.dot && o.off) cells.push(`<circle cx="${x + .5}" cy="${y + .5}" r=".34" fill="${o.off}"/>`);
+  }));
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${n} ${n}" shape-rendering="${o.dot ? 'auto' : 'crispEdges'}" ${o.glow ? `style="filter:drop-shadow(0 0 2px ${o.glow})"` : ''}>${cells.join('')}</svg>`;
+}
+const blink = (g, m) => g.map((r, y) => y === EYE12[m][0] ? '.'.repeat(r.length) : y === EYE12[m][1] ? r : r);
+const GLYPH = {
+  happy: ['..#..', '.###.', '#####', '.###.', '..#..'], thinking: ['.###.', '#...#', '...#.', '.....', '..#..'],
+  unsure: ['..#..', '.###.', '.###.', '#####', '.###.'], sad: ['..#..', '.###.', '#####', '#####', '.###.'], upset: ['#.#.#', '.###.', '##.##', '.###.', '#.#.#'],
+};
+const GCOL = { happy: '#fff6a8', thinking: '#d8ccff', unsure: '#9fd8ff', sad: '#9fc0ff', upset: '#ff8a70' };
+const PX = [
+  ['8 by 8, today', 'the one you liked', m => `<span class="px" style="background:${COL[m]}">${pixel(m)}</span>`],
+  ['12 by 12, sharper', 'finer pixels, clearer faces', m => `<span class="px" style="background:${COL[m]}">${pxSvg(noDetail(P12[m]), { dark: DARK[m] })}</span>`],
+  ['12 by 12 with details', 'blush, a sweat drop, a tear', m => `<span class="px" style="background:${COL[m]}">${pxSvg(P12[m], { dark: DARK[m], lite: LITE[m] })}</span>`],
+  ['Alive', 'blinks; thinking looks around; upset shakes; happy hops', m => `<span class="px pxa${m === 'upset' ? ' shake' : m === 'happy' ? ' hop' : ''}" data-m="${m}" style="background:${COL[m]}">${pxSvg(P12[m], { dark: DARK[m], lite: LITE[m] })}</span>`],
+  ['Lit pixels on a dark tile', 'the face glows in its color', m => `<span class="px led">${pxSvg(noDetail(P12[m]), { dark: COL[m], glow: COL[m] })}</span>`],
+  ['Dot matrix', 'round LEDs, the unlit ones show faintly', m => `<span class="px led">${pxSvg(noDetail(P12[m]), { dark: COL[m], dot: true, off: '#ffffff12', size: 22 })}</span>`],
+  ['Glossy tile', 'the shine of your Read all button', m => `<span class="px gloss" style="background:radial-gradient(120% 130% at 30% 10%, color-mix(in srgb, ${COL[m]} 60%, #fff), ${COL[m]} 45%, color-mix(in srgb, ${COL[m]} 70%, #000))">${pxSvg(noDetail(P12[m]), { dark: DARK[m] })}</span>`],
+  ['Old LCD', 'a pocket-pet screen, the mood in the rim', m => `<span class="px lcd" style="--mc:${COL[m]}">${pxSvg(P12[m], { dark: '#222b18', lite: '#55603f' })}</span>`],
+  ['A sign pops out', 'sparkle, ?, sweat, tear, anger', m => `<span class="px" style="background:${COL[m]}">${pxSvg(noDetail(P12[m]), { dark: DARK[m] })}<span class="glyph">${pxSvg(GLYPH[m], { dark: GCOL[m], size: 11 })}</span></span>`],
+  ['Chunky 6 by 6', 'big pixels, rounder tile', m => `<span class="px chunk" style="background:${COL[m]}">${pxSvg(P6[m], { dark: DARK[m], size: 18 })}</span>`],
+];
+function wireRA(root) {
+  // Call to action: a click shows the check for a moment.
+  root.querySelectorAll('.cta').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); b.classList.add('is-done'); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('is-done'), 1500); }));
+  // Attention pulse: stop when you are on it, ask again when you leave.
+  root.querySelectorAll('.apw').forEach(w => { const b = w.querySelector('.x');
+    b.addEventListener('pointerenter', () => w.classList.remove('on')); b.addEventListener('focus', () => w.classList.remove('on'));
+    b.addEventListener('pointerleave', () => { if (!b.classList.contains('is-done')) setTimeout(() => w.classList.add('on'), 400); }); });
+  // Press feedback: a quick tap still reaches the bottom before it springs back.
+  root.querySelectorAll('.press').forEach(b => { let t0 = 0, down = false;
+    b.addEventListener('pointerdown', e => { if (e.button) return; down = true; t0 = performance.now(); clearTimeout(b._t); b.classList.add('is-down'); });
+    ['pointerup', 'pointerleave', 'pointercancel', 'blur'].forEach(ev => b.addEventListener(ev, () => { if (!down) return; down = false; clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('is-down'), Math.max(0, 110 - (performance.now() - t0))); })); });
+  // Ripple: start at the press point, reach the farthest corner, fade after release.
+  root.querySelectorAll('.rip').forEach(b => { let o = null;
+    const rel = () => { if (!o || o.done) return; const q = o; q.done = true; q.s.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 480, delay: Math.max(0, 260 - (performance.now() - q.born)), easing: 'ease-out', fill: 'forwards' }).onfinish = () => q.s.remove(); };
+    b.addEventListener('pointerdown', e => { if (e.button) return; rel(); const r = b.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, R = Math.hypot(Math.max(px, r.width - px), Math.max(py, r.height - py));
+      const s = document.createElement('span'); s.className = 'rw'; s.style.cssText = `left:${px - R}px;top:${py - R}px;width:${2 * R}px;height:${2 * R}px`; b.insertBefore(s, b.firstChild);
+      if (!RMO) s.animate([{ transform: 'scale(0)' }, { transform: 'scale(1)' }], { duration: Math.min(700, 380 + R * 1.6), easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' }); o = { s, born: performance.now() }; });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, () => { rel(); o = null; })); });
+  // Shine sweep: one full sweep per hover; it finishes even if you leave early. Plays once when the card lands.
+  root.querySelectorAll('.shn').forEach(b => { const band = b.querySelector('.band'); let busy = false;
+    const sweep = () => { if (busy || RMO) return; busy = true; band.animate([{ transform: 'translateX(-140%) skewX(-20deg)' }, { transform: 'translateX(280%) skewX(-20deg)' }], { duration: 850, easing: 'cubic-bezier(.4,.1,.4,.9)' }).onfinish = () => busy = false; };
+    b.addEventListener('pointerenter', sweep); setTimeout(sweep, 700); });
+  // Liquid wave fill: a spring for the level and two sines for the surface; the dark label is clipped by the wave.
+  root.querySelectorAll('.lwf').forEach((btn, n) => {
+    const W = 112, H = 34, id = 'lw' + n;
+    btn.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><defs><clipPath id="${id}c"><path class="cp"/></clipPath><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9a8ff"/><stop offset="1" stop-color="#6643ee"/></linearGradient></defs>
+      <text x="${W / 2}" y="${H / 2 + .5}" text-anchor="middle" dominant-baseline="central" fill="#f3f1ec">Read all \u2192</text><path class="bk" fill="rgba(185,168,255,.4)"/><path class="fr" fill="url(#${id}g)"/>
+      <g clip-path="url(#${id}c)"><text x="${W / 2}" y="${H / 2 + .5}" text-anchor="middle" dominant-baseline="central" fill="#120a2b">Read all \u2192</text></g></svg>`;
+    const fr = btn.querySelector('.fr'), bk = btn.querySelector('.bk'), cp = btn.querySelector('.cp');
+    let L = 0, V = 0, TG = 0, p1 = 0, p2 = 1.7, sp = 0, raf = 0, last = 0;
+    const wave = (surf, A, k, ph, k2, pb) => { let d = `M0 ${H + 4}`; for (let i = 0; i <= 28; i++) { const x = W * i / 28; d += ` L${x.toFixed(1)} ${(surf + A * Math.sin(k * x + ph) + A * .35 * Math.sin(k2 * x + pb)).toFixed(2)}`; } return d + ` L${W} ${H + 4}Z`; };
+    const draw = () => { const A = RMO ? 0 : (2.2 + Math.min(4, Math.abs(V) * 5) + sp) * (1 - .6 * Math.max(0, L - .85) / .15), lv = Math.min(1.08, Math.max(-.05, L)), surf = (H + A + 3) - lv * (H + 2 * A + 6), k = 2 * Math.PI / (W * .62);
+      const d = wave(surf, A, k, p1, k * 2.3, p1 * 1.6); fr.setAttribute('d', d); cp.setAttribute('d', d); bk.setAttribute('d', wave(surf - 2, A * .85, k * .8, p2, k * 1.7, -p2 * 1.3)); btn.classList.toggle('full', L > .92 && TG === 1); };
+    const frame = now => { raf = 0; const dt = Math.min(.05, (now - last) / 1000); last = now; const rise = TG > L, w = 2 * Math.PI / (rise ? 1.05 : .7), c = 2 * (rise ? .75 : 1) * w;
+      for (let t = 0; t < dt; t += 1 / 120) { V += (-w * w * (L - TG) - c * V) / 120; L += V / 120; p1 += 3.1 / 120; p2 -= 2.2 / 120; sp *= Math.exp(-3 / 120); }
+      draw(); if (Math.abs(L - TG) < .0015 && Math.abs(V) < .002 && sp < .05) { L = TG; V = 0; draw(); return; } raf = requestAnimationFrame(frame); };
+    const go = v => { TG = v; if (RMO) { L = v; draw(); return; } if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
+    btn.addEventListener('pointerenter', () => go(1)); btn.addEventListener('pointerleave', () => go(0));
+    btn.addEventListener('click', () => { sp = 3; V -= .9; go(TG); }); draw();
+  });
+  // Magnetic: within 130 px the button and its label lean toward the pointer.
+  root.querySelectorAll('.mag').forEach(b => { const cell = b.closest('.cell'), inner = b.firstElementChild;
+    cell.addEventListener('pointermove', e => { const r = b.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2), d = Math.hypot(dx, dy), R = 130;
+      if (d < R) { const f = 1 - d / R; b.classList.add('live'); b.style.transform = `translate(${dx * .42 * (.4 + f)}px,${dy * .42 * (.4 + f)}px)`; inner.style.transform = `translate(${dx * .12}px,${dy * .12}px)`; }
+      else { b.classList.remove('live'); b.style.transform = ''; inner.style.transform = ''; } });
+    cell.addEventListener('pointerleave', () => { b.classList.remove('live'); b.style.transform = ''; inner.style.transform = ''; }); });
+  // Squash and stretch: press is a stiff spring (no wobble), release is soft (stiffness 400, damping 10), so it rebounds into a stretch.
+  root.querySelectorAll('.sqw').forEach(w => { const b = w.querySelector('.x'), sh = w.querySelector('.sqs');
+    const PRESS = { k: 1400, c: 2 * Math.sqrt(1400) * .9 }, REL = { k: 400, c: 10 };
+    let s = 0, v = 0, tg = 0, spr = REL, raf = 0, last = 0, down = false, t0 = 0;
+    const paint = () => { b.style.transform = `scale(${(1 + s * .8).toFixed(4)},${(1 - s).toFixed(4)})`; sh.style.transform = `scaleX(${(1 + s * 1.6).toFixed(4)})`; sh.style.opacity = Math.min(1, Math.max(0, .75 + s * 2.5)).toFixed(3); };
+    const frame = now => { raf = 0; const dt = Math.min(.05, (now - last) / 1000); last = now; for (let t = 0; t < dt; t += 1 / 240) { v += (spr.k * (tg - s) - spr.c * v) / 240; s += v / 240; }
+      paint(); if (!down && Math.abs(s - tg) < .0004 && Math.abs(v) < .01) { s = tg; v = 0; paint(); return; } raf = requestAnimationFrame(frame); };
+    const run = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
+    b.addEventListener('pointerdown', e => { if (e.button || RMO) return; try { b.setPointerCapture(e.pointerId); } catch {} down = true; t0 = performance.now(); tg = .1; spr = PRESS; run(); });
+    const up = () => { if (!down) return; setTimeout(() => { down = false; tg = 0; spr = REL; run(); }, Math.max(0, 90 - (performance.now() - t0))); };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => b.addEventListener(ev, up)); });
+  // Boop: jump to a pose on hover, let go after 150 ms; a spring (tension 300, friction 10) brings the arrow home.
+  root.querySelectorAll('.boop').forEach(b => { const svg = b.querySelector('.go');
+    let c = { x: 0, r: 0, s: 1 }, v = { x: 0, r: 0, s: 0 }, t = { x: 0, r: 0, s: 1 }, raf = 0, last = 0, tm = 0;
+    const frame = now => { raf = 0; const dt = Math.min(.05, (now - last) / 1000); last = now; for (let q = 0; q < dt; q += 1 / 120) for (const k of ['x', 'r', 's']) { v[k] += (-300 * (c[k] - t[k]) - 10 * v[k]) / 120; c[k] += v[k] / 120; }
+      svg.style.transform = `translateX(${c.x.toFixed(2)}px) rotate(${c.r.toFixed(2)}deg) scale(${c.s.toFixed(3)})`;
+      if (t.x === 0 && Math.abs(c.x) < .01 && Math.abs(v.x) < .05 && Math.abs(c.s - 1) < .001) { svg.style.transform = ''; return; } raf = requestAnimationFrame(frame); };
+    b.addEventListener('pointerenter', () => { if (RMO) return; t = { x: 5, r: -10, s: 1.15 }; clearTimeout(tm); tm = setTimeout(() => { t = { x: 0, r: 0, s: 1 }; }, 150); if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }); });
+}
+const picks = { rm: 'Text link', fc: 'A' };
+function cells(id, list, draw, key) {
+  const g = document.getElementById(id);
+  list.forEach((v, i) => {
+    const c = document.createElement('div'); c.className = 'cell'; c.setAttribute('aria-pressed', i === 0);
+    c.innerHTML = draw(v, i);
+    c.onclick = () => { g.querySelectorAll('.cell').forEach(x => x.setAttribute('aria-pressed', x === c)); picks[key] = key !== 'fc' ? `${i + 1}. ${v[0]}` : `${v[0]}. ${v[1]}`; };
+    g.appendChild(c);
+  });
+}
+picks.rm = '1. Text link'; picks.fc = 'A. Line face on a color disc'; picks.ra = '1. Soft pill'; picks.cb = '1. Fill on hover, squash on press'; picks.px = '1. 8 by 8, today';
+cells('ra', RA, (v, i) => `<div class="lab">${i + 1}. ${v[0]}<span>${v[1]}</span></div><div class="gist">${B}${WHO}<div class="verdict">${V}</div>${v[2]}</div>`, 'ra');
+wireRA(document.getElementById('ra'));
+cells('cb', CB, (v, i) => `<div class="lab">${i + 1}. ${v[0]}<span>${v[1]}</span></div><div class="gist">${B}${WHO}<div class="verdict">${V}</div><span class="cbw"><button class="cb" aria-label="Read all"></button><i class="sqs"></i></span></div>`, 'cb');
+document.querySelectorAll('#cb .cbw').forEach((w, i) => combo(w, i, CB[i][2]));
+cells('px', PX, ([name, note, f], i) => `<div class="lab">${i + 1}. ${name}<span>${note}</span></div>
+  <div class="faces">${MOODS.map(m => `<figure>${f(m)}<figcaption>${m}</figcaption></figure>`).join('')}</div>
+  <div class="gist pxg">${f('unsure')}${WHO}<div class="verdict">${V}</div><span class="cbw"><button class="cb" aria-label="Read all"></button><i class="sqs"></i></span></div>`, 'px');
+document.querySelectorAll('#px .cbw').forEach((w, i) => combo(w, 200 + i, CB[0][2]));
+// Alive: a blink every few seconds; thinking glances left and right.
+setInterval(() => document.querySelectorAll('.pxa').forEach(t => { const m = t.dataset.m, g = P12[m];
+  if (Math.random() < .5) return;
+  t.innerHTML = pxSvg(blink(g, m), { dark: DARK[m], lite: LITE[m] }); setTimeout(() => { t.innerHTML = pxSvg(g, { dark: DARK[m], lite: LITE[m] }); }, 140); }), 1800);
+let look = 0;
+setInterval(() => { look = (look + 1) % 3; document.querySelectorAll('.pxa[data-m="thinking"]').forEach(t => {
+  const sh = [0, -1, 1][look], g = P12.thinking.map((r, y) => (y === 3 || y === 4) ? (sh < 0 ? r.slice(1) + '.' : sh > 0 ? '.' + r.slice(0, -1) : r) : r);
+  t.innerHTML = pxSvg(g, { dark: DARK.thinking }); }); }, 900);cells('rm', RM, (v, i) => `<div class="lab">${i + 1}. ${v[0]}<span>${v[1]}</span></div>${v[2]}`, 'rm');
+// The faces, each shown on a card with the button you picked (combo 1).
+cells('fc', FACES, ([k, name, note, f]) => `<div class="lab">${k}. ${name}<span>${note}</span></div>
+  <div class="faces">${MOODS.map(m => `<figure>${f(m)}<figcaption>${m}</figcaption></figure>`).join('')}</div>
+  <div class="gist${k === 'F' ? ' wide' : ''}">${f('unsure')}${WHO}<div class="verdict">${V}</div><span class="cbw"><button class="cb" aria-label="Read all"></button><i class="sqs"></i></span></div>`, 'fc');
+document.querySelectorAll('#fc .cbw').forEach((w, i) => combo(w, 100 + i, CB[0][2]));
+document.getElementById('copy').onclick = async () => {
+  const text = `Pixel faces: ${picks.px}\nCombo: ${picks.cb || 'none'}\nRead all button: ${picks.ra}\nRead more (first round): ${picks.rm}\nFaces: ${picks.fc}`;
+  const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;left:-9999px';
+  document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove();
+  if (!ok) { try { await navigator.clipboard.writeText(text); ok = true; } catch {} }
+  const out = document.getElementById('picksText'); out.textContent = text; out.hidden = false;
+  const b = document.getElementById('copy'); b.textContent = ok ? 'Copied as text' : 'Select the text below'; setTimeout(() => b.textContent = 'Copy picks', 2200);
+};
+</script>
+</body>
+</html>

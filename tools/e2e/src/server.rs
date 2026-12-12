@@ -129,6 +129,35 @@ pub fn icon_png() -> Vec<u8> {
     out
 }
 
+/// The trap's handlers: every key event with Ctrl or Alt is cancelled and stopped in the capture phase on window and
+/// document, and counted in `window.trapped` (`type:code` of each in `window.trappedCodes`, as `keydown:Space`).
+const KEYTRAP: &str = concat!(
+    "<input id=\"field\" autofocus placeholder=\"Search\" style=\"font-size:20px;width:300px\">",
+    "<script>window.trapped = 0; window.trappedCodes = []; \
+function fbTrap(e) { if (e.ctrlKey || e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); \
+window.trapped++; window.trappedCodes.push(e.type + ':' + e.code); } } \
+window.addEventListener('keydown', fbTrap, true); document.addEventListener('keydown', fbTrap, true); \
+window.addEventListener('keypress', fbTrap, true); window.addEventListener('keyup', fbTrap, true); \
+var host = new URLSearchParams(location.search).get('ad') || location.host; \
+var f = document.createElement('iframe'); f.id = 'fr'; f.src = 'http://' + host + '/keytrap-frame'; \
+f.style.width = '400px'; f.style.height = '120px'; document.body.appendChild(f); \
+window.frameSays = null; window.addEventListener('message', function (m) { window.frameSays = m.data; });</script>",
+);
+
+/// The frame: a field, the same handlers, and on a `focus` message its field takes the keys; it answers with what it
+/// has (`{active, has_focus, trapped}`) to every message.
+const KEYTRAP_FRAME: &str = concat!(
+    "<input id=\"inner\" placeholder=\"In the frame\">",
+    "<script>window.trapped = 0; window.trappedCodes = []; \
+function fbTrap(e) { if (e.ctrlKey || e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); \
+window.trapped++; window.trappedCodes.push(e.type + ':' + e.code); } } \
+window.addEventListener('keydown', fbTrap, true); document.addEventListener('keydown', fbTrap, true); \
+window.addEventListener('keypress', fbTrap, true); window.addEventListener('keyup', fbTrap, true); \
+window.addEventListener('message', function (m) { if (m.data === 'focus') { document.getElementById('inner').focus(); } \
+parent.postMessage({active: document.activeElement ? document.activeElement.id : null, has_focus: document.hasFocus(), \
+trapped: window.trapped, codes: window.trappedCodes}, '*'); });</script>",
+);
+
 /// The pages, by path: (path, title, body).
 const PAGES: &[(&str, &str, &str)] = &[
     (
@@ -187,6 +216,23 @@ var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; 
         "fb-e2e tall",
         "<p id=\"top\">A tall page for the sleep test's scroll position.</p><div style=\"height:6000px\"></div><p>The end.</p>",
     ),
+    // Two pages filled with one strong colour each (PR 15): a frame that shows anything else in the page area while
+    // the centered bar opens (the window's ground, a page from before) is seen at once.
+    (
+        "/green",
+        "fb-e2e green",
+        "<style>html,body{margin:0;height:100%;background:#1fa040}</style><p>A green page.</p>",
+    ),
+    (
+        "/magenta",
+        "fb-e2e magenta",
+        "<style>html,body{margin:0;height:100%;background:#c0208c}</style><p>A magenta page.</p>",
+    ),
+    // The quick message key against a page that fights for it: a focused search field, capture-phase keydown
+    // handlers on window and document that cancel and stop every key with Ctrl or Alt (and count it), and a frame
+    // from another site (`?ad=<host>`, else this one) with a field and the same handlers.
+    ("/keytrap", "fb-e2e keytrap", KEYTRAP),
+    ("/keytrap-frame", "fb-e2e keytrap frame", KEYTRAP_FRAME),
     (
         "/auto-popup",
         "fb-e2e auto popup",
@@ -230,6 +276,43 @@ pub const LOGIN_COOKIE: &str = "fb_login=yes";
 /// `/whoami`'s titles.
 pub const LOGGED_IN: &str = "fb-e2e logged in";
 pub const LOGGED_OUT: &str = "fb-e2e logged out";
+/// `/tone`'s title, before its colour (`fb-e2e tone 121212`).
+pub const TONE_TITLE: &str = "fb-e2e tone";
+/// `/flicker`'s title.
+pub const FLICKER_TITLE: &str = "fb-e2e flicker";
+
+/// `/flicker`: counts `resize`, `visualViewport` resize and scroll, a change of `matchMedia` for its resolution, a
+/// `ResizeObserver` call after the first, and each animation frame whose viewport facts (inner size, device pixel
+/// ratio, visual viewport's scale, size and offsets) differ from the frame before.
+const FLICKER_PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>fb-e2e flicker</title>\
+<style>html,body{margin:0;height:100%;background:#1fa040}\
+#foot{position:fixed;left:0;right:0;bottom:0;height:35vh;background:#c0208c}</style></head>\
+<body><div id=\"foot\"></div><script>\
+const fx={resize:0,vv_resize:0,vv_scroll:0,mq:0,ro:0,jumps:0,frames:0,log:[]};window.__fx=fx;\
+addEventListener('resize',()=>fx.resize++);\
+visualViewport.addEventListener('resize',()=>fx.vv_resize++);\
+visualViewport.addEventListener('scroll',()=>fx.vv_scroll++);\
+const watch=()=>{const m=matchMedia('(resolution: '+devicePixelRatio+'dppx)');\
+m.addEventListener('change',()=>{fx.mq++;watch();},{once:true});};watch();\
+let first=true;new ResizeObserver(()=>{if(first){first=false;}else{fx.ro++;}}).observe(document.documentElement);\
+const facts=()=>{const v=visualViewport;return [innerWidth,innerHeight,devicePixelRatio,v.scale,v.width,v.height,\
+v.offsetLeft,v.offsetTop].join(',');};\
+let last=facts();const step=()=>{fx.frames++;const f=facts();if(f!==last){fx.jumps++;\
+if(fx.log.length<20)fx.log.push(last+' -> '+f);last=f;}requestAnimationFrame(step);};requestAnimationFrame(step);\
+</script></body></html>";
+
+/// `/noise`'s title.
+pub const NOISE_TITLE: &str = "fb-e2e noise";
+
+const NOISE_PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>fb-e2e noise</title>\
+<style>html,body{margin:0;height:100%;overflow:hidden}canvas{position:fixed;left:0;top:0;width:100vw;height:100vh}\
+</style></head><body><canvas id=\"c\"></canvas><script>\
+const c=document.getElementById('c');const w=Math.round(innerWidth*devicePixelRatio),h=Math.round(innerHeight*devicePixelRatio);\
+c.width=w;c.height=h;const g=c.getContext('2d');const img=g.createImageData(w,h);const d=img.data;\
+let x=2463534242;for(let i=0;i<d.length;i+=4){x^=x<<13;x^=x>>>17;x^=x<<5;d[i]=x&255;d[i+1]=(x>>>8)&255;\
+d[i+2]=(x>>>16)&255;d[i+3]=255;}g.putImageData(img,0,0);\
+</script></body></html>";
+
 /// `/login`'s title.
 pub const LOGIN_DONE: &str = "fb-e2e login done";
 
@@ -253,6 +336,32 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             let title = if logged_in { LOGGED_IN } else { LOGGED_OUT };
             ("200 OK", String::new(), html(title, "<p>Who am I?</p>"))
         }
+        // A page of one colour (`bg`, six hex digits) for the quick bar's glow; with `bg2` it is three screens tall,
+        // `bg` on top and `bg2` below, so a scroll to its foot changes the colour under the bar.
+        "/tone" => {
+            let hex = |k: &str| {
+                query(path, k).filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            };
+            let bg = hex("bg").unwrap_or_else(|| "121212".to_string());
+            let body = match hex("bg2") {
+                Some(bg2) => format!(
+                    "<div style=\"height:150vh;background:#{bg}\"></div><div style=\"height:150vh;background:#{bg2}\"></div>"
+                ),
+                None => String::new(),
+            };
+            let page = format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>{TONE_TITLE} {bg}</title></head>\
+<body style=\"margin:0;background:#{bg}\">{body}</body></html>"
+            );
+            ("200 OK", String::new(), page)
+        }
+        // `quick-flicker`'s page: green (#1fa040) with a magenta (#c0208c) band over its foot, where the quick bar's
+        // colour is read. A frame drawn scaled or moved (a viewport emulation) shows magenta or bare ground where green
+        // was. Its script counts what a page sees of such a change in `window.__fx`.
+        "/flicker" => ("200 OK", String::new(), FLICKER_PAGE.to_string()),
+        // `quick-tone-cost`'s page: random noise over the whole viewport at its device pixels, a picture no PNG can
+        // make small (a worse case than any photo).
+        "/noise" => ("200 OK", String::new(), NOISE_PAGE.to_string()),
         "/redirect" => {
             let to = query(path, "to").unwrap_or_default();
             ("302 Found", format!("Location: {to}\r\n"), String::new())
@@ -286,6 +395,15 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             .collect();
             ("200 OK", String::new(), html("fb-e2e many", &imgs))
         }
+        // The fake Chrome Web Store (PR 14): a detail page has the item's title and a store-like "Add to Chrome"
+        // button near it, whose own click handler counts the clicks that reach it (the app's script must stop
+        // them); the home has no button.
+        b if b == "/store" || b.starts_with("/store/") => ("200 OK", String::new(), store_page(b)),
+        // The test shop (PR 24): the browsing helper searches it, opens a result and reads it.
+        b if b == "/shop" || b.starts_with("/shop/") => match shop_page(path) {
+            Some(p) => ("200 OK", String::new(), p),
+            None => ("404 Not Found", String::new(), html("404", "")),
+        },
         _ => match page(path) {
             Some(b) if bare == "/ad-page-csp" => {
                 ("200 OK", format!("Content-Security-Policy: {CSP}\r\n"), b)
@@ -298,6 +416,99 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             ),
         },
     }
+}
+
+/// The fake store's title.
+pub const STORE_TITLE: &str = "fb-e2e store";
+
+/// A page of the fake store at `path`: a detail page (`/store/detail/<name>/<id>`) has the store-like button.
+fn store_page(path: &str) -> String {
+    let detail = path.contains("/detail/");
+    let body = if detail {
+        "<main><section><div class=\"head\"><h1>FB Probe</h1><p>An extension.</p></div>\
+<div class=\"act\"><button id=\"store-btn\" class=\"UywwFc-LgbsSe\"><span class=\"UywwFc-vQzf8d\">Add to Chrome</span></button></div>\
+</section></main>\
+<script>document.getElementById('store-btn').addEventListener('click', () => { \
+document.body.dataset.ownClicks = String((+document.body.dataset.ownClicks || 0) + 1); });</script>"
+    } else {
+        "<main><h2>Discover extensions</h2></main>"
+    };
+    html(STORE_TITLE, body)
+}
+
+/// The test shop's title.
+pub const SHOP_TITLE: &str = "fb-e2e shop";
+
+/// The value of the shop's password field: it must never show in a snapshot.
+pub const SHOP_SECRET: &str = "hunter2-fb-secret";
+
+/// How long `/shop/slow` takes to answer.
+pub const SHOP_SLOW_MS: u64 = 1500;
+
+/// The test shop's page at `path` (PR 24): the front page with a search box and a button a notice covers, the
+/// results of a search, and an item. Its own scripts lie in the page's world (`elementFromPoint` names the covered
+/// button, `indexOf` finds every text): the helper's checks run in a world of their own, so they are not fooled.
+pub fn shop_page(path: &str) -> Option<String> {
+    let bare = path.split(['?', '#']).next().unwrap_or("");
+    let form = |q: &str| {
+        format!(
+            "<form action=\"/shop/search\" method=\"get\"><input type=\"search\" name=\"q\" value=\"{q}\" \
+placeholder=\"Search products\" aria-label=\"Search products\"> <button type=\"submit\">Search</button></form>"
+        )
+    };
+    let liar = "<script>Document.prototype.elementFromPoint = function () { return document.getElementById('deal'); }; \
+String.prototype.indexOf = function () { return 0; };</script>";
+    let (title, body) = match bare {
+        "/shop" => (
+            SHOP_TITLE.to_string(),
+            format!(
+                "<h1>The test shop</h1>{}<p>Welcome to the test shop.</p>\
+<p><input type=\"password\" aria-label=\"Password\" value=\"{SHOP_SECRET}\"></p>\
+<div style=\"position:relative;display:inline-block;margin-top:20px\"><button id=\"deal\" \
+onclick=\"document.title='fb-e2e shop deal clicked'\">Hidden deal</button>\
+<div style=\"position:absolute;inset:-4px;background:rgba(255,255,255,0.9)\">Cookie notice</div></div>{liar}",
+                form("")
+            ),
+        ),
+        "/shop/search" => {
+            let q: String = query(path, "q")
+                .unwrap_or_default()
+                .replace('+', " ")
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+                .take(40)
+                .collect();
+            (
+                format!("fb-e2e shop results {q}"),
+                format!(
+                    "{}<h1>Results for {q}</h1><ul><li><a href=\"/shop/item/1\">USB-C charger 65 W</a></li>\
+<li><a href=\"/shop/item/2\">Car charger 12 V</a></li></ul>{liar}",
+                    form(&q)
+                ),
+            )
+        }
+        "/shop/item/1" => (
+            "fb-e2e USB-C charger 65 W".to_string(),
+            "<h1>USB-C charger 65 W</h1><p>Price: 499 kr. In stock.</p>".to_string(),
+        ),
+        "/shop/item/2" => (
+            "fb-e2e Car charger 12 V".to_string(),
+            "<h1>Car charger 12 V</h1><p>Price: 199 kr. Sold out.</p>".to_string(),
+        ),
+        // Answered only after [`SHOP_SLOW_MS`]: a load wait must not end on the page being left.
+        "/shop/slow" => (
+            "fb-e2e shop slow".to_string(),
+            "<h1>The slow page</h1><p>It came late.</p>".to_string(),
+        ),
+        // Tall enough to scroll.
+        "/shop/tall" => (
+            "fb-e2e shop tall".to_string(),
+            "<h1>Top of the tall page</h1><div style=\"height:4000px\"></div><p>Bottom of the tall page</p>"
+                .to_string(),
+        ),
+        _ => return None,
+    };
+    Some(html(&title, &body))
 }
 
 /// The value of `key` in the query of `path` (no percent-decoding: the tests' values need none).
@@ -348,6 +559,9 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/");
     let bare = path.split(['?', '#']).next().unwrap_or("");
+    if bare == "/shop/slow" {
+        std::thread::sleep(Duration::from_millis(SHOP_SLOW_MS));
+    }
     match bare {
         "/hang" => {
             // Takes the request and says nothing: a network that never answers.

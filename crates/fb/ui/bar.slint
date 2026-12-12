@@ -1,10 +1,10 @@
 // The address row (copied from the `WebBar` of Flare's `panel.slint`, adapted): back, forward, reload (stop
 // while a page loads), the address field with the page's security mark, merged with the window's title bar
 // (spec section 13). Enter opens what is typed; Escape puts the page's address back and hands the keys to
-// the page. On a Chrome Web Store detail page, an "Add to Flare Browser" button follows the field (PR 11).
+// the page. The store's own Add button installs (PR 14), so the row has no button of its own for it.
 // The tools (`ToolRow`, PR 11) sit apart at the row's right end, next to the window buttons: the pinned
-// extensions' buttons and the extensions button (PR 9), the shield button (PR 7) with the page's blocked count,
-// the downloads button (PR 6) with a small mark while downloads run, and the terminal button (PR 8).
+// extensions' buttons (PR 9), the downloads button (PR 6) with a small mark while downloads run, the terminal button
+// (PR 8) and the settings cog (PR 28).
 import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 
@@ -22,6 +22,7 @@ component ExtButton inherits Rectangle {
     in property <ExtButtonItem> item;
     callback activated();
     callback hovered(bool);
+    callback context();
     property <bool> over: ta.has-hover;
     changed over => { root.hovered(root.over); }
     width: Px.snap(26px);
@@ -56,6 +57,8 @@ component ExtButton inherits Rectangle {
         clicked => { root.activated(); }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) { root.hovered(false); }
+            // PR 30: a right click opens the toolbar's menu (Unpin, Manage in Settings).
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.context(); }
         }
     }
 }
@@ -68,6 +71,8 @@ export component WebButton inherits Rectangle {
     callback activated();
     // The pointer came onto the button or left it (for its tooltip).
     callback hovered(bool);
+    // A right click on it (PR 30): only the toolbar's tools answer it.
+    callback context();
     property <bool> over: ta.has-hover;
     changed over => { root.hovered(root.over); }
     width: Px.snap(26px);
@@ -95,9 +100,11 @@ export component WebButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.live;
         clicked => { root.activated(); }
-        // A press ends the tooltip (and its wait): the page must not stay covered after a click.
+        // A press ends the tooltip (and its wait): no bubble stays over what the click opens. A right click asks for
+        // the button's menu (PR 30: the toolbar's tools).
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) { root.hovered(false); }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.context(); }
         }
     }
 }
@@ -112,19 +119,12 @@ export component WebBar inherits Rectangle {
     // The page may be bookmarked, and is (the star at the field's end).
     in property <bool> can-star;
     in property <bool> starred;
-    // The page in front is a Chrome Web Store detail page: the "Add to Flare Browser" button shows (PR 11).
-    in property <bool> store-add;
     in-out property <string> draft;
     out property <bool> input-has-focus: input.has-focus;
     // The field's place in the window and its width, for the suggestion list under it.
     out property <length> field-x: field.absolute-position.x;
     out property <length> field-w: field.width;
-    // The "Add to Flare Browser" button's box in the window and the bar's right end, for the e2e's click and its
-    // place check.
-    out property <length> store-btn-x: store-btn.absolute-position.x;
-    out property <length> store-btn-y: store-btn.absolute-position.y;
-    out property <length> store-btn-w: store-btn.width;
-    out property <length> store-btn-h: store-btn.height;
+    // The bar's right end, for the e2e's place check.
     out property <length> bar-right: root.absolute-position.x + root.width;
     callback back();
     callback forward();
@@ -139,11 +139,8 @@ export component WebBar inherits Rectangle {
     callback suggest-move(int);
     callback blurred();
     callback star-clicked();
-    callback store-add-clicked();
     // Nothing draws past the bar's end, under the tools (a narrow window).
     clip: true;
-    // The store button says only "Add" when its full label would leave the field less than 160 px.
-    property <bool> store-short: root.width - (reload-btn.x + reload-btn.width) - Px.snap(8px) * 3 - store-full.preferred-width - Px.snap(20px) < Px.snap(160px);
     public function focus-address() { input.focus(); input.select-all(); }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
@@ -160,6 +157,14 @@ export component WebBar inherits Rectangle {
     }
     init => { root.draft = root.url; }
 
+    // A narrow row keeps the field usable (audit 2026-12-06, 31): Forward goes first, then Reload (Alt+Right and F5
+    // still work), then the star. The field's least width before a button goes.
+    property <length> field-min: 120px;
+    property <bool> show-fwd: root.width - Px.snap(96px) - Px.snap(8px) >= root.field-min;
+    property <bool> show-reload: root.width - Px.snap(68px) - Px.snap(8px) >= root.field-min;
+    out property <bool> folded: !root.show-fwd;
+    out property <bool> reload-shown: root.show-reload;
+
     back-btn := WebButton {
         x: Px.snap(6px);
         y: (parent.height - self.height) / 2;
@@ -171,6 +176,7 @@ export component WebBar inherits Rectangle {
     }
     fwd-btn := WebButton {
         x: back-btn.x + self.width + Px.snap(2px);
+        visible: root.show-fwd;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-right;
         label: "Forward";
@@ -179,7 +185,8 @@ export component WebBar inherits Rectangle {
         hovered(on) => { root.tip(on ? "Forward" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     reload-btn := WebButton {
-        x: fwd-btn.x + self.width + Px.snap(2px);
+        x: (root.show-fwd ? fwd-btn.x : back-btn.x) + self.width + Px.snap(2px);
+        visible: root.show-reload;
         y: (parent.height - self.height) / 2;
         path: root.loading ? Glyphs.close : Glyphs.reload;
         label: root.loading ? "Stop loading" : "Reload";
@@ -187,9 +194,9 @@ export component WebBar inherits Rectangle {
         hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     field := Rectangle {
-        x: reload-btn.x + reload-btn.width + Px.snap(8px);
+        x: (root.show-reload ? reload-btn.x : back-btn.x) + reload-btn.width + Px.snap(8px);
         y: (parent.height - self.height) / 2;
-        width: max(0px, parent.width - self.x - Px.snap(8px) - (root.store-add ? store-btn.width + Px.snap(8px) : 0px));
+        width: max(0px, parent.width - self.x - Px.snap(8px));
         height: Px.snap(26px);
         background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
         border-radius: Theme.radius-row;
@@ -212,7 +219,7 @@ export component WebBar inherits Rectangle {
         }
         FocusScope {
             x: root.security != 0 ? Px.snap(30px) : Px.snap(10px);
-            width: parent.width - self.x - (root.can-star ? Px.snap(34px) : Px.snap(10px));
+            width: parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px));
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {
@@ -272,7 +279,7 @@ export component WebBar inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: Px.snap(22px);
             height: Px.snap(22px);
-            visible: root.can-star;
+            visible: root.can-star && parent.width >= Px.snap(110px);
             border-radius: Theme.radius-button;
             background: sta.has-hover ? Theme.hover : transparent;
             accessible-role: button;
@@ -292,7 +299,7 @@ export component WebBar inherits Rectangle {
                 stroke-line-join: round;
             }
             sta := TouchArea {
-                enabled: root.can-star;
+                enabled: star.visible;
                 clicked => {
                     root.tip("", 0px, 0px, 0px, 0px);
                     root.star-clicked();
@@ -309,155 +316,91 @@ export component WebBar inherits Rectangle {
             background: Theme.accent.with-alpha(0.6);
         }
     }
-    // On a Chrome Web Store detail page (PR 11): installs the page's extension through the usual prompt. It is the
-    // browser's own button, so it works whatever the store's page says ("Switch to Chrome"). Labelled: no tooltip.
-    store-btn := Rectangle {
-        x: field.x + field.width + Px.snap(8px);
-        y: (parent.height - self.height) / 2;
-        width: store-label.preferred-width + Px.snap(20px);
-        height: Px.snap(26px);
-        visible: root.store-add;
-        border-radius: Theme.radius-row;
-        background: store-ta.pressed ? Theme.accent.darker(0.2) : store-ta.has-hover ? Theme.accent.brighter(0.12) : Theme.accent;
-        accessible-role: button;
-        accessible-label: "Add to Flare Browser";
-        accessible-action-default => { root.store-add-clicked(); }
-        // The full label's width, measured even while the short one shows.
-        store-full := Text {
-            visible: false;
-            text: "Add to Flare Browser";
-            font-family: Theme.font-ui;
-            font-size: 12px;
-            font-weight: 600;
-        }
-        store-label := Text {
-            text: root.store-short ? "Add" : "Add to Flare Browser";
-            font-family: Theme.font-ui;
-            font-size: 12px;
-            font-weight: 600;
-            color: #ffffff;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        store-ta := TouchArea {
-            enabled: root.store-add;
-            clicked => { root.store-add-clicked(); }
-        }
-    }
 }
 
-// The tools at the right end of the top row, next to the window buttons (PR 11): the pinned extensions' buttons,
-// the extensions button, the shield, the downloads and the terminal buttons. Its width is what they take.
+// The tools at the right end of the top row, next to the window buttons (PR 11; PR 28): the pinned extensions'
+// buttons, the downloads and the terminal buttons, and the settings cog. Extensions and ad blocking are sections of
+// the settings page since PR 28 (Max, 2026-12-07: "move extensions and ad blocking / tracking into a settings page
+// and have a settings cog icon instead in the title bar"); the shield's blocked count is on that section's head.
+// Its width is what they take.
 export component ToolRow inherits Rectangle {
     // Downloads under way (the button's mark), and how far they are together (below 0: not known).
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
     in property <bool> downloads-open;
-    // Requests the ad blocker blocked on the page in front, whether blocking is on for it, and the shield page.
-    in property <int> shield-count;
-    in property <bool> shield-on: true;
-    in property <bool> shield-open;
-    // The terminal panel is open (PR 8).
+    // The terminal panel is open (PR 8), and its key's name for the tooltip (PR 28: the key can be changed).
     in property <bool> terminal-open;
-    // The extensions' buttons and the extensions page (PR 9).
+    in property <string> terminal-key: "Ctrl+`";
+    // The pinned extensions' buttons (PR 9).
     in property <[ExtButtonItem]> ext-buttons;
-    in property <bool> extensions-open;
+    // The settings page is open (any of its sections).
+    in property <bool> settings-open;
+    // The most pinned extensions' buttons the row may show (a narrow window, audit 2026-12-06, 31); the rest are
+    // left out until the row is wide enough again.
+    in property <int> max-pinned: 1000;
+    out property <int> pinned-shown: min(root.ext-buttons.length, max(0, root.max-pinned));
+    // Downloads and Terminal are pinned (PR 30: a right click unpins them, the settings page's Toolbar section pins
+    // them back). The cog is always there.
+    in property <bool> show-downloads: true;
+    in property <bool> show-terminal: true;
+    // The row's width without the pinned buttons.
+    out property <length> base-w: dl-btn.width + term-btn.width + cog-btn.width
+        + (root.show-downloads ? Px.snap(2px) : 0px) + (root.show-terminal ? Px.snap(2px) : 0px) + Px.snap(4px) * 2;
     // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
     out property <length> ext-row-x: ext-row.absolute-position.x;
     out property <length> ext-row-y: ext-row.absolute-position.y;
-    // Where the extensions button and the terminal button sit in the window, for the e2e's order check.
-    out property <length> ext-btn-x: ext-btn.absolute-position.x;
-    out property <length> term-btn-right: term-btn.absolute-position.x + term-btn.width;
+    // The first fixed button's left end (the downloads button) and the last one's right end (the cog), in the window,
+    // for the e2e's order check; the cog's box, for its click and the added bubble's arrow.
+    out property <length> first-btn-x: dl-btn.absolute-position.x;
+    out property <length> last-btn-right: cog-btn.absolute-position.x + cog-btn.width;
+    out property <length> cog-x: cog-btn.absolute-position.x;
+    out property <length> cog-y: cog-btn.absolute-position.y;
+    out property <length> cog-w: cog-btn.width;
+    out property <length> cog-h: cog-btn.height;
     callback downloads();
-    callback shield();
     callback terminal();
-    callback extensions();
+    callback settings();
     // An extension's button (its place) at its box in the window.
     callback ext-action(int, length, length, length, length);
     callback tip(string, length, length, length, length);
-    width: term-btn.x + term-btn.width + Px.snap(4px);
+    // A right click on a tool (PR 30): 0 Downloads, 1 Terminal, 2 the cog, 100 + i the extension button i; its box.
+    callback tool-menu(int, length, length, length, length);
+    // The Downloads and Terminal buttons' boxes (window coordinates; 0 wide while unpinned), for the e2e.
+    out property <length> dl-x: dl-btn.absolute-position.x;
+    out property <length> dl-y: dl-btn.absolute-position.y;
+    out property <length> dl-w: dl-btn.visible ? dl-btn.width : 0px;
+    out property <length> term-x: term-btn.absolute-position.x;
+    out property <length> term-y: term-btn.absolute-position.y;
+    out property <length> term-w: term-btn.visible ? term-btn.width : 0px;
+    width: cog-btn.x + cog-btn.width + Px.snap(4px);
 
-    // The extensions' buttons, then the extensions button.
+    // The extensions' buttons.
     ext-row := Rectangle {
         x: Px.snap(4px);
         y: (parent.height - Px.snap(26px)) / 2;
-        width: root.ext-buttons.length * Px.snap(28px);
+        width: root.pinned-shown * Px.snap(28px);
         height: Px.snap(26px);
         for b[i] in root.ext-buttons: ExtButton {
             x: i * Px.snap(28px);
             y: 0px;
+            visible: i < root.pinned-shown;
             item: b;
             activated => { root.ext-action(i, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+            context => { root.tool-menu(100 + i, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
             hovered(on) => { root.tip(on ? b.title : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
-        }
-    }
-    ext-btn := WebButton {
-        x: ext-row.x + ext-row.width;
-        y: (parent.height - self.height) / 2;
-        path: Glyphs.puzzle;
-        label: "Extensions";
-        activated => { root.extensions(); }
-        hovered(on) => { root.tip(on ? "Extensions" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
-        if root.extensions-open: Rectangle {
-            y: parent.height - Px.hair() * 2;
-            height: Px.hair() * 2;
-            background: Theme.text.with-alpha(0.35);
-        }
-    }
-    // The shield button: an icon only, so it has a tooltip. The page's blocked count sits on its corner; the icon
-    // dims while blocking is off for the page.
-    shield-btn := WebButton {
-        x: ext-btn.x + ext-btn.width + Px.snap(2px);
-        y: (parent.height - self.height) / 2;
-        path: Glyphs.shield;
-        label: "Ad blocking";
-        opacity: root.shield-on ? 1 : 0.45;
-        activated => { root.shield(); }
-        hovered(on) => { root.tip(on ? "Ad blocking" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
-        if root.shield-open: Rectangle {
-            y: parent.height - Px.hair() * 2;
-            height: Px.hair() * 2;
-            background: Theme.text.with-alpha(0.35);
-        }
-        if root.shield-count > 0 && root.shield-on: Rectangle {
-            x: parent.width - self.width;
-            y: 0px;
-            width: max(Px.snap(12px), badge.preferred-width + Px.snap(4px));
-            height: Px.snap(11px);
-            border-radius: self.height / 2;
-            background: Theme.accent;
-            badge := Text {
-                text: root.shield-count > 99 ? "99+" : root.shield-count;
-                font-family: Theme.font-ui;
-                font-size: 8px;
-                color: #ffffff;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-    }
-    // The terminal button (PR 8): an icon only, so it has a tooltip. Opens and hides the panel, like Ctrl+`.
-    term-btn := WebButton {
-        x: dl-btn.x + dl-btn.width + Px.snap(2px);
-        y: (parent.height - self.height) / 2;
-        path: Glyphs.terminal;
-        label: "Terminal (Ctrl+`)";
-        activated => { root.terminal(); }
-        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
-        if root.terminal-open: Rectangle {
-            y: parent.height - Px.hair() * 2;
-            height: Px.hair() * 2;
-            background: Theme.text.with-alpha(0.35);
         }
     }
     // The downloads button: an icon only, so it has a tooltip. While downloads run, a line under it shows how
     // far they are (a short one when a size is not known).
     dl-btn := WebButton {
-        x: shield-btn.x + shield-btn.width + Px.snap(2px);
+        x: ext-row.x + ext-row.width;
         y: (parent.height - self.height) / 2;
+        width: root.show-downloads ? Px.snap(26px) : 0px;
+        visible: root.show-downloads;
         path: Glyphs.download;
         label: "Downloads";
         activated => { root.downloads(); }
+        context => { root.tool-menu(0, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? "Downloads" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         if root.downloads-open: Rectangle {
             y: parent.height - Px.hair() * 2;
@@ -476,6 +419,38 @@ export component ToolRow inherits Rectangle {
                 height: parent.height;
                 background: Theme.accent;
             }
+        }
+    }
+    // The terminal button (PR 8): an icon only, so it has a tooltip. Opens and hides the panel, like its key.
+    term-btn := WebButton {
+        x: dl-btn.x + dl-btn.width + (root.show-downloads ? Px.snap(2px) : 0px);
+        y: (parent.height - self.height) / 2;
+        width: root.show-terminal ? Px.snap(26px) : 0px;
+        visible: root.show-terminal;
+        path: Glyphs.terminal;
+        label: "Terminal (" + root.terminal-key + ")";
+        activated => { root.terminal(); }
+        context => { root.tool-menu(1, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.terminal-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+    }
+    // The settings cog (PR 28): an icon only, so it has a tooltip. Opens and closes the settings page, like Ctrl+,.
+    cog-btn := WebButton {
+        x: term-btn.x + term-btn.width + (root.show-terminal ? Px.snap(2px) : 0px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.cog;
+        label: "Settings (Ctrl+,)";
+        activated => { root.settings(); }
+        context => { root.tool-menu(2, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.settings-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
         }
     }
 }

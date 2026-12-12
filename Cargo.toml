@@ -4,6 +4,7 @@ members = [
     "crates/fb",
     "crates/fb-adblock",
     "crates/fb-ext",
+    "crates/fb-guard",
     "crates/fb-render",
     "crates/fb-shells",
     "crates/fb-store",
@@ -17,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "LicenseRef-FlareBrowser-Proprietary"
 rust-version = "1.99"
@@ -38,14 +39,13 @@ slint = { version = "=1.18.1", default-features = false, features = ["std", "com
 slint-build = "=1.18.1"
 log = "=0.4.35"
 env_logger = "=0.11.12"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Wdk_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Devices_Display", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_System_StationsAndDesktops", "Wdk_System_Threading"] }
 windows = { version = "=0.62.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
 raw-window-handle = "=0.6.2"
 url = "=2.5.9"
-uuid = { version = "=1.29.3", features = ["v4"] }
 tempfile = "=3.27.0"
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 embed-resource = "=3.0.12"
 # The page engine: the WebView2 COM bindings. Its sys crate links Microsoft's STATIC loader, so no
 # WebView2Loader.dll ships beside FlareBrowser.exe.
@@ -57,6 +57,12 @@ sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
 png = "=0.18.1"
+# JPEG bytes from the engine (the quick bar's page colour, quick_tone.rs) decoded on a worker. The version Slint
+# already pulls in (through image), so no new code ships.
+zune-jpeg = "=0.5.15"
+# A card's markdown read as Slint's StyledText reads it (fb card_body: no link, tag or image the card did not mean).
+# The version Slint already pulls in, default features off as Slint has it.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 # History, bookmarks and downloads (fb-store): SQLite, built from the bundled C source so no system library is
 # needed. Default features off (no statement cache, no wasm build).
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
@@ -69,7 +75,7 @@ adblock = { version = "=0.13.6", default-features = false, features = ["embedded
 ureq = { version = "=3.5.2", default-features = false, features = ["native-tls-no-default"] }
 
 # The terminal panel (plan PR 8), Flare's versions: alacritty_terminal for the emulation, portable-pty over the
-# bundled ConPTY, and the grid painter's text stack (cosmic-text, ttf-parser).
+# bundled ConPTY, and the grid painter's text stack (cosmic-text, skrifa).
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 portable-pty = "=0.9.0"
 anyhow = "=1.0.105"
@@ -77,7 +83,8 @@ regex = "=1.13.2"
 memchr = "=2.8.3"
 base64 = "=0.23.1"
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"] }
-ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"] }
+# The fallback worker's cmap reader: the skrifa Slint already builds (finding 38 of the 2026-12-07 audit).
+skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
 unicode-width = "=0.2.3"
 
 # The bundled SQLite C code is built optimised in the dev profile too, so the unit tests (nextest uses the dev

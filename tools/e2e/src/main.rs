@@ -1,6 +1,12 @@
 //! fb-e2e: the headless end-to-end runner (the pattern of Flare's `tools/e2e`, written new).
 //!
-//! `fb-e2e --exe <path>\FlareBrowser.exe [--list] [--keep] [--real-ext <crx, zip or folder>] [--shots <folder>] [filter ...]`
+//! `fb-e2e --exe <path>\FlareBrowser.exe [--list] [--keep] [--real-ext <crx, zip or folder>] [--shots <folder>]`
+//! `[--old-exe <path>] [--store-id <id>] [filter ...]`
+//!
+//! `--old-exe` is an older build that `ext-upgrade-popup` installs with first (default: `--exe`); `--store-id` makes
+//! it install that extension from the real Chrome Web Store (network, by hand only) instead of the probe fixture.
+//! Scenarios that need the window to take the keys for real (`ext-popup-focus`) run only on a hidden desktop:
+//! `tools/e2e/hidden.ps1` runs the whole runner there, and the app gets `--e2e-focus`.
 //!
 //! Each scenario starts the app with `--e2e` and a throwaway `--user-data-dir`, inside a Job Object of
 //! the runner's with kill-on-close, and talks to it through the e2e hook folder (`<profile>\e2e\`: the
@@ -12,14 +18,26 @@ mod adblock;
 mod downloads;
 mod ext;
 mod ext_install;
+mod frames;
+mod layout;
 mod omni;
 mod pages;
+mod pages_nav;
+mod popup_size;
+mod quick;
+mod quick_flicker;
+mod quick_keys;
 mod server;
 mod session;
+mod settings_cog;
+mod shots;
 mod sleep;
 mod store;
 mod tabs;
 mod term;
+mod term_ready;
+mod tips;
+mod toolbar_pins;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -27,6 +45,8 @@ use std::process::{Child, Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use fb_win::job::Job;
+// Is the process still running? (By PID; one copy for every test, audit 2026-12-07 finding 31.)
+use fb_win::test_proc::alive as pid_alive;
 use serde_json::Value;
 
 use fb_win::names::{
@@ -44,6 +64,8 @@ struct Opts {
     list: bool,
     real_ext: Option<PathBuf>,
     shots: Option<PathBuf>,
+    old_exe: Option<PathBuf>,
+    store_id: Option<String>,
     filters: Vec<String>,
 }
 
@@ -52,6 +74,7 @@ fn parse() -> Result<Opts, String> {
     let (mut keep, mut list, mut filters) = (false, false, Vec::new());
     let mut real_ext = None;
     let mut shots = None;
+    let (mut old_exe, mut store_id) = (None, None);
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -59,6 +82,8 @@ fn parse() -> Result<Opts, String> {
             "--keep" => keep = true,
             "--list" => list = true,
             "--real-ext" => real_ext = it.next().map(PathBuf::from),
+            "--old-exe" => old_exe = it.next().map(PathBuf::from),
+            "--store-id" => store_id = it.next(),
             "--shots" => match it.next() {
                 Some(dir) if !dir.starts_with('-') => shots = Some(PathBuf::from(dir)),
                 _ => return Err("--shots needs a folder".to_string()),
@@ -78,6 +103,8 @@ fn parse() -> Result<Opts, String> {
         list,
         real_ext,
         shots,
+        old_exe,
+        store_id,
         filters,
     })
 }
@@ -90,6 +117,8 @@ enum Needs {
     Nothing,
     /// A real extension given with `--real-ext` (never in CI: it is fetched by hand, never committed).
     RealExt,
+    /// A desktop the person does not see: the window takes the keys for real (`tools/e2e/hidden.ps1`, PR 16).
+    HiddenDesktop,
 }
 
 const SCENARIOS: &[(&str, Scenario, Needs)] = &[
@@ -113,7 +142,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         ext_install::install_store,
         Needs::Nothing,
     ),
-    ("ext-store-add", ext_install::store_add, Needs::Nothing),
+    (
+        "ext-store-button",
+        ext_install::store_button,
+        Needs::Nothing,
+    ),
     (
         "ext-disable-restart",
         ext_install::disable_restart,
@@ -126,6 +159,18 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     (
+        "ext-upgrade-popup",
+        ext_install::upgrade_popup,
+        Needs::Nothing,
+    ),
+    ("ext-popup-size", popup_size::popup_size, Needs::Nothing),
+    (
+        "ext-popup-focus",
+        ext_install::popup_focus,
+        Needs::HiddenDesktop,
+    ),
+    ("pages-tabs", pages_nav::tabs_scenario, Needs::Nothing),
+    (
         "ext-options-reinstall",
         ext_install::options_reinstall,
         Needs::Nothing,
@@ -137,6 +182,25 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ),
     ("tabs-nav", tabs::navigate, Needs::Nothing),
     ("omni-bar", omni::bar, Needs::Nothing),
+    ("omni-first-open", omni::first_open, Needs::Nothing),
+    ("omni-recents", omni::recents, Needs::Nothing),
+    ("sidebar-newtab", tabs::new_tab_row, Needs::Nothing),
+    ("backdrop-blur", quick::backdrop_blur, Needs::Nothing),
+    ("quick-face-look", quick::face_look, Needs::Nothing),
+    ("quick-bar", quick::bar, Needs::Nothing),
+    ("quick-glow", quick::glow, Needs::Nothing),
+    ("quick-flicker", quick_flicker::flicker, Needs::Nothing),
+    ("quick-tone-cost", quick_flicker::cost, Needs::Nothing),
+    ("quick-send", quick::send, Needs::Nothing),
+    ("quick-pick", quick::pick, Needs::Nothing),
+    ("quick-card", quick::card, Needs::Nothing),
+    ("quick-card-click", quick::card_click, Needs::Nothing),
+    (
+        "quick-page-keys",
+        quick_keys::page_keys,
+        Needs::HiddenDesktop,
+    ),
+    ("omni-cover", omni::cover, Needs::Nothing),
     ("tabs-popup", tabs::popup, Needs::Nothing),
     ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
     ("tabs-layout", tabs::layout, Needs::Nothing),
@@ -165,13 +229,41 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-dock", term::dock, Needs::Nothing),
     ("term-detach", term::detach, Needs::Nothing),
     ("term-quit", term::quit, Needs::Nothing),
+    ("term-job", term::job, Needs::Nothing),
     ("term-settings", term::settings, Needs::Nothing),
     ("term-features", term::features, Needs::Nothing),
     ("term-sidebar-slide", term::sidebar_slide, Needs::Nothing),
+    ("term-mouse", term::mouse, Needs::Nothing),
+    ("term-close", term::close, Needs::Nothing),
+    ("term-helper", term::helper, Needs::Nothing),
+    ("term-acts", term::acts, Needs::Nothing),
+    ("term-glow", term::glow_turn, Needs::Nothing),
+    ("term-caret", term::caret_follow, Needs::Nothing),
+    ("settings-cog", settings_cog::cog_page, Needs::Nothing),
+    ("settings-term-key", settings_cog::term_key, Needs::Nothing),
+    (
+        "settings-quick-key",
+        settings_cog::quick_key_row,
+        Needs::Nothing,
+    ),
+    (
+        "settings-term-start",
+        settings_cog::term_start,
+        Needs::Nothing,
+    ),
+    ("term-dock-list", settings_cog::dock_list, Needs::Nothing),
+    ("toolbar-pins", toolbar_pins::pins_scenario, Needs::Nothing),
+    ("term-ai-ready", term_ready::ai_ready, Needs::Nothing),
     ("sleep-levels", sleep::levels, Needs::Nothing),
     ("sleep-download", sleep::download, Needs::Nothing),
     ("sleep-ram", sleep::ram, Needs::Nothing),
     ("page-design", pages::design, Needs::Nothing),
+    ("layout-small", layout::small, Needs::Nothing),
+    ("layout-fit", layout::fit, Needs::Nothing),
+    ("about-slint", layout::about, Needs::Nothing),
+    ("tip-no-grey", tips::no_grey, Needs::Nothing),
+    ("still-late", tips::late, Needs::Nothing),
+    ("still-big", tips::big, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.
@@ -185,6 +277,12 @@ struct Ctx {
     real_ext: Option<PathBuf>,
     /// Where `page-design` writes its shots (`--shots`); None: in the run's throwaway profile.
     shots: Option<PathBuf>,
+    /// The older build `ext-upgrade-popup` installs with (`--old-exe`).
+    old_exe: Option<PathBuf>,
+    /// A real store extension for `ext-upgrade-popup` (`--store-id`, by hand only: it needs the network).
+    store_id: Option<String>,
+    /// The runner is on the e2e's own hidden desktop (`hidden.ps1`), told by the desktop's name.
+    hidden_desktop: bool,
 }
 
 fn main() -> ExitCode {
@@ -229,12 +327,21 @@ fn main() -> ExitCode {
         keep: opts.keep,
         real_ext: opts.real_ext,
         shots: opts.shots,
+        old_exe: opts.old_exe,
+        store_id: opts.store_id,
+        // The same positive test as the app's: a locked screen is not a hidden desktop.
+        hidden_desktop: fb_win::window_park::on_test_desktop(),
     };
     let (mut failed, mut skipped) = (0, 0);
     for (name, run, needs) in &chosen {
         if *needs == Needs::RealExt && ctx.real_ext.is_none() {
             skipped += 1;
             println!("SKIP {name}: needs --real-ext <crx, zip or folder>");
+            continue;
+        }
+        if *needs == Needs::HiddenDesktop && !ctx.hidden_desktop {
+            skipped += 1;
+            println!("SKIP {name}: needs a hidden desktop (tools/e2e/hidden.ps1)");
             continue;
         }
         let t0 = Instant::now();
@@ -306,6 +413,17 @@ impl Run {
         flags: &[OsString],
         profile: tempfile::TempDir,
     ) -> Result<Self, String> {
+        Self::start_exe(ctx, &ctx.exe, url, flags, profile)
+    }
+
+    /// As `start_on`, with another build of the app (`--old-exe`: an older release on the same profile, PR 16).
+    fn start_exe(
+        ctx: &Ctx,
+        exe: &Path,
+        url: &str,
+        flags: &[OsString],
+        profile: tempfile::TempDir,
+    ) -> Result<Self, String> {
         let hook = profile.path().join(fb_win::names::E2E_FOLDER);
         for name in [QUIT_FILE, STATE_FILE, SCRIPT_FILE, CMD_FILE] {
             let file = hook.join(name);
@@ -314,7 +432,7 @@ impl Run {
             }
         }
         let job = Job::kill_on_close().map_err(|e| format!("the runner's job: {e}"))?;
-        let mut command = Command::new(&ctx.exe);
+        let mut command = Command::new(exe);
         command
             .arg("--e2e")
             .arg("--user-data-dir")
@@ -324,11 +442,11 @@ impl Run {
         if !url.is_empty() {
             command.arg(url);
         }
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("the app did not start: {e}"))?;
-        // The app makes no child before its window and engine exist, so it is in the job before any.
-        if let Err(e) = job.assign(child.id()) {
+        let mut child =
+            spawn_suspended(&mut command).map_err(|e| format!("the app did not start: {e}"))?;
+        // Started suspended, it joins the runner's job before it runs a line: its own job (made early in its `main`)
+        // is then always inside the runner's, never the other way round (review of PR 19, 6).
+        if let Err(e) = join_and_resume(&job, &child) {
             // Outside the job nothing would end it: it is ended here, by its own handle (so by PID).
             let _ = child.kill();
             let _ = child.wait();
@@ -342,7 +460,24 @@ impl Run {
             scripts: 0,
         })
     }
+}
 
+/// Starts `command` suspended (`CREATE_SUSPENDED`): it runs once [`join_and_resume`] let it.
+fn spawn_suspended(command: &mut Command) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    command.creation_flags(CREATE_SUSPENDED).spawn()
+}
+
+/// Puts the suspended `child` in `job`, then lets it run.
+fn join_and_resume(job: &Job, child: &std::process::Child) -> Result<(), String> {
+    job.assign(child.id()).map_err(|e| e.to_string())?;
+    fb_win::job::resume_threads(child.id())
+        .map(|_| ())
+        .map_err(|e| format!("it could not be resumed: {e}"))
+}
+
+impl Run {
     /// Takes the profile out of an ended run, to start another run on it. Waits until nothing is left in
     /// the job, so the profile is no longer held.
     fn take_profile(&mut self) -> Result<tempfile::TempDir, String> {
@@ -376,20 +511,21 @@ impl Run {
             .profile
             .as_ref()
             .ok_or("the second launch needs this run's profile, and it was taken")?;
-        let mut child = Command::new(&ctx.exe)
+        let mut command = Command::new(&ctx.exe);
+        command
             .arg("--e2e")
             .arg("--user-data-dir")
             .arg(profile.path())
-            .arg(url)
-            .spawn()
+            .arg(url);
+        let mut child = spawn_suspended(&mut command)
             .map_err(|e| format!("the second launch did not start: {e}"))?;
-        if let Some(job) = &self.job
-            && let Err(e) = job.assign(child.id())
-        {
-            // A short-lived launch may have ended before it could join: its exit code is the answer.
-            if let Ok(Some(status)) = child.try_wait() {
-                return Ok(status.code());
-            }
+        let joined = match &self.job {
+            Some(job) => join_and_resume(job, &child),
+            None => fb_win::job::resume_threads(child.id())
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+        };
+        if let Err(e) = joined {
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!("the second launch could not join the job: {e}"));
@@ -408,6 +544,16 @@ impl Run {
 
     fn profile(&self) -> &Path {
         self.profile.as_ref().map_or(Path::new(""), |p| p.path())
+    }
+
+    /// The app's window, from its state (PR 15's recorder).
+    fn hwnd(&self) -> Result<isize, String> {
+        let s = self.state().ok_or("no state")?;
+        s["hwnd"]
+            .as_i64()
+            .and_then(|h| isize::try_from(h).ok())
+            .filter(|&h| h != 0)
+            .ok_or_else(|| "no window handle in the state".to_string())
     }
 
     fn hook(&self) -> PathBuf {
@@ -785,22 +931,4 @@ fn fail_exit(ctx: &Ctx) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Err("the app did not end within 30 s of a failed start".into())
-}
-
-/// Is the process `pid` still running? (By PID: open it and ask whether it has ended.)
-fn pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-    };
-    // SAFETY: a plain open by id; a null answer means no such process (or none we may see).
-    let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-    if h.is_null() {
-        return false;
-    }
-    // SAFETY: `h` is a live process handle, closed once below.
-    let running = unsafe { WaitForSingleObject(h, 0) } == WAIT_TIMEOUT;
-    // SAFETY: `h` came from OpenProcess above.
-    unsafe { CloseHandle(h) };
-    running
 }

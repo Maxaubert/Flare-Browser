@@ -10,7 +10,6 @@
 //! (`<id>\<version>\manifest.json`, the newest version of each id), so a lost list never makes the start's
 //! sweep delete what is installed.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -57,7 +56,8 @@ pub struct Entry {
     /// The folder's id (32 letters `a` to `p`): the store's id or the manifest key's, else one made at install.
     pub id: String,
     /// The engine's id, once the engine has added it (its pages are `chrome-extension://<engine_id>/`). It
-    /// equals `id` when the manifest has a key; without one the engine takes it from the folder's path.
+    /// equals `id` when the manifest has a key, and every install since PR 31 has one (an unkeyed one gets a
+    /// made key). A copy installed before that has no key: the engine took its id from the folder's path.
     #[serde(default)]
     pub engine_id: Option<String>,
     pub name: String,
@@ -277,14 +277,12 @@ fn read_capped(path: &Path, max: u64) -> Result<Option<String>, String> {
     if meta.len() > max {
         return Err(format!("over {max} bytes"));
     }
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(max + 1).read_to_string(&mut text))
-        .map_err(|e| e.to_string())?;
-    if text.len() as u64 > max {
-        return Err(format!("over {max} bytes"));
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    match fb_guard::read_capped_string(file, max) {
+        Ok(text) => Ok(Some(text)),
+        Err(fb_guard::Capped::TooLarge) => Err(format!("over {max} bytes")),
+        Err(fb_guard::Capped::Io(e)) => Err(e.to_string()),
     }
-    Ok(Some(text))
 }
 
 /// A version as numbers, for ordering (`1.10` is after `1.9`).

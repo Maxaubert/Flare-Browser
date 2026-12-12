@@ -158,6 +158,12 @@ pub enum Cmd {
     ShieldAll,
     /// The shield page's Close.
     ShieldClose,
+    /// The shield page scrolled to its foot, where the About block is (PR 21).
+    ShieldScrollEnd,
+    /// The settings page (Ctrl+,; PR 24): it opens or closes, its "Let AI act in tabs" switch, its Close.
+    Settings,
+    SettingsActions,
+    SettingsClose,
     /// The extensions button (its page opens or closes), and the page's Close.
     Extensions,
     ExtClose,
@@ -172,8 +178,16 @@ pub enum Cmd {
     ExtOptions(usize),
     /// A left click through the window on the extension button at `index` (where the bar draws it).
     ExtAction(usize),
+    /// The pointer moved onto the extension button at `index`, resting there (its tooltip comes), no click (PR 16).
+    ExtHover(usize),
+    /// The toolbar's Back (`"which": "back"`) or Forward button: the code its callback runs (`Shell::go`, then the
+    /// window's acts), not a click (a Slint callback cannot be called from inside a command) (PR 16).
+    NavButton(bool),
     /// A key in the extension popup's view (`"key": "esc"`), through the engine's key path.
     PopupKey(Key),
+    /// A key typed into the window that has the keys, as Windows delivers it (`fb_win::page_key`): only under
+    /// `--e2e-focus` on the hidden desktop, where the page engine's own window can hold the keys.
+    OsKey(Key),
     /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
     TermDock(i32),
     /// The panel's New, a tab's close button, and Hide.
@@ -181,20 +195,40 @@ pub enum Cmd {
     /// The bar's terminal button, through its Slint callback.
     TermButton,
     TermCloseTab(usize),
+    /// A press on a terminal tab's label (`"index"`), through its Slint callback's handler.
+    TermPickTab(usize),
     TermHide,
     /// The terminal's body takes the keys (the person's click on it).
     TermFocus,
-    /// A pointer on the body (`"kind": 0` down, 1 move, 2 up; device pixels from the body's corner).
+    /// A pointer on the body (`"kind": 0` down, 1 move, 2 up; `"button"` 0 left (the default), 1 middle, 2 right,
+    /// -1 none; device pixels from the body's corner; `"ctrl"`, `"shift"`, `"alt"` as the modifier bits 4, 1, 2).
     TermPointer {
         kind: i32,
+        button: i32,
         x: i32,
         y: i32,
-        ctrl: bool,
+        mods: i32,
     },
     /// The panel's find row: open with this text.
     TermFind(String),
     /// A wheel turn on the panel's body, in Slint's units (positive: up, into the scrollback).
-    TermWheel(i32),
+    TermWheel {
+        dy: i32,
+        x: i32,
+        y: i32,
+        mods: i32,
+    },
+    /// Pointer events on the terminal panel's body through its window, as the person's pointer (so the body's
+    /// TouchArea and its Slint wiring run): `"events": [{"ev": "move"|"press"|"release"|"wheel"|"exit", "x", "y",
+    /// "button", "dy"}]`, (x, y) device pixels from the body's corner.
+    TermBody(Vec<BodyEv>),
+    /// A real click (through the window, as the person's pointer) on the terminal panel's close button (PR 18).
+    /// The pointer then leaves the window, unless `"stay": true` (it stays where it clicked, as a person's does).
+    TermCloseClick {
+        stay: bool,
+    },
+    /// The pointer onto the close button (its tooltip shows), or off it with `"off": true`.
+    TermCloseHover(bool),
     /// The detached window's own close (its title bar's X).
     TermCloseWindow,
     /// A key with its modifiers into the panel's key handler (the one its body's key callback calls): `"key"` is
@@ -210,14 +244,170 @@ pub enum Cmd {
     /// The sidebar's collapse button, its slide held at once `ms` into its time (a slide is shorter than a
     /// command's round trip) (PR 11).
     SidebarAt(u32),
-    /// A left click through the window on the address row's "Add to Flare Browser" button, at the middle of the
-    /// box the bar draws it in, so its TouchArea and callback run (PR 11). No click while it is hidden or 0 wide.
-    StoreAdd,
+    /// A left click through the window on the extensions' dialog's yes button ("yes": true) or its Cancel, at the
+    /// middle of the box it is drawn in, so its TouchArea and callback run (PR 14). No click while it is closed.
+    DialogClick(bool),
+    /// Shows or hides the extensions' dialog's details, as its Details button does (audit 2026-12-06, 20: the long
+    /// list on a short page).
+    DialogDetails,
     /// A left click through the window on the extensions page's "Get extensions" button, the same way (PR 11).
     ExtGet,
+    /// A left click through the window at a logical point (`"x"`, `"y"`), whatever is drawn there: its TouchArea and
+    /// callback run as for the person's click, then the pointer leaves the window (review of PR 20). With `"stay":
+    /// true` the pointer stays on the point (review of PR 28: a list closed with the pointer still on its button).
+    /// With `"button": "right"` it is a right click (PR 30: the toolbar's menu).
+    ClickAt {
+        x: i32,
+        y: i32,
+        stay: bool,
+        right: bool,
+    },
+    /// The pointer onto the window's point (x, y), logical pixels, resting there (a tooltip comes), no click: it leaves
+    /// the window first, as `ext-hover` does (PR 23).
+    HoverAt {
+        x: i32,
+        y: i32,
+    },
+    /// Each still of a page is held back `ms` before the shell takes it, as on a slow screen (PR 23; 0: as it comes).
+    StillHold(u64),
+    /// A wheel turn through the window at a logical point (`"dy"` logical pixels, up positive), then the pointer leaves
+    /// the window (review of PR 20).
+    WheelAt {
+        x: i32,
+        y: i32,
+        dy: i32,
+    },
     /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
     /// these). The answer's state has `snapshot` with the size and how many colours the shot has.
     Snapshot(String),
+    /// The settings page's switch "Show when AI works in a page", as its click does (PR 25).
+    SettingsGlow,
+    /// A key with its modifiers pressed through a window, as the person's fingers do (PR 28): the modifier keys go
+    /// down, then the key, then all come up. `"key"` as `ctrl+shift+k`; `"in": "detached"` sends it to the detached
+    /// terminal window (else the main window).
+    Chord {
+        key: String,
+        detached: bool,
+    },
+    /// A left click, or the pointer resting (`"hover": true`), at a logical point of the detached terminal window
+    /// (PR 28: its dock list). `"off": true` takes the pointer out of the window.
+    DetachedPointer {
+        x: i32,
+        y: i32,
+        hover: bool,
+        off: bool,
+    },
+    /// The detached terminal window as Slint draws it, written as a PNG to `path` (PR 28).
+    DetachedSnapshot(String),
+    /// The settings page's "Reset to Ctrl+`" on the terminal's key, as its callback runs (PR 28).
+    TermKeyReset,
+    /// The settings page's "Reset to Ctrl+Space" on the quick message key, as its callback runs.
+    QuickKeyReset,
+    /// The quick message key as Windows hands it to the window in front (its `WM_HOTKEY`, posted to the window:
+    /// `fb_win::front_key`; a real hot key cannot be pressed on the e2e's hidden desktop).
+    FrontKey,
+    /// A click outside the open quick bar by Windows' activation (real focus only): a button held for a moment and the
+    /// main window made the active one (`Ctl::quick_click_outside_e2e`; no real input, which would reach the person's
+    /// desktop).
+    QuickClickOutside,
+    /// The quick message bar's pickers (docs/quick-message.md 2.7): the stand-in a built-in agent starts as under the
+    /// e2e (`"agent"`: `claude`, `codex` or `agy`; `"command"`), never the real tool.
+    QuickAgent {
+        agent: String,
+        command: String,
+    },
+    /// A pointer on the open bar through its window (`"what"`: `agent` the icon, `chip` the model's name, `row` the
+    /// open menu's row `"n"`, `undo` the restart line's Undo, `hover-agent` the pointer over the icon only).
+    QuickClick {
+        what: String,
+        n: usize,
+    },
+    /// The settings page's custom agent, as its fields' callbacks run (each field given: `name`, `letter`,
+    /// `command`, `models` (one per line), `template`; `how`: 0 a start flag, 1 a command in the session), then
+    /// written at once.
+    QuickCustom(serde_json::Value),
+    /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
+    /// when given, its command field's text, as their callbacks run (PR 28).
+    TermStart {
+        index: i32,
+        command: Option<String>,
+    },
+    /// A choice on the settings page's Backgrounds card (`"row"`: `search` or `quick`; `"index"`: 0 off, 1 dim, 2
+    /// blur, 3 both), as its callback runs.
+    Backdrop {
+        quick: bool,
+        index: i32,
+    },
+    /// The faces and the Read all button drawn over the window for a snapshot (`"on"`), the quick message's look
+    /// check (`faces.slint`).
+    FaceLook(bool),
+    /// A helper request for the corner card, through the same path as the pipe's (`"method"`: `card`, `question`,
+    /// `notice`, or `stop` for the stop hook's turn end; `tabs`, a browser action of Claude's that lights the glow
+    /// and ends the send dot's wait; `hello`, `page` (the prompt hook's) and `turn`, through the helper's whole path
+    /// as the pipe's are; `"params"` its parameters).
+    Card {
+        method: String,
+        params: Value,
+    },
+    /// How long the quick message's send dot waits for Claude to start (`"ms"`, for the next dots; 60 s by default).
+    QuickDotWait(u64),
+    /// Windows' animation effects off (`"on"`: true) or on for the window, as the setting would set them at the start.
+    MotionReduce(bool),
+    /// A press on the corner card, through its callbacks (`"what"`: `read-all`, `click` (on the card, not a button),
+    /// `close` (Escape), `act`, `other`, `pick` with `"n"`, `reply`, `other-text` and `link` with `"text"`, `page` for a
+    /// click in the main window, `tap-*` for real clicks: see `Ctl::card_press`).
+    CardPress {
+        what: String,
+        n: usize,
+        text: String,
+    },
+    /// The corner card's window as Slint draws it, written as a PNG to `path`.
+    CardSnapshot(String),
+    /// The quick message bar's window as it goes to the screen (with its alpha and its glow), written as a PNG to
+    /// `path`; with `seen`, also as the screen shows it over the page's colour. With `at` (0 to 1, the bar open and
+    /// still; in thousandths), the open's look that far into it for this shot only (the frames of the open,
+    /// docs/screenshots/quick).
+    QuickSnapshot {
+        path: String,
+        seen: Option<String>,
+        at: Option<u32>,
+    },
+    /// How the screen blends the quick bar's window, for its glow: "srgb", "linear", or none (as Windows says).
+    QuickBlend(Option<String>),
+    /// A picture of the front page with the glow at `level` percent and, when `pointer` is given (CSS px of the
+    /// page), Claude's pointer there with its label, written as a PNG to `path` (PR 25: the look is checked by eye
+    /// from these; the e2e window is off the screen, so the app draws the picture itself from the page's still and
+    /// the same pixels its windows show).
+    GlowShot {
+        path: String,
+        level: u8,
+        pointer: Option<(i32, i32)>,
+    },
+}
+
+/// A chord for [`Cmd::Chord`]: Ctrl, Shift, Alt and the key's name (one character, or `esc`, `space`, `enter`,
+/// `f1` to `f12`), or `None` for a name it does not know.
+pub fn chord_parts(text: &str) -> Option<(bool, bool, bool, String)> {
+    let (mut ctrl, mut shift, mut alt) = (false, false, false);
+    let mut key = None;
+    for part in text.split('+') {
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" => ctrl = true,
+            "shift" => shift = true,
+            "alt" => alt = true,
+            _ if key.is_some() => return None,
+            p => key = Some(p.to_string()),
+        }
+    }
+    // A lone "+" splits into empties: not a chord.
+    let key = key.filter(|k| !k.is_empty())?;
+    let known = key.chars().count() == 1
+        || matches!(key.as_str(), "esc" | "space" | "enter")
+        || key
+            .strip_prefix('f')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=12).contains(&n));
+    known.then_some((ctrl, shift, alt, key))
 }
 
 /// Reads a key as the runner names it: modifiers and a key joined by `+` (`ctrl+t`, `alt+left`, `f5`).
@@ -235,7 +425,9 @@ pub fn parse_key(text: &str) -> Option<Key> {
             "pgdn" => k.vk = vk::NEXT,
             "esc" => k.vk = vk::ESCAPE,
             "enter" => k.vk = vk::RETURN,
+            "space" => k.vk = vk::SPACE,
             "`" | "backtick" => k.vk = vk::OEM_3,
+            "comma" => k.vk = vk::OEM_COMMA,
             f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok() => {
                 let n: u32 = f[1..].parse().ok()?;
                 if !(1..=12).contains(&n) {
@@ -254,6 +446,63 @@ pub fn parse_key(text: &str) -> Option<Key> {
         }
     }
     (k.vk != 0).then_some(k)
+}
+
+/// One pointer event of [`Cmd::TermBody`]: (x, y) device pixels from the body's corner; `button` 0 left, 1 middle,
+/// 2 right; `dy` logical pixels of wheel (up positive).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyEv {
+    Move {
+        x: i32,
+        y: i32,
+    },
+    Press {
+        x: i32,
+        y: i32,
+        button: i32,
+    },
+    Release {
+        x: i32,
+        y: i32,
+        button: i32,
+    },
+    Wheel {
+        x: i32,
+        y: i32,
+        dy: i32,
+    },
+    /// The pointer leaves the window (Slint ends a grab with a cancel).
+    Exit,
+}
+
+fn body_ev(v: &serde_json::Value) -> Option<BodyEv> {
+    let x = v["x"].as_f64().unwrap_or(0.0) as i32;
+    let y = v["y"].as_f64().unwrap_or(0.0) as i32;
+    let button = || {
+        i32::try_from(v["button"].as_i64().unwrap_or(0))
+            .ok()
+            .filter(|b| (0..=2).contains(b))
+    };
+    Some(match v["ev"].as_str()? {
+        "move" => BodyEv::Move { x, y },
+        "press" => BodyEv::Press {
+            x,
+            y,
+            button: button()?,
+        },
+        "release" => BodyEv::Release {
+            x,
+            y,
+            button: button()?,
+        },
+        "wheel" => BodyEv::Wheel {
+            x,
+            y,
+            dy: i32::try_from(v["dy"].as_i64()?).ok()?,
+        },
+        "exit" => BodyEv::Exit,
+        _ => return None,
+    })
 }
 
 /// Reads a `cmd.json` request: its id and what to do.
@@ -295,7 +544,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "type-here" => Cmd::TypeHere(v["text"].as_str()?.to_string()),
         "press" => {
             let key = v["key"].as_str()?;
-            if !matches!(key, "down" | "up" | "enter" | "escape") {
+            if !matches!(key, "down" | "up" | "home" | "end" | "enter" | "escape") {
                 return None;
             }
             Cmd::Press(key.to_string())
@@ -328,6 +577,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "shield-site" => Cmd::ShieldSite,
         "shield-all" => Cmd::ShieldAll,
         "shield-close" => Cmd::ShieldClose,
+        "shield-scroll-end" => Cmd::ShieldScrollEnd,
+        "settings" => Cmd::Settings,
+        "settings-actions" => Cmd::SettingsActions,
+        "settings-close" => Cmd::SettingsClose,
         "extensions" => Cmd::Extensions,
         "ext-close" => Cmd::ExtClose,
         "ext-install" => Cmd::ExtInstall(v["text"].as_str()?.to_string()),
@@ -337,7 +590,14 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "ext-remove" => Cmd::ExtRemove(index("index")?),
         "ext-options" => Cmd::ExtOptions(index("index")?),
         "ext-action" => Cmd::ExtAction(index("index")?),
+        "ext-hover" => Cmd::ExtHover(index("index")?),
+        "nav-button" => Cmd::NavButton(match v["which"].as_str()? {
+            "back" => true,
+            "forward" => false,
+            _ => return None,
+        }),
         "popup-key" => Cmd::PopupKey(parse_key(v["key"].as_str()?)?),
+        "os-key" => Cmd::OsKey(parse_key(v["key"].as_str()?)?),
         "term-dock" => Cmd::TermDock(match v["place"].as_str()? {
             "right" => 0,
             "bottom" => 1,
@@ -348,18 +608,41 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "term-new-tab" => Cmd::TermNewTab,
         "term-button" => Cmd::TermButton,
         "term-close-tab" => Cmd::TermCloseTab(index("index")?),
+        "term-pick-tab" => Cmd::TermPickTab(index("index")?),
         "term-hide" => Cmd::TermHide,
         "term-focus" => Cmd::TermFocus,
         "term-pointer" => Cmd::TermPointer {
             kind: i32::try_from(v["kind"].as_i64()?)
                 .ok()
                 .filter(|k| (0..=2).contains(k))?,
+            button: match &v["button"] {
+                serde_json::Value::Null => 0,
+                b => i32::try_from(b.as_i64()?)
+                    .ok()
+                    .filter(|b| (-1..=2).contains(b))?,
+            },
             x: v["x"].as_f64()? as i32,
             y: v["y"].as_f64()? as i32,
-            ctrl: v["ctrl"].as_bool().unwrap_or(false),
+            mods: mods_of(&v),
         },
         "term-find" => Cmd::TermFind(v["text"].as_str()?.to_string()),
-        "term-wheel" => Cmd::TermWheel(i32::try_from(v["dy"].as_i64()?).ok()?),
+        "term-wheel" => Cmd::TermWheel {
+            dy: i32::try_from(v["dy"].as_i64()?).ok()?,
+            x: v["x"].as_f64().unwrap_or(0.0) as i32,
+            y: v["y"].as_f64().unwrap_or(0.0) as i32,
+            mods: mods_of(&v),
+        },
+        "term-body" => Cmd::TermBody(
+            v["events"]
+                .as_array()?
+                .iter()
+                .map(body_ev)
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        "term-close-click" => Cmd::TermCloseClick {
+            stay: v["stay"].as_bool().unwrap_or(false),
+        },
+        "term-close-hover" => Cmd::TermCloseHover(!v["off"].as_bool().unwrap_or(false)),
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {
             text: v["key"]
@@ -375,12 +658,123 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             ms => Some(u32::try_from(ms.as_u64()?).ok()?),
         }),
         "sidebar-at" => Cmd::SidebarAt(u32::try_from(v["ms"].as_u64()?).ok()?),
-        "store-add" => Cmd::StoreAdd,
+        "dialog-click" => Cmd::DialogClick(v["yes"].as_bool()?),
         "ext-get" => Cmd::ExtGet,
+        "dialog-details" => Cmd::DialogDetails,
+        "click-at" => Cmd::ClickAt {
+            x: i32::try_from(v["x"].as_i64()?).ok()?,
+            y: i32::try_from(v["y"].as_i64()?).ok()?,
+            stay: v["stay"].as_bool().unwrap_or(false),
+            right: v["button"].as_str() == Some("right"),
+        },
+        "hover-at" => Cmd::HoverAt {
+            x: i32::try_from(v["x"].as_i64()?).ok()?,
+            y: i32::try_from(v["y"].as_i64()?).ok()?,
+        },
+        "still-hold" => Cmd::StillHold(v["ms"].as_u64()?),
+        "wheel-at" => Cmd::WheelAt {
+            x: i32::try_from(v["x"].as_i64()?).ok()?,
+            y: i32::try_from(v["y"].as_i64()?).ok()?,
+            dy: i32::try_from(v["dy"].as_i64()?).ok()?,
+        },
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
+        "settings-glow" => Cmd::SettingsGlow,
+        "chord" => Cmd::Chord {
+            key: v["key"]
+                .as_str()
+                .filter(|k| chord_parts(k).is_some())?
+                .to_string(),
+            detached: v["in"].as_str() == Some("detached"),
+        },
+        "detached-snapshot" => Cmd::DetachedSnapshot(v["path"].as_str()?.to_string()),
+        "term-key-reset" => Cmd::TermKeyReset,
+        "quick-key-reset" => Cmd::QuickKeyReset,
+        "front-key" => Cmd::FrontKey,
+        "quick-click-outside" => Cmd::QuickClickOutside,
+        "quick-agent-cmd" => Cmd::QuickAgent {
+            agent: v["agent"]
+                .as_str()
+                .filter(|a| matches!(*a, "claude" | "codex" | "agy"))?
+                .to_string(),
+            command: v["command"].as_str()?.to_string(),
+        },
+        "quick-click" => Cmd::QuickClick {
+            what: v["what"]
+                .as_str()
+                .filter(|w| matches!(*w, "agent" | "chip" | "row" | "undo" | "hover-agent"))?
+                .to_string(),
+            n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
+        },
+        "quick-custom" => Cmd::QuickCustom(v.clone()),
+        "term-start" => Cmd::TermStart {
+            index: i32::try_from(v["index"].as_i64()?)
+                .ok()
+                .filter(|i| (0..=4).contains(i))?,
+            command: v["command"].as_str().map(str::to_string),
+        },
+        "backdrop" => Cmd::Backdrop {
+            quick: match v["row"].as_str()? {
+                "search" => false,
+                "quick" => true,
+                _ => return None,
+            },
+            index: i32::try_from(v["index"].as_i64()?)
+                .ok()
+                .filter(|i| (0..=3).contains(i))?,
+        },
+        "face-look" => Cmd::FaceLook(v["on"].as_bool()?),
+        "card" => Cmd::Card {
+            method: match v["method"].as_str()? {
+                m @ ("card" | "question" | "notice" | "stop" | "tabs" | "hello" | "page"
+                | "turn") => m.to_string(),
+                _ => return None,
+            },
+            params: v["params"].clone(),
+        },
+        "quick-dot-wait" => Cmd::QuickDotWait(v["ms"].as_u64().filter(|&n| n > 0)?),
+        "motion-reduce" => Cmd::MotionReduce(v["on"].as_bool()?),
+        "card-press" => Cmd::CardPress {
+            what: v["what"].as_str()?.to_string(),
+            n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
+            text: v["text"].as_str().unwrap_or_default().to_string(),
+        },
+        "card-snapshot" => Cmd::CardSnapshot(v["path"].as_str()?.to_string()),
+        "quick-snapshot" => Cmd::QuickSnapshot {
+            path: v["path"].as_str()?.to_string(),
+            seen: v["seen"].as_str().map(str::to_string),
+            at: v["at"]
+                .as_f64()
+                .map(|t| (t.clamp(0.0, 1.0) * 1000.0).round() as u32),
+        },
+        "quick-blend" => Cmd::QuickBlend(v["blend"].as_str().map(str::to_string)),
+        "detached-pointer" => Cmd::DetachedPointer {
+            x: i32::try_from(v["x"].as_i64().unwrap_or(0)).ok()?,
+            y: i32::try_from(v["y"].as_i64().unwrap_or(0)).ok()?,
+            hover: v["hover"].as_bool().unwrap_or(false),
+            off: v["off"].as_bool().unwrap_or(false),
+        },
+        "glow-shot" => Cmd::GlowShot {
+            path: v["path"].as_str()?.to_string(),
+            level: u8::try_from(v["level"].as_u64()?)
+                .ok()
+                .filter(|l| *l <= 100)?,
+            pointer: match &v["pointer"] {
+                Value::Null => None,
+                p => Some((
+                    i32::try_from(p[0].as_i64()?).ok()?,
+                    i32::try_from(p[1].as_i64()?).ok()?,
+                )),
+            },
+        },
         _ => return None,
     };
     Some((id, cmd))
+}
+
+/// The modifier bits of a pointer or wheel command: `"shift"` 1, `"alt"` 2, `"ctrl"` 4.
+fn mods_of(v: &serde_json::Value) -> i32 {
+    let on = |k: &str| v[k].as_bool().unwrap_or(false);
+    i32::from(on("shift")) | (i32::from(on("alt")) << 1) | (i32::from(on("ctrl")) << 2)
 }
 
 /// The largest request file read (a script or a command): a bigger one is dropped unread.
@@ -438,8 +832,19 @@ impl Hook {
     pub fn write(&self, state: &Value) {
         let tmp = self.dir.join("state.json.tmp");
         let text = serde_json::to_string_pretty(state).unwrap_or_default();
-        let done = std::fs::write(&tmp, text)
-            .and_then(|()| std::fs::rename(&tmp, self.dir.join(STATE_FILE)));
+        // The runner may hold the file open for a moment as it reads it: the swap is tried again a few times, or
+        // the last state would stay unwritten until something else changes.
+        let mut done = Ok(());
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            done = std::fs::write(&tmp, &text)
+                .and_then(|()| std::fs::rename(&tmp, self.dir.join(STATE_FILE)));
+            if done.is_ok() {
+                break;
+            }
+        }
         if let Err(e) = done {
             log::warn!("e2e: the state could not be written: {e}");
         }
@@ -486,6 +891,27 @@ pub struct Park {
     pub problems: Vec<String>,
 }
 
+/// The extensions' dialog as the e2e reads it (PR 14).
+fn dialog_json(d: Option<&crate::extensions::DialogView>) -> Value {
+    use crate::extensions::DialogView;
+    match d {
+        None => Value::Null,
+        Some(DialogView::Getting) => json!({"mode": "getting"}),
+        Some(DialogView::Prompt(p)) => json!({
+            "mode": "prompt",
+            "id": p.id,
+            "name": p.name,
+            "version": p.version,
+            "warnings": p.warnings,
+            "replaces": p.replaces,
+        }),
+        Some(DialogView::Remove { id, name, .. }) => {
+            json!({"mode": "remove", "id": id, "name": name})
+        }
+        Some(DialogView::Failed(why)) => json!({"mode": "failed", "error": why}),
+    }
+}
+
 fn probe_json(probe: Option<&ControllerProbe>) -> Value {
     json!(probe.map(|p| {
         json!({
@@ -515,11 +941,17 @@ fn page_json(page: &PageState) -> Value {
 /// the sidebar's width and the last command done.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiFacts {
+    /// The toolbar popup's frame window as the system has it (PR 17), or null when none shows.
+    pub popup_frame: Value,
     /// The address field's text and whether it holds the keys.
     pub address: String,
     pub address_focused: bool,
-    /// The page area as Slint lays it out (device pixels).
+    /// The page's view as Slint lays it out (device pixels): the page area less the resize band.
     pub page_rect: (i32, i32, i32, i32),
+    /// The resize band and whether the page's view covers it (audit 2026-12-06, 4).
+    pub edges: Value,
+    /// The processes in the app's own job (audit 2026-12-06, 2), or null without one.
+    pub app_job: Value,
     /// The sidebar's width (device pixels).
     pub sidebar_w: i32,
     /// The window's client size (device pixels).
@@ -544,9 +976,14 @@ pub struct UiFacts {
     pub shield_count: i32,
     /// The shield page's line about the lists (its status, with the last check's trouble).
     pub shield_lists: String,
+    /// The shield page's About line (PR 21).
+    pub shield_about: String,
     /// The extensions page is drawn, and it holds the keys.
     pub extensions_shown: bool,
     pub extensions_focused: bool,
+    /// The settings page is drawn, and it holds the keys (PR 24).
+    pub settings_shown: bool,
+    pub settings_focused: bool,
     /// Where the first extension button sits (logical pixels, window coordinates).
     pub ext_row: (f32, f32),
     /// The sidebar slides now, and its width now (logical pixels) (PR 11).
@@ -560,13 +997,32 @@ pub struct UiFacts {
     /// The tools' left end (the extensions button), their right end (the terminal button) and where the window
     /// buttons start (logical pixels, window coordinates) (PR 11).
     pub tools: (f32, f32, f32),
-    /// The address row shows "Add to Flare Browser" (PR 11).
-    pub store_add: bool,
-    /// The Add button's box and the address row's right end, and the "Get extensions" button's box (logical
-    /// pixels, window coordinates; x, y, width, height) (PR 11).
-    pub store_btn: [f32; 4],
+    /// The extension buttons' row (its left end and top) and the address field's left end, logical pixels (PR 23:
+    /// the e2e rests the pointer on each icon of the top row).
+    pub tool_row: (f32, f32, f32),
+    /// The box the tooltip asked for belongs to (logical pixels), while one is asked for (PR 23).
+    pub tip_box: Option<[f32; 4]>,
+    /// The extensions' dialog (PR 14): drawn, it holds the keys, its yes and Cancel buttons' boxes, and the added
+    /// bubble is drawn (logical pixels, window coordinates; x, y, width, height).
+    pub dialog_drawn: bool,
+    pub dialog_focused: bool,
+    pub dialog_yes: [f32; 4],
+    pub dialog_no: [f32; 4],
+    pub bubble_drawn: bool,
+    /// The address row's right end, and the "Get extensions" button's box (PR 11).
     pub bar_right: f32,
     pub ext_get_btn: [f32; 4],
+    /// The toolbar's tooltip: shown, and the text asked for (none: no rest under way) (PR 16).
+    pub tip: (bool, Option<String>),
+    /// The tooltip's own window (PR 23, `tip_window.rs`) as the system has it, or null when none shows.
+    pub tip_window: Value,
+    /// The tooltip's window shows and its bubble reaches over the page area (PR 23: the page stays live under it).
+    pub tip_over_page: bool,
+    /// The page area's click guard (`click_guard.rs`) as the system has it, or null when none shows.
+    pub click_guard: Value,
+    /// The glow around the page while Claude works and Claude's pointer (PR 25, `glow.rs`): the model and the
+    /// windows.
+    pub glow: Value,
     /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
     /// (1: fully shown), its box and its first row's top (logical pixels, window coordinates).
     pub omni_drawn: bool,
@@ -575,6 +1031,9 @@ pub struct UiFacts {
     pub omni_shown: f32,
     pub omni_box: [f32; 4],
     pub omni_rows_y: f32,
+    /// Where the window's parts sit (logical pixels), for the small-window layout check (audit 2026-12-06):
+    /// `LayoutFacts` as a JSON object, or null.
+    pub layout: Value,
     /// The id of the last command done.
     pub cmd_done: u64,
 }
@@ -584,6 +1043,7 @@ fn phase_word(p: Phase) -> &'static str {
         Phase::Hidden => "hidden",
         Phase::Live => "live",
         Phase::Capturing(_) => "capturing",
+        Phase::Covering(_) => "covering",
         Phase::Still => "still",
     }
 }
@@ -614,6 +1074,13 @@ pub fn tabs_json(shell: &Shell) -> Value {
                 v["audio"] = json!(shell.playing(&t.id));
                 v["guard"] = json!(shell.sleep_guard(&t.id).map(|g| g.word()));
                 v["probe"] = probe_json(web.probe(&t.id).as_ref());
+                // The browser's own page the tab shows (2026-12-12: pages open as tabs), else null.
+                if let Some(app) = shell.app_page_of(&t.id) {
+                    v["app_page"] = json!(app.title());
+                    v["title"] = json!(app.title());
+                } else {
+                    v["app_page"] = Value::Null;
+                }
                 v
             })
             .collect(),
@@ -677,6 +1144,7 @@ pub fn records_json(shell: &Shell) -> Value {
             "bookmarked": s.bookmarked,
         })).collect::<Vec<_>>(),
         "suggest_selected": r.suggest_selected,
+        "suggest_recent": r.recent_rows,
         "tab_hits": r.tab_hits.iter().map(|t| json!({
             "id": t.id,
             "url": t.url,
@@ -685,6 +1153,7 @@ pub fn records_json(shell: &Shell) -> Value {
         "history": r.history.as_ref().map(|h| json!({
             "query": h.query,
             "loaded": h.loaded,
+            "error": h.error,
             "entries": h.entries.iter().map(|e| json!({
                 "url": e.url,
                 "title": e.title,
@@ -741,7 +1210,8 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
             "received": i.received,
             "total": i.total,
             "running": i.engine.is_some(),
-            "text": crate::downloads::status_text(i),
+            "text": d.text_of(i),
+            "gone": d.is_gone(i.id),
         })).collect::<Vec<_>>(),
     })
 }
@@ -763,6 +1233,7 @@ pub fn adblock_json(shell: &Shell, ui: &UiFacts) -> Value {
         "focused": ui.shield_focused,
         "button_count": ui.shield_count,
         "lists_line": ui.shield_lists,
+        "about": ui.shield_about,
         "blocked": shell.tabs().tabs().iter()
             .map(|t| shell.page_of(&t.id).map_or(0, |p| p.blocked))
             .collect::<Vec<_>>(),
@@ -801,12 +1272,23 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         "busy": x.busy(),
         "message": x.message().map(|(err, text)| json!({"error": err, "text": text})),
         "prompt": x.prompt().map(|p| json!({
+            "id": p.id,
             "name": p.name,
             "version": p.version,
+            "warnings": p.warnings,
             "permissions": p.permissions,
             "signed": p.signed,
             "replaces": p.replaces,
+            "icon": p.icon.as_ref().map(|i| i.to_string_lossy().into_owned()),
         })),
+        "dialog": dialog_json(x.dialog().as_ref()),
+        "dialog_drawn": ui.dialog_drawn,
+        "dialog_focused": ui.dialog_focused,
+        "dialog_yes": ui.dialog_yes,
+        "dialog_no": ui.dialog_no,
+        "bubble": shell.view().ext_bubble,
+        "bubble_drawn": ui.bubble_drawn,
+        "stages": x.stages(),
         "buttons": x.buttons().iter().map(|b| json!({
             "id": b.id,
             "title": b.title,
@@ -817,8 +1299,7 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
         "scale": ui.scale,
         "store_on": shell.store().is_some(),
         "store_page": shell.store_page(),
-        "store_add_shown": ui.store_add,
-        "store_btn": ui.store_btn,
+        "store_bridged": shell.store_bridged(),
         "bar_right": ui.bar_right,
         "get_btn": ui.ext_get_btn,
         "popup": popup.map(|(tab, id, a)| json!({
@@ -826,8 +1307,23 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
             "id": id,
             "anchor": [a.x, a.y, a.w, a.h],
             "page": page_json(shell.popup()),
+            // PR 17: the size its page said (CSS pixels, device pixels per CSS pixel), its box, zoom, and whether it
+            // shows yet.
+            "fit": shell.popup_fit().map(|f| json!({
+                "wish": f.wish.map(|(w, h, d)| json!([w, h, f64::from(d) / 1000.0])),
+                "rect": [f.place.rect.x, f.place.rect.y, f.place.rect.w, f.place.rect.h],
+                "zoom": f.place.zoom,
+                "shown": f.shown,
+                "loaded": f.loaded,
+            })),
         })),
+        // PR 17: the frame the window draws around the shown popup (rounded corners, border, shadow).
+        "popup_frame": ui.popup_frame,
         "popup_probe": probe_json(popup_probe.as_ref()),
+        // Each open and close of the toolbar popup with its reason (PR 16).
+        "popup_log": shell.popup_log(),
+        "tip_over_page": ui.tip_over_page,
+        "tip": {"shown": ui.tip.0, "want": ui.tip.1, "box": ui.tip_box, "window": ui.tip_window},
     })
 }
 
@@ -850,6 +1346,14 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["active"] = json!(shell.active());
     v["active_index"] = json!(shell.active().and_then(|a| shell.tabs().index_of(a)));
     v["mru"] = json!(shell.tabs().mru());
+    // The shows and hides of the tabs' views, in order (PR 14: no other tab shows on the way to a new one).
+    v["shown_log"] = json!(
+        shell
+            .shown_log()
+            .iter()
+            .map(|(n, tab, on)| json!([n, tab, on]))
+            .collect::<Vec<_>>()
+    );
     v["walking"] = json!(shell.walking());
     v["controllers"] = json!(web.controllers());
     let sc = shell.sleep_config();
@@ -884,6 +1388,9 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "ext_x": ui.tools.0,
         "right": ui.tools.1,
         "window_buttons_x": ui.tools.2,
+        "row_x": ui.tool_row.0,
+        "row_y": ui.tool_row.1,
+        "field_x": ui.tool_row.2,
     });
     let (still, _) = shell.still();
     v["overlay"] = json!({
@@ -893,15 +1400,27 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
         "menu_shown": ui.menu_shown,
         "still_shown": ui.still_shown,
         "still_picture": ui.still_picture,
+        "hides": shell.hide_log().iter().map(|(ms, how)| json!([ms, how])).collect::<Vec<_>>(),
+        // PR 23: how long the last stills took (ms from the ask, bytes or null when the engine gave none).
+        "still_times": shell.still_times().iter().map(|(ms, b)| json!([ms, b])).collect::<Vec<_>>(),
+        // The last still asked for (its token, null before the first): a tooltip asks for none.
+        "still_ask": shell.last_still_ask(),
+        // The click guard over the page area while the view waits for its still (null when none).
+        "click_guard": ui.click_guard,
     });
+    v["glow"] = ui.glow.clone();
     v["ui"] = json!({
         "address": ui.address,
         "address_focused": ui.address_focused,
         "page_rect": [ui.page_rect.0, ui.page_rect.1, ui.page_rect.2, ui.page_rect.3],
+        "edges": ui.edges,
+        "app_job": ui.app_job,
         "window": [ui.window.0, ui.window.1],
         "scale": ui.scale,
     });
     let view = shell.view();
+    // The internal page up over the tab's page, by its label (PR 16), or null.
+    v["internal_page"] = json!(shell.internal_page().map(crate::shell::InternalPage::label));
     v["bar"] = json!({
         "address": view.address,
         "security": view.security.word(),
@@ -928,6 +1447,12 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["downloads"] = downloads_json(shell, ui);
     v["adblock"] = adblock_json(shell, ui);
     v["extensions"] = extensions_json(shell, ui);
+    v["settings"] = json!({
+        "open": shell.view().settings_open,
+        "shown": ui.settings_shown,
+        "focused": ui.settings_focused,
+    });
+    v["layout"] = ui.layout.clone();
     v["cmd_done"] = json!(ui.cmd_done);
     v
 }
@@ -1048,6 +1573,10 @@ mod tests {
             Some(Key::new(vk::KEY_1, true, false, false))
         );
         assert_eq!(parse_key("ctrl+pgdn").map(|k| k.vk), Some(vk::NEXT));
+        assert_eq!(
+            parse_key("ctrl+space"),
+            Some(Key::new(vk::SPACE, true, false, false))
+        );
         for bad in ["", "ctrl", "ctrl+", "f13", "ctrl+%", "banana"] {
             assert_eq!(parse_key(bad), None, "{bad}");
         }
@@ -1093,11 +1622,72 @@ mod tests {
                 5,
                 Cmd::TermPointer {
                     kind: 1,
+                    button: 0,
                     x: 10,
                     y: 4,
-                    ctrl: false
+                    mods: 0
                 }
             ))
+        );
+        assert_eq!(
+            parse_cmd(
+                r#"{"id":5,"do":"term-pointer","kind":0,"button":2,"x":1,"y":2,"shift":true,"ctrl":true}"#
+            ),
+            Some((
+                5,
+                Cmd::TermPointer {
+                    kind: 0,
+                    button: 2,
+                    x: 1,
+                    y: 2,
+                    mods: 5
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-pointer","kind":0,"button":3,"x":1,"y":2}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-wheel","dy":-60,"x":7,"y":9,"alt":true}"#),
+            Some((
+                5,
+                Cmd::TermWheel {
+                    dy: -60,
+                    x: 7,
+                    y: 9,
+                    mods: 2
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(
+                r#"{"id":5,"do":"term-body","events":[{"ev":"press","x":3,"y":4,"button":2},{"ev":"exit"},{"ev":"wheel","dy":-60}]}"#
+            ),
+            Some((
+                5,
+                Cmd::TermBody(vec![
+                    BodyEv::Press {
+                        x: 3,
+                        y: 4,
+                        button: 2
+                    },
+                    BodyEv::Exit,
+                    BodyEv::Wheel {
+                        x: 0,
+                        y: 0,
+                        dy: -60
+                    },
+                ])
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-body","events":[{"ev":"jump"}]}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"term-close-hover","off":true}"#),
+            Some((5, Cmd::TermCloseHover(false)))
         );
         assert_eq!(
             parse_cmd(r#"{"id":6,"do":"term-pointer","kind":7,"x":1,"y":1}"#),
@@ -1107,16 +1697,73 @@ mod tests {
             parse_cmd(r#"{"id":7,"do":"term-close-tab","index":0}"#),
             Some((7, Cmd::TermCloseTab(0)))
         );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"term-pick-tab","index":1}"#),
+            Some((7, Cmd::TermPickTab(1)))
+        );
         for (word, cmd) in [
             ("term-new-tab", Cmd::TermNewTab),
             ("term-button", Cmd::TermButton),
             ("term-hide", Cmd::TermHide),
             ("term-focus", Cmd::TermFocus),
             ("term-close-window", Cmd::TermCloseWindow),
+            ("term-close-click", Cmd::TermCloseClick { stay: false }),
+            ("term-close-hover", Cmd::TermCloseHover(true)),
         ] {
             let text = format!(r#"{{"id":8,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((8, cmd)));
         }
+    }
+
+    #[test]
+    fn the_point_commands_need_their_point() {
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":-4}"#),
+            Some((
+                3,
+                Cmd::ClickAt {
+                    x: 10,
+                    y: -4,
+                    stay: false,
+                    right: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"click-at","x":10,"y":4,"stay":true,"button":"right"}"#),
+            Some((
+                3,
+                Cmd::ClickAt {
+                    x: 10,
+                    y: 4,
+                    stay: true,
+                    right: true
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"click-at","x":10}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"hover-at","x":10,"y":4}"#),
+            Some((3, Cmd::HoverAt { x: 10, y: 4 }))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"hover-at","y":10}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"still-hold","ms":600}"#),
+            Some((4, Cmd::StillHold(600)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":4,"do":"still-hold"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"wheel-at","x":1,"y":2,"dy":-300}"#),
+            Some((
+                5,
+                Cmd::WheelAt {
+                    x: 1,
+                    y: 2,
+                    dy: -300
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":6,"do":"wheel-at","x":1,"y":2}"#), None);
     }
 
     #[test]
@@ -1129,16 +1776,234 @@ mod tests {
     }
 
     #[test]
+    fn the_glow_commands_are_read() {
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"glow-shot","path":"a.png","level":100,"pointer":[40,60]}"#),
+            Some((
+                3,
+                Cmd::GlowShot {
+                    path: "a.png".into(),
+                    level: 100,
+                    pointer: Some((40, 60))
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"glow-shot","path":"a.png","level":0}"#),
+            Some((
+                3,
+                Cmd::GlowShot {
+                    path: "a.png".into(),
+                    level: 0,
+                    pointer: None
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"glow-shot","path":"a.png","level":101}"#),
+            None
+        );
+        assert_eq!(parse_cmd(r#"{"id":3,"do":"glow-shot","level":1}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"settings-glow"}"#),
+            Some((7, Cmd::SettingsGlow))
+        );
+    }
+
+    #[test]
     fn the_shield_commands_are_read() {
         for (word, cmd) in [
             ("shield", Cmd::Shield),
             ("shield-site", Cmd::ShieldSite),
             ("shield-all", Cmd::ShieldAll),
             ("shield-close", Cmd::ShieldClose),
+            ("shield-scroll-end", Cmd::ShieldScrollEnd),
+            ("dialog-details", Cmd::DialogDetails),
+            ("settings", Cmd::Settings),
+            ("settings-actions", Cmd::SettingsActions),
+            ("settings-close", Cmd::SettingsClose),
         ] {
             let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((7, cmd)));
         }
+    }
+
+    #[test]
+    fn the_chord_and_detached_pointer_commands_are_read() {
+        assert_eq!(
+            parse_cmd(r#"{"id":1,"do":"chord","key":"ctrl+shift+k"}"#),
+            Some((
+                1,
+                Cmd::Chord {
+                    key: "ctrl+shift+k".into(),
+                    detached: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":2,"do":"chord","key":"alt+f5","in":"detached"}"#),
+            Some((
+                2,
+                Cmd::Chord {
+                    key: "alt+f5".into(),
+                    detached: true
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":3,"do":"chord","key":"ctrl+kk"}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":3,"do":"chord","key":"ctrl+"}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":3,"do":"chord","key":"a+b"}"#), None);
+        assert_eq!(
+            chord_parts("Ctrl+`"),
+            Some((true, false, false, "`".to_string()))
+        );
+        assert_eq!(
+            chord_parts("esc"),
+            Some((false, false, false, "esc".to_string()))
+        );
+        assert_eq!(chord_parts("f13"), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":6,"do":"term-start","index":4,"command":"echo hi"}"#),
+            Some((
+                6,
+                Cmd::TermStart {
+                    index: 4,
+                    command: Some("echo hi".into())
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":6,"do":"term-start","index":5}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"backdrop","row":"quick","index":3}"#),
+            Some((
+                7,
+                Cmd::Backdrop {
+                    quick: true,
+                    index: 3
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"backdrop","row":"search","index":0}"#),
+            Some((
+                7,
+                Cmd::Backdrop {
+                    quick: false,
+                    index: 0
+                }
+            ))
+        );
+        for bad in [
+            r#"{"id":7,"do":"backdrop","row":"quick","index":4}"#,
+            r#"{"id":7,"do":"backdrop","row":"page","index":1}"#,
+            r#"{"id":7,"do":"backdrop","index":1}"#,
+        ] {
+            assert_eq!(parse_cmd(bad), None, "{bad}");
+        }
+        // The card's time is gone (Max, 2026-12-09): no command sets it.
+        assert_eq!(parse_cmd(r#"{"id":8,"do":"card-close","index":0}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":8,"do":"face-look","on":true}"#),
+            Some((8, Cmd::FaceLook(true)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":8,"do":"face-look"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"notice","params":{"kind":"x"}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "notice".into(),
+                    params: serde_json::json!({"kind": "x"})
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"navigate"}"#),
+            None
+        );
+        // A browser action that only reads (it lights the glow and ends the send dot's wait).
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"tabs","params":{}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "tabs".into(),
+                    params: serde_json::json!({})
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"quick-dot-wait","ms":1500}"#),
+            Some((9, Cmd::QuickDotWait(1500)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"quick-dot-wait","ms":0}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"motion-reduce","on":true}"#),
+            Some((9, Cmd::MotionReduce(true)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"motion-reduce"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"hello","params":{}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "hello".into(),
+                    params: serde_json::json!({})
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card-press","what":"pick","n":2}"#),
+            Some((
+                9,
+                Cmd::CardPress {
+                    what: "pick".into(),
+                    n: 2,
+                    text: String::new()
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"card-snapshot"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":6,"do":"term-key-reset"}"#),
+            Some((6, Cmd::TermKeyReset))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"quick-key-reset"}"#),
+            Some((7, Cmd::QuickKeyReset))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":8,"do":"front-key"}"#),
+            Some((8, Cmd::FrontKey))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"quick-click-outside"}"#),
+            Some((9, Cmd::QuickClickOutside))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"detached-pointer","x":10,"y":20,"hover":true}"#),
+            Some((
+                4,
+                Cmd::DetachedPointer {
+                    x: 10,
+                    y: 20,
+                    hover: true,
+                    off: false
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"detached-pointer","off":true}"#),
+            Some((
+                5,
+                Cmd::DetachedPointer {
+                    x: 0,
+                    y: 0,
+                    hover: false,
+                    off: true
+                }
+            ))
+        );
     }
 
     #[test]
@@ -1205,6 +2070,39 @@ mod tests {
             Some((13, Cmd::Press("down".into())))
         );
         assert_eq!(parse_cmd(r#"{"id":1,"do":"press","key":"f1"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":2,"do":"press","key":"home"}"#),
+            Some((2, Cmd::Press("home".into())))
+        );
+        // The pickers' commands: only the built-in agents get a stand-in, and only the bar's own parts are clicked.
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"quick-agent-cmd","agent":"codex","command":"node x.js"}"#),
+            Some((
+                3,
+                Cmd::QuickAgent {
+                    agent: "codex".into(),
+                    command: "node x.js".into()
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"quick-agent-cmd","agent":"custom","command":"x"}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"row","n":2}"#),
+            Some((
+                4,
+                Cmd::QuickClick {
+                    what: "row".into(),
+                    n: 2
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"send"}"#),
+            None
+        );
         assert_eq!(
             parse_cmd(r#"{"id":14,"do":"click-suggestion","index":0}"#),
             Some((14, Cmd::ClickSuggestion(0)))

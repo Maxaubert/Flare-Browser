@@ -165,7 +165,7 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
   reaches the store.
 - **Get extensions.** The extensions page has a "Get extensions" button: `https://chromewebstore.google.com/` opens in a
   new tab in front. The install field also takes a store link.
-- **Add to Flare Browser.** When the page in front is a store detail page (`chromewebstore.google.com/detail/<name>/<id>`,
+- **Add to Flare Browser (PR 11, replaced by PR 14).** When the page in front is a store detail page (`chromewebstore.google.com/detail/<name>/<id>`,
   or the older `chrome.google.com/webstore/detail/...`), the address row shows an "Add to Flare Browser" button after
   the address field. It is the browser's own button, not an injected banner (the page script runs once per document
   and gets no second run), so it works whatever the store's page says ("Switch to Chrome"). It opens the extensions
@@ -177,6 +177,16 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
   `ext_get` and `store_add`, the store's on/off rules in `args`.
 - **By hand.** One real store install, headless, on a throwaway profile: see the PR 11 description for the result.
   Nothing of it is committed.
+- **The store's own button (PR 14, checked 2026-12-06, WebView2 158).** The store page's main world has Edge's
+  `chrome.webstorePrivate` and `chrome.management`. Its "Add to Chrome" calls
+  `webstorePrivate.beginInstallWithManifest3`, which never answers in WebView2: no dialog, no install, the button
+  stays pending. The store reads "installed" from `webstorePrivate.getExtensionStatus`, which the engine answers from
+  its own profile. So the app takes the button over: its own script, in an isolated world of the store's pages
+  (`fb_web::bridge`, `crates/fb/src/store_page.rs`), catches the person's trusted click, the app installs the
+  tab's id through its dialog, and the script sets the label ("Add to Chrome" or "Remove from Chrome"). The address
+  row's button is gone. `Page.addScriptToEvaluateOnNewDocument` missed the first store load from `about:blank` (a
+  new renderer process), so the script runs at each document's DOMContentLoaded in a new isolated world instead.
+  E2E `ext-store-button` replaces `ext-store-add`.
 
 ## Open questions for Max
 

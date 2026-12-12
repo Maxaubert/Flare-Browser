@@ -62,16 +62,21 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetClassNameW, GetParent, GetWindowRect,
+    EnumChildWindows, GetClassNameW, GetParent, GetWindowRect, GetWindowThreadProcessId, HWND_TOP,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
 };
 use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateRoundRectRgn, DeleteObject, GetWindowRgnBox, HGDIOBJ, SetWindowRgn,
+};
 
 use crate::backend::{
     ControllerProbe, DownloadControl, DownloadState, ExtChange, FindAsk, FindMatches, KeyFilter,
-    KeyPress, LoadedExtension, Nav, NoteKind, PageScripts, RequestFilter, Sink, Slot, ViewSink,
-    WebBackend, WebEvent, WebNote,
+    KeyPress, LoadedExtension, Nav, NoteKind, PageBridge, PageScripts, RequestFilter, Sink, Slot,
+    ViewSink, WebBackend, WebEvent, WebNote,
 };
-use crate::filter::{DocScripts, filter_requests};
+use crate::bridge::DocBridge;
+use crate::filter::{DocScripts, MainDocument, filter_requests};
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
     failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob,
@@ -193,6 +198,17 @@ struct View {
     visible: bool,
     /// A page behind the front tab (`set_background`): its memory target is Low.
     background: bool,
+    /// The zoom the app asked for (`set_view_zoom`), also before the view is live: an overlay takes it before its
+    /// first navigation (PR 17).
+    zoom: f64,
+    /// The radius of the view's rounded corners, device px (`set_view_corners`); 0: square.
+    corners: f64,
+    /// The window region last put on the view's window: its width, height and corner diameter.
+    region: Option<(i32, i32, i32)>,
+    /// An overlay's own child window of the parent, once found ([`Host::own_window`]).
+    window: Option<HWND>,
+    /// The parent's child windows just before the overlay's controller was asked for: its window is not one of them.
+    before: Vec<HWND>,
 }
 
 /// A download the browser started and is holding until it is told yes or no.
@@ -332,6 +348,9 @@ struct State {
     /// The last generation each slot gave a view. Kept when the view closes, so the slot's next view never
     /// has the number of one whose callbacks may still arrive (one small entry per slot ever used).
     generations: HashMap<Slot, u64>,
+    /// The browser's start on the gate it shares with a terminal shell's start (`fb_win::job::engine_starting`):
+    /// held from the start of the browser until its first view's controller came (or the start ended otherwise).
+    engine_gate: Option<fb_win::job::EngineStart>,
 }
 
 pub struct WebHost {
@@ -359,6 +378,8 @@ pub struct WebHost {
     /// The ad blocker's request filter and page scripts (a tab's page only, [`crate::filter`]).
     requests: crate::filter::Cell<RequestFilter>,
     page_scripts: crate::filter::Cell<PageScripts>,
+    /// The page bridge (a tab's page only, [`crate::bridge`], PR 14).
+    bridge: crate::filter::Cell<PageBridge>,
 }
 
 fn to_rect(r: PhysRect) -> RECT {
@@ -379,6 +400,41 @@ fn from_rect(r: RECT) -> PhysRect {
     }
 }
 
+/// How far (pixels, per edge) an overlay view's window may be from the view's box and still be its window.
+const OVERLAY_SLACK: i32 = 2;
+
+/// Pure: for each shown overlay box, the index of the child window that is its window: the exact box, else the
+/// nearest one within [`OVERLAY_SLACK`] per edge. One window per overlay, never one window twice. The answer: the
+/// picked indices, and the overlay boxes that have none.
+fn overlay_windows(shown: &[PhysRect], children: &[PhysRect]) -> (Vec<usize>, Vec<PhysRect>) {
+    let gap = |a: &PhysRect, b: &PhysRect| {
+        [
+            (a.x - b.x).abs(),
+            (a.y - b.y).abs(),
+            (a.right() - b.right()).abs(),
+            (a.bottom() - b.bottom()).abs(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+    };
+    let (mut picked, mut missed) = (Vec::new(), Vec::new());
+    for s in shown {
+        let best = children
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !picked.contains(i))
+            .map(|(i, c)| (gap(s, c), i))
+            .filter(|(g, _)| *g <= OVERLAY_SLACK)
+            .min();
+        match best {
+            Some((_, i)) => picked.push(i),
+            None => missed.push(*s),
+        }
+    }
+    (picked, missed)
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -395,6 +451,27 @@ fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String
 fn get_bool(f: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
     let mut b = BOOL(0);
     f(&mut b).is_ok() && b.as_bool()
+}
+
+thread_local! {
+    /// The last key downs the engine's accelerator hook heard (the e2e reads them: whether a key reached the hook).
+    static HEARD: std::cell::RefCell<Vec<(KeyPress, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn note_heard(key: &KeyPress, taken: bool) {
+    HEARD.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.len() >= 16 {
+            h.remove(0);
+        }
+        h.push((*key, taken));
+    });
+}
+
+/// The last key downs (up to 16) the page engine's accelerator hook heard on this thread, oldest first, with whether
+/// the app took each.
+pub fn heard_keys() -> Vec<(KeyPress, bool)> {
+    HEARD.with(|h| h.borrow().clone())
 }
 
 /// Is this modifier down in the thread's message queue now.
@@ -572,6 +649,7 @@ impl WebHost {
                 env: None,
                 views: HashMap::new(),
                 generations: HashMap::new(),
+                engine_gate: None,
             },
             inbox: Rc::new(RefCell::new(VecDeque::new())),
             filter: Rc::new(RefCell::new(None)),
@@ -583,6 +661,7 @@ impl WebHost {
             app_sent: Rc::default(),
             requests: Rc::default(),
             page_scripts: Rc::default(),
+            bridge: Rc::default(),
         }
     }
 
@@ -923,6 +1002,20 @@ impl WebHost {
         if self.state.views.is_empty() && self.running.borrow().is_empty() {
             self.state.env = None;
         }
+        self.settle_engine_gate();
+    }
+
+    /// Ends the engine's start on the gate shared with the shells' starts once nothing of it is under way: no
+    /// browser being made and no view waiting for its controller (whose arrival puts the browser in its own job).
+    fn settle_engine_gate(&mut self) {
+        if self.state.engine_gate.is_none() {
+            return;
+        }
+        let making = matches!(self.state.env, Some(Env::Creating | Env::Checking))
+            || self.state.views.values().any(|v| v.creating);
+        if !making {
+            self.state.engine_gate = None;
+        }
     }
 
     /// Ends every download under way, each told it ended in `state` (the browser behind them is gone, so nothing is
@@ -945,6 +1038,21 @@ impl WebHost {
             return;
         }
         view.creating = true;
+        // An overlay's own window is one of the parent's child windows that are not there yet (PR 17, its corners).
+        if !slot.is_page() {
+            let before: Vec<HWND> = self
+                .child_window_handles()
+                .into_iter()
+                .map(|(h, _, _)| h)
+                .collect();
+            if let Some(v) = self.state.views.get_mut(slot) {
+                v.window = None;
+                v.before = before;
+            }
+        }
+        let Some(view) = self.state.views.get_mut(slot) else {
+            return;
+        };
         let (inbox, sink) = (Rc::clone(&self.inbox), Arc::clone(&self.sink));
         let (held_slot, generation) = (slot.clone(), view.generation);
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
@@ -985,6 +1093,13 @@ impl WebHost {
         }
         match self.configure(slot, &controller) {
             Ok(webview) => {
+                // The browser process in its own job, which allows no breakaway: what it starts stays with the app
+                // also while a terminal's shell starts (review of PR 19, 1).
+                let mut pid = 0u32;
+                // SAFETY: `webview` is a live COM object; `pid` is a valid out value.
+                if unsafe { webview.BrowserProcessId(&mut pid) }.is_ok() {
+                    fb_win::job::keep_engine_in_job(pid);
+                }
                 self.set_download_folder(&webview);
                 let Some(view) = self.state.views.get_mut(slot) else {
                     return;
@@ -994,7 +1109,14 @@ impl WebHost {
                     webview,
                 };
                 view.creating = false;
-                Self::go_live(view, live, self.low_memory_hidden && slot.is_page());
+                Self::go_live(
+                    view,
+                    live,
+                    self.low_memory_hidden && slot.is_page(),
+                    !slot.is_page(),
+                );
+                self.apply_corners(slot);
+                self.raise_overlays();
                 ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
             }
             Err(why) => {
@@ -1028,13 +1150,30 @@ impl WebHost {
     }
 
     /// Puts the view where it was asked to be and sends it to its address.
-    fn go_live(view: &mut View, live: Live, low_memory: bool) {
+    fn go_live(view: &mut View, live: Live, low_memory: bool, overlay: bool) {
         let url = wide(&view.url);
-        // SAFETY: `live` holds live COM objects owned here; `url` is NUL-terminated and outlives the call.
+        // SAFETY: `live` holds live COM objects owned here.
         unsafe {
             let _ = live.controller.SetBounds(to_rect(view.bounds));
             let _ = live.controller.SetIsVisible(view.visible);
-            let _ = live.webview.Navigate(PCWSTR(url.as_ptr()));
+            // An overlay's zoom asked for before it was live is on before its first document (PR 17): the page's
+            // first viewport is then the one the app sized its box for.
+            if overlay && (view.zoom - 1.0).abs() > 1e-9 {
+                let _ = live.controller.SetZoomFactor(view.zoom);
+            }
+        }
+        let go = {
+            let webview = live.webview.clone();
+            move || {
+                // SAFETY: a live view; `url` is NUL-terminated and outlives the call.
+                let _ = unsafe { webview.Navigate(PCWSTR(url.as_ptr())) };
+            }
+        };
+        // An overlay (a toolbar popup) is readied first: its first document must get the popup's scripts (PR 17).
+        if overlay {
+            crate::sizer::prepare(&live.webview, go);
+        } else {
+            go();
         }
         if low_memory {
             set_memory_low(&live.webview, view.background);
@@ -1065,10 +1204,9 @@ impl WebHost {
                 }
             }
         }
-        let mut token = 0i64;
         // The navigation that began last (its number, its address and the page it left): a failed load names
         // where it was going and where it came from.
-        let started: Rc<RefCell<Option<(u64, String, String)>>> = Rc::default();
+        let started: MainDocument = Rc::default();
         // The view's app links: its navigations, its new-window requests and the browser's launch share one
         // memory, so a link the browser tells twice is asked about once.
         let app_links = AppLinks::new(ViewSink::new(&self.sink, slot));
@@ -1076,169 +1214,33 @@ impl WebHost {
         let scripts = slot
             .is_page()
             .then(|| DocScripts::new(Rc::clone(&self.page_scripts)));
+        // And the page bridge's script for the addresses it names (PR 14).
+        let bridge = (slot.is_page() && self.bridge.borrow().is_some())
+            .then(|| DocBridge::new(Rc::clone(&self.bridge)));
+        if let Some(b) = &bridge {
+            b.hear(&webview, ViewSink::new(&self.sink, slot));
+        }
+        // An overlay (a toolbar popup) tells how big its document wants to be, as Chrome sizes one (PR 17).
+        if !slot.is_page() {
+            crate::sizer::hear(&webview, ViewSink::new(&self.sink, slot));
+        }
 
-        // ---- navigation ----
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let started = Rc::clone(&started);
-            let scripts = scripts.clone();
-            let links = app_links.clone();
-            // An overlay may open the pages of the enabled extensions (an extension popup); a tab only when the
-            // app sent it there (an options page).
-            let (extensions, overlay) = (Rc::clone(&self.extensions), !slot.is_page());
-            let (app_sent, own_slot) = (Rc::clone(&self.app_sent), slot.clone());
-            let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
-                let Some(args) = args else { return Ok(()) };
-                // SAFETY: `args` is the live event argument of this callback.
-                let uri = get_string(|p| unsafe { args.Uri(p) });
-                // One shot: the app's mark goes with this navigation, whether or not it is the one the app sent
-                // (a redirect after it starts a navigation of its own, with no mark).
-                let sent = app_sent.borrow_mut().remove(&own_slot);
-                // The page the navigation leaves (the address only changes once the new one commits).
-                // SAFETY: `w` is the live sender of this callback.
-                let from = w
-                    .as_ref()
-                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
-                    .unwrap_or_default();
-                let allowed = walls::nav_allowed(&uri, &from, true) || {
-                    let ids = extensions.borrow();
-                    if overlay {
-                        walls::extension_page_allowed(&uri, &ids)
-                    } else {
-                        walls::extension_tab_allowed(&uri, &from, sent.as_deref(), &ids)
-                    }
-                };
-                // A link to an app is stopped here and the window may ask the person; the browser never
-                // launches it.
-                if !allowed && links.offer(&uri, &from) {
-                    // SAFETY: as above.
-                    let _ = unsafe { args.SetCancel(true) };
-                    return Ok(());
-                }
-                if allowed {
-                    let mut nav = 0u64;
-                    // SAFETY: as above.
-                    let _ = unsafe { args.NavigationId(&mut nav) };
-                    sink.send(|tab| WebEvent::Note {
-                        tab,
-                        note: WebNote::new(NoteKind::Nav, &uri, &from),
-                    });
-                    *started.borrow_mut() = Some((nav, uri.clone(), from));
-                    if let (Some(scripts), Some(w)) = (&scripts, &w) {
-                        scripts.navigating(w, &uri);
-                    }
-                    sink.send(|tab| WebEvent::Loading { tab, url: uri, nav });
-                } else {
-                    // SAFETY: as above.
-                    let _ = unsafe { args.SetCancel(true) };
-                    sink.send(|tab| WebEvent::Note {
-                        tab,
-                        note: WebNote::new(NoteKind::NavRefused, &uri, &from).detail("scheme"),
-                    });
-                    sink.send(|tab| WebEvent::Refused { tab, url: uri });
-                }
-                Ok(())
-            }));
-            // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
-            let _ = unsafe { webview.add_NavigationStarting(&h, &mut token) };
-        }
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let started = Rc::clone(&started);
-            let h = NavigationCompletedEventHandler::create(Box::new(move |w, args| {
-                let (Some(w), Some(args)) = (w, args) else {
-                    return Ok(());
-                };
-                let mut st = COREWEBVIEW2_WEB_ERROR_STATUS(0);
-                let mut nav = 0u64;
-                // SAFETY: both are the live arguments of this callback.
-                let (url, ok) = unsafe {
-                    let _ = args.WebErrorStatus(&mut st);
-                    let _ = args.NavigationId(&mut nav);
-                    (get_string(|p| w.Source(p)), get_bool(|b| args.IsSuccess(b)))
-                };
-                if load_failure_logged(ok, st.0) {
-                    let (to, from) = match started.borrow().as_ref() {
-                        Some((n, to, from)) if *n == nav => (to.clone(), from.clone()),
-                        _ => (url.clone(), String::new()),
-                    };
-                    let note =
-                        WebNote::new(NoteKind::LoadFailed, &to, &from).detail(web_error_name(st.0));
-                    sink.send(|tab| WebEvent::Note { tab, note });
-                }
-                // A new document clears the title (`WebEvent::Url`); one whose title is the same as the last page's
-                // raises no change, so the title is read again once a load has succeeded.
-                if ok {
-                    // SAFETY: `w` is the live sender of this callback.
-                    let title = get_string(|p| unsafe { w.DocumentTitle(p) });
-                    sink.send(|tab| WebEvent::Title { tab, title });
-                }
-                sink.send(|tab| WebEvent::Loaded {
-                    tab,
-                    url,
-                    ok,
-                    status: st.0.to_string(),
-                    nav,
-                });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_NavigationCompleted(&h, &mut token) };
-        }
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = SourceChangedEventHandler::create(Box::new(move |w, args| {
-                let Some(w) = w else { return Ok(()) };
-                // SAFETY: `w` and `args` are the live arguments of this callback.
-                let url = get_string(|p| unsafe { w.Source(p) });
-                // A change inside the same document raises no navigation: a waiting call hears of it here.
-                // SAFETY: as above, `args` is live for the whole callback.
-                let new_document = args
-                    .as_ref()
-                    .is_none_or(|a| get_bool(|b| unsafe { a.IsNewDocument(b) }));
-                if new_document {
-                    sink.send(|tab| WebEvent::Url { tab, url });
-                } else {
-                    sink.send(|tab| WebEvent::SameDocument { tab, url });
-                }
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_SourceChanged(&h, &mut token) };
-        }
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = HistoryChangedEventHandler::create(Box::new(move |w, _args| {
-                let Some(w) = w else { return Ok(()) };
-                // SAFETY: `w` is the live sender of this callback.
-                let (can_back, can_forward) = unsafe {
-                    (
-                        get_bool(|b| w.CanGoBack(b)),
-                        get_bool(|b| w.CanGoForward(b)),
-                    )
-                };
-                sink.send(|tab| WebEvent::History {
-                    tab,
-                    can_back,
-                    can_forward,
-                });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_HistoryChanged(&h, &mut token) };
-        }
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = DocumentTitleChangedEventHandler::create(Box::new(move |w, _args| {
-                let Some(w) = w else { return Ok(()) };
-                // SAFETY: `w` is the live sender of this callback.
-                let title = get_string(|p| unsafe { w.DocumentTitle(p) });
-                sink.send(|tab| WebEvent::Title { tab, title });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_DocumentTitleChanged(&h, &mut token) };
-        }
+        self.hear_nav_starting(
+            &webview,
+            slot,
+            &started,
+            scripts.clone(),
+            bridge.clone(),
+            app_links.clone(),
+        );
+        hear_nav_completed(
+            &webview,
+            ViewSink::new(&self.sink, slot),
+            Rc::clone(&started),
+        );
+        hear_source_changed(&webview, ViewSink::new(&self.sink, slot), bridge.clone());
+        hear_history(&webview, ViewSink::new(&self.sink, slot));
+        hear_title(&webview, ViewSink::new(&self.sink, slot));
         if let Some(scripts) = &scripts {
             scripts.hear_dom_loaded(&webview);
         }
@@ -1259,105 +1261,97 @@ impl WebHost {
         ask_external_uris(&webview, app_links);
         deny_permissions(&webview, ViewSink::new(&self.sink, slot));
         log_cert_errors(&webview, ViewSink::new(&self.sink, slot));
-        {
-            let (sink, inbox) = (Arc::clone(&self.sink), Rc::clone(&self.inbox));
-            let events = ViewSink::new(&self.sink, slot);
-            let h = ProcessFailedEventHandler::create(Box::new(move |w, args| {
-                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(-1);
-                let mut failure = None;
-                if let Some(args) = &args {
-                    // SAFETY: `args` is the live argument of this callback.
-                    let _ = unsafe { args.ProcessFailedKind(&mut kind) };
-                    // The reason and exit code are a newer interface's: an older Runtime says the kind only.
-                    if let Ok(a2) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
-                        let mut reason = COREWEBVIEW2_PROCESS_FAILED_REASON(-1);
-                        let mut exit = 0i32;
-                        // SAFETY: as above.
-                        unsafe {
-                            let _ = a2.Reason(&mut reason);
-                            let _ = a2.ExitCode(&mut exit);
-                        }
-                        failure = Some((process_reason_word(reason.0), exit));
-                    }
-                }
-                // SAFETY: `w` is the live sender of this callback.
-                let site = w
-                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
-                    .unwrap_or_default();
-                let mut note =
-                    WebNote::new(NoteKind::Process, &site, "").detail(process_word(kind.0));
-                if let Some((reason, exit)) = failure {
-                    note = note.failure(reason, exit);
-                }
-                events.send(|tab| WebEvent::Note { tab, note });
-                match failure_of_kind(kind.0) {
-                    // The browser restarts it and the page keeps working.
-                    Failure::Recovers => {
-                        log::info!("a browser process restarted (kind {})", kind.0)
-                    }
-                    Failure::Page => events.send(|tab| WebEvent::Gone {
-                        tab,
-                        why: "the page's process ended".to_string(),
-                    }),
-                    Failure::Browser => {
-                        inbox.borrow_mut().push_back(Inbound::BrowserExited);
-                        sink(WebEvent::Pump);
-                    }
-                }
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_ProcessFailed(&h, &mut token) };
-        }
-        // `window.close()` does nothing here. A page that puts an element in full screen (a video's button) is
-        // told to the app, which makes the page cover the window until the page leaves it.
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = WindowCloseRequestedEventHandler::create(Box::new(move |w, _a| {
-                // SAFETY: `w` is the live sender of this callback.
-                let site = w
-                    .map(|w| get_string(|p| unsafe { w.Source(p) }))
-                    .unwrap_or_default();
-                sink.send(|tab| WebEvent::Note {
-                    tab,
-                    note: WebNote::new(NoteKind::CloseIgnored, &site, ""),
-                });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_WindowCloseRequested(&h, &mut token) };
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _a| {
-                let Some(w) = w else { return Ok(()) };
-                // SAFETY: `w` is the live sender of this callback.
-                let on = unsafe { get_bool(|b| w.ContainsFullScreenElement(b)) };
-                sink.send(|tab| WebEvent::FullScreen { tab, on });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { webview.add_ContainsFullScreenElementChanged(&h, &mut token) };
-        }
-        // A page that plays sound is told, so its tab never sleeps (spec section 10.1). An older Runtime without
-        // `ICoreWebView2_8` tells nothing.
-        if slot.is_page()
-            && let Ok(w8) = webview.cast::<ICoreWebView2_8>()
-        {
-            let sink = ViewSink::new(&self.sink, slot);
-            let h = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |w, _a| {
-                let Some(w8) = w.and_then(|w| w.cast::<ICoreWebView2_8>().ok()) else {
-                    return Ok(());
-                };
-                // SAFETY: `w8` is the live sender of this callback.
-                let playing = get_bool(|b| unsafe { w8.IsDocumentPlayingAudio(b) });
-                sink.send(|tab| WebEvent::Audio { tab, playing });
-                Ok(())
-            }));
-            // SAFETY: as above.
-            let _ = unsafe { w8.add_IsDocumentPlayingAudioChanged(&h, &mut token) };
+        hear_process_failed(
+            &webview,
+            Arc::clone(&self.sink),
+            Rc::clone(&self.inbox),
+            ViewSink::new(&self.sink, slot),
+        );
+        note_close_requests(&webview, ViewSink::new(&self.sink, slot));
+        hear_full_screen(&webview, ViewSink::new(&self.sink, slot));
+        if slot.is_page() {
+            hear_audio(&webview, ViewSink::new(&self.sink, slot));
         }
         self.hold_downloads(&webview, slot)?;
         self.hear_keys(controller, slot);
         Ok(webview)
+    }
+
+    /// The start of a navigation: the walls decide, a link to an app is offered to the window, and the page's
+    /// scripts and bridge hear where it goes.
+    fn hear_nav_starting(
+        &self,
+        webview: &ICoreWebView2,
+        slot: &Slot,
+        started: &MainDocument,
+        scripts: Option<DocScripts>,
+        bridge: Option<DocBridge>,
+        links: AppLinks,
+    ) {
+        let mut token = 0i64;
+        let sink = ViewSink::new(&self.sink, slot);
+        let started = Rc::clone(started);
+        // An overlay may open the pages of the enabled extensions (an extension popup); a tab only when the
+        // app sent it there (an options page).
+        let (extensions, overlay) = (Rc::clone(&self.extensions), !slot.is_page());
+        let (app_sent, own_slot) = (Rc::clone(&self.app_sent), slot.clone());
+        let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
+            let Some(args) = args else { return Ok(()) };
+            // SAFETY: `args` is the live event argument of this callback.
+            let uri = get_string(|p| unsafe { args.Uri(p) });
+            // One shot: the app's mark goes with this navigation, whether or not it is the one the app sent
+            // (a redirect after it starts a navigation of its own, with no mark).
+            let sent = app_sent.borrow_mut().remove(&own_slot);
+            // The page the navigation leaves (the address only changes once the new one commits).
+            // SAFETY: `w` is the live sender of this callback.
+            let from = w
+                .as_ref()
+                .map(|w| get_string(|p| unsafe { w.Source(p) }))
+                .unwrap_or_default();
+            let allowed = walls::nav_allowed(&uri, &from, true) || {
+                let ids = extensions.borrow();
+                if overlay {
+                    walls::extension_page_allowed(&uri, &ids)
+                } else {
+                    walls::extension_tab_allowed(&uri, &from, sent.as_deref(), &ids)
+                }
+            };
+            // A link to an app is stopped here and the window may ask the person; the browser never
+            // launches it.
+            if !allowed && links.offer(&uri, &from) {
+                // SAFETY: as above.
+                let _ = unsafe { args.SetCancel(true) };
+                return Ok(());
+            }
+            if allowed {
+                let mut nav = 0u64;
+                // SAFETY: as above.
+                let _ = unsafe { args.NavigationId(&mut nav) };
+                sink.send(|tab| WebEvent::Note {
+                    tab,
+                    note: WebNote::new(NoteKind::Nav, &uri, &from),
+                });
+                *started.borrow_mut() = Some((nav, uri.clone(), from));
+                if let (Some(scripts), Some(w)) = (&scripts, &w) {
+                    scripts.navigating(w, &uri);
+                }
+                if let (Some(bridge), Some(w)) = (&bridge, &w) {
+                    bridge.navigating(w, &uri);
+                }
+                sink.send(|tab| WebEvent::Loading { tab, url: uri, nav });
+            } else {
+                // SAFETY: as above.
+                let _ = unsafe { args.SetCancel(true) };
+                sink.send(|tab| WebEvent::Note {
+                    tab,
+                    note: WebNote::new(NoteKind::NavRefused, &uri, &from).detail("scheme"),
+                });
+                sink.send(|tab| WebEvent::Refused { tab, url: uri });
+            }
+            Ok(())
+        }));
+        // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
+        let _ = unsafe { webview.add_NavigationStarting(&h, &mut token) };
     }
 
     /// The keys the app takes from the page (a chord) and the page taking or losing the keyboard.
@@ -1397,6 +1391,16 @@ impl WebHost {
                     overlay,
                 };
                 let taken = filter.borrow().as_ref().is_some_and(|f| f(&key));
+                note_heard(&key, taken);
+                log::debug!(
+                    "page key {:#x} scan {:#x} ctrl {} shift {} alt {}: {}",
+                    key.vk,
+                    key.scan,
+                    key.ctrl,
+                    key.shift,
+                    key.alt,
+                    if taken { "taken" } else { "to the page" }
+                );
                 if taken {
                     // SAFETY: as above.
                     let _ = unsafe { args.SetHandled(true) };
@@ -1487,11 +1491,6 @@ impl WebHost {
         self.state.views.get(slot).and_then(|v| v.live.as_ref())
     }
 
-    /// The live view of the tab's page.
-    fn page(&self, tab: &str) -> Option<&Live> {
-        self.live(&Slot::page(tab))
-    }
-
     /// The live view of `slot`, woken first when it is suspended: a call that makes the page do something (a
     /// navigation, a script, a find, a still) must not land in a page whose scripts are stopped. A page it woke
     /// says so with `Resumed`, so the window does not keep it at level 1.
@@ -1506,9 +1505,17 @@ impl WebHost {
     }
 
     fn child_windows(&self) -> Vec<(String, PhysRect)> {
+        self.child_window_handles()
+            .into_iter()
+            .map(|(_, class, r)| (class, r))
+            .collect()
+    }
+
+    /// The parent's own child windows (the views' windows): handle, class name and box in the parent's client pixels.
+    fn child_window_handles(&self) -> Vec<(HWND, String, PhysRect)> {
         struct Acc {
             parent: HWND,
-            out: Vec<(String, PhysRect)>,
+            out: Vec<(HWND, String, PhysRect)>,
         }
         unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
             // SAFETY: `lparam` is the `&mut Acc` passed below, alive for the whole enumeration on
@@ -1533,6 +1540,7 @@ impl WebHost {
                         let _ = ScreenToClient(acc.parent, &mut tl);
                         let _ = ScreenToClient(acc.parent, &mut br);
                         acc.out.push((
+                            hwnd,
                             class,
                             from_rect(RECT {
                                 left: tl.x,
@@ -1559,6 +1567,143 @@ impl WebHost {
             )
         };
         acc.out
+    }
+
+    /// Every shown overlay view's window goes to the top of the parent's child windows (PR 16). A view's window
+    /// is placed where Windows puts it when it is made or shown, which can be under the page's: the page then
+    /// covers the toolbar popup wherever the compositor draws windows in their order (measured on the CI's
+    /// software renderer: the popup open, its box 100 % the page). The view's window is the child window with
+    /// the view's box, or the nearest within [`OVERLAY_SLACK`] pixels per edge (the controller rounds, and a new
+    /// box may not be applied yet). A shown overlay with no such window is logged with the child windows, next to
+    /// the app's "toolbar popup" lines, so a miss on the person's PC is seen.
+    fn raise_overlays(&self) {
+        let shown: Vec<PhysRect> = self
+            .state
+            .views
+            .iter()
+            .filter(|(slot, v)| !slot.is_page() && v.visible && v.live.is_some())
+            .map(|(_, v)| v.bounds)
+            .collect();
+        if shown.is_empty() {
+            return;
+        }
+        let children = self.child_window_handles();
+        let boxes: Vec<PhysRect> = children.iter().map(|(_, _, r)| *r).collect();
+        let (picked, missed) = overlay_windows(&shown, &boxes);
+        if !missed.is_empty() {
+            let list = children
+                .iter()
+                .map(|(_, class, r)| format!("{class} {},{} {}x{}", r.x, r.y, r.w, r.h))
+                .collect::<Vec<_>>()
+                .join(", ");
+            log::info!(
+                "toolbar popup: no child window has the overlay's box {missed:?}, nothing raised for it; \
+                 children: {list}"
+            );
+        }
+        // SAFETY: a plain read of this process's id.
+        let me = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+        for i in picked {
+            let hwnd = children[i].0;
+            let mut pid = 0u32;
+            // SAFETY: a plain read on a child window of our own parent, just enumerated; `pid` is a valid out value.
+            let _ = unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+            let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+            // A window of another process (the engine's) is moved without waiting for it: a hung renderer never
+            // blocks this thread.
+            if pid != me {
+                flags |= SWP_ASYNCWINDOWPOS;
+            }
+            // SAFETY: a child window of our own parent, just enumerated; only its z-order changes.
+            let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, flags) };
+        }
+    }
+    /// A live overlay's own child window of the parent (PR 17: its rounded corners go on it). The controller gives
+    /// no handle (its window may be the engine process's), so it is the parent's child window that was not there
+    /// before the controller was asked for (`View::before`), is no other view's and has the view's box (within
+    /// [`OVERLAY_SLACK`]): a page view made at the same time has another box. Asked before each new box is set
+    /// (the window then sits at the box it was given before, the waiting box as the popup shows). Kept once found;
+    /// None while there is none.
+    fn own_window(&mut self, slot: &Slot) -> Option<HWND> {
+        let v = self.state.views.get(slot)?;
+        if slot.is_page() || v.live.is_none() {
+            return None;
+        }
+        if v.window.is_some() {
+            return v.window;
+        }
+        let taken: Vec<HWND> = self
+            .state
+            .views
+            .iter()
+            .filter(|(s, _)| *s != slot)
+            .filter_map(|(_, o)| o.window)
+            .collect();
+        let fresh: Vec<(HWND, PhysRect)> = self
+            .child_window_handles()
+            .into_iter()
+            .filter(|(h, _, _)| !v.before.contains(h) && !taken.contains(h))
+            .map(|(h, _, r)| (h, r))
+            .collect();
+        let boxes: Vec<PhysRect> = fresh.iter().map(|(_, r)| *r).collect();
+        let (picked, _) = overlay_windows(&[v.bounds], &boxes);
+        let found = picked.first().map(|&i| fresh[i].0);
+        if let (Some(w), Some(v)) = (found, self.state.views.get_mut(slot)) {
+            v.window = Some(w);
+        }
+        found
+    }
+
+    /// Puts the slot's rounded corners (`View::corners`) on its own window as a window region sized to its box,
+    /// or takes the region away at 0. Only when the box or the radius changed.
+    fn apply_corners(&mut self, slot: &Slot) {
+        let wants = self
+            .state
+            .views
+            .get(slot)
+            .is_some_and(|v| v.corners > 0.0 || v.region.is_some());
+        if !wants {
+            return;
+        }
+        let Some(hwnd) = self.own_window(slot) else {
+            log::info!(
+                "toolbar popup: its view's own window is not known yet (its corners stay square)"
+            );
+            return;
+        };
+        let Some(v) = self.state.views.get_mut(slot) else {
+            return;
+        };
+        let d = (v.corners * 2.0).round();
+        let d = if d.is_finite() && d > 0.0 {
+            d.min(10_000.0) as i32
+        } else {
+            0
+        };
+        let (w, h) = (v.bounds.w.max(0), v.bounds.h.max(0));
+        let want = (d > 0).then_some((w, h, d));
+        if want == v.region {
+            return;
+        }
+        let raw = hwnd.0;
+        // SAFETY: the view's own window (it lives as long as its controller, which is live); a region made here is
+        // the system's once `SetWindowRgn` takes it, and is let go here when it does not.
+        let ok = unsafe {
+            if d == 0 {
+                SetWindowRgn(raw, std::ptr::null_mut(), 1) != 0
+            } else {
+                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+                if rgn.is_null() {
+                    false
+                } else if SetWindowRgn(raw, rgn, 1) == 0 {
+                    DeleteObject(rgn as HGDIOBJ);
+                    false
+                } else {
+                    true
+                }
+            }
+        };
+        v.region = if ok { want } else { None };
     }
 
     /// Closes the slot's view and frees its controller; the browser environment stays.
@@ -1597,6 +1742,11 @@ impl WebHost {
                 bounds,
                 visible,
                 background: slot.is_page() && !visible,
+                zoom: 1.0,
+                corners: 0.0,
+                region: None,
+                window: None,
+                before: Vec::new(),
             },
         );
         self.ensure(slot);
@@ -1616,6 +1766,222 @@ impl WebHost {
             let _ = unsafe { l.webview.Navigate(PCWSTR(u.as_ptr())) };
         }
     }
+}
+
+/// A load that ended: a failure noted with where it was going and where from, the title read again, `Loaded`.
+fn hear_nav_completed(webview: &ICoreWebView2, sink: ViewSink, started: MainDocument) {
+    let mut token = 0i64;
+    let h = NavigationCompletedEventHandler::create(Box::new(move |w, args| {
+        let (Some(w), Some(args)) = (w, args) else {
+            return Ok(());
+        };
+        let mut st = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+        let mut nav = 0u64;
+        // SAFETY: both are the live arguments of this callback.
+        let (url, ok) = unsafe {
+            let _ = args.WebErrorStatus(&mut st);
+            let _ = args.NavigationId(&mut nav);
+            (get_string(|p| w.Source(p)), get_bool(|b| args.IsSuccess(b)))
+        };
+        if load_failure_logged(ok, st.0) {
+            let (to, from) = match started.borrow().as_ref() {
+                Some((n, to, from)) if *n == nav => (to.clone(), from.clone()),
+                _ => (url.clone(), String::new()),
+            };
+            let note = WebNote::new(NoteKind::LoadFailed, &to, &from).detail(web_error_name(st.0));
+            sink.send(|tab| WebEvent::Note { tab, note });
+        }
+        // A new document clears the title (`WebEvent::Url`); one whose title is the same as the last page's
+        // raises no change, so the title is read again once a load has succeeded.
+        if ok {
+            // SAFETY: `w` is the live sender of this callback.
+            let title = get_string(|p| unsafe { w.DocumentTitle(p) });
+            sink.send(|tab| WebEvent::Title { tab, title });
+        }
+        sink.send(|tab| WebEvent::Loaded {
+            tab,
+            url,
+            ok,
+            status: st.0.to_string(),
+            nav,
+        });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_NavigationCompleted(&h, &mut token) };
+}
+
+/// The address changed: a new document (`Url`, the bridge told) or a step inside the same one (`SameDocument`).
+fn hear_source_changed(webview: &ICoreWebView2, sink: ViewSink, bridge: Option<DocBridge>) {
+    let mut token = 0i64;
+    let h = SourceChangedEventHandler::create(Box::new(move |w, args| {
+        let Some(w) = w else { return Ok(()) };
+        // SAFETY: `w` and `args` are the live arguments of this callback.
+        let url = get_string(|p| unsafe { w.Source(p) });
+        // A change inside the same document raises no navigation: a waiting call hears of it here.
+        // SAFETY: as above, `args` is live for the whole callback.
+        let new_document = args
+            .as_ref()
+            .is_none_or(|a| get_bool(|b| unsafe { a.IsNewDocument(b) }));
+        if new_document {
+            // The bridge's Runtime goes off only now that another document is in place (PR 14).
+            if let Some(bridge) = &bridge {
+                bridge.committed(&w, &url);
+            }
+            sink.send(|tab| WebEvent::Url { tab, url });
+        } else {
+            sink.send(|tab| WebEvent::SameDocument { tab, url });
+        }
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_SourceChanged(&h, &mut token) };
+}
+
+/// Back and forward became possible or not.
+fn hear_history(webview: &ICoreWebView2, sink: ViewSink) {
+    let mut token = 0i64;
+    let h = HistoryChangedEventHandler::create(Box::new(move |w, _args| {
+        let Some(w) = w else { return Ok(()) };
+        // SAFETY: `w` is the live sender of this callback.
+        let (can_back, can_forward) = unsafe {
+            (
+                get_bool(|b| w.CanGoBack(b)),
+                get_bool(|b| w.CanGoForward(b)),
+            )
+        };
+        sink.send(|tab| WebEvent::History {
+            tab,
+            can_back,
+            can_forward,
+        });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_HistoryChanged(&h, &mut token) };
+}
+
+/// The page's title changed.
+fn hear_title(webview: &ICoreWebView2, sink: ViewSink) {
+    let mut token = 0i64;
+    let h = DocumentTitleChangedEventHandler::create(Box::new(move |w, _args| {
+        let Some(w) = w else { return Ok(()) };
+        // SAFETY: `w` is the live sender of this callback.
+        let title = get_string(|p| unsafe { w.DocumentTitle(p) });
+        sink.send(|tab| WebEvent::Title { tab, title });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_DocumentTitleChanged(&h, &mut token) };
+}
+
+/// A browser process ended: it is noted, then the page is gone, the whole browser is (told through the
+/// host's inbox), or it recovers.
+fn hear_process_failed(
+    webview: &ICoreWebView2,
+    sink: Sink,
+    inbox: Rc<RefCell<VecDeque<Inbound>>>,
+    events: ViewSink,
+) {
+    let mut token = 0i64;
+    let h = ProcessFailedEventHandler::create(Box::new(move |w, args| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(-1);
+        let mut failure = None;
+        if let Some(args) = &args {
+            // SAFETY: `args` is the live argument of this callback.
+            let _ = unsafe { args.ProcessFailedKind(&mut kind) };
+            // The reason and exit code are a newer interface's: an older Runtime says the kind only.
+            if let Ok(a2) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                let mut reason = COREWEBVIEW2_PROCESS_FAILED_REASON(-1);
+                let mut exit = 0i32;
+                // SAFETY: as above.
+                unsafe {
+                    let _ = a2.Reason(&mut reason);
+                    let _ = a2.ExitCode(&mut exit);
+                }
+                failure = Some((process_reason_word(reason.0), exit));
+            }
+        }
+        // SAFETY: `w` is the live sender of this callback.
+        let site = w
+            .map(|w| get_string(|p| unsafe { w.Source(p) }))
+            .unwrap_or_default();
+        let mut note = WebNote::new(NoteKind::Process, &site, "").detail(process_word(kind.0));
+        if let Some((reason, exit)) = failure {
+            note = note.failure(reason, exit);
+        }
+        events.send(|tab| WebEvent::Note { tab, note });
+        match failure_of_kind(kind.0) {
+            // The browser restarts it and the page keeps working.
+            Failure::Recovers => {
+                log::info!("a browser process restarted (kind {})", kind.0)
+            }
+            Failure::Page => events.send(|tab| WebEvent::Gone {
+                tab,
+                why: "the page's process ended".to_string(),
+            }),
+            Failure::Browser => {
+                inbox.borrow_mut().push_back(Inbound::BrowserExited);
+                sink(WebEvent::Pump);
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_ProcessFailed(&h, &mut token) };
+}
+
+/// `window.close()` does nothing here; it is only noted.
+fn note_close_requests(webview: &ICoreWebView2, sink: ViewSink) {
+    let mut token = 0i64;
+    let h = WindowCloseRequestedEventHandler::create(Box::new(move |w, _a| {
+        // SAFETY: `w` is the live sender of this callback.
+        let site = w
+            .map(|w| get_string(|p| unsafe { w.Source(p) }))
+            .unwrap_or_default();
+        sink.send(|tab| WebEvent::Note {
+            tab,
+            note: WebNote::new(NoteKind::CloseIgnored, &site, ""),
+        });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_WindowCloseRequested(&h, &mut token) };
+}
+
+/// A page that puts an element in full screen (a video's button) is told to the app, which makes the
+/// page cover the window until the page leaves it.
+fn hear_full_screen(webview: &ICoreWebView2, sink: ViewSink) {
+    let mut token = 0i64;
+    let h = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _a| {
+        let Some(w) = w else { return Ok(()) };
+        // SAFETY: `w` is the live sender of this callback.
+        let on = unsafe { get_bool(|b| w.ContainsFullScreenElement(b)) };
+        sink.send(|tab| WebEvent::FullScreen { tab, on });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_ContainsFullScreenElementChanged(&h, &mut token) };
+}
+
+/// A page that plays sound is told, so its tab never sleeps (spec section 10.1). An older Runtime
+/// without `ICoreWebView2_8` tells nothing.
+fn hear_audio(webview: &ICoreWebView2, sink: ViewSink) {
+    let Ok(w8) = webview.cast::<ICoreWebView2_8>() else {
+        return;
+    };
+    let mut token = 0i64;
+    let h = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |w, _a| {
+        let Some(w8) = w.and_then(|w| w.cast::<ICoreWebView2_8>().ok()) else {
+            return Ok(());
+        };
+        // SAFETY: `w8` is the live sender of this callback.
+        let playing = get_bool(|b| unsafe { w8.IsDocumentPlayingAudio(b) });
+        sink.send(|tab| WebEvent::Audio { tab, playing });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { w8.add_IsDocumentPlayingAudioChanged(&h, &mut token) };
 }
 
 /// A page's answer to a request for a window ([`popup_plan`]): one after the person's click opens as a new
@@ -1945,6 +2311,10 @@ impl WebBackend for WebHost {
     }
 
     fn set_view_bounds(&mut self, slot: &Slot, bounds: PhysRect) {
+        // An overlay's own window is looked for while it is still at its old box.
+        if !slot.is_page() {
+            let _ = self.own_window(slot);
+        }
         if let Some(v) = self.state.views.get_mut(slot) {
             v.bounds = bounds;
         }
@@ -1952,6 +2322,8 @@ impl WebBackend for WebHost {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetBounds(to_rect(bounds)) };
         }
+        self.apply_corners(slot);
+        self.raise_overlays();
     }
 
     fn parent_moved(&mut self) {
@@ -1971,6 +2343,7 @@ impl WebBackend for WebHost {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetIsVisible(visible) };
         }
+        self.raise_overlays();
     }
 
     fn set_background(&mut self, tab: &str, background: bool) {
@@ -2180,9 +2553,12 @@ impl WebBackend for WebHost {
             }
             Ok(version) => {
                 log::info!("WebView2 runtime {version}");
+                // No shell's start may let the browser process out of the app's job (review of PR 19, 1).
+                self.state.engine_gate = Some(fb_win::job::engine_starting());
                 match self.start_env() {
                     Ok(()) => self.state.env = Some(Env::Creating),
                     Err(why) => {
+                        self.state.engine_gate = None;
                         for s in slots {
                             self.fail(&s, &why, false);
                         }
@@ -2252,6 +2628,7 @@ impl WebBackend for WebHost {
                 },
             }
         }
+        self.settle_engine_gate();
     }
 
     fn controllers(&self) -> usize {
@@ -2268,6 +2645,16 @@ impl WebBackend for WebHost {
 
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>) {
         *self.page_scripts.borrow_mut() = scripts;
+    }
+
+    fn set_page_bridge(&mut self, bridge: Option<PageBridge>) {
+        *self.bridge.borrow_mut() = bridge;
+    }
+
+    fn bridge_reply(&mut self, tab: &str, context: i64, js: &str) {
+        if let Some(l) = self.awake(&Slot::page(tab)) {
+            crate::bridge::reply(&l.webview, context, js);
+        }
     }
 
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
@@ -2310,11 +2697,38 @@ impl WebBackend for WebHost {
         }
     }
 
-    fn set_zoom(&mut self, tab: &str, factor: f64) {
-        if let Some(l) = self.page(tab) {
+    fn set_view_zoom(&mut self, slot: &Slot, factor: f64) {
+        // Kept for a view not live yet: it takes it as it goes live (an overlay before its first navigation).
+        if let Some(v) = self.state.views.get_mut(slot) {
+            v.zoom = factor;
+        }
+        if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetZoomFactor(factor) };
         }
+    }
+
+    fn set_view_corners(&mut self, slot: &Slot, radius: f64) {
+        if let Some(v) = self.state.views.get_mut(slot) {
+            v.corners = radius;
+        }
+        self.apply_corners(slot);
+    }
+
+    fn view_region(&self, slot: &Slot) -> Option<[i32; 4]> {
+        let v = self.state.views.get(slot)?;
+        v.live.as_ref()?;
+        let hwnd = v.window?;
+        let mut b = windows_sys::Win32::Foundation::RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // 0 is ERROR (no region) and 1 NULLREGION.
+        // SAFETY: a plain query on the view's own window, live with its controller; `b` is a valid out value.
+        let kind = unsafe { GetWindowRgnBox(hwnd.0, &raw mut b) };
+        (kind > 1).then_some([b.left, b.top, b.right, b.bottom])
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {
@@ -2548,6 +2962,40 @@ mod tests {
             WebEvent::DownloadProgress { id, state, .. } => Some((*id, *state)),
             _ => None,
         }
+    }
+
+    fn pr(x: i32, y: i32, w: i32, h: i32) -> PhysRect {
+        PhysRect { x, y, w, h }
+    }
+
+    #[test]
+    fn an_overlay_finds_its_window_by_box_within_two_pixels() {
+        let page = pr(0, 36, 800, 500);
+        let popup = pr(600, 40, 300, 400);
+        // Exact.
+        assert_eq!(
+            overlay_windows(&[popup], &[page, popup]),
+            (vec![1], Vec::new())
+        );
+        // One pixel off (rounding): still its window; the nearest wins over a farther one.
+        assert_eq!(
+            overlay_windows(
+                &[popup],
+                &[page, pr(601, 40, 300, 401), pr(602, 40, 300, 400)]
+            ),
+            (vec![1], Vec::new())
+        );
+        // Too far, or none: missed, nothing raised.
+        assert_eq!(
+            overlay_windows(&[popup], &[page, pr(610, 40, 300, 400)]),
+            (Vec::new(), vec![popup])
+        );
+        assert_eq!(overlay_windows(&[popup], &[]), (Vec::new(), vec![popup]));
+        // Two overlays with the same box take two windows, never one twice.
+        assert_eq!(
+            overlay_windows(&[popup, popup], &[popup, popup]),
+            (vec![0, 1], Vec::new())
+        );
     }
 
     #[test]

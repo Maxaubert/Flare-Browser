@@ -1,0 +1,10 @@
+[package]
+name = "fb-guard"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Small checks on untrusted input shared by Flare Browser's crates: a size-capped read, Windows device names"
+
+[lints]
+workspace = true

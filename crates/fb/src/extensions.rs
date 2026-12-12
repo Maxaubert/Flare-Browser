@@ -13,9 +13,10 @@
 //!   loads at once. Only the start's own calls end the settle; answers to the person's calls meanwhile do not.
 //! - Install: the page's field takes a Chrome Web Store link or id, or the path of a folder, `.crx` or `.zip` (store
 //!   installs are on in a normal run, Max's yes 2026-12-05; an e2e run has only its local store, or none). The
-//!   address row's "Add to Flare Browser" on a store detail page installs that page's id the same way (PR 11). The
-//!   thread stages it ([`fb_ext::install`]); the prompt shows its name, version and permissions; a yes moves it in
-//!   place and the engine adds it. A new version of an installed extension replaces it (the engine's copy is
+//!   store's own button on a detail page installs that page's id the same way (PR 14, `crate::store_page`). The
+//!   thread stages it ([`fb_ext::install`]); one dialog at a time asks (its name from `_locales`, Chrome's grouped
+//!   warnings, a Details list); a yes moves it in place and the engine adds it; the same store version is not asked
+//!   again. A new version of an installed extension replaces it (the engine's copy is
 //!   removed first, then the new folder added).
 //! - Disable, enable, pin, remove, options: from the page's rows.
 //! - The buttons: one per enabled, pinned extension with an `action`; a click opens its popup in the shell's
@@ -118,8 +119,14 @@ pub struct Row {
 /// The install prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
+    /// The extension's id (the folder's).
+    pub id: String,
+    /// Its name, `__MSG_` placeholders filled in from its `_locales` (PR 14).
     pub name: String,
     pub version: String,
+    /// What it may do, in Chrome's words, grouped and with no line twice ([`fb_ext::warnings`], PR 14).
+    pub warnings: Vec<String>,
+    /// The raw list behind the dialog's "Details": the API permissions, then the sites and the pages it runs on.
     pub permissions: Vec<String>,
     pub source: String,
     pub signed: bool,
@@ -127,6 +134,41 @@ pub struct Prompt {
     pub signing: String,
     /// It replaces this installed version.
     pub replaces: Option<String>,
+    /// Its icon file in the staged folder (the manifest's, about 48 px), when it names one.
+    pub icon: Option<PathBuf>,
+}
+
+/// What the extensions' dialog over the page asks (PR 14): an install, or a remove from the store's page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asking {
+    /// An install: getting the extension ready until its prompt can show.
+    Install,
+    /// The removal of the installed extension of this id.
+    Remove(String),
+}
+
+/// What the dialog shows now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogView {
+    /// The extension is being fetched and checked.
+    Getting,
+    /// "Add <name>?" with what it may do.
+    Prompt(Prompt),
+    /// "Remove <name>?".
+    Remove {
+        id: String,
+        name: String,
+        icon: Option<PathBuf>,
+    },
+    /// The install could not go on: why (the dialog's only button closes it).
+    Failed(String),
+}
+
+/// An extension just installed, for the toolbar's bubble (PR 14).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Added {
+    pub id: String,
+    pub name: String,
 }
 
 pub struct Extensions {
@@ -146,6 +188,10 @@ pub struct Extensions {
     /// Entries whose engine copy is being removed: for a new version, the folder to add once it is gone and the
     /// old version whose folder then goes.
     removing: BTreeMap<String, Option<(PathBuf, Option<String>)>>,
+    /// New versions added over the engine's copy of the same id (its saved data stays): the folder asked for,
+    /// with the old entry: its version's folder goes once the engine has the new one, and it is put back if the
+    /// engine refuses the new one.
+    replacing: BTreeMap<PathBuf, Entry>,
     /// Engine ids of the start's removals of unknown extensions.
     stray: Vec<String>,
     /// The start's calls not answered yet.
@@ -158,6 +204,22 @@ pub struct Extensions {
     /// Counts the changes the page and the buttons show.
     generation: u64,
     clock: fn() -> i64,
+    /// The dialog over the page (PR 14).
+    asking: Option<Asking>,
+    /// Why the dialog's install could not go on, shown until it is closed.
+    dialog_error: Option<String>,
+    /// The install being staged was cancelled: its answer is dropped.
+    stage_dropped: bool,
+    /// A staging is under way (its `Staged` answer has not come). `busy` also covers the commit and the engine's
+    /// add, so a cancel drops a stage only while this is on.
+    staging: bool,
+    /// The folder the person's install asked the engine to add: only its answer ends the install and raises the
+    /// bubble (a row switched on meanwhile does not).
+    installing: Option<PathBuf>,
+    /// How many stagings were asked for (the e2e: repeated clicks ask once).
+    stages: u64,
+    /// The last install that ended in the engine, for the bubble (taken once).
+    added: Option<Added>,
 }
 
 impl Extensions {
@@ -179,6 +241,7 @@ impl Extensions {
             keep_unknown: false,
             adding: BTreeMap::new(),
             removing: BTreeMap::new(),
+            replacing: BTreeMap::new(),
             stray: Vec::new(),
             start_ops: BTreeSet::new(),
             engine_had: None,
@@ -186,6 +249,13 @@ impl Extensions {
             jobs: vec![ExtJob::Sweep(keep)],
             generation: 1,
             clock,
+            asking: None,
+            dialog_error: None,
+            stage_dropped: false,
+            staging: false,
+            installing: None,
+            stages: 0,
+            added: None,
         }
     }
 
@@ -381,8 +451,30 @@ impl Extensions {
         result: &Result<LoadedExtension, String>,
     ) -> Option<bool> {
         let id = self.adding.remove(Path::new(folder))?;
+        // A new version added over the old copy: the old version's folder goes once the engine has the new one.
+        // After a failed add the engine still runs the old files: they stay, the list shows the old version again
+        // and the new folder goes (review of PR 31, 7: the row showed a version the engine did not run).
+        if let Some(old) = self.replacing.remove(Path::new(folder)) {
+            if result.is_ok() {
+                self.jobs.push(ExtJob::RemoveVersion(old.id, old.version));
+            } else if self.reg.get(&id).is_some() {
+                if let Some(new) = self.reg.put(old)
+                    && let Some(e) = self.reg.get(&id)
+                    && new.version != e.version
+                {
+                    self.jobs.push(ExtJob::RemoveVersion(new.id, new.version));
+                }
+                self.save();
+            }
+        }
         let op = StartOp::Add(PathBuf::from(folder));
         let of_start = self.start_ops.contains(&op);
+        // Only the person's own install ends here: an add for a row switched on meanwhile does not.
+        let ours = self.installing.as_deref() == Some(Path::new(folder));
+        if ours {
+            self.installing = None;
+            self.busy = false;
+        }
         match result {
             Ok(ext) if self.reg.get(&id).is_none() => {
                 // Removed while the add was under way: the engine's copy goes too.
@@ -412,8 +504,11 @@ impl Extensions {
                     .get(&id)
                     .map(|e| e.name.clone())
                     .unwrap_or_default();
-                if self.busy {
-                    self.busy = false;
+                if ours {
+                    self.added = Some(Added {
+                        id: id.clone(),
+                        name: name.clone(),
+                    });
                     self.say(false, format!("{name} was installed."));
                 }
                 self.save();
@@ -424,7 +519,6 @@ impl Extensions {
                     .get(&id)
                     .map(|e| e.name.clone())
                     .unwrap_or_default();
-                self.busy = false;
                 self.say(true, format!("{name} could not be loaded: {why}"));
             }
         }
@@ -482,6 +576,7 @@ impl Extensions {
                         if let Some(e) = self.reg.remove(&id) {
                             self.say(false, format!("{} was removed.", e.name));
                         }
+                        self.forget_asking(&id);
                         self.jobs.push(ExtJob::RemoveFiles(id));
                         self.save();
                     }
@@ -513,10 +608,12 @@ impl Extensions {
         self.busy
     }
 
-    /// The page's install field: a store link or id, or a path. Nothing while another install is under way.
+    /// The page's install field: a store link or id, or a path. The dialog over the page opens for it (PR 14).
+    /// Nothing while another install is under way.
     pub fn install(&mut self, text: &str) {
         let text = text.trim().trim_matches('"').trim();
-        if self.busy || self.staged.is_some() {
+        self.drop_failed();
+        if self.busy || self.staged.is_some() || self.dialog_open() {
             return;
         }
         if text.is_empty() {
@@ -527,32 +624,61 @@ impl Extensions {
             return;
         }
         self.busy = true;
+        self.staging = true;
+        self.stage_dropped = false;
+        self.asking = Some(Asking::Install);
+        self.dialog_error = None;
+        self.stages += 1;
         self.say(false, "Getting the extension ready...");
         self.jobs.push(ExtJob::Stage(text.to_string()));
     }
 
-    /// The address row's "Add to Flare Browser" for the store id `id`. A prompt left open for another extension
-    /// (the person went to another page without an answer) is cancelled, and `id` is fetched in its place; a
-    /// prompt for `id` itself stays. While an install is under way the page says so, instead of nothing.
+    /// The store page's own Add button for the store id `id` (PR 14). While the dialog is open (a prompt, or an
+    /// install being got ready) another click opens nothing more: one dialog, never a stack of them.
     pub fn install_store(&mut self, id: &str) {
-        if self.busy {
-            self.say(
-                true,
-                "Another install is under way. Press Add again once it has ended.",
-            );
+        self.drop_failed();
+        if self.dialog_open() {
             return;
         }
-        match &self.staged {
-            Some(s) if s.id == id => return,
-            Some(_) => self.cancel(),
-            None => {}
+        if self.busy {
+            self.asking = Some(Asking::Install);
+            self.dialog_error =
+                Some("Another install is under way. Try again once it has ended.".into());
+            self.changed();
+            return;
         }
         self.install(id);
     }
 
-    /// The thread staged (or could not stage) an extension: the prompt shows it.
+    /// The store page's own Remove button for the installed extension `id`: the dialog asks first.
+    pub fn ask_remove(&mut self, id: &str) {
+        if !self.dialog_open() && self.reg.get(id).is_some() {
+            self.asking = Some(Asking::Remove(id.to_string()));
+            self.dialog_error = None;
+            self.changed();
+        }
+    }
+
+    /// The thread staged (or could not stage) an extension: the dialog's prompt shows it.
     pub fn on_done(&mut self, done: ExtDone) {
+        if matches!(done, ExtDone::Staged(_)) {
+            self.staging = false;
+        }
         match done {
+            // The dialog was closed while it was got ready: it is dropped, unasked.
+            ExtDone::Staged(Ok(s)) if self.stage_dropped => {
+                self.stage_dropped = false;
+                self.busy = false;
+                self.jobs.push(ExtJob::Discard(s.folder));
+                self.message = None;
+                self.changed();
+            }
+            ExtDone::Staged(Err(_)) if self.stage_dropped => {
+                self.stage_dropped = false;
+                self.busy = false;
+                self.message = None;
+                self.changed();
+            }
             // An unsigned package (zip or folder) may claim any id through its manifest key. It never replaces a
             // signed extension: that would hand the signed one's id, and so its data, to unproven code.
             ExtDone::Staged(Ok(s))
@@ -560,23 +686,55 @@ impl Extensions {
             {
                 self.busy = false;
                 self.jobs.push(ExtJob::Discard(s.folder));
-                self.say(
-                    true,
-                    "Not installed: an unsigned package cannot replace a signed extension with the same id.",
-                );
+                self.fail("Not installed: an unsigned package cannot replace a signed extension with the same id.");
+            }
+            // The same version of a store extension is there already: nothing to ask (PR 14).
+            ExtDone::Staged(Ok(s))
+                if matches!(s.source, fb_ext::Source::Store { .. })
+                    && self
+                        .reg
+                        .get(&s.id)
+                        .is_some_and(|e| e.version == s.manifest.version) =>
+            {
+                self.busy = false;
+                self.jobs.push(ExtJob::Discard(s.folder));
+                let name = self
+                    .reg
+                    .get(&s.id)
+                    .map(|e| e.name.clone())
+                    .unwrap_or_default();
+                self.asking = None;
+                self.say(false, format!("{name} is already installed."));
             }
             ExtDone::Staged(Ok(s)) => {
                 self.busy = false;
                 self.message = None;
                 self.staged = Some(s);
+                self.asking = Some(Asking::Install);
                 self.changed();
             }
             ExtDone::Staged(Err(why)) | ExtDone::Committed(Err(why)) => {
                 self.busy = false;
-                self.say(true, format!("Not installed: {why}"));
+                self.fail(&format!("Not installed: {why}"));
             }
             ExtDone::Committed(Ok((s, folder))) => self.committed(&s, folder),
         }
+    }
+
+    /// An install could not go on: the page says why, and so does the dialog while it is open.
+    /// A failed install's dialog only tells: a new install takes its place.
+    fn drop_failed(&mut self) {
+        if self.asking == Some(Asking::Install) && self.dialog_error.is_some() && !self.busy {
+            self.asking = None;
+            self.dialog_error = None;
+        }
+    }
+
+    fn fail(&mut self, why: &str) {
+        if self.asking == Some(Asking::Install) {
+            self.dialog_error = Some(why.to_string());
+        }
+        self.say(true, why);
     }
 
     /// The prompt's extension, when one waits for a yes.
@@ -597,20 +755,112 @@ impl Extensions {
                 }
             }
         }
+        let icon = fb_ext::manifest::pick_icon(&m.icons, 48)
+            .map(str::to_string)
+            .or_else(|| m.action_icon(48))
+            .map(|p| s.folder.join(p.trim_start_matches('/')));
         Some(Prompt {
+            id: s.id.clone(),
             name: m.name.clone(),
             version: m.version.clone(),
+            warnings: fb_ext::warnings::warnings(m),
             permissions,
             source: s.source.label(),
             signed: s.signed,
             signing: signing(&s.source, s.signed, &s.id),
             replaces: self.reg.get(&s.id).map(|e| e.version.clone()),
+            icon,
         })
+    }
+
+    /// What the dialog over the page shows (None: it is closed).
+    pub fn dialog(&self) -> Option<DialogView> {
+        match self.asking.as_ref()? {
+            Asking::Remove(id) => {
+                let e = self.reg.get(id)?;
+                Some(DialogView::Remove {
+                    id: id.clone(),
+                    name: e.name.clone(),
+                    icon: self.icon_path(e),
+                })
+            }
+            Asking::Install => Some(match (&self.dialog_error, self.prompt()) {
+                (Some(why), _) => DialogView::Failed(why.clone()),
+                (None, Some(p)) => DialogView::Prompt(p),
+                (None, None) => DialogView::Getting,
+            }),
+        }
+    }
+
+    /// Whether a dialog shows: a remove question for an entry that has gone (removed another way) shows none.
+    pub fn dialog_open(&self) -> bool {
+        match &self.asking {
+            Some(Asking::Remove(id)) => self.reg.get(id).is_some(),
+            Some(Asking::Install) => true,
+            None => false,
+        }
+    }
+
+    /// An entry left the list: a remove question about it goes too.
+    fn forget_asking(&mut self, id: &str) {
+        if matches!(&self.asking, Some(Asking::Remove(a)) if a == id) {
+            self.asking = None;
+        }
+    }
+
+    /// How many stagings were asked for in this run.
+    pub fn stages(&self) -> u64 {
+        self.stages
+    }
+
+    /// The dialog's yes: "Add extension", or "Remove".
+    pub fn dialog_confirm(&mut self) {
+        match self.asking.take() {
+            Some(Asking::Install) if self.dialog_error.is_none() && self.staged.is_some() => {
+                self.confirm();
+            }
+            Some(Asking::Install) if self.dialog_error.is_none() => {
+                // Still being got ready: the yes waits for the prompt.
+                self.asking = Some(Asking::Install);
+            }
+            Some(Asking::Remove(id)) => self.remove(&id),
+            _ => {}
+        }
+        self.dialog_error = None;
+        self.changed();
+    }
+
+    /// The dialog's Cancel (or Escape): a prompt's extension is dropped; one being got ready is dropped when it
+    /// comes.
+    pub fn dialog_cancel(&mut self) {
+        if self.asking.take().is_none() {
+            return;
+        }
+        self.dialog_error = None;
+        if self.staged.is_some() {
+            self.cancel();
+        } else if self.staging {
+            // Only a stage under way is dropped: a commit or an engine add (a failed dialog over one) goes on.
+            self.stage_dropped = true;
+            self.message = None;
+        }
+        self.changed();
+    }
+
+    /// The last install the engine took, for the toolbar's bubble (taken once).
+    pub fn take_added(&mut self) -> Option<Added> {
+        self.added.take()
+    }
+
+    /// Whether the store's extension `id` is installed (the store page's button shows Remove for it).
+    pub fn has(&self, id: &str) -> bool {
+        self.reg.get(id).is_some()
     }
 
     /// The prompt's Add.
     pub fn confirm(&mut self) {
         if let Some(s) = self.staged.take() {
+            self.asking = None;
             self.busy = true;
             self.say(false, format!("Installing {}...", s.manifest.name));
             self.jobs.push(ExtJob::Commit(Box::new(s)));
@@ -620,22 +870,36 @@ impl Extensions {
     /// The prompt's Cancel.
     pub fn cancel(&mut self) {
         if let Some(s) = self.staged.take() {
+            self.asking = None;
             self.jobs.push(ExtJob::Discard(s.folder));
             self.message = None;
             self.changed();
         }
     }
-
     /// The staged extension is in place: the list holds it and the engine is to add it (after the old copy goes,
     /// for a new version).
     fn committed(&mut self, s: &Staged, folder: PathBuf) {
         let m = &s.manifest;
         let entry = Entry::from_manifest(&s.id, m, s.source.clone(), s.signed, (self.clock)());
+        self.installing = Some(folder.clone());
         let old = self.reg.put(entry);
         match old {
             Some(old) => {
                 let old_version = (old.version != m.version).then(|| old.version.clone());
-                match old.engine_id {
+                match old.engine_id.clone() {
+                    // The engine's id is the folder id (the manifest has a key, made if need be): the new copy is
+                    // added over the old one, so the engine keeps the extension's saved data. A remove first would
+                    // wipe it. The old version's folder goes once the engine has the new one.
+                    Some(eid) if eid == s.id => {
+                        if let Some(e) = self.reg.get_mut(&s.id) {
+                            e.engine_id = Some(eid);
+                        }
+                        if old_version.is_some() {
+                            self.replacing.insert(folder.clone(), old.clone());
+                        }
+                        self.adding.insert(folder.clone(), s.id.clone());
+                        self.engine_ops.push(EngineOp::Add(folder));
+                    }
                     // The engine's old copy goes first; the old version's folder goes once it has.
                     Some(eid) => {
                         if let Some(e) = self.reg.get_mut(&s.id) {
@@ -692,6 +956,32 @@ impl Extensions {
         }
     }
 
+    /// Sets a button's pin (PR 30: the toolbar's menu and the settings page's Toolbar section).
+    pub fn set_pin(&mut self, id: &str, on: bool) {
+        if let Some(e) = self.reg.get_mut(id)
+            && e.pinned != on
+        {
+            e.pinned = on;
+            self.save();
+        }
+    }
+
+    /// The extensions with a toolbar button (an action in the manifest), for the Toolbar section (PR 30).
+    pub fn toolbar_tools(&self) -> Vec<crate::toolbar::ExtTool> {
+        self.reg
+            .entries
+            .iter()
+            .filter(|e| e.has_action)
+            .map(|e| crate::toolbar::ExtTool {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                pinned: e.pinned,
+                enabled: e.enabled,
+                icon: self.icon_path(e),
+            })
+            .collect()
+    }
+
     /// A row's Remove: the engine's copy goes first, then the list's entry and the files.
     pub fn remove(&mut self, id: &str) {
         let Some(e) = self.reg.get(id) else { return };
@@ -704,6 +994,7 @@ impl Extensions {
                 if let Some(e) = self.reg.remove(id) {
                     self.say(false, format!("{} was removed.", e.name));
                 }
+                self.forget_asking(id);
                 self.jobs.push(ExtJob::RemoveFiles(id.to_string()));
                 self.save();
             }
@@ -959,6 +1250,123 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_dialog_closed_during_a_commit_does_not_drop_the_next_install() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        x.take_jobs();
+        x.install_store(A);
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.0"))));
+        x.dialog_confirm();
+        assert!(x.busy() && !x.dialog_open());
+        // The store's button again before the engine answers: the dialog says another install is under way.
+        x.install_store(A);
+        assert!(matches!(x.dialog(), Some(DialogView::Failed(_))));
+        x.dialog_cancel();
+        assert!(!x.dialog_open());
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{A}\1.0"));
+        x.on_done(ExtDone::Committed(Ok((staged(A, "1.0"), folder.clone()))));
+        x.on_added(folder.to_str().unwrap(), &Ok(loaded(EA, true)));
+        assert!(!x.busy());
+        assert_eq!(x.take_added().map(|a| a.id).as_deref(), Some(A));
+        // The next install's prompt shows: its stage is not dropped.
+        x.install_store("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "2.0"))));
+        assert!(matches!(x.dialog(), Some(DialogView::Prompt(p)) if p.version == "2.0"));
+        assert!(!x.busy());
+    }
+
+    #[test]
+    fn a_cancel_while_staging_drops_that_stage_only() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        x.take_jobs();
+        x.install_store(A);
+        x.dialog_cancel();
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.0"))));
+        assert!(!x.dialog_open() && !x.busy() && x.prompt().is_none());
+        assert!(matches!(&x.take_jobs()[..], [.., ExtJob::Discard(_)]));
+        x.install_store(A);
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.0"))));
+        assert!(matches!(x.dialog(), Some(DialogView::Prompt(_))));
+    }
+
+    #[test]
+    fn a_failed_install_dialog_is_replaced_by_the_next_install() {
+        let mut x = Extensions::new(
+            PathBuf::from(r"C:\p\extensions"),
+            Registry::default(),
+            clock,
+        );
+        x.take_jobs();
+        x.install_store(A);
+        x.on_done(ExtDone::Staged(Err("offline".into())));
+        assert!(
+            matches!(x.dialog(), Some(DialogView::Failed(why)) if why == "Not installed: offline")
+        );
+        let before = x.stages();
+        x.install_store(A);
+        assert_eq!(x.stages(), before + 1);
+        assert!(matches!(x.dialog(), Some(DialogView::Getting)));
+        // The same from the extensions page's field.
+        x.on_done(ExtDone::Staged(Err("offline".into())));
+        x.install("again");
+        assert_eq!(x.stages(), before + 2);
+        assert!(matches!(x.dialog(), Some(DialogView::Getting)));
+    }
+
+    #[test]
+    fn a_remove_question_goes_when_its_extension_goes_another_way() {
+        let mut x = installed();
+        x.ask_remove(A);
+        assert!(matches!(x.dialog(), Some(DialogView::Remove { .. })));
+        // Removed by another path (the page's row) while the question is up.
+        x.remove(A);
+        x.on_changed(EA, ExtChange::Removed, Ok(()));
+        assert!(x.dialog().is_none() && !x.dialog_open());
+        // The store's button works again.
+        x.install_store(A);
+        assert!(matches!(x.dialog(), Some(DialogView::Getting)));
+    }
+
+    #[test]
+    fn a_row_switched_on_during_an_install_raises_no_bubble_and_ends_nothing() {
+        let mut x = installed();
+        x.take_added();
+        x.install("other");
+        x.on_done(ExtDone::Staged(Ok(staged(
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "3.0",
+        ))));
+        x.confirm();
+        let folder = PathBuf::from(r"C:\p\extensions\bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\3.0");
+        x.on_done(ExtDone::Committed(Ok((
+            staged("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "3.0"),
+            folder.clone(),
+        ))));
+        x.take_engine_ops();
+        // A row's add (not the install's) answers first.
+        let row = PathBuf::from(r"C:\p\extensions\row");
+        x.adding.insert(row.clone(), A.into());
+        x.on_added(row.to_str().unwrap(), &Ok(loaded(EA, true)));
+        assert!(x.busy() && x.take_added().is_none());
+        x.on_added(
+            folder.to_str().unwrap(),
+            &Ok(loaded("ffffffffffffffffffffffffffffffff", true)),
+        );
+        assert!(!x.busy());
+        assert_eq!(
+            x.take_added().map(|a| a.id).as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+    }
+
+    #[test]
     fn disable_enable_pin_and_remove_go_through_the_engine() {
         let mut x = installed();
         x.toggle(A);
@@ -1015,6 +1423,63 @@ mod tests {
         let e = x.registry().get(A).unwrap();
         assert_eq!(e.version, "1.1");
         assert!(!e.pinned);
+    }
+
+    /// Audit 2026-12-07 finding 8: when the engine's id is the folder id (a key, made if need be), a new version
+    /// is added over the old copy with no remove first, so the engine keeps the extension's saved data. The old
+    /// version's folder goes only once the engine has the new one.
+    #[test]
+    fn a_new_version_with_the_same_engine_id_is_added_over_the_old_copy() {
+        let mut x = installed();
+        x.reg.get_mut(A).unwrap().engine_id = Some(A.into());
+        x.install("again");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.1"))));
+        x.confirm();
+        x.take_jobs();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{A}\1.1"));
+        x.on_done(ExtDone::Committed(Ok((staged(A, "1.1"), folder.clone()))));
+        assert_eq!(x.take_engine_ops(), vec![EngineOp::Add(folder.clone())]);
+        assert!(
+            !x.take_jobs()
+                .iter()
+                .any(|j| matches!(j, ExtJob::RemoveVersion(..)))
+        );
+        assert_eq!(x.registry().get(A).unwrap().engine_id.as_deref(), Some(A));
+        x.on_added(folder.to_str().unwrap(), &Ok(loaded(A, true)));
+        assert!(
+            x.take_jobs()
+                .contains(&ExtJob::RemoveVersion(A.into(), "1.0".into()))
+        );
+        let e = x.registry().get(A).unwrap();
+        assert_eq!(
+            (e.version.as_str(), e.engine_id.as_deref()),
+            ("1.1", Some(A))
+        );
+        assert!(!x.busy());
+
+        // A failed add keeps the old version's folder: the engine may still run its files.
+        x.install("again");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "1.2"))));
+        x.confirm();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{A}\1.2"));
+        x.on_done(ExtDone::Committed(Ok((staged(A, "1.2"), folder.clone()))));
+        assert_eq!(x.take_engine_ops(), vec![EngineOp::Add(folder.clone())]);
+        x.take_jobs();
+        x.on_added(folder.to_str().unwrap(), &Err("no".into()));
+        // Review of PR 31, 7: the list shows the version the engine still runs, and the refused folder goes.
+        assert_eq!(
+            x.take_jobs()
+                .into_iter()
+                .filter(|j| matches!(j, ExtJob::RemoveVersion(..)))
+                .collect::<Vec<_>>(),
+            vec![ExtJob::RemoveVersion(A.into(), "1.2".into())]
+        );
+        assert!(x.replacing.is_empty());
+        let e = x.registry().get(A).unwrap();
+        assert_eq!(
+            (e.version.as_str(), e.engine_id.as_deref()),
+            ("1.1", Some(A))
+        );
     }
 
     #[test]

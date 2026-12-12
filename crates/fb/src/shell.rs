@@ -6,9 +6,17 @@
 //! - Tabs: [`fb_tabs::model::TabModel`] keeps the order, the pinned group and the used list. Each tab has
 //!   its own view; only the tab in front is visible, and only it follows the page area (a tab brought to the
 //!   front is placed first). Closing the last tab opens a fresh one, so the window always has a page.
+//! - Page tabs (Max, 2026-12-12): Settings, History and Downloads open as tabs of their own, one per page
+//!   ([`AppPage`], `fb_tabs::app_tabs`). A page tab has no view: its Slint page is drawn in the page area while it is
+//!   in front, with nothing to cover. Its close fronts the tab it was opened from.
 //! - Airspace (spec section 3): a view is a child window above everything Slint draws. While the tab menu
 //!   is open, a still of the page is taken, the view is hidden and the still is drawn in its place
-//!   ([`fb_web::url::step`]); a still that does not come within [`CAPTURE_TIMEOUT_MS`] is given up on.
+//!   ([`fb_web::url::step`]). A still later than [`CAPTURE_LATE_MS`] is logged, and the view stays shown until it
+//!   comes (PR 23: a 4K page area takes longer); one that does not come within [`CAPTURE_TIMEOUT_MS`] (a hung
+//!   page) is given up on. The view hides only once the window has decoded the still and covered the page area
+//!   with it ([`Shell::hide_behind_still`], at most [`COVER_TIMEOUT_MS`] later), so the page area never shows what
+//!   was painted there before (PR 15). A tooltip is no overlay: it shows in a window of its own above the view
+//!   (PR 23, `tip_window.rs`), so the shell never hears of it.
 //! - Pop-ups: a page's request for a window after the person's click opens as a tab beside it.
 //! - Session (PR 4): [`Shell::restore`] brings back the saved tabs. Only the tab in front gets a view; the
 //!   others sleep (a page state with the saved address and title, and no view) until they first come to the
@@ -49,8 +57,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use fb_tabs::app_tabs::AppTabs;
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::TabModel;
 use fb_tabs::restore::{ClosedTab, SavedTab, Session, URL_MAX, clean_title, push_closed};
@@ -59,14 +69,15 @@ use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
 use fb_web::url::{
-    CAPTURE_TIMEOUT_MS, Phase, PhysRect, WebShow, address_or_search, normalize_url, site_of, step,
+    CAPTURE_LATE_MS, CAPTURE_TIMEOUT_MS, COVER_TIMEOUT_MS, Phase, PhysRect, WebShow,
+    address_or_search, normalize_url, site_of, step,
 };
 use fb_web::{
     DownloadControl, FindAsk, FindMatches, LoadedExtension, Nav, Slot, WebBackend, WebEvent,
 };
 
 use crate::downloads::{DOWNLOADS_TOKEN, Downloads, Mark};
-use crate::extensions::{EngineOp, ExtDone, ExtJob, Extensions, Settle};
+use crate::extensions::{DialogView, EngineOp, ExtDone, ExtJob, Extensions, Settle};
 use crate::library::{
     BookmarkAct, BookmarkRow, HistoryPage, Library, Picked, StoreOp, TabHit, match_tabs, now_ms,
 };
@@ -75,8 +86,24 @@ use crate::shield::{AdblockOp, Shield, ShieldView};
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";
 
+/// An answer for the browsing helper: a script's result, a still or a DevTools Protocol call's answer, by its id.
+#[derive(Debug)]
+pub enum HelperDone {
+    Script(u64, Result<String, String>),
+    Still(u64, Option<Vec<u8>>),
+    Cdp(u64, Result<String, String>),
+}
+
 /// The shell's own scripts (the scroll reads of tab sleeping) have ids from here up: the e2e's count from 1.
 pub const OWN_SCRIPTS: u64 = 1 << 48;
+/// The browsing helper's scripts and stills (PR 18) have ids and tokens from here up: their answers are kept for the
+/// window to hand on ([`Shell::take_helper`]), never seen by the e2e's answers or the still's phases.
+pub const HELPER_IDS: u64 = 1 << 56;
+/// The quick bar's reads of the page's colour under it (`quick_tone.rs`) have ids from here up to [`HELPER_IDS`]:
+/// their answers go to the bar only ([`Shell::take_tone`]), never to the e2e's answers.
+pub const TONE_IDS: u64 = 1 << 52;
+/// The longest text the quick message bar sends (characters; the rest is cut).
+pub const QUICK_TEXT_MAX: usize = 20_000;
 /// A scroll read that does not come back within this goes on without it (a hung page still sleeps).
 pub const SCROLL_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// The script that reads a page's scroll position (its answer: `[x, y]`).
@@ -115,14 +142,26 @@ pub enum UiAct {
     FocusShield,
     /// The extensions page takes the keys (Escape closes it).
     FocusExtensions,
-    /// Opens a downloaded file with its app (never under the e2e).
-    OpenFile(PathBuf),
-    /// Shows a downloaded file in its folder (never under the e2e).
-    ShowInFolder(PathBuf),
+    /// The settings page takes the keys (Escape closes it; PR 24).
+    FocusSettings,
+    /// Opens the list row's downloaded file with its app (never under the e2e). The launch worker checks that the
+    /// file is there, and marks the row gone when it is not ([`Shell::download_gone`]).
+    OpenFile(i64, PathBuf),
+    /// Shows the list row's downloaded file in its folder (never under the e2e); checked as for `OpenFile`.
+    ShowInFolder(i64, PathBuf),
     /// Ctrl+`: the terminal panel opens, or hides (PR 8; the panel lives in the window's glue).
     ToggleTerminal,
     /// The toolbar popup takes the keys (it is ready): Escape and typing go to it, not to the page under it.
     FocusPopup,
+    /// The extensions' dialog takes the keys (Escape cancels it; Enter does not confirm, PR 14).
+    FocusDialog,
+    /// The quick message bar opens (Ctrl+Space) and takes the keys, its field empty.
+    FocusQuick,
+    /// Ctrl+Space with the quick message bar open: it closes (the key toggles it), as by Escape.
+    CloseQuick,
+    /// Enter in the quick message bar: the text goes to the AI session in the terminal panel, which stays closed
+    /// (`quick_glue.rs`).
+    QuickSend(String),
 }
 
 /// The find bar.
@@ -193,6 +232,27 @@ pub struct PageState {
     /// The count of the document in front while a navigation is under way (None: none is). A navigation that
     /// leaves that document in place (a download, a failure) gives it back its count.
     pub blocked_kept: Option<u32>,
+    /// Changes when a navigation begins, a new document commits or the page's process ends (unique across the
+    /// window): the browsing helper's refs and load waits are tied to it (review of PR 24, 1 and 2).
+    pub doc_gen: u64,
+}
+
+impl PageState {
+    /// A navigation left the document in front in place (a download, a failure, a step inside the page): it
+    /// gets its count back, with what was blocked for it since.
+    fn restore_blocked(&mut self) {
+        if let Some(kept) = self.blocked_kept.take() {
+            self.blocked = self.blocked.saturating_add(kept);
+        }
+    }
+
+    /// A navigation that did not happen (refused, failed, a download), or a tab put to sleep: the bar shows the
+    /// address the page is really at again, not the one typed.
+    fn back_to_committed(&mut self) {
+        if !self.committed.is_empty() {
+            self.url.clone_from(&self.committed);
+        }
+    }
 }
 
 /// How safe the page's connection is, as the address bar shows it.
@@ -272,10 +332,22 @@ pub const EXT_TIMEOUT_ERROR: &str = "the engine did not answer within 10 s";
 /// How many of the e2e's script answers are kept (the newest ids).
 const SCRIPTS_KEPT: usize = 8;
 
-/// The popup view's size in device pixels, and its gap to the page's top right corner.
+/// The popup's size before its page says its own: CSS pixels for a toolbar popup, device pixels for the probe's
+/// popup ([`popup_rect`]); and the probe popup's gap to the page's top right corner.
 pub const POPUP_W: i32 = 360;
 pub const POPUP_H: i32 = 480;
 const POPUP_GAP: i32 = 8;
+/// How many shows and hides of the tabs' views the log keeps.
+const SHOWN_LOG: usize = 64;
+/// How many stills' times the e2e can read.
+const STILL_TIMES_KEPT: usize = 16;
+
+/// How many hides of the front view behind its still the log keeps.
+const HIDE_LOG: usize = 16;
+/// How many opens and closes of the toolbar popup the log keeps.
+const POPUP_LOG: usize = 32;
+/// How long the bubble for an extension just added stays (PR 14).
+pub const BUBBLE_TIME: Duration = Duration::from_secs(5);
 
 /// Where the popup view sits: the page's top right corner, kept inside the page.
 pub fn popup_rect(page: PhysRect) -> PhysRect {
@@ -290,14 +362,94 @@ pub fn popup_rect(page: PhysRect) -> PhysRect {
     }
 }
 
-/// Where a toolbar button's popup sits: under the button `anchor`, its right edge at the button's, kept inside
-/// the page area `page`.
-pub fn popup_under(anchor: PhysRect, page: PhysRect) -> PhysRect {
-    let w = POPUP_W.min(page.w.max(0));
-    let top = anchor.y.saturating_add(anchor.h).max(page.y);
-    let h = POPUP_H.min((page.bottom() - top).max(0));
-    let x = (anchor.right() - w).min(page.right() - w).max(page.x);
-    PhysRect { x, y: top, w, h }
+/// The smallest zoom a toolbar popup is given to fit the page area (WebView2's own lower limit).
+pub const MIN_POPUP_ZOOM: f64 = 0.25;
+/// How long a popup's size must stay the same after its page loaded before the popup shows (PR 17).
+pub const POPUP_SETTLE: Duration = Duration::from_millis(120);
+/// The longest a popup whose page said a size waits for its load before it shows anyway.
+pub const POPUP_SIZED_WAIT: Duration = Duration::from_millis(1000);
+/// The longest a popup waits for its page to say any size: then it shows at the default size.
+pub const POPUP_WAIT: Duration = Duration::from_millis(2500);
+
+/// Where a toolbar popup sits and the zoom its page gets (PR 17).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopupPlace {
+    /// Device pixels, in the window's client area.
+    pub rect: PhysRect,
+    /// 1 unless the page area is too small for the page's size: then the page is zoomed out to fit, so nothing of
+    /// it is cut (Bitwarden's dialogs and menus sit at its right and bottom edges).
+    pub zoom: f64,
+}
+
+/// Where the popup of the toolbar button `anchor` sits for a page that wants `css` (CSS pixels, already in Chrome's
+/// limits), in a window at `scale` device pixels per CSS pixel: under the button, its left edge at the button's when
+/// it fits in the page area that way, else its right edge at the button's, kept inside the page area `page`. Its
+/// box is the page's size in device pixels (rounded up, so the page's viewport is never smaller than its wish);
+/// when that does not fit in the page area below the button, the page is zoomed out until it does.
+pub fn popup_place(anchor: PhysRect, page: PhysRect, css: (u32, u32), scale: f32) -> PopupPlace {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        f64::from(scale.clamp(0.5, 4.0))
+    } else {
+        1.0
+    };
+    let want_w = f64::from(css.0.max(1)) * scale;
+    let want_h = f64::from(css.1.max(1)) * scale;
+    let top = anchor.bottom().max(page.y);
+    let (room_w, room_h) = (page.w.max(0), (page.bottom() - top).max(0));
+    let zoom = (f64::from(room_w) / want_w)
+        .min(f64::from(room_h) / want_h)
+        .clamp(MIN_POPUP_ZOOM, 1.0);
+    let px = |v: f64| {
+        let v = (v * zoom - 1e-6).ceil();
+        if v.is_finite() { v as i32 } else { 0 }
+    };
+    let (w, h) = (px(want_w).min(room_w), px(want_h).min(room_h));
+    let x = if anchor.x.saturating_add(w) <= page.right() {
+        anchor.x
+    } else {
+        anchor.right() - w
+    };
+    let x = x.min(page.right() - w).max(page.x);
+    PopupPlace {
+        rect: PhysRect { x, y: top, w, h },
+        zoom,
+    }
+}
+
+/// The box a toolbar popup waits in until its size is known (see [`Shell::ext_action`]): as big as the biggest popup
+/// (Chrome's 800 x 600 CSS px at `scale` and the place's `zoom`), so a page that reads its viewport at the start sees a
+/// popup's room, as in Chrome, where the popup's viewport grows with its page (Bitwarden picks a shorter layout below
+/// 600 px). It sits just past the client area's top left corner: shown (a hidden page's timers are slowed to about
+/// once a second) but out of sight. Checked 2026-12-06: the probe's 60 ms timer still runs there.
+pub fn waiting_box(scale: f32, zoom: f64) -> PhysRect {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        f64::from(scale.clamp(0.5, 4.0))
+    } else {
+        1.0
+    };
+    let px = |css: u32| {
+        let v = (f64::from(css) * scale * zoom.clamp(MIN_POPUP_ZOOM, 1.0)).ceil();
+        if v.is_finite() { v as i32 } else { 1 }
+    };
+    let (w, h) = (px(MAX_POPUP_CSS.0), px(MAX_POPUP_CSS.1));
+    PhysRect { x: -w, y: -h, w, h }
+}
+
+/// Chrome's largest action popup, CSS px.
+pub const MAX_POPUP_CSS: (u32, u32) = (800, 600);
+
+/// How the open toolbar popup is sized and when it shows (PR 17): it opens out of sight (not hidden), follows the
+/// size its page says ([`WebEvent::ContentSize`]), and shows once that size has settled after the page's load (or
+/// after [`POPUP_SIZED_WAIT`], or [`POPUP_WAIT`] with no size at all).
+#[derive(Clone, Debug)]
+pub struct PopupFit {
+    /// The page's wish: CSS pixels and its device pixels per CSS pixel (thousandths). None: not said yet.
+    pub wish: Option<(u32, u32, u32)>,
+    pub place: PopupPlace,
+    pub shown: bool,
+    pub loaded: bool,
+    opened: Instant,
+    changed: Instant,
 }
 
 /// The address of a page inside an extension.
@@ -311,6 +463,98 @@ pub fn shown_address(url: &str) -> &str {
         ""
     } else {
         url
+    }
+}
+
+/// The app's own pages that open over the page area (PR 16: they act as pages of the tab). One is open at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InternalPage {
+    History,
+    Downloads,
+    Shield,
+    Extensions,
+    Settings,
+}
+
+impl InternalPage {
+    /// What the address field shows while the page is up (and what an Enter on that text keeps).
+    pub fn label(self) -> &'static str {
+        match self {
+            InternalPage::History => "History",
+            InternalPage::Downloads => "Downloads",
+            InternalPage::Shield => "Shield",
+            InternalPage::Extensions => "Extensions",
+            InternalPage::Settings => "Settings",
+        }
+    }
+
+    /// The keys' place on the page, as its button or key opens it.
+    fn focus(self) -> UiAct {
+        match self {
+            InternalPage::History => UiAct::FocusHistory,
+            InternalPage::Downloads => UiAct::FocusDownloads,
+            InternalPage::Shield => UiAct::FocusShield,
+            InternalPage::Extensions => UiAct::FocusExtensions,
+            InternalPage::Settings => UiAct::FocusSettings,
+        }
+    }
+}
+
+/// The browser's own pages that open as tabs (Max, 2026-12-12: "also settings and other different things should
+/// open as tabs when you click them"). One tab per page; the extensions and the ad blocking pages are sections of
+/// the settings page (PR 28), so they share its tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppPage {
+    Settings,
+    History,
+    Downloads,
+}
+
+impl AppPage {
+    /// The tab that shows the internal page `page`.
+    pub fn of(page: InternalPage) -> Self {
+        match page {
+            InternalPage::History => AppPage::History,
+            InternalPage::Downloads => AppPage::Downloads,
+            InternalPage::Settings | InternalPage::Extensions | InternalPage::Shield => {
+                AppPage::Settings
+            }
+        }
+    }
+
+    /// The tab's title in the sidebar.
+    pub fn title(self) -> &'static str {
+        match self {
+            AppPage::Settings => "Settings",
+            AppPage::History => "History",
+            AppPage::Downloads => "Downloads",
+        }
+    }
+
+    /// The address the tab is saved with in `session.json`. No `://`: an older build's restore drops it, and it
+    /// never reaches the engine.
+    pub fn saved_url(self) -> &'static str {
+        match self {
+            AppPage::Settings => "fb:settings",
+            AppPage::History => "fb:history",
+            AppPage::Downloads => "fb:downloads",
+        }
+    }
+
+    /// The page a saved address names, if it is one of ours.
+    pub fn from_saved(url: &str) -> Option<Self> {
+        [AppPage::Settings, AppPage::History, AppPage::Downloads]
+            .into_iter()
+            .find(|p| url.eq_ignore_ascii_case(p.saved_url()))
+    }
+
+    /// The sidebar row's icon (`TabRow.page`): 1 the cog, 2 the clock, 3 the download arrow.
+    pub fn number(self) -> i32 {
+        match self {
+            AppPage::Settings => 1,
+            AppPage::History => 2,
+            AppPage::Downloads => 3,
+        }
     }
 }
 
@@ -333,6 +577,8 @@ pub struct RowView {
     /// The tab menu's "Sleep now" can act on it: a tab behind with a view, not loading or held, and no download under
     /// way.
     pub can_sleep: bool,
+    /// The browser's own page the tab shows (a page tab), for its icon; None for a web tab.
+    pub app_page: Option<AppPage>,
 }
 
 /// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
@@ -370,16 +616,23 @@ pub struct ShellView {
     pub shield: ShieldView,
     /// The extensions page is open.
     pub extensions_open: bool,
+    /// The settings page is open (PR 24).
+    pub settings_open: bool,
     /// The toolbar button whose popup is open (its entry id).
     pub ext_popup: Option<String>,
-    /// The page in front is a store detail page: the address row offers "Add to Flare Browser" (PR 11).
-    pub store_add: bool,
+    /// The extensions' dialog over the page: an install's prompt, or a remove's question (PR 14).
+    pub ext_dialog: Option<DialogView>,
+    /// The name of the extension just added: the bubble under the toolbar's extensions says so (PR 14).
+    pub ext_bubble: Option<String>,
     /// The centered address bar is open (Ctrl+L, PR 13); false while it fades out.
     pub omni: bool,
+    /// The quick message bar is open (Ctrl+Space); false while it fades out or pinches to a dot.
+    pub quick: bool,
 }
 
 /// The centered address bar (Ctrl+L, PR 13). It covers the page with its still while it is open, and while it fades
-/// out: the page comes back live only once the fade is over, so the fade is seen.
+/// out: the page comes back live only once the fade is over, so the fade is seen. The quick message bar (Ctrl+Space)
+/// has the same three states.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Omni {
     #[default]
@@ -441,6 +694,8 @@ pub struct RecordsView {
     pub suggest_selected: Option<usize>,
     /// The open tabs that match the text in the centered bar ("Switch to tab"), first in its list (PR 13).
     pub tab_hits: Vec<TabHit>,
+    /// The centered bar's field is empty: its list is the recent pages (this many rows), then the bookmarks.
+    pub recent_rows: Option<usize>,
     /// The history page, while it is open.
     pub history: Option<HistoryPage>,
     /// The sidebar's bookmark rows.
@@ -484,6 +739,20 @@ struct Airspace {
     token: u64,
     /// When the still was asked for (for the time-out).
     asked: Option<Instant>,
+    /// The last still asked for and when, kept after a give-up, so the log can say how late a still came (PR 23).
+    last_ask: Option<(u64, Instant)>,
+    /// The ask is past [`CAPTURE_LATE_MS`] and the log said so.
+    late: bool,
+    /// The last stills' times (see [`Shell::still_times`]).
+    times: Vec<(u64, Option<usize>)>,
+    /// The e2e holds each still back this long ([`Shell::hold_stills`]), and the stills held: when each goes on.
+    hold: Option<Duration>,
+    held: Vec<(Instant, String, u64, Option<Vec<u8>>)>,
+    /// When the still was given to the window to draw under the view (for its time-out, PR 15).
+    drawn: Option<Instant>,
+    /// The window needs longer than [`COVER_TIMEOUT_MS`] to take this still (it blurs it first,
+    /// [`Shell::cover_wait`]).
+    cover_wait: Option<Duration>,
     still: Option<Vec<u8>>,
     /// Counts the stills, so the window decodes each once.
     still_gen: u64,
@@ -504,12 +773,14 @@ pub struct Shell {
     placed: BTreeMap<String, PhysRect>,
     sidebar: SidebarMode,
     drag: TabDrag,
+    /// The tab ids in order when the carry was pressed: the carry's lanes and slot are in terms of that list.
+    drag_ids: Vec<String>,
     /// The tab the menu is open for.
     menu: Option<String>,
-    /// A tooltip is shown (it may reach over the page).
-    tip: bool,
     /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
     focus_when_ready: Option<String>,
+    /// The last [`PageState::doc_gen`] handed out.
+    doc_seq: u64,
     /// Sites whose server certificate the engine refused in this run.
     cert_errors: BTreeSet<String>,
     air: Airspace,
@@ -537,10 +808,16 @@ pub struct Shell {
     clock: fn() -> i64,
     /// The bookmark the menu is open for.
     bookmark_menu: Option<i64>,
+    /// The toolbar tool whose right-click menu is open (PR 30).
+    tool_menu: Option<crate::toolbar::Tool>,
     /// The ad blocker and the shield page.
     shield: Shield,
     /// The installed extensions, their page and their buttons.
     exts: Extensions,
+    /// The settings page is open over the page area (PR 24).
+    settings_open: bool,
+    /// The settings section shown last (PR 28: Settings, Extensions or Shield), where the cog and Ctrl+, open it.
+    last_section: InternalPage,
     /// The Chrome Web Store, when install by store id is on (PR 11).
     store: Option<StoreSite>,
     /// The tab that waits on `about:blank` (the probe's, or the first tab while the extensions settle).
@@ -551,6 +828,10 @@ pub struct Shell {
     settle_at: Option<Instant>,
     /// The toolbar popup: its tab, its entry and the button it hangs under.
     ext_popup: Option<(String, String, PhysRect)>,
+    /// The open toolbar popup's size, zoom and whether it shows yet (PR 17).
+    popup_fit: Option<PopupFit>,
+    /// The popup just showed and is to take the keys (the window hands them over, [`Shell::take_popup_focus`]).
+    popup_focus_due: bool,
     /// Tab sleeping: the idle clocks.
     sleeper: Sleeper,
     /// Tabs the engine says are suspended (level 1).
@@ -571,8 +852,37 @@ pub struct Shell {
     scroll_reads: BTreeMap<u64, ScrollRead>,
     /// The last own script id used.
     own_seq: u64,
+    /// The browsing helper's answers not yet taken ([`Shell::take_helper`]).
+    helper_done: Vec<HelperDone>,
+    /// The quick bar's page colour reads that came back (id, the DevTools answer).
+    tone_done: Vec<(u64, Result<String, String>)>,
     /// The centered address bar (PR 13).
     omni: Omni,
+    /// The quick message bar (Ctrl+Space, docs/quick-message.md): open, closed, or fading out (or pinching to a dot
+    /// after a send), as the centered bar. It is drawn in a window of its own over the live page
+    /// (`quick_window.rs`): only a background set to Blur or Both needs the page's still (`quick_still`).
+    quick: Omni,
+    quick_still: bool,
+    /// The last shows and hides of the tabs' views (see [Shell::shown_log]), and their count in the run.
+    shown_log: Vec<(u64, String, bool)>,
+    shown_seq: u64,
+    /// The last hides of the front view behind its still (see [Shell::hide_log]).
+    hide_log: Vec<(u64, &'static str)>,
+    /// The view hid with no cover since the window last asked ([`Shell::take_uncovered_hide`]).
+    uncovered_hide: bool,
+    /// The bubble for an extension just added, and when it showed (PR 14).
+    bubble: Option<(String, Instant)>,
+    /// The store pages whose bridge has spoken: the tab and the bridge's world there (PR 14).
+    store_tabs: BTreeMap<String, i64>,
+    /// The window's scale (device pixels per logical pixel), for the popup's size.
+    ui_scale: f32,
+    /// The last opens and closes of the toolbar popup, each with its reason (see [Shell::popup_log]).
+    popup_log: Vec<String>,
+    /// The browser's own pages open as tabs, one tab per page (Max, 2026-12-12).
+    app_tabs: AppTabs<AppPage>,
+    /// The person typed in the address field while an internal page was up: Enter on the page's name is then a
+    /// search, not the page's own name (cleared when a page closes or opens, and on Escape).
+    typed_over_page: bool,
 }
 
 impl Shell {
@@ -589,14 +899,22 @@ impl Shell {
             placed: BTreeMap::new(),
             sidebar: SidebarMode::default(),
             drag: TabDrag::new(Axis::Y),
+            drag_ids: Vec::new(),
             menu: None,
-            tip: false,
             focus_when_ready: None,
+            doc_seq: 0,
             cert_errors: BTreeSet::new(),
             air: Airspace {
                 phase: Phase::Live,
                 token: 0,
                 asked: None,
+                last_ask: None,
+                late: false,
+                times: Vec::new(),
+                hold: None,
+                held: Vec::new(),
+                drawn: None,
+                cover_wait: None,
                 still: None,
                 still_gen: 0,
             },
@@ -617,13 +935,18 @@ impl Shell {
             },
             clock: now_ms,
             bookmark_menu: None,
+            tool_menu: None,
             shield: Shield::default(),
             exts: Extensions::none(),
+            settings_open: false,
+            last_section: InternalPage::Settings,
             store: None,
             hold_tab: None,
             hold_next: false,
             settle_at: None,
             ext_popup: None,
+            popup_fit: None,
+            popup_focus_due: false,
             sleeper: Sleeper::new(SleepConfig::default()),
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
@@ -633,7 +956,21 @@ impl Shell {
             restore: BTreeMap::new(),
             scroll_reads: BTreeMap::new(),
             own_seq: OWN_SCRIPTS,
+            helper_done: Vec::new(),
+            tone_done: Vec::new(),
             omni: Omni::Closed,
+            quick: Omni::Closed,
+            quick_still: false,
+            shown_log: Vec::new(),
+            hide_log: Vec::new(),
+            uncovered_hide: false,
+            shown_seq: 0,
+            bubble: None,
+            store_tabs: BTreeMap::new(),
+            ui_scale: 1.0,
+            popup_log: Vec::new(),
+            app_tabs: AppTabs::new(),
+            typed_over_page: false,
         }
     }
 
@@ -652,6 +989,11 @@ impl Shell {
     /// Install by store id is on (PR 11): "Get extensions" opens the store, and its detail pages offer "Add to
     /// Flare Browser".
     pub fn with_store(mut self, store: Option<StoreSite>) -> Self {
+        // The store's pages get the bridge to their own Add button (PR 14).
+        let bridge = store
+            .clone()
+            .map(|s| Rc::new(crate::store_page::StoreBridge::new(s)) as fb_web::PageBridge);
+        self.web.set_page_bridge(bridge);
         self.store = store;
         self
     }
@@ -705,11 +1047,21 @@ impl Shell {
             .filter(|c| restorable(&c.tab.url).is_some())
             .cloned()
             .collect();
+        // The browser's own pages come back as their tabs too (`fb:settings`), one tab per page.
         let tabs: Vec<(usize, SavedTab)> = saved
             .tabs
             .iter()
             .enumerate()
-            .filter_map(|(i, t)| restorable(&t.url).map(|url| (i, SavedTab { url, ..t.clone() })))
+            .filter_map(|(i, t)| match AppPage::from_saved(&t.url) {
+                Some(p) => Some((
+                    i,
+                    SavedTab {
+                        url: p.saved_url().to_string(),
+                        ..t.clone()
+                    },
+                )),
+                None => restorable(&t.url).map(|url| (i, SavedTab { url, ..t.clone() })),
+            })
             .collect();
         if tabs.is_empty() || self.ext.is_some() {
             self.open(url.unwrap_or(START_PAGE), bounds);
@@ -719,9 +1071,21 @@ impl Shell {
         self.hold_next = self.exts.must_hold();
         let mut front = None;
         for (i, t) in &tabs {
+            if let Some(p) = AppPage::from_saved(&t.url)
+                && self.app_tabs.id_of(p).is_some()
+            {
+                continue;
+            }
             let id = self.tabs.open(&Place::End, false);
             if t.pinned {
                 self.tabs.set_pinned(&id, true);
+            }
+            if let Some(p) = AppPage::from_saved(&t.url) {
+                self.app_tabs.adopt(&id, p);
+                if *i == saved.active || front.is_none() {
+                    front = Some(id);
+                }
+                continue;
             }
             if t.awake {
                 self.keep_awake.insert(id.clone());
@@ -752,6 +1116,10 @@ impl Shell {
             }
             None => {
                 let Some(f) = front else { return };
+                if let Some(p) = self.app_page_of(&f) {
+                    self.show_page(self.section_of(p));
+                    return;
+                }
                 self.wake(&f, true);
                 f
             }
@@ -776,6 +1144,9 @@ impl Shell {
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, &url);
         self.web.open(id, first, self.bounds, visible);
+        if visible {
+            self.log_shown(id, true);
+        }
         let behind = self.active() != Some(id);
         self.web.set_background(id, behind);
         true
@@ -807,6 +1178,9 @@ impl Shell {
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, url);
         self.web.open(id, first, self.bounds, visible);
+        if visible {
+            self.log_shown(id, true);
+        }
         // Behind the front tab or not, whether an overlay hides it now or not.
         self.web.set_background(id, !front);
     }
@@ -846,6 +1220,7 @@ impl Shell {
             visited: String::new(),
             blocked: 0,
             blocked_kept: None,
+            doc_gen: 0,
         };
         self.active()
             .and_then(|a| self.pages.get(a))
@@ -911,6 +1286,7 @@ impl Shell {
     /// What the window shows now.
     pub fn view(&self) -> ShellView {
         let active = self.active();
+        let drag_stale = self.drag_stale();
         let rows = self
             .tabs
             .tabs()
@@ -918,51 +1294,86 @@ impl Shell {
             .enumerate()
             .map(|(i, t)| {
                 let page = self.pages.get(&t.id);
-                let title = page.map_or(String::new(), tab_title);
+                let app_page = self.app_page_of(&t.id);
+                let title = match app_page {
+                    Some(a) => a.title().to_string(),
+                    None => page.map_or(String::new(), tab_title),
+                };
                 RowView {
                     id: t.id.clone(),
                     title,
                     active: Some(t.id.as_str()) == active,
                     pinned: t.pinned,
                     loading: page.is_some_and(|p| p.loading),
-                    offset: self.drag.offset(&t.id, i) as f32,
+                    offset: if drag_stale {
+                        0.0
+                    } else {
+                        self.drag.offset(&t.id, i) as f32
+                    },
                     favicon_gen: page.map_or(0, |p| p.favicon_gen),
                     has_favicon: page.is_some_and(|p| p.favicon.is_some()),
                     sleep: self.sleep_level(&t.id).number(),
                     keep_awake: self.keep_awake.contains(&t.id),
                     can_sleep: self.can_sleep_now(&t.id),
+                    app_page,
                 }
             })
             .collect();
         let page = self.page();
-        let star = self.star_url();
-        let window_title = match &page.failed {
-            Some(_) if !page.ready => "The page could not be opened".to_string(),
+        // An internal page is the tab's page while it is up (PR 16): the field and the title name it, Back leaves
+        // it, and it has no lock and no star.
+        let internal = self.internal_page();
+        let star = self.star_url().filter(|_| internal.is_none());
+        let window_title = match (&page.failed, internal) {
+            (_, Some(p)) => p.label().to_string(),
+            (Some(_), _) if !page.ready => "The page could not be opened".to_string(),
             _ if page.title.is_empty() => fb_win::names::PRODUCT_TITLE.to_string(),
             _ => page.title.clone(),
         };
+        // A page tab has no history of its own (its page is the browser's): no Back, no Forward.
+        let can_back = page.can_back;
         ShellView {
             rows,
             active: active.and_then(|a| self.tabs.index_of(a)),
-            address: shown_address(&page.url).to_string(),
-            security: Security::of_page(&page.url, &self.cert_errors),
-            loading: page.loading,
-            can_back: page.can_back,
+            address: match internal {
+                Some(p) => p.label().to_string(),
+                None => shown_address(&page.url).to_string(),
+            },
+            security: match internal {
+                Some(_) => Security::None,
+                None => Security::of_page(&page.url, &self.cert_errors),
+            },
+            loading: page.loading && internal.is_none(),
+            can_back,
             can_forward: page.can_forward,
             window_title,
             sidebar: self.sidebar,
             menu: self.menu.as_deref().and_then(|m| self.tabs.index_of(m)),
-            show_still: matches!(self.air.phase, Phase::Still),
+            // A page tab has no view to hide: an overlay over it counts as covered at once (the centered bar shows
+            // once the page is covered), with no still drawn.
+            show_still: matches!(self.air.phase, Phase::Still)
+                || (internal.is_some() && self.overlay_open()),
             can_star: star.is_some() && self.lib.bookmarks().is_some(),
             starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
-            find: self.find.clone(),
+            // A page tab has no find: the bar left open on a web tab hides while it is in front (review, 2026-12-12).
+            find: FindBar {
+                open: self.find.open && self.internal_page().is_none(),
+                ..self.find.clone()
+            },
             downloads_open: self.downloads.is_open(),
             downloads_mark: self.downloads.mark(),
-            shield: self.shield.view(&page.url, page.blocked),
+            // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
+            shield: {
+                let site = self.site_page();
+                self.shield.view(&site.url, site.blocked)
+            },
             extensions_open: self.exts.is_open(),
+            settings_open: self.settings_open,
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
-            store_add: self.store_page().is_some(),
+            ext_dialog: self.exts.dialog(),
+            ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
             omni: self.omni == Omni::Open,
+            quick: self.quick == Omni::Open,
         }
     }
 
@@ -982,6 +1393,7 @@ impl Shell {
             suggestions: self.lib.suggestions().to_vec(),
             suggest_selected: self.lib.selected(),
             tab_hits: self.lib.tab_hits().to_vec(),
+            recent_rows: self.lib.recent_rows(),
             history: self.lib.history().cloned(),
             bookmarks: self.lib.bookmark_rows(),
             bookmark_menu: self
@@ -1022,9 +1434,50 @@ impl Shell {
         let before = self.active().map(str::to_string);
         if self.tabs.pick(id) {
             self.front_changed(before.as_deref());
-            return vec![UiAct::FocusPage];
+            return vec![self.keys_to_front()];
         }
         Vec::new()
+    }
+
+    /// Who takes the keys once another tab is in front: a page tab's page, else the page.
+    fn keys_to_front(&self) -> UiAct {
+        self.internal_page()
+            .map_or(UiAct::FocusPage, InternalPage::focus)
+    }
+
+    /// Runs `f` for the browsing helper: what it does never hands the keys to the page (a sleeping tab it fronts
+    /// would take them once its view is ready). The terminal keeps them (PR 24).
+    fn quietly<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.focus_when_ready.clone();
+        let r = f(self);
+        if self.focus_when_ready != before {
+            self.focus_when_ready = before;
+        }
+        r
+    }
+
+    /// Fronts the tab `id` for the browsing helper; the keys stay where they are. False when it was not fronted.
+    pub fn pick_quiet(&mut self, id: &str) -> bool {
+        self.quietly(|s| !s.pick(id).is_empty())
+    }
+
+    /// A new tab in front at `url` for the browsing helper; the keys stay where they are.
+    pub fn new_tab_quiet(&mut self, url: &str) -> String {
+        self.quietly(|s| s.new_tab(url, Place::End, true))
+    }
+
+    /// Back, forward or reload for the browsing helper; the keys stay where they are.
+    pub fn go_quiet(&mut self, nav: Nav) {
+        self.quietly(|s| {
+            let _ = s.go(nav);
+        });
+    }
+
+    /// Closes the tab `id` for the browsing helper; the keys stay where they are (Ctrl+Shift+T brings it back).
+    pub fn close_tab_quiet(&mut self, id: &str) {
+        self.quietly(|s| {
+            let _ = s.close_tab(id);
+        });
     }
 
     /// Closes the tab `id` and its view. The last tab is replaced by a fresh one first, so the window
@@ -1044,9 +1497,20 @@ impl Shell {
         let before = self.active().map(str::to_string);
         let index = self.tabs.index_of(id);
         let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
-        let Some(closed) = self.tabs.close(id) else {
+        // A page tab in front hands the front back to the tab it was opened from (Max, 2026-12-12).
+        let back_to = (before.as_deref() == Some(id))
+            .then(|| self.app_tabs.return_to(&self.tabs, id))
+            .flatten();
+        let Some(mut closed) = self.tabs.close(id) else {
             return acts;
         };
+        self.app_tabs.forget(id);
+        if let Some(b) = back_to
+            && closed.front.as_deref() != Some(b.as_str())
+        {
+            self.tabs.pick(&b);
+            closed.front = Some(b);
+        }
         if self.has_view(id) {
             self.web.close(id);
         }
@@ -1084,13 +1548,12 @@ impl Shell {
             self.held_url = None;
         }
         if self.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id) {
-            self.ext_popup = None;
-            self.web.close_view(&Slot::overlay(id));
+            self.close_ext_popup("its tab closed");
         }
         if closed.front_changed {
             self.front_changed(before.as_deref().filter(|b| *b != id));
             if acts.is_empty() {
-                acts.push(UiAct::FocusPage);
+                acts.push(self.keys_to_front());
             }
         }
         acts
@@ -1128,16 +1591,23 @@ impl Shell {
         // the new front page is not left hidden under them.
         self.lib.close_history();
         self.lib.end_suggest();
-        // The centered bar belonged to the page before too (a tab it switched to, Ctrl+T from it).
+        // The centered bar belonged to the page before too (a tab it switched to, Ctrl+T from it), and so did the
+        // quick message bar.
         self.omni = Omni::Closed;
-        self.downloads.set_open(false);
-        self.exts.set_open(false);
+        self.quick = Omni::Closed;
+        // The internal pages are pages of the tab before (PR 16): another tab shows its own page.
+        self.close_pages_quiet();
+        // The dialog belonged to the page before (its store page): it is cancelled. The added bubble goes too: it
+        // covers the page with its still, and the new front page (often the extension's welcome page) must show.
+        self.exts.dialog_cancel();
+        self.bubble = None;
         self.bookmark_menu = None;
-        self.close_ext_popup();
+        self.tool_menu = None;
+        self.close_ext_popup("another tab in front");
         if let Some(b) = before
             && self.has_view(b)
         {
-            self.web.set_visible(b, false);
+            self.set_shown(b, false);
             self.web.set_background(b, true);
             // The find's marks stay with nobody: the old page's go, and the new front page is searched below.
             if self.find.open && !self.find.query.is_empty() {
@@ -1147,6 +1617,22 @@ impl Shell {
         let Some(now) = self.active().map(str::to_string) else {
             return;
         };
+        // A page tab has no view: its page shows in the page area, live (nothing to cover), and the find bar has
+        // nothing to search in it.
+        if let Some(page) = self.app_page_of(&now) {
+            // Its close goes back to the tab it came from, however it came to the front (review, 2026-12-12).
+            if let Some(b) = before {
+                self.app_tabs.came_from(&now, b);
+            }
+            self.show_page(self.section_of(page));
+            self.air.asked = None;
+            self.air.drawn = None;
+            self.air.still = None;
+            self.air.phase = Phase::Live;
+            self.find.matches = None;
+            self.find.error = None;
+            return;
+        }
         // A suspended tab is woken (showing it would too); its idle clock starts again.
         if self.woke_from_level_1(&now) {
             self.web.resume(&now);
@@ -1164,17 +1650,16 @@ impl Shell {
                 self.web.set_bounds(&now, self.bounds);
             }
         }
-        // A tooltip belongs to where the pointer was: a new front tab ends it (the window hides its bubble).
-        self.tip = false;
         // A new front tab starts its own life with the overlays: no still of it exists yet.
         self.air.asked = None;
+        self.air.drawn = None;
         self.air.still = None;
         if self.overlay_open() {
             self.air.phase = Phase::Still;
         } else {
             self.air.phase = Phase::Live;
             if !woke {
-                self.web.set_visible(&now, true);
+                self.set_shown(&now, true);
             }
         }
         // The find bar stays open and searches the new front page (a woken one once its page has loaded).
@@ -1183,6 +1668,27 @@ impl Shell {
         if self.find.open && !self.find.query.is_empty() && !woke {
             self.start_find(&now);
         }
+    }
+
+    /// Shows or hides the view of the tab `id`, and keeps it in the log of what was shown.
+    fn set_shown(&mut self, id: &str, on: bool) {
+        self.web.set_visible(id, on);
+        self.log_shown(id, on);
+    }
+
+    /// Keeps the last [`SHOWN_LOG`] shows and hides of the tabs' views, in order (the e2e reads it: "Get
+    /// extensions" never shows another tab on its way to the store's, PR 14).
+    fn log_shown(&mut self, id: &str, on: bool) {
+        if self.shown_log.len() >= SHOWN_LOG {
+            self.shown_log.remove(0);
+        }
+        self.shown_seq += 1;
+        self.shown_log.push((self.shown_seq, id.to_string(), on));
+    }
+
+    /// The log of shows and hides: (its number in the run, the tab, shown).
+    pub fn shown_log(&self) -> &[(u64, String, bool)] {
+        &self.shown_log
     }
 
     /// The tab `id` has a view (it is open and not asleep).
@@ -1207,18 +1713,52 @@ impl Shell {
         let lanes = row_lanes(self.tabs.len(), top);
         self.drag
             .press(&tab.id, index, y, lanes, row_span(first, count, top), false);
+        self.drag_ids = self.tab_ids();
         self.pick(&tab.id)
     }
 
     pub fn drag_move(&mut self, y: f64) {
+        if self.drag_stale() {
+            self.drag.cancel();
+            return;
+        }
         self.drag.moved(y);
     }
 
     /// The press ended: a carried tab lands at its slot.
     pub fn drag_release(&mut self) {
+        if self.drag_stale() {
+            self.drag.cancel();
+            return;
+        }
         if let Release::Drop { id, slot } = self.drag.release() {
             self.tabs.reorder(&id, slot);
         }
+    }
+
+    /// The press ended with no release (the grab was lost, audit 2026-12-07, finding 20): nothing moves and the
+    /// carry ends.
+    pub fn drag_cancel(&mut self) {
+        self.drag.cancel();
+    }
+
+    /// The tab ids in the sidebar's order.
+    fn tab_ids(&self) -> Vec<String> {
+        self.tabs.tabs().iter().map(|t| t.id.clone()).collect()
+    }
+
+    /// A tab opened, closed or moved while a tab was pressed (a page's `window.open`, a script's `window.close`, an
+    /// extension's `tabs.create`): the carry's lanes and slot are in terms of the old list, so it is cancelled
+    /// rather than dropping the tab one slot off (audit 2026-12-06, 46).
+    fn drag_stale(&self) -> bool {
+        self.drag.carry().is_some()
+            && (self.drag_ids.len() != self.tabs.len()
+                || self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .zip(&self.drag_ids)
+                    .any(|(t, id)| t.id != *id))
     }
 
     /// A tab is being carried.
@@ -1234,6 +1774,7 @@ impl Shell {
             return;
         }
         self.menu = Some(id.to_string());
+        self.tool_menu = None;
         self.follow_overlay(now);
     }
 
@@ -1272,24 +1813,12 @@ impl Shell {
         }
     }
 
-    /// A tooltip shows (`on`) or goes. A tooltip may reach over the page, so the page is covered by its
-    /// still while it shows, as for the menu.
-    pub fn set_tip(&mut self, on: bool, now: Instant) {
-        if self.tip != on {
-            self.tip = on;
-            self.follow_overlay(now);
-        }
-    }
-
-    /// A tooltip covers the page.
-    #[cfg(test)]
-    pub fn tip_shown(&self) -> bool {
-        self.tip
-    }
-
     /// Who takes the keys when the tab in front changed: the address field for a blank page, else the page.
     /// A probe tab waiting on `about:blank` counts as the address it waits to open.
     fn focus_front(&self) -> UiAct {
+        if let Some(page) = self.internal_page() {
+            return page.focus();
+        }
         let held = self
             .held_url
             .as_deref()
@@ -1302,28 +1831,65 @@ impl Shell {
         }
     }
 
-    /// An overlay is open over the page: the menu, a tooltip, the suggestions, the history page or the
-    /// bookmark menu.
+    /// An overlay is open over the page: the menu, the suggestions, the history page or the bookmark menu. A
+    /// tooltip is not one (PR 23): it shows in a small window of its own above the page's view
+    /// (`tip_window.rs`), so the page stays live under it.
     fn overlay_open(&self) -> bool {
+        self.other_overlay_open() || self.bubble.is_some()
+    }
+
+    /// The overlays open now, by name (the popup log says which one closed a popup).
+    fn overlay_names(&self) -> Vec<&'static str> {
+        [
+            (self.omni != Omni::Closed, "centered bar"),
+            (self.quick_covers(), "quick message bar"),
+            (self.menu.is_some(), "menu"),
+            (self.lib.suggesting(), "suggestions"),
+            (self.exts.dialog_open(), "dialog"),
+            (self.bookmark_menu.is_some(), "bookmark menu"),
+            (self.tool_menu.is_some(), "toolbar menu"),
+            (self.bubble.is_some(), "bubble"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect()
+    }
+
+    /// An overlay other than the added bubble is open.
+    fn other_overlay_open(&self) -> bool {
         self.omni != Omni::Closed
+            || self.quick_covers()
             || self.menu.is_some()
-            || self.tip
             || self.lib.suggesting()
-            || self.lib.history_open()
-            || self.downloads.is_open()
-            || self.shield.is_open()
-            || self.exts.is_open()
+            || self.exts.dialog_open()
             || self.bookmark_menu.is_some()
+            || self.tool_menu.is_some()
     }
 
     /// Moves the front tab's view toward what the overlays want (spec section 3).
     fn follow_overlay(&mut self, now: Instant) {
+        // Another overlay ends the added bubble: the bubble's catch of clicks on the page area must never sit over
+        // the extensions page, a menu or the dialog.
+        if self.bubble.is_some() && self.other_overlay_open() {
+            self.bubble = None;
+        }
         let Some(active) = self.active().map(str::to_string) else {
             return;
         };
+        // A page tab has no view to cover: the Slint overlays draw over its Slint page as they are.
+        if self.app_page_of(&active).is_some() {
+            self.air.phase = Phase::Live;
+            self.air.still = None;
+            self.air.asked = None;
+            self.air.drawn = None;
+            return;
+        }
         let want = if self.overlay_open() {
             // A popup is a view of its own above the page: it would stay over the Slint overlay.
-            self.close_ext_popup();
+            if self.ext_popup.is_some() {
+                let why = format!("an overlay opened ({})", self.overlay_names().join(", "));
+                self.close_ext_popup(&why);
+            }
             WebShow::Still
         } else {
             WebShow::Live
@@ -1338,33 +1904,217 @@ impl Shell {
         use fb_web::url::Act;
         for a in acts {
             match a {
-                Act::Show => self.web.set_visible(tab, true),
-                Act::Hide => self.web.set_visible(tab, false),
+                Act::Show => self.set_shown(tab, true),
+                Act::Hide => self.set_shown(tab, false),
                 Act::Capture(t) => {
                     self.air.asked = Some(now);
+                    self.air.last_ask = Some((*t, now));
+                    self.air.late = false;
                     self.web.capture_still(tab, *t);
                 }
                 Act::DropStill => {
                     self.air.still = None;
                     self.air.asked = None;
+                    self.air.drawn = None;
                 }
             }
         }
     }
 
-    /// The still arrived (or could not be taken): the view hides behind it.
+    /// The still arrived (or could not be taken). A picture is decoded in the window first, the view still shown;
+    /// the window then covers the page area with it and hides the view ([`Shell::hide_behind_still`]). With none
+    /// the view hides now.
     fn still_arrived(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
+        self.log_still_time(token, png.as_ref().map(Vec::len));
+        self.take_still(tab, token, png);
+    }
+
+    /// How long the still `token` took (ms since its ask), for the log and the e2e (PR 23): Max's 4K screen gave up
+    /// on every still at the old 250 ms time-out, and nothing said how long they took.
+    fn log_still_time(&mut self, token: u64, bytes: Option<usize>) {
+        let Some((t, at)) = self.air.last_ask else {
+            return;
+        };
+        if t != token {
+            return;
+        }
+        let ms = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let b = self.bounds;
+        match bytes {
+            Some(n) if ms >= CAPTURE_LATE_MS => log::info!(
+                "the page's still came after {ms} ms ({} x {} px, {} KiB)",
+                b.w,
+                b.h,
+                n / 1024
+            ),
+            Some(n) => log::debug!("the page's still came after {ms} ms ({} KiB)", n / 1024),
+            None => log::info!("the engine gave no still after {ms} ms"),
+        }
+        if self.air.times.len() >= STILL_TIMES_KEPT {
+            self.air.times.remove(0);
+        }
+        self.air.times.push((ms, bytes));
+    }
+
+    /// The token of the last still asked for (None before the first): the e2e checks that a tooltip asks for none.
+    pub fn last_still_ask(&self) -> Option<u64> {
+        self.air.last_ask.map(|a| a.0)
+    }
+
+    /// The e2e's late still (PR 23): each still the engine gives is held back `ms` before the shell takes it, as on
+    /// a screen where the capture is slow (0: as it comes).
+    pub fn hold_stills(&mut self, ms: u64) {
+        self.air.hold = (ms > 0).then(|| Duration::from_millis(ms));
+    }
+
+    /// The held stills whose time came go on (see [`Shell::hold_stills`]). True when one did.
+    fn release_stills(&mut self, now: Instant) -> bool {
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.air.held)
+            .into_iter()
+            .partition(|h| h.0 <= now);
+        self.air.held = kept;
+        let any = !due.is_empty();
+        for (_, tab, token, png) in due {
+            self.still_arrived(&tab, token, png);
+        }
+        any
+    }
+
+    /// The last stills' times: (ms from the ask, bytes or None when the engine gave none), oldest first.
+    pub fn still_times(&self) -> &[(u64, Option<usize>)] {
+        &self.air.times
+    }
+
+    fn take_still(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
         if self.active() != Some(tab) {
             return;
         }
-        if let Some((phase, acts)) = fb_web::url::captured(self.air.phase, token) {
+        if let Some((phase, acts)) = fb_web::url::captured(self.air.phase, token, png.is_some()) {
+            let now = Instant::now();
             self.air.phase = phase;
             self.air.asked = None;
+            self.air.drawn = matches!(phase, Phase::Covering(_)).then_some(now);
+            self.air.cover_wait = None;
             self.air.still = png;
             self.air.still_gen += 1;
+            if phase == Phase::Still {
+                self.log_hide("no-picture");
+                self.uncovered_hide = true;
+            }
             let tab = tab.to_string();
-            self.apply_air(&tab, &acts, Instant::now());
+            self.apply_air(&tab, &acts, now);
         }
+    }
+
+    /// The still decoded and waiting under the view, by its token: the window covers the page area with it and
+    /// hides the view ([`Shell::hide_behind_still`]).
+    pub fn covering(&self) -> Option<u64> {
+        match self.air.phase {
+            Phase::Covering(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The window is still making the still `token`'s picture (a blurred background, `still_blur.rs`): the view waits
+    /// up to `wait` from the still's arrival, not [`COVER_TIMEOUT_MS`], before it hides anyway. An older still, or
+    /// none in wait, changes nothing.
+    pub fn cover_wait(&mut self, token: u64, wait: Duration) {
+        if self.air.phase == Phase::Covering(token) {
+            self.air.cover_wait = Some(wait);
+        }
+    }
+
+    /// The window has the still `token` decoded and (when `covered`) shown in its cover over the page area: the
+    /// view is told to hide now, and the window draws the still in its place in the frames that follow. True when
+    /// the view hid (an older still, or one after the overlay closed, is ignored).
+    pub fn hide_behind_still(&mut self, token: u64, covered: bool) -> bool {
+        self.hide_over_still(token, if covered { "covered" } else { "uncovered" })
+    }
+
+    fn hide_over_still(&mut self, token: u64, how: &'static str) -> bool {
+        let Some((phase, acts)) = fb_web::url::painted(self.air.phase, token) else {
+            return false;
+        };
+        let Some(tab) = self.active().map(str::to_string) else {
+            return false;
+        };
+        self.air.phase = phase;
+        self.air.drawn = None;
+        self.log_hide(how);
+        self.apply_air(&tab, &acts, Instant::now());
+        true
+    }
+
+    /// The view hid with no cover and no window pass that draws the page area again (the time-out in
+    /// [`Shell::tick`], or no picture) since the last ask: the window draws it again now. Cleared by the ask.
+    pub fn take_uncovered_hide(&mut self) -> bool {
+        std::mem::take(&mut self.uncovered_hide)
+    }
+
+    /// Notes when (wall clock, ms) and how the front view hid behind its still, for the e2e (PR 15): "covered"
+    /// (the still decoded and its cover shown first), "uncovered" (decoded, but no cover could be shown),
+    /// "timeout" (the window did not take the still in time) or "no-picture".
+    fn log_hide(&mut self, how: &'static str) {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        if self.hide_log.len() >= HIDE_LOG {
+            self.hide_log.remove(0);
+        }
+        self.hide_log.push((ms, how));
+    }
+
+    /// The last hides of the front view behind its still: (wall clock ms, how), see [`Shell::log_hide`].
+    pub fn hide_log(&self) -> &[(u64, &'static str)] {
+        &self.hide_log
+    }
+
+    // ---- the browsing helper (PR 18) ----
+
+    /// Runs the helper's fixed script `js` in the page of the tab `tab`; the answer comes back by `id` (from
+    /// [`HELPER_IDS`] up) through [`Shell::take_helper`].
+    pub fn helper_script(&mut self, tab: &str, id: u64, js: &str) {
+        self.web.run_view_script(&Slot::page(tab), id, js);
+    }
+
+    /// Asks for a picture of the page of the tab `tab`; it comes back by `token` (from [`HELPER_IDS`] up). The
+    /// view and the still's phases are not touched.
+    pub fn helper_still(&mut self, tab: &str, token: u64) {
+        self.web.capture_still(tab, token);
+    }
+
+    /// Calls a DevTools Protocol method of the page of the tab `tab` for the helper's actions (PR 24); the answer comes
+    /// back by `id` (from [`HELPER_IDS`] up) through [`Shell::take_helper`].
+    pub fn helper_cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
+        self.web.cdp(tab, id, method, params);
+    }
+
+    /// Calls a DevTools Protocol method of the front tab's page for the quick bar's page colour (`quick_tone.rs`); the
+    /// answer comes back by `id` (from [`TONE_IDS`] up) through [`Shell::take_tone`]. The tab asked, or None with no
+    /// tab.
+    pub fn tone_cdp(&mut self, id: u64, method: &str, params: &str) -> Option<String> {
+        let tab = self.active()?.to_string();
+        self.web.cdp(&tab, id, method, params);
+        Some(tab)
+    }
+
+    /// The quick bar's page colour answers that came since the last call.
+    pub fn take_tone(&mut self) -> Vec<(u64, Result<String, String>)> {
+        std::mem::take(&mut self.tone_done)
+    }
+
+    /// The helper's answers that came since the last call.
+    pub fn take_helper(&mut self) -> Vec<HelperDone> {
+        std::mem::take(&mut self.helper_done)
+    }
+
+    /// Sends the tab in front to `url` (an address the caller checked). False with no tab.
+    pub fn helper_navigate(&mut self, url: &str) -> bool {
+        let Some(id) = self.active().map(str::to_string) else {
+            return false;
+        };
+        self.go_to(&id, url);
+        true
     }
 
     // ---- the address bar and navigation ----
@@ -1379,13 +2129,30 @@ impl Shell {
             Some(Picked::Url(u)) => Some(u),
             None => None,
         };
-        let text = picked.as_deref().unwrap_or(text);
-        let url = match address_or_search(text) {
-            Ok(u) => u,
-            Err(e) => {
-                log::info!("the address was refused: {e:?}");
-                return false;
-            }
+        // Enter on the internal page's own name, untouched (the field shows it while the page is up), keeps the page.
+        // Typed text is a search even when it is the name ("history" on the History page).
+        if picked.is_none()
+            && !self.typed_over_page
+            && self
+                .internal_page()
+                .is_some_and(|p| text.trim() == p.label())
+        {
+            return true;
+        }
+        // A picked suggestion is an address from the records, as a click on it takes it (`from_records`): never the
+        // typed text's rule, whose length cap refused a visited address over 2048 characters (audit 2026-12-06, 39).
+        let url = match picked {
+            Some(u) => match from_records(&u) {
+                Some(u) => u,
+                None => return false,
+            },
+            None => match address_or_search(text) {
+                Ok(u) => u,
+                Err(e) => {
+                    log::info!("the address was refused: {e:?}");
+                    return false;
+                }
+            },
         };
         let Some(id) = self.active().map(str::to_string) else {
             return false;
@@ -1397,9 +2164,11 @@ impl Shell {
     /// Sends the tab `id` to `url`. While the probe tab waits for the extension, the new address replaces
     /// the held one, so the engine's answer does not overwrite it.
     fn go_to(&mut self, id: &str, url: &str) {
-        // A page that goes somewhere comes out from under the history page.
-        if self.active() == Some(id) {
-            self.close_history();
+        // A page tab that goes somewhere (its address field, a bookmark, a history row) becomes a web tab in its
+        // place: the browser's page has no view to send.
+        if self.app_page_of(id).is_some() {
+            self.page_tab_goes(id, url);
+            return;
         }
         if self.hold_tab.as_deref() == Some(id)
             && let Some(held) = &mut self.held_url
@@ -1411,6 +2180,30 @@ impl Shell {
             p.url = url.to_string();
         }
         self.web.navigate(id, url);
+    }
+
+    /// The page tab `id` becomes a web tab at `url`: a new tab takes its place (pinned as it was, in front when it
+    /// was), and the page tab goes. It is not kept for Ctrl+Shift+T (it was the browser's page, not a site).
+    fn page_tab_goes(&mut self, id: &str, url: &str) {
+        let front = self.active() == Some(id);
+        let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
+        let at = self.tabs.index_of(id);
+        let new = self.new_tab(url, Place::After(id.to_string()), front);
+        self.app_tabs.forget(id);
+        self.tabs.close(id);
+        if pinned {
+            // Pinning puts it at the end of the pinned group: it goes back to the page tab's place among them.
+            self.tabs.set_pinned(&new, true);
+            if let Some(at) = at {
+                self.tabs.reorder(&new, at);
+            }
+        }
+        if self.menu.as_deref() == Some(id) {
+            self.close_menu();
+        }
+        if front {
+            self.focus_when_ready = Some(new);
+        }
     }
 
     /// A second launch's address: a new tab at the end, in front, its page taking the keys once it exists.
@@ -1445,6 +2238,14 @@ impl Shell {
             .tabs()
             .iter()
             .filter_map(|t| {
+                if let Some(page) = self.app_page_of(&t.id) {
+                    return Some(SavedTab {
+                        url: page.saved_url().to_string(),
+                        title: page.title().to_string(),
+                        pinned: t.pinned,
+                        awake: false,
+                    });
+                }
                 let p = self.pages.get(&t.id)?;
                 // An address over the reader's cap is saved as its origin when that can open, so the tab
                 // comes back. Any other address is saved as it is (the restore parses and checks it), so
@@ -1538,14 +2339,138 @@ impl Shell {
         vec![UiAct::FocusPage]
     }
 
-    /// Back, forward and stop of the tab in front.
-    pub fn go(&mut self, nav: Nav) {
+    /// Back, forward, reload and stop of the tab in front. A page tab (Settings, History, Downloads) has none of
+    /// them: its page is the browser's own. The answer says who takes the keys.
+    pub fn go(&mut self, nav: Nav) -> Vec<UiAct> {
         let Some(id) = self.active().map(str::to_string) else {
-            return;
+            return Vec::new();
         };
+        if self.app_page_of(&id).is_some() {
+            return Vec::new();
+        }
         match nav {
             Nav::Reload => self.reload(&id),
             _ => self.web.go(&id, nav),
+        }
+        Vec::new()
+    }
+
+    /// The internal page open over the page area, if any.
+    pub fn internal_page(&self) -> Option<InternalPage> {
+        if self.lib.history_open() {
+            Some(InternalPage::History)
+        } else if self.downloads.is_open() {
+            Some(InternalPage::Downloads)
+        } else if self.shield.is_open() {
+            Some(InternalPage::Shield)
+        } else if self.exts.is_open() {
+            Some(InternalPage::Extensions)
+        } else if self.settings_open {
+            Some(InternalPage::Settings)
+        } else {
+            None
+        }
+    }
+
+    /// Every internal page flag goes down (the front tab changed, or another page shows in its tab). The answer is
+    /// the one that was up.
+    fn close_pages_quiet(&mut self) -> Option<InternalPage> {
+        let was = self.internal_page();
+        self.typed_over_page = false;
+        self.lib.close_history();
+        self.downloads.set_open(false);
+        self.shield.set_open(false);
+        self.exts.set_open(false);
+        self.settings_open = false;
+        was
+    }
+
+    /// The internal page `page` shows in the page area (its tab is in front): its flag goes up, the others down.
+    fn show_page(&mut self, page: InternalPage) {
+        if self.internal_page() == Some(page) {
+            return;
+        }
+        self.close_pages_quiet();
+        match page {
+            InternalPage::History => self.lib.open_history(),
+            InternalPage::Downloads => self.downloads.set_open(true),
+            InternalPage::Shield => self.shield.set_open(true),
+            InternalPage::Extensions => self.exts.set_open(true),
+            InternalPage::Settings => self.settings_open = true,
+        }
+        if AppPage::of(page) == AppPage::Settings {
+            self.last_section = page;
+        }
+    }
+
+    /// The browser's own page the tab `id` shows (a page tab); None for a web tab.
+    pub fn app_page_of(&self, id: &str) -> Option<AppPage> {
+        self.app_tabs.kind_of(id)
+    }
+
+    /// The tab of the browser's page `page`, when it is open.
+    pub fn app_tab(&self, page: AppPage) -> Option<&str> {
+        self.app_tabs.id_of(page)
+    }
+
+    /// The internal page a page tab shows when it comes to the front: the settings tab its section shown last.
+    fn section_of(&self, page: AppPage) -> InternalPage {
+        match page {
+            AppPage::History => InternalPage::History,
+            AppPage::Downloads => InternalPage::Downloads,
+            AppPage::Settings => self.last_section,
+        }
+    }
+
+    /// Opens the internal page `page` in its tab (Max, 2026-12-12): the tab is made after the tab in front, or
+    /// switched to when it is open (one tab per page). The settings tab shows the section asked for. Its button, its
+    /// key and the settings page's list all come here.
+    fn open_page(&mut self, page: InternalPage) -> Vec<UiAct> {
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        if AppPage::of(page) == AppPage::Settings {
+            self.last_section = page;
+        }
+        let before = self.active().map(str::to_string);
+        let opened = self
+            .app_tabs
+            .open_or_switch(&mut self.tabs, AppPage::of(page));
+        if opened.front_changed {
+            self.front_changed(before.as_deref());
+        } else {
+            self.show_page(page);
+        }
+        vec![page.focus()]
+    }
+
+    /// The page's own close (its X, Escape on it): its tab closes, and the front goes back to the tab it was opened
+    /// from.
+    fn close_page(&mut self, page: AppPage) -> Vec<UiAct> {
+        match self.app_tab(page).map(str::to_string) {
+            Some(id) => self.close_tab(&id),
+            None => Vec::new(),
+        }
+    }
+
+    /// The tab whose site the ad blocking is about: the tab in front, or under a page tab the web tab used last.
+    fn site_tab(&self) -> Option<String> {
+        let active = self.active()?;
+        if self.app_page_of(active).is_none() {
+            return Some(active.to_string());
+        }
+        self.tabs
+            .mru()
+            .iter()
+            .find(|id| self.app_page_of(id).is_none() && self.tabs.index_of(id).is_some())
+            .cloned()
+    }
+
+    /// The page of [`Shell::site_tab`] (an empty one when there is none).
+    fn site_page(&self) -> &PageState {
+        match self.site_tab().and_then(|id| self.pages.get(&id)) {
+            Some(p) => p,
+            None => self.page(),
         }
     }
 
@@ -1592,45 +2517,65 @@ impl Shell {
         &self.shield
     }
 
-    /// The shield button: its page opens over the page area, or closes.
+    /// The shield button: the settings tab opens (or comes to the front) at its Ad blocking section.
     pub fn toggle_shield(&mut self) -> Vec<UiAct> {
-        if self.shield.is_open() {
-            self.close_shield();
-            return vec![UiAct::FocusPage];
-        }
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        self.close_history();
-        self.close_downloads();
-        self.shield.set_open(true);
-        self.follow_overlay(Instant::now());
-        vec![UiAct::FocusShield]
+        self.open_page(InternalPage::Shield)
     }
 
-    /// The shield page closes: the page comes back.
-    pub fn close_shield(&mut self) {
-        if self.shield.is_open() {
-            self.shield.set_open(false);
-            self.follow_overlay(Instant::now());
-        }
+    /// The Ad blocking section's close: the settings tab closes.
+    pub fn close_shield(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Settings)
     }
 
-    /// Blocking off or on for the site in front (`all`: everywhere). The page closes and the page in front loads
-    /// again, under the switch as it is now.
+    /// A section picked in the settings page's list (PR 28): it shows in the settings tab. The one shown already:
+    /// the keys go to it.
+    pub fn open_section(&mut self, page: InternalPage) -> Vec<UiAct> {
+        self.open_page(page)
+    }
+
+    /// Ctrl+, (PR 24) and the title bar's cog (PR 28): the settings tab opens at the section shown last (the
+    /// extensions and ad blocking sections included), or comes to the front when it is open (Max, 2026-12-12).
+    pub fn toggle_settings(&mut self) -> Vec<UiAct> {
+        let page = match self.app_tab(AppPage::Settings) {
+            Some(id) if self.active() == Some(id) => {
+                self.internal_page().unwrap_or(self.last_section)
+            }
+            _ => self.last_section,
+        };
+        self.open_page(page)
+    }
+
+    /// The settings page's close: its tab closes.
+    pub fn close_settings(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Settings)
+    }
+
+    /// A press on the About block's Slint badge: Slint's site opens in a new tab in front, which closes the shield
+    /// page (`front_changed`), as "Get extensions" does.
+    pub fn open_slint_site(&mut self) -> Vec<UiAct> {
+        let id = self.new_tab(crate::shield::SLINT_URL, Place::End, true);
+        self.focus_when_ready = Some(id);
+        vec![UiAct::FocusPage]
+    }
+
+    /// Blocking off or on for the site (`all`: everywhere). The site's tab loads again, under the switch as it is
+    /// now; the settings tab stays in front and shows the new state.
     pub fn shield_switch(&mut self, all: bool) -> Vec<UiAct> {
-        let url = self.page().url.clone();
+        let site = self.site_tab();
+        let url = self.site_page().url.clone();
         let changed = if all {
             self.shield.toggle_all();
             true
         } else {
             self.shield.toggle_site(&url)
         };
-        self.close_shield();
-        if changed && (url.starts_with("http://") || url.starts_with("https://")) {
-            self.go(Nav::Reload);
+        if changed
+            && (url.starts_with("http://") || url.starts_with("https://"))
+            && let Some(id) = site
+        {
+            self.reload(&id);
         }
-        vec![UiAct::FocusPage]
+        vec![self.focus_front()]
     }
 
     /// The About section's "check the lists now".
@@ -1670,38 +2615,61 @@ impl Shell {
     }
 
     /// The extensions' thread answered.
-    pub fn ext_done(&mut self, done: ExtDone) {
+    pub fn ext_done(&mut self, done: ExtDone) -> Vec<UiAct> {
+        let before = self.exts.dialog();
         self.exts.on_done(done);
         self.flush_ext();
-    }
-
-    /// The extensions page opens over the page area, or closes.
-    pub fn toggle_extensions(&mut self) -> Vec<UiAct> {
-        if self.exts.is_open() {
-            self.close_extensions();
-            return vec![UiAct::FocusPage];
-        }
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        self.close_history();
-        self.close_downloads();
-        self.close_shield();
-        self.exts.set_open(true);
+        // The dialog may have closed (the same version was there already).
         self.follow_overlay(Instant::now());
-        vec![UiAct::FocusExtensions]
+        // A dialog that changed (getting ready to the prompt, or to why it failed) keeps the keys: Escape cancels.
+        let after = self.exts.dialog();
+        if after.is_some() && after != before {
+            vec![UiAct::FocusDialog]
+        } else {
+            Vec::new()
+        }
     }
 
-    pub fn close_extensions(&mut self) {
-        if self.exts.is_open() {
-            self.exts.set_open(false);
+    /// An install or a remove ended in the engine: the bubble shows for a new extension, and the store's pages
+    /// read Add or Remove again.
+    fn exts_changed(&mut self) {
+        if let Some(added) = self.exts.take_added() {
+            self.bubble = Some((added.name, Instant::now()));
+        }
+        // The bubble may have come, or a remove question may have closed (its extension went another way): the
+        // page follows.
+        self.follow_overlay(Instant::now());
+        self.tell_store_pages();
+    }
+
+    /// The added bubble ends before its time: a click on it or on the page's still, a key, a toolbar button. The
+    /// page it covered comes back live.
+    pub fn dismiss_bubble(&mut self) {
+        if self.bubble.take().is_some() {
             self.follow_overlay(Instant::now());
         }
     }
 
-    /// The page's install field.
-    pub fn ext_install(&mut self, text: &str) {
+    /// The extensions button: the settings tab opens (or comes to the front) at its Extensions section.
+    pub fn toggle_extensions(&mut self) -> Vec<UiAct> {
+        self.open_page(InternalPage::Extensions)
+    }
+
+    /// The Extensions section's close: the settings tab closes.
+    pub fn close_extensions(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Settings)
+    }
+
+    /// The page's install field. The dialog it opens takes the keys, as for the store's button (Escape cancels).
+    pub fn ext_install(&mut self, text: &str) -> Vec<UiAct> {
         self.exts.install(text);
+        self.flush_ext();
+        self.follow_overlay(Instant::now());
+        if self.exts.dialog_open() {
+            vec![UiAct::FocusDialog]
+        } else {
+            Vec::new()
+        }
     }
 
     /// The store, when install by store id is on.
@@ -1727,35 +2695,155 @@ impl Shell {
         let Some(home) = self.store.as_ref().and_then(|s| s.home.clone()) else {
             return Vec::new();
         };
-        self.close_extensions();
+        // The page is not closed first: that would show the tab under it live for a moment before the new one
+        // comes (Max's flash, PR 14). The new tab in front closes it (`front_changed`), straight to the store.
         let id = self.new_tab(&home, Place::End, true);
         self.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
     }
 
-    /// The address row's "Add to Flare Browser" on a store detail page: the extensions page opens and that id is
-    /// installed the usual way (fetched, its signature checked against the id, then the prompt with what it asks
-    /// for). A prompt left open for another extension is replaced; while an install is under way the page says
-    /// so. Nothing on any other page.
-    pub fn store_add(&mut self) -> Vec<UiAct> {
-        let Some(id) = self.store_page() else {
-            return Vec::new();
+    /// The store's extension id of the page in the tab `tab`, when it is a store detail page.
+    fn store_id_of(&self, tab: &str) -> Option<String> {
+        let store = self.store.as_ref()?;
+        let page = self.pages.get(tab)?;
+        let url = if page.committed.is_empty() {
+            &page.url
+        } else {
+            &page.committed
         };
-        let mut acts = Vec::new();
-        if !self.exts.is_open() {
-            acts = self.toggle_extensions();
-        }
-        self.exts.install_store(&id);
-        acts
+        store.detail_id(url).or_else(|| store.detail_id(&page.url))
     }
 
-    /// The prompt's Add, or its Cancel.
-    pub fn ext_confirm(&mut self, yes: bool) {
-        if yes {
-            self.exts.confirm();
-        } else {
-            self.exts.cancel();
+    /// The store page's bridge spoke (PR 14): `{"kind":"page"}` when it starts or its address changed (it is told
+    /// what is installed), `{"kind":"click"}` when the person pressed the store's own Add or Remove button. The id
+    /// is the one of the tab's address as the shell knows it, never one the page names.
+    fn on_store_bridge(&mut self, tab: &str, context: i64, payload: &str) -> Vec<UiAct> {
+        let kind = serde_json::from_str::<serde_json::Value>(payload)
+            .ok()
+            .and_then(|v| v.get("kind")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        // Only a tab at a store page has the bridge (a word from a page it left is dropped; a store page that is
+        // not answered asks again).
+        if !self.tab_on_store(tab) {
+            return Vec::new();
         }
+        self.store_tabs.insert(tab.to_string(), context);
+        match kind.as_str() {
+            "page" => self.tell_store_page(tab),
+            "click" => {
+                // Only the page in front, with no dialog open already: repeated clicks open one dialog.
+                if self.active() != Some(tab) || self.exts.dialog_open() {
+                    return Vec::new();
+                }
+                let Some(id) = self.store_id_of(tab) else {
+                    return Vec::new();
+                };
+                self.close_ext_popup("the store's button");
+                if self.exts.has(&id) {
+                    self.exts.ask_remove(&id);
+                } else {
+                    self.exts.install_store(&id);
+                }
+                self.flush_ext();
+                self.follow_overlay(Instant::now());
+                return vec![UiAct::FocusDialog];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Whether `url` is a store page with the bridge (the store is on).
+    fn is_store_url(&self, url: &str) -> bool {
+        self.store
+            .as_ref()
+            .is_some_and(|s| crate::store_page::is_store_page(s, url))
+    }
+
+    /// Whether the tab `tab` is at a store page now (its committed address; before its first commit, the address
+    /// asked for, as for `store_id_of`).
+    fn tab_on_store(&self, tab: &str) -> bool {
+        self.pages.get(tab).is_some_and(|p| {
+            let url = if p.committed.is_empty() {
+                &p.url
+            } else {
+                &p.committed
+            };
+            self.is_store_url(url)
+        })
+    }
+
+    /// Tells the store page in `tab` which extensions are installed: its button reads Add or Remove. Only while
+    /// the tab is at a store page: a context id of a page it left is never used.
+    fn tell_store_page(&mut self, tab: &str) {
+        if !self.tab_on_store(tab) {
+            self.store_tabs.remove(tab);
+            return;
+        }
+        let Some(&context) = self.store_tabs.get(tab) else {
+            return;
+        };
+        let ids: Vec<&str> = self
+            .exts
+            .registry()
+            .entries
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        let js = format!(
+            "globalThis.__fbStore && globalThis.__fbStore({})",
+            serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())
+        );
+        self.web.bridge_reply(tab, context, &js);
+    }
+
+    /// Every store page is told what is installed now (an install or a remove ended).
+    fn tell_store_pages(&mut self) {
+        let tabs: Vec<String> = self.store_tabs.keys().cloned().collect();
+        for tab in tabs {
+            if self.tabs.index_of(&tab).is_some() {
+                self.tell_store_page(&tab);
+            } else {
+                self.store_tabs.remove(&tab);
+            }
+        }
+    }
+
+    /// The dialog's yes ("Add extension", "Remove"), or its Cancel (Escape too).
+    pub fn ext_dialog(&mut self, yes: bool) -> Vec<UiAct> {
+        if !self.exts.dialog_open() {
+            return Vec::new();
+        }
+        if yes {
+            self.exts.dialog_confirm();
+        } else {
+            self.exts.dialog_cancel();
+        }
+        self.flush_ext();
+        self.follow_overlay(Instant::now());
+        if self.exts.dialog_open() {
+            return vec![UiAct::FocusDialog];
+        }
+        if self.exts.is_open() {
+            vec![UiAct::FocusExtensions]
+        } else {
+            vec![UiAct::FocusPage]
+        }
+    }
+
+    /// The tabs whose store page's bridge has spoken (the e2e waits for it).
+    pub fn store_bridged(&self) -> Vec<String> {
+        self.store_tabs.keys().cloned().collect()
+    }
+
+    /// The window's scale (device pixels per logical pixel).
+    pub fn set_ui_scale(&mut self, scale: f32) {
+        self.ui_scale = scale;
+    }
+
+    /// A toolbar popup is open.
+    pub fn ext_popup_open(&self) -> bool {
+        self.ext_popup.is_some()
     }
 
     /// The id of the page's row at `index`.
@@ -1783,7 +2871,7 @@ impl Shell {
     pub fn ext_remove(&mut self, index: usize) {
         if let Some(id) = self.ext_row(index) {
             if self.ext_popup.as_ref().is_some_and(|(_, e, _)| *e == id) {
-                self.close_ext_popup();
+                self.close_ext_popup("its extension was removed");
             }
             self.exts.remove(&id);
             self.flush_ext();
@@ -1798,7 +2886,7 @@ impl Shell {
         else {
             return Vec::new();
         };
-        self.close_extensions();
+        // As for "Get extensions": the new tab closes the page, with no other tab shown on the way.
         let id = self.new_tab(&url, Place::End, true);
         self.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
@@ -1808,51 +2896,228 @@ impl Shell {
     /// the front tab's overlay view, or closes when it is the open one.
     pub fn ext_action(&mut self, index: usize, anchor: PhysRect) -> Vec<UiAct> {
         let Some(button) = self.exts.buttons().into_iter().nth(index) else {
+            self.note_popup(format!("no-button {index}"));
             return Vec::new();
         };
+        // The dialog asks first: no popup opens over it (its still would close the popup at once).
+        if self.exts.dialog_open() {
+            self.note_popup("no-popup: the dialog is open".to_string());
+            return vec![UiAct::FocusDialog];
+        }
         let reopen = self
             .ext_popup
             .as_ref()
             .is_some_and(|(_, id, _)| *id == button.id);
-        self.close_ext_popup();
+        self.close_ext_popup(if reopen {
+            "its button"
+        } else {
+            "another button"
+        });
         if reopen {
             return vec![UiAct::FocusPage];
+        }
+        // A page tab (Settings, History, Downloads) has no page for the popup to act on, nor a view to hang it from
+        // (2026-12-12: the pages are tabs now).
+        if let Some(page) = self.active().and_then(|a| self.app_page_of(a)) {
+            self.note_popup(format!("no-popup: the {} tab is in front", page.title()));
+            return Vec::new();
         }
         // The Slint overlays close first: the popup is a view above the page.
         self.close_menu();
         self.close_bookmark_menu();
         self.end_suggest();
-        self.close_history();
-        self.close_downloads();
-        self.close_shield();
-        self.close_extensions();
+        // The added bubble points at this button: it ends as the popup opens.
+        self.dismiss_bubble();
         let Some(url) = self.exts.popup_url(&button.id) else {
             log::info!("extensions: the button has no popup (its click event is not reachable)");
+            self.note_popup(format!("no-popup: {} has no popup page", button.id));
             return Vec::new();
         };
         let Some(tab) = self.active().map(str::to_string) else {
+            self.note_popup("no-popup: no tab".to_string());
             return Vec::new();
         };
         self.popup = PageState {
             url: url.clone(),
             ..PageState::default()
         };
+        // It opens at the default size; it shows once its page has said its own size (PR 17).
+        let place = popup_place(
+            anchor,
+            self.bounds,
+            (POPUP_W as u32, POPUP_H as u32),
+            self.ui_scale,
+        );
+        let rect = place.rect;
+        self.note_popup(format!(
+            "open {url} at {},{} {}x{} (out of sight until its size is known; button at {},{} {}x{}, page area {},{} {}x{}, \
+             scale {})",
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            anchor.x,
+            anchor.y,
+            anchor.w,
+            anchor.h,
+            self.bounds.x,
+            self.bounds.y,
+            self.bounds.w,
+            self.bounds.h,
+            self.ui_scale
+        ));
         self.ext_popup = Some((tab.clone(), button.id, anchor));
+        let now = Instant::now();
+        self.popup_fit = Some(PopupFit {
+            wish: None,
+            place,
+            shown: false,
+            loaded: false,
+            opened: now,
+            changed: now,
+        });
+        // Shown but out of sight until then, not hidden: a hidden page's timers are slowed to about once a second,
+        // so a page that sets its size from a timer (the e2e's probe) would say it late.
         self.web.open_view(
             &Slot::overlay(&tab),
             &url,
-            popup_under(anchor, self.bounds),
+            waiting_box(self.ui_scale, place.zoom),
             true,
         );
+        if place.zoom < 1.0 {
+            self.web.set_view_zoom(&Slot::overlay(&tab), place.zoom);
+        }
         Vec::new()
     }
 
-    /// The toolbar popup closes (its view goes).
-    pub fn close_ext_popup(&mut self) {
+    /// The toolbar popup closes (its view goes), for the reason `why` (logged, and kept for the e2e).
+    pub fn close_ext_popup(&mut self, why: &str) {
         if let Some((tab, _, _)) = self.ext_popup.take() {
+            self.note_popup(format!("close: {why}"));
             self.web.close_view(&Slot::overlay(&tab));
             self.popup = PageState::default();
         }
+        self.popup_fit = None;
+        self.popup_focus_due = false;
+    }
+
+    /// The open toolbar popup's size and place (PR 17), for the window's frame around it and the e2e.
+    pub fn popup_fit(&self) -> Option<&PopupFit> {
+        self.popup_fit.as_ref()
+    }
+
+    /// The open toolbar popup shows on screen now (its size is known): the window draws its frame.
+    pub fn popup_shown(&self) -> Option<PhysRect> {
+        self.popup_fit
+            .as_ref()
+            .filter(|f| f.shown && self.ext_popup.is_some())
+            .map(|f| f.place.rect)
+    }
+
+    /// The rounded region on the open toolbar popup's view (its window's pixels), for the e2e.
+    pub fn popup_view_region(&self) -> Option<[i32; 4]> {
+        let (tab, _, _) = self.ext_popup.as_ref()?;
+        self.web.view_region(&Slot::overlay(tab))
+    }
+
+    /// True once after the popup showed: the window gives it the keys then.
+    pub fn take_popup_focus(&mut self) -> bool {
+        std::mem::take(&mut self.popup_focus_due)
+    }
+
+    /// The popup's page said its size (CSS pixels, in Chrome's limits): the popup takes it, under its button.
+    fn popup_sized(&mut self, w: u32, h: u32, dpr_milli: u32) {
+        let (Some((tab, _, anchor)), Some(fit)) = (self.ext_popup.clone(), self.popup_fit.as_mut())
+        else {
+            return;
+        };
+        if fit.wish == Some((w, h, dpr_milli)) {
+            return;
+        }
+        let place = popup_place(anchor, self.bounds, (w, h), self.ui_scale);
+        fit.wish = Some((w, h, dpr_milli));
+        fit.changed = Instant::now();
+        let old = std::mem::replace(&mut fit.place, place);
+        let slot = Slot::overlay(&tab);
+        if place.rect != old.rect && fit.shown {
+            self.web.set_view_bounds(&slot, place.rect);
+        }
+        if (place.zoom - old.zoom).abs() > 1e-9 {
+            self.web.set_view_zoom(&slot, place.zoom);
+            // Still waiting out of sight: the waiting box follows the zoom, so the page's viewport stays Chrome's
+            // largest popup (800 x 600 CSS px) at the new zoom.
+            if !fit.shown {
+                self.web
+                    .set_view_bounds(&slot, waiting_box(self.ui_scale, place.zoom));
+            }
+        }
+        // The page lays out at its own scale: one unlike the window's (and the zoom) is worth a line.
+        let raster = f64::from(dpr_milli) / 1000.0 / old.zoom.max(MIN_POPUP_ZOOM);
+        let odd = (raster - f64::from(self.ui_scale)).abs() > 0.02;
+        self.note_popup(format!(
+            "size {w}x{h} css at {:.3} device px per css px{}: {},{} {}x{}, zoom {:.3}",
+            f64::from(dpr_milli) / 1000.0,
+            if odd {
+                format!(" (window scale {})", self.ui_scale)
+            } else {
+                String::new()
+            },
+            place.rect.x,
+            place.rect.y,
+            place.rect.w,
+            place.rect.h,
+            place.zoom
+        ));
+    }
+
+    /// Shows the popup once its size has settled (or it waited long enough). True when it showed now.
+    fn popup_tick(&mut self, now: Instant) -> bool {
+        let (Some((tab, _, _)), Some(fit)) = (self.ext_popup.clone(), self.popup_fit.as_mut())
+        else {
+            return false;
+        };
+        if fit.shown {
+            return false;
+        }
+        let waited = now.saturating_duration_since(fit.opened);
+        let why = match fit.wish {
+            Some(_) if fit.loaded && now.saturating_duration_since(fit.changed) >= POPUP_SETTLE => {
+                "its size settled"
+            }
+            Some(_) if waited >= POPUP_SIZED_WAIT => "its page is slow to load",
+            None if waited >= POPUP_WAIT => "its page said no size: the default",
+            _ => return false,
+        };
+        fit.shown = true;
+        let r = fit.place.rect;
+        self.web.set_view_bounds(&Slot::overlay(&tab), r);
+        // The view's corners are rounded as its frame's (the window draws the frame's border and shadow around it).
+        let radius = f64::from(fb_win::popup_look::geometry(self.ui_scale).0);
+        self.web.set_view_corners(&Slot::overlay(&tab), radius);
+        self.popup_focus_due = self.popup.ready;
+        self.note_popup(format!(
+            "shown at {},{} {}x{} after {} ms ({why})",
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            waited.as_millis()
+        ));
+        true
+    }
+
+    /// Notes an open, a close or a refusal of the toolbar popup: in the log, and in [Shell::popup_log].
+    fn note_popup(&mut self, what: String) {
+        log::info!("extensions: the toolbar popup: {what}");
+        if self.popup_log.len() >= POPUP_LOG {
+            self.popup_log.remove(0);
+        }
+        self.popup_log.push(what);
+    }
+
+    /// The last opens and closes of the toolbar popup with their reasons, oldest first (the e2e reads it).
+    pub fn popup_log(&self) -> &[String] {
+        &self.popup_log
     }
 
     /// Escape while the window holds the keys (after a click on the button, the keys stay in the window): an open
@@ -1861,7 +3126,7 @@ impl Shell {
         if self.ext_popup.is_none() {
             return Vec::new();
         }
-        self.close_ext_popup();
+        self.close_ext_popup("Escape in the window");
         vec![UiAct::FocusPage]
     }
 
@@ -1914,12 +3179,18 @@ impl Shell {
         if repeat && !repeats(chord) {
             return Vec::new();
         }
-        // Another chord from the centered bar closes it at once (no fade: the chord's own result shows), and the
-        // page takes the keys unless the chord gives them to something else.
-        if chord == Chord::Address || self.omni == Omni::Closed {
+        // A key ends the added bubble, so the page it covers comes back.
+        self.dismiss_bubble();
+        // Another chord from the centered bar or the quick message bar closes it at once (no fade: the chord's own
+        // result shows), and the page takes the keys unless the chord gives them to something else. A bar's own key
+        // gives it the keys again.
+        let own = (chord == Chord::Address && self.omni != Omni::Closed)
+            || (chord == Chord::QuickMessage && self.quick != Omni::Closed);
+        if own || (self.omni == Omni::Closed && self.quick == Omni::Closed) {
             return self.on_chord(chord);
         }
         self.omni = Omni::Closed;
+        self.quick = Omni::Closed;
         self.lib.end_suggest();
         let mut acts = self.on_chord(chord);
         self.follow_overlay(Instant::now());
@@ -1943,15 +3214,19 @@ impl Shell {
                 };
             }
             Chord::Address => return self.open_omni(),
-            Chord::Reload => self.go(Nav::Reload),
-            Chord::Back => self.go(Nav::Back),
-            Chord::Forward => self.go(Nav::Forward),
+            Chord::Reload => {
+                self.go(Nav::Reload);
+            }
+            Chord::Back => return self.go(Nav::Back),
+            Chord::Forward => return self.go(Nav::Forward),
             Chord::Bookmark => {
                 self.toggle_star();
             }
             Chord::History => return self.toggle_history(),
             Chord::Downloads => return self.toggle_downloads(),
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
+            Chord::Settings => return self.toggle_settings(),
+            Chord::QuickMessage => return self.open_quick(),
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.find.open || self.find.query.is_empty() {
@@ -2005,7 +3280,10 @@ impl Shell {
             return;
         }
         self.bounds = bounds;
-        if let Some(id) = self.active().map(str::to_string) {
+        // A page tab has no view to place; the web tab in front next is placed when it comes.
+        if let Some(id) = self.active().map(str::to_string)
+            && self.has_view(&id)
+        {
             self.placed.insert(id.clone(), bounds);
             self.web.set_bounds(&id, bounds);
         }
@@ -2016,17 +3294,22 @@ impl Shell {
                 .set_view_bounds(&Slot::overlay(&tab), popup_rect(bounds));
         }
         // The buttons move with the window's width, so the popup's anchor is stale: it closes, as Chrome's does.
-        self.close_ext_popup();
+        self.close_ext_popup("the page area moved");
     }
 
     /// The window moved: the engine places its own popups (a select's list) again.
     pub fn parent_moved(&mut self) {
         self.web.parent_moved();
+        // The popup's frame is a window of its own that does not move with the window: the popup closes, as it
+        // does when the page area moves (PR 17).
+        self.close_ext_popup("the window moved");
     }
 
     /// Gives the page in front the keys.
     pub fn focus_page(&mut self) {
-        if let Some(id) = self.active().map(str::to_string) {
+        if let Some(id) = self.active().map(str::to_string)
+            && self.has_view(&id)
+        {
             self.web.focus(&id);
         }
     }
@@ -2041,13 +3324,40 @@ impl Shell {
     /// True when something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         let mut changed = self.sleep_tick(now);
-        if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked)
-            && now.saturating_duration_since(at) >= Duration::from_millis(CAPTURE_TIMEOUT_MS)
-            && let Some(tab) = self.active().map(str::to_string)
-        {
-            log::info!("the page's still did not come in time: hidden without one");
-            self.still_arrived(&tab, t, None);
+        if self.popup_tick(now) {
             changed = true;
+        }
+        if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked) {
+            let waited = now.saturating_duration_since(at);
+            if waited >= Duration::from_millis(CAPTURE_TIMEOUT_MS)
+                && let Some(tab) = self.active().map(str::to_string)
+            {
+                log::info!(
+                    "the page's still did not come in {} ms: hidden without one",
+                    waited.as_millis()
+                );
+                self.take_still(&tab, t, None);
+                changed = true;
+            } else if waited >= Duration::from_millis(CAPTURE_LATE_MS) && !self.air.late {
+                // Late, not lost (PR 23): the page stays shown until it comes, never the bare page area.
+                self.air.late = true;
+                log::info!(
+                    "the page's still is late ({} ms, {} x {} px): the page stays shown until it comes",
+                    waited.as_millis(),
+                    self.bounds.w,
+                    self.bounds.h
+                );
+            }
+        }
+        let cover_wait = (self.air.cover_wait).unwrap_or(Duration::from_millis(COVER_TIMEOUT_MS));
+        if let (Phase::Covering(t), Some(at)) = (self.air.phase, self.air.drawn)
+            && now.saturating_duration_since(at) >= cover_wait
+        {
+            log::info!("the window did not take the still in time: the page hidden anyway");
+            if self.hide_over_still(t, "timeout") {
+                self.uncovered_hide = true;
+                changed = true;
+            }
         }
         if let Some(at) = self.asked_at
             && now.saturating_duration_since(at) >= EXT_TIMEOUT
@@ -2058,12 +3368,23 @@ impl Shell {
             self.release_held();
             changed = true;
         }
+        if let Some((_, at)) = &self.bubble
+            && now.saturating_duration_since(*at) >= BUBBLE_TIME
+        {
+            self.bubble = None;
+            self.follow_overlay(now);
+            changed = true;
+        }
         if let Some(at) = self.settle_at
             && now.saturating_duration_since(at) >= EXT_TIMEOUT
         {
             self.settle_at = None;
             self.exts.give_up();
             self.settled();
+            changed = true;
+        }
+        // Last: a still held back by the e2e that goes on now is taken by the window before its own time-out runs.
+        if self.release_stills(now) {
             changed = true;
         }
         changed
@@ -2241,9 +3562,7 @@ impl Shell {
         self.scroll.remove(id);
         self.audio.remove(id);
         if let Some(p) = self.pages.get_mut(id) {
-            if !p.committed.is_empty() {
-                p.url = p.committed.clone();
-            }
+            p.back_to_committed();
             // Its next load comes back to a page already in the history: not a visit.
             p.visited = p.url.clone();
             p.ready = false;
@@ -2277,7 +3596,8 @@ impl Shell {
 
     /// The tab menu's "Keep awake": the tab never sleeps (a suspended one wakes), or may sleep again.
     pub fn toggle_keep_awake(&mut self, id: &str) {
-        if self.tabs.get(id).is_none() {
+        // A page tab never sleeps: no mark on its row (review, 2026-12-12).
+        if self.tabs.get(id).is_none() || self.app_page_of(id).is_some() {
             return;
         }
         if self.keep_awake.remove(id) {
@@ -2344,9 +3664,10 @@ impl Shell {
         }
     }
 
-    /// The held page goes to its address now.
+    /// The held page goes to its address now, and the tab is held no more (audit 2026-12-07, finding 5: a
+    /// `hold_tab` left set kept the start tab from ever sleeping).
     fn release_held(&mut self) {
-        if let (Some(url), Some(tab)) = (self.held_url.take(), self.hold_tab.clone()) {
+        if let (Some(url), Some(tab)) = (self.held_url.take(), self.hold_tab.take()) {
             if let Some(p) = self.pages.get_mut(&tab) {
                 p.url = url.clone();
             }
@@ -2404,8 +3725,9 @@ impl Shell {
                 self.popup.ready = true;
                 self.popup.failed = None;
                 // A click on the button leaves the keys where they were (often the page): the popup takes them,
-                // so Escape reaches its key hook and it can be typed in at once.
-                if self.ext_popup.is_some() {
+                // so Escape reaches its key hook and it can be typed in at once. A popup that does not show yet (its
+                // size is not known) takes them when it shows.
+                if self.ext_popup.is_some() && self.popup_fit.as_ref().is_none_or(|f| f.shown) {
                     return vec![UiAct::FocusPopup];
                 }
             }
@@ -2420,7 +3742,14 @@ impl Shell {
                 if ok {
                     self.popup.loaded += 1;
                 }
+                // A failed load shows too (the page says why): the wait ends either way.
+                if let Some(fit) = self.popup_fit.as_mut() {
+                    fit.loaded = true;
+                }
             }
+            WebEvent::ContentSize {
+                w, h, dpr_milli, ..
+            } => self.popup_sized(w, h, dpr_milli),
             WebEvent::Refused { url, .. } => {
                 log::warn!("the popup's navigation was refused");
                 self.popup.failed = Some(format!("refused: {url}"));
@@ -2428,7 +3757,7 @@ impl Shell {
             // Escape in a toolbar popup closes it; a chord acts as from the page.
             WebEvent::Key { key, .. } => {
                 if key.vk == fb_tabs::keymap::vk::ESCAPE && self.ext_popup.is_some() {
-                    self.close_ext_popup();
+                    self.close_ext_popup("Escape in the popup");
                     return vec![UiAct::FocusPage];
                 }
                 return self.on_key(
@@ -2439,7 +3768,7 @@ impl Shell {
             // The popup's own `window.close()`.
             WebEvent::Note { note, .. } if note.kind() == fb_web::NoteKind::CloseIgnored => {
                 if self.ext_popup.is_some() {
-                    self.close_ext_popup();
+                    self.close_ext_popup("the popup's window.close()");
                     return vec![UiAct::FocusPage];
                 }
             }
@@ -2519,6 +3848,16 @@ impl Shell {
     /// The address field's text changed while it holds the keys (typed, not set by the app).
     pub fn address_typed(&mut self, text: &str) {
         let now = (self.clock)();
+        if self.internal_page().is_some() {
+            self.typed_over_page = true;
+        }
+        // The centered bar's field emptied: the recent pages and the bookmarks again.
+        if self.omni == Omni::Open && text.trim().is_empty() {
+            let front = self.front_address();
+            self.lib.recent(&front);
+            self.follow_overlay(Instant::now());
+            return;
+        }
         self.lib.typed(text, now);
         // The centered bar offers the open tabs that match too ("Switch to tab").
         if self.omni == Omni::Open {
@@ -2559,25 +3898,35 @@ impl Shell {
         self.lib.end_suggest();
         self.close_menu();
         self.close_bookmark_menu();
+        self.quick = Omni::Closed;
         self.omni = Omni::Open;
+        // Its list starts with the recent pages and the bookmarks (the field holds the page's address, selected, not
+        // typed text).
+        let front = self.front_address();
+        self.lib.recent(&front);
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusOmni]
+    }
+
+    /// The address of the page in front (its committed one when there is one), left out of the recent pages.
+    fn front_address(&self) -> String {
+        let p = self.page();
+        if p.committed.is_empty() {
+            p.url.clone()
+        } else {
+            p.committed.clone()
+        }
+    }
+
+    /// Who takes the keys for what is in front now (see `focus_under_omni`).
+    pub fn focus_in_front(&self) -> UiAct {
+        self.focus_under_omni()
     }
 
     /// Where the keys go once the centered bar is gone: the page open over the page area (history, shield,
     /// extensions, downloads), else the tab in front's page, or the toolbar field for a blank tab.
     fn focus_under_omni(&self) -> UiAct {
-        if self.lib.history_open() {
-            UiAct::FocusHistory
-        } else if self.shield.is_open() {
-            UiAct::FocusShield
-        } else if self.exts.is_open() {
-            UiAct::FocusExtensions
-        } else if self.downloads.is_open() {
-            UiAct::FocusDownloads
-        } else {
-            self.focus_front()
-        }
+        self.focus_front()
     }
 
     /// Escape, a click outside it, or Enter: the centered bar closes. `fade`: it fades out over the still first
@@ -2587,6 +3936,8 @@ impl Shell {
             return Vec::new();
         }
         self.lib.end_suggest();
+        // What was typed in the bar goes with it: the toolbar field shows the page's name, untouched.
+        self.typed_over_page = false;
         self.omni = Omni::Closing;
         if fade {
             return Vec::new();
@@ -2619,6 +3970,10 @@ impl Shell {
         }
         if !self.submit_address(text) {
             return Vec::new();
+        }
+        // A page tab that went somewhere is a new tab in front: the bar closed with the front change.
+        if self.omni == Omni::Closed {
+            return vec![self.focus_front()];
         }
         self.close_omni(fade)
     }
@@ -2654,6 +4009,87 @@ impl Shell {
         }
     }
 
+    // ---- the quick message bar (Ctrl+Space, docs/quick-message.md) ----
+
+    /// The quick message bar now.
+    pub fn quick(&self) -> Omni {
+        self.quick
+    }
+
+    /// The quick message bar's background wants the page's still (Blur or Both): only then is the bar an overlay that
+    /// hides the page's view. Off and Dim draw over the live page (the bar's own window, a dim window).
+    pub fn set_quick_still(&mut self, on: bool) {
+        if self.quick_still == on {
+            return;
+        }
+        self.quick_still = on;
+        if self.quick != Omni::Closed {
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// The quick message bar is open (or on its way out) with a background that needs the page's still.
+    fn quick_covers(&self) -> bool {
+        self.quick != Omni::Closed && self.quick_still
+    }
+
+    /// Ctrl+Space: the quick message bar opens, its field empty and holding the keys; over the live page, or over the
+    /// page's still when its background is Blur or Both. Open already, the same key closes it (Max, 2026-12-09: "make
+    /// sure ctrl space closes the bar as well as opening it"); while it goes, the key opens it again. The centered
+    /// bar, the inline list and the menus close; the pages over the page area stay under it.
+    pub fn open_quick(&mut self) -> Vec<UiAct> {
+        if self.active().is_none() {
+            return Vec::new();
+        }
+        if self.quick == Omni::Open {
+            return vec![UiAct::CloseQuick];
+        }
+        self.lib.end_suggest();
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.omni = Omni::Closed;
+        self.quick = Omni::Open;
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusQuick]
+    }
+
+    /// Escape or a click outside it: the quick message bar closes. `fade`: it fades out over the still first (the
+    /// window calls [`Shell::finish_quick`] when the motion is over); else the page comes back live now.
+    pub fn close_quick(&mut self, fade: bool) -> Vec<UiAct> {
+        if self.quick != Omni::Open {
+            return Vec::new();
+        }
+        self.quick = Omni::Closing;
+        if fade {
+            return Vec::new();
+        }
+        self.finish_quick()
+    }
+
+    /// The quick message bar's motion out is over: the page comes back live and what is in front takes the keys
+    /// (as after the centered bar). Nothing when it was opened again (or closed another way) in the meantime.
+    pub fn finish_quick(&mut self) -> Vec<UiAct> {
+        if self.quick != Omni::Closing {
+            return Vec::new();
+        }
+        self.quick = Omni::Closed;
+        self.follow_overlay(Instant::now());
+        vec![self.focus_under_omni()]
+    }
+
+    /// Enter in the quick message bar: a text with more than blanks in it goes to the terminal's AI session
+    /// ([`UiAct::QuickSend`], at most [`QUICK_TEXT_MAX`] characters) and the bar closes (`fade`: it pinches to a dot
+    /// over the still first). A blank text does nothing.
+    pub fn submit_quick(&mut self, text: &str, fade: bool) -> Vec<UiAct> {
+        if self.quick != Omni::Open || text.trim().is_empty() {
+            return Vec::new();
+        }
+        let text: String = text.trim().chars().take(QUICK_TEXT_MAX).collect();
+        let mut acts = vec![UiAct::QuickSend(text)];
+        acts.extend(self.close_quick(fade));
+        acts
+    }
+
     /// The address field let the keys go (or Enter, or Escape): the suggestions close.
     pub fn end_suggest(&mut self) {
         if self.lib.suggesting() {
@@ -2662,6 +4098,12 @@ impl Shell {
         } else {
             self.lib.end_suggest();
         }
+    }
+
+    /// The toolbar field shows the page again (Escape in it, or it lost the keys with the centered bar closed): what
+    /// was typed is dropped, so Enter on an internal page's name is its name once more.
+    pub fn address_reset(&mut self) {
+        self.typed_over_page = false;
     }
 
     /// The arrow keys in the address field: the suggestion picked moves.
@@ -2697,28 +4139,14 @@ impl Shell {
         }
     }
 
-    /// Ctrl+H: the history page opens over the page area, or closes.
+    /// Ctrl+H: the history tab opens, or comes to the front (Max, 2026-12-12).
     pub fn toggle_history(&mut self) -> Vec<UiAct> {
-        if self.lib.history_open() {
-            self.close_history();
-            return vec![UiAct::FocusPage];
-        }
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        self.downloads.set_open(false);
-        self.shield.set_open(false);
-        self.lib.open_history();
-        self.follow_overlay(Instant::now());
-        vec![UiAct::FocusHistory]
+        self.open_page(InternalPage::History)
     }
 
-    /// The history page closes: the page comes back.
-    pub fn close_history(&mut self) {
-        if self.lib.history_open() {
-            self.lib.close_history();
-            self.follow_overlay(Instant::now());
-        }
+    /// The history page's close: its tab closes.
+    pub fn close_history(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::History)
     }
 
     pub fn history_search(&mut self, text: &str) {
@@ -2744,14 +4172,14 @@ impl Shell {
         self.lib.clear_history();
     }
 
-    /// A click on the history page's row at `index`: the page in front goes there and the history closes.
+    /// A click on the history page's row at `index`: the history tab goes there, as a web tab in its place
+    /// (`go_to`).
     pub fn history_open_row(&mut self, index: usize) -> Vec<UiAct> {
         let Some(url) = self.lib.history_url(index) else {
             return Vec::new();
         };
-        self.close_history();
         let Some(url) = from_records(&url) else {
-            return vec![UiAct::FocusPage];
+            return Vec::new();
         };
         match self.active().map(str::to_string) {
             Some(id) => {
@@ -2772,9 +4200,9 @@ impl Shell {
             self.lib.toggle_folder(row.id);
             return Vec::new();
         }
-        self.close_history();
+        // The tab in front goes there; a page tab becomes a web tab in its place (`go_to`).
         let Some(url) = from_records(&row.url) else {
-            return vec![UiAct::FocusPage];
+            return Vec::new();
         };
         match self.active().map(str::to_string) {
             Some(id) => {
@@ -2800,10 +4228,61 @@ impl Shell {
         self.follow_overlay(Instant::now());
     }
 
+    /// The bookmark menu closes, and the toolbar's menu with it (PR 30): every place that ends the one (a page, a
+    /// menu or the centered bar opening) ends the other too.
     pub fn close_bookmark_menu(&mut self) {
-        if self.bookmark_menu.take().is_some() {
+        let bookmark = self.bookmark_menu.take().is_some();
+        let tool = self.tool_menu.take().is_some();
+        if bookmark || tool {
             self.follow_overlay(Instant::now());
         }
+    }
+
+    /// A right click on a toolbar tool (PR 30): its menu covers the page (it reaches over the page area).
+    pub fn open_tool_menu(&mut self, tool: crate::toolbar::Tool) {
+        self.close_menu();
+        self.bookmark_menu = None;
+        self.end_suggest();
+        self.tool_menu = Some(tool);
+        self.follow_overlay(Instant::now());
+    }
+
+    /// The toolbar's menu closes (a press outside it or a pick).
+    pub fn close_tool_menu(&mut self) {
+        if self.tool_menu.take().is_some() {
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// The tool whose menu is open.
+    pub fn tool_menu(&self) -> Option<&crate::toolbar::Tool> {
+        self.tool_menu.as_ref()
+    }
+
+    /// A row of the toolbar's menu: the menu closes, and the tool and what to do are handed back (the pins are the
+    /// window's to keep).
+    pub fn tool_menu_pick(
+        &mut self,
+        item: usize,
+    ) -> Option<(crate::toolbar::Tool, crate::toolbar::MenuAct)> {
+        let tool = self.tool_menu.clone()?;
+        let act = crate::toolbar::menu(&tool).get(item).map(|(a, _)| *a);
+        self.close_tool_menu();
+        act.map(|a| (tool, a))
+    }
+
+    /// The extension of the toolbar's button at `index` (in the buttons' order).
+    pub fn ext_button_tool(&self, index: usize) -> Option<crate::toolbar::Tool> {
+        self.exts
+            .buttons()
+            .into_iter()
+            .nth(index)
+            .map(|b| crate::toolbar::Tool::Ext(b.id))
+    }
+
+    /// Pins or unpins an extension's button (the toolbar's menu, the Toolbar section's box).
+    pub fn set_ext_pinned(&mut self, id: &str, on: bool) {
+        self.exts.set_pin(id, on);
     }
 
     /// A row of the bookmark menu: the menu closes, then the row acts.
@@ -2866,28 +4345,14 @@ impl Shell {
         self.web.answer_download(id, path);
     }
 
-    /// Ctrl+J and the downloads button: the list opens over the page area, or closes.
+    /// Ctrl+J and the downloads button: the downloads tab opens, or comes to the front (Max, 2026-12-12).
     pub fn toggle_downloads(&mut self) -> Vec<UiAct> {
-        if self.downloads.is_open() {
-            self.close_downloads();
-            return vec![UiAct::FocusPage];
-        }
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        self.close_history();
-        self.shield.set_open(false);
-        self.downloads.set_open(true);
-        self.follow_overlay(Instant::now());
-        vec![UiAct::FocusDownloads]
+        self.open_page(InternalPage::Downloads)
     }
 
-    /// The list closes: the page comes back.
-    pub fn close_downloads(&mut self) {
-        if self.downloads.is_open() {
-            self.downloads.set_open(false);
-            self.follow_overlay(Instant::now());
-        }
+    /// The list's close: its tab closes.
+    pub fn close_downloads(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Downloads)
     }
 
     /// Pause, resume or cancel on the list's row `id`.
@@ -2897,20 +4362,27 @@ impl Shell {
         }
     }
 
-    /// Open on the list's row `id`: a finished download's file opens with its app.
+    /// Open on the list's row `id`: a finished download's file opens with its app. The disk is not looked at here
+    /// (a network share or a removed drive could hold the UI): the launch worker does, and a file moved or deleted
+    /// since comes back as [`Shell::download_gone`] (audit 2026-12-07, finding 19; review of PR 31, 6).
     pub fn download_open(&mut self, id: i64) -> Vec<UiAct> {
-        match self.downloads.open_target(id) {
-            Some(p) => vec![UiAct::OpenFile(p)],
-            None => Vec::new(),
-        }
+        self.downloads
+            .open_target(id)
+            .map(|p| vec![UiAct::OpenFile(id, p)])
+            .unwrap_or_default()
     }
 
-    /// Show in folder on the list's row `id`.
+    /// Show in folder on the list's row `id`, checked by the worker as for Open.
     pub fn download_show(&mut self, id: i64) -> Vec<UiAct> {
-        match self.downloads.folder_target(id) {
-            Some(p) => vec![UiAct::ShowInFolder(p)],
-            None => Vec::new(),
-        }
+        self.downloads
+            .folder_target(id)
+            .map(|p| vec![UiAct::ShowInFolder(id, p)])
+            .unwrap_or_default()
+    }
+
+    /// The launch worker found no file for the row `id`: the row says so and offers only Remove.
+    pub fn download_gone(&mut self, id: i64) {
+        self.downloads.mark_gone(id);
     }
 
     /// Remove from the list on the row `id` (the file stays).
@@ -2923,6 +4395,10 @@ impl Shell {
     /// Ctrl+F: the bar opens (or its field takes the keys again, its text selected). A text it holds is
     /// searched again.
     pub fn open_find(&mut self) -> Vec<UiAct> {
+        // A page tab's Slint page has no find (its settings page has its own search field).
+        if self.internal_page().is_some() {
+            return Vec::new();
+        }
         self.close_menu();
         self.close_bookmark_menu();
         if !self.find.open {
@@ -2945,7 +4421,11 @@ impl Shell {
         self.find.query = text.to_string();
         self.find.matches = None;
         self.find.error = None;
-        let Some(id) = self.active().map(str::to_string) else {
+        let Some(id) = self
+            .active()
+            .map(str::to_string)
+            .filter(|id| self.has_view(id))
+        else {
             return;
         };
         if text.is_empty() {
@@ -2959,7 +4439,7 @@ impl Shell {
     /// made yet is searched once its page has loaded (`WebEvent::Nav`'s arm), not now.
     fn start_find(&mut self, id: &str) {
         self.find_seq += 1;
-        if !self.pages.get(id).is_some_and(|p| p.ready) {
+        if !self.has_view(id) || !self.pages.get(id).is_some_and(|p| p.ready) {
             return;
         }
         let ask = FindAsk::Start {
@@ -2974,7 +4454,9 @@ impl Shell {
         if !self.find.open || self.find.query.is_empty() {
             return;
         }
-        if let Some(id) = self.active().map(str::to_string) {
+        if let Some(id) = self.active().map(str::to_string)
+            && self.has_view(&id)
+        {
             let ask = if forward {
                 FindAsk::Next
             } else {
@@ -2995,6 +4477,7 @@ impl Shell {
         self.find.error = None;
         if !self.find.query.is_empty()
             && let Some(id) = self.active().map(str::to_string)
+            && self.has_view(&id)
         {
             self.web.find(&id, FindAsk::Stop);
         }
@@ -3023,6 +4506,7 @@ impl Shell {
                         self.settled();
                     }
                     self.flush_ext();
+                    self.exts_changed();
                 }
                 None => self.extension_answered(result),
             },
@@ -3044,14 +4528,29 @@ impl Shell {
                         .and_then(|e| e.engine_id.as_deref())
                         == Some(id.as_str())
                 {
-                    self.close_ext_popup();
+                    self.close_ext_popup("its extension was turned off or removed");
                 }
                 if self.exts.on_changed(&id, change, result) {
                     self.settled();
                 }
                 self.flush_ext();
+                self.exts_changed();
             }
             WebEvent::View { event, .. } => return self.on_popup_event(*event),
+            WebEvent::Bridge {
+                tab,
+                context,
+                payload,
+            } => return self.on_store_bridge(&tab, context, &payload),
+            WebEvent::Script { id, result } if id >= HELPER_IDS => {
+                self.helper_done.push(HelperDone::Script(id, result));
+            }
+            WebEvent::Cdp { id, result, .. } if id >= HELPER_IDS => {
+                self.helper_done.push(HelperDone::Cdp(id, result));
+            }
+            WebEvent::Cdp { id, result, .. } if (TONE_IDS..HELPER_IDS).contains(&id) => {
+                self.tone_done.push((id, result));
+            }
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
@@ -3085,7 +4584,22 @@ impl Shell {
                     self.audio.remove(&tab);
                 }
             }
-            WebEvent::Still { tab, token, png } => self.still_arrived(&tab, token, png),
+            WebEvent::Still { token, png, .. } if token >= HELPER_IDS => {
+                self.helper_done.push(HelperDone::Still(token, png));
+            }
+            WebEvent::Still { tab, token, png } => match self.air.hold {
+                // The e2e's late still (PR 23): kept back as a slow engine would.
+                // Due `d` after its ask, on the clock the shell was given (the tick's `now`, a test's too).
+                Some(d) => {
+                    let asked = self
+                        .air
+                        .last_ask
+                        .filter(|a| a.0 == token)
+                        .map_or_else(Instant::now, |a| a.1);
+                    self.air.held.push((asked + d, tab, token, png));
+                }
+                None => self.still_arrived(&tab, token, png),
+            },
             WebEvent::Key { key, .. } => {
                 return self.on_key(
                     &Key::new(page_vk(&key), key.ctrl, key.shift, key.alt),
@@ -3172,7 +4686,7 @@ impl Shell {
             }
             // The page in front took the keys (a click on it): a popup over it closes, as in Chrome.
             WebEvent::Focus { tab, has: true } if self.active() == Some(tab.as_str()) => {
-                self.close_ext_popup();
+                self.close_ext_popup("the page took the keys");
             }
             WebEvent::Focus { .. } | WebEvent::FullScreen { .. } => {}
             e => return self.on_page_event(e),
@@ -3183,20 +4697,16 @@ impl Shell {
     /// A navigation left the document in front in place (a download, a failure): it gets its count back, with
     /// what was blocked for it since.
     fn keep_blocked_count(&mut self, tab: &str) {
-        if let Some(p) = self.pages.get_mut(tab)
-            && let Some(kept) = p.blocked_kept.take()
-        {
-            p.blocked = p.blocked.saturating_add(kept);
+        if let Some(p) = self.pages.get_mut(tab) {
+            p.restore_blocked();
         }
     }
 
     /// A navigation that did not happen (refused, failed, a download): the bar shows the address the page
     /// is really at again, not the one typed.
     fn back_to_committed(&mut self, tab: &str) {
-        if let Some(p) = self.pages.get_mut(tab)
-            && !p.committed.is_empty()
-        {
-            p.url = p.committed.clone();
+        if let Some(p) = self.pages.get_mut(tab) {
+            p.back_to_committed();
         }
     }
 
@@ -3230,10 +4740,26 @@ impl Shell {
                 _ => {}
             }
         }
+        // A new document off the store: the store bridge's context of the old one is let go. Its id may name a world
+        // of the new page once the renderer changes (a cross-site move). A new store page's bridge speaks again
+        // with its own context.
+        if let WebEvent::Url { url, .. } = &e
+            && !self.is_store_url(url)
+        {
+            self.store_tabs.remove(&tab);
+        }
         // A closed tab's last words are dropped.
         let Some(p) = self.pages.get_mut(&tab) else {
             return Vec::new();
         };
+        // The document may change (a reload raises no `Url`, and a new renderer numbers its nodes from low again).
+        if matches!(
+            e,
+            WebEvent::Loading { .. } | WebEvent::Url { .. } | WebEvent::Gone { .. }
+        ) {
+            self.doc_seq += 1;
+            p.doc_gen = self.doc_seq;
+        }
         match e {
             WebEvent::Ready { .. } => {
                 p.ready = true;
@@ -3286,16 +4812,27 @@ impl Shell {
             WebEvent::SameDocument { url, .. } => {
                 // The same document stays (a `#fragment`, `history.pushState`): should a navigation have begun for
                 // it, the document keeps its count.
-                if let Some(kept) = p.blocked_kept.take() {
-                    p.blocked = p.blocked.saturating_add(kept);
-                }
+                p.restore_blocked();
                 p.committed.clone_from(&url);
+                // A step inside the page is a visit: the engine says no `Loaded` for `history.pushState` (single-page
+                // sites such as YouTube or GitHub), and the page's next title is then the new address's (audit
+                // 2026-12-06, 3). A step that only changes the `#fragment` is not (an anchor, a scroll-spy), and a
+                // tab's steps count at most once a second, the newest after (review of PR 19, 4): a page that moves
+                // its address as you pan or scroll must not flood the history.
+                if recordable(&url) && without_fragment(&p.visited) != without_fragment(&url) {
+                    p.visited.clone_from(&url);
+                    let title = p.title.clone();
+                    let now = (self.clock)();
+                    self.lib.step_visit(&tab, &url, &title, now);
+                }
                 p.url = url;
             }
             WebEvent::Title { title, .. } => {
                 p.title = title;
                 // The page already recorded changed its title: the history gets the new one.
-                if !p.visited.is_empty() && p.visited == p.committed {
+                if !p.visited.is_empty()
+                    && without_fragment(&p.visited) == without_fragment(&p.committed)
+                {
                     let (url, title) = (p.visited.clone(), p.title.clone());
                     let now = (self.clock)();
                     self.lib.title(&url, &title, now);
@@ -3325,15 +4862,11 @@ impl Shell {
                 if ok {
                     // A document committed (a reload changes no address, so it raises no `Url`).
                     p.blocked_kept = None;
-                } else if nav == p.nav
-                    && let Some(kept) = p.blocked_kept.take()
-                {
-                    // The navigation failed (or became a download): the document in front stays, with its count.
-                    p.blocked = p.blocked.saturating_add(kept);
-                }
-                // A failed load (the newest one) leaves the page where it was: the bar shows it again.
-                if !ok && nav == p.nav && !p.committed.is_empty() {
-                    p.url = p.committed.clone();
+                } else if nav == p.nav {
+                    // The navigation failed (or became a download): the document in front stays, with its count,
+                    // and the bar shows where the page is again.
+                    p.restore_blocked();
+                    p.back_to_committed();
                 }
                 if ok {
                     p.loaded += 1;
@@ -3344,7 +4877,8 @@ impl Shell {
                     } else {
                         p.committed.clone()
                     };
-                    if recordable(&at) && p.visited != at {
+                    // A `#fragment` step's `Loaded` is no new page (review of PR 19, 4).
+                    if recordable(&at) && without_fragment(&p.visited) != without_fragment(&at) {
                         p.visited.clone_from(&at);
                         let title = p.title.clone();
                         let now = (self.clock)();
@@ -3398,6 +4932,11 @@ fn scroll_of(json: &str) -> Option<(f64, f64)> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let (x, y) = (v.get(0)?.as_f64()?, v.get(1)?.as_f64()?);
     (x.is_finite() && y.is_finite() && (x != 0.0 || y != 0.0)).then_some((x, y))
+}
+
+/// The address without its `#fragment`: two that differ only there are the same page.
+fn without_fragment(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(page, _)| page)
 }
 
 /// An address the history and the bookmarks keep: an `http` or `https` page.
@@ -3469,6 +5008,43 @@ mod tests {
     use fb_web::fake::{Call, FakeWeb};
     use std::sync::{Arc, Mutex};
 
+    #[test]
+    fn a_page_gets_its_kept_count_back_once() {
+        let mut p = PageState {
+            blocked: 2,
+            blocked_kept: Some(5),
+            ..PageState::default()
+        };
+        p.restore_blocked();
+        assert_eq!((p.blocked, p.blocked_kept), (7, None));
+        p.restore_blocked();
+        assert_eq!((p.blocked, p.blocked_kept), (7, None));
+        let mut full = PageState {
+            blocked: u32::MAX,
+            blocked_kept: Some(1),
+            ..PageState::default()
+        };
+        full.restore_blocked();
+        assert_eq!(full.blocked, u32::MAX);
+    }
+
+    #[test]
+    fn the_bar_goes_back_to_the_committed_address_only_when_there_is_one() {
+        let mut p = PageState {
+            url: "https://typed.example/".into(),
+            committed: "https://a.example/".into(),
+            ..PageState::default()
+        };
+        p.back_to_committed();
+        assert_eq!(p.url, "https://a.example/");
+        let mut fresh = PageState {
+            url: "https://typed.example/".into(),
+            ..PageState::default()
+        };
+        fresh.back_to_committed();
+        assert_eq!(fresh.url, "https://typed.example/");
+    }
+
     type Seen = Arc<Mutex<Vec<WebEvent>>>;
 
     /// A shell with no downloads folder (every download refused).
@@ -3494,7 +5070,24 @@ mod tests {
     }
 
     /// Feeds every event the fake has said so far into the shell, until it says nothing new.
+    /// The engine's events, then the window's frame with a still drawn (as the real window does after each).
     fn drain(s: &mut Shell, seen: &Seen) {
+        loop {
+            let next: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
+            if next.is_empty() {
+                return;
+            }
+            for e in next {
+                s.on_event(e);
+            }
+            if let Some(t) = s.covering() {
+                s.hide_behind_still(t, true);
+            }
+        }
+    }
+
+    /// The engine's events only: a still that arrives stays under the view (the window has not taken it yet).
+    fn drain_events(s: &mut Shell, seen: &Seen) {
         loop {
             let next: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
             if next.is_empty() {
@@ -3668,7 +5261,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shield_page_covers_the_page_and_a_switch_reloads_it() {
+    fn the_shield_section_is_about_the_site_and_a_switch_reloads_its_tab() {
         let (mut s, fake, seen) = blocking();
         s.open("https://shop.example/", rect(800));
         drain(&mut s, &seen);
@@ -3676,18 +5269,27 @@ mod tests {
             tab: "t1".into(),
             url: "https://shop.example/".into(),
         });
+        // The shield button: the settings tab at its Ad blocking section, about the site it was pressed on.
         assert_eq!(s.toggle_shield(), vec![UiAct::FocusShield]);
-        assert!(s.view().shield.open);
-        assert!(fake.calls().contains(&Call::Capture("t1".into(), 1)));
-        // The downloads list replaces it; the shield replaces the list.
+        let v = s.view().shield;
+        assert!(v.open && v.site == "shop.example" && v.site_on);
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        assert_eq!(s.active(), Some(tab.as_str()));
+        // No still of the page: the page tab is in front, and the page's view is only hidden.
+        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Capture(..))));
+        // The downloads tab, then the shield's again: its own tab each.
         s.toggle_downloads();
         assert!(!s.view().shield.open && s.view().downloads_open);
         s.toggle_shield();
         assert!(s.view().shield.open && !s.view().downloads_open);
+        assert_eq!(s.active(), Some(tab.as_str()));
         let before = fake.calls().len();
-        assert_eq!(s.shield_switch(false), vec![UiAct::FocusPage]);
+        assert_eq!(s.shield_switch(false), vec![UiAct::FocusShield]);
         let v = s.view().shield;
-        assert!(!v.open && !v.site_on && v.on);
+        assert!(
+            v.open && !v.site_on && v.on,
+            "the section stays and shows the switch"
+        );
         assert!(fake.calls()[before..].contains(&Call::Go("t1".into(), Nav::Reload)));
         let ops = s.take_adblock_ops();
         assert!(matches!(&ops[..], [AdblockOp::Save(sw)] if sw.is_off("shop.example")));
@@ -3696,10 +5298,332 @@ mod tests {
         assert!(!s.view().shield.on);
         s.shield_refresh();
         assert_eq!(s.take_adblock_ops().last(), Some(&AdblockOp::Refresh));
-        // Escape-like close brings the page back.
-        s.toggle_shield();
-        assert_eq!(s.toggle_shield(), vec![UiAct::FocusPage]);
+        // Its close (Escape on it) closes the tab: the front goes back to the tab it came from (the downloads
+        // tab), whose close brings the page back.
+        assert_eq!(s.close_shield(), vec![UiAct::FocusDownloads]);
         assert!(!s.view().shield.open);
+        assert_eq!(s.close_downloads(), vec![UiAct::FocusPage]);
+        assert_eq!(s.active(), Some("t1"));
+        assert!(visible(&fake, "t1"));
+    }
+
+    #[test]
+    fn the_settings_sections_share_one_tab_and_the_cog_switches_to_it() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        // The cog (or Ctrl+,): the settings page in a tab of its own, in front, after the page's tab.
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusSettings]);
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert_eq!(order(&s), ["t1", tab.as_str()]);
+        assert_eq!(s.internal_page(), Some(InternalPage::Settings));
+        // A section picked: it shows in the same tab; the one shown again keeps it.
+        assert_eq!(
+            s.open_section(InternalPage::Shield),
+            vec![UiAct::FocusShield]
+        );
+        assert_eq!(s.internal_page(), Some(InternalPage::Shield));
+        assert!(!s.view().settings_open);
+        assert_eq!(
+            s.open_section(InternalPage::Extensions),
+            vec![UiAct::FocusExtensions]
+        );
+        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
+        assert_eq!(s.tabs().len(), 2, "one tab for every section");
+        // The cog with the settings tab in front: it stays, at the section it shows.
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusExtensions]);
+        assert_eq!(s.tabs().len(), 2);
+        // Back on the page: the cog switches to the settings tab, on its last section.
+        s.pick("t1");
+        assert_eq!(s.internal_page(), None);
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusExtensions]);
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert_eq!(s.tabs().len(), 2);
+        // The shield button from the page: the same tab, its Ad blocking section.
+        s.pick("t1");
+        assert_eq!(s.toggle_shield(), vec![UiAct::FocusShield]);
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert_eq!(s.internal_page(), Some(InternalPage::Shield));
+        // History is not a section: a tab of its own.
+        assert_eq!(s.toggle_history(), vec![UiAct::FocusHistory]);
+        assert_ne!(s.active(), Some(tab.as_str()));
+        assert_eq!(s.tabs().len(), 3);
+        assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::History));
+    }
+
+    /// Max, 2026-12-12: "also settings and other different things should open as tabs when you click them". Each
+    /// page tab has its title and icon in the sidebar, no view, no Back and its name in the address field.
+    #[test]
+    fn page_tabs_are_rows_with_the_pages_title_and_no_view() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(loaded("http://127.0.0.1:1/b"));
+        let views = fake.state.borrow().views.len();
+        s.toggle_downloads();
+        s.toggle_history();
+        s.toggle_settings();
+        assert_eq!(
+            fake.state.borrow().views.len(),
+            views,
+            "a page tab makes no view"
+        );
+        let v = s.view();
+        let titles: Vec<_> = v.rows.iter().map(|r| r.title.as_str()).collect();
+        // Each opened from the tab in front, right after it.
+        assert_eq!(titles[1..], ["Downloads", "History", "Settings"]);
+        let pages: Vec<_> = v.rows.iter().map(|r| r.app_page).collect();
+        assert_eq!(
+            pages,
+            [
+                None,
+                Some(AppPage::Downloads),
+                Some(AppPage::History),
+                Some(AppPage::Settings)
+            ]
+        );
+        assert_eq!(v.address, "Settings");
+        assert_eq!(v.window_title, "Settings");
+        assert!(!v.can_back && !v.can_forward && !v.loading && !v.can_star);
+        assert!(!v.show_still, "nothing to cover: the page tab has no view");
+        s.open_omni();
+        assert!(s.view().show_still, "the centered bar may show at once");
+        assert_eq!(s.phase(), Phase::Live);
+        s.close_omni(false);
+        assert_eq!(s.phase(), Phase::Live);
+        // Back, Forward and Reload do nothing on a page tab.
+        assert!(s.go(Nav::Back).is_empty());
+        s.go(Nav::Reload);
+        assert_eq!(s.active(), s.app_tab(AppPage::Settings));
+        // The web tab's view stays hidden behind the page tab.
+        assert!(!visible(&fake, "t1"));
+    }
+
+    #[test]
+    fn switching_away_and_back_keeps_the_page_and_its_section() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_extensions();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        assert_eq!(s.pick("t1"), vec![UiAct::FocusPage]);
+        assert_eq!(s.internal_page(), None);
+        assert!(visible(&fake, "t1"), "the page is live again");
+        assert!(!s.view().extensions_open);
+        assert_eq!(s.pick(&tab), vec![UiAct::FocusExtensions]);
+        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
+        assert!(!visible(&fake, "t1"));
+        // Ctrl+Tab walks to it like any tab.
+        s.pick("t1");
+        s.on_key(&ctrl(vk::TAB), false);
+        s.ctrl_released();
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
+    }
+
+    #[test]
+    fn closing_a_page_tab_goes_back_to_the_tab_it_came_from() {
+        let (mut s, _fake, seen) = three();
+        drain(&mut s, &seen);
+        s.pick("t1");
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        assert_eq!(order(&s), ["t1", tab.as_str(), "t2", "t3"]);
+        // Its close (the page's X, Escape on it): the tab goes, the front back to t1 (not the right neighbour).
+        assert_eq!(s.close_settings(), vec![UiAct::FocusPage]);
+        assert_eq!(s.active(), Some("t1"));
+        assert_eq!(s.tabs().len(), 3);
+        assert!(s.app_tab(AppPage::Settings).is_none());
+        assert_eq!(s.internal_page(), None);
+        // Not kept for Ctrl+Shift+T: it was the browser's page.
+        assert!(s.closed().is_empty());
+        // The tab's own close button works the same; a new open makes a new tab.
+        s.toggle_downloads();
+        let dl = s.app_tab(AppPage::Downloads).unwrap().to_string();
+        s.close_tab(&dl);
+        assert_eq!(s.active(), Some("t1"));
+        s.toggle_downloads();
+        assert_ne!(s.app_tab(AppPage::Downloads), Some(dl.as_str()));
+        // The opener closed in between: the list's own rule (the right neighbour).
+        let dl = s.app_tab(AppPage::Downloads).unwrap().to_string();
+        s.close_tab("t1");
+        s.pick(&dl);
+        s.close_downloads();
+        assert_eq!(s.active(), Some("t2"));
+        // A close of a page that is not open does nothing.
+        assert!(s.close_history().is_empty());
+    }
+
+    /// Review, 2026-12-12: a page tab fronted by a click on its row (not by its button) closes back to the tab the
+    /// click came from, not to the tab it was first opened from.
+    #[test]
+    fn a_page_tab_closes_back_to_the_tab_it_was_last_fronted_from() {
+        let (mut s, _fake, seen) = three();
+        drain(&mut s, &seen);
+        s.pick("t1");
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        s.pick("t3");
+        s.pick(&tab);
+        assert_eq!(s.close_settings(), vec![UiAct::FocusPage]);
+        assert_eq!(s.active(), Some("t3"));
+    }
+
+    /// Review, 2026-12-12: the tab menu's Keep awake on a page tab sets no mark (a page tab never sleeps), and the
+    /// find bar left open on a web tab hides while a page tab is in front.
+    #[test]
+    fn a_page_tab_has_no_keep_awake_mark_and_no_find_bar() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.open_find();
+        assert!(s.view().find.open);
+        s.toggle_history();
+        let tab = s.app_tab(AppPage::History).unwrap().to_string();
+        assert!(!s.view().find.open, "no find bar on a page tab");
+        s.toggle_keep_awake(&tab);
+        assert!(!s.view().rows[1].keep_awake);
+        s.pick("t1");
+        assert!(s.view().find.open, "the web tab's find bar is back");
+    }
+
+    #[test]
+    fn the_last_tab_being_a_page_tab_closes_to_a_fresh_one() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_history();
+        s.close_tab("t1");
+        assert_eq!(s.tabs().len(), 1);
+        assert_eq!(s.close_history(), vec![UiAct::FocusAddress]);
+        assert_eq!(s.tabs().len(), 1);
+        assert_eq!(s.page().url, START_PAGE);
+        assert_eq!(s.internal_page(), None);
+    }
+
+    #[test]
+    fn a_page_tab_that_goes_somewhere_becomes_a_web_tab_in_its_place() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        s.toggle_pin(&tab);
+        // Enter on the page's own name keeps it.
+        assert!(s.submit_address("Settings"));
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert!(s.submit_address("http://127.0.0.1:1/b"));
+        let now = s.active().unwrap().to_string();
+        assert_ne!(now, tab);
+        assert!(s.app_page_of(&now).is_none());
+        assert!(s.app_tab(AppPage::Settings).is_none());
+        assert_eq!(
+            order(&s),
+            [now.as_str(), "t1"],
+            "in its place, pinned as it was"
+        );
+        assert!(s.tabs().get(&now).unwrap().pinned);
+        assert_eq!(s.internal_page(), None);
+        assert!(visible(&fake, &now));
+        assert_eq!(s.page().url, "http://127.0.0.1:1/b");
+    }
+
+    /// Review, 2026-12-12: a pinned page tab before another pinned tab keeps its place when it becomes a web tab.
+    #[test]
+    fn a_pinned_page_tab_becomes_a_web_tab_in_its_own_place() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        s.toggle_pin(&tab);
+        s.toggle_pin("t1");
+        assert_eq!(order(&s), [tab.as_str(), "t1"]);
+        s.pick(&tab);
+        assert!(s.submit_address("http://127.0.0.1:1/b"));
+        let now = s.active().unwrap().to_string();
+        assert_eq!(order(&s), [now.as_str(), "t1"]);
+        assert!(s.tabs().get(&now).unwrap().pinned);
+    }
+
+    #[test]
+    fn page_tabs_are_saved_and_come_back_one_per_page() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(loaded("http://127.0.0.1:1/a"));
+        s.toggle_downloads();
+        s.toggle_settings();
+        let saved = s.session();
+        let urls: Vec<_> = saved.tabs.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            ["http://127.0.0.1:1/a", "fb:downloads", "fb:settings"]
+        );
+        assert_eq!(saved.active, 2);
+        // A second settings tab in the file (changed by hand) is dropped: one tab per page.
+        let mut file = saved.clone();
+        file.tabs.push(file.tabs[2].clone());
+        let (mut r, fake, _seen) = shell();
+        r.restore(&file, None, rect(800));
+        assert_eq!(r.tabs().len(), 3);
+        let front = r.active().unwrap().to_string();
+        assert_eq!(r.app_page_of(&front), Some(AppPage::Settings));
+        assert_eq!(r.internal_page(), Some(InternalPage::Settings));
+        assert_eq!(
+            fake.state.borrow().views.len(),
+            0,
+            "the web tab sleeps; the page tab needs no view"
+        );
+        let pages: Vec<_> = r.view().rows.iter().map(|x| x.app_page).collect();
+        assert_eq!(
+            pages,
+            [None, Some(AppPage::Downloads), Some(AppPage::Settings)]
+        );
+        // The web tab wakes when picked; the downloads tab opens its page.
+        r.pick("t1");
+        assert_eq!(fake.state.borrow().views.len(), 1);
+        let dl = r.app_tab(AppPage::Downloads).unwrap().to_string();
+        assert_eq!(r.pick(&dl), vec![UiAct::FocusDownloads]);
+        assert!(r.view().downloads_open);
+    }
+
+    /// PR 30: a right click on a toolbar tool opens its menu over the page (the page under its still); a pick closes
+    /// it and hands back the tool and what to do; the settings page or another menu closes it too.
+    #[test]
+    fn the_toolbar_menu_covers_the_page_and_hands_back_its_pick() {
+        use crate::toolbar::{MenuAct, Tool};
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+        s.open_tool_menu(Tool::Downloads);
+        assert_eq!(s.tool_menu(), Some(&Tool::Downloads));
+        assert!(matches!(s.phase(), Phase::Capturing(_) | Phase::Still));
+        assert_eq!(s.tool_menu_pick(0), Some((Tool::Downloads, MenuAct::Unpin)));
+        assert_eq!(s.tool_menu(), None);
+        // The cog's menu has no Unpin: its one row leads to the Toolbar section.
+        s.open_tool_menu(Tool::Settings);
+        assert_eq!(
+            s.tool_menu_pick(0),
+            Some((Tool::Settings, MenuAct::ToolbarSettings))
+        );
+        assert_eq!(s.tool_menu_pick(0), None, "closed");
+        // A row past the end closes the menu and does nothing.
+        s.open_tool_menu(Tool::Terminal);
+        assert_eq!(s.tool_menu_pick(7), None);
+        assert_eq!(s.tool_menu(), None);
+        // The settings page and the tab menu end it.
+        s.open_tool_menu(Tool::Terminal);
+        s.toggle_settings();
+        assert_eq!(s.tool_menu(), None);
+        s.toggle_settings();
+        s.open_tool_menu(Tool::Terminal);
+        s.close_tool_menu();
+        assert_eq!(s.tool_menu(), None);
+        // No extension button: no tool.
+        assert_eq!(s.ext_button_tool(0), None);
     }
 
     /// A shell with three tabs open, the third in front.
@@ -3752,6 +5676,260 @@ mod tests {
         assert!(visible(&fake, "t3"));
         // Closed already: nothing.
         assert!(s.close_omni(true).is_empty());
+    }
+
+    // ---- the quick message bar (docs/quick-message.md) ----
+
+    #[test]
+    fn ctrl_space_opens_the_quick_bar_over_the_still_and_its_fade_ends_live() {
+        let (mut s, fake, seen) = three();
+        // A background set to Blur or Both: the bar needs the page's still.
+        s.set_quick_still(true);
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+        assert!(s.view().quick && !s.view().omni);
+        assert_eq!(s.quick(), Omni::Open);
+        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(s.view().show_still && !visible(&fake, "t3"));
+        // A held Ctrl+Space does not act again; pressed again, it closes the bar (the key toggles it).
+        assert!(s.on_key(&ctrl(vk::SPACE), true).is_empty());
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::CloseQuick]);
+        assert_eq!(s.quick(), Omni::Open);
+        // Escape: it fades out over the still, the page still hidden, then the page is live and takes the keys.
+        assert!(s.close_quick(true).is_empty());
+        assert_eq!(s.quick(), Omni::Closing);
+        assert!(!s.view().quick);
+        assert_eq!(s.phase(), Phase::Still);
+        assert_eq!(s.finish_quick(), [UiAct::FocusPage]);
+        assert_eq!((s.quick(), s.phase()), (Omni::Closed, Phase::Live));
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        assert!(s.finish_quick().is_empty());
+        // No fade (Windows' animations off): the page comes back at once. Closed already: nothing.
+        s.open_quick();
+        drain(&mut s, &seen);
+        assert_eq!(s.close_quick(false), [UiAct::FocusPage]);
+        assert_eq!((s.quick(), s.phase()), (Omni::Closed, Phase::Live));
+        assert!(s.close_quick(true).is_empty());
+    }
+
+    #[test]
+    fn with_no_blur_the_quick_bar_opens_over_the_live_page_and_its_key_closes_it() {
+        let (mut s, fake, seen) = three();
+        // Off or Dim (the default): no still is asked for, the page's view stays shown.
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+        drain(&mut s, &seen);
+        assert_eq!((s.quick(), s.phase()), (Omni::Open, Phase::Live));
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        assert!(!s.overlay_names().contains(&"quick message bar"));
+        // Its key again: the glue closes it with its motion, and the page was never hidden.
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::CloseQuick]);
+        assert!(s.close_quick(true).is_empty());
+        assert_eq!((s.quick(), s.phase()), (Omni::Closing, Phase::Live));
+        // Pressed while it goes: it opens again.
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+        assert_eq!(s.quick(), Omni::Open);
+        // Blur picked while it is open: the still is asked for now.
+        s.set_quick_still(true);
+        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Still);
+        s.set_quick_still(false);
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3"));
+        assert_eq!(s.close_quick(false), [UiAct::FocusPage]);
+    }
+
+    #[test]
+    fn enter_in_the_quick_bar_sends_its_text_and_pinches_over_the_still() {
+        let (mut s, fake, seen) = three();
+        s.set_quick_still(true);
+        s.open_quick();
+        drain(&mut s, &seen);
+        // Blanks only: nothing is sent and the bar stays.
+        assert!(s.submit_quick("  \n ", true).is_empty());
+        assert_eq!(s.quick(), Omni::Open);
+        // A text: it goes, trimmed, and the bar pinches out over the still.
+        assert_eq!(
+            s.submit_quick("  find this cheaper\nplease ", true),
+            [UiAct::QuickSend("find this cheaper\nplease".into())]
+        );
+        assert_eq!((s.quick(), s.phase()), (Omni::Closing, Phase::Still));
+        assert!(!visible(&fake, "t3"));
+        // Closing already: a second Enter sends nothing.
+        assert!(s.submit_quick("again", true).is_empty());
+        assert_eq!(s.finish_quick(), [UiAct::FocusPage]);
+        assert_eq!(s.phase(), Phase::Live);
+        // Without the motion the page is back at once, after the send.
+        s.open_quick();
+        drain(&mut s, &seen);
+        assert_eq!(
+            s.submit_quick("hi", false),
+            [UiAct::QuickSend("hi".into()), UiAct::FocusPage]
+        );
+        assert_eq!((s.quick(), s.phase()), (Omni::Closed, Phase::Live));
+        // A long text is cut.
+        s.open_quick();
+        let long = "x".repeat(QUICK_TEXT_MAX + 50);
+        match s.submit_quick(&long, false).first() {
+            Some(UiAct::QuickSend(t)) => assert_eq!(t.chars().count(), QUICK_TEXT_MAX),
+            other => panic!("no send: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_quick_bar_and_the_centered_bar_never_show_together() {
+        let (mut s, _fake, seen) = three();
+        s.set_quick_still(true);
+        s.open_quick();
+        drain(&mut s, &seen);
+        // Ctrl+L from the quick bar: it closes at once and the centered bar opens.
+        assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::FocusOmni]);
+        assert_eq!((s.quick(), s.omni()), (Omni::Closed, Omni::Open));
+        // Ctrl+Space from the centered bar: the same the other way.
+        assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+        assert_eq!((s.quick(), s.omni()), (Omni::Open, Omni::Closed));
+        assert_eq!(s.phase(), Phase::Still);
+        // Another chord closes the quick bar at once; the chord's own result shows.
+        assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+        assert_eq!(s.quick(), Omni::Closed);
+    }
+
+    #[test]
+    fn the_quick_bar_reopens_while_it_fades_and_goes_with_its_tab() {
+        let (mut s, _fake, seen) = three();
+        s.set_quick_still(true);
+        s.open_quick();
+        drain(&mut s, &seen);
+        s.close_quick(true);
+        // Opened again in its fade: open, and the fade's end does nothing.
+        assert_eq!(s.open_quick(), [UiAct::FocusQuick]);
+        assert!(s.finish_quick().is_empty());
+        assert_eq!((s.quick(), s.phase()), (Omni::Open, Phase::Still));
+        assert!(s.overlay_names().contains(&"quick message bar"));
+        // Another tab in front: the bar belonged to the page before.
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert_eq!((s.quick(), s.phase()), (Omni::Closed, Phase::Live));
+        // No tab: nothing opens.
+        let (mut empty, _f, _seen) = shell();
+        assert!(empty.open_quick().is_empty());
+        assert_eq!(empty.quick(), Omni::Closed);
+    }
+
+    // ---- the still drawn before the view hides (PR 15) ----
+
+    #[test]
+    fn the_view_hides_only_once_the_window_has_the_still_covered() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        // The still arrived: the window has it ready, the view still on top (hidden at once, the first open showed
+        // the bare area until the still's first frame).
+        let t = s.covering().expect("the still is made ready first");
+        assert!(!s.view().show_still && s.still().0.is_some());
+        assert!(visible(&fake, "t3"));
+        // An older still changes nothing.
+        assert!(!s.hide_behind_still(t - 1, true));
+        assert!(visible(&fake, "t3"));
+        // The window has it decoded and covered: the view hides.
+        assert!(s.hide_behind_still(t, true));
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(s.view().show_still && !visible(&fake, "t3"));
+        assert_eq!(s.hide_log().last().map(|h| h.1), Some("covered"));
+        // A second time changes nothing.
+        assert!(!s.hide_behind_still(t, true));
+        assert_eq!(s.hide_log().len(), 1);
+    }
+
+    #[test]
+    fn the_bar_closed_before_the_stills_frame_leaves_the_page_live() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        let t = s.covering().expect("covering");
+        assert_eq!(s.close_omni(false), [UiAct::FocusPage]);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        // The window's late turn hides nothing.
+        assert!(!s.hide_behind_still(t, true));
+        assert!(visible(&fake, "t3"));
+    }
+
+    #[test]
+    fn a_stills_frame_that_never_comes_hides_the_view_after_its_time_out() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        assert!(s.covering().is_some());
+        let now = Instant::now();
+        s.tick(now);
+        assert!(s.covering().is_some() && visible(&fake, "t3"));
+        assert!(s.tick(now + Duration::from_millis(COVER_TIMEOUT_MS)));
+        assert_eq!(s.phase(), Phase::Still);
+        assert!(!visible(&fake, "t3"));
+        assert_eq!(s.hide_log().last().map(|h| h.1), Some("timeout"));
+        // The window draws the page area again after this hide too, once.
+        assert!(s.take_uncovered_hide());
+        assert!(!s.take_uncovered_hide());
+    }
+
+    /// A blurred background takes the window longer: the view waits the time it asked for, then hides anyway.
+    #[test]
+    fn a_still_being_blurred_keeps_the_view_up_for_the_wait_asked() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        let t = s.covering().expect("covering");
+        // An older token asks for nothing.
+        s.cover_wait(t + 1, Duration::from_secs(5));
+        let now = Instant::now();
+        s.cover_wait(t, Duration::from_millis(900));
+        s.tick(now + Duration::from_millis(COVER_TIMEOUT_MS));
+        assert!(s.covering().is_some() && visible(&fake, "t3"));
+        // The blur came: the window covers and hides as always.
+        assert!(s.hide_behind_still(t, true));
+        assert!(!visible(&fake, "t3"));
+        // The next still waits the usual time again.
+        assert_eq!(s.close_omni(false), [UiAct::FocusPage]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        assert!(s.covering().is_some());
+        assert!(s.tick(Instant::now() + Duration::from_millis(COVER_TIMEOUT_MS)));
+        assert_eq!(s.hide_log().last().map(|h| h.1), Some("timeout"));
+    }
+
+    #[test]
+    fn a_still_being_blurred_hides_the_view_when_its_wait_ends() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        let t = s.covering().expect("covering");
+        s.cover_wait(t, Duration::from_millis(900));
+        assert!(s.tick(Instant::now() + Duration::from_millis(900)));
+        assert!(!visible(&fake, "t3"));
+        assert_eq!(s.hide_log().last().map(|h| h.1), Some("timeout"));
+    }
+
+    #[test]
+    fn another_tab_in_front_while_the_still_is_drawn_starts_over() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.on_key(&ctrl(vk::L), false);
+        drain_events(&mut s, &seen);
+        let t = s.covering().expect("covering");
+        s.close_omni(false);
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert!(!s.hide_behind_still(t, true));
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t1"));
     }
 
     #[test]
@@ -3837,6 +6015,57 @@ mod tests {
         assert_eq!(s.phase(), Phase::Live);
         // Not open: Enter does nothing there.
         assert!(s.submit_omni("127.0.0.1:1/y", true).is_empty());
+    }
+
+    #[test]
+    fn the_centered_bar_opens_on_the_recent_pages_and_goes_back_to_them_when_emptied() {
+        let (mut s, fake, seen) = three();
+        s.set_clock(clock);
+        s.take_store_ops();
+        let front = s.page().url.clone();
+        s.open_omni();
+        drain(&mut s, &seen);
+        let (token, read) = last_read(&mut s);
+        assert_eq!(
+            read,
+            Read::History {
+                text: String::new(),
+                limit: crate::library::RECENT_ASK
+            }
+        );
+        let entry = |u: &str| fb_store::HistoryEntry {
+            url: u.into(),
+            title: u.into(),
+            visits: 1,
+            last_visit: 1,
+        };
+        s.on_store(
+            token,
+            fb_store::Answer::History(vec![entry(&front), entry("http://127.0.0.1:1/old")]),
+        );
+        // The page in front is left out; the row is offered under "Recent".
+        let r = s.records();
+        assert_eq!(r.recent_rows, Some(1));
+        assert_eq!(r.suggestions.len(), 1);
+        assert_eq!(r.suggestions[0].url, "http://127.0.0.1:1/old");
+        // Down and Enter open it.
+        s.suggest_move(1);
+        s.submit_omni(&front, false);
+        assert_eq!(
+            navigations(&fake).last().map(String::as_str),
+            Some("http://127.0.0.1:1/old")
+        );
+        // Typed text then an emptied field: the recent pages are asked for again.
+        s.open_omni();
+        s.address_typed("x");
+        assert!(matches!(last_read(&mut s).1, Read::Suggest { .. }));
+        s.address_typed("");
+        assert!(matches!(last_read(&mut s).1, Read::History { .. }));
+        // The toolbar's own field (no centered bar) gets no recent pages.
+        s.close_omni(false);
+        s.address_typed("");
+        assert!(s.take_store_ops().is_empty());
+        assert_eq!(s.records().recent_rows, None);
     }
 
     #[test]
@@ -3927,13 +6156,14 @@ mod tests {
         assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
         assert_eq!(s.omni(), Omni::Closed);
         assert_eq!(s.tabs().len(), 4);
-        // Ctrl+H: the history page takes over the cover.
+        // Ctrl+H: the history tab comes to the front (2026-12-12), its page live: nothing to cover.
         s.open_omni();
         drain(&mut s, &seen);
         assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
         assert_eq!(s.omni(), Omni::Closed);
         assert!(s.library().history_open());
-        assert_ne!(s.phase(), Phase::Live);
+        assert_eq!(s.phase(), Phase::Live);
+        assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::History));
     }
 
     #[test]
@@ -4247,6 +6477,61 @@ mod tests {
         assert_eq!(order(&s), ["t1", "t3", "t2"]);
     }
 
+    /// Audit 2026-12-07, finding 20: a carry whose press is cancelled (the grab lost mid-drag) ends with nothing moved,
+    /// so the sidebar is not left carrying; a later release does nothing.
+    #[test]
+    fn a_cancelled_press_ends_the_carry_where_it_began() {
+        let (mut s, _, _) = three();
+        let pitch = f64::from(fb_tabs::sidebar::ROW_PITCH);
+        let top = 50.0;
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        assert!(s.dragging());
+        s.drag_cancel();
+        assert!(!s.dragging(), "the carry ended");
+        assert!(
+            s.view().rows.iter().all(|r| r.offset.abs() < 1e-6),
+            "no row is moved"
+        );
+        s.drag_release();
+        assert_eq!(order(&s), ["t1", "t2", "t3"]);
+    }
+
+    /// Audit 2026-12-06, 46: a tab that opens or closes while another is carried cancels the carry: its slot was
+    /// counted in the old list, so it landed one place off, and the wrong rows slid.
+    #[test]
+    fn a_tab_that_opens_or_closes_during_a_carry_cancels_it() {
+        let (mut s, _, _) = three();
+        let pitch = f64::from(fb_tabs::sidebar::ROW_PITCH);
+        let top = 50.0;
+        // Carry t1 below t3; a page opens a tab meanwhile.
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        assert!(s.dragging());
+        s.open_handed("http://127.0.0.1:1/new");
+        assert!(
+            s.view().rows.iter().all(|r| r.offset == 0.0),
+            "no row slides"
+        );
+        s.drag_release();
+        assert_eq!(order(&s), ["t1", "t2", "t3", "t4"], "nothing moved");
+        assert!(!s.dragging());
+        // A tab closes during a carry: the same.
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        assert!(s.dragging());
+        s.close_tab("t4");
+        s.drag_move(top + 5.0 + 2.0 * pitch + 4.0);
+        assert!(!s.dragging(), "a move after the change ends the carry");
+        s.drag_release();
+        assert_eq!(order(&s), ["t1", "t2", "t3"]);
+        // With the list unchanged a carry still lands.
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        s.drag_release();
+        assert_eq!(order(&s), ["t2", "t3", "t1"]);
+    }
+
     #[test]
     fn the_menu_covers_the_page_with_its_still_and_gives_it_back() {
         let (mut s, fake, seen) = three();
@@ -4270,48 +6555,23 @@ mod tests {
     }
 
     #[test]
-    fn a_tooltip_covers_the_page_like_the_menu() {
+    fn a_new_front_tab_shows_its_page_and_the_menu_keeps_its_cover() {
+        // PR 23: a tooltip is no overlay (it has a window of its own), so nothing a tooltip does reaches the shell.
+        // Closing the tab in front, a new tab and a key that switches leave the page in front live and shown.
         let (mut s, fake, seen) = three();
-        s.set_tip(true, Instant::now());
-        drain(&mut s, &seen);
-        assert_eq!(s.phase(), Phase::Still);
-        assert!(!visible(&fake, "t3"));
-        // The menu opening over a tooltip keeps the still; both must go for the page to come back.
-        s.open_menu("t3", Instant::now());
-        s.set_tip(false, Instant::now());
-        assert_eq!(s.phase(), Phase::Still);
-        s.close_menu();
-        assert_eq!(s.phase(), Phase::Live);
-        assert!(visible(&fake, "t3"));
-    }
-
-    #[test]
-    fn a_new_front_tab_ends_the_tooltip_and_shows_its_page() {
-        // A close button's tooltip, then the tab is closed: the page in front is live and shown.
-        let (mut s, fake, seen) = three();
-        s.set_tip(true, Instant::now());
-        drain(&mut s, &seen);
-        assert_eq!(s.phase(), Phase::Still);
         s.close_tab("t3");
-        assert!(!s.tip_shown());
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t2"));
         assert!(!s.view().show_still);
-        // The same for a new tab while a tooltip shows (the still is not even taken yet).
-        s.set_tip(true, Instant::now());
-        assert!(matches!(s.phase(), Phase::Capturing(_)));
         s.new_blank_tab();
         drain(&mut s, &seen);
-        assert!(!s.tip_shown());
         assert_eq!(s.phase(), Phase::Live);
         let front = s.active().unwrap().to_string();
         assert!(visible(&fake, &front));
-        // A key that switches the tab does it too.
-        s.set_tip(true, Instant::now());
-        drain(&mut s, &seen);
         s.on_key(&ctrl(vk::KEY_1), false);
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t1"));
+        assert!(s.hide_log().is_empty(), "no view hid behind a still");
         // The menu stays a cover of its own: a new front tab under it waits behind the still.
         s.open_menu("t1", Instant::now());
         s.pick("t2");
@@ -4474,6 +6734,46 @@ mod tests {
         assert!(s.still().0.is_none());
         s.close_menu();
         assert!(visible(&fake, "t3"));
+    }
+
+    /// PR 23, Max's 4K screen: a still that takes longer than the old 250 ms time-out is late, not lost. The page
+    /// stays shown until it comes (never the bare page area), then hides behind it as usual.
+    #[test]
+    fn a_late_still_keeps_the_page_shown_until_it_comes() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.hold_stills(400);
+        let now = Instant::now();
+        s.open_menu("t1", now);
+        drain(&mut s, &seen);
+        assert!(matches!(s.phase(), Phase::Capturing(_)), "held back");
+        s.tick(now + Duration::from_millis(CAPTURE_LATE_MS + 50));
+        assert!(
+            matches!(s.phase(), Phase::Capturing(_)),
+            "late, still waited for"
+        );
+        assert!(
+            visible(&fake, "t3"),
+            "the page stays shown while it is late"
+        );
+        assert!(s.hide_log().is_empty());
+        // It comes: decoded under the shown view, then the view hides behind it.
+        assert!(s.tick(now + Duration::from_millis(1000)));
+        let t = s.covering().expect("the late still is taken");
+        assert!(s.hide_behind_still(t, true));
+        assert!(!visible(&fake, "t3"));
+        let hides: Vec<&str> = s.hide_log().iter().map(|h| h.1).collect();
+        assert_eq!(hides, vec!["covered"]);
+        assert_eq!(s.still_times().len(), 1);
+        assert!(s.still_times()[0].1.is_some());
+        s.close_menu();
+        assert!(visible(&fake, "t3"));
+        const {
+            assert!(
+                CAPTURE_TIMEOUT_MS >= 1000 && CAPTURE_LATE_MS < CAPTURE_TIMEOUT_MS,
+                "a slow still is waited for"
+            )
+        };
     }
 
     #[test]
@@ -4686,9 +6986,10 @@ mod tests {
         }
         // The click was meant for "first.bin" at the top; "second.bin" came in above it first.
         let first = s.downloads().items()[1].id;
+        std::fs::write(dir.path().join("first.bin"), b"12345").unwrap();
         assert_eq!(
             s.download_open(first),
-            [UiAct::OpenFile(dir.path().join("first.bin"))]
+            [UiAct::OpenFile(first, dir.path().join("first.bin"))]
         );
         s.download_control(first, DownloadControl::Cancel);
         assert!(
@@ -4700,6 +7001,48 @@ mod tests {
         s.download_remove(first);
         let left: Vec<String> = s.downloads().items().iter().map(|i| i.file()).collect();
         assert_eq!(left, ["second.bin"]);
+    }
+
+    /// Audit 2026-12-07, finding 19: Open or Show in folder on a finished download whose file was moved or deleted
+    /// opens nothing and the row says so (the press used to look dead, the error only in the log).
+    #[test]
+    fn open_on_a_file_that_is_gone_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _, _) = shell_with(Some(dir.path().to_path_buf()));
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 4,
+            file: "a.zip".into(),
+            host: String::new(),
+            url: "http://a/a.zip".into(),
+        });
+        s.on_event(WebEvent::DownloadProgress {
+            id: 4,
+            received: 3,
+            total: Some(3),
+            state: fb_web::DownloadState::Done,
+        });
+        let id = row(&s, 0);
+        let before = s.downloads().generation();
+        // Never written: the file is not there. The press does not look at the disk (review of PR 31, 6); the
+        // launch worker does, and says so.
+        assert_eq!(
+            s.download_open(id),
+            [UiAct::OpenFile(id, dir.path().join("a.zip"))]
+        );
+        assert!(!s.downloads().is_gone(id));
+        s.download_gone(id);
+        assert!(s.downloads().is_gone(id));
+        assert!(
+            s.downloads().generation() > before,
+            "the list is shown again"
+        );
+        let item = s.downloads().items()[0].clone();
+        assert_eq!(s.downloads().text_of(&item), crate::downloads::GONE_TEXT);
+        // The row can still be removed, and its mark goes with it.
+        s.download_remove(id);
+        assert!(s.downloads().items().is_empty());
+        assert!(!s.downloads().is_gone(id));
     }
 
     #[test]
@@ -4747,13 +7090,14 @@ mod tests {
         s.download_remove(row(&s, 0));
         assert_eq!(s.downloads().items().len(), 1);
         s.on_event(progress(fb_web::DownloadState::Done));
+        std::fs::write(dir.path().join("big.iso"), b"iso").unwrap();
         assert_eq!(
             s.download_open(row(&s, 0)),
-            [UiAct::OpenFile(dir.path().join("big.iso"))]
+            [UiAct::OpenFile(row(&s, 0), dir.path().join("big.iso"))]
         );
         assert_eq!(
             s.download_show(row(&s, 0)),
-            [UiAct::ShowInFolder(dir.path().join("big.iso"))]
+            [UiAct::ShowInFolder(row(&s, 0), dir.path().join("big.iso"))]
         );
         let states: Vec<String> = s
             .take_store_ops()
@@ -4769,23 +7113,26 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_j_covers_the_page_and_the_quit_writes_downloads_under_way() {
+    fn ctrl_j_opens_the_downloads_tab_and_the_quit_writes_downloads_under_way() {
         let dir = tempfile::tempdir().unwrap();
         let (mut s, fake, seen) = shell_with(Some(dir.path().to_path_buf()));
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
-        // The list takes the keys, so Escape closes it and nothing typed goes to the hidden page.
+        // The list's tab comes to the front and the list takes the keys (Escape closes the tab).
         assert_eq!(s.on_key(&ctrl(vk::J), false), [UiAct::FocusDownloads]);
         drain(&mut s, &seen);
         assert!(s.view().downloads_open);
-        assert_eq!(s.phase(), Phase::Still);
+        assert_eq!(s.phase(), Phase::Live);
         assert!(!fake.view(&Slot::page("t1")).unwrap().visible);
-        // Ctrl+H opens the history in its place, and Ctrl+J closes the list again.
+        // Ctrl+H opens the history in a tab of its own, and Ctrl+J switches back to the list's.
         s.on_key(&ctrl(vk::H), false);
         assert!(!s.view().downloads_open && s.library().history_open());
-        s.on_key(&ctrl(vk::J), false);
+        assert_eq!(s.on_key(&ctrl(vk::J), false), [UiAct::FocusDownloads]);
         assert!(s.view().downloads_open && !s.library().history_open());
-        assert_eq!(s.on_key(&ctrl(vk::J), false), [UiAct::FocusPage]);
+        assert_eq!(s.tabs().len(), 3);
+        // Its close goes back to the tab it was switched to from (History), whose close goes back to the page.
+        assert_eq!(s.close_downloads(), [UiAct::FocusHistory]);
+        assert_eq!(s.close_history(), [UiAct::FocusPage]);
         drain(&mut s, &seen);
         assert_eq!(s.phase(), Phase::Live);
         assert!(fake.view(&Slot::page("t1")).unwrap().visible);
@@ -5136,6 +7483,101 @@ mod tests {
     }
 
     #[test]
+    fn a_toolbar_popup_is_its_pages_size_in_device_pixels_under_its_button() {
+        // Max's screen (PR 17): 225 %, a tall page area. Bitwarden asks 480 x 600 CSS pixels.
+        let page = PhysRect {
+            x: 0,
+            y: 80,
+            w: 3000,
+            h: 2000,
+        };
+        let anchor = PhysRect {
+            x: 2900,
+            y: 10,
+            w: 60,
+            h: 60,
+        };
+        let p = popup_place(anchor, page, (480, 600), 2.25);
+        assert_eq!((p.rect.w, p.rect.h, p.zoom), (1080, 1350, 1.0));
+        // Near the window's right edge: its right edge at the button's, right under the toolbar.
+        assert_eq!((p.rect.right(), p.rect.y), (2960, 80));
+        // Room to the right: its left edge at the button's.
+        let left = popup_place(
+            PhysRect {
+                x: 400,
+                y: 10,
+                w: 60,
+                h: 60,
+            },
+            page,
+            (480, 600),
+            2.25,
+        );
+        assert_eq!(left.rect.x, 400);
+        // A size that is not a whole device pixel is rounded up: the viewport is never below the wish.
+        let odd = popup_place(anchor, page, (361, 333), 1.25);
+        assert_eq!((odd.rect.w, odd.rect.h), (452, 417));
+        // At 100 % the CSS size is the device size.
+        let one = popup_place(anchor, page, (480, 600), 1.0);
+        assert_eq!((one.rect.w, one.rect.h), (480, 600));
+    }
+
+    #[test]
+    fn a_popup_taller_than_the_page_area_is_zoomed_out_to_fit_never_cut() {
+        let anchor = PhysRect {
+            x: 400,
+            y: 10,
+            w: 60,
+            h: 60,
+        };
+        // 600 CSS pixels at 225 % is 1350 device pixels; the page area under the button has 900.
+        let page = PhysRect {
+            x: 0,
+            y: 80,
+            w: 1600,
+            h: 900,
+        };
+        let p = popup_place(anchor, page, (480, 600), 2.25);
+        assert!(p.zoom < 1.0, "{p:?}");
+        assert!(p.rect.bottom() <= page.bottom() && p.rect.h >= 899, "{p:?}");
+        // The page's viewport (CSS pixels) is still its whole wish: box / (scale x zoom).
+        let css_h = f64::from(p.rect.h) / (2.25 * p.zoom);
+        let css_w = f64::from(p.rect.w) / (2.25 * p.zoom);
+        assert!(css_h >= 599.9 && css_w >= 479.9, "{css_w} x {css_h}");
+        // Too narrow too: the smaller of the two fits.
+        let narrow = popup_place(
+            anchor,
+            PhysRect {
+                x: 0,
+                y: 80,
+                w: 500,
+                h: 300,
+            },
+            (480, 600),
+            2.0,
+        );
+        assert!(
+            narrow.rect.w <= 500 && narrow.rect.bottom() <= 380,
+            "{narrow:?}"
+        );
+        assert!(narrow.zoom >= MIN_POPUP_ZOOM);
+        // Never below WebView2's lower limit.
+        let tiny = popup_place(
+            anchor,
+            PhysRect {
+                x: 0,
+                y: 80,
+                w: 20,
+                h: 20,
+            },
+            (800, 600),
+            2.0,
+        );
+        assert_eq!(tiny.zoom, MIN_POPUP_ZOOM);
+        assert!(tiny.rect.w <= 20 && tiny.rect.h <= 20);
+    }
+
+    #[test]
     fn the_popup_rect_stays_inside_the_page() {
         let r = popup_rect(rect(800));
         assert_eq!((r.w, r.h), (POPUP_W, POPUP_H));
@@ -5332,6 +7774,58 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_helpers_switch_to_a_sleeping_tab_leaves_the_keys_where_they_are() {
+        let (mut s, _fake, seen) = shell();
+        s.restore(
+            &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
+            None,
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        assert!(s.is_asleep("t2"));
+        assert!(s.pick_quiet("t2"));
+        assert_eq!(s.active(), Some("t2"));
+        assert!(!s.is_asleep("t2"));
+        // Its view becomes ready: the page does not take the keys (a person's click on the row would).
+        let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
+        assert!(events.iter().any(|e| matches!(e, WebEvent::Ready { .. })));
+        let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
+        assert!(acts.is_empty(), "{acts:?}");
+        // A new tab and Back by the helper leave them too.
+        s.new_tab_quiet("http://127.0.0.1:1/c");
+        s.go_quiet(Nav::Back);
+        let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
+        let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
+        assert!(acts.is_empty(), "{acts:?}");
+    }
+
+    #[test]
+    fn a_tabs_document_number_moves_on_a_load_and_a_commit() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        let g = |s: &Shell| s.page_of("t1").unwrap().doc_gen;
+        let g0 = g(&s);
+        s.on_event(WebEvent::Title {
+            tab: "t1".into(),
+            title: "A".into(),
+        });
+        assert_eq!(g(&s), g0, "a title is no new document");
+        s.on_event(WebEvent::Loading {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/b".into(),
+            nav: 9,
+        });
+        let g1 = g(&s);
+        assert!(g1 > g0);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/b".into(),
+        });
+        assert!(g(&s) > g1);
     }
 
     #[test]
@@ -5592,9 +8086,10 @@ mod tests {
         let mut s = s.with_store(Some(StoreSite::real()));
         s.toggle_extensions();
         assert_eq!(s.ext_get(), vec![UiAct::FocusPage]);
-        assert!(!s.exts().is_open(), "the extensions page closes");
-        assert_eq!(s.tabs().len(), 2);
-        assert_eq!(s.active(), Some(order(&s)[1].as_str()));
+        assert!(!s.exts().is_open(), "the extensions page is behind");
+        // The page's tab, the settings tab and the store's.
+        assert_eq!(s.tabs().len(), 3);
+        assert_eq!(s.active(), Some(order(&s)[2].as_str()));
         assert_eq!(s.page().url, fb_ext::store::STORE_HOME);
         // The e2e's fake store: its own home.
         assert_eq!(
@@ -5602,6 +8097,59 @@ mod tests {
                 .home
                 .as_deref(),
             Some("http://127.0.0.1:9/")
+        );
+    }
+
+    #[test]
+    fn the_slint_badge_opens_slints_site_in_a_new_tab_and_closes_the_shield() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_shield();
+        assert!(s.shield().is_open());
+        assert_eq!(s.open_slint_site(), vec![UiAct::FocusPage]);
+        assert!(!s.shield().is_open(), "the shield page is behind");
+        assert_eq!(s.tabs().len(), 3);
+        assert_eq!(s.active(), Some(order(&s)[2].as_str()));
+        assert_eq!(s.page().url, "https://slint.dev/");
+    }
+
+    #[test]
+    fn get_extensions_never_shows_the_tab_under_the_page_on_its_way_to_the_store() {
+        // Max's flash (PR 14): the page closed first, so the tab under it showed live for a moment.
+        let (s, fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        let first = s.active().unwrap().to_string();
+        s.toggle_extensions();
+        s.still_arrived(&first, s.air.token, Some(vec![1]));
+        let before = fake.calls().len();
+        let seq = s.shown_log().last().map_or(0, |(n, _, _)| *n);
+        s.ext_get();
+        let calls = fake.calls()[before..].to_vec();
+        assert!(
+            !calls
+                .iter()
+                .any(|c| matches!(c, Call::Visible(t, true) if *t == first)),
+            "the old tab showed: {calls:?}"
+        );
+        let store = s.active().unwrap().to_string();
+        assert_ne!(store, first);
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, Call::Visible(t, true) if *t == store))
+                || calls
+                    .iter()
+                    .any(|c| matches!(c, Call::Open { visible: true, .. })),
+            "the store's tab shows: {calls:?}"
+        );
+        // The log the e2e reads says the same.
+        assert!(
+            !s.shown_log()
+                .iter()
+                .any(|(n, t, on)| *n > seq && *on && *t == first)
         );
     }
 
@@ -5623,45 +8171,86 @@ mod tests {
             StoreSite::real().detail_id(&real).as_deref(),
             Some(STORE_ID)
         );
-        // In the shell: Get extensions opens nothing, a real store page offers nothing.
-        let (s, _fake, seen) = shell();
+        // In the shell: Get extensions opens nothing, and the real store's page gets no bridge.
+        let (s, fake, seen) = shell();
         let mut s = s.with_store(Some(StoreSite::test(None)));
         s.open(&real, rect(800));
         drain(&mut s, &seen);
         assert!(s.ext_get().is_empty());
         assert_eq!(s.tabs().len(), 1);
-        assert!(!s.view().store_add);
-        assert!(s.store_add().is_empty());
+        assert!(fake.bridge().is_some_and(|b| b.script(&real).is_none()));
+        click_store(&mut s);
+        assert!(s.take_ext_jobs().is_empty());
+    }
+
+    /// The store page's bridge says the person clicked its own button.
+    fn click_store(s: &mut Shell) -> Vec<UiAct> {
+        let tab = s.active().unwrap().to_string();
+        s.on_event(WebEvent::Bridge {
+            tab,
+            context: 3,
+            payload: r#"{"kind":"click"}"#.into(),
+        })
     }
 
     #[test]
-    fn a_store_detail_page_offers_add_and_installs_its_id_through_the_prompt() {
-        let (s, _fake, seen) = shell();
+    fn the_stores_own_button_installs_through_one_dialog_and_removes_with_a_question() {
+        let (s, fake, seen) = shell();
         let mut s = s.with_store(Some(StoreSite::real()));
         s.open("https://example.com/", rect(800));
         drain(&mut s, &seen);
-        assert!(!s.view().store_add);
-        assert!(s.store_add().is_empty(), "no store page: nothing");
+        assert!(click_store(&mut s).is_empty(), "no store page: nothing");
         assert!(s.take_ext_jobs().is_empty());
         let page = format!("https://chromewebstore.google.com/detail/dark-reader/{STORE_ID}?hl=en");
         assert!(s.submit_address(&page));
         drain(&mut s, &seen);
-        assert!(s.view().store_add, "the address row offers Add");
-        assert_eq!(s.store_page().as_deref(), Some(STORE_ID));
-        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
-        assert!(s.exts().is_open(), "the extensions page shows the prompt");
-        assert!(s.exts().busy());
+        // The page's bridge starts: it is told what is installed (nothing).
+        let tab = s.active().unwrap().to_string();
+        s.on_event(WebEvent::Bridge {
+            tab: tab.clone(),
+            context: 3,
+            payload: r#"{"kind":"page"}"#.into(),
+        });
+        assert!(fake.calls().iter().any(|c| matches!(
+            c, Call::BridgeReply(t, 3, js) if *t == tab && js.contains("__fbStore([])")
+        )));
+        assert_eq!(click_store(&mut s), vec![UiAct::FocusDialog]);
+        assert!(!s.exts().is_open(), "no jump to the extensions page");
+        assert_eq!(s.view().ext_dialog, Some(DialogView::Getting));
+        assert!(s.overlay_open(), "the dialog covers the page");
         assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(STORE_ID.into())]);
-        // Pressed again while it is under way: no second fetch, and the page says why.
-        assert!(s.store_add().is_empty());
+        // Pressed again and again while it is got ready: one dialog, no second fetch.
+        assert!(click_store(&mut s).is_empty());
+        assert!(click_store(&mut s).is_empty());
         assert!(s.take_ext_jobs().is_empty());
+        assert_eq!(s.exts().stages(), 1);
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
         assert!(
-            s.exts()
-                .message()
-                .is_some_and(|(error, text)| *error && text.contains("under way")),
-            "{:?}",
-            s.exts().message()
+            matches!(s.view().ext_dialog, Some(DialogView::Prompt(ref p)) if p.name == "Probe")
         );
+        assert!(click_store(&mut s).is_empty(), "the prompt is not stacked");
+        // Add extension: it is installed, the dialog closes.
+        assert_eq!(s.ext_dialog(true), vec![UiAct::FocusPage]);
+        assert_eq!(s.view().ext_dialog, None);
+        assert!(matches!(&s.take_ext_jobs()[..], [ExtJob::Commit(_)]));
+        // Once in place the store page reads Remove; a click asks before it removes.
+        let staged = store_staged(STORE_ID);
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{STORE_ID}\1.0"));
+        s.ext_done(ExtDone::Committed(Ok((staged, folder))));
+        assert!(s.exts().has(STORE_ID));
+        assert_eq!(click_store(&mut s), vec![UiAct::FocusDialog]);
+        assert!(
+            matches!(s.view().ext_dialog, Some(DialogView::Remove { ref id, .. }) if id == STORE_ID)
+        );
+        assert!(
+            s.take_ext_jobs()
+                .iter()
+                .all(|j| !matches!(j, ExtJob::Stage(_)))
+        );
+        // Cancel keeps it.
+        assert_eq!(s.ext_dialog(false), vec![UiAct::FocusPage]);
+        assert!(s.exts().has(STORE_ID));
+        assert!(!s.overlay_open(), "the page is live again");
     }
 
     fn store_staged(id: &str) -> fb_ext::install::Staged {
@@ -5678,59 +8267,284 @@ mod tests {
     }
 
     #[test]
-    fn add_on_another_store_page_replaces_a_prompt_left_open_and_keeps_the_same_one() {
-        const OTHER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    fn a_dialog_closed_while_it_is_got_ready_drops_its_extension_unasked() {
         let (s, _fake, seen) = shell();
         let mut s = s.with_store(Some(StoreSite::real()));
-        s.open(
-            &format!("https://chromewebstore.google.com/detail/x/{OTHER}"),
-            rect(800),
-        );
-        drain(&mut s, &seen);
-        s.store_add();
-        assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(OTHER.into())]);
-        s.ext_done(ExtDone::Staged(Ok(store_staged(OTHER))));
-        assert_eq!(s.exts().prompt().map(|p| p.name), Some("Probe".into()));
-        // The person leaves without an answer.
-        s.close_extensions();
-        // Add on the same page again: the prompt that waits is the right one, nothing is fetched.
-        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
-        assert!(s.take_ext_jobs().is_empty());
-        assert!(s.exts().prompt().is_some());
-        s.close_extensions();
-        // Add on another store page: the old prompt goes (its folder too), and this page's id is fetched.
-        assert!(s.submit_address(&format!(
-            "https://chromewebstore.google.com/detail/y/{STORE_ID}"
-        )));
-        drain(&mut s, &seen);
-        assert_eq!(s.store_add(), vec![UiAct::FocusExtensions]);
-        assert_eq!(
-            s.take_ext_jobs(),
-            vec![
-                ExtJob::Discard(PathBuf::from(format!(r"C:\p\extensions\.staging\{OTHER}"))),
-                ExtJob::Stage(STORE_ID.into()),
-            ]
-        );
-        assert!(
-            s.exts().prompt().is_none(),
-            "no prompt of another extension"
-        );
-        assert!(s.exts().busy());
-    }
-
-    #[test]
-    fn with_the_store_off_a_store_page_offers_nothing() {
-        let (mut s, _fake, seen) = shell();
         s.open(
             &format!("https://chromewebstore.google.com/detail/x/{STORE_ID}"),
             rect(800),
         );
         drain(&mut s, &seen);
-        assert!(!s.view().store_add);
-        assert!(s.store_add().is_empty());
-        assert!(s.take_ext_jobs().is_empty());
+        click_store(&mut s);
+        assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(STORE_ID.into())]);
+        s.ext_dialog(false);
+        assert_eq!(s.view().ext_dialog, None);
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
+        assert_eq!(s.view().ext_dialog, None, "no prompt comes back");
+        assert!(s.exts().prompt().is_none());
+        assert_eq!(
+            s.take_ext_jobs(),
+            vec![ExtJob::Discard(PathBuf::from(format!(
+                r"C:\p\extensions\.staging\{STORE_ID}"
+            )))]
+        );
+        // A new click works again.
+        click_store(&mut s);
+        assert_eq!(s.take_ext_jobs(), vec![ExtJob::Stage(STORE_ID.into())]);
     }
 
+    #[test]
+    fn the_same_version_from_the_store_is_never_asked_again() {
+        let (s, _fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.ext_install(STORE_ID);
+        s.take_ext_jobs();
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
+        s.ext_dialog(true);
+        s.take_ext_jobs();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{STORE_ID}\1.0"));
+        s.ext_done(ExtDone::Committed(Ok((store_staged(STORE_ID), folder))));
+        s.take_ext_jobs();
+        // The page's field again with the same id: fetched, then found to be the same version: no prompt.
+        s.ext_install(STORE_ID);
+        s.take_ext_jobs();
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
+        assert_eq!(s.view().ext_dialog, None);
+        assert!(s.exts().prompt().is_none());
+        assert!(
+            s.exts()
+                .message()
+                .is_some_and(|(e, t)| !*e && t.contains("already installed"))
+        );
+    }
+
+    /// Installs the store's extension `STORE_ID` from the page's field through to the engine: the bubble shows.
+    fn install_to_bubble(s: &mut Shell, seen: &Seen) {
+        s.ext_install(STORE_ID);
+        s.take_ext_jobs();
+        s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID))));
+        s.ext_dialog(true);
+        s.take_ext_jobs();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{STORE_ID}\1.0"));
+        s.ext_done(ExtDone::Committed(Ok((store_staged(STORE_ID), folder))));
+        drain(s, seen);
+        assert!(s.view().ext_bubble.is_some(), "the bubble shows");
+    }
+
+    #[test]
+    fn a_tab_that_comes_to_the_front_under_the_bubble_is_shown_and_the_bubble_goes() {
+        let (mut s, fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        assert!(
+            s.overlay_open(),
+            "the bubble covers the page with its still"
+        );
+        // The extension's welcome page opens in a new tab in front.
+        let welcome = s.new_tab("http://127.0.0.1:1/welcome", Place::End, true);
+        assert_eq!(s.view().ext_bubble, None);
+        assert!(!s.overlay_open());
+        assert!(fake.calls().iter().any(|c| matches!(
+            c,
+            Call::Open { tab, visible: true, .. } if *tab == welcome
+        ) || matches!(c, Call::Visible(t, true) if *t == welcome)));
+    }
+
+    #[test]
+    fn a_click_or_a_key_ends_the_bubble_and_the_page_comes_back() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.dismiss_bubble();
+        assert_eq!(s.view().ext_bubble, None);
+        assert!(!s.overlay_open(), "the page is live again");
+        // A key (Alt+Left, back) ends it too.
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.on_key(&Key::new(vk::LEFT, false, false, true), false);
+        assert_eq!(s.view().ext_bubble, None);
+        assert!(!s.overlay_open());
+    }
+
+    #[test]
+    fn another_overlay_ends_the_bubble() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        // The settings tab at its Extensions section comes to the front: the bubble goes with the page.
+        s.toggle_extensions();
+        assert_eq!(
+            s.view().ext_bubble,
+            None,
+            "no catch of clicks over the page"
+        );
+        assert!(s.exts().is_open());
+        // An overlay over the page (the tab menu) ends it too.
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.open_menu("t1", Instant::now());
+        assert_eq!(s.view().ext_bubble, None);
+        assert!(s.overlay_open());
+    }
+
+    #[test]
+    fn a_remove_question_closed_by_a_remove_elsewhere_gives_the_page_back() {
+        let (s, fake, seen) = shell();
+        fake.state.borrow_mut().extension = Some(Ok(probe_ext()));
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open(
+            &format!("https://chromewebstore.google.com/detail/x/{STORE_ID}"),
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.dismiss_bubble();
+        assert_eq!(click_store(&mut s), vec![UiAct::FocusDialog]);
+        assert!(matches!(
+            s.view().ext_dialog,
+            Some(DialogView::Remove { .. })
+        ));
+        assert!(s.overlay_open());
+        // The extension goes another way (its row on the extensions page is not open: the engine's remove alone).
+        let row = s
+            .exts()
+            .registry()
+            .entries
+            .iter()
+            .position(|e| e.id == STORE_ID)
+            .unwrap();
+        // The still was taken: the page is hidden under the question.
+        let tab = s.active().unwrap().to_string();
+        let capture = fake
+            .calls()
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Call::Capture(t, token) if *t == tab => Some(*token),
+                _ => None,
+            })
+            .unwrap();
+        s.on_event(WebEvent::Still {
+            tab: tab.clone(),
+            token: capture,
+            png: None,
+        });
+        let before = fake.calls().len();
+        s.ext_remove(row);
+        drain(&mut s, &seen);
+        assert!(!s.exts().has(STORE_ID));
+        assert_eq!(s.view().ext_dialog, None);
+        assert!(!s.overlay_open());
+        assert!(
+            fake.calls()[before..]
+                .iter()
+                .any(|c| matches!(c, Call::Visible(t, true) if *t == tab)),
+            "the page is shown live again"
+        );
+    }
+
+    #[test]
+    fn a_toolbar_popup_opened_under_the_bubble_stays_open() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        let anchor = PhysRect {
+            x: 700,
+            y: 5,
+            w: 26,
+            h: 26,
+        };
+        assert!(s.ext_action(0, anchor).is_empty());
+        assert!(s.ext_popup().is_some());
+        assert_eq!(s.view().ext_bubble, None, "the button ends the bubble");
+        // The next look at the overlays keeps it.
+        s.follow_overlay(Instant::now());
+        assert!(s.ext_popup().is_some());
+        // With the dialog up, a toolbar button opens no popup: the dialog keeps the keys.
+        s.close_ext_popup("test");
+        s.ext_install("C:\\x\\ext");
+        assert_eq!(s.ext_action(0, anchor), vec![UiAct::FocusDialog]);
+        assert!(s.ext_popup().is_none());
+    }
+
+    #[test]
+    fn the_install_field_s_dialog_takes_the_keys_and_keeps_them_when_it_changes() {
+        let (s, _fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_extensions();
+        assert_eq!(s.ext_install(STORE_ID), vec![UiAct::FocusDialog]);
+        assert_eq!(s.view().ext_dialog, Some(DialogView::Getting));
+        assert_eq!(
+            s.ext_done(ExtDone::Staged(Ok(store_staged(STORE_ID)))),
+            vec![UiAct::FocusDialog]
+        );
+        // An empty field opens no dialog.
+        s.ext_dialog(false);
+        assert!(s.ext_install("  ").is_empty());
+    }
+
+    #[test]
+    fn a_tab_that_left_the_store_is_never_told_what_is_installed() {
+        let (s, fake, seen) = shell();
+        let mut s = s.with_store(Some(StoreSite::real()));
+        let page = format!("https://chromewebstore.google.com/detail/x/{STORE_ID}");
+        s.open(&page, rect(800));
+        drain(&mut s, &seen);
+        let tab = s.active().unwrap().to_string();
+        s.on_event(WebEvent::Bridge {
+            tab: tab.clone(),
+            context: 3,
+            payload: r#"{"kind":"page"}"#.into(),
+        });
+        let replies = |fake: &FakeWeb| {
+            fake.calls()
+                .iter()
+                .filter(|c| matches!(c, Call::BridgeReply(..)))
+                .count()
+        };
+        assert_eq!(replies(&fake), 1);
+        // The tab goes to another site: a new document in place.
+        s.on_event(WebEvent::Url {
+            tab: tab.clone(),
+            url: "https://example.com/".into(),
+        });
+        assert!(s.store_bridged().is_empty());
+        s.tell_store_pages();
+        assert_eq!(replies(&fake), 1, "no reply into the new page's worlds");
+        // A word from a page that is not the store's is not taken as the bridge's.
+        s.on_event(WebEvent::Bridge {
+            tab: tab.clone(),
+            context: 3,
+            payload: r#"{"kind":"page"}"#.into(),
+        });
+        assert_eq!(replies(&fake), 1);
+        assert!(s.store_bridged().is_empty());
+    }
+
+    #[test]
+    fn with_the_store_off_a_store_page_offers_nothing() {
+        let (mut s, fake, seen) = shell();
+        s.open(
+            &format!("https://chromewebstore.google.com/detail/x/{STORE_ID}"),
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        assert!(fake.bridge().is_none(), "no bridge at all");
+        assert!(click_store(&mut s).is_empty());
+        assert!(s.take_ext_jobs().is_empty());
+    }
     #[test]
     fn the_first_page_waits_until_the_saved_extensions_are_in_the_engine() {
         let (mut s, fake, seen) = installed_shell(true);
@@ -5751,6 +8565,17 @@ mod tests {
         assert!(add < nav);
         assert_eq!(s.exts().settle(), Settle::Done);
         assert!(s.held().is_none());
+        // Audit 2026-12-07, finding 5: the released tab is no longer held, so it can sleep like any other.
+        assert!(s.hold_tab.is_none(), "the hold ends with the release");
+        let id = s.active().unwrap().to_string();
+        let ready = PageState {
+            ready: true,
+            ..PageState::default()
+        };
+        assert!(
+            !s.busy(&id, &ready, false),
+            "the start tab is not held for good"
+        );
     }
 
     #[test]
@@ -5789,9 +8614,13 @@ mod tests {
             v.url,
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html"
         );
-        assert_eq!(v.bounds, popup_under(anchor, rect(800)));
-        assert_eq!(v.bounds.right(), anchor.right());
-        assert_eq!(v.bounds.y, rect(800).y);
+        // It opens out of sight at the biggest popup's size (PR 17); its place is under its button.
+        let def = popup_place(anchor, rect(800), (POPUP_W as u32, POPUP_H as u32), 1.0).rect;
+        assert_eq!(v.bounds, waiting_box(1.0, 1.0));
+        assert_eq!((v.bounds.w, v.bounds.h), (800, 600));
+        assert!(v.bounds.right() <= 0 && v.bounds.bottom() <= 0);
+        assert_eq!(def.right(), anchor.right());
+        assert_eq!(def.y, rect(800).y);
         // The engine's key hook gives the app Escape from the popup view.
         let esc = fb_web::KeyPress {
             vk: vk::ESCAPE,
@@ -5823,14 +8652,38 @@ mod tests {
         assert!(s.ext_popup().is_none());
         assert!(fake.view(&Slot::overlay("t1")).is_none());
         assert!(s.escape_popup().is_empty());
-        // Once its view is ready the popup takes the keys (the click left them in the page), so Escape reaches
-        // the popup's key hook.
+        // Once its view is ready and it shows, the popup takes the keys (the click left them in the page), so Escape
+        // reaches the popup's key hook. Before it shows it does not.
         s.ext_action(0, anchor);
         let acts = s.on_event(WebEvent::View {
             slot: Slot::overlay("t1"),
             event: Box::new(WebEvent::Ready { tab: "t1".into() }),
         });
-        assert_eq!(acts, vec![UiAct::FocusPopup]);
+        assert!(acts.is_empty());
+        assert!(!s.take_popup_focus());
+        s.on_event(WebEvent::View {
+            slot: Slot::overlay("t1"),
+            event: Box::new(WebEvent::ContentSize {
+                tab: "t1".into(),
+                w: 300,
+                h: 200,
+                dpr_milli: 1000,
+            }),
+        });
+        s.on_event(WebEvent::View {
+            slot: Slot::overlay("t1"),
+            event: Box::new(WebEvent::Loaded {
+                tab: "t1".into(),
+                url: String::new(),
+                ok: true,
+                status: "0".into(),
+                nav: 1,
+            }),
+        });
+        assert!(s.tick(Instant::now() + POPUP_SETTLE));
+        assert!(s.take_popup_focus());
+        assert!(!s.take_popup_focus());
+        assert_eq!(fake.view(&Slot::overlay("t1")).unwrap().bounds.w, 300);
         s.focus_popup();
         assert!(fake.calls().contains(&Call::FocusView(Slot::overlay("t1"))));
         // A resize moves the buttons: the popup closes rather than hang at the old place.
@@ -5839,10 +8692,169 @@ mod tests {
         assert!(fake.view(&Slot::overlay("t1")).is_none());
     }
 
+    fn popup_says(s: &mut Shell, e: WebEvent) {
+        s.on_event(WebEvent::View {
+            slot: Slot::overlay("t1"),
+            event: Box::new(e),
+        });
+    }
+
+    fn sized(w: u32, h: u32) -> WebEvent {
+        WebEvent::ContentSize {
+            tab: "t1".into(),
+            w,
+            h,
+            dpr_milli: 2250,
+        }
+    }
+
+    fn popup_loaded() -> WebEvent {
+        WebEvent::Loaded {
+            tab: "t1".into(),
+            url: String::new(),
+            ok: true,
+            status: "0".into(),
+            nav: 1,
+        }
+    }
+
+    #[test]
+    fn a_popup_takes_its_pages_size_follows_it_and_shows_once_it_settled() {
+        let (mut s, fake, seen) = installed_shell(true);
+        let page = PhysRect {
+            x: 0,
+            y: 80,
+            w: 3000,
+            h: 2000,
+        };
+        s.open("http://127.0.0.1:1/page", page);
+        drain(&mut s, &seen);
+        s.set_ui_scale(2.25);
+        let anchor = PhysRect {
+            x: 2900,
+            y: 10,
+            w: 60,
+            h: 60,
+        };
+        let slot = Slot::overlay("t1");
+        s.ext_action(0, anchor);
+        assert_eq!(fake.view(&slot).unwrap().bounds, waiting_box(2.25, 1.0));
+        assert!(s.popup_shown().is_none());
+        // Bitwarden's first measure (before its width is set), then its own size a moment later.
+        popup_says(&mut s, sized(120, 600));
+        popup_says(&mut s, popup_loaded());
+        popup_says(&mut s, sized(480, 600));
+        let want = popup_place(anchor, page, (480, 600), 2.25).rect;
+        // Not yet: it stays out of sight, at the biggest popup's size, until it shows.
+        let waiting = fake.view(&slot).unwrap().bounds;
+        assert_eq!((waiting.w, waiting.h), (1800, 1350));
+        assert!(waiting.right() <= 0 && waiting.bottom() <= 0);
+        assert_eq!((want.w, want.h), (1080, 1350));
+        // It shows only once the size stayed the same for a moment after the load.
+        let t0 = Instant::now();
+        assert!(!s.tick(t0));
+        assert!(s.tick(t0 + POPUP_SETTLE));
+        assert_eq!(fake.view(&slot).unwrap().bounds, want);
+        assert_eq!(s.popup_shown(), Some(want));
+        // As it shows, its view's corners are rounded as its frame's (by the web backend, on the engine's window).
+        let radius = f64::from(fb_win::popup_look::geometry(2.25).0);
+        assert!(radius > 0.0);
+        assert!(
+            fake.calls()
+                .contains(&Call::ViewCorners(slot.clone(), radius))
+        );
+        assert!((fake.view(&slot).unwrap().corners - radius).abs() < 1e-9);
+        // A change of the page's size later moves the box at once (it shows already).
+        popup_says(&mut s, sized(480, 400));
+        let now = popup_place(anchor, page, (480, 400), 2.25).rect;
+        assert_eq!(fake.view(&slot).unwrap().bounds, now);
+        assert_eq!(s.popup_shown(), Some(now));
+        // The same size again changes nothing.
+        let calls = fake.calls().len();
+        popup_says(&mut s, sized(480, 400));
+        assert_eq!(fake.calls().len(), calls);
+        assert!(s.popup_log().iter().any(|l| l.starts_with("shown at ")));
+        // The window moved: the popup closes (its frame would stay behind).
+        s.parent_moved();
+        assert!(s.ext_popup().is_none() && s.popup_fit().is_none());
+    }
+
+    #[test]
+    fn a_popup_too_tall_for_the_page_area_is_zoomed_and_a_silent_one_shows_at_the_default() {
+        let (mut s, fake, seen) = installed_shell(true);
+        let page = PhysRect {
+            x: 0,
+            y: 80,
+            w: 1600,
+            h: 900,
+        };
+        s.open("http://127.0.0.1:1/page", page);
+        drain(&mut s, &seen);
+        s.set_ui_scale(2.25);
+        let anchor = PhysRect {
+            x: 400,
+            y: 10,
+            w: 60,
+            h: 60,
+        };
+        let slot = Slot::overlay("t1");
+        s.ext_action(0, anchor);
+        // The default (360 x 480 CSS) does not fit 900 device pixels at 225 % either: zoomed from the start.
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|c| matches!(c, Call::ViewZoom(v, z) if *v == slot && *z < 1.0))
+        );
+        // The zoom is the view's before it is live (the backend keeps it for its first document), and the waiting
+        // box is sized for it, so the page's first viewport is 800 x 600 CSS px.
+        let first = popup_place(anchor, page, (POPUP_W as u32, POPUP_H as u32), 2.25);
+        let v = fake.view(&slot).unwrap();
+        assert!((v.zoom - first.zoom).abs() < 1e-9 && first.zoom < 1.0);
+        assert_eq!(v.bounds, waiting_box(2.25, first.zoom));
+        popup_says(&mut s, sized(480, 600));
+        let p = popup_place(anchor, page, (480, 600), 2.25);
+        assert!(p.zoom < 1.0);
+        assert!((p.zoom - first.zoom).abs() > 1e-9);
+        assert!(fake.calls().contains(&Call::ViewZoom(slot.clone(), p.zoom)));
+        // Its zoom changed while it waits: the waiting box follows it.
+        let v = fake.view(&slot).unwrap();
+        assert!((v.zoom - p.zoom).abs() < 1e-9);
+        assert_eq!(v.bounds, waiting_box(2.25, p.zoom));
+        assert!(p.rect.bottom() <= page.bottom());
+        // Sized but its load never told: it shows after the longer wait.
+        let t0 = Instant::now();
+        assert!(!s.tick(t0 + POPUP_SETTLE));
+        assert!(s.tick(t0 + POPUP_SIZED_WAIT));
+        assert_eq!(fake.view(&slot).unwrap().bounds, p.rect);
+        // A page that says no size at all shows at the default after its wait.
+        s.close_ext_popup("test");
+        s.ext_action(0, anchor);
+        let t0 = Instant::now();
+        popup_says(&mut s, popup_loaded());
+        assert!(!s.tick(t0 + POPUP_SIZED_WAIT));
+        assert!(s.tick(t0 + POPUP_WAIT));
+        assert!(fake.view(&slot).unwrap().bounds.right() > 0);
+        // It shows at the default box, zoomed for it (the zoom was set as it opened, never changed after).
+        let v = fake.view(&slot).unwrap();
+        assert_eq!(v.bounds, first.rect);
+        assert!((v.zoom - first.zoom).abs() < 1e-9);
+        assert!(
+            s.popup_log()
+                .last()
+                .is_some_and(|l| l.contains("said no size")),
+            "{:?}",
+            s.popup_log()
+        );
+        // A size for no open popup (the probe's, or late) is dropped.
+        s.close_ext_popup("test");
+        popup_says(&mut s, sized(200, 200));
+        assert!(s.popup_fit().is_none());
+    }
+
     #[test]
     fn a_popup_stays_inside_the_page_and_a_second_click_closes_it() {
         let page = rect(800);
-        let left = popup_under(
+        let left = popup_place(
             PhysRect {
                 x: 0,
                 y: 5,
@@ -5850,9 +8862,12 @@ mod tests {
                 h: 26,
             },
             page,
-        );
+            (360, 480),
+            1.0,
+        )
+        .rect;
         assert_eq!(left.x, page.x);
-        let small = popup_under(
+        let small = popup_place(
             PhysRect {
                 x: 50,
                 y: 5,
@@ -5865,8 +8880,14 @@ mod tests {
                 w: 100,
                 h: 80,
             },
+            (360, 480),
+            1.0,
+        )
+        .rect;
+        assert!(
+            small.x >= 0 && small.right() <= 100 && small.bottom() <= 116,
+            "{small:?}"
         );
-        assert_eq!((small.x, small.w, small.h), (0, 100, 80));
         let (mut s, fake, seen) = installed_shell(true);
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
@@ -5891,6 +8912,31 @@ mod tests {
         );
         assert!(s.ext_popup().is_none());
         assert!(fake.view(&Slot::overlay("t1")).is_none());
+    }
+
+    /// Audit 2026-12-07, finding 18, with the pages as tabs (2026-12-12): a toolbar button pressed with the settings
+    /// tab in front opens no popup (the tab has no page for it to act on); from the page's tab it opens.
+    #[test]
+    fn a_toolbar_popup_opens_from_a_web_tab_only() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_settings();
+        let anchor = PhysRect {
+            x: 700,
+            y: 5,
+            w: 26,
+            h: 26,
+        };
+        s.ext_action(0, anchor);
+        assert!(s.ext_popup().is_none());
+        assert!(s.popup_log().iter().any(|l| l.contains("Settings tab")));
+        s.pick("t1");
+        s.ext_action(0, anchor);
+        assert!(s.ext_popup().is_some());
+        // The next look at the overlays keeps the popup.
+        s.follow_overlay(Instant::now());
+        assert!(s.ext_popup().is_some(), "{:?}", s.popup_log());
     }
 
     #[test]
@@ -6106,6 +9152,147 @@ mod tests {
         });
         visit_in(&mut s, "t1", "about:blank", "");
         assert!(writes(&mut s).is_empty());
+    }
+
+    /// Audit 2026-12-06, 3: a step inside the page (`history.pushState`, as YouTube and GitHub move between their
+    /// pages) raises no load, but is a visit; the page's later title goes to that visit.
+    #[test]
+    fn a_step_inside_the_page_is_a_visit_and_keeps_its_title() {
+        let (mut s, _, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        visit_in(&mut s, "t1", "http://127.0.0.1:1/a", "A");
+        writes(&mut s);
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/watch?v=1".into(),
+        });
+        s.on_event(WebEvent::Title {
+            tab: "t1".into(),
+            title: "Video 1".into(),
+        });
+        assert_eq!(
+            writes(&mut s),
+            [
+                Write::Visit {
+                    url: "http://127.0.0.1:1/watch?v=1".into(),
+                    title: "A".into(),
+                    time: clock()
+                },
+                Write::Title {
+                    url: "http://127.0.0.1:1/watch?v=1".into(),
+                    title: "Video 1".into()
+                }
+            ]
+        );
+        // The same step said again (a `Loaded` after a fragment step, a second event) is one visit.
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/watch?v=1".into(),
+        });
+        s.on_event(loaded("http://127.0.0.1:1/watch?v=1"));
+        assert!(writes(&mut s).is_empty());
+        // A step to a page the records do not keep is no visit.
+        s.on_event(WebEvent::SameDocument {
+            tab: "t1".into(),
+            url: "about:blank#x".into(),
+        });
+        assert!(writes(&mut s).is_empty());
+    }
+
+    /// Review of PR 19, 4: a step that only changes the `#fragment` is no visit, and a tab's steps count at most once
+    /// a second, the newest written after (a map that moves its address as you pan).
+    #[test]
+    fn fragment_steps_are_no_visits_and_quick_steps_are_held_back() {
+        static NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1_000_000);
+        fn now() -> i64 {
+            NOW.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        let set = |ms: i64| NOW.store(ms, std::sync::atomic::Ordering::Relaxed);
+        let (mut s, _, seen) = records();
+        s.set_clock(now);
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        visit_in(&mut s, "t1", "http://127.0.0.1:1/a", "A");
+        writes(&mut s);
+        let step = |s: &mut Shell, url: &str| {
+            s.on_event(WebEvent::SameDocument {
+                tab: "t1".into(),
+                url: url.into(),
+            });
+        };
+        // An anchor, then its `Loaded`: no visit.
+        step(&mut s, "http://127.0.0.1:1/a#part");
+        s.on_event(loaded("http://127.0.0.1:1/a#part"));
+        assert!(writes(&mut s).is_empty());
+        // The first step is written at once; the next ones in the same second wait, and only the newest is written.
+        step(&mut s, "http://127.0.0.1:1/map@1");
+        assert_eq!(
+            writes(&mut s),
+            [Write::Visit {
+                url: "http://127.0.0.1:1/map@1".into(),
+                title: "A".into(),
+                time: 1_000_000
+            }]
+        );
+        set(1_000_200);
+        step(&mut s, "http://127.0.0.1:1/map@2");
+        set(1_000_400);
+        step(&mut s, "http://127.0.0.1:1/map@3");
+        s.on_event(WebEvent::Title {
+            tab: "t1".into(),
+            title: "Map 3".into(),
+        });
+        let held: Vec<Write> = writes(&mut s)
+            .into_iter()
+            .filter(|w| matches!(w, Write::Visit { .. }))
+            .collect();
+        assert!(held.is_empty(), "held back: {held:?}");
+        set(1_001_000);
+        assert_eq!(
+            writes(&mut s),
+            [Write::Visit {
+                url: "http://127.0.0.1:1/map@3".into(),
+                title: "Map 3".into(),
+                time: 1_000_400
+            }]
+        );
+        // A quiet tab's next step is written at once again.
+        set(1_005_000);
+        writes(&mut s);
+        step(&mut s, "http://127.0.0.1:1/map@4");
+        assert_eq!(writes(&mut s).len(), 1);
+    }
+
+    /// Audit 2026-12-06, 39: the arrows and Enter on a suggested address longer than the field takes (2048) open it,
+    /// as a click on it does; it used to close the list and load nothing.
+    #[test]
+    fn enter_on_a_long_suggestion_opens_it() {
+        let (mut s, fake, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.address_typed("long");
+        let (token, _) = last_read(&mut s);
+        let long = format!(
+            "http://127.0.0.1:1/long?{}",
+            "q".repeat(fb_web::url::TARGET_MAX)
+        );
+        s.on_store(
+            token,
+            Answer::Suggest(vec![Suggestion {
+                url: long.clone(),
+                title: String::new(),
+                visits: 1,
+                bookmarked: false,
+                score: 1.0,
+            }]),
+        );
+        s.suggest_move(1);
+        assert_eq!(s.records().suggest_selected, Some(0));
+        assert!(s.submit_address("long"));
+        assert_eq!(navigations(&fake).last(), Some(&long));
+        // Typed text that long is still refused.
+        assert!(!s.submit_address(&long));
     }
 
     #[test]
@@ -6358,7 +9545,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_h_opens_the_history_page_over_the_page_and_a_row_opens_in_front() {
+    fn ctrl_h_opens_the_history_tab_and_a_row_opens_in_its_place() {
         let (mut s, fake, seen) = records();
         s.open("http://127.0.0.1:1/a", rect(800));
         drain(&mut s, &seen);
@@ -6366,7 +9553,8 @@ mod tests {
         let (token, read) = last_read(&mut s);
         assert!(matches!(read, Read::History { ref text, .. } if text.is_empty()));
         assert!(s.records().history.is_some());
-        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        // Its own tab: nothing of the page to cover.
+        assert_eq!(s.phase(), Phase::Live);
         let entry = fb_store::HistoryEntry {
             url: "http://127.0.0.1:1/z".into(),
             title: "Z".into(),
@@ -6387,14 +9575,15 @@ mod tests {
         assert_eq!(s.history_open_row(0), [UiAct::FocusPage]);
         assert!(s.records().history.is_none());
         assert_eq!(
-            navigations(&fake).last().map(String::as_str),
-            Some("http://127.0.0.1:1/z")
+            fake.view(&Slot::page(s.active().unwrap())).map(|v| v.url),
+            Some("http://127.0.0.1:1/z".to_string())
         );
+        assert!(s.app_tab(AppPage::History).is_none(), "the tab went there");
         assert_eq!(s.phase(), Phase::Live);
-        // Ctrl+H twice: open, then closed again.
+        // Ctrl+H twice: open, then the history tab stays (one tab, in front).
         s.on_key(&ctrl(vk::H), false);
-        assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusPage]);
-        assert!(s.records().history.is_none());
+        assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
+        assert!(s.records().history.is_some());
     }
 
     #[test]
@@ -6406,7 +9595,7 @@ mod tests {
         // A click on another tab.
         s.toggle_history();
         drain(&mut s, &seen);
-        assert_eq!(s.phase(), Phase::Still);
+        assert_eq!(s.phase(), Phase::Live);
         s.pick("t1");
         assert!(s.records().history.is_none());
         assert_eq!(s.phase(), Phase::Live);
@@ -6790,12 +9979,10 @@ mod tests {
         assert!(!fake.probe("t3").unwrap().memory_low);
         assert!(fake.probe("t1").unwrap().memory_low && fake.probe("t2").unwrap().memory_low);
         s.open_menu("t1", now);
-        s.set_tip(true, now);
         drain(&mut s, &seen);
         assert!(!visible(&fake, "t3"), "the overlay hides the page");
         assert!(!fake.probe("t3").unwrap().memory_low);
         s.close_menu();
-        s.set_tip(false, now);
         // A new front tab gets the normal target and the old one goes Low.
         s.pick("t1");
         drain(&mut s, &seen);
@@ -6970,5 +10157,258 @@ mod tests {
         assert_eq!(scroll_of("null"), None);
         assert_eq!(scroll_of("[\"a\",1]"), None);
         assert_eq!(scroll_of("not json"), None);
+    }
+
+    // ---- the internal pages as tabs (Max, 2026-12-12; PR 16 made them pages of the tab before) ----
+
+    const PAGES: [InternalPage; 5] = [
+        InternalPage::History,
+        InternalPage::Downloads,
+        InternalPage::Shield,
+        InternalPage::Extensions,
+        InternalPage::Settings,
+    ];
+
+    /// A shell with one tab at a page, then the internal page `page` in its tab, in front.
+    fn with_page(page: InternalPage) -> (Shell, FakeWeb, Seen) {
+        let (mut s, fake, seen) = shell();
+        s.open("https://a.example/", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://a.example/".into(),
+        });
+        s.on_event(loaded("https://a.example/"));
+        assert_eq!(s.open_page(page), vec![page.focus()]);
+        drain(&mut s, &seen);
+        assert_eq!(s.internal_page(), Some(page));
+        assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::of(page)));
+        (s, fake, seen)
+    }
+
+    /// The address the view of the tab in front was opened at.
+    fn front_view_url(s: &Shell, fake: &FakeWeb) -> String {
+        fake.view(&Slot::page(s.active().unwrap()))
+            .map(|v| v.url)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_page_tab_names_itself_in_the_field_with_no_back() {
+        for page in PAGES {
+            let (s, _, _) = with_page(page);
+            let v = s.view();
+            assert_eq!(v.address, page.label(), "{page:?}");
+            assert_eq!(v.window_title, page.label());
+            assert!(!v.can_back, "{page:?}: the page tab has no history");
+            assert_eq!(v.security, Security::None);
+            assert!(!v.can_star);
+        }
+    }
+
+    #[test]
+    fn an_address_typed_on_a_page_tab_opens_in_its_place() {
+        for page in PAGES {
+            let (mut s, fake, seen) = with_page(page);
+            assert!(s.submit_address("b.example"));
+            drain(&mut s, &seen);
+            assert_eq!(s.internal_page(), None, "{page:?}");
+            assert_eq!(s.app_tab(AppPage::of(page)), None);
+            assert_eq!(front_view_url(&s, &fake), "https://b.example/");
+            assert_eq!(s.view().address, "https://b.example/");
+            assert_eq!(s.focus_in_front(), UiAct::FocusPage);
+            assert_eq!(s.tabs().len(), 2, "{page:?}: t1 and the new web tab");
+        }
+    }
+
+    #[test]
+    fn the_centered_bar_on_a_page_tab_opens_in_its_place() {
+        for page in PAGES {
+            let (mut s, fake, seen) = with_page(page);
+            assert_eq!(s.open_omni(), vec![UiAct::FocusOmni]);
+            drain(&mut s, &seen);
+            assert_eq!(s.phase(), Phase::Live, "{page:?}: no still of a page tab");
+            let acts = s.submit_omni("b.example", false);
+            drain(&mut s, &seen);
+            assert_eq!(s.internal_page(), None, "{page:?}");
+            assert_eq!(
+                acts,
+                vec![UiAct::FocusPage],
+                "{page:?}: the page takes the keys"
+            );
+            assert_eq!(front_view_url(&s, &fake), "https://b.example/");
+        }
+    }
+
+    #[test]
+    fn the_centered_bar_closed_on_a_page_tab_hands_the_keys_to_the_page() {
+        for page in PAGES {
+            let (mut s, _, seen) = with_page(page);
+            s.open_omni();
+            drain(&mut s, &seen);
+            assert_eq!(s.close_omni(false), vec![page.focus()], "{page:?}");
+            assert_eq!(s.internal_page(), Some(page));
+        }
+    }
+
+    #[test]
+    fn enter_on_the_pages_own_name_keeps_it() {
+        let (mut s, fake, seen) = with_page(InternalPage::Extensions);
+        let before = fake.calls().len();
+        assert!(s.submit_address("Extensions"));
+        drain(&mut s, &seen);
+        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
+        assert!(
+            !fake.calls()[before..]
+                .iter()
+                .any(|c| matches!(c, Call::Navigate(..) | Call::Open { .. }))
+        );
+        assert_eq!(s.focus_in_front(), UiAct::FocusExtensions);
+    }
+
+    #[test]
+    fn back_forward_and_reload_on_a_page_tab_do_nothing() {
+        for page in PAGES {
+            let (mut s, fake, seen) = with_page(page);
+            let before = fake.calls().len();
+            assert!(s.go(Nav::Back).is_empty());
+            assert!(s.go(Nav::Forward).is_empty());
+            assert!(s.go(Nav::Reload).is_empty());
+            s.on_key(&Key::new(vk::F5, false, false, false), false);
+            drain(&mut s, &seen);
+            assert!(
+                !fake.calls()[before..]
+                    .iter()
+                    .any(|c| matches!(c, Call::Go(..))),
+                "{page:?}"
+            );
+            assert_eq!(s.internal_page(), Some(page));
+        }
+    }
+
+    #[test]
+    fn another_tab_hides_the_page_and_its_tab_shows_it_again() {
+        for page in PAGES {
+            let (mut s, _, seen) = with_page(page);
+            let tab = s.active().unwrap().to_string();
+            assert_eq!(s.new_blank_tab(), vec![UiAct::FocusAddress]);
+            drain(&mut s, &seen);
+            assert_eq!(s.internal_page(), None, "{page:?}: Ctrl+T");
+            s.pick("t1");
+            drain(&mut s, &seen);
+            assert_eq!(s.internal_page(), None, "{page:?}: the web tab");
+            assert_eq!(s.pick(&tab), vec![page.focus()]);
+            assert_eq!(s.internal_page(), Some(page), "{page:?}: its own tab");
+        }
+    }
+
+    /// Review of PR 16, 5: typing the page's own name (any case) is a search, as anywhere else; only Enter on the
+    /// untouched name keeps the page.
+    #[test]
+    fn the_page_commands_on_a_page_tab_reach_no_view() {
+        for page in PAGES {
+            let (mut s, fake, seen) = with_page(page);
+            let id = s.active().unwrap().to_string();
+            // The find bar opened on the web tab stays up on the page tab, and does nothing there.
+            let web_tab = s.tabs.ids()[0].clone();
+            s.pick(&web_tab);
+            s.open_find();
+            s.pick(&id);
+            let before = fake.calls().len();
+            assert!(s.open_find().is_empty(), "{page:?}: no find on a page");
+            s.find_typed("needle");
+            s.find_step(true);
+            s.close_find();
+            assert_eq!(s.toggle_star(), None, "{page:?}: no star for a page tab");
+            for item in [
+                MenuItem::Reload,
+                MenuItem::Sleep,
+                MenuItem::KeepAwake,
+                MenuItem::Pin,
+            ] {
+                s.open_menu(&id, Instant::now());
+                s.menu_pick(item);
+            }
+            s.place(rect(700));
+            s.tick(Instant::now() + Duration::from_secs(3600));
+            s.focus_page();
+            drain(&mut s, &seen);
+            let named: Vec<Call> = fake.calls()[before..]
+                .iter()
+                .filter(|c| format!("{c:?}").contains(&format!("\"{id}\"")))
+                .cloned()
+                .collect();
+            assert!(
+                named.is_empty(),
+                "{page:?}: web calls for the page tab: {named:?}"
+            );
+            assert_eq!(s.internal_page(), Some(page), "{page:?}: the page stays");
+        }
+    }
+
+    #[test]
+    fn a_typed_name_of_the_page_is_a_search() {
+        for page in PAGES {
+            for typed in [page.label().to_lowercase(), page.label().to_string()] {
+                let (mut s, fake, seen) = with_page(page);
+                s.address_typed(&typed);
+                assert!(s.submit_address(&typed));
+                drain(&mut s, &seen);
+                assert_eq!(s.internal_page(), None, "{page:?} {typed}");
+                let url = front_view_url(&s, &fake);
+                assert!(
+                    url.contains(&typed.to_lowercase()) || url.contains(&typed),
+                    "{page:?}: a search for {typed}: {url}"
+                );
+            }
+        }
+        // Typed, then Escape: the field shows the name again, untouched.
+        let (mut s, _, seen) = with_page(InternalPage::History);
+        s.address_typed("hist");
+        s.address_reset();
+        assert!(s.submit_address("History"));
+        drain(&mut s, &seen);
+        assert_eq!(s.internal_page(), Some(InternalPage::History));
+    }
+
+    #[test]
+    fn the_popup_log_names_why_a_popup_closed() {
+        let (mut s, _, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        let anchor = PhysRect {
+            x: 700,
+            y: 5,
+            w: 26,
+            h: 26,
+        };
+        assert!(s.ext_action(0, anchor).is_empty());
+        drain(&mut s, &seen);
+        s.toggle_history();
+        drain(&mut s, &seen);
+        let log = s.popup_log();
+        assert!(log[0].starts_with("open chrome-extension://"), "{log:?}");
+        // The history tab came to the front (2026-12-12: the pages are tabs).
+        assert_eq!(log[1], "close: another tab in front");
+    }
+
+    /// Max's path (PR 16): the pointer rests on the button (its tooltip shows in its own window since PR 23, the page
+    /// stays live), then the click opens the popup, which stays.
+    #[test]
+    fn a_click_after_the_tooltip_opens_the_popup_and_it_stays() {
+        let (mut s, _, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+        let anchor = PhysRect {
+            x: 700,
+            y: 5,
+            w: 26,
+            h: 26,
+        };
+        assert!(s.ext_action(0, anchor).is_empty());
+        drain(&mut s, &seen);
+        assert!(s.ext_popup_open(), "{:?}", s.popup_log());
+        assert_eq!(s.popup_log().len(), 1, "{:?}", s.popup_log());
     }
 }

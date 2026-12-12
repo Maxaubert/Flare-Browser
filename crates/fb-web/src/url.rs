@@ -252,20 +252,6 @@ fn port_after(after: &str) -> bool {
     after.is_empty() || after.strip_prefix(':').is_some_and(is_port)
 }
 
-/// The note at the end of the address field when the page's own latest navigation failed (2026-10-28):
-/// "Could not open <host>" for the browser's failures to reach a site (`status` is WebView2's
-/// `COREWEBVIEW2_WEB_ERROR_STATUS`). None for the rest: a navigation stopped or replaced (14), a stream
-/// handed to the player or a download (9), a page that answered with an error of its own (0, the page
-/// shows it) and a login asked for (17, 18).
-pub fn failed_load_notice(url: &str, status: &str) -> Option<String> {
-    let reached_nothing = matches!(status.trim().parse::<i32>(), Ok(1..=8 | 10..=13 | 15 | 16));
-    if !reached_nothing || url.is_empty() || url.eq_ignore_ascii_case("about:blank") {
-        return None;
-    }
-    let host: String = host_label(url).chars().take(60).collect();
-    Some(format!("Could not open {host}"))
-}
-
 /// True when a navigation the page itself starts (a link, a redirect, a script) may go ahead. The
 /// address is already a full one; the same schemes [`normalize_url`] lets through.
 pub fn navigation_allowed(uri: &str) -> bool {
@@ -435,18 +421,6 @@ pub enum WebShow {
     Hidden,
 }
 
-/// The decision, from what the window says. `overlay` is true while any menu, dialog or other
-/// overlay is open over the page (spec section 3).
-pub fn web_show(tab_in_front: bool, panel_shown: bool, overlay: bool) -> WebShow {
-    if !tab_in_front || !panel_shown {
-        WebShow::Hidden
-    } else if overlay {
-        WebShow::Still
-    } else {
-        WebShow::Live
-    }
-}
-
 /// Where the front tab's web panel is in its life with the overlays: the state machine behind the
 /// airspace rule. A web panel is a child window above everything Slint draws, so while an overlay is
 /// open it is hidden and a still of its last frame sits in its place; the still is taken BEFORE the
@@ -459,6 +433,11 @@ pub enum Phase {
     Live,
     /// A still was asked for (this token); the window is still shown until it arrives.
     Capturing(u64),
+    /// The still arrived (this token) and the window decodes it, the view still shown: the view hides only once the
+    /// window has the still decoded and has covered the slot with it (PR 15). Hidden at once, the slot showed what
+    /// was last painted there until the still's first frame: nothing (black) on the first overlay after the start,
+    /// the page of the overlay before later.
+    Covering(u64),
     /// Hidden, the still (if one could be taken) is drawn in the slot.
     Still,
 }
@@ -487,20 +466,40 @@ pub fn step(phase: Phase, want: WebShow, token: u64) -> (Phase, Vec<Act>) {
     }
 }
 
-/// The still (or the failure to take one) arrived: the window is hidden now. None when it answers a
-/// capture the window has since moved on from (the overlay closed, the tab changed).
-pub fn captured(phase: Phase, token: u64) -> Option<(Phase, Vec<Act>)> {
+/// The still (or the failure to take one) arrived. With a picture it is decoded first and the view stays shown
+/// ([`Phase::Covering`], see [`painted`]); with none there is nothing to wait for and the view is hidden now. None
+/// when it answers a capture the window has since moved on from (the overlay closed, the tab changed).
+pub fn captured(phase: Phase, token: u64, picture: bool) -> Option<(Phase, Vec<Act>)> {
     match phase {
+        Phase::Capturing(t) if t == token && picture => Some((Phase::Covering(token), vec![])),
         Phase::Capturing(t) if t == token => Some((Phase::Still, vec![Act::Hide])),
         _ => None,
     }
 }
 
+/// The window has the still decoded and has covered the slot with it (or did not in time, [`COVER_TIMEOUT_MS`]):
+/// the view hides now. None when the window has moved on (another token, or not covering).
+pub fn painted(phase: Phase, token: u64) -> Option<(Phase, Vec<Act>)> {
+    match phase {
+        Phase::Covering(t) if t == token => Some((Phase::Still, vec![Act::Hide])),
+        _ => None,
+    }
+}
+
+/// How long the view waits for the window to take the decoded still before it hides anyway (ms): a window that
+/// does not get to it (busy) must not keep the page over every menu, dialog and bar.
+pub const COVER_TIMEOUT_MS: u64 = 120;
+
+/// How long a still may take before the log calls it late (ms). Until [`CAPTURE_TIMEOUT_MS`] the page's view stays
+/// shown and the still is still taken when it comes (PR 23): a page area of a large window on a 4K screen takes
+/// longer than this to capture, and giving up here left the page area flat grey under every menu and bar.
+pub const CAPTURE_LATE_MS: u64 = 250;
+
 /// How long a still may take before the window gives up on it and hides the page anyway (ms). A
 /// page that is busy or hung never answers a capture, and its window would stay on top of every
-/// menu, dialog and bar for as long as it is stuck. The answer that comes late is dropped by the
+/// menu, dialog and bar for as long as it is stuck. The answer that comes later is dropped by the
 /// token check in [`captured`].
-pub const CAPTURE_TIMEOUT_MS: u64 = 250;
+pub const CAPTURE_TIMEOUT_MS: u64 = 1500;
 
 /// What a browser process failure means for a web panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -576,41 +575,6 @@ impl PhysRect {
 
     pub fn is_empty(&self) -> bool {
         self.w <= 0 || self.h <= 0
-    }
-}
-
-/// A logical rectangle (css px, as Slint reports it) in physical pixels. Both edges are rounded, not
-/// the size, so two neighbours that touch in logical px touch in physical px and the rectangle never
-/// drifts by a pixel from the one Slint paints.
-pub fn phys_rect(x: f32, y: f32, w: f32, h: f32, scale: f32) -> PhysRect {
-    let k = if scale.is_finite() && scale > 0.0 {
-        f64::from(scale)
-    } else {
-        1.0
-    };
-    let edge = |v: f32| (f64::from(v) * k).round() as i32;
-    let (x0, y0) = (edge(x), edge(y));
-    PhysRect {
-        x: x0,
-        y: y0,
-        w: (edge(x + w) - x0).max(0),
-        h: (edge(y + h) - y0).max(0),
-    }
-}
-
-/// Is `got` the address `want` asked for? Both parse and compare as addresses (case of the host and a
-/// default port do not matter); the fragment counts only when `with_fragment`. A text that does not
-/// parse matches only itself.
-pub fn url_matches(want: &str, got: &str, with_fragment: bool) -> bool {
-    match (url::Url::parse(want), url::Url::parse(got)) {
-        (Ok(mut a), Ok(mut b)) => {
-            if !with_fragment {
-                a.set_fragment(None);
-                b.set_fragment(None);
-            }
-            a == b
-        }
-        _ => want == got,
     }
 }
 
@@ -829,12 +793,18 @@ mod tests {
         assert_eq!(phase, Phase::Capturing(7));
         assert_eq!(acts, vec![Act::Capture(7)]);
         // The page is hung, so the timeout stands in for the answer: hidden, no picture.
-        let (phase, acts) = captured(phase, 7).expect("the same token");
+        let (phase, acts) = captured(phase, 7, false).expect("the same token");
         assert_eq!(phase, Phase::Still);
         assert_eq!(acts, vec![Act::Hide]);
         // The real answer, if it ever comes, finds the window moved on.
-        assert!(captured(phase, 7).is_none());
-        const { assert!(CAPTURE_TIMEOUT_MS <= 500, "short enough to be unseen") };
+        assert!(captured(phase, 7, true).is_none());
+        // PR 23: late is not lost (a 4K page area takes longer than 250 ms), but a hung page is given up on soon.
+        const {
+            assert!(
+                CAPTURE_LATE_MS <= 300 && CAPTURE_TIMEOUT_MS <= 2000,
+                "a hung page is given up on soon"
+            )
+        };
     }
 
     #[test]
@@ -844,24 +814,6 @@ mod tests {
         for recoverable in [2, 3, 4, 5, 6, 7, 8, 9, 42] {
             assert_eq!(failure_of_kind(recoverable), Failure::Recovers);
         }
-    }
-
-    #[test]
-    fn an_address_matches_itself_in_the_forms_a_browser_reports() {
-        assert!(url_matches(
-            "https://Example.com/a",
-            "https://example.com/a",
-            false
-        ));
-        assert!(url_matches(
-            "https://example.com:443/",
-            "https://example.com/",
-            true
-        ));
-        assert!(url_matches("https://e.com/a", "https://e.com/a#x", false));
-        assert!(!url_matches("https://e.com/a", "https://e.com/a#x", true));
-        assert!(!url_matches("https://e.com/a", "https://e.com/b", false));
-        assert!(url_matches("about:blank", "about:blank", true));
     }
 
     #[test]
@@ -989,17 +941,6 @@ mod tests {
     }
 
     #[test]
-    fn the_web_decision_follows_the_overlay_property() {
-        // A tab behind, or no slot: nothing is drawn for it, overlay or not.
-        for overlay in [false, true] {
-            assert_eq!(web_show(false, true, overlay), WebShow::Hidden);
-            assert_eq!(web_show(true, false, overlay), WebShow::Hidden);
-        }
-        assert_eq!(web_show(true, true, false), WebShow::Live);
-        assert_eq!(web_show(true, true, true), WebShow::Still);
-    }
-
-    #[test]
     fn an_overlay_takes_a_still_before_it_hides_the_window() {
         let (p, acts) = step(Phase::Hidden, WebShow::Live, 1);
         assert_eq!((p, acts), (Phase::Live, vec![Act::Show, Act::DropStill]));
@@ -1008,8 +949,13 @@ mod tests {
         assert_eq!((p, acts), (Phase::Capturing(7), vec![Act::Capture(7)]));
         // Asking again while it is on its way changes nothing.
         assert_eq!(step(p, WebShow::Still, 8), (Phase::Capturing(7), vec![]));
-        // The still arrived: hide.
-        assert_eq!(captured(p, 7), Some((Phase::Still, vec![Act::Hide])));
+        // The still arrived: the window decodes it first, the view still shown.
+        let (p, acts) = captured(p, 7, true).expect("the same token");
+        assert_eq!((p, acts), (Phase::Covering(7), vec![]));
+        // Asking again while it is decoded changes nothing.
+        assert_eq!(step(p, WebShow::Still, 8), (Phase::Covering(7), vec![]));
+        // The window has it decoded and covered: hide.
+        assert_eq!(painted(p, 7), Some((Phase::Still, vec![Act::Hide])));
         // The overlay closes: show again and let go of the picture.
         assert_eq!(
             step(Phase::Still, WebShow::Live, 9),
@@ -1018,19 +964,39 @@ mod tests {
     }
 
     #[test]
-    fn a_late_still_is_dropped() {
+    fn a_still_with_no_picture_hides_at_once() {
+        let (p, _) = step(Phase::Live, WebShow::Still, 2);
+        assert_eq!(captured(p, 2, false), Some((Phase::Still, vec![Act::Hide])));
+    }
+
+    #[test]
+    fn a_late_still_or_cover_is_dropped() {
         // The overlay closed while the still was on its way.
         let (p, _) = step(Phase::Capturing(3), WebShow::Live, 4);
         assert_eq!(p, Phase::Live);
-        assert_eq!(captured(p, 3), None);
+        assert_eq!(captured(p, 3, true), None);
         // A still for an older capture.
-        assert_eq!(captured(Phase::Capturing(5), 4), None);
-        assert_eq!(captured(Phase::Hidden, 1), None);
+        assert_eq!(captured(Phase::Capturing(5), 4, true), None);
+        assert_eq!(captured(Phase::Hidden, 1, true), None);
+        // The overlay closed while the still was decoded: the view stays live, a late cover changes nothing.
+        let (p, acts) = step(Phase::Covering(6), WebShow::Live, 7);
+        assert_eq!((p, acts), (Phase::Live, vec![Act::Show, Act::DropStill]));
+        assert_eq!(painted(p, 6), None);
+        // A cover for an older still, or with nothing being decoded.
+        assert_eq!(painted(Phase::Covering(8), 7), None);
+        assert_eq!(painted(Phase::Still, 8), None);
+        assert_eq!(painted(Phase::Capturing(8), 8), None);
+        const { assert!(COVER_TIMEOUT_MS <= 200, "short enough to be unseen") };
     }
 
     #[test]
     fn leaving_the_tab_hides_from_any_phase() {
-        for p in [Phase::Live, Phase::Capturing(2), Phase::Still] {
+        for p in [
+            Phase::Live,
+            Phase::Capturing(2),
+            Phase::Covering(2),
+            Phase::Still,
+        ] {
             assert_eq!(
                 step(p, WebShow::Hidden, 3),
                 (Phase::Hidden, vec![Act::Hide, Act::DropStill]),
@@ -1069,26 +1035,6 @@ mod tests {
         e.other_key();
         assert!(!e.escape(100));
         assert!(e.escape(200));
-    }
-
-    #[test]
-    fn a_logical_rect_rounds_by_its_edges() {
-        for k in [1.0f32, 1.25, 1.5, 2.0, 2.25, 3.0] {
-            let r = phys_rect(100.5, 40.0, 300.25, 200.0, k);
-            let right = (f64::from(100.5f32 + 300.25) * f64::from(k)).round() as i32;
-            assert_eq!(r.x, (100.5f64 * f64::from(k)).round() as i32, "{k}");
-            assert_eq!(r.right(), right, "{k}");
-            assert_eq!(r.y, (40.0f64 * f64::from(k)).round() as i32);
-        }
-        // Two rectangles that touch in css px touch in device px.
-        let a = phys_rect(0.0, 0.0, 33.3, 10.0, 2.25);
-        let b = phys_rect(33.3, 0.0, 10.0, 10.0, 2.25);
-        assert_eq!(a.right(), b.x);
-        assert_eq!(phys_rect(0.0, 0.0, -5.0, 10.0, 1.0).w, 0);
-        assert_eq!(
-            phys_rect(1.0, 1.0, 1.0, 1.0, f32::NAN),
-            phys_rect(1.0, 1.0, 1.0, 1.0, 1.0)
-        );
     }
 
     #[test]
@@ -1194,31 +1140,6 @@ mod tests {
     fn a_caller_and_a_stored_panel_never_get_a_search() {
         assert_eq!(normalize_url("cat videos"), Err(UrlError::BadChars));
         assert_eq!(normalize_url("youtube").as_deref(), Ok("https://youtube/"));
-    }
-
-    #[test]
-    fn a_site_that_cannot_be_reached_is_named_and_the_rest_say_nothing() {
-        assert_eq!(
-            failed_load_notice("https://youtube/", "13").as_deref(),
-            Some("Could not open youtube")
-        );
-        for status in ["6", "7", "12", "2", "16"] {
-            assert_eq!(
-                failed_load_notice("https://x.org/a", status).as_deref(),
-                Some("Could not open x.org"),
-                "{status}"
-            );
-        }
-        // Stopped or replaced, a stream or download, the page's own error, a login, nothing known.
-        for status in ["14", "9", "0", "17", "18", "", "x"] {
-            assert_eq!(
-                failed_load_notice("https://x.org/a", status),
-                None,
-                "{status}"
-            );
-        }
-        assert_eq!(failed_load_notice("about:blank", "13"), None);
-        assert_eq!(failed_load_notice("", "13"), None);
     }
 
     #[test]

@@ -31,6 +31,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   baseline. `crates/fb/src/shield.rs` is the shell's side (the shield page, switches, credits); the engine asks it
   through `RequestFilter`/`PageScripts` on `WebBackend`, with `try_borrow` only. Notices: `THIRD-PARTY-NOTICES.md`.
   `tools/check-no-lists.sh` keeps lists out of the repo and the build.
+- Third-party notices (PR 21): after any crate change (a dependabot bump too) run `tools/notices/gen-notices.ps1` and
+  commit `THIRD-PARTY-CRATES.md`; non-crate code (Slint, ConPTY, WebView2 loader, SQLite) is in
+  `THIRD-PARTY-NOTICES.md` by hand. A bump of `slint*`, `webview2-com-sys` (its loader SHA-256 and SDK version),
+  `libsqlite3-sys`/`rusqlite` (the SQLite version) or `adblock` also needs the hand-written versions there and in
+  `shield.rs` `ENGINE_NOTICE` updated. Slint's `AboutSlint` badge (its licence's attribution) is on the shield page.
 - Ad-block cost (measured 2026-12-05, `adblock-perf`, 300 loopback images): the `WebResourceRequested` hop costs
   about 0.24 to 0.27 ms per request; our handler about 6 us; the page scripts nothing measurable. The gate is a
   budget of 1 ms per request (median of 3 runs), not 10 % of a loopback load. Narrowing the filter by resource
@@ -40,6 +45,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Brave's `dist/resources.json` (checked 2026-12-05) holds 34 Brave-only resources (consent rejecters, YouTube
   fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
+- Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
+  `shell.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 signature check and unpack, staged install, the
   `extensions.json` list, the store fetch). No engine. App side (PR 9): `crates/fb/src/extensions.rs` (the list
@@ -49,11 +56,28 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   (`crates/fb/src/side_slide.rs`, Flare's 240 ms curve, stepped per frame in the winit `RedrawRequested` hook plus a
   16 ms timer; the page's view follows each step; e2e `sidebar-at`/`sidebar-hold` hold it at an offset, state
   `sidebar.sliding`). Chrome Web Store installs are on in normal runs (Max's yes 2026-12-05; `--e2e` only with its own
-  `--ext-store-endpoint` and `--ext-store-site`); a store detail page gets "Add to Flare Browser" in the address row.
+  `--ext-store-endpoint` and `--ext-store-site`).
+- PR 14: the store's own button installs (`store_page.rs` script in an isolated world via `fb_web::bridge`) through the
+  install dialog (`ui/ext_dialog.slint`); names from `_locales` (`fb_ext::locales`), Chrome's warnings (`fb_ext::warnings`).
+  Popups: no tooltip while one is open (a tooltip's still closes it). e2e `ext-store-button`.
+- PR 17: the toolbar popup takes its page's size (`fb_web::sizer`: isolated-world measure, `WebEvent::ContentSize`,
+  Chrome's 25..800 x 25..600 CSS px), waits out of sight at 800 x 600 CSS px (Bitwarden reads `innerHeight` at its start) until it settles, zooms out when the page area is too short,
+  and gets a frame (`popup_frame.rs`, look in `fb_win::popup_look`; the view's rounded corners are `fb-web`'s,
+  `WebBackend::set_view_corners`, rule 13). In the popup `chrome.tabs.getCurrent()` answers
+  `undefined` (CDP `Page.addScriptToEvaluateOnNewDocument` before the first navigation; WebView2's
+  `AddScriptToExecuteOnDocumentCreated` did not run in the extension's page in our checks). e2e `ext-popup-size` (`--store-id` for Bitwarden).
 - PR 13: Ctrl+L opens the centered address bar (`ui/omni.slint`, `Shell::open_omni`); a click on the toolbar field
   types inline. It is an overlay (still, view hidden), fades out over the still and goes live at `finish_omni`.
   `Motion.reduce` follows Windows' "Animation effects" (not under `--e2e`). The parked e2e window draws only on a
   `snapshot`, so the e2e takes shots until an animation ends.
+- The centered bar opens on the recent pages and bookmarks (`Library::recent`, a `Read::History` with no text; e2e
+  `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
+- PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
+  window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
+- `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
+  for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
+  into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan for `shell.rs`, `main.rs`, `url.rs`:
+  `docs/arch-split-plan.md` (waits for Max).
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
@@ -64,6 +88,23 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   environment), all copied from Flare with the agent, remote and macOS parts cut. App side: `crates/fb/src/term.rs` (tabs,
   keys, painter frames), `term_glue.rs` (Ctrl+`, dock, detached window, splitter), `dock.rs` (the layout maths),
   `ui/term.slint`. Nothing starts before the first Ctrl+`. The dock is saved in `<profile>\settings.json`.
+- Quick message (PR 36, [docs/quick-message.md](docs/quick-message.md)): Ctrl+Space bar `ui/quick.slint` +
+  `quick_glue.rs`, in its own window over the live page `quick_window.rs` (gates in `quick_send.rs`, sends via `Panel::send_text`; a tab is live only while the helper MCP
+  server that sent `session` from it runs, never on bracketed paste alone); the send dot after Enter `quick_dot.rs` (drawn
+  in Rust, its own pointer-through window); corner card `card_glue.rs`, `ui/card.slint`;
+  `show_card` and the hooks in `helper.rs`. A hidden panel writes the e2e state through `Panel::state_key`. e2e
+  `quick-bar`, `quick-send` (a Node stand-in for the AI tool), `quick-card`, `quick-card-click` (no close button, no time:
+  a click on it or the main window; links open in the front tab, `card_body.rs`). Its key is settable (`quick_prefs.rs`,
+  `quick_key_glue.rs`) and registered with Windows only while the window is in front and the terminal does not have
+  the keys (`fb_win::front_key`; `changed term-focused` in `app.slint` re-syncs it; never under `--e2e`); e2e
+  `settings-quick-key`, `quick-page-keys` (hidden desktop). Its unit test registers Ctrl+Alt+Shift+F24 on a
+  message-only window, never Ctrl+Space (a hot key is session-wide). Agent and model pickers (quick-message.md 2.7):
+  `quick_agent.rs` (pure), `quick_picker.rs`; hookless agents are live while the process `Panel::watch_agents` found for them runs
+  and get texts only once settled (`term::AGENT_SETTLE`, `quick_send::START_PROMPTS`); a restart keeps the old tab until
+  the new agent took the text (`quick_glue::Restart`); never hold an emulator lock across a second `emu()`; under
+  `--e2e` only stand-ins start (`quick-agent-cmd`, the custom agent's command) and no model list is read; e2e `quick-pick`.
+  Its glow is drawn in Rust under the snapshot (`quick_glow.rs`, page colour `quick_tone.rs`, e2e `quick-glow`, `quick-flicker`: never a clipped or scaled capture, it flashes the page; `quick-tone-cost`). With
+  HDR on, DWM blends layered windows in linear light: translucent pixels look stronger on dark pages (`fb_win::advanced_color`, 2.2).
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
 - Tab sleeping (PR 10, spec 10.1): `fb-tabs/src/sleep.rs` is the policy (idle clocks, never-sleep guards), driven from
@@ -79,8 +120,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   then copy the table into `docs/ram.md`. CI runs `--quick` only. Results: [docs/ram.md](docs/ram.md).
 
 ## Build rules (from docs/plan.md, every PR)
-1. Own target folder: `export CARGO_TARGET_DIR=C:/Users/Admin/Documents/Claude/Github/Flare-Browser/target`
-   in every shell before cargo (the session may point it at Flare's). Never pass `--target-dir`.
+1. Own target folder: `export CARGO_TARGET_DIR=<repo>/target` (`<repo>` is the main checkout's absolute
+   path, not a worktree's: one shared target) in every shell before cargo (the session may point it at Flare's). Never pass `--target-dir`.
 2. One cargo build at a time, in any worktree.
 3. Tests are headless. `--e2e` parks the window at (-32000, -32000), unfocusable, shown without activation.
 4. Kill test processes by PID or job only, never by image name: Flare and its `msedgewebview2.exe` run on this PC.
@@ -104,6 +145,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - E2E: `cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe [filters]` (`--list`, `--keep`)
 - A real extension, by hand only: `--real-ext <crx, zip or folder> ext-real` (fetched into a scratch folder,
   never committed, never in CI). Results: [docs/extension-probe.md](docs/extension-probe.md).
+- Real focus, headless: `pwsh -NoProfile -File tools/e2e/hidden.ps1 <fb-e2e.exe> --exe <FlareBrowser.exe> [args]` runs
+  the runner on a hidden Windows desktop, where `Needs::HiddenDesktop` scenarios (`ext-popup-focus`) run with
+  `--e2e-focus`. Upgrade checks: `--old-exe <older FlareBrowser.exe>`; a store extension: `--store-id <id>` (network).
 - The e2e hook is the folder `<profile>\e2e\`: the app writes `state.json`, the runner creates `quit`,
   `script.json` (one script to run in the page or the popup view) and `cmd.json` (one key or click, run through
   the same handler as the person's; never system input). `keys`, `type-here`, `press`, `click-suggestion` and `click-page`

@@ -9,9 +9,10 @@
 //!   same CRX with one byte changed is refused and nothing is installed.
 //! - `ext-install-store`: a store id fetched from the e2e's endpoint installs as a store extension; an id the
 //!   package is not signed for is refused.
-//! - `ext-store-add` (PR 11): with a fake store site (`--ext-store-site`), "Get extensions" opens its home in a new
-//!   tab; on its detail page the address row offers "Add to Flare Browser", which opens the usual prompt for that
-//!   id (fetched from the local endpoint, signature checked) and installs it; a plain page offers nothing.
+//! - `ext-store-button` (PR 14): with a fake store site (`--ext-store-site`), "Get extensions" opens its home in a
+//!   new tab with no other tab shown on the way; on its detail page three trusted clicks on the store's own button
+//!   open one dialog (one fetch), named from the probe's `_locales`, with Chrome's warnings; Add extension installs
+//!   it pinned, the bubble says so and goes, the button then reads Remove and asks before it removes.
 //! - `ext-disable-restart`: turned off, a reload has no mark; after a restart it is still off and still has no
 //!   mark; turned on again, the mark is back.
 //! - `ext-remove`: removed, a reload has no mark and its folder goes.
@@ -22,7 +23,9 @@
 //!   a parked, unfocusable window gets no real key input, and the e2e never sends system input.
 //! - `ext-options-reinstall`: a web page cannot send its tab to the extension's options page; the row's Options
 //!   opens it in a new tab. The same folder installed again replaces the entry (one entry, the same id), and with
-//!   its version raised it replaces it again: the old version's folder goes and the new copy runs.
+//!   its version raised it replaces it again: the old version's folder goes and the new copy runs. The probe has
+//!   no key, yet its engine id is the folder id (a made key, audit finding 8), and what its options page saved
+//!   in `chrome.storage` is still there after the update.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -39,7 +42,7 @@ use crate::{Ctx, Run, check_park};
 const VERSION: &str = "1.0.0";
 
 /// Starts the app on the test page and waits until the start's extensions are settled and the page loaded.
-fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
+pub(crate) fn start(ctx: &Ctx, flags: &[OsString]) -> Result<Run, String> {
     let url = format!("{}/ext-page", ctx.base);
     let mut run = Run::start_with(ctx, &url, flags, |_| Ok(()))?;
     let s = run.wait_for("the page", Duration::from_secs(45), |s| {
@@ -302,11 +305,31 @@ fn num4(v: &Value) -> [f64; 4] {
     std::array::from_fn(|i| v[i].as_f64().unwrap_or(0.0))
 }
 
-/// How long a resize may take to land in the state.
-const WAIT_RESIZE: Duration = Duration::from_secs(15);
+/// The store page's button, clicked as the person would: a press and a release through DevTools at its middle
+/// (trusted events, as the app's script asks for).
+fn click_store_button(run: &mut Run) -> Result<(), String> {
+    let r = run.script(
+        false,
+        "(() => { const r = document.getElementById('store-btn').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()",
+    )?;
+    let (x, y) = (
+        r["x"].as_f64().unwrap_or(0.0),
+        r["y"].as_f64().unwrap_or(0.0),
+    );
+    for kind in ["mousePressed", "mouseReleased"] {
+        run.cdp(
+            "Input.dispatchMouseEvent",
+            &json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}),
+        )?;
+    }
+    Ok(())
+}
 
-/// `ext-store-add` (PR 11).
-pub fn store_add(ctx: &Ctx) -> Result<(), String> {
+/// The text of the store page's button, and how many clicks reached the page's own handler.
+const STORE_BUTTON_JS: &str = "[document.getElementById('store-btn').textContent.trim(), document.body.dataset.ownClicks || '0']";
+
+/// `ext-store-button` (PR 14; it replaces PR 11's `ext-store-add`).
+pub fn store_button(ctx: &Ctx) -> Result<(), String> {
     let (crx, id) = probe_crx()?;
     let endpoint = serve_crx(crx)?;
     let site = format!("{}/store", ctx.base);
@@ -318,39 +341,73 @@ pub fn store_add(ctx: &Ctx) -> Result<(), String> {
     ];
     let mut run = start(ctx, &flags)?;
     let s = run.cmd(json!({"do": "extensions"}))?;
-    let x = &s["extensions"];
-    if x["store_on"] != true || x["store_add_shown"] != false || !x["store_page"].is_null() {
-        return Err(format!(
-            "the store is not on, or a plain page offers Add: {x}"
-        ));
+    if s["extensions"]["store_on"] != true || !s["extensions"]["store_page"].is_null() {
+        return Err(format!("the store is not on: {}", s["extensions"]));
     }
-    // "Get extensions" (a click on the button where the page draws it): the (fake) store's home in a new tab in
-    // front, the extensions page closed.
     let get = num4(&s["extensions"]["get_btn"]);
     if get[2] < 20.0 || get[3] < 10.0 {
         return Err(format!("the Get extensions button has no room: {get:?}"));
     }
+    // "Get extensions": the store's home in one new tab in front, and no other tab shown on the way (Max's flash:
+    // the tab under the page showed live for a moment). The log of the views' shows and hides says so.
+    let first = s["active"].as_str().unwrap_or_default().to_string();
+    let seq = s["shown_log"]
+        .as_array()
+        .and_then(|l| l.last())
+        .and_then(|e| e[0].as_u64())
+        .unwrap_or(0);
     run.cmd(json!({"do": "ext-get"}))?;
     let s = run.wait_for(
         "the store's home in a new tab",
         Duration::from_secs(30),
         |s| {
-            s["tabs"].as_array().map_or(0, Vec::len) == 2
-                && s["active_index"] == 1
+            // The page's tab, the settings tab (2026-12-12: pages are tabs) and the store's, at the end.
+            s["tabs"].as_array().map_or(0, Vec::len) == 3
+                && s["active_index"] == 2
                 && s["url"].as_str().is_some_and(|u| u.starts_with(&site))
                 && s["extensions"]["open"] == false
         },
     )?;
-    println!("  Get extensions opened {}", s["url"]);
-    // A detail page: the address row offers "Add to Flare Browser".
+    let store_tab = s["active"].as_str().unwrap_or_default().to_string();
+    let after: Vec<Value> = s["shown_log"]
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .filter(|e| e[0].as_u64().unwrap_or(0) > seq)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if after.iter().any(|e| e[1] == first.as_str() && e[2] == true) {
+        return Err(format!(
+            "Get extensions showed the tab under the page first: {after:?}"
+        ));
+    }
+    println!(
+        "  Get extensions opened {} with no other tab shown (views: {after:?}, store tab {store_tab})",
+        s["url"]
+    );
+    // The detail page: the app's script is there and knows nothing is installed.
     let page = format!("{site}/detail/fb-probe/{id}");
     run.cmd(json!({"do": "address", "text": page}))?;
-    let s = run.wait_for("Add on the detail page", Duration::from_secs(30), |s| {
-        s["extensions"]["store_add_shown"] == true && s["extensions"]["store_page"] == id.as_str()
+    let s = run.wait_for("the store page's bridge", Duration::from_secs(30), |s| {
+        s["extensions"]["store_page"] == id.as_str()
+            && s["title"] == crate::server::STORE_TITLE
+            && s["loading"] != true
+            && s["extensions"]["store_bridged"]
+                .as_array()
+                .is_some_and(|b| b.iter().any(|t| *t == s["active"]))
     })?;
     check_park(&s)?;
-    // The store moves between its pages without a new load: the button follows the address (another item, then
-    // the home with no button), and comes back for the probe's page.
+    let b = run.script(false, STORE_BUTTON_JS)?;
+    if b[0] != "Add to Chrome" {
+        return Err(format!(
+            "the store's button does not read Add to Chrome: {b}"
+        ));
+    }
+    // The store moves between its pages without a new load (PR 11's check, kept): the id the app installs follows
+    // the address (another item, then the home with none), and comes back for the probe's page. The script's
+    // half-second follow keeps the button's label.
     let other = "b".repeat(32);
     for (path, want) in [
         (
@@ -368,81 +425,83 @@ pub fn store_add(ctx: &Ctx) -> Result<(), String> {
             &format!("history.pushState({{}}, '', {path:?}); 'moved'"),
         )?;
         run.wait_for(
-            &format!("the button after a move to {path}"),
+            &format!("the store page's id after a move to {path}"),
             Duration::from_secs(15),
-            |s| {
-                s["extensions"]["store_page"] == want
-                    && s["extensions"]["store_add_shown"] == !want.is_null()
-            },
+            |s| s["extensions"]["store_page"] == want,
         )?;
-    }
-    println!("  the button follows the store's in-page moves");
-    // The button lies inside the address row, left of the tools, at the usual width and in a narrow window (the
-    // sidebar open), where the press below then clicks it.
-    let scale = run
-        .state()
-        .and_then(|s| s["ui"]["scale"].as_f64())
-        .unwrap_or(1.0);
-    for (lw, lh) in [(None, None), (Some(640.0), Some(480.0))] {
-        if let (Some(lw), Some(lh)) = (lw, lh) {
-            let (w, h) = ((lw * scale).round() as i64, (lh * scale).round() as i64);
-            run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
-            run.wait_for(&format!("the window at {w} x {h}"), WAIT_RESIZE, |s| {
-                let got = |i: usize| s["ui"]["window"][i].as_i64().unwrap_or(-100);
-                (got(0) - w).abs() <= 2 && (got(1) - h).abs() <= 2
-            })?;
+        if !want.is_null() {
+            run.script_until(
+                false,
+                &format!("the button's label after a move to {path}"),
+                STORE_BUTTON_JS,
+                Duration::from_secs(5),
+                |v| v[0] == "Add to Chrome",
+            )?;
         }
-        let s = run.wait_for("the Add button placed", WAIT_RESIZE, |s| {
-            let b = num4(&s["extensions"]["store_btn"]);
-            let bar_right = s["extensions"]["bar_right"].as_f64().unwrap_or(-1.0);
-            let tools = s["toolbar"]["ext_x"].as_f64().unwrap_or(-1.0);
-            s["extensions"]["store_add_shown"] == true
-                && b[2] >= 30.0
-                && b[3] >= 20.0
-                && b[0] >= 0.0
-                && b[0] + b[2] <= bar_right + 0.5
-                && b[0] + b[2] <= tools + 0.5
-        });
-        let s = s.map_err(|e| {
-            let s = run.state().unwrap_or_default();
-            format!(
-                "{e}: button {}, bar end {}, tools at {}, window {}",
-                s["extensions"]["store_btn"],
-                s["extensions"]["bar_right"],
-                s["toolbar"]["ext_x"],
-                s["ui"]["window"]
-            )
-        })?;
-        println!(
-            "  window {}: Add at {} inside the row (its end {}), the tools at {}",
-            s["ui"]["window"],
-            s["extensions"]["store_btn"],
-            s["extensions"]["bar_right"],
-            s["toolbar"]["ext_x"]
-        );
     }
-    run.cmd(json!({"do": "store-add"}))?;
-    let s = run.wait_for("the install prompt", Duration::from_secs(30), |s| {
-        !s["extensions"]["prompt"].is_null() || s["extensions"]["message"]["error"] == true
+    println!("  the id follows the store's in-page moves");
+    // Three quick clicks: one dialog, one fetch, and none reaches the page's own handler.
+    for _ in 0..3 {
+        click_store_button(&mut run)?;
+    }
+    let s = run.wait_for("the install dialog", Duration::from_secs(30), |s| {
+        let d = &s["extensions"]["dialog"];
+        d["mode"] == "prompt" || d["mode"] == "failed"
     })?;
-    let p = &s["extensions"]["prompt"];
-    if p.is_null() || s["extensions"]["open"] != true {
+    let x = &s["extensions"];
+    let d = &x["dialog"];
+    if d["mode"] != "prompt" {
+        return Err(format!("the install could not go on: {d}"));
+    }
+    if d["name"] != crate::ext::PROBE_NAME {
         return Err(format!(
-            "no prompt on the extensions page: {}",
-            s["extensions"]["message"]["text"]
+            "the dialog's name is not the probe's (its __MSG_ name filled in): {d}"
         ));
     }
-    let perms = p["permissions"].as_array().cloned().unwrap_or_default();
-    if p["signed"] != true || !perms.iter().any(|x| x.as_str() == Some("storage")) {
-        return Err(format!("the prompt is not the signed probe's: {p}"));
+    let warns = d["warnings"].as_array().cloned().unwrap_or_default();
+    if warns.first().and_then(Value::as_str)
+        != Some("Read and change all your data on all websites")
+    {
+        return Err(format!("the dialog's warnings are not Chrome's: {d}"));
+    }
+    if x["stages"] != 1 || x["open"] != false || x["dialog_drawn"] != true {
+        return Err(format!(
+            "not one dialog over the page (stages {}, extensions page {}, drawn {})",
+            x["stages"], x["open"], x["dialog_drawn"]
+        ));
+    }
+    let b = run.script(false, STORE_BUTTON_JS)?;
+    if b[1] != "0" {
+        return Err(format!("a click reached the store's own handler: {b}"));
     }
     println!(
-        "  Add opened the prompt: {} {} (signed), {} permission lines",
-        p["name"],
-        p["version"],
-        perms.len()
+        "  three clicks gave one dialog: {} {} ({} warning lines: {:?})",
+        d["name"],
+        d["version"],
+        warns.len(),
+        warns
     );
-    run.cmd(json!({"do": "ext-confirm", "yes": true}))?;
+    // The dialog holds the keys: Enter does not add (the person must press the button), Escape cancels (checked
+    // on the remove question below, so the install goes on here).
+    if s["extensions"]["dialog_focused"] != true {
+        return Err("the install dialog does not hold the keys".into());
+    }
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    std::thread::sleep(Duration::from_millis(500));
+    let s = run.state().unwrap_or_default();
+    if s["extensions"]["dialog"]["mode"] != "prompt"
+        || s["extensions"]["entries"]
+            .as_array()
+            .is_some_and(|e| !e.is_empty())
+    {
+        return Err(format!(
+            "Enter acted on the dialog: {}",
+            s["extensions"]["dialog"]
+        ));
+    }
+    println!("  the dialog holds the keys and Enter adds nothing");
+    // Add extension, through the dialog's own button.
+    run.cmd(json!({"do": "dialog-click", "yes": true}))?;
     let s = run.wait_for("the engine's copy", Duration::from_secs(30), |s| {
         let x = &s["extensions"];
         (x["entries"][0]["engine_id"].is_string() && x["busy"] == false)
@@ -452,18 +511,69 @@ pub fn store_add(ctx: &Ctx) -> Result<(), String> {
     if e["source"]["kind"] != "store" || e["signed"] != true || e["id"] != id.as_str() {
         return Err(format!("not the store install of {id}: {e}"));
     }
-    run.cmd(json!({"do": "ext-close"}))?;
+    if e["name"] != crate::ext::PROBE_NAME || e["pinned"] != true {
+        return Err(format!("not named and pinned as it should be: {e}"));
+    }
+    let s = run.wait_for("the added bubble", Duration::from_secs(10), |s| {
+        s["extensions"]["bubble"] == crate::ext::PROBE_NAME
+            && s["extensions"]["bubble_drawn"] == true
+    })?;
+    println!(
+        "  installed and pinned; the bubble says {} was added",
+        s["extensions"]["bubble"]
+    );
+    // The store's button now reads Remove; a click asks first and fetches nothing.
+    run.script_until(
+        false,
+        "the store's button reading Remove",
+        STORE_BUTTON_JS,
+        Duration::from_secs(10),
+        |v| v[0] == "Remove from Chrome",
+    )?;
+    // The bubble goes by itself.
+    run.wait_for("the bubble gone", Duration::from_secs(10), |s| {
+        s["extensions"]["bubble"].is_null()
+    })?;
+    click_store_button(&mut run)?;
+    let s = run.wait_for("the remove question", Duration::from_secs(15), |s| {
+        s["extensions"]["dialog"]["mode"] == "remove"
+    })?;
+    if s["extensions"]["stages"] != 1 {
+        return Err("the click on an installed extension fetched it again".into());
+    }
+    if s["extensions"]["dialog_focused"] != true {
+        return Err("the remove question does not hold the keys".into());
+    }
+    // Escape cancels it and keeps the extension.
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    let s = run.wait_for(
+        "the question cancelled by Escape",
+        Duration::from_secs(10),
+        |s| s["extensions"]["dialog"].is_null() && s["extensions"]["dialog_drawn"] == false,
+    )?;
+    if s["extensions"]["entries"].as_array().map_or(0, Vec::len) != 1 {
+        return Err("Escape removed the extension".into());
+    }
+    println!("  Escape cancels the dialog");
+    click_store_button(&mut run)?;
+    run.wait_for("the remove question again", Duration::from_secs(15), |s| {
+        s["extensions"]["dialog"]["mode"] == "remove"
+    })?;
+    // Cancel keeps it; the dialog goes and the page is live again.
+    run.cmd(json!({"do": "dialog-click", "yes": false}))?;
+    let s = run.wait_for("the dialog closed", Duration::from_secs(10), |s| {
+        s["extensions"]["dialog"].is_null() && s["extensions"]["dialog_drawn"] == false
+    })?;
+    if s["extensions"]["entries"].as_array().map_or(0, Vec::len) != 1 {
+        return Err("Cancel removed the extension".into());
+    }
+    println!("  the store's button reads Remove; its click asks first, and Cancel keeps it");
     let engine = e["engine_id"].as_str().unwrap_or_default().to_string();
     reload(ctx, &mut run, "1")?;
     has_mark(&mut run, &engine)?;
-    let s = run.wait_for("no Add on a plain page", Duration::from_secs(10), |s| {
-        s["extensions"]["store_add_shown"] == false
-    })?;
-    check_park(&s)?;
-    println!("  installed from the store page; a plain page has the mark and no Add");
+    println!("  a plain page has the content script's mark");
     run.quit()
 }
-
 /// `ext-disable-restart`.
 pub fn disable_restart(ctx: &Ctx) -> Result<(), String> {
     let ext = fixture()?;
@@ -560,7 +670,9 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "ext-action", "index": 0}))?;
     let s = run.wait_for("the popup", Duration::from_secs(30), |s| {
         let p = &s["extensions"]["popup"];
-        p["page"]["loaded"].as_u64().unwrap_or(0) >= 1 && !s["extensions"]["popup_probe"].is_null()
+        p["page"]["loaded"].as_u64().unwrap_or(0) >= 1
+            && !s["extensions"]["popup_probe"].is_null()
+            && p["fit"]["shown"] == true
     })?;
     let x = &s["extensions"];
     let want = format!("chrome-extension://{engine}/popup.html");
@@ -586,9 +698,10 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
         ));
     }
     let inside = px >= gx && py >= gy && px + pw <= gx + gw && py + ph <= gy + gh;
-    // Under the button: its top on the page's top edge (the button sits above it), its right edge on the
-    // button's (or pushed inside the page).
-    let under = py == gy.max(ay + ah) && (px + pw == (ax + aw).min(gx + gw) || px == gx);
+    // Under the button: its top on the page's top edge (the button sits above it), its left edge on the button's,
+    // or its right edge (near the window's right edge), or pushed inside the page (PR 17).
+    let under = py == gy.max(ay + ah)
+        && (px == ax || px + pw == (ax + aw).min(gx + gw) || px == gx || px + pw == gx + gw);
     if pw <= 0 || ph <= 0 || !inside || !under {
         return Err(format!(
             "the popup {pop} is not under the button {anchor} inside the page {page}"
@@ -596,6 +709,19 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     }
     check_park(&s)?;
     println!("  popup {pop} under the button {anchor}, inside the page {page}");
+    // It stays open with the pointer resting on the button (PR 14, Max's Bitwarden: the buttons were made anew
+    // when the popup opened, the new one under the pointer started its tooltip, and the tooltip's still closed
+    // the popup about 450 ms later), and it has content.
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = run.state().unwrap_or_default();
+    if s["extensions"]["popup"].is_null() || s["extensions"]["popup_probe"].is_null() {
+        return Err("the popup closed by itself after the click".into());
+    }
+    let text = run.script(true, "document.body.innerText.trim().length")?;
+    if text.as_u64().unwrap_or(0) == 0 {
+        return Err("the popup has no content".into());
+    }
+    println!("  1.5 s after the click it is still open, with {text} characters of content");
     let s = run.cmd(json!({"do": "popup-key", "key": "esc"}))?;
     let closed =
         |s: &Value| s["extensions"]["popup"].is_null() && s["extensions"]["popup_probe"].is_null();
@@ -608,6 +734,7 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "ext-action", "index": 0}))?;
     run.wait_for("the popup again", Duration::from_secs(30), |s| {
         !s["extensions"]["popup_probe"].is_null()
+            && s["extensions"]["popup"]["fit"]["shown"] == true
     })?;
     let s = run.cmd(json!({"do": "press", "key": "escape"}))?;
     if !closed(&s) {
@@ -622,6 +749,7 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "ext-action", "index": 0}))?;
     run.wait_for("the popup again", Duration::from_secs(30), |s| {
         !s["extensions"]["popup_probe"].is_null()
+            && s["extensions"]["popup"]["fit"]["shown"] == true
     })?;
     let s = run.cmd(json!({"do": "ext-action", "index": 0}))?;
     if !closed(&s) {
@@ -633,6 +761,311 @@ pub fn action_popup(ctx: &Ctx) -> Result<(), String> {
     }
     println!("  its button closes it again");
     run.quit()
+}
+
+/// Clicks the first toolbar button and checks that its popup opens, is still open 1.5 s later and has content.
+/// The answer is the popup's log (its opens and closes with their reasons). On a failure the log is in the error.
+fn popup_stays(run: &mut Run, what: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "ext-action", "index": 0}))?;
+    let opened = run.wait_for(
+        &format!("the popup ({what})"),
+        Duration::from_secs(30),
+        |s| {
+            let x = &s["extensions"];
+            !x["popup_probe"].is_null()
+                && x["popup"]["page"]["loaded"].as_u64().unwrap_or(0) >= 1
+                && x["popup"]["fit"]["shown"] == true
+        },
+    );
+    let opened = opened.map_err(|e| {
+        let log = run
+            .state()
+            .map(|s| s["extensions"]["popup_log"].clone())
+            .unwrap_or_default();
+        format!("{e}; the popup's log: {log}")
+    })?;
+    println!(
+        "  {what}: the popup opened at {}",
+        opened["extensions"]["popup"]["page"]["url"]
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = run.state().unwrap_or_default();
+    let log = s["extensions"]["popup_log"].clone();
+    if s["extensions"]["popup"].is_null() || s["extensions"]["popup_probe"].is_null() {
+        return Err(format!(
+            "{what}: the popup closed by itself after the click; its log: {log}"
+        ));
+    }
+    if s["extensions"]["popup_probe"]["visible"] == false {
+        return Err(format!("{what}: the popup's view is open but not shown"));
+    }
+    let text = run.script_until(
+        true,
+        "the popup's content",
+        "document.body ? document.body.innerText.trim().length : 0",
+        Duration::from_secs(10),
+        |v| v.as_u64().unwrap_or(0) > 0,
+    )?;
+    println!(
+        "  {what}: 1.5 s after the click it is still open, with {text} characters; log: {log}"
+    );
+    Ok(log)
+}
+
+/// `ext-upgrade-popup` (PR 16, Max's Bitwarden): an extension installed and pinned by an older build (`--old-exe`,
+/// else this one) on a profile, and the build under test started on that profile: its toolbar button opens the
+/// popup, which stays open with content. With `--store-id` the extension is the real store's (network, by hand).
+pub fn upgrade_popup(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let old = ctx.old_exe.clone().unwrap_or_else(|| ctx.exe.clone());
+    let mut flags: Vec<OsString> = Vec::new();
+    if ctx.store_id.is_some() {
+        flags.push("--ext-store-endpoint".into());
+        flags.push(fb_ext::store::UPDATE_ENDPOINT.into());
+    }
+    let url = format!("{}/ext-page", ctx.base);
+    let profile = tempfile::Builder::new()
+        .prefix("fb-e2e-")
+        .tempdir()
+        .map_err(|e| format!("a profile folder: {e}"))?;
+    let mut first = Run::start_exe(ctx, &old, &url, &flags, profile)?;
+    first.wait_for("the page (first build)", Duration::from_secs(45), |s| {
+        s["extensions"]["settle"] == "done" && s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    let e = match &ctx.store_id {
+        Some(id) => install_any(&mut first, id)?,
+        None => install(&mut first, &ext.path().to_string_lossy())?,
+    };
+    println!("  installed by {} ({})", old.display(), e["name"]);
+    if ctx.store_id.is_some() {
+        // A real extension may open its welcome tab after the install; it is part of the profile Max has.
+        let _ = first.wait_for("a welcome tab", Duration::from_secs(8), |s| {
+            s["tabs"].as_array().is_some_and(|t| t.len() > 1)
+        });
+    }
+    let s = first.wait_for("its button (first build)", Duration::from_secs(10), |s| {
+        s["extensions"]["buttons"]
+            .as_array()
+            .is_some_and(|b| b.len() == 1)
+    })?;
+    if s["extensions"]["entries"][0]["pinned"] != true {
+        return Err("the first build did not pin it".into());
+    }
+    first.quit()?;
+    let profile = first.take_profile()?;
+    drop(first);
+
+    // On a hidden desktop the build under test takes the keys for real, as on Max's screen.
+    if ctx.hidden_desktop {
+        flags.push("--e2e-focus".into());
+    }
+    let green = format!("{}/green", ctx.base);
+    let mut run = Run::start_on(ctx, &green, &flags, profile)?;
+    let s = run.wait_for("the page (this build)", Duration::from_secs(45), |s| {
+        s["extensions"]["settle"] == "done"
+            && s["title"] == "fb-e2e green"
+            && s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    check_park(&s)?;
+    let s = run.wait_for("its button (this build)", Duration::from_secs(10), |s| {
+        s["extensions"]["buttons"]
+            .as_array()
+            .is_some_and(|b| b.len() == 1)
+    })?;
+    println!(
+        "  this build: entry {}, button {}",
+        s["extensions"]["entries"][0], s["extensions"]["buttons"][0]
+    );
+    // The restored session's tabs come back too (a welcome tab of the first run): the green page is in front.
+    let s = run.state().unwrap_or_default();
+    println!(
+        "  this build's tabs: {}",
+        s["tabs"].as_array().map_or(0, Vec::len)
+    );
+    popup_stays(&mut run, "after the upgrade")?;
+    popup_drawn(&mut run)?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    // A second open is the same, with the pointer resting on the button first.
+    hover_then_click(&mut run)?;
+    run.quit()
+}
+
+/// Installs whatever `text` names through the extensions page (no check of the permissions), and waits until the
+/// engine has it. The answer is its entry.
+pub(crate) fn install_any(run: &mut Run, text: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "extensions"}))?;
+    run.cmd(json!({"do": "ext-install", "text": text}))?;
+    let s = run.wait_for("the install prompt", Duration::from_secs(90), |s| {
+        !s["extensions"]["prompt"].is_null() || s["extensions"]["message"]["error"] == true
+    })?;
+    if s["extensions"]["prompt"].is_null() {
+        return Err(format!("no prompt: {}", s["extensions"]["message"]["text"]));
+    }
+    run.cmd(json!({"do": "ext-confirm", "yes": true}))?;
+    let s = run.wait_for("the engine's copy", Duration::from_secs(60), |s| {
+        let x = &s["extensions"];
+        (x["entries"][0]["engine_id"].is_string() && x["busy"] == false)
+            || x["message"]["error"] == true
+    })?;
+    if s["extensions"]["message"]["error"] == true {
+        return Err(format!(
+            "the install failed: {}",
+            s["extensions"]["message"]["text"]
+        ));
+    }
+    run.cmd(json!({"do": "ext-close"}))?;
+    Ok(s["extensions"]["entries"][0].clone())
+}
+
+/// `ext-popup-focus` (PR 16, on a hidden desktop only): with the window taking the keys for real, as on Max's
+/// screen (`--e2e-focus`), a click on the toolbar button opens the popup, the popup takes the keys, and it stays
+/// open with content. A plain e2e run never moves the keys (its parked window must not be activated), so this is
+/// the only run that sees what the popup's focus does.
+pub fn popup_focus(ctx: &Ctx) -> Result<(), String> {
+    let ext = fixture()?;
+    let mut flags = vec![OsString::from("--e2e-focus")];
+    if ctx.store_id.is_some() {
+        flags.push("--ext-store-endpoint".into());
+        flags.push(fb_ext::store::UPDATE_ENDPOINT.into());
+    }
+    let mut run = start(ctx, &flags)?;
+    match &ctx.store_id {
+        Some(id) => {
+            install_any(&mut run, id)?;
+            // A real extension may open its welcome tab after the install: the click comes after it.
+            let _ = run.wait_for("a welcome tab", Duration::from_secs(8), |s| {
+                s["tabs"].as_array().is_some_and(|t| t.len() > 1)
+            });
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        None => {
+            install(&mut run, &ext.path().to_string_lossy())?;
+        }
+    }
+    run.wait_for("the extension's button", Duration::from_secs(10), |s| {
+        s["extensions"]["buttons"]
+            .as_array()
+            .is_some_and(|b| b.len() == 1)
+    })?;
+    // The front page is one strong colour, so the window's real pixels tell whether the popup is drawn over it.
+    let green = format!("{}/green", ctx.base);
+    run.script(false, &format!("location.href = {green:?}; 'going'"))?;
+    run.wait_for("the green page", Duration::from_secs(30), |s| {
+        s["title"] == "fb-e2e green" && s["loading"] != true
+    })?;
+    let page_focus = run.script(false, "document.hasFocus()")?;
+    println!("  before the click the page has the keys: {page_focus}");
+    popup_stays(&mut run, "with real focus")?;
+    popup_drawn(&mut run)?;
+    let focused = run.script(true, "document.hasFocus()")?;
+    if focused != true {
+        return Err(format!("the popup does not have the keys ({focused})"));
+    }
+    println!("  the popup has the keys");
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    hover_then_click(&mut run)?;
+    run.quit()
+}
+
+/// The open popup is really drawn: the window's pixels (`PrintWindow`, the views included) in the popup's box are
+/// not the green page's under it, for a whole second.
+fn popup_drawn(run: &mut Run) -> Result<(), String> {
+    let s = run.state().ok_or("no state")?;
+    let b = &s["extensions"]["popup_probe"]["bounds"];
+    let n = |v: &Value| i32::try_from(v.as_i64().unwrap_or(0)).unwrap_or(0);
+    let area = crate::frames::Area {
+        x: n(&b[0]),
+        y: n(&b[1]),
+        w: n(&b[2]),
+        h: n(&b[3]),
+        skip: (0, 0),
+    };
+    if area.w <= 0 || area.h <= 0 {
+        return Err(format!("the popup has no box: {b}"));
+    }
+    let rec = crate::frames::Recorder::start(run.hwnd()?, area, [0x1f, 0xa0, 0x40]);
+    std::thread::sleep(Duration::from_millis(1000));
+    let frames = rec.finish()?;
+    if frames.is_empty() {
+        return Err("no frame of the window was read".into());
+    }
+    let worst = frames.iter().map(|f| f.page_share).fold(0.0f64, f64::max);
+    println!(
+        "  the popup's box in {} frames of the window: at most {:.0} % the page's green",
+        frames.len(),
+        worst * 100.0
+    );
+    let children = fb_win::child_order::children(run.hwnd()?);
+    let order = fb_win::child_order::describe(&children);
+    println!("  the window's child windows, top first: {order}");
+    // The popup's window is above the page's in the z-order (PR 16): a compositor that draws child windows in
+    // their order (the CI's software renderer) shows the page over a popup that is under it.
+    // The runner is not DPI-aware, so the window boxes may come scaled: the page's window is the widest shown
+    // child, and its width against the page's box gives the scale.
+    let page = &s["probe"]["bounds"];
+    let page_at = children
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.visible)
+        .max_by_key(|(_, c)| c.rect.2)
+        .map(|(i, _)| i);
+    let scale = page_at.map_or(1.0, |i| {
+        f64::from(n(&page[2])) / f64::from(children[i].rect.2.max(1))
+    });
+    let near = |a: i32, want: i32| (f64::from(a) * scale - f64::from(want)).abs() <= 3.0 * scale;
+    let popup_at = children.iter().enumerate().position(|(i, c)| {
+        Some(i) != page_at && c.visible && near(c.rect.2, n(&b[2])) && near(c.rect.3, n(&b[3]))
+    });
+    match (popup_at, page_at) {
+        (Some(p), Some(g)) if p < g => {}
+        _ => {
+            return Err(format!(
+                "the popup's window is not above the page's (popup at {popup_at:?}, page at {page_at:?}); child \
+                 windows, top first: {order}"
+            ));
+        }
+    }
+    if worst > 0.5 {
+        return Err(format!(
+            "the popup is open but the page shows in its box ({:.0} % green, mean {:?}); child windows, top first: \
+             {order}",
+            worst * 100.0,
+            frames.last().map(|f| f.mean)
+        ));
+    }
+    Ok(())
+}
+
+/// The pointer rests on the button until its tooltip shows (as a person's does before a click), then the click:
+/// the popup opens and stays.
+fn hover_then_click(run: &mut Run) -> Result<(), String> {
+    run.cmd(json!({"do": "ext-hover", "index": 0}))?;
+    run.wait_for(
+        "the button's tooltip over the page",
+        Duration::from_secs(5),
+        |s| s["extensions"]["tip_over_page"] == true,
+    )?;
+    println!("  the pointer rested on the button: its tooltip shows over the page");
+    popup_stays(run, "after the tooltip")?;
+    popup_drawn(run)?;
+    // The pointer stays on the button after the click, past the tooltip's wait, as a person's does.
+    run.cmd(json!({"do": "ext-hover", "index": 0}))?;
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = run.state().unwrap_or_default();
+    let p = &s["extensions"]["popup"];
+    if p.is_null() || s["extensions"]["popup_probe"]["visible"] != true {
+        return Err(format!(
+            "the popup closed while the pointer rested on its button; log: {}",
+            s["extensions"]["popup_log"]
+        ));
+    }
+    if s["extensions"]["tip_over_page"] == true {
+        return Err("a tooltip showed over the open popup".into());
+    }
+    println!(
+        "  the pointer rests on the button after the click: the popup stays, no tooltip over it"
+    );
+    Ok(())
 }
 
 /// `ext-options-reinstall`.
@@ -665,6 +1098,22 @@ pub fn options_reinstall(ctx: &Ctx) -> Result<(), String> {
             && s["loading"] != true
     })?;
     println!("  Options opens {} in a new tab", s["url"]);
+
+    // Audit finding 8: the probe's manifest has no key, yet the engine's id is the folder id (a made key), so a
+    // new version keeps it, and the extension's saved data with it.
+    if engine != id {
+        return Err(format!(
+            "an unkeyed folder's engine id {engine} is not its folder id {id}"
+        ));
+    }
+    let kept = page_promise(
+        &mut run,
+        "chrome.storage.local.set({fbKeep: 'kept-1'}).then(() => 'set')",
+    )?;
+    if kept != "set" {
+        return Err(format!("the options page could not save: {kept}"));
+    }
+    println!("  the engine's id is the folder id ({id}); the options page saved a value");
 
     // The same folder again: the same id, one entry, the engine's copy replaced.
     let again = install(&mut run, &path)?;
@@ -707,5 +1156,58 @@ pub fn options_reinstall(ctx: &Ctx) -> Result<(), String> {
     reload(ctx, &mut run, "1")?;
     has_mark(&mut run, &engine)?;
     println!("  1.0.1 replaces 1.0.0, its folder goes and the new copy runs");
+
+    // The new version has the same engine id and still has what the old one saved.
+    if engine != id {
+        return Err(format!(
+            "1.0.1's engine id {engine} is not the folder id {id}"
+        ));
+    }
+    run.cmd(json!({"do": "ext-options", "index": 0}))?;
+    run.wait_for("the options page again", Duration::from_secs(30), |s| {
+        s["url"]
+            .as_str()
+            .is_some_and(|u| u.eq_ignore_ascii_case(&options))
+            && s["title"] == "fb-probe options"
+            && s["loading"] != true
+    })?;
+    let got = page_promise(
+        &mut run,
+        "chrome.storage.local.get('fbKeep').then(v => v.fbKeep || 'none')",
+    )?;
+    if got != "kept-1" {
+        return Err(format!(
+            "the value 1.0.0 saved is gone after the update to 1.0.1 (read {got})"
+        ));
+    }
+    let runs = page_promise(
+        &mut run,
+        "Promise.resolve(chrome.runtime.getManifest().version)",
+    )?;
+    if runs != "1.0.1" {
+        return Err(format!("the engine runs version {runs}, not 1.0.1"));
+    }
+    println!("  1.0.1 keeps the engine id and reads the value 1.0.0 saved");
     run.quit()
+}
+
+/// Runs the promise `js` in the page in front and waits for the text it settles with.
+fn page_promise(run: &mut Run, js: &str) -> Result<String, String> {
+    run.script(
+        false,
+        &format!(
+            "window.__fbP = undefined; ({js}).then(v => window.__fbP = String(v), e => window.__fbP = 'error: ' + e); 'started'"
+        ),
+    )?;
+    let t0 = Instant::now();
+    loop {
+        let v = run.script(false, "window.__fbP === undefined ? null : window.__fbP")?;
+        if let Some(t) = v.as_str() {
+            return Ok(t.to_string());
+        }
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("the page's promise did not settle: {js}"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

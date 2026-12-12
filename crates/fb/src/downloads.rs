@@ -30,43 +30,6 @@ pub const FALLBACK_NAME: &str = "download";
 /// The speed is measured over at least this long (ms).
 const SAMPLE_MS: i64 = 250;
 
-/// Windows' device names: a file may not be called this, with any extension or several (`NUL.tar.gz` is `NUL`
-/// up to Windows 10). The superscript digits count as digits there.
-const DEVICE_NAMES: &[&str] = &[
-    "CON",
-    "PRN",
-    "AUX",
-    "NUL",
-    "CONIN$",
-    "CONOUT$",
-    "COM0",
-    "COM1",
-    "COM2",
-    "COM3",
-    "COM4",
-    "COM5",
-    "COM6",
-    "COM7",
-    "COM8",
-    "COM9",
-    "COM\u{B9}",
-    "COM\u{B2}",
-    "COM\u{B3}",
-    "LPT0",
-    "LPT1",
-    "LPT2",
-    "LPT3",
-    "LPT4",
-    "LPT5",
-    "LPT6",
-    "LPT7",
-    "LPT8",
-    "LPT9",
-    "LPT\u{B9}",
-    "LPT\u{B2}",
-    "LPT\u{B3}",
-];
-
 /// The folder downloads go to: the person's Downloads folder (`known`, asked only outside a test), or under
 /// `--e2e` only the test profile's own folder, never a fallback (a test never writes to the real Downloads).
 pub fn downloads_folder_for(
@@ -105,11 +68,9 @@ pub fn clean_file_name(proposed: &str) -> String {
         return FALLBACK_NAME.to_string();
     }
     let (stem, ext) = split_ext(&name);
-    // Windows reads the name up to its first dot (spaces before the dot dropped) as the device.
-    let first = name.split('.').next().unwrap_or("");
-    let device = first.trim_end_matches(' ').to_ascii_uppercase();
     let mut stem = stem.to_string();
-    if DEVICE_NAMES.contains(&device.as_str()) {
+    // Windows reads the name up to its first dot (spaces before the dot dropped) as the device.
+    if fb_guard::is_device_name(&name) {
         stem = format!("_{stem}");
     }
     let ext: String = ext.chars().take(16).collect();
@@ -319,7 +280,13 @@ pub struct Downloads {
     open: bool,
     /// Counts the changes to what the window shows.
     generation: u64,
+    /// Rows whose file was not there when Open or Show in folder was pressed (this run only: a file put back
+    /// shows again after a restart).
+    gone: std::collections::HashSet<i64>,
 }
+
+/// What the list says of a finished download whose file is not there any more.
+pub const GONE_TEXT: &str = "Moved or deleted";
 
 impl Downloads {
     /// Downloads go to `folder`; None refuses them all. The store is asked for the list.
@@ -541,6 +508,7 @@ impl Downloads {
             return false;
         }
         let item = self.items.remove(index);
+        self.gone.remove(&item.id);
         self.ops
             .push(StoreOp::Write(Write::RemoveDownload(item.id)));
         self.changed();
@@ -557,6 +525,28 @@ impl Downloads {
     pub fn folder_target(&self, id: i64) -> Option<PathBuf> {
         let item = self.item(id)?;
         whole_path(&item.path).then(|| item.path.clone())
+    }
+
+    /// The row `id`'s file was not found at a press on Open or Show in folder: the row says so and offers only
+    /// Remove (audit 2026-12-07, finding 19: the press did nothing visible).
+    pub fn mark_gone(&mut self, id: i64) {
+        let done = self.item(id).is_some_and(|i| i.status == Status::Done);
+        if done && self.gone.insert(id) {
+            self.changed();
+        }
+    }
+
+    pub fn is_gone(&self, id: i64) -> bool {
+        self.gone.contains(&id)
+    }
+
+    /// What the list says under the row's name ([`status_text`], or [`GONE_TEXT`]).
+    pub fn text_of(&self, item: &Item) -> String {
+        if self.is_gone(item.id) {
+            GONE_TEXT.to_string()
+        } else {
+            status_text(item)
+        }
     }
 
     /// The app is ending: the downloads under way stop with it (the engine cancels them), so they are written
@@ -603,19 +593,29 @@ pub fn size_text(bytes: u64) -> String {
     if bytes < 1000 {
         return format!("{bytes} B");
     }
+    // Round to the shown precision first, then move up a unit when the
+    // rounded value reaches 1000 (audit 2026-12-07, finding 40: 999.6 KB
+    // showed as "1000 KB", 9.96 KB as "10.0 KB").
     let mut v = bytes as f64;
-    let mut unit = "B";
-    for u in UNITS {
-        v /= 1000.0;
-        unit = u;
-        if v < 1000.0 {
-            break;
+    let mut i = 0;
+    v /= 1000.0;
+    loop {
+        let shown = if v < 10.0 {
+            (v * 10.0).round() / 10.0
+        } else {
+            v.round()
+        };
+        if shown >= 1000.0 && i + 1 < UNITS.len() {
+            v /= 1000.0;
+            i += 1;
+            continue;
         }
-    }
-    if v < 10.0 {
-        format!("{v:.1} {unit}")
-    } else {
-        format!("{v:.0} {unit}")
+        let unit = UNITS[i];
+        return if shown < 10.0 {
+            format!("{shown:.1} {unit}")
+        } else {
+            format!("{shown:.0} {unit}")
+        };
     }
 }
 
@@ -992,5 +992,18 @@ mod tests {
         ] {
             assert_eq!(Status::of_word(&s.word()), s);
         }
+    }
+
+    /// Audit 2026-12-07, finding 40: a size that rounds up to the next
+    /// unit or past 10 shows as that, never "1000 KB" or "10.0 KB".
+    #[test]
+    fn sizes_at_a_unit_edge_round_into_the_next() {
+        assert_eq!(size_text(999_600), "1.0 MB");
+        assert_eq!(size_text(999_499), "999 KB");
+        assert_eq!(size_text(9_960), "10 KB");
+        assert_eq!(size_text(9_940), "9.9 KB");
+        assert_eq!(size_text(1_000), "1.0 KB");
+        assert_eq!(size_text(999_960_000), "1.0 GB");
+        assert_eq!(size_text(9_999_999_999_999_999), "10000 TB");
     }
 }

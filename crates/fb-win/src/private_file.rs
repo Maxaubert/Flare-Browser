@@ -98,8 +98,8 @@ mod win {
     use std::path::Path;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
+        SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
     };
     use windows_sys::Win32::Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce,
@@ -134,21 +134,8 @@ mod win {
     }
 
     fn sid_string(sid: PSID) -> Option<String> {
-        let mut text: *mut u16 = std::ptr::null_mut();
-        // SAFETY: `sid` points into a live ACL; `text` receives a LocalAlloc'd string.
-        if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 || text.is_null() {
-            return None;
-        }
-        let mut n = 0;
-        // SAFETY: `text` is NUL-terminated, as ConvertSidToStringSidW promises.
-        while unsafe { *text.add(n) } != 0 {
-            n += 1;
-        }
-        // SAFETY: `n` units were just walked.
-        let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, n) });
-        // SAFETY: freeing the string the call allocated, once.
-        unsafe { LocalFree(text.cast()) };
-        Some(s)
+        // SAFETY: `sid` points into a live ACL.
+        unsafe { crate::single_instance::sid_to_string(sid) }
     }
 
     pub fn access(path: &Path) -> io::Result<Access> {

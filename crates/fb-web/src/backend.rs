@@ -116,6 +116,25 @@ pub trait PageScripter {
 /// The window's [`PageScripter`].
 pub type PageScripts = Rc<dyn PageScripter>;
 
+/// The name of the isolated world the bridge's scripts run in (PR 14). The page's own scripts never see it.
+pub const BRIDGE_WORLD: &str = "fb-bridge";
+/// The function the bridge's world has to talk to the app: `fbBridge(text)` (a CDP binding in that world only, so a
+/// page's own scripts cannot call it).
+pub const BRIDGE_BINDING: &str = "fbBridge";
+
+/// A script the app puts into the documents of tabs' pages at some addresses, in an isolated world of its own
+/// ([`BRIDGE_WORLD`]), with [`BRIDGE_BINDING`] as its way to the app (PR 14: the Chrome Web Store's own button). Its
+/// calls come back as `WebEvent::Bridge`; the app answers with `WebBackend::bridge_reply`. Asked on the UI thread.
+pub trait PageBridger {
+    /// The script for the documents of a tab's page at `url`, or None. Asked at each navigation of the page's main
+    /// frame (to turn the binding on or off) and when a main-frame document's DOM is loaded, where it then runs once,
+    /// in the main frame only. It should still check `location` and `window.top` itself.
+    fn script(&self, url: &str) -> Option<String>;
+}
+
+/// The window's [`PageBridger`].
+pub type PageBridge = Rc<dyn PageBridger>;
+
 /// A move through the page's history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nav {
@@ -145,7 +164,8 @@ pub enum WebEvent {
         why: String,
         missing_runtime: bool,
     },
-    /// A navigation began (allowed ones only). `nav` is the browser's number for it; a redirect has its own.
+    /// A navigation began (allowed ones only), or one of its HTTP redirects. `nav` is the browser's number for it; a
+    /// redirect raises this again with the same number (WebView2's "Navigation events" page).
     Loading {
         tab: String,
         url: String,
@@ -286,11 +306,28 @@ pub enum WebEvent {
         id: u64,
         result: Result<String, String>,
     },
+    /// The bridge's script in the tab's page called the app ([`PageBridger`]): its text, and the script's world
+    /// (the DevTools execution context) an answer goes to.
+    Bridge {
+        tab: String,
+        context: i64,
+        payload: String,
+    },
     /// A DevTools Protocol call answered: the result's JSON, or why not. `id` is the caller's.
     Cdp {
         tab: String,
         id: u64,
         result: Result<String, String>,
+    },
+    /// An overlay view's document says how big it wants to be (PR 17, [`crate::sizer`]): its preferred content size
+    /// in CSS pixels, as Chrome sizes an action popup, and the device pixels per CSS pixel it lays out at
+    /// (`devicePixelRatio`, in thousandths). Measured by the app's own script; the numbers are still the page's
+    /// layout, so the app clamps them.
+    ContentSize {
+        tab: String,
+        w: u32,
+        h: u32,
+        dpr_milli: u32,
     },
     /// Something the diagnostics log keeps about a page or the browser (rule 247): sites and fixed words only,
     /// sanitised here in `fb-web`, so no address leaves it for the log.
@@ -447,10 +484,6 @@ impl WebNote {
         self.detail
     }
 
-    pub fn by_user(&self) -> Option<bool> {
-        self.user
-    }
-
     pub fn reason(&self) -> Option<&'static str> {
         self.reason
     }
@@ -492,6 +525,8 @@ impl WebEvent {
             WebEvent::Gone { .. } => "Gone",
             WebEvent::Script { .. } => "Script",
             WebEvent::Cdp { .. } => "Cdp",
+            WebEvent::Bridge { .. } => "Bridge",
+            WebEvent::ContentSize { .. } => "ContentSize",
             WebEvent::Note { .. } => "Note",
             WebEvent::Extension { .. } => "Extension",
             WebEvent::Extensions(_) => "Extensions",
@@ -671,13 +706,31 @@ pub trait WebBackend {
     fn set_request_filter(&mut self, filter: Option<RequestFilter>);
     /// Where a tab's page asks for the script of each address it goes to (set before the first view).
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>);
+    /// Where a tab's page asks for the bridge's script of each address it goes to (set before the first view).
+    fn set_page_bridge(&mut self, bridge: Option<PageBridge>);
+    /// Runs `js` in the bridge's world of the tab's page, in the context a `WebEvent::Bridge` named (never the
+    /// person's gesture). A context that has gone (the page moved on) is let go quietly.
+    fn bridge_reply(&mut self, tab: &str, context: i64, js: &str);
     /// Calls a DevTools Protocol method of the tab's page (no debugging port is opened: the call goes
     /// through the controller). `params` is a JSON object; the answer is a `WebEvent::Cdp` with the
     /// caller's `id`, posted from the browser's completion and never waited for. A tab with no view
     /// answers at once with an error.
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str);
     /// Sets the browser's own zoom of the tab's page.
-    fn set_zoom(&mut self, tab: &str, factor: f64);
+    fn set_zoom(&mut self, tab: &str, factor: f64) {
+        self.set_view_zoom(&Slot::page(tab), factor);
+    }
+    /// Sets the browser's own zoom of the view in `slot` (PR 17: a toolbar popup taller than the page area is
+    /// zoomed out to fit, so nothing of it is cut).
+    fn set_view_zoom(&mut self, slot: &Slot, factor: f64);
+    /// Rounds the corners of the overlay view in `slot` to `radius` device pixels (a window region on the view's own
+    /// window, that follows its box; 0: square again). PR 17: the toolbar popup's frame. A page view stays square.
+    fn set_view_corners(&mut self, _slot: &Slot, _radius: f64) {}
+    /// The rounded region the view in `slot` has now, `[left, top, right, bottom]` in its window's pixels (the e2e
+    /// reads it). None: no region, or no window known.
+    fn view_region(&self, _slot: &Slot) -> Option<[i32; 4]> {
+        None
+    }
     /// Runs a script in the page; answered by `WebEvent::Script`. The app's own scripts only, never
     /// text from a page or a caller (the e2e hook reads facts of the page with it).
     fn run_script(&mut self, tab: &str, id: u64, js: &str) {
@@ -806,7 +859,6 @@ mod tests {
         assert_eq!(n.site(), "bank.example");
         assert_eq!(n.from(), "shop.example");
         assert_eq!(n.word(), "cert-expired");
-        assert_eq!(n.by_user(), Some(true));
         let all = format!("{n:?}");
         for secret in ["token", "abc", "acct", "alice", "pw", "cart", "item", "444"] {
             assert!(!all.contains(secret), "{secret} in {all}");

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::backend::{
     ControllerProbe, DownloadControl, ExtChange, FindAsk, KeyFilter, LoadedExtension, Nav,
-    PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
+    PageBridge, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
 };
 use crate::url::PhysRect;
 
@@ -59,6 +59,8 @@ pub enum Call {
     Zoom(String, f64),
     /// A DevTools Protocol call: tab, id, method and params.
     Cdp(String, u64, String, String),
+    /// An answer to the bridge's script: tab, context and the script.
+    BridgeReply(String, i64, String),
     /// A view was asked for in a slot that is not a tab's page (an overlay).
     OpenView {
         slot: Slot,
@@ -69,6 +71,10 @@ pub enum Call {
     ViewBounds(Slot, PhysRect),
     ViewVisible(Slot, bool),
     CloseView(Slot),
+    /// `set_view_zoom` of an overlay (a page's is `Zoom`).
+    ViewZoom(Slot, f64),
+    /// `set_view_corners`: the slot and the radius.
+    ViewCorners(Slot, f64),
 }
 
 /// How a test plays the page's DevTools: method and params in, the answer out.
@@ -84,6 +90,10 @@ pub struct FakeView {
     pub suspended: bool,
     /// Behind the front tab (`set_background`): its memory target is Low.
     pub background: bool,
+    /// The zoom asked for (`set_view_zoom`), kept as the host keeps it, also before the view is live.
+    pub zoom: f64,
+    /// The radius of its rounded corners (`set_view_corners`); 0: square.
+    pub corners: f64,
 }
 
 /// What a test sees of the fake from outside (the window owns the fake itself).
@@ -101,6 +111,8 @@ pub struct FakeState {
     /// The request filter and the page scripts the window handed over (a test asks them as the engine would).
     pub requests: Option<RequestFilter>,
     pub page_scripts: Option<PageScripts>,
+    /// The page bridge the window handed over (PR 14).
+    pub bridge: Option<PageBridge>,
     /// Answers a DevTools call at once with this (else the call stays unanswered, like a hung page).
     pub cdp: Option<CdpResponder>,
     /// Answers `add_extension` at once with this when a view exists (else the call stays unanswered). With no
@@ -136,6 +148,11 @@ impl FakeWeb {
 
     pub fn calls(&self) -> Vec<Call> {
         self.state.borrow().calls.clone()
+    }
+
+    /// The page bridge the window handed over (PR 14).
+    pub fn bridge(&self) -> Option<PageBridge> {
+        self.state.borrow().bridge.clone()
     }
 
     /// The view of `slot`, as the fake holds it.
@@ -205,6 +222,8 @@ impl WebBackend for FakeWeb {
                 visible,
                 suspended: false,
                 background: slot.is_page() && !visible,
+                zoom: 1.0,
+                corners: 0.0,
             },
         );
         drop(s);
@@ -391,6 +410,17 @@ impl WebBackend for FakeWeb {
         self.state.borrow_mut().page_scripts = scripts;
     }
 
+    fn set_page_bridge(&mut self, bridge: Option<PageBridge>) {
+        self.state.borrow_mut().bridge = bridge;
+    }
+
+    fn bridge_reply(&mut self, tab: &str, context: i64, js: &str) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::BridgeReply(tab.into(), context, js.into()));
+    }
+
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
         let answer = {
             let mut s = self.state.borrow_mut();
@@ -411,11 +441,24 @@ impl WebBackend for FakeWeb {
         }
     }
 
-    fn set_zoom(&mut self, tab: &str, factor: f64) {
-        self.state
-            .borrow_mut()
-            .calls
-            .push(Call::Zoom(tab.into(), factor));
+    fn set_view_zoom(&mut self, slot: &Slot, factor: f64) {
+        let mut s = self.state.borrow_mut();
+        if let Some(v) = s.views.get_mut(slot) {
+            v.zoom = factor;
+        }
+        s.calls.push(if slot.is_page() {
+            Call::Zoom(slot.owner.clone(), factor)
+        } else {
+            Call::ViewZoom(slot.clone(), factor)
+        });
+    }
+
+    fn set_view_corners(&mut self, slot: &Slot, radius: f64) {
+        let mut s = self.state.borrow_mut();
+        if let Some(v) = s.views.get_mut(slot) {
+            v.corners = radius;
+        }
+        s.calls.push(Call::ViewCorners(slot.clone(), radius));
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {

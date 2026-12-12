@@ -44,7 +44,15 @@ pub(crate) const FIXTURE: &[(&str, &str)] = &[
         "options.html",
         include_str!("../fixtures/ext-probe/options.html"),
     ),
+    // Its name is `__MSG_extName__`, filled in from here (PR 14).
+    (
+        "_locales/en/messages.json",
+        include_str!("../fixtures/ext-probe/_locales/en/messages.json"),
+    ),
 ];
+
+/// The probe's name once its `__MSG_extName__` is filled in.
+pub(crate) const PROBE_NAME: &str = "fb ext probe";
 
 pub(crate) const PAGE_TITLE: &str = "fb-e2e ext page";
 const POPUP_DONE: &str = "fb-probe popup done";
@@ -56,8 +64,12 @@ pub(crate) fn fixture() -> Result<tempfile::TempDir, String> {
         .tempdir()
         .map_err(|e| format!("a folder for the probe extension: {e}"))?;
     for (name, text) in FIXTURE {
-        std::fs::write(dir.path().join(name), text)
-            .map_err(|e| format!("the probe extension's {name}: {e}"))?;
+        let path = dir.path().join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("the probe extension's {name}: {e}"))?;
+        }
+        std::fs::write(path, text).map_err(|e| format!("the probe extension's {name}: {e}"))?;
     }
     Ok(dir)
 }

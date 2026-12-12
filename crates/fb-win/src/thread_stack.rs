@@ -17,10 +17,12 @@ use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
     GetModuleFileNameW, GetModuleHandleExW,
 };
+#[cfg(test)]
 use windows_sys::Win32::System::Threading::{
-    GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT,
-    THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME,
+    GetCurrentThreadId, OpenThread, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION,
+    THREAD_SUSPEND_RESUME,
 };
+use windows_sys::Win32::System::Threading::{ResumeThread, SuspendThread};
 
 /// `CONTEXT_FULL` for x86-64 (`CONTEXT_AMD64 | CONTROL | INTEGER | FLOATING_POINT`).
 const CONTEXT_FULL_AMD64: u32 = 0x10000B;
@@ -120,6 +122,7 @@ impl Drop for ResumeGuard<'_> {
 
 impl ThreadSampler {
     /// A sampler for the thread that calls this (sample it from ANOTHER thread, never itself).
+    #[cfg(test)]
     pub fn for_current_thread() -> Result<Self, String> {
         // SAFETY: plain Win32 calls with valid arguments.
         let handle = unsafe {

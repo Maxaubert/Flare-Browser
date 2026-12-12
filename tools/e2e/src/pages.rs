@@ -34,15 +34,15 @@ const SETTLE: Duration = Duration::from_secs(3);
 
 /// What a shot found: the page area's ink (per thousand), its colours and its hash, and the app's state then.
 #[derive(Clone, Debug, Default)]
-struct Shot {
+pub(crate) struct Shot {
     ink: u64,
     colours: u64,
     hash: u64,
-    state: Value,
+    pub(crate) state: Value,
 }
 
 /// Where the shots go: `--shots`, or the run's profile.
-fn shots_dir(ctx: &Ctx, run: &Run) -> Result<PathBuf, String> {
+pub(crate) fn shots_dir(ctx: &Ctx, run: &Run) -> Result<PathBuf, String> {
     let dir = ctx
         .shots
         .clone()
@@ -55,7 +55,7 @@ fn shots_dir(ctx: &Ctx, run: &Run) -> Result<PathBuf, String> {
 /// Writes the window as `<name>.png` once the page's entrance has settled (the shot is taken again until the page
 /// in front is fully opaque; `whole` shots, of the sidebar, need no page) and checks it: `area` names the count to
 /// hold to [`MIN_COLOURS`] (`page_colours`: the page area alone; `colours`: the whole window).
-fn shot(
+pub(crate) fn shot(
     run: &mut Run,
     dir: &std::path::Path,
     name: &str,
@@ -128,7 +128,8 @@ fn page(
 ) -> Result<Shot, String> {
     run.cmd(open)?;
     run.wait_for(&format!("the {name} page"), WAIT, |s| {
-        is_open(s) && s["overlay"]["phase"] == "still"
+        // Its own tab (2026-12-12): nothing of a web page to cover.
+        is_open(s) && s["overlay"]["phase"] == "live"
     })?;
     let got = shot(run, dir, name, "page_colours", false)?;
     run.cmd(close)?;
@@ -157,7 +158,7 @@ fn all_pages(run: &mut Run, dir: &std::path::Path, prefix: &str) -> Result<Vec<S
         &format!("{prefix}-downloads"),
         json!({"do": "downloads"}),
         |s| s["downloads"]["open"] == true,
-        json!({"do": "downloads"}),
+        json!({"do": "key", "key": "ctrl+w"}),
     )?;
     let shield = page(
         run,

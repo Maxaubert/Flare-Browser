@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-labelledby="title">
+  <title id="title">Line thinking face</title>
+  <rect width="24" height="24" rx="6" fill="#a98bff"/>
+  <g fill="#170f2b"><circle cx="8.5" cy="10" r="1.5"/><circle cx="16.5" cy="10" r="1.5"/></g>
+  <g fill="none" stroke="#170f2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6.5l3 .5M14 5h4M10 16q2.5-1.5 5-.5"/></g>
+</svg>

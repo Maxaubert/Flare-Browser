@@ -10,7 +10,6 @@
 //! Install by store id is on in a normal run (Max's yes, 2026-12-05). The store's terms for a browser that is not
 //! Chrome were not checked (spec section 14).
 
-use std::io::Read;
 use std::time::Duration;
 
 /// The store's update endpoint.
@@ -175,15 +174,11 @@ pub fn download(url: &str, max: u64, https_only: bool) -> Result<Vec<u8>, String
     if status != 200 {
         return Err(format!("the store answered {status}"));
     }
-    let mut bytes = Vec::new();
-    resp.into_body()
-        .into_reader()
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("the download broke off: {}", e.kind()))?;
-    if bytes.len() as u64 > max {
-        return Err(format!("the download is over {max} bytes"));
-    }
+    let bytes =
+        fb_guard::read_capped(resp.into_body().into_reader(), max).map_err(|e| match e {
+            fb_guard::Capped::TooLarge => format!("the download is over {max} bytes"),
+            fb_guard::Capped::Io(e) => format!("the download broke off: {}", e.kind()),
+        })?;
     if bytes.is_empty() {
         return Err("the store has no such extension".into());
     }

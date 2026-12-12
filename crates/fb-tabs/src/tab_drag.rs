@@ -5,8 +5,6 @@ use crate::tab_drop::{Lane, drop_slot};
 
 /// The pointer must travel this far before a press becomes a carry.
 pub const DRAG_SLOP: f64 = 4.0;
-/// How long the other tabs take to slide into the gap, in milliseconds.
-pub const CARRY_SLIDE_MS: u32 = 150;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {

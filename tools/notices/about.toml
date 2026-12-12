@@ -1,0 +1,23 @@
+# cargo-about's config for THIRD-PARTY-CRATES.md: the licences of the crates built into FlareBrowser.exe (the `fb`
+# package's normal dependencies on the Windows target; no build or dev dependencies, no workspace crate).
+# Regenerate with tools/notices/gen-notices.ps1. The accepted list matches deny.toml's.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "MPL-2.0",
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# The workspace's own crates are proprietary and unpublished.
+[private]
+ignore = true
