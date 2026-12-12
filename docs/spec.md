@@ -232,7 +232,9 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   text, scroll) while the person is on another tab. The address field shows the page's name ("Settings"); Back,
   Forward and Reload are off. An address entered there (or a bookmark, a history row, Claude's `navigate`) turns the
   tab into a web tab in its place. Closing the tab (Ctrl+W, its row's X, the page's own close or Escape on it) closes
-  the page and fronts the tab it was opened from. Page tabs are saved in the session as `fb:settings`,
+  the page and fronts the tab it was opened from, or the tab it was last switched to from (review, 2026-12-12). A
+  pinned page tab that becomes a web tab keeps its place among the pinned tabs. A page tab never sleeps (the tab
+  menu's Keep awake sets no mark), and a find bar left open on a web tab hides while a page tab is in front. Page tabs are saved in the session as `fb:settings`,
   `fb:history` and `fb:downloads` (never handed to the engine; an older build drops them) and come back, one per page;
   they are not kept for Ctrl+Shift+T. The ad blocking section is about the web tab used last; its site switch reloads
   that tab behind. An extension's toolbar popup does not open while a page tab is in front. Menus, popovers,

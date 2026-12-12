@@ -1349,7 +1349,11 @@ impl Shell {
                 || (internal.is_some() && self.overlay_open()),
             can_star: star.is_some() && self.lib.bookmarks().is_some(),
             starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
-            find: self.find.clone(),
+            // A page tab has no find: the bar left open on a web tab hides while it is in front (review, 2026-12-12).
+            find: FindBar {
+                open: self.find.open && self.internal_page().is_none(),
+                ..self.find.clone()
+            },
             downloads_open: self.downloads.is_open(),
             downloads_mark: self.downloads.mark(),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
@@ -1610,6 +1614,10 @@ impl Shell {
         // A page tab has no view: its page shows in the page area, live (nothing to cover), and the find bar has
         // nothing to search in it.
         if let Some(page) = self.app_page_of(&now) {
+            // Its close goes back to the tab it came from, however it came to the front (review, 2026-12-12).
+            if let Some(b) = before {
+                self.app_tabs.came_from(&now, b);
+            }
             self.show_page(self.section_of(page));
             self.air.asked = None;
             self.air.drawn = None;
@@ -2159,11 +2167,16 @@ impl Shell {
     fn page_tab_goes(&mut self, id: &str, url: &str) {
         let front = self.active() == Some(id);
         let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
+        let at = self.tabs.index_of(id);
         let new = self.new_tab(url, Place::After(id.to_string()), front);
         self.app_tabs.forget(id);
         self.tabs.close(id);
         if pinned {
+            // Pinning puts it at the end of the pinned group: it goes back to the page tab's place among them.
             self.tabs.set_pinned(&new, true);
+            if let Some(at) = at {
+                self.tabs.reorder(&new, at);
+            }
         }
         if self.menu.as_deref() == Some(id) {
             self.close_menu();
@@ -3563,7 +3576,8 @@ impl Shell {
 
     /// The tab menu's "Keep awake": the tab never sleeps (a suspended one wakes), or may sleep again.
     pub fn toggle_keep_awake(&mut self, id: &str) {
-        if self.tabs.get(id).is_none() {
+        // A page tab never sleeps: no mark on its row (review, 2026-12-12).
+        if self.tabs.get(id).is_none() || self.app_page_of(id).is_some() {
             return;
         }
         if self.keep_awake.remove(id) {
@@ -5418,6 +5432,39 @@ mod tests {
         assert!(s.close_history().is_empty());
     }
 
+    /// Review, 2026-12-12: a page tab fronted by a click on its row (not by its button) closes back to the tab the
+    /// click came from, not to the tab it was first opened from.
+    #[test]
+    fn a_page_tab_closes_back_to_the_tab_it_was_last_fronted_from() {
+        let (mut s, _fake, seen) = three();
+        drain(&mut s, &seen);
+        s.pick("t1");
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        s.pick("t3");
+        s.pick(&tab);
+        assert_eq!(s.close_settings(), vec![UiAct::FocusPage]);
+        assert_eq!(s.active(), Some("t3"));
+    }
+
+    /// Review, 2026-12-12: the tab menu's Keep awake on a page tab sets no mark (a page tab never sleeps), and the
+    /// find bar left open on a web tab hides while a page tab is in front.
+    #[test]
+    fn a_page_tab_has_no_keep_awake_mark_and_no_find_bar() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.open_find();
+        assert!(s.view().find.open);
+        s.toggle_history();
+        let tab = s.app_tab(AppPage::History).unwrap().to_string();
+        assert!(!s.view().find.open, "no find bar on a page tab");
+        s.toggle_keep_awake(&tab);
+        assert!(!s.view().rows[1].keep_awake);
+        s.pick("t1");
+        assert!(s.view().find.open, "the web tab's find bar is back");
+    }
+
     #[test]
     fn the_last_tab_being_a_page_tab_closes_to_a_fresh_one() {
         let (mut s, _fake, seen) = shell();
@@ -5457,6 +5504,24 @@ mod tests {
         assert_eq!(s.internal_page(), None);
         assert!(visible(&fake, &now));
         assert_eq!(s.page().url, "http://127.0.0.1:1/b");
+    }
+
+    /// Review, 2026-12-12: a pinned page tab before another pinned tab keeps its place when it becomes a web tab.
+    #[test]
+    fn a_pinned_page_tab_becomes_a_web_tab_in_its_own_place() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        s.toggle_pin(&tab);
+        s.toggle_pin("t1");
+        assert_eq!(order(&s), [tab.as_str(), "t1"]);
+        s.pick(&tab);
+        assert!(s.submit_address("http://127.0.0.1:1/b"));
+        let now = s.active().unwrap().to_string();
+        assert_eq!(order(&s), [now.as_str(), "t1"]);
+        assert!(s.tabs().get(&now).unwrap().pinned);
     }
 
     #[test]

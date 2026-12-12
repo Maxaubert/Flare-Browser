@@ -93,6 +93,17 @@ impl<K: Copy + Eq> AppTabs<K> {
         }
     }
 
+    /// The page tab `id` came to the front from the tab `from` (a click on its row, Ctrl+Tab, a close that landed
+    /// on it): its close goes back there. Nothing for a web tab or when `from` is `id`.
+    pub fn came_from(&mut self, id: &str, from: &str) {
+        if id == from {
+            return;
+        }
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.opener = Some(from.to_string());
+        }
+    }
+
     /// Takes the tab `id` (already in the list) as the page `kind`'s, as a saved session brings it back. A second
     /// tab for a kind that has one is refused (false): one tab per page.
     pub fn adopt(&mut self, id: &str, kind: K) -> bool {
