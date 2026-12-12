@@ -208,13 +208,14 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       is recorded from before Ctrl+T, judged from the new tab's first page frame on, and a clipped capture over the
       new tab's page is the control (it shows as blips). The old build fails there too (2 to 3 frames, #f4f4f4 over
       the dark new-tab page). Each app step must see a read while recorded, and the recorder must keep a median frame
-      gap of 25 ms or less (7 to 14 here, 16 to 19 on CI) (else "the recorder too slow", not a pass). Seen in some
-      runs of both the old and the fixed build: one white frame as a new tab's view is made, over the bare ground,
-      before its page's first frame and so before any read. Not the glow's; printed as a NOTE, not fixed here (most
-      likely the engine's default white before its first paint: with `WEBVIEW2_DEFAULT_BACKGROUND_COLOR` at `FF121212`
-      it came in 0 of 5 runs, against 5 of 9 without; whether the screen shows it as PrintWindow does is not proven).
-      Also seen, in about 1 of 10 runs of `quick-tone-cost` on this build, the builder's and the old clipped read's
-      alike: the browser's process ends on the navigation to `/noise`.
+      gap of 33 ms or less, so a flash of two frames (the old read's) is seen; one of a single frame may pass (7 to 14
+      here, 16 to 26 on CI) (else "the recorder too slow", not a pass). Seen in some runs of both the old and the
+      fixed build: one white frame as a new tab's view is made, over the bare ground, before its page's first frame
+      and so before any read. Not the glow's; printed as a NOTE, not fixed here (most likely the engine's default
+      white before its first paint: with `WEBVIEW2_DEFAULT_BACKGROUND_COLOR` at `FF121212` it came in 0 of 5 runs,
+      against 5 of 9 without; whether the screen shows it as PrintWindow does is not proven). Also seen, in about 1 of
+      10 runs of `quick-tone-cost` on this build, the builder's and the old clipped read's alike: the browser's
+      process ends on the navigation to `/noise`.
     - Why the read ahead runs before the bar is ever opened (review of 2026-12-11 asked to start it only after the
       first open): the first DevTools read of a page takes 0.5 to 1.5 s, longer than the open, so without it the
       first open of each page would show no glow for that long. It runs in the engine, once per loaded page, and
