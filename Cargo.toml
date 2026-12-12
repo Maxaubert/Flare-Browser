@@ -57,6 +57,9 @@ sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
 png = "=0.18.1"
+# JPEG bytes from the engine (the quick bar's page colour, quick_tone.rs) decoded on a worker. The version Slint
+# already pulls in (through image), so no new code ships.
+zune-jpeg = "=0.5.15"
 # A card's markdown read as Slint's StyledText reads it (fb card_body: no link, tag or image the card did not mean).
 # The version Slint already pulls in, default features off as Slint has it.
 pulldown-cmark = { version = "=0.13.6", default-features = false }

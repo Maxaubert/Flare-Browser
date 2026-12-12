@@ -25,6 +25,7 @@ mod pages;
 mod pages_nav;
 mod popup_size;
 mod quick;
+mod quick_flicker;
 mod quick_keys;
 mod server;
 mod session;
@@ -188,6 +189,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("quick-face-look", quick::face_look, Needs::Nothing),
     ("quick-bar", quick::bar, Needs::Nothing),
     ("quick-glow", quick::glow, Needs::Nothing),
+    ("quick-flicker", quick_flicker::flicker, Needs::Nothing),
+    ("quick-tone-cost", quick_flicker::cost, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-pick", quick::pick, Needs::Nothing),
     ("quick-card", quick::card, Needs::Nothing),

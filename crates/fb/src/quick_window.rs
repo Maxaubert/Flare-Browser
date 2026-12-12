@@ -253,6 +253,10 @@ pub struct QuickWin {
     pub shown: bool,
     pub motion: Motion,
     motion_timer: slint::Timer,
+    /// The open's last motion step, and the longest wait between two of its steps (ms), for the e2e: a read's answer
+    /// handled on this thread must not hold up a frame of the motion.
+    step_at: Option<Instant>,
+    step_gap_ms: f64,
     /// How far the open is (0 to 1), as last drawn.
     pub t: f32,
     /// The pinch and the label's beat, as last drawn.
@@ -318,6 +322,8 @@ impl QuickWin {
             shown: false,
             motion: Motion::Still,
             motion_timer: slint::Timer::default(),
+            step_at: None,
+            step_gap_ms: 0.0,
             t: 0.0,
             pinch: 0.0,
             said: 0.0,
@@ -1091,6 +1097,7 @@ impl Ctl {
             let now = Instant::now();
             let back = OPEN_FOR.mul_f32(from);
             self.qwin.motion = Motion::Opening(now.checked_sub(back).unwrap_or(now));
+            (self.qwin.step_at, self.qwin.step_gap_ms) = (Some(now), 0.0);
             self.set_look(from);
         } else {
             self.qwin.motion = Motion::Still;
@@ -1188,6 +1195,10 @@ impl Ctl {
                     self.set_dim_alpha(dim_at(t, fb_win::dim_window::DIM_ALPHA));
                 }
                 self.present_quick();
+                if let Some(last) = self.qwin.step_at.replace(now) {
+                    let gap = now.saturating_duration_since(last).as_secs_f64() * 1000.0;
+                    self.qwin.step_gap_ms = self.qwin.step_gap_ms.max(gap);
+                }
                 if t >= 1.0 {
                     self.qwin.motion = Motion::Still;
                     self.qwin.motion_timer.stop();
@@ -1609,6 +1620,7 @@ impl Ctl {
             "reopens": self.qwin.reopens,
             "presents_open": self.qwin.presents_open,
             "present_ms": (self.qwin.present_ms * 100.0).round() / 100.0,
+            "open_step_gap_ms": (self.qwin.step_gap_ms * 10.0).round() / 10.0,
             "present_error": self.qwin.present_error,
             "dims": self.qwin.dims,
             "dim_alpha": self.qwin.dim_alpha,
