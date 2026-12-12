@@ -128,7 +128,8 @@ fn page(
 ) -> Result<Shot, String> {
     run.cmd(open)?;
     run.wait_for(&format!("the {name} page"), WAIT, |s| {
-        is_open(s) && s["overlay"]["phase"] == "still"
+        // Its own tab (2026-12-12): nothing of a web page to cover.
+        is_open(s) && s["overlay"]["phase"] == "live"
     })?;
     let got = shot(run, dir, name, "page_colours", false)?;
     run.cmd(close)?;
@@ -157,7 +158,7 @@ fn all_pages(run: &mut Run, dir: &std::path::Path, prefix: &str) -> Result<Vec<S
         &format!("{prefix}-downloads"),
         json!({"do": "downloads"}),
         |s| s["downloads"]["open"] == true,
-        json!({"do": "downloads"}),
+        json!({"do": "key", "key": "ctrl+w"}),
     )?;
     let shield = page(
         run,

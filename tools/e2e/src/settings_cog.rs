@@ -4,11 +4,12 @@
 //! ... also where the terminal sits ... should be one icon in the terminal top row ... that icon should show a list
 //! on hover with those options", and "detach included").
 //!
-//! - `settings-cog`: a click on the title bar's cog opens the settings page; its sections (General, Terminal,
-//!   Extensions, Ad blocking) each show by a click on the section's name; a click on the cog closes any of them, and
-//!   opens the page again at the section shown last.
-//!   The old ways in still work: the `shield` and `extensions` commands (the pages' deep links) open their
-//!   sections, and Ctrl+, closes from there. A narrow window puts the sections in a row across the top.
+//! - `settings-cog`: a click on the title bar's cog opens the settings page in a tab of its own (Max, 2026-12-12:
+//!   "also settings and other different things should open as tabs when you click them"); its sections (General,
+//!   Terminal, Extensions, Ad blocking) each show by a click on the section's name, in the same tab. The cog again
+//!   keeps the tab; from the page's tab it switches back to the settings tab at the section shown last. Ctrl+W
+//!   closes the tab. The old ways in still work: the `shield` and `extensions` commands (the pages' deep links)
+//!   open their sections in the settings tab. A narrow window puts the sections in a row across the top.
 //! - `settings-term-key`: the Terminal section's Change waits for keys pressed through the window: a browser key
 //!   (Ctrl+T) and a bare key (K) are refused with a reason, Escape cancels, Ctrl+Shift+K is taken and saved. Then
 //!   Ctrl+Shift+K opens and hides the terminal from the window and from the panel, Ctrl+` no longer does, and it
@@ -122,39 +123,54 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     shot(&mut run, &dir, "settings-adblock")?;
-    // The cog again: any section closes.
+    // The cog again with the settings tab in front: the tab stays, at its section (2026-12-12: pages are tabs).
     let at = cog(&s)?;
     click(&mut run, at)?;
-    run.wait_for("every section closed by the cog", WAIT, |s| {
+    let s = run.wait_for("the cog keeps the settings tab", WAIT, |s| {
+        s["internal_page"] == "Shield" && settings(s)["any"] == true
+    })?;
+    check(
+        s["tabs"].as_array().map_or(0, Vec::len) == 2 && s["active_index"] == 1,
+        "one settings tab, in front after the page's",
+        &s,
+    )?;
+    // The page's tab: no section shows; the cog switches back to the settings tab at the section shown last.
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    run.wait_for("the page's tab", WAIT, |s| {
         s["internal_page"].is_null()
             && settings(s)["any"] == false
             && s["overlay"]["phase"] == "live"
     })?;
-    // The cog opens on the section shown last (Ad blocking), and on Terminal once that was the last.
     click(&mut run, at)?;
     run.wait_for(
-        "the settings page on its last section (Ad blocking)",
+        "the settings tab on its last section (Ad blocking)",
         WAIT,
         |s| {
             s["internal_page"] == "Shield"
                 && settings(s)["section"] == 3
                 && settings(s)["any"] == true
+                && s["active_index"] == 1
+                && s["tabs"].as_array().map_or(0, Vec::len) == 2
         },
     )?;
     section(&mut run, 1, "Settings")?;
-    click(&mut run, at)?;
-    run.wait_for("the cog closed the Terminal section", WAIT, |s| {
-        s["internal_page"].is_null() && settings(s)["any"] == false
-    })?;
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    run.wait_for("the page's tab", WAIT, |s| s["internal_page"].is_null())?;
     click(&mut run, at)?;
     run.wait_for(
-        "the settings page on its last section (Terminal)",
+        "the settings tab on its last section (Terminal)",
         WAIT,
         |s| s["internal_page"] == "Settings" && settings(s)["section"] == 1,
     )?;
-    run.key("ctrl+comma")?;
-    run.wait_for("Ctrl+, closed it", WAIT, |s| s["internal_page"].is_null())?;
-    // The deep links: the shield's and the extensions' own ways in, and Ctrl+, closes from either.
+    // Ctrl+W closes the settings tab: the page's tab is in front again.
+    run.key("ctrl+w")?;
+    run.wait_for("Ctrl+W closed the settings tab", WAIT, |s| {
+        s["internal_page"].is_null()
+            && settings(s)["any"] == false
+            && s["tabs"].as_array().map_or(0, Vec::len) == 1
+    })?;
+    // The deep links: the shield's and the extensions' own ways in open the settings tab at their sections; its
+    // close closes the tab.
     for (cmd, label, i) in [("shield", "Shield", 3), ("extensions", "Extensions", 2)] {
         run.cmd(json!({"do": cmd}))?;
         run.wait_for(
@@ -164,12 +180,19 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
                 s["internal_page"] == label
                     && settings(s)["section"] == i
                     && settings(s)["any"] == true
+                    && s["active_index"] == 1
             },
         )?;
-        run.key("ctrl+comma")?;
-        run.wait_for(&format!("Ctrl+, closed the {label} section"), WAIT, |s| {
-            s["internal_page"].is_null() && settings(s)["any"] == false
-        })?;
+        run.key("ctrl+w")?;
+        run.wait_for(
+            &format!("Ctrl+W closed the {label} section's tab"),
+            WAIT,
+            |s| {
+                s["internal_page"].is_null()
+                    && settings(s)["any"] == false
+                    && s["tabs"].as_array().map_or(0, Vec::len) == 1
+            },
+        )?;
     }
     // A narrow window: the sections in a row across the top, the page under it. Ctrl+, opens the section shown
     // last (Extensions, by its command above).

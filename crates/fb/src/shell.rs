@@ -6,6 +6,9 @@
 //! - Tabs: [`fb_tabs::model::TabModel`] keeps the order, the pinned group and the used list. Each tab has
 //!   its own view; only the tab in front is visible, and only it follows the page area (a tab brought to the
 //!   front is placed first). Closing the last tab opens a fresh one, so the window always has a page.
+//! - Page tabs (Max, 2026-12-12): Settings, History and Downloads open as tabs of their own, one per page
+//!   ([`AppPage`], `fb_tabs::app_tabs`). A page tab has no view: its Slint page is drawn in the page area while it is
+//!   in front, with nothing to cover. Its close fronts the tab it was opened from.
 //! - Airspace (spec section 3): a view is a child window above everything Slint draws. While the tab menu
 //!   is open, a still of the page is taken, the view is hidden and the still is drawn in its place
 //!   ([`fb_web::url::step`]). A still later than [`CAPTURE_LATE_MS`] is logged, and the view stays shown until it
@@ -57,6 +60,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use fb_tabs::app_tabs::AppTabs;
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::TabModel;
 use fb_tabs::restore::{ClosedTab, SavedTab, Session, URL_MAX, clean_title, push_closed};
@@ -480,34 +484,74 @@ impl InternalPage {
             InternalPage::Settings => "Settings",
         }
     }
+
+    /// The keys' place on the page, as its button or key opens it.
+    fn focus(self) -> UiAct {
+        match self {
+            InternalPage::History => UiAct::FocusHistory,
+            InternalPage::Downloads => UiAct::FocusDownloads,
+            InternalPage::Shield => UiAct::FocusShield,
+            InternalPage::Extensions => UiAct::FocusExtensions,
+            InternalPage::Settings => UiAct::FocusSettings,
+        }
+    }
 }
 
-/// A navigation that left an internal page in its tab (PR 16): Back from where it went shows the page again.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct LeftPage {
-    tab: String,
-    page: InternalPage,
-    leg: Leg,
-}
-
-/// How far the navigation that left an internal page got.
+/// The browser's own pages that open as tabs (Max, 2026-12-12: "also settings and other different things should
+/// open as tabs when you click them"). One tab per page; the extensions and the ad blocking pages are sections of
+/// the settings page (PR 28), so they share its tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Leg {
-    /// Sent; the engine has not named it yet.
-    Sent,
-    /// The engine began it (`Loading`, its number).
-    Started(u64),
-    /// Its document is in place: it is a step of the tab's history, so Back goes back a step and shows the page.
-    Committed(u64),
-    /// It ended without a document (a download, a cancel, a refusal, a 204): the tab is where it was, so Back only
-    /// shows the page again.
-    Missed,
+pub enum AppPage {
+    Settings,
+    History,
+    Downloads,
 }
 
-impl Leg {
-    /// Whether Back goes back a step in the tab (the navigation left a step of its own) before it shows the page.
-    fn stepped(self) -> bool {
-        matches!(self, Leg::Committed(_))
+impl AppPage {
+    /// The tab that shows the internal page `page`.
+    pub fn of(page: InternalPage) -> Self {
+        match page {
+            InternalPage::History => AppPage::History,
+            InternalPage::Downloads => AppPage::Downloads,
+            InternalPage::Settings | InternalPage::Extensions | InternalPage::Shield => {
+                AppPage::Settings
+            }
+        }
+    }
+
+    /// The tab's title in the sidebar.
+    pub fn title(self) -> &'static str {
+        match self {
+            AppPage::Settings => "Settings",
+            AppPage::History => "History",
+            AppPage::Downloads => "Downloads",
+        }
+    }
+
+    /// The address the tab is saved with in `session.json`. No `://`: an older build's restore drops it, and it
+    /// never reaches the engine.
+    pub fn saved_url(self) -> &'static str {
+        match self {
+            AppPage::Settings => "fb:settings",
+            AppPage::History => "fb:history",
+            AppPage::Downloads => "fb:downloads",
+        }
+    }
+
+    /// The page a saved address names, if it is one of ours.
+    pub fn from_saved(url: &str) -> Option<Self> {
+        [AppPage::Settings, AppPage::History, AppPage::Downloads]
+            .into_iter()
+            .find(|p| url.eq_ignore_ascii_case(p.saved_url()))
+    }
+
+    /// The sidebar row's icon (`TabRow.page`): 1 the cog, 2 the clock, 3 the download arrow.
+    pub fn number(self) -> i32 {
+        match self {
+            AppPage::Settings => 1,
+            AppPage::History => 2,
+            AppPage::Downloads => 3,
+        }
     }
 }
 
@@ -530,6 +574,8 @@ pub struct RowView {
     /// The tab menu's "Sleep now" can act on it: a tab behind with a view, not loading or held, and no download under
     /// way.
     pub can_sleep: bool,
+    /// The browser's own page the tab shows (a page tab), for its icon; None for a web tab.
+    pub app_page: Option<AppPage>,
 }
 
 /// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
@@ -827,8 +873,8 @@ pub struct Shell {
     ui_scale: f32,
     /// The last opens and closes of the toolbar popup, each with its reason (see [Shell::popup_log]).
     popup_log: Vec<String>,
-    /// The internal page a navigation left, for Back (PR 16).
-    left_page: Option<LeftPage>,
+    /// The browser's own pages open as tabs, one tab per page (Max, 2026-12-12).
+    app_tabs: AppTabs<AppPage>,
     /// The person typed in the address field while an internal page was up: Enter on the page's name is then a
     /// search, not the page's own name (cleared when a page closes or opens, and on Escape).
     typed_over_page: bool,
@@ -917,7 +963,7 @@ impl Shell {
             store_tabs: BTreeMap::new(),
             ui_scale: 1.0,
             popup_log: Vec::new(),
-            left_page: None,
+            app_tabs: AppTabs::new(),
             typed_over_page: false,
         }
     }
@@ -995,11 +1041,21 @@ impl Shell {
             .filter(|c| restorable(&c.tab.url).is_some())
             .cloned()
             .collect();
+        // The browser's own pages come back as their tabs too (`fb:settings`), one tab per page.
         let tabs: Vec<(usize, SavedTab)> = saved
             .tabs
             .iter()
             .enumerate()
-            .filter_map(|(i, t)| restorable(&t.url).map(|url| (i, SavedTab { url, ..t.clone() })))
+            .filter_map(|(i, t)| match AppPage::from_saved(&t.url) {
+                Some(p) => Some((
+                    i,
+                    SavedTab {
+                        url: p.saved_url().to_string(),
+                        ..t.clone()
+                    },
+                )),
+                None => restorable(&t.url).map(|url| (i, SavedTab { url, ..t.clone() })),
+            })
             .collect();
         if tabs.is_empty() || self.ext.is_some() {
             self.open(url.unwrap_or(START_PAGE), bounds);
@@ -1009,9 +1065,21 @@ impl Shell {
         self.hold_next = self.exts.must_hold();
         let mut front = None;
         for (i, t) in &tabs {
+            if let Some(p) = AppPage::from_saved(&t.url)
+                && self.app_tabs.id_of(p).is_some()
+            {
+                continue;
+            }
             let id = self.tabs.open(&Place::End, false);
             if t.pinned {
                 self.tabs.set_pinned(&id, true);
+            }
+            if let Some(p) = AppPage::from_saved(&t.url) {
+                self.app_tabs.adopt(&id, p);
+                if *i == saved.active || front.is_none() {
+                    front = Some(id);
+                }
+                continue;
             }
             if t.awake {
                 self.keep_awake.insert(id.clone());
@@ -1042,6 +1110,10 @@ impl Shell {
             }
             None => {
                 let Some(f) = front else { return };
+                if let Some(p) = self.app_page_of(&f) {
+                    self.show_page(self.section_of(p));
+                    return;
+                }
                 self.wake(&f, true);
                 f
             }
@@ -1216,7 +1288,11 @@ impl Shell {
             .enumerate()
             .map(|(i, t)| {
                 let page = self.pages.get(&t.id);
-                let title = page.map_or(String::new(), tab_title);
+                let app_page = self.app_page_of(&t.id);
+                let title = match app_page {
+                    Some(a) => a.title().to_string(),
+                    None => page.map_or(String::new(), tab_title),
+                };
                 RowView {
                     id: t.id.clone(),
                     title,
@@ -1233,6 +1309,7 @@ impl Shell {
                     sleep: self.sleep_level(&t.id).number(),
                     keep_awake: self.keep_awake.contains(&t.id),
                     can_sleep: self.can_sleep_now(&t.id),
+                    app_page,
                 }
             })
             .collect();
@@ -1247,12 +1324,8 @@ impl Shell {
             _ if page.title.is_empty() => fb_win::names::PRODUCT_TITLE.to_string(),
             _ => page.title.clone(),
         };
-        let can_back = internal.is_some()
-            || page.can_back
-            || self
-                .left_page
-                .as_ref()
-                .is_some_and(|l| Some(l.tab.as_str()) == active);
+        // A page tab has no history of its own (its page is the browser's): no Back, no Forward.
+        let can_back = page.can_back;
         ShellView {
             rows,
             active: active.and_then(|a| self.tabs.index_of(a)),
@@ -1270,13 +1343,20 @@ impl Shell {
             window_title,
             sidebar: self.sidebar,
             menu: self.menu.as_deref().and_then(|m| self.tabs.index_of(m)),
-            show_still: matches!(self.air.phase, Phase::Still),
+            // A page tab has no view to hide: an overlay over it counts as covered at once (the centered bar shows
+            // once the page is covered), with no still drawn.
+            show_still: matches!(self.air.phase, Phase::Still)
+                || (internal.is_some() && self.overlay_open()),
             can_star: star.is_some() && self.lib.bookmarks().is_some(),
             starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
             find: self.find.clone(),
             downloads_open: self.downloads.is_open(),
             downloads_mark: self.downloads.mark(),
-            shield: self.shield.view(&page.url, page.blocked),
+            // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
+            shield: {
+                let site = self.site_page();
+                self.shield.view(&site.url, site.blocked)
+            },
             extensions_open: self.exts.is_open(),
             settings_open: self.settings_open,
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
@@ -1344,9 +1424,15 @@ impl Shell {
         let before = self.active().map(str::to_string);
         if self.tabs.pick(id) {
             self.front_changed(before.as_deref());
-            return vec![UiAct::FocusPage];
+            return vec![self.keys_to_front()];
         }
         Vec::new()
+    }
+
+    /// Who takes the keys once another tab is in front: a page tab's page, else the page.
+    fn keys_to_front(&self) -> UiAct {
+        self.internal_page()
+            .map_or(UiAct::FocusPage, InternalPage::focus)
     }
 
     /// Runs `f` for the browsing helper: what it does never hands the keys to the page (a sleeping tab it fronts
@@ -1401,9 +1487,20 @@ impl Shell {
         let before = self.active().map(str::to_string);
         let index = self.tabs.index_of(id);
         let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
-        let Some(closed) = self.tabs.close(id) else {
+        // A page tab in front hands the front back to the tab it was opened from (Max, 2026-12-12).
+        let back_to = (before.as_deref() == Some(id))
+            .then(|| self.app_tabs.return_to(&self.tabs, id))
+            .flatten();
+        let Some(mut closed) = self.tabs.close(id) else {
             return acts;
         };
+        self.app_tabs.forget(id);
+        if let Some(b) = back_to
+            && closed.front.as_deref() != Some(b.as_str())
+        {
+            self.tabs.pick(&b);
+            closed.front = Some(b);
+        }
         if self.has_view(id) {
             self.web.close(id);
         }
@@ -1446,7 +1543,7 @@ impl Shell {
         if closed.front_changed {
             self.front_changed(before.as_deref().filter(|b| *b != id));
             if acts.is_empty() {
-                acts.push(UiAct::FocusPage);
+                acts.push(self.keys_to_front());
             }
         }
         acts
@@ -1510,6 +1607,18 @@ impl Shell {
         let Some(now) = self.active().map(str::to_string) else {
             return;
         };
+        // A page tab has no view: its page shows in the page area, live (nothing to cover), and the find bar has
+        // nothing to search in it.
+        if let Some(page) = self.app_page_of(&now) {
+            self.show_page(self.section_of(page));
+            self.air.asked = None;
+            self.air.drawn = None;
+            self.air.still = None;
+            self.air.phase = Phase::Live;
+            self.find.matches = None;
+            self.find.error = None;
+            return;
+        }
         // A suspended tab is woken (showing it would too); its idle clock starts again.
         if self.woke_from_level_1(&now) {
             self.web.resume(&now);
@@ -1693,6 +1802,9 @@ impl Shell {
     /// Who takes the keys when the tab in front changed: the address field for a blank page, else the page.
     /// A probe tab waiting on `about:blank` counts as the address it waits to open.
     fn focus_front(&self) -> UiAct {
+        if let Some(page) = self.internal_page() {
+            return page.focus();
+        }
         let held = self
             .held_url
             .as_deref()
@@ -1719,11 +1831,6 @@ impl Shell {
             (self.quick_covers(), "quick message bar"),
             (self.menu.is_some(), "menu"),
             (self.lib.suggesting(), "suggestions"),
-            (self.lib.history_open(), "history"),
-            (self.downloads.is_open(), "downloads"),
-            (self.shield.is_open(), "shield"),
-            (self.exts.is_open(), "extensions"),
-            (self.settings_open, "settings"),
             (self.exts.dialog_open(), "dialog"),
             (self.bookmark_menu.is_some(), "bookmark menu"),
             (self.tool_menu.is_some(), "toolbar menu"),
@@ -1740,11 +1847,6 @@ impl Shell {
             || self.quick_covers()
             || self.menu.is_some()
             || self.lib.suggesting()
-            || self.lib.history_open()
-            || self.downloads.is_open()
-            || self.shield.is_open()
-            || self.exts.is_open()
-            || self.settings_open
             || self.exts.dialog_open()
             || self.bookmark_menu.is_some()
             || self.tool_menu.is_some()
@@ -1760,6 +1862,14 @@ impl Shell {
         let Some(active) = self.active().map(str::to_string) else {
             return;
         };
+        // A page tab has no view to cover: the Slint overlays draw over its Slint page as they are.
+        if self.app_page_of(&active).is_some() {
+            self.air.phase = Phase::Live;
+            self.air.still = None;
+            self.air.asked = None;
+            self.air.drawn = None;
+            return;
+        }
         let want = if self.overlay_open() {
             // A popup is a view of its own above the page: it would stay over the Slint overlay.
             if self.ext_popup.is_some() {
@@ -2026,14 +2136,11 @@ impl Shell {
     /// Sends the tab `id` to `url`. While the probe tab waits for the extension, the new address replaces
     /// the held one, so the engine's answer does not overwrite it.
     fn go_to(&mut self, id: &str, url: &str) {
-        // The page in front that goes somewhere leaves an internal page over it (PR 16: they are pages of the tab;
-        // Back from where it goes shows the internal page again).
-        if self.active() == Some(id) {
-            self.left_page = self.leave_pages().map(|page| LeftPage {
-                tab: id.to_string(),
-                page,
-                leg: Leg::Sent,
-            });
+        // A page tab that goes somewhere (its address field, a bookmark, a history row) becomes a web tab in its
+        // place: the browser's page has no view to send.
+        if self.app_page_of(id).is_some() {
+            self.page_tab_goes(id, url);
+            return;
         }
         if self.hold_tab.as_deref() == Some(id)
             && let Some(held) = &mut self.held_url
@@ -2045,6 +2152,25 @@ impl Shell {
             p.url = url.to_string();
         }
         self.web.navigate(id, url);
+    }
+
+    /// The page tab `id` becomes a web tab at `url`: a new tab takes its place (pinned as it was, in front when it
+    /// was), and the page tab goes. It is not kept for Ctrl+Shift+T (it was the browser's page, not a site).
+    fn page_tab_goes(&mut self, id: &str, url: &str) {
+        let front = self.active() == Some(id);
+        let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
+        let new = self.new_tab(url, Place::After(id.to_string()), front);
+        self.app_tabs.forget(id);
+        self.tabs.close(id);
+        if pinned {
+            self.tabs.set_pinned(&new, true);
+        }
+        if self.menu.as_deref() == Some(id) {
+            self.close_menu();
+        }
+        if front {
+            self.focus_when_ready = Some(new);
+        }
     }
 
     /// A second launch's address: a new tab at the end, in front, its page taking the keys once it exists.
@@ -2079,6 +2205,14 @@ impl Shell {
             .tabs()
             .iter()
             .filter_map(|t| {
+                if let Some(page) = self.app_page_of(&t.id) {
+                    return Some(SavedTab {
+                        url: page.saved_url().to_string(),
+                        title: page.title().to_string(),
+                        pinned: t.pinned,
+                        awake: false,
+                    });
+                }
                 let p = self.pages.get(&t.id)?;
                 // An address over the reader's cap is saved as its origin when that can open, so the tab
                 // comes back. Any other address is saved as it is (the restore parses and checks it), so
@@ -2172,50 +2306,18 @@ impl Shell {
         vec![UiAct::FocusPage]
     }
 
-    /// Back, forward, reload and stop of the tab in front. An internal page is a page of the tab (PR 16): Back
-    /// from it shows the tab's page under it, Forward leaves it for the tab's next page, and Back from a page a
-    /// navigation reached from it shows it again. The answer says who takes the keys.
+    /// Back, forward, reload and stop of the tab in front. A page tab (Settings, History, Downloads) has none of
+    /// them: its page is the browser's own. The answer says who takes the keys.
     pub fn go(&mut self, nav: Nav) -> Vec<UiAct> {
         let Some(id) = self.active().map(str::to_string) else {
             return Vec::new();
         };
+        if self.app_page_of(&id).is_some() {
+            return Vec::new();
+        }
         match nav {
-            Nav::Back | Nav::Forward if self.internal_page().is_some() => {
-                if nav == Nav::Forward && !self.page().can_forward {
-                    return Vec::new();
-                }
-                self.leave_pages();
-                self.left_page = None;
-                if nav == Nav::Forward {
-                    self.web.go(&id, nav);
-                }
-                return vec![self.focus_front()];
-            }
-            // Reload over an internal page would reload the tab's page hidden under it: nothing happens.
-            Nav::Reload if self.internal_page().is_some() => {}
-            Nav::Back => match self.left_page.take().filter(|l| l.tab == id) {
-                // The navigation that left the page made a step of the tab's history: back a step, and the page.
-                Some(l) if l.leg.stepped() => {
-                    self.web.go(&id, nav);
-                    return self.open_page(l.page);
-                }
-                // It made no step (still on its way, or it ended without a document): the tab is still at the page
-                // the internal page was over, so only the internal page comes back (a load on its way stops).
-                Some(l) => {
-                    if l.leg != Leg::Missed {
-                        self.web.go(&id, Nav::Stop);
-                    }
-                    self.back_to_committed(&id);
-                    return self.open_page(l.page);
-                }
-                None => self.web.go(&id, nav),
-            },
-            Nav::Forward => {
-                self.left_page = None;
-                self.web.go(&id, nav);
-            }
             Nav::Reload => self.reload(&id),
-            Nav::Stop => self.web.go(&id, nav),
+            _ => self.web.go(&id, nav),
         }
         Vec::new()
     }
@@ -2237,8 +2339,8 @@ impl Shell {
         }
     }
 
-    /// Every internal page closes, with no step of the page's view (the caller opens another page or follows the
-    /// overlays itself). The answer is the one that was open.
+    /// Every internal page flag goes down (the front tab changed, or another page shows in its tab). The answer is
+    /// the one that was up.
     fn close_pages_quiet(&mut self) -> Option<InternalPage> {
         let was = self.internal_page();
         self.typed_over_page = false;
@@ -2250,27 +2352,92 @@ impl Shell {
         was
     }
 
-    /// The internal page in front closes and the tab's page shows again (a navigation, Back, another tab). The
-    /// answer is the page that was open.
-    fn leave_pages(&mut self) -> Option<InternalPage> {
-        let was = self.close_pages_quiet();
-        if was.is_some() {
-            self.follow_overlay(Instant::now());
+    /// The internal page `page` shows in the page area (its tab is in front): its flag goes up, the others down.
+    fn show_page(&mut self, page: InternalPage) {
+        if self.internal_page() == Some(page) {
+            return;
         }
-        was
+        self.close_pages_quiet();
+        match page {
+            InternalPage::History => self.lib.open_history(),
+            InternalPage::Downloads => self.downloads.set_open(true),
+            InternalPage::Shield => self.shield.set_open(true),
+            InternalPage::Extensions => self.exts.set_open(true),
+            InternalPage::Settings => self.settings_open = true,
+        }
+        if AppPage::of(page) == AppPage::Settings {
+            self.last_section = page;
+        }
     }
 
-    /// Opens the internal page `page` (closed now), as its button or key does.
-    fn open_page(&mut self, page: InternalPage) -> Vec<UiAct> {
-        if self.internal_page() == Some(page) {
-            return Vec::new();
-        }
+    /// The browser's own page the tab `id` shows (a page tab); None for a web tab.
+    pub fn app_page_of(&self, id: &str) -> Option<AppPage> {
+        self.app_tabs.kind_of(id)
+    }
+
+    /// The tab of the browser's page `page`, when it is open.
+    pub fn app_tab(&self, page: AppPage) -> Option<&str> {
+        self.app_tabs.id_of(page)
+    }
+
+    /// The internal page a page tab shows when it comes to the front: the settings tab its section shown last.
+    fn section_of(&self, page: AppPage) -> InternalPage {
         match page {
-            InternalPage::History => self.toggle_history(),
-            InternalPage::Downloads => self.toggle_downloads(),
-            InternalPage::Shield => self.toggle_shield(),
-            InternalPage::Extensions => self.toggle_extensions(),
-            InternalPage::Settings => self.show_settings(),
+            AppPage::History => InternalPage::History,
+            AppPage::Downloads => InternalPage::Downloads,
+            AppPage::Settings => self.last_section,
+        }
+    }
+
+    /// Opens the internal page `page` in its tab (Max, 2026-12-12): the tab is made after the tab in front, or
+    /// switched to when it is open (one tab per page). The settings tab shows the section asked for. Its button, its
+    /// key and the settings page's list all come here.
+    fn open_page(&mut self, page: InternalPage) -> Vec<UiAct> {
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        if AppPage::of(page) == AppPage::Settings {
+            self.last_section = page;
+        }
+        let before = self.active().map(str::to_string);
+        let opened = self
+            .app_tabs
+            .open_or_switch(&mut self.tabs, AppPage::of(page));
+        if opened.front_changed {
+            self.front_changed(before.as_deref());
+        } else {
+            self.show_page(page);
+        }
+        vec![page.focus()]
+    }
+
+    /// The page's own close (its X, Escape on it): its tab closes, and the front goes back to the tab it was opened
+    /// from.
+    fn close_page(&mut self, page: AppPage) -> Vec<UiAct> {
+        match self.app_tab(page).map(str::to_string) {
+            Some(id) => self.close_tab(&id),
+            None => Vec::new(),
+        }
+    }
+
+    /// The tab whose site the ad blocking is about: the tab in front, or under a page tab the web tab used last.
+    fn site_tab(&self) -> Option<String> {
+        let active = self.active()?;
+        if self.app_page_of(active).is_none() {
+            return Some(active.to_string());
+        }
+        self.tabs
+            .mru()
+            .iter()
+            .find(|id| self.app_page_of(id).is_none() && self.tabs.index_of(id).is_some())
+            .cloned()
+    }
+
+    /// The page of [`Shell::site_tab`] (an empty one when there is none).
+    fn site_page(&self) -> &PageState {
+        match self.site_tab().and_then(|id| self.pages.get(&id)) {
+            Some(p) => p,
+            None => self.page(),
         }
     }
 
@@ -2317,85 +2484,37 @@ impl Shell {
         &self.shield
     }
 
-    /// The shield button: its page opens over the page area, or closes.
+    /// The shield button: the settings tab opens (or comes to the front) at its Ad blocking section.
     pub fn toggle_shield(&mut self) -> Vec<UiAct> {
-        if self.shield.is_open() {
-            self.close_shield();
-            return vec![UiAct::FocusPage];
-        }
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        self.close_pages_quiet();
-        self.shield.set_open(true);
-        self.last_section = InternalPage::Shield;
-        self.follow_overlay(Instant::now());
-        vec![UiAct::FocusShield]
+        self.open_page(InternalPage::Shield)
     }
 
-    /// The shield page closes: the page comes back.
-    pub fn close_shield(&mut self) {
-        if self.shield.is_open() {
-            self.shield.set_open(false);
-            self.follow_overlay(Instant::now());
-        }
+    /// The Ad blocking section's close: the settings tab closes.
+    pub fn close_shield(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Settings)
     }
 
-    /// Whether the settings page shows, at any of its sections (PR 28: the extensions and shield pages are two).
-    pub fn settings_shown(&self) -> bool {
-        matches!(
-            self.internal_page(),
-            Some(InternalPage::Settings | InternalPage::Extensions | InternalPage::Shield)
-        )
-    }
-
-    /// A section picked in the settings page's list (PR 28): its page opens in place of the one shown (the page's
-    /// still stays). The one shown already: the keys go to it.
+    /// A section picked in the settings page's list (PR 28): it shows in the settings tab. The one shown already:
+    /// the keys go to it.
     pub fn open_section(&mut self, page: InternalPage) -> Vec<UiAct> {
-        if self.internal_page() == Some(page) {
-            return vec![match page {
-                InternalPage::Shield => UiAct::FocusShield,
-                InternalPage::Extensions => UiAct::FocusExtensions,
-                _ => UiAct::FocusSettings,
-            }];
-        }
         self.open_page(page)
     }
 
-    /// Ctrl+, (PR 24) and the title bar's cog (PR 28): the settings page opens over the page area at the section
-    /// shown last (the extensions and shield sections included), or closes at whichever of its sections shows.
+    /// Ctrl+, (PR 24) and the title bar's cog (PR 28): the settings tab opens at the section shown last (the
+    /// extensions and ad blocking sections included), or comes to the front when it is open (Max, 2026-12-12).
     pub fn toggle_settings(&mut self) -> Vec<UiAct> {
-        if self.settings_shown() {
-            self.close_settings();
-            self.close_shield();
-            self.close_extensions();
-            return vec![UiAct::FocusPage];
-        }
-        match self.last_section {
-            InternalPage::Shield => self.toggle_shield(),
-            InternalPage::Extensions => self.toggle_extensions(),
-            _ => self.show_settings(),
-        }
+        let page = match self.app_tab(AppPage::Settings) {
+            Some(id) if self.active() == Some(id) => {
+                self.internal_page().unwrap_or(self.last_section)
+            }
+            _ => self.last_section,
+        };
+        self.open_page(page)
     }
 
-    /// The settings page opens at its own section (General or Terminal), in place of any internal page.
-    fn show_settings(&mut self) -> Vec<UiAct> {
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        self.close_pages_quiet();
-        self.settings_open = true;
-        self.last_section = InternalPage::Settings;
-        self.follow_overlay(Instant::now());
-        vec![UiAct::FocusSettings]
-    }
-
-    /// The settings page closes: the page comes back.
-    pub fn close_settings(&mut self) {
-        if self.settings_open {
-            self.settings_open = false;
-            self.follow_overlay(Instant::now());
-        }
+    /// The settings page's close: its tab closes.
+    pub fn close_settings(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Settings)
     }
 
     /// A press on the About block's Slint badge: Slint's site opens in a new tab in front, which closes the shield
@@ -2406,21 +2525,24 @@ impl Shell {
         vec![UiAct::FocusPage]
     }
 
-    /// Blocking off or on for the site in front (`all`: everywhere). The page closes and the page in front loads
-    /// again, under the switch as it is now.
+    /// Blocking off or on for the site (`all`: everywhere). The site's tab loads again, under the switch as it is
+    /// now; the settings tab stays in front and shows the new state.
     pub fn shield_switch(&mut self, all: bool) -> Vec<UiAct> {
-        let url = self.page().url.clone();
+        let site = self.site_tab();
+        let url = self.site_page().url.clone();
         let changed = if all {
             self.shield.toggle_all();
             true
         } else {
             self.shield.toggle_site(&url)
         };
-        self.close_shield();
-        if changed && (url.starts_with("http://") || url.starts_with("https://")) {
-            self.go(Nav::Reload);
+        if changed
+            && (url.starts_with("http://") || url.starts_with("https://"))
+            && let Some(id) = site
+        {
+            self.reload(&id);
         }
-        vec![UiAct::FocusPage]
+        vec![self.focus_front()]
     }
 
     /// The About section's "check the lists now".
@@ -2495,27 +2617,14 @@ impl Shell {
         }
     }
 
-    /// The extensions page opens over the page area, or closes.
+    /// The extensions button: the settings tab opens (or comes to the front) at its Extensions section.
     pub fn toggle_extensions(&mut self) -> Vec<UiAct> {
-        if self.exts.is_open() {
-            self.close_extensions();
-            return vec![UiAct::FocusPage];
-        }
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        self.close_pages_quiet();
-        self.exts.set_open(true);
-        self.last_section = InternalPage::Extensions;
-        self.follow_overlay(Instant::now());
-        vec![UiAct::FocusExtensions]
+        self.open_page(InternalPage::Extensions)
     }
 
-    pub fn close_extensions(&mut self) {
-        if self.exts.is_open() {
-            self.exts.set_open(false);
-            self.follow_overlay(Instant::now());
-        }
+    /// The Extensions section's close: the settings tab closes.
+    pub fn close_extensions(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Settings)
     }
 
     /// The page's install field. The dialog it opens takes the keys, as for the store's button (Escape cancels).
@@ -2774,16 +2883,16 @@ impl Shell {
         if reopen {
             return vec![UiAct::FocusPage];
         }
+        // A page tab (Settings, History, Downloads) has no page for the popup to act on, nor a view to hang it from
+        // (2026-12-12: the pages are tabs now).
+        if let Some(page) = self.active().and_then(|a| self.app_page_of(a)) {
+            self.note_popup(format!("no-popup: the {} tab is in front", page.title()));
+            return Vec::new();
+        }
         // The Slint overlays close first: the popup is a view above the page.
         self.close_menu();
         self.close_bookmark_menu();
         self.end_suggest();
-        self.close_history();
-        self.close_downloads();
-        self.close_shield();
-        self.close_extensions();
-        // The settings page too (audit 2026-12-07, finding 18: the popup opened over it).
-        self.close_settings();
         // The added bubble points at this button: it ends as the popup opens.
         self.dismiss_bubble();
         let Some(url) = self.exts.popup_url(&button.id) else {
@@ -3162,7 +3271,9 @@ impl Shell {
 
     /// Gives the page in front the keys.
     pub fn focus_page(&mut self) {
-        if let Some(id) = self.active().map(str::to_string) {
+        if let Some(id) = self.active().map(str::to_string)
+            && self.has_view(&id)
+        {
             self.web.focus(&id);
         }
     }
@@ -3778,19 +3889,7 @@ impl Shell {
     /// Where the keys go once the centered bar is gone: the page open over the page area (history, shield,
     /// extensions, downloads), else the tab in front's page, or the toolbar field for a blank tab.
     fn focus_under_omni(&self) -> UiAct {
-        if self.lib.history_open() {
-            UiAct::FocusHistory
-        } else if self.shield.is_open() {
-            UiAct::FocusShield
-        } else if self.exts.is_open() {
-            UiAct::FocusExtensions
-        } else if self.settings_open {
-            UiAct::FocusSettings
-        } else if self.downloads.is_open() {
-            UiAct::FocusDownloads
-        } else {
-            self.focus_front()
-        }
+        self.focus_front()
     }
 
     /// Escape, a click outside it, or Enter: the centered bar closes. `fade`: it fades out over the still first
@@ -3834,6 +3933,10 @@ impl Shell {
         }
         if !self.submit_address(text) {
             return Vec::new();
+        }
+        // A page tab that went somewhere is a new tab in front: the bar closed with the front change.
+        if self.omni == Omni::Closed {
+            return vec![self.focus_front()];
         }
         self.close_omni(fade)
     }
@@ -3999,28 +4102,14 @@ impl Shell {
         }
     }
 
-    /// Ctrl+H: the history page opens over the page area, or closes.
+    /// Ctrl+H: the history tab opens, or comes to the front (Max, 2026-12-12).
     pub fn toggle_history(&mut self) -> Vec<UiAct> {
-        if self.lib.history_open() {
-            self.close_history();
-            return vec![UiAct::FocusPage];
-        }
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        // One internal page at a time: the one open goes (PR 16: the extensions page stayed under it before).
-        self.close_pages_quiet();
-        self.lib.open_history();
-        self.follow_overlay(Instant::now());
-        vec![UiAct::FocusHistory]
+        self.open_page(InternalPage::History)
     }
 
-    /// The history page closes: the page comes back.
-    pub fn close_history(&mut self) {
-        if self.lib.history_open() {
-            self.lib.close_history();
-            self.follow_overlay(Instant::now());
-        }
+    /// The history page's close: its tab closes.
+    pub fn close_history(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::History)
     }
 
     pub fn history_search(&mut self, text: &str) {
@@ -4046,15 +4135,14 @@ impl Shell {
         self.lib.clear_history();
     }
 
-    /// A click on the history page's row at `index`: the page in front goes there and the history closes.
+    /// A click on the history page's row at `index`: the history tab goes there, as a web tab in its place
+    /// (`go_to`).
     pub fn history_open_row(&mut self, index: usize) -> Vec<UiAct> {
         let Some(url) = self.lib.history_url(index) else {
             return Vec::new();
         };
-        // The page goes there and leaves the history page (`go_to`), so Back shows the history again.
         let Some(url) = from_records(&url) else {
-            self.close_history();
-            return vec![UiAct::FocusPage];
+            return Vec::new();
         };
         match self.active().map(str::to_string) {
             Some(id) => {
@@ -4075,10 +4163,9 @@ impl Shell {
             self.lib.toggle_folder(row.id);
             return Vec::new();
         }
-        // The page goes there and leaves any internal page over it (`go_to`).
+        // The tab in front goes there; a page tab becomes a web tab in its place (`go_to`).
         let Some(url) = from_records(&row.url) else {
-            self.leave_pages();
-            return vec![UiAct::FocusPage];
+            return Vec::new();
         };
         match self.active().map(str::to_string) {
             Some(id) => {
@@ -4221,27 +4308,14 @@ impl Shell {
         self.web.answer_download(id, path);
     }
 
-    /// Ctrl+J and the downloads button: the list opens over the page area, or closes.
+    /// Ctrl+J and the downloads button: the downloads tab opens, or comes to the front (Max, 2026-12-12).
     pub fn toggle_downloads(&mut self) -> Vec<UiAct> {
-        if self.downloads.is_open() {
-            self.close_downloads();
-            return vec![UiAct::FocusPage];
-        }
-        self.close_menu();
-        self.close_bookmark_menu();
-        self.end_suggest();
-        self.close_pages_quiet();
-        self.downloads.set_open(true);
-        self.follow_overlay(Instant::now());
-        vec![UiAct::FocusDownloads]
+        self.open_page(InternalPage::Downloads)
     }
 
-    /// The list closes: the page comes back.
-    pub fn close_downloads(&mut self) {
-        if self.downloads.is_open() {
-            self.downloads.set_open(false);
-            self.follow_overlay(Instant::now());
-        }
+    /// The list's close: its tab closes.
+    pub fn close_downloads(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Downloads)
     }
 
     /// Pause, resume or cancel on the list's row `id`.
@@ -4533,11 +4607,8 @@ impl Shell {
                     }
                 }
             }
-            WebEvent::AppLink {
-                tab, scheme, site, ..
-            } => {
+            WebEvent::AppLink { scheme, site, .. } => {
                 log::info!("an app link ({scheme}) from {site} was not opened");
-                self.left_page_missed(&tab);
             }
             WebEvent::Note { note, .. } => {
                 // A refused certificate marks its site: the person may go on past the engine's warning, and
@@ -4556,7 +4627,6 @@ impl Shell {
             WebEvent::Refused { tab, .. } => {
                 log::info!("a navigation was refused");
                 self.back_to_committed(&tab);
-                self.left_page_missed(&tab);
             }
             WebEvent::Blocked { tab } => {
                 if let Some(p) = self.pages.get_mut(&tab) {
@@ -4586,51 +4656,6 @@ impl Shell {
     fn back_to_committed(&mut self, tab: &str) {
         if let Some(p) = self.pages.get_mut(tab) {
             p.back_to_committed();
-        }
-    }
-
-    /// Follows the navigation that left an internal page (PR 16). It is the first one the engine begins after it;
-    /// it counts as a step of the tab's history only once its document is in place (`Url`). One that ends with no
-    /// document (a download, a cancel, a 204, the same address again) is missed. Another navigation in the tab (a
-    /// link, a reload) or a step inside the new document (`history.pushState`, a `#fragment`) forgets the page: Back
-    /// is then the tab's own.
-    fn follow_left_page(&mut self, tab: &str, e: &WebEvent) {
-        let Some(left) = self.left_page.as_mut().filter(|l| l.tab == tab) else {
-            return;
-        };
-        let forget = match (left.leg, e) {
-            (Leg::Sent, WebEvent::Loading { nav, .. }) => {
-                left.leg = Leg::Started(*nav);
-                false
-            }
-            // A redirect keeps its navigation's number.
-            (Leg::Started(n) | Leg::Committed(n), WebEvent::Loading { nav, .. }) => *nav != n,
-            (Leg::Missed, WebEvent::Loading { .. }) => true,
-            (Leg::Started(n), WebEvent::Url { .. }) => {
-                left.leg = Leg::Committed(n);
-                false
-            }
-            (Leg::Started(n), WebEvent::Loaded { nav, .. }) if *nav == n => {
-                left.leg = Leg::Missed;
-                false
-            }
-            // A step inside the document in place (the new one, or the one the person stayed on).
-            (Leg::Committed(_) | Leg::Missed, WebEvent::SameDocument { .. }) => true,
-            _ => false,
-        };
-        if forget {
-            self.left_page = None;
-        }
-    }
-
-    /// The navigation that left an internal page was stopped before the engine began it (a refused address, an
-    /// app link): it is missed, and Back only shows the page again.
-    fn left_page_missed(&mut self, tab: &str) {
-        if let Some(left) = self.left_page.as_mut()
-            && left.tab == tab
-            && left.leg == Leg::Sent
-        {
-            left.leg = Leg::Missed;
         }
     }
 
@@ -4672,7 +4697,6 @@ impl Shell {
         {
             self.store_tabs.remove(&tab);
         }
-        self.follow_left_page(&tab, &e);
         // A closed tab's last words are dropped.
         let Some(p) = self.pages.get_mut(&tab) else {
             return Vec::new();
@@ -5186,7 +5210,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shield_page_covers_the_page_and_a_switch_reloads_it() {
+    fn the_shield_section_is_about_the_site_and_a_switch_reloads_its_tab() {
         let (mut s, fake, seen) = blocking();
         s.open("https://shop.example/", rect(800));
         drain(&mut s, &seen);
@@ -5194,18 +5218,27 @@ mod tests {
             tab: "t1".into(),
             url: "https://shop.example/".into(),
         });
+        // The shield button: the settings tab at its Ad blocking section, about the site it was pressed on.
         assert_eq!(s.toggle_shield(), vec![UiAct::FocusShield]);
-        assert!(s.view().shield.open);
-        assert!(fake.calls().contains(&Call::Capture("t1".into(), 1)));
-        // The downloads list replaces it; the shield replaces the list.
+        let v = s.view().shield;
+        assert!(v.open && v.site == "shop.example" && v.site_on);
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        assert_eq!(s.active(), Some(tab.as_str()));
+        // No still of the page: the page tab is in front, and the page's view is only hidden.
+        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Capture(..))));
+        // The downloads tab, then the shield's again: its own tab each.
         s.toggle_downloads();
         assert!(!s.view().shield.open && s.view().downloads_open);
         s.toggle_shield();
         assert!(s.view().shield.open && !s.view().downloads_open);
+        assert_eq!(s.active(), Some(tab.as_str()));
         let before = fake.calls().len();
-        assert_eq!(s.shield_switch(false), vec![UiAct::FocusPage]);
+        assert_eq!(s.shield_switch(false), vec![UiAct::FocusShield]);
         let v = s.view().shield;
-        assert!(!v.open && !v.site_on && v.on);
+        assert!(
+            v.open && !v.site_on && v.on,
+            "the section stays and shows the switch"
+        );
         assert!(fake.calls()[before..].contains(&Call::Go("t1".into(), Nav::Reload)));
         let ops = s.take_adblock_ops();
         assert!(matches!(&ops[..], [AdblockOp::Save(sw)] if sw.is_off("shop.example")));
@@ -5214,61 +5247,244 @@ mod tests {
         assert!(!s.view().shield.on);
         s.shield_refresh();
         assert_eq!(s.take_adblock_ops().last(), Some(&AdblockOp::Refresh));
-        // Escape-like close brings the page back.
-        s.toggle_shield();
-        assert_eq!(s.toggle_shield(), vec![UiAct::FocusPage]);
+        // Its close (Escape on it) closes the tab: the front goes back to the tab it came from (the downloads
+        // tab), whose close brings the page back.
+        assert_eq!(s.close_shield(), vec![UiAct::FocusDownloads]);
         assert!(!s.view().shield.open);
+        assert_eq!(s.close_downloads(), vec![UiAct::FocusPage]);
+        assert_eq!(s.active(), Some("t1"));
+        assert!(visible(&fake, "t1"));
     }
 
     #[test]
-    fn the_settings_sections_share_one_page_and_the_cog_closes_any() {
+    fn the_settings_sections_share_one_tab_and_the_cog_switches_to_it() {
         let (mut s, _fake, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
         drain(&mut s, &seen);
-        assert!(!s.settings_shown());
-        // The cog (or Ctrl+,): the settings page.
+        // The cog (or Ctrl+,): the settings page in a tab of its own, in front, after the page's tab.
         assert_eq!(s.toggle_settings(), vec![UiAct::FocusSettings]);
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert_eq!(order(&s), ["t1", tab.as_str()]);
         assert_eq!(s.internal_page(), Some(InternalPage::Settings));
-        assert!(s.settings_shown());
-        // A section picked: its page in place of the one shown; the one shown again keeps it.
+        // A section picked: it shows in the same tab; the one shown again keeps it.
         assert_eq!(
             s.open_section(InternalPage::Shield),
             vec![UiAct::FocusShield]
         );
         assert_eq!(s.internal_page(), Some(InternalPage::Shield));
-        assert!(!s.view().settings_open && s.settings_shown());
-        assert_eq!(
-            s.open_section(InternalPage::Shield),
-            vec![UiAct::FocusShield]
-        );
+        assert!(!s.view().settings_open);
         assert_eq!(
             s.open_section(InternalPage::Extensions),
             vec![UiAct::FocusExtensions]
         );
         assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
-        // The cog from any section: all closed, the page back.
-        assert_eq!(s.toggle_settings(), vec![UiAct::FocusPage]);
-        assert_eq!(s.internal_page(), None);
-        assert!(!s.settings_shown());
-        // A deep link to a section (the shield's own way in), then the cog closes it.
-        s.toggle_shield();
-        assert!(s.settings_shown());
-        assert_eq!(s.toggle_settings(), vec![UiAct::FocusPage]);
-        assert_eq!(s.internal_page(), None);
-        // The cog opens on the section shown last: the shield's, then the extensions', then General's.
-        assert_eq!(s.toggle_settings(), vec![UiAct::FocusShield]);
-        assert_eq!(s.internal_page(), Some(InternalPage::Shield));
-        s.open_section(InternalPage::Extensions);
-        s.toggle_settings();
+        assert_eq!(s.tabs().len(), 2, "one tab for every section");
+        // The cog with the settings tab in front: it stays, at the section it shows.
         assert_eq!(s.toggle_settings(), vec![UiAct::FocusExtensions]);
-        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
-        s.open_section(InternalPage::Settings);
-        s.toggle_settings();
-        // The history page is not a section: the cog replaces it with the settings page.
+        assert_eq!(s.tabs().len(), 2);
+        // Back on the page: the cog switches to the settings tab, on its last section.
+        s.pick("t1");
+        assert_eq!(s.internal_page(), None);
+        assert_eq!(s.toggle_settings(), vec![UiAct::FocusExtensions]);
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert_eq!(s.tabs().len(), 2);
+        // The shield button from the page: the same tab, its Ad blocking section.
+        s.pick("t1");
+        assert_eq!(s.toggle_shield(), vec![UiAct::FocusShield]);
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert_eq!(s.internal_page(), Some(InternalPage::Shield));
+        // History is not a section: a tab of its own.
+        assert_eq!(s.toggle_history(), vec![UiAct::FocusHistory]);
+        assert_ne!(s.active(), Some(tab.as_str()));
+        assert_eq!(s.tabs().len(), 3);
+        assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::History));
+    }
+
+    /// Max, 2026-12-12: "also settings and other different things should open as tabs when you click them". Each
+    /// page tab has its title and icon in the sidebar, no view, no Back and its name in the address field.
+    #[test]
+    fn page_tabs_are_rows_with_the_pages_title_and_no_view() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(loaded("http://127.0.0.1:1/b"));
+        let views = fake.state.borrow().views.len();
+        s.toggle_downloads();
         s.toggle_history();
-        assert!(!s.settings_shown());
-        assert_eq!(s.toggle_settings(), vec![UiAct::FocusSettings]);
-        assert_eq!(s.internal_page(), Some(InternalPage::Settings));
+        s.toggle_settings();
+        assert_eq!(
+            fake.state.borrow().views.len(),
+            views,
+            "a page tab makes no view"
+        );
+        let v = s.view();
+        let titles: Vec<_> = v.rows.iter().map(|r| r.title.as_str()).collect();
+        // Each opened from the tab in front, right after it.
+        assert_eq!(titles[1..], ["Downloads", "History", "Settings"]);
+        let pages: Vec<_> = v.rows.iter().map(|r| r.app_page).collect();
+        assert_eq!(
+            pages,
+            [
+                None,
+                Some(AppPage::Downloads),
+                Some(AppPage::History),
+                Some(AppPage::Settings)
+            ]
+        );
+        assert_eq!(v.address, "Settings");
+        assert_eq!(v.window_title, "Settings");
+        assert!(!v.can_back && !v.can_forward && !v.loading && !v.can_star);
+        assert!(!v.show_still, "nothing to cover: the page tab has no view");
+        s.open_omni();
+        assert!(s.view().show_still, "the centered bar may show at once");
+        assert_eq!(s.phase(), Phase::Live);
+        s.close_omni(false);
+        assert_eq!(s.phase(), Phase::Live);
+        // Back, Forward and Reload do nothing on a page tab.
+        assert!(s.go(Nav::Back).is_empty());
+        s.go(Nav::Reload);
+        assert_eq!(s.active(), s.app_tab(AppPage::Settings));
+        // The web tab's view stays hidden behind the page tab.
+        assert!(!visible(&fake, "t1"));
+    }
+
+    #[test]
+    fn switching_away_and_back_keeps_the_page_and_its_section() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_extensions();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        assert_eq!(s.pick("t1"), vec![UiAct::FocusPage]);
+        assert_eq!(s.internal_page(), None);
+        assert!(visible(&fake, "t1"), "the page is live again");
+        assert!(!s.view().extensions_open);
+        assert_eq!(s.pick(&tab), vec![UiAct::FocusExtensions]);
+        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
+        assert!(!visible(&fake, "t1"));
+        // Ctrl+Tab walks to it like any tab.
+        s.pick("t1");
+        s.on_key(&ctrl(vk::TAB), false);
+        s.ctrl_released();
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert_eq!(s.internal_page(), Some(InternalPage::Extensions));
+    }
+
+    #[test]
+    fn closing_a_page_tab_goes_back_to_the_tab_it_came_from() {
+        let (mut s, _fake, seen) = three();
+        drain(&mut s, &seen);
+        s.pick("t1");
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        assert_eq!(order(&s), ["t1", tab.as_str(), "t2", "t3"]);
+        // Its close (the page's X, Escape on it): the tab goes, the front back to t1 (not the right neighbour).
+        assert_eq!(s.close_settings(), vec![UiAct::FocusPage]);
+        assert_eq!(s.active(), Some("t1"));
+        assert_eq!(s.tabs().len(), 3);
+        assert!(s.app_tab(AppPage::Settings).is_none());
+        assert_eq!(s.internal_page(), None);
+        // Not kept for Ctrl+Shift+T: it was the browser's page.
+        assert!(s.closed().is_empty());
+        // The tab's own close button works the same; a new open makes a new tab.
+        s.toggle_downloads();
+        let dl = s.app_tab(AppPage::Downloads).unwrap().to_string();
+        s.close_tab(&dl);
+        assert_eq!(s.active(), Some("t1"));
+        s.toggle_downloads();
+        assert_ne!(s.app_tab(AppPage::Downloads), Some(dl.as_str()));
+        // The opener closed in between: the list's own rule (the right neighbour).
+        let dl = s.app_tab(AppPage::Downloads).unwrap().to_string();
+        s.close_tab("t1");
+        s.pick(&dl);
+        s.close_downloads();
+        assert_eq!(s.active(), Some("t2"));
+        // A close of a page that is not open does nothing.
+        assert!(s.close_history().is_empty());
+    }
+
+    #[test]
+    fn the_last_tab_being_a_page_tab_closes_to_a_fresh_one() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_history();
+        s.close_tab("t1");
+        assert_eq!(s.tabs().len(), 1);
+        assert_eq!(s.close_history(), vec![UiAct::FocusAddress]);
+        assert_eq!(s.tabs().len(), 1);
+        assert_eq!(s.page().url, START_PAGE);
+        assert_eq!(s.internal_page(), None);
+    }
+
+    #[test]
+    fn a_page_tab_that_goes_somewhere_becomes_a_web_tab_in_its_place() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_settings();
+        let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
+        s.toggle_pin(&tab);
+        // Enter on the page's own name keeps it.
+        assert!(s.submit_address("Settings"));
+        assert_eq!(s.active(), Some(tab.as_str()));
+        assert!(s.submit_address("http://127.0.0.1:1/b"));
+        let now = s.active().unwrap().to_string();
+        assert_ne!(now, tab);
+        assert!(s.app_page_of(&now).is_none());
+        assert!(s.app_tab(AppPage::Settings).is_none());
+        assert_eq!(
+            order(&s),
+            [now.as_str(), "t1"],
+            "in its place, pinned as it was"
+        );
+        assert!(s.tabs().get(&now).unwrap().pinned);
+        assert_eq!(s.internal_page(), None);
+        assert!(visible(&fake, &now));
+        assert_eq!(s.page().url, "http://127.0.0.1:1/b");
+    }
+
+    #[test]
+    fn page_tabs_are_saved_and_come_back_one_per_page() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(loaded("http://127.0.0.1:1/a"));
+        s.toggle_downloads();
+        s.toggle_settings();
+        let saved = s.session();
+        let urls: Vec<_> = saved.tabs.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            ["http://127.0.0.1:1/a", "fb:downloads", "fb:settings"]
+        );
+        assert_eq!(saved.active, 2);
+        // A second settings tab in the file (changed by hand) is dropped: one tab per page.
+        let mut file = saved.clone();
+        file.tabs.push(file.tabs[2].clone());
+        let (mut r, fake, _seen) = shell();
+        r.restore(&file, None, rect(800));
+        assert_eq!(r.tabs().len(), 3);
+        let front = r.active().unwrap().to_string();
+        assert_eq!(r.app_page_of(&front), Some(AppPage::Settings));
+        assert_eq!(r.internal_page(), Some(InternalPage::Settings));
+        assert_eq!(
+            fake.state.borrow().views.len(),
+            0,
+            "the web tab sleeps; the page tab needs no view"
+        );
+        let pages: Vec<_> = r.view().rows.iter().map(|x| x.app_page).collect();
+        assert_eq!(
+            pages,
+            [None, Some(AppPage::Downloads), Some(AppPage::Settings)]
+        );
+        // The web tab wakes when picked; the downloads tab opens its page.
+        r.pick("t1");
+        assert_eq!(fake.state.borrow().views.len(), 1);
+        let dl = r.app_tab(AppPage::Downloads).unwrap().to_string();
+        assert_eq!(r.pick(&dl), vec![UiAct::FocusDownloads]);
+        assert!(r.view().downloads_open);
     }
 
     /// PR 30: a right click on a toolbar tool opens its menu over the page (the page under its still); a pick closes
@@ -5838,13 +6054,14 @@ mod tests {
         assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
         assert_eq!(s.omni(), Omni::Closed);
         assert_eq!(s.tabs().len(), 4);
-        // Ctrl+H: the history page takes over the cover.
+        // Ctrl+H: the history tab comes to the front (2026-12-12), its page live: nothing to cover.
         s.open_omni();
         drain(&mut s, &seen);
         assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
         assert_eq!(s.omni(), Omni::Closed);
         assert!(s.library().history_open());
-        assert_ne!(s.phase(), Phase::Live);
+        assert_eq!(s.phase(), Phase::Live);
+        assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::History));
     }
 
     #[test]
@@ -6794,23 +7011,26 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_j_covers_the_page_and_the_quit_writes_downloads_under_way() {
+    fn ctrl_j_opens_the_downloads_tab_and_the_quit_writes_downloads_under_way() {
         let dir = tempfile::tempdir().unwrap();
         let (mut s, fake, seen) = shell_with(Some(dir.path().to_path_buf()));
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
-        // The list takes the keys, so Escape closes it and nothing typed goes to the hidden page.
+        // The list's tab comes to the front and the list takes the keys (Escape closes the tab).
         assert_eq!(s.on_key(&ctrl(vk::J), false), [UiAct::FocusDownloads]);
         drain(&mut s, &seen);
         assert!(s.view().downloads_open);
-        assert_eq!(s.phase(), Phase::Still);
+        assert_eq!(s.phase(), Phase::Live);
         assert!(!fake.view(&Slot::page("t1")).unwrap().visible);
-        // Ctrl+H opens the history in its place, and Ctrl+J closes the list again.
+        // Ctrl+H opens the history in a tab of its own, and Ctrl+J switches back to the list's.
         s.on_key(&ctrl(vk::H), false);
         assert!(!s.view().downloads_open && s.library().history_open());
-        s.on_key(&ctrl(vk::J), false);
+        assert_eq!(s.on_key(&ctrl(vk::J), false), [UiAct::FocusDownloads]);
         assert!(s.view().downloads_open && !s.library().history_open());
-        assert_eq!(s.on_key(&ctrl(vk::J), false), [UiAct::FocusPage]);
+        assert_eq!(s.tabs().len(), 3);
+        // Its close goes back to the tab it was switched to from (History), whose close goes back to the page.
+        assert_eq!(s.close_downloads(), [UiAct::FocusHistory]);
+        assert_eq!(s.close_history(), [UiAct::FocusPage]);
         drain(&mut s, &seen);
         assert_eq!(s.phase(), Phase::Live);
         assert!(fake.view(&Slot::page("t1")).unwrap().visible);
@@ -7764,9 +7984,10 @@ mod tests {
         let mut s = s.with_store(Some(StoreSite::real()));
         s.toggle_extensions();
         assert_eq!(s.ext_get(), vec![UiAct::FocusPage]);
-        assert!(!s.exts().is_open(), "the extensions page closes");
-        assert_eq!(s.tabs().len(), 2);
-        assert_eq!(s.active(), Some(order(&s)[1].as_str()));
+        assert!(!s.exts().is_open(), "the extensions page is behind");
+        // The page's tab, the settings tab and the store's.
+        assert_eq!(s.tabs().len(), 3);
+        assert_eq!(s.active(), Some(order(&s)[2].as_str()));
         assert_eq!(s.page().url, fb_ext::store::STORE_HOME);
         // The e2e's fake store: its own home.
         assert_eq!(
@@ -7785,9 +8006,9 @@ mod tests {
         s.toggle_shield();
         assert!(s.shield().is_open());
         assert_eq!(s.open_slint_site(), vec![UiAct::FocusPage]);
-        assert!(!s.shield().is_open(), "the shield page closes");
-        assert_eq!(s.tabs().len(), 2);
-        assert_eq!(s.active(), Some(order(&s)[1].as_str()));
+        assert!(!s.shield().is_open(), "the shield page is behind");
+        assert_eq!(s.tabs().len(), 3);
+        assert_eq!(s.active(), Some(order(&s)[2].as_str()));
         assert_eq!(s.page().url, "https://slint.dev/");
     }
 
@@ -8055,13 +8276,22 @@ mod tests {
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
         install_to_bubble(&mut s, &seen);
+        // The settings tab at its Extensions section comes to the front: the bubble goes with the page.
         s.toggle_extensions();
         assert_eq!(
             s.view().ext_bubble,
             None,
             "no catch of clicks over the page"
         );
-        assert!(s.exts().is_open() && s.overlay_open());
+        assert!(s.exts().is_open());
+        // An overlay over the page (the tab menu) ends it too.
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        install_to_bubble(&mut s, &seen);
+        s.open_menu("t1", Instant::now());
+        assert_eq!(s.view().ext_bubble, None);
+        assert!(s.overlay_open());
     }
 
     #[test]
@@ -8582,25 +8812,25 @@ mod tests {
         assert!(fake.view(&Slot::overlay("t1")).is_none());
     }
 
-    /// Audit 2026-12-07, finding 18: a toolbar button pressed with the settings page open closes the page
-    /// first, so the popup is not put over it (and then closed by the next look at the overlays).
+    /// Audit 2026-12-07, finding 18, with the pages as tabs (2026-12-12): a toolbar button pressed with the settings
+    /// tab in front opens no popup (the tab has no page for it to act on); from the page's tab it opens.
     #[test]
-    fn a_toolbar_popup_closes_the_settings_page_first() {
+    fn a_toolbar_popup_opens_from_a_web_tab_only() {
         let (mut s, _fake, seen) = installed_shell(true);
         s.open("http://127.0.0.1:1/page", rect(800));
         drain(&mut s, &seen);
         s.toggle_settings();
-        assert!(s.settings_shown());
-        s.ext_action(
-            0,
-            PhysRect {
-                x: 700,
-                y: 5,
-                w: 26,
-                h: 26,
-            },
-        );
-        assert!(!s.settings_shown(), "the settings page closed");
+        let anchor = PhysRect {
+            x: 700,
+            y: 5,
+            w: 26,
+            h: 26,
+        };
+        s.ext_action(0, anchor);
+        assert!(s.ext_popup().is_none());
+        assert!(s.popup_log().iter().any(|l| l.contains("Settings tab")));
+        s.pick("t1");
+        s.ext_action(0, anchor);
         assert!(s.ext_popup().is_some());
         // The next look at the overlays keeps the popup.
         s.follow_overlay(Instant::now());
@@ -9213,7 +9443,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_h_opens_the_history_page_over_the_page_and_a_row_opens_in_front() {
+    fn ctrl_h_opens_the_history_tab_and_a_row_opens_in_its_place() {
         let (mut s, fake, seen) = records();
         s.open("http://127.0.0.1:1/a", rect(800));
         drain(&mut s, &seen);
@@ -9221,7 +9451,8 @@ mod tests {
         let (token, read) = last_read(&mut s);
         assert!(matches!(read, Read::History { ref text, .. } if text.is_empty()));
         assert!(s.records().history.is_some());
-        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        // Its own tab: nothing of the page to cover.
+        assert_eq!(s.phase(), Phase::Live);
         let entry = fb_store::HistoryEntry {
             url: "http://127.0.0.1:1/z".into(),
             title: "Z".into(),
@@ -9242,14 +9473,15 @@ mod tests {
         assert_eq!(s.history_open_row(0), [UiAct::FocusPage]);
         assert!(s.records().history.is_none());
         assert_eq!(
-            navigations(&fake).last().map(String::as_str),
-            Some("http://127.0.0.1:1/z")
+            fake.view(&Slot::page(s.active().unwrap())).map(|v| v.url),
+            Some("http://127.0.0.1:1/z".to_string())
         );
+        assert!(s.app_tab(AppPage::History).is_none(), "the tab went there");
         assert_eq!(s.phase(), Phase::Live);
-        // Ctrl+H twice: open, then closed again.
+        // Ctrl+H twice: open, then the history tab stays (one tab, in front).
         s.on_key(&ctrl(vk::H), false);
-        assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusPage]);
-        assert!(s.records().history.is_none());
+        assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
+        assert!(s.records().history.is_some());
     }
 
     #[test]
@@ -9261,7 +9493,7 @@ mod tests {
         // A click on another tab.
         s.toggle_history();
         drain(&mut s, &seen);
-        assert_eq!(s.phase(), Phase::Still);
+        assert_eq!(s.phase(), Phase::Live);
         s.pick("t1");
         assert!(s.records().history.is_none());
         assert_eq!(s.phase(), Phase::Live);
@@ -9825,7 +10057,7 @@ mod tests {
         assert_eq!(scroll_of("not json"), None);
     }
 
-    // ---- PR 16: the internal pages act as pages of the tab ----
+    // ---- the internal pages as tabs (Max, 2026-12-12; PR 16 made them pages of the tab before) ----
 
     const PAGES: [InternalPage; 5] = [
         InternalPage::History,
@@ -9835,87 +10067,65 @@ mod tests {
         InternalPage::Settings,
     ];
 
-    /// A shell with one tab at a page, the internal page `page` open over it.
+    /// A shell with one tab at a page, then the internal page `page` in its tab, in front.
     fn with_page(page: InternalPage) -> (Shell, FakeWeb, Seen) {
         let (mut s, fake, seen) = shell();
         s.open("https://a.example/", rect(800));
         drain(&mut s, &seen);
-        s.on_event(committed("https://a.example/"));
+        s.on_event(WebEvent::Url {
+            tab: "t1".into(),
+            url: "https://a.example/".into(),
+        });
         s.on_event(loaded("https://a.example/"));
-        assert!(!s.open_page(page).is_empty());
+        assert_eq!(s.open_page(page), vec![page.focus()]);
         drain(&mut s, &seen);
         assert_eq!(s.internal_page(), Some(page));
+        assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::of(page)));
         (s, fake, seen)
     }
 
-    fn loading(nav: u64, url: &str) -> WebEvent {
-        WebEvent::Loading {
-            tab: "t1".into(),
-            url: url.into(),
-            nav,
-        }
-    }
-
-    /// A new document in place in t1 (`SourceChanged`, a new document).
-    fn committed(url: &str) -> WebEvent {
-        WebEvent::Url {
-            tab: "t1".into(),
-            url: url.into(),
-        }
-    }
-
-    fn loaded_nav(nav: u64, url: &str, ok: bool) -> WebEvent {
-        WebEvent::Loaded {
-            tab: "t1".into(),
-            url: url.into(),
-            ok,
-            status: "0".into(),
-            nav,
-        }
-    }
-
-    /// Whether the tab itself was sent back a step since call `from`.
-    fn went_back(fake: &FakeWeb, from: usize) -> bool {
-        fake.calls()[from..]
-            .iter()
-            .any(|c| matches!(c, Call::Go(_, Nav::Back)))
+    /// The address the view of the tab in front was opened at.
+    fn front_view_url(s: &Shell, fake: &FakeWeb) -> String {
+        fake.view(&Slot::page(s.active().unwrap()))
+            .map(|v| v.url)
+            .unwrap_or_default()
     }
 
     #[test]
-    fn an_internal_page_names_itself_in_the_field_and_back_is_on() {
+    fn a_page_tab_names_itself_in_the_field_with_no_back() {
         for page in PAGES {
             let (s, _, _) = with_page(page);
             let v = s.view();
             assert_eq!(v.address, page.label(), "{page:?}");
             assert_eq!(v.window_title, page.label());
-            assert!(v.can_back, "{page:?}: Back leaves the page");
+            assert!(!v.can_back, "{page:?}: the page tab has no history");
             assert_eq!(v.security, Security::None);
             assert!(!v.can_star);
         }
     }
 
     #[test]
-    fn an_address_typed_on_an_internal_page_leaves_it_and_goes_there() {
+    fn an_address_typed_on_a_page_tab_opens_in_its_place() {
         for page in PAGES {
             let (mut s, fake, seen) = with_page(page);
             assert!(s.submit_address("b.example"));
             drain(&mut s, &seen);
             assert_eq!(s.internal_page(), None, "{page:?}");
-            assert!(
-                fake.calls()
-                    .contains(&Call::Navigate("t1".into(), "https://b.example/".into()))
-            );
+            assert_eq!(s.app_tab(AppPage::of(page)), None);
+            assert_eq!(front_view_url(&s, &fake), "https://b.example/");
             assert_eq!(s.view().address, "https://b.example/");
             assert_eq!(s.focus_in_front(), UiAct::FocusPage);
+            assert_eq!(s.tabs().len(), 2, "{page:?}: t1 and the new web tab");
         }
     }
 
     #[test]
-    fn the_centered_bar_on_an_internal_page_leaves_it() {
+    fn the_centered_bar_on_a_page_tab_opens_in_its_place() {
         for page in PAGES {
             let (mut s, fake, seen) = with_page(page);
             assert_eq!(s.open_omni(), vec![UiAct::FocusOmni]);
             drain(&mut s, &seen);
+            assert_eq!(s.phase(), Phase::Live, "{page:?}: no still of a page tab");
             let acts = s.submit_omni("b.example", false);
             drain(&mut s, &seen);
             assert_eq!(s.internal_page(), None, "{page:?}");
@@ -9924,10 +10134,18 @@ mod tests {
                 vec![UiAct::FocusPage],
                 "{page:?}: the page takes the keys"
             );
-            assert!(
-                fake.calls()
-                    .contains(&Call::Navigate("t1".into(), "https://b.example/".into()))
-            );
+            assert_eq!(front_view_url(&s, &fake), "https://b.example/");
+        }
+    }
+
+    #[test]
+    fn the_centered_bar_closed_on_a_page_tab_hands_the_keys_to_the_page() {
+        for page in PAGES {
+            let (mut s, _, seen) = with_page(page);
+            s.open_omni();
+            drain(&mut s, &seen);
+            assert_eq!(s.close_omni(false), vec![page.focus()], "{page:?}");
+            assert_eq!(s.internal_page(), Some(page));
         }
     }
 
@@ -9941,306 +10159,44 @@ mod tests {
         assert!(
             !fake.calls()[before..]
                 .iter()
-                .any(|c| matches!(c, Call::Navigate(..)))
+                .any(|c| matches!(c, Call::Navigate(..) | Call::Open { .. }))
         );
         assert_eq!(s.focus_in_front(), UiAct::FocusExtensions);
     }
 
     #[test]
-    fn back_leaves_an_internal_page_for_the_page_under_it() {
+    fn back_forward_and_reload_on_a_page_tab_do_nothing() {
         for page in PAGES {
             let (mut s, fake, seen) = with_page(page);
             let before = fake.calls().len();
-            assert_eq!(s.go(Nav::Back), vec![UiAct::FocusPage], "{page:?}");
-            drain(&mut s, &seen);
-            assert_eq!(s.internal_page(), None);
-            // The page under it was where the person was: the tab itself does not go back.
-            assert!(
-                !fake.calls()[before..]
-                    .iter()
-                    .any(|c| matches!(c, Call::Go(_, Nav::Back)))
-            );
-            assert_eq!(s.view().address, "https://a.example/");
-        }
-    }
-
-    #[test]
-    fn forward_leaves_an_internal_page_only_when_the_tab_can_go_forward() {
-        for page in PAGES {
-            let (mut s, fake, seen) = with_page(page);
+            assert!(s.go(Nav::Back).is_empty());
             assert!(s.go(Nav::Forward).is_empty());
-            assert_eq!(s.internal_page(), Some(page), "{page:?}: nothing ahead");
-            s.on_event(WebEvent::History {
-                tab: "t1".into(),
-                can_back: true,
-                can_forward: true,
-            });
-            assert_eq!(s.go(Nav::Forward), vec![UiAct::FocusPage]);
-            drain(&mut s, &seen);
-            assert_eq!(s.internal_page(), None);
-            assert!(fake.calls().contains(&Call::Go("t1".into(), Nav::Forward)));
-        }
-    }
-
-    #[test]
-    fn a_new_tab_or_another_tab_leaves_an_internal_page() {
-        for page in PAGES {
-            let (mut s, _, seen) = with_page(page);
-            assert_eq!(s.new_blank_tab(), vec![UiAct::FocusAddress]);
-            drain(&mut s, &seen);
-            assert_eq!(s.internal_page(), None, "{page:?}: Ctrl+T");
-            // Back on the first tab, the page is not there (it belonged to the tab before).
-            s.pick("t1");
-            drain(&mut s, &seen);
-            assert_eq!(s.internal_page(), None);
-            assert!(!s.open_page(page).is_empty());
-            drain(&mut s, &seen);
-            s.pick("t2");
-            drain(&mut s, &seen);
-            assert_eq!(s.internal_page(), None, "{page:?}: another tab");
-        }
-    }
-
-    #[test]
-    fn back_from_where_an_internal_page_went_shows_it_again() {
-        for page in PAGES {
-            let (mut s, fake, seen) = with_page(page);
-            assert!(s.submit_address("b.example"));
-            drain(&mut s, &seen);
-            s.on_event(loading(7, "https://b.example/"));
-            s.on_event(committed("https://b.example/"));
-            s.on_event(loaded_nav(7, "https://b.example/", true));
-            assert!(s.view().can_back);
-            s.go(Nav::Back);
-            drain(&mut s, &seen);
-            assert!(fake.calls().contains(&Call::Go("t1".into(), Nav::Back)));
-            assert_eq!(s.internal_page(), Some(page), "{page:?}: back to it");
-            // A second Back leaves it for the page under it, as the first time.
-            s.go(Nav::Back);
-            drain(&mut s, &seen);
-            assert_eq!(s.internal_page(), None);
-        }
-    }
-
-    #[test]
-    fn another_navigation_after_leaving_an_internal_page_forgets_it() {
-        let (mut s, _, seen) = with_page(InternalPage::Downloads);
-        assert!(s.submit_address("b.example"));
-        drain(&mut s, &seen);
-        s.on_event(loading(7, "https://b.example/"));
-        // A link on that page.
-        s.on_event(loading(8, "https://b.example/next"));
-        s.go(Nav::Back);
-        drain(&mut s, &seen);
-        assert_eq!(s.internal_page(), None);
-    }
-
-    #[test]
-    fn one_internal_page_at_a_time() {
-        for first in PAGES {
-            for second in PAGES {
-                if first == second {
-                    continue;
-                }
-                let (mut s, _, seen) = with_page(first);
-                s.open_page(second);
-                drain(&mut s, &seen);
-                assert_eq!(s.internal_page(), Some(second), "{first:?} then {second:?}");
-                assert!(!s.exts.is_open() || second == InternalPage::Extensions);
-                assert!(!s.lib.history_open() || second == InternalPage::History);
-                assert!(!s.downloads.is_open() || second == InternalPage::Downloads);
-                assert!(!s.shield.is_open() || second == InternalPage::Shield);
-                assert!(!s.settings_open || second == InternalPage::Settings);
-            }
-        }
-    }
-
-    /// The page left for `url` commits there (nav 3), then Back: the tab steps back and the page shows again.
-    fn commit_and_back(s: &mut Shell, fake: &FakeWeb, seen: &Seen, url: &str, page: InternalPage) {
-        assert_eq!(s.internal_page(), None);
-        assert!(navigations(fake).last().is_some_and(|u| u == url), "{url}");
-        s.on_event(loading(3, url));
-        s.on_event(committed(url));
-        s.on_event(loaded_nav(3, url, true));
-        let before = fake.calls().len();
-        s.go(Nav::Back);
-        drain(s, seen);
-        assert!(went_back(fake, before));
-        assert_eq!(s.internal_page(), Some(page));
-    }
-
-    #[test]
-    fn a_history_row_leaves_the_history_page_and_back_returns() {
-        let (mut s, fake, seen) = records();
-        s.open("http://127.0.0.1:1/a", rect(800));
-        drain(&mut s, &seen);
-        assert_eq!(s.on_key(&ctrl(vk::H), false), [UiAct::FocusHistory]);
-        let (token, _) = last_read(&mut s);
-        let entry = fb_store::HistoryEntry {
-            url: "http://127.0.0.1:1/z".into(),
-            title: "Z".into(),
-            visits: 1,
-            last_visit: 5,
-        };
-        assert!(s.on_store(token, Answer::History(vec![entry])));
-        drain(&mut s, &seen);
-        assert_eq!(s.history_open_row(0), [UiAct::FocusPage]);
-        drain(&mut s, &seen);
-        commit_and_back(
-            &mut s,
-            &fake,
-            &seen,
-            "http://127.0.0.1:1/z",
-            InternalPage::History,
-        );
-    }
-
-    #[test]
-    fn a_bookmark_leaves_each_internal_page_and_back_returns() {
-        for page in PAGES {
-            let (mut s, fake, seen) = shell();
-            s.set_clock(clock);
-            answer_bookmarks(
-                &mut s,
-                vec![fb_store::Bookmark {
-                    id: 1,
-                    parent: None,
-                    folder: false,
-                    url: "http://127.0.0.1:1/c".into(),
-                    title: "C".into(),
-                    position: 0,
-                }],
-            );
-            s.open("http://127.0.0.1:1/a", rect(800));
-            drain(&mut s, &seen);
-            assert!(!s.open_page(page).is_empty());
-            drain(&mut s, &seen);
-            assert_eq!(s.bookmark_click(0), [UiAct::FocusPage], "{page:?}");
-            drain(&mut s, &seen);
-            commit_and_back(&mut s, &fake, &seen, "http://127.0.0.1:1/c", page);
-        }
-    }
-
-    /// Review of PR 16, 2a: a step inside the new document (`history.pushState`, a `#fragment`) is the tab's own;
-    /// Back from there is a plain Back, and the internal page does not come over the site.
-    #[test]
-    fn a_step_inside_the_new_page_forgets_the_internal_page() {
-        let (mut s, fake, seen) = with_page(InternalPage::Extensions);
-        assert!(s.submit_address("b.example"));
-        drain(&mut s, &seen);
-        s.on_event(loading(7, "https://b.example/"));
-        s.on_event(committed("https://b.example/"));
-        s.on_event(loaded_nav(7, "https://b.example/", true));
-        s.on_event(WebEvent::SameDocument {
-            tab: "t1".into(),
-            url: "https://b.example/watch".into(),
-        });
-        let before = fake.calls().len();
-        s.go(Nav::Back);
-        drain(&mut s, &seen);
-        assert!(went_back(&fake, before), "the site's own step back");
-        assert_eq!(s.internal_page(), None);
-    }
-
-    /// Review of PR 16, 2b: a navigation from an internal page that never puts a document in place (a download, a
-    /// cancel, a 204, a refusal) leaves the tab where it was: Back shows the internal page again and never sends the
-    /// tab a step back (that would leave the page the person was on).
-    #[test]
-    fn a_navigation_with_no_document_leaves_the_tab_where_it_was() {
-        // Begun, then ended with no document (a download or a 204).
-        let (mut s, fake, seen) = with_page(InternalPage::Downloads);
-        assert!(s.submit_address("https://files.example/a.zip"));
-        drain(&mut s, &seen);
-        s.on_event(loading(7, "https://files.example/a.zip"));
-        s.on_event(loaded_nav(7, "https://files.example/a.zip", false));
-        assert!(s.view().can_back);
-        let before = fake.calls().len();
-        s.go(Nav::Back);
-        drain(&mut s, &seen);
-        assert!(!went_back(&fake, before));
-        assert_eq!(s.internal_page(), Some(InternalPage::Downloads));
-        // Back once more leaves it for the page under it, still where it was.
-        s.go(Nav::Back);
-        drain(&mut s, &seen);
-        assert!(!went_back(&fake, before));
-        assert_eq!(s.internal_page(), None);
-        assert_eq!(s.view().address, "https://a.example/");
-
-        // Ended with no document, then a step inside the page the person stayed on: Back is that page's own.
-        let (mut s, fake, seen) = with_page(InternalPage::Extensions);
-        assert!(s.submit_address("https://files.example/a.zip"));
-        drain(&mut s, &seen);
-        s.on_event(loading(7, "https://files.example/a.zip"));
-        s.on_event(loaded_nav(7, "https://files.example/a.zip", false));
-        s.on_event(WebEvent::SameDocument {
-            tab: "t1".into(),
-            url: "https://a.example/#more".into(),
-        });
-        let before = fake.calls().len();
-        s.go(Nav::Back);
-        drain(&mut s, &seen);
-        assert!(went_back(&fake, before));
-        assert_eq!(s.internal_page(), None);
-
-        // Refused before the engine began it.
-        let (mut s, fake, seen) = with_page(InternalPage::Shield);
-        assert!(s.submit_address("https://c.example/"));
-        drain(&mut s, &seen);
-        s.on_event(WebEvent::Refused {
-            tab: "t1".into(),
-            url: "https://c.example/".into(),
-        });
-        let before = fake.calls().len();
-        s.go(Nav::Back);
-        drain(&mut s, &seen);
-        assert!(!went_back(&fake, before));
-        assert_eq!(s.internal_page(), Some(InternalPage::Shield));
-
-        // Still on its way: Back stops it and shows the page, the tab stays.
-        let (mut s, fake, seen) = with_page(InternalPage::History);
-        assert!(s.submit_address("https://slow.example/"));
-        drain(&mut s, &seen);
-        s.on_event(loading(7, "https://slow.example/"));
-        let before = fake.calls().len();
-        s.go(Nav::Back);
-        drain(&mut s, &seen);
-        assert!(!went_back(&fake, before));
-        assert!(fake.calls()[before..].contains(&Call::Go("t1".into(), Nav::Stop)));
-        assert_eq!(s.internal_page(), Some(InternalPage::History));
-        assert_eq!(s.view().address, "History");
-    }
-
-    #[test]
-    fn a_redirect_of_the_navigation_keeps_the_internal_page_for_back() {
-        let (mut s, fake, seen) = with_page(InternalPage::History);
-        assert!(s.submit_address("b.example"));
-        drain(&mut s, &seen);
-        s.on_event(loading(7, "https://b.example/"));
-        // The redirect keeps the navigation's number.
-        s.on_event(loading(7, "https://www.b.example/"));
-        s.on_event(committed("https://www.b.example/"));
-        let before = fake.calls().len();
-        s.go(Nav::Back);
-        drain(&mut s, &seen);
-        assert!(went_back(&fake, before));
-        assert_eq!(s.internal_page(), Some(InternalPage::History));
-    }
-
-    #[test]
-    fn reload_on_an_internal_page_does_nothing() {
-        for page in PAGES {
-            let (mut s, fake, seen) = with_page(page);
-            let before = fake.calls().len();
             assert!(s.go(Nav::Reload).is_empty());
             s.on_key(&Key::new(vk::F5, false, false, false), false);
             drain(&mut s, &seen);
             assert!(
                 !fake.calls()[before..]
                     .iter()
-                    .any(|c| matches!(c, Call::Go(_, Nav::Reload))),
+                    .any(|c| matches!(c, Call::Go(..))),
                 "{page:?}"
             );
             assert_eq!(s.internal_page(), Some(page));
+        }
+    }
+
+    #[test]
+    fn another_tab_hides_the_page_and_its_tab_shows_it_again() {
+        for page in PAGES {
+            let (mut s, _, seen) = with_page(page);
+            let tab = s.active().unwrap().to_string();
+            assert_eq!(s.new_blank_tab(), vec![UiAct::FocusAddress]);
+            drain(&mut s, &seen);
+            assert_eq!(s.internal_page(), None, "{page:?}: Ctrl+T");
+            s.pick("t1");
+            drain(&mut s, &seen);
+            assert_eq!(s.internal_page(), None, "{page:?}: the web tab");
+            assert_eq!(s.pick(&tab), vec![page.focus()]);
+            assert_eq!(s.internal_page(), Some(page), "{page:?}: its own tab");
         }
     }
 
@@ -10255,11 +10211,10 @@ mod tests {
                 assert!(s.submit_address(&typed));
                 drain(&mut s, &seen);
                 assert_eq!(s.internal_page(), None, "{page:?} {typed}");
+                let url = front_view_url(&s, &fake);
                 assert!(
-                    navigations(&fake)
-                        .last()
-                        .is_some_and(|u| u.contains(&typed.to_lowercase()) || u.contains(&typed)),
-                    "{page:?}: a search for {typed}"
+                    url.contains(&typed.to_lowercase()) || url.contains(&typed),
+                    "{page:?}: a search for {typed}: {url}"
                 );
             }
         }
@@ -10289,7 +10244,8 @@ mod tests {
         drain(&mut s, &seen);
         let log = s.popup_log();
         assert!(log[0].starts_with("open chrome-extension://"), "{log:?}");
-        assert_eq!(log[1], "close: an overlay opened (history)");
+        // The history tab came to the front (2026-12-12: the pages are tabs).
+        assert_eq!(log[1], "close: another tab in front");
     }
 
     /// Max's path (PR 16): the pointer rests on the button (its tooltip shows in its own window since PR 23, the page

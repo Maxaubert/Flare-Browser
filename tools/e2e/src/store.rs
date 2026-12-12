@@ -74,11 +74,11 @@ pub fn history(ctx: &Ctx) -> Result<(), String> {
         &format!("the history in order, newest first: {:?}", history_urls(&s)),
         &s,
     )?;
-    // The history page reaches over the page: the page is hidden behind its still.
-    run.wait_for("the page covered by the history page", WAIT, |s| {
-        s["overlay"]["phase"] == "still"
+    // The history page is a tab of its own (2026-12-12): Ctrl+W closes it.
+    run.wait_for("the history tab in front", WAIT, |s| {
+        s["overlay"]["phase"] == "live" && s["active_index"] == 1
     })?;
-    run.key("ctrl+h")?;
+    run.key("ctrl+w")?;
     run.wait_for("the history page closed", WAIT, |s| {
         records(s)["history"].is_null() && s["overlay"]["phase"] == "live"
     })?;

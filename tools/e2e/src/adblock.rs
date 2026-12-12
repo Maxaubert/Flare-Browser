@@ -124,12 +124,14 @@ pub fn block(ctx: &Ctx) -> Result<(), String> {
         adblock(s)["button_count"] == 1
     })?;
 
-    // The shield page covers the page with its still and holds the keys; Escape-like Close brings it back.
+    // The shield button opens the settings tab at Ad blocking (2026-12-12: pages are tabs), which holds the keys;
+    // Escape-like Close closes the tab and brings the page back.
     run.cmd(json!({"do": "shield"}))?;
-    let s = run.wait_for("the shield page over the page", WAIT, |s| {
+    let s = run.wait_for("the shield page in the settings tab", WAIT, |s| {
         adblock(s)["shown"] == true
             && adblock(s)["focused"] == true
-            && s["overlay"]["phase"] == "still"
+            && s["overlay"]["phase"] == "live"
+            && s["active_index"] == 1
     })?;
     check_park(&s)?;
     check(

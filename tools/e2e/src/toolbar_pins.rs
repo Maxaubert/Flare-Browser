@@ -177,8 +177,8 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("Downloads unpinned from the section", WAIT, |s| {
         pins(s)["pins"]["downloads"] == false && f(&pins(s)["downloads"][2]) == 0.0
     })?;
-    // The cog's menu: no Unpin; a press outside closes it.
-    run.key("ctrl+comma")?;
+    // The cog's menu: no Unpin; a press outside closes it. Ctrl+W closes the settings tab first (2026-12-12).
+    run.key("ctrl+w")?;
     run.wait_for("the settings page closed", WAIT, |s| {
         s["internal_page"].is_null()
     })?;

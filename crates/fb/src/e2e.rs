@@ -1058,6 +1058,13 @@ pub fn tabs_json(shell: &Shell) -> Value {
                 v["audio"] = json!(shell.playing(&t.id));
                 v["guard"] = json!(shell.sleep_guard(&t.id).map(|g| g.word()));
                 v["probe"] = probe_json(web.probe(&t.id).as_ref());
+                // The browser's own page the tab shows (2026-12-12: pages open as tabs), else null.
+                if let Some(app) = shell.app_page_of(&t.id) {
+                    v["app_page"] = json!(app.title());
+                    v["title"] = json!(app.title());
+                } else {
+                    v["app_page"] = Value::Null;
+                }
                 v
             })
             .collect(),

@@ -222,6 +222,20 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   bookmarks when there are some. An emptied field shows that list again; typed text lists matching open tabs, then
   matching history and bookmarks (Max, 2026-12-11: "I just see an empty search bar when I open it").
 - Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J.
+- The browser's own pages open as tabs (Max, 2026-12-12: "also settings and other different things should open as
+  tabs when you click them"). Settings (the cog, Ctrl+,), History (Ctrl+H) and Downloads (its button, Ctrl+J) each get
+  one tab, right after the tab in front; opening the page again switches to its tab. Extensions and Ad blocking are
+  sections of the settings page, so their ways in (the shield's deep link, the extensions command) open the settings
+  tab at that section. The row has the page's glyph (cog, clock, download arrow) and title. The page is a Slint view
+  drawn in the page area while its tab is in front (no web view, no still), and keeps its state (section, search
+  text, scroll) while the person is on another tab. The address field shows the page's name ("Settings"); Back,
+  Forward and Reload are off. An address entered there (or a bookmark, a history row, Claude's `navigate`) turns the
+  tab into a web tab in its place. Closing the tab (Ctrl+W, its row's X, the page's own close or Escape on it) closes
+  the page and fronts the tab it was opened from. Page tabs are saved in the session as `fb:settings`,
+  `fb:history` and `fb:downloads` (never handed to the engine; an older build drops them) and come back, one per page;
+  they are not kept for Ctrl+Shift+T. The ad blocking section is about the web tab used last; its site switch reloads
+  that tab behind. An extension's toolbar popup does not open while a page tab is in front. Menus, popovers,
+  dialogs, the find bar, the centered bar (Ctrl+L) and the quick message bar (Ctrl+Space) stay overlays.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
 - Permissions (camera, location, notifications) follow `walls.rs`: deny by default, ask in the UI.
@@ -238,7 +252,7 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 - Cosmetic blocking: per page, the app asks the engine for hide rules and scriptlets and injects them with `AddScriptToExecuteOnDocumentCreated`.
 - Lists: EasyList, EasyPrivacy and the uBlock filter lists. Their licences are GPLv3 or CC BY-SA, so **the lists are never committed and never bundled**. The app fetches them on first run and then once a day, with ETag checks. The compiled engine is cached on disk for a fast start. An About page credits the list authors.
 - The engine build runs on a worker thread. The request check runs on the UI thread, because the WebView2 callback arrives there. It takes microseconds.
-- UI: the settings page's Ad blocking section (PR 28; a shield button in the toolbar before that) with the blocked count for the page in front as its subtitle, a per-site off switch, an everywhere switch, the lists, the credits and the About block. The toolbar shows no count badge any more.
+- UI: the settings page's Ad blocking section (PR 28; a shield button in the toolbar before that; in the settings tab since 2026-12-12) with the blocked count for the web tab used last as its subtitle, a per-site off switch, an everywhere switch, the lists, the credits and the About block. The toolbar shows no count badge any more.
 - Tests use small fixture lists written by us and a local test server. Tests never download real lists.
 - Cost to measure: each request crosses from the engine to our process. If that slows page loads, narrow the filter to third-party resource types.
 
