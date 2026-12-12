@@ -768,6 +768,13 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
     if second == shell {
         return Err("the second tab has the first tab's shell".into());
     }
+    // Audit 2026-12-07, finding 11: find stays open across tabs and counts in the tab in front.
+    run_line(&mut run, "echo fb-sel", "fb-sel")?;
+    find_reads(&mut run, "the second tab's find count", " of 2", true)?;
+    run.cmd(json!({"do": "term-pick-tab", "index": 0}))?;
+    find_reads(&mut run, "the first tab's find count again", " of 6", false)?;
+    run.cmd(json!({"do": "term-pick-tab", "index": 1}))?;
+    find_reads(&mut run, "the second tab's find count again", " of 2", true)?;
     run.cmd(json!({"do": "term-close-tab", "index": 1}))?;
     let s = run.wait_for("the second tab closed", WAIT, |s| {
         panel(s)["tabs"].as_array().map_or(0, Vec::len) == 1
@@ -785,7 +792,70 @@ pub fn features(ctx: &Ctx) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    find_reads(
+        &mut run,
+        "the first tab's find count after the close",
+        " of 6",
+        false,
+    )?;
+
+    // Audit 2026-12-07, finding 1: `exit` typed in a tab closes that tab; the other shell stays.
+    run.cmd(json!({"do": "term-new-tab"}))?;
+    let s = run.wait_for("a third terminal tab", SHELL_WAIT, |s| {
+        panel(s)["tabs"].as_array().map_or(0, Vec::len) == 2
+            && panel(s)["active"] == 1
+            && shell_ready(s)
+    })?;
+    let third = shell_pid(&s);
+    run.cmd(json!({"do": "term-focus"}))?;
+    run.cmd(json!({"do": "type-here", "text": "exit"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run
+        .wait_for("the exited tab closed on its own", WAIT, |s| {
+            panel(s)["tabs"].as_array().map_or(0, Vec::len) == 1
+        })
+        .map_err(|e| {
+            format!(
+                "{e}\n  tabs: {}",
+                run.state()
+                    .map(|s| panel(&s)["tabs"].clone())
+                    .unwrap_or_default()
+            )
+        })?;
+    if shell_pid(&s) != shell {
+        return Err(format!(
+            "after the exit the shell in front is {}, not {shell}",
+            shell_pid(&s)
+        ));
+    }
+    let t0 = Instant::now();
+    while pid_alive(u32::try_from(third).unwrap_or(0)) {
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("the exited tab's shell {third} still runs"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     run.quit()
+}
+
+/// Waits until the terminal's find readout counts `tail` (" of 6"): "3 of 6". With `bare_ok`, "6" alone passes too:
+/// a tab brought to the front while find is open is counted, and has no current match until Enter.
+fn find_reads(run: &mut Run, what: &str, tail: &str, bare_ok: bool) -> Result<Value, String> {
+    let total = tail.trim_start_matches(" of ").to_string();
+    run.wait_for(what, WAIT, |s| {
+        panel(s)["find_open"] == true
+            && panel(s)["find_readout"]
+                .as_str()
+                .is_some_and(|r| r.ends_with(tail) || (bare_ok && r == total))
+    })
+    .map_err(|e| {
+        format!(
+            "{e}\n  readout: {}",
+            run.state()
+                .map(|s| panel(&s)["find_readout"].clone())
+                .unwrap_or_default()
+        )
+    })
 }
 
 // ---- PR 18: xterm mouse reporting and the panel's close button ----
@@ -2282,6 +2352,42 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     }
     println!("  the stop hook ends it: faded out, its windows let go");
 
+    // Audit 2026-12-07, finding 39: with the terminal detached, a new turn's glow windows (made after the terminal's
+    // window) are kept under it, so they never draw over the terminal.
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the terminal detached", WAIT, |s| {
+        term(s)["place"] == "detached" && term(s)["window"]["hwnd"].as_i64().unwrap_or(0) != 0
+    })?;
+    hook_run(&mut run, &dir, "", "hook-detached.out")?;
+    let s = run.wait_for("the glow with the terminal detached", WAIT, |s| {
+        let g = glow(s);
+        g["on"] == true
+            && g["shown"] == true
+            && g["windows"]["edges"]
+                .as_array()
+                .is_some_and(|e| e.iter().all(|e| e["visible"] == true))
+    })?;
+    let edges = glow(&s)["windows"]["edges"].clone();
+    let over: Vec<&Value> = edges
+        .as_array()
+        .map(|e| e.iter().filter(|e| e["above_term"] != false).collect())
+        .unwrap_or_default();
+    if !over.is_empty() {
+        return Err(format!(
+            "glow windows above the detached terminal's: {over:?}"
+        ));
+    }
+    hook_run(&mut run, &dir, "stop", "stop-detached.out")?;
+    run.wait_for("the glow gone again", WAIT, |s| {
+        glow(s)["visible"] == false && glow(s)["shown"] == false
+    })?;
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the terminal docked again", WAIT, |s| {
+        term(s)["docked"] == true && term(s)["window"].is_null()
+    })?;
+    println!("  with the terminal detached, the glow's windows sit under its window");
+    let turns = glow(&run.state().ok_or("no state")?)["turns"].clone();
+
     // The settings page's switch: off, a prompt shows no glow; saved in settings.json.
     run.cmd(json!({"do": "settings-glow"}))?;
     run.wait_for("the glow's switch off", WAIT, |s| {
@@ -2295,7 +2401,7 @@ pub fn glow_turn(ctx: &Ctx) -> Result<(), String> {
     hook_run(&mut run, &dir, "", "hook2.out")?;
     std::thread::sleep(Duration::from_millis(400));
     let s = run.state().ok_or("no state")?;
-    if glow(&s)["visible"] != false || glow(&s)["turns"] != 1 {
+    if glow(&s)["visible"] != false || glow(&s)["turns"] != turns {
         return Err(format!("a glow with the switch off: {}", glow(&s)));
     }
     println!("  the settings switch turns it off (saved)");

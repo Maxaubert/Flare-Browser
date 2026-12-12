@@ -192,6 +192,8 @@ pub enum Cmd {
     /// The bar's terminal button, through its Slint callback.
     TermButton,
     TermCloseTab(usize),
+    /// A press on a terminal tab's label (`"index"`), through its Slint callback's handler.
+    TermPickTab(usize),
     TermHide,
     /// The terminal's body takes the keys (the person's click on it).
     TermFocus,
@@ -534,6 +536,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "term-new-tab" => Cmd::TermNewTab,
         "term-button" => Cmd::TermButton,
         "term-close-tab" => Cmd::TermCloseTab(index("index")?),
+        "term-pick-tab" => Cmd::TermPickTab(index("index")?),
         "term-hide" => Cmd::TermHide,
         "term-focus" => Cmd::TermFocus,
         "term-pointer" => Cmd::TermPointer {
@@ -1017,6 +1020,7 @@ pub fn records_json(shell: &Shell) -> Value {
         "history": r.history.as_ref().map(|h| json!({
             "query": h.query,
             "loaded": h.loaded,
+            "error": h.error,
             "entries": h.entries.iter().map(|e| json!({
                 "url": e.url,
                 "title": e.title,
@@ -1073,7 +1077,8 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
             "received": i.received,
             "total": i.total,
             "running": i.engine.is_some(),
-            "text": crate::downloads::status_text(i),
+            "text": d.text_of(i),
+            "gone": d.is_gone(i.id),
         })).collect::<Vec<_>>(),
     })
 }
@@ -1554,6 +1559,10 @@ mod tests {
         assert_eq!(
             parse_cmd(r#"{"id":7,"do":"term-close-tab","index":0}"#),
             Some((7, Cmd::TermCloseTab(0)))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"term-pick-tab","index":1}"#),
+            Some((7, Cmd::TermPickTab(1)))
         );
         for (word, cmd) in [
             ("term-new-tab", Cmd::TermNewTab),

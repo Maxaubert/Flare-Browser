@@ -135,10 +135,11 @@ pub enum UiAct {
     FocusExtensions,
     /// The settings page takes the keys (Escape closes it; PR 24).
     FocusSettings,
-    /// Opens a downloaded file with its app (never under the e2e).
-    OpenFile(PathBuf),
-    /// Shows a downloaded file in its folder (never under the e2e).
-    ShowInFolder(PathBuf),
+    /// Opens the list row's downloaded file with its app (never under the e2e). The launch worker checks that the
+    /// file is there, and marks the row gone when it is not ([`Shell::download_gone`]).
+    OpenFile(i64, PathBuf),
+    /// Shows the list row's downloaded file in its folder (never under the e2e); checked as for `OpenFile`.
+    ShowInFolder(i64, PathBuf),
     /// Ctrl+`: the terminal panel opens, or hides (PR 8; the panel lives in the window's glue).
     ToggleTerminal,
     /// The toolbar popup takes the keys (it is ready): Escape and typing go to it, not to the page under it.
@@ -1576,6 +1577,12 @@ impl Shell {
         }
     }
 
+    /// The press ended with no release (the grab was lost, audit 2026-12-07, finding 20): nothing moves and the
+    /// carry ends.
+    pub fn drag_cancel(&mut self) {
+        self.drag.cancel();
+    }
+
     /// The tab ids in the sidebar's order.
     fn tab_ids(&self) -> Vec<String> {
         self.tabs.tabs().iter().map(|t| t.id.clone()).collect()
@@ -2727,6 +2734,8 @@ impl Shell {
         self.close_downloads();
         self.close_shield();
         self.close_extensions();
+        // The settings page too (audit 2026-12-07, finding 18: the popup opened over it).
+        self.close_settings();
         // The added bubble points at this button: it ends as the popup opens.
         self.dismiss_bubble();
         let Some(url) = self.exts.popup_url(&button.id) else {
@@ -3453,9 +3462,10 @@ impl Shell {
         }
     }
 
-    /// The held page goes to its address now.
+    /// The held page goes to its address now, and the tab is held no more (audit 2026-12-07, finding 5: a
+    /// `hold_tab` left set kept the start tab from ever sleeping).
     fn release_held(&mut self) {
-        if let (Some(url), Some(tab)) = (self.held_url.take(), self.hold_tab.clone()) {
+        if let (Some(url), Some(tab)) = (self.held_url.take(), self.hold_tab.take()) {
             if let Some(p) = self.pages.get_mut(&tab) {
                 p.url = url.clone();
             }
@@ -4084,20 +4094,27 @@ impl Shell {
         }
     }
 
-    /// Open on the list's row `id`: a finished download's file opens with its app.
+    /// Open on the list's row `id`: a finished download's file opens with its app. The disk is not looked at here
+    /// (a network share or a removed drive could hold the UI): the launch worker does, and a file moved or deleted
+    /// since comes back as [`Shell::download_gone`] (audit 2026-12-07, finding 19; review of PR 31, 6).
     pub fn download_open(&mut self, id: i64) -> Vec<UiAct> {
-        match self.downloads.open_target(id) {
-            Some(p) => vec![UiAct::OpenFile(p)],
-            None => Vec::new(),
-        }
+        self.downloads
+            .open_target(id)
+            .map(|p| vec![UiAct::OpenFile(id, p)])
+            .unwrap_or_default()
     }
 
-    /// Show in folder on the list's row `id`.
+    /// Show in folder on the list's row `id`, checked by the worker as for Open.
     pub fn download_show(&mut self, id: i64) -> Vec<UiAct> {
-        match self.downloads.folder_target(id) {
-            Some(p) => vec![UiAct::ShowInFolder(p)],
-            None => Vec::new(),
-        }
+        self.downloads
+            .folder_target(id)
+            .map(|p| vec![UiAct::ShowInFolder(id, p)])
+            .unwrap_or_default()
+    }
+
+    /// The launch worker found no file for the row `id`: the row says so and offers only Remove.
+    pub fn download_gone(&mut self, id: i64) {
+        self.downloads.mark_gone(id);
     }
 
     /// Remove from the list on the row `id` (the file stays).
@@ -5754,6 +5771,26 @@ mod tests {
         assert_eq!(order(&s), ["t1", "t3", "t2"]);
     }
 
+    /// Audit 2026-12-07, finding 20: a carry whose press is cancelled (the grab lost mid-drag) ends with nothing moved,
+    /// so the sidebar is not left carrying; a later release does nothing.
+    #[test]
+    fn a_cancelled_press_ends_the_carry_where_it_began() {
+        let (mut s, _, _) = three();
+        let pitch = f64::from(fb_tabs::sidebar::ROW_PITCH);
+        let top = 50.0;
+        s.drag_press(0, top + 5.0, top);
+        s.drag_move(top + 5.0 + 2.0 * pitch + 2.0);
+        assert!(s.dragging());
+        s.drag_cancel();
+        assert!(!s.dragging(), "the carry ended");
+        assert!(
+            s.view().rows.iter().all(|r| r.offset.abs() < 1e-6),
+            "no row is moved"
+        );
+        s.drag_release();
+        assert_eq!(order(&s), ["t1", "t2", "t3"]);
+    }
+
     /// Audit 2026-12-06, 46: a tab that opens or closes while another is carried cancels the carry: its slot was
     /// counted in the old list, so it landed one place off, and the wrong rows slid.
     #[test]
@@ -6243,9 +6280,10 @@ mod tests {
         }
         // The click was meant for "first.bin" at the top; "second.bin" came in above it first.
         let first = s.downloads().items()[1].id;
+        std::fs::write(dir.path().join("first.bin"), b"12345").unwrap();
         assert_eq!(
             s.download_open(first),
-            [UiAct::OpenFile(dir.path().join("first.bin"))]
+            [UiAct::OpenFile(first, dir.path().join("first.bin"))]
         );
         s.download_control(first, DownloadControl::Cancel);
         assert!(
@@ -6257,6 +6295,48 @@ mod tests {
         s.download_remove(first);
         let left: Vec<String> = s.downloads().items().iter().map(|i| i.file()).collect();
         assert_eq!(left, ["second.bin"]);
+    }
+
+    /// Audit 2026-12-07, finding 19: Open or Show in folder on a finished download whose file was moved or deleted
+    /// opens nothing and the row says so (the press used to look dead, the error only in the log).
+    #[test]
+    fn open_on_a_file_that_is_gone_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _, _) = shell_with(Some(dir.path().to_path_buf()));
+        s.on_event(WebEvent::Download {
+            tab: "t1".into(),
+            id: 4,
+            file: "a.zip".into(),
+            host: String::new(),
+            url: "http://a/a.zip".into(),
+        });
+        s.on_event(WebEvent::DownloadProgress {
+            id: 4,
+            received: 3,
+            total: Some(3),
+            state: fb_web::DownloadState::Done,
+        });
+        let id = row(&s, 0);
+        let before = s.downloads().generation();
+        // Never written: the file is not there. The press does not look at the disk (review of PR 31, 6); the
+        // launch worker does, and says so.
+        assert_eq!(
+            s.download_open(id),
+            [UiAct::OpenFile(id, dir.path().join("a.zip"))]
+        );
+        assert!(!s.downloads().is_gone(id));
+        s.download_gone(id);
+        assert!(s.downloads().is_gone(id));
+        assert!(
+            s.downloads().generation() > before,
+            "the list is shown again"
+        );
+        let item = s.downloads().items()[0].clone();
+        assert_eq!(s.downloads().text_of(&item), crate::downloads::GONE_TEXT);
+        // The row can still be removed, and its mark goes with it.
+        s.download_remove(id);
+        assert!(s.downloads().items().is_empty());
+        assert!(!s.downloads().is_gone(id));
     }
 
     #[test]
@@ -6304,13 +6384,14 @@ mod tests {
         s.download_remove(row(&s, 0));
         assert_eq!(s.downloads().items().len(), 1);
         s.on_event(progress(fb_web::DownloadState::Done));
+        std::fs::write(dir.path().join("big.iso"), b"iso").unwrap();
         assert_eq!(
             s.download_open(row(&s, 0)),
-            [UiAct::OpenFile(dir.path().join("big.iso"))]
+            [UiAct::OpenFile(row(&s, 0), dir.path().join("big.iso"))]
         );
         assert_eq!(
             s.download_show(row(&s, 0)),
-            [UiAct::ShowInFolder(dir.path().join("big.iso"))]
+            [UiAct::ShowInFolder(row(&s, 0), dir.path().join("big.iso"))]
         );
         let states: Vec<String> = s
             .take_store_ops()
@@ -7765,6 +7846,17 @@ mod tests {
         assert!(add < nav);
         assert_eq!(s.exts().settle(), Settle::Done);
         assert!(s.held().is_none());
+        // Audit 2026-12-07, finding 5: the released tab is no longer held, so it can sleep like any other.
+        assert!(s.hold_tab.is_none(), "the hold ends with the release");
+        let id = s.active().unwrap().to_string();
+        let ready = PageState {
+            ready: true,
+            ..PageState::default()
+        };
+        assert!(
+            !s.busy(&id, &ready, false),
+            "the start tab is not held for good"
+        );
     }
 
     #[test]
@@ -8101,6 +8193,31 @@ mod tests {
         );
         assert!(s.ext_popup().is_none());
         assert!(fake.view(&Slot::overlay("t1")).is_none());
+    }
+
+    /// Audit 2026-12-07, finding 18: a toolbar button pressed with the settings page open closes the page
+    /// first, so the popup is not put over it (and then closed by the next look at the overlays).
+    #[test]
+    fn a_toolbar_popup_closes_the_settings_page_first() {
+        let (mut s, _fake, seen) = installed_shell(true);
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_settings();
+        assert!(s.settings_shown());
+        s.ext_action(
+            0,
+            PhysRect {
+                x: 700,
+                y: 5,
+                w: 26,
+                h: 26,
+            },
+        );
+        assert!(!s.settings_shown(), "the settings page closed");
+        assert!(s.ext_popup().is_some());
+        // The next look at the overlays keeps the popup.
+        s.follow_overlay(Instant::now());
+        assert!(s.ext_popup().is_some(), "{:?}", s.popup_log());
     }
 
     #[test]

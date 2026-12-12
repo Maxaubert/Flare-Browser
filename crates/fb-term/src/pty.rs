@@ -256,9 +256,10 @@ impl PtyProcess for PortablePty {
     #[cfg(windows)]
     fn kill(&mut self) {
         // The shell's children (an agent, a ping) would keep the pseudo console open after the shell is
-        // gone, and closing it waits for them: end the tree first, while the shell still names them.
-        let running = !self.exit.lock().unwrap_or_else(|p| p.into_inner()).done;
-        if running && self.pid != 0 {
+        // gone, and closing it waits for them: end the tree first. A shell that already exited still names its
+        // children (their parent id stays), and `killer` holds its process handle, so its id is not reused yet
+        // (review of PR 31, 2: after `exit` with a background child the close waited for that child).
+        if self.pid != 0 {
             kill_descendants(self.pid);
         }
         // Errors mean the process is already gone.
@@ -337,9 +338,10 @@ fn kill_set(rows: &[(u32, u32)], root: u32, info: &dyn Fn(u32) -> ProcInfo) -> V
         if c.gui {
             return false;
         }
-        if let (Some(mine), Some(theirs)) = (root_console, c.console)
-            && mine != theirs
-            && c.console_visible
+        // A shell that already exited has no console to compare: any child with a visible console is spared then.
+        if c.console_visible
+            && c.console.is_some()
+            && root_console.is_none_or(|mine| Some(mine) != c.console)
         {
             return false;
         }
@@ -786,6 +788,29 @@ mod tests {
         assert_eq!(k, vec![40]);
     }
 
+    /// Review of PR 31, 2: a shell that exited (`exit` after `start /b ping -t localhost`) is read as nothing. Its
+    /// background child on the pseudo console still ends; a child with a visible console window of its own is spared.
+    #[test]
+    fn an_exited_shells_children_end_but_a_visible_console_is_spared() {
+        // dead shell 10 -> ping 20 (the tab's host 7, hidden); dead shell 10 -> `start cmd /k` 30 (host 8, visible).
+        let rows = [(20, 10), (30, 10)];
+        let info = |pid: u32| match pid {
+            10 => ProcInfo {
+                created: None,
+                gui: false,
+                console: None,
+                console_visible: false,
+            },
+            _ => ProcInfo {
+                created: Some(100 + u64::from(pid)),
+                gui: false,
+                console: Some(if pid == 20 { 7 } else { 8 }),
+                console_visible: pid == 30,
+            },
+        };
+        assert_eq!(kill_set(&rows, 10, &info), vec![20]);
+    }
+
     #[test]
     fn a_console_host_is_visible_through_its_client_or_its_parent_window() {
         use std::collections::{HashMap, HashSet};
@@ -992,6 +1017,57 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         assert!(p.exit_code().is_some());
+    }
+
+    /// Review of PR 31, 2: the shell exits on its own and leaves a background child on the pseudo console. Dropping
+    /// the pty ends that child and returns; it used to wait for the child, so the tab never closed.
+    #[cfg(windows)]
+    #[test]
+    fn dropping_after_exit_ends_a_background_child() {
+        let p = PortableSpawner
+            .spawn(&cmd_spec(&[], &temp_cwd(), std_env()))
+            .unwrap();
+        let mut g = Reap(Some(p));
+        let (buf, w, _h) = pump(g.0.as_mut().unwrap());
+        assert!(wait_for(&buf, "Microsoft Windows", 1));
+        let shell = g.0.as_ref().unwrap().pid();
+        w.lock()
+            .unwrap()
+            .write_all(b"start /b ping -n 120 localhost >nul\r")
+            .unwrap();
+        // The child shows up under the shell.
+        let end = Instant::now() + Duration::from_secs(10);
+        let child = loop {
+            if let Some(&(pid, _)) = process_rows().iter().find(|r| r.1 == shell) {
+                break pid;
+            }
+            assert!(Instant::now() < end, "the background child never started");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        w.lock().unwrap().write_all(b"exit\r").unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while g.0.as_mut().unwrap().exit_code().is_none() {
+            assert!(Instant::now() < end, "the shell did not exit");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let p = g.0.take().unwrap();
+        let dropper = std::thread::spawn(move || drop(p));
+        let end = Instant::now() + Duration::from_secs(10);
+        while !dropper.is_finished() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let finished = dropper.is_finished();
+        let running = || process_rows().iter().any(|r| r.0 == child && r.1 == shell);
+        let end = Instant::now() + Duration::from_secs(5);
+        while running() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let alive = running();
+        if alive {
+            kill_tree(child);
+        }
+        assert!(finished, "dropping the pty waited for the background child");
+        assert!(!alive, "the background child {child} still runs");
     }
 
     #[test]

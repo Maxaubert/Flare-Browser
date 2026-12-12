@@ -79,6 +79,9 @@ pub struct Bubble {
     inner: Vec<u8>,
     border: Rgb,
     scale: f32,
+    /// The text as drawn (cut, with its ellipsis), for the tests.
+    #[cfg(test)]
+    shown: String,
 }
 
 /// `text` cut to [`MAX_CHARS`] characters, an ellipsis in place of the rest.
@@ -87,6 +90,27 @@ fn cut(text: &str) -> std::borrow::Cow<'_, str> {
         Some((i, _)) => format!("{}\u{2026}", &text[..i]).into(),
         None => text.into(),
     }
+}
+
+/// The largest `k` in `0..=n` for which `fits(k)` holds, `fits` being true up to some point and false after it.
+fn longest_fit(n: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo
+}
+
+/// The first `k` characters of `chars` and an ellipsis, as UTF-16.
+fn shortened(chars: &[char], k: usize) -> Vec<u16> {
+    let mut s: String = chars[..k.min(chars.len())].iter().collect();
+    s.push('\u{2026}');
+    s.encode_utf16().collect()
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -136,7 +160,7 @@ impl Bubble {
             1.0
         };
         let mut chars: Vec<u16> = cut(text).encode_utf16().collect();
-        let n = i32::try_from(chars.len()).ok()?;
+        let mut n = i32::try_from(chars.len()).ok()?;
         // `DT_EDITCONTROL`: a word wider than the line breaks inside it (as an edit control does), and a last line
         // that does not fit whole is left out.
         let flags = DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX;
@@ -165,6 +189,31 @@ impl Bubble {
             let mut tm: TEXTMETRICW = std::mem::zeroed();
             GetTextMetricsW(dc, &raw mut tm);
             let max_h = (tm.tmHeight.max(1)) * MAX_LINES;
+            if r.bottom - r.top > max_h {
+                // Wide glyphs (CJK, emoji, wide capitals) need more than MAX_LINES lines before MAX_CHARS: the text is
+                // shortened until it fits, with an ellipsis (audit 2026-12-07, finding 36: the lines past the box were
+                // dropped with no sign).
+                let all: Vec<char> = cut(text).trim_end_matches('\u{2026}').chars().collect();
+                let calc = |k: usize| {
+                    let mut c = shortened(&all, k);
+                    let mut rr = RECT {
+                        left: 0,
+                        top: 0,
+                        right: max_w,
+                        bottom: 0,
+                    };
+                    let len = i32::try_from(c.len()).unwrap_or(0);
+                    DrawTextW(dc, c.as_mut_ptr(), len, &raw mut rr, flags | DT_CALCRECT);
+                    rr
+                };
+                let k = longest_fit(all.len(), |k| {
+                    let rr = calc(k);
+                    rr.bottom - rr.top <= max_h
+                });
+                chars = shortened(&all, k);
+                n = i32::try_from(chars.len()).unwrap_or(0);
+                r = calc(k);
+            }
             let (tw, th) = (
                 (r.right - r.left).clamp(1, max_w),
                 (r.bottom - r.top).clamp(1, max_h),
@@ -221,6 +270,8 @@ impl Bubble {
                     inner,
                     border: tip_look::border_over(look.fill, look.divider),
                     scale: s,
+                    #[cfg(test)]
+                    shown: String::from_utf16_lossy(&chars),
                 });
             }
             if !bmp.is_null() {
@@ -434,6 +485,28 @@ mod tests {
         assert_eq!(cut(&long).chars().count(), MAX_CHARS + 1);
         assert_eq!(cut("short"), "short");
         assert!(cut(&"\u{e9}".repeat(400)).ends_with('\u{2026}'));
+    }
+
+    /// Audit 2026-12-07, finding 36: a title of wide glyphs that needs more than six lines before 280 characters is
+    /// shortened to six lines with an ellipsis, not cut silently mid-title.
+    #[test]
+    fn wide_text_past_six_lines_ends_in_an_ellipsis() {
+        let l = look();
+        let one = Bubble::draw("x", &l, 1.0).expect("drawn");
+        let line = one.h - 2 * 4;
+        for text in ["\u{6f22}".repeat(270), "W".repeat(270)] {
+            let b = Bubble::draw(&text, &l, 1.0).expect("drawn");
+            assert!(b.shown.ends_with('\u{2026}'), "{:?}", b.shown);
+            assert!(b.shown.chars().count() < text.chars().count(), "shortened");
+            assert!(b.h <= line * MAX_LINES + 2 * 4 + 2, "height {}", b.h);
+            // As much as fits: at least five lines' worth stayed.
+            assert!(b.h >= line * 5, "height {} for six lines of {line}", b.h);
+        }
+        // A short title is drawn whole.
+        assert_eq!(one.shown, "x");
+        assert_eq!(longest_fit(10, |k| k <= 4), 4);
+        assert_eq!(longest_fit(10, |_| true), 10);
+        assert_eq!(longest_fit(10, |_| false), 0);
     }
 
     #[test]

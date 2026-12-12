@@ -170,6 +170,8 @@ component HistoryActions inherits Rectangle {
 export component HistoryPage inherits Rectangle {
     in property <[HistRow]> rows;
     in property <bool> loaded;
+    // What the store said went wrong ("": nothing): shown in place of the empty state (audit 2026-12-07, 17).
+    in property <string> error;
     in-out property <string> query;
     callback search(string);
     callback delete(int);
@@ -219,7 +221,12 @@ export component HistoryPage inherits Rectangle {
             y: head.height;
             width: root.col-w;
             alignment: start;
-            if root.loaded && root.rows.length == 0: EmptyState {
+            if root.loaded && root.rows.length == 0 && root.error != "": EmptyState {
+                glyph: Glyphs.clock;
+                title: "History is not available";
+                line: "The browser's records could not be read: " + root.error;
+            }
+            if root.loaded && root.rows.length == 0 && root.error == "": EmptyState {
                 glyph: root.query == "" ? Glyphs.clock : Glyphs.search;
                 title: root.query == "" ? "No history yet" : "Nothing found";
                 line: root.query == "" ? "Pages you visit show here, grouped by day." : "No page title or address has \"" + root.query + "\".";

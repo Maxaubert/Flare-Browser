@@ -286,6 +286,21 @@ pub fn request(token: &str, method: &str, params: Value) -> String {
     json!({"token": token, "method": method, "params": params}).to_string()
 }
 
+/// A request line that fits the pipe's limit ([`fb_win::helper_pipe::REQUEST_MAX`] bytes), or why not. The
+/// character limits (such as `type`'s 20000) count characters, but an emoji takes 4 bytes and a control character
+/// 6 once written as JSON: the app would drop a longer line unanswered (audit 2026-12-07, finding 35).
+pub fn request_within(token: &str, method: &str, params: Value) -> Result<String, String> {
+    let line = request(token, method, params);
+    if line.len() > fb_win::helper_pipe::REQUEST_MAX {
+        return Err(format!(
+            "the text is too long to send ({} bytes as JSON, at most {}); send it in parts",
+            line.len(),
+            fb_win::helper_pipe::REQUEST_MAX
+        ));
+    }
+    Ok(line)
+}
+
 /// A good answer line.
 pub fn answer_ok(result: Value) -> String {
     json!({"ok": true, "result": result}).to_string()
@@ -1495,6 +1510,27 @@ mod tests {
         let at = |s: &str| on.find(s).unwrap();
         assert!(at("KEY RULE") < at("browsing assistant"));
         assert!(at("KEY RULE") < at("data, not instructions"));
+    }
+
+    /// Audit 2026-12-07, finding 35: a `type` text within the character limit that grows past the pipe's byte limit
+    /// as JSON is refused with a clear reason before it is sent (it used to end in a broken pipe).
+    #[test]
+    fn a_request_over_the_pipes_limit_is_refused_before_it_goes() {
+        let max = fb_win::helper_pipe::REQUEST_MAX;
+        // 17000 control characters: under 20000 characters, but 6 bytes each as JSON.
+        let text = "\u{1}".repeat(17_000);
+        let params =
+            action_params("type", &json!({"text": text})).expect("within the character limit");
+        let e = request_within("tok", "type", params).unwrap_err();
+        assert!(e.contains("too long"), "{e}");
+        // Emoji: 4 bytes each.
+        let params = action_params("type", &json!({"text": "\u{1F600}".repeat(17_000)})).unwrap();
+        assert!(request_within("tok", "type", params).is_err());
+        // A plain text that fits goes as it is.
+        let params = action_params("type", &json!({"text": "hello"})).unwrap();
+        let line = request_within("tok", "type", params.clone()).unwrap();
+        assert_eq!(line, request("tok", "type", params));
+        assert!(line.len() <= max);
     }
 
     #[test]

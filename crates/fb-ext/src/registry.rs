@@ -56,7 +56,8 @@ pub struct Entry {
     /// The folder's id (32 letters `a` to `p`): the store's id or the manifest key's, else one made at install.
     pub id: String,
     /// The engine's id, once the engine has added it (its pages are `chrome-extension://<engine_id>/`). It
-    /// equals `id` when the manifest has a key; without one the engine takes it from the folder's path.
+    /// equals `id` when the manifest has a key, and every install since PR 31 has one (an unkeyed one gets a
+    /// made key). A copy installed before that has no key: the engine took its id from the folder's path.
     #[serde(default)]
     pub engine_id: Option<String>,
     pub name: String,

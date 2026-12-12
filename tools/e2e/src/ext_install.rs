@@ -23,7 +23,9 @@
 //!   a parked, unfocusable window gets no real key input, and the e2e never sends system input.
 //! - `ext-options-reinstall`: a web page cannot send its tab to the extension's options page; the row's Options
 //!   opens it in a new tab. The same folder installed again replaces the entry (one entry, the same id), and with
-//!   its version raised it replaces it again: the old version's folder goes and the new copy runs.
+//!   its version raised it replaces it again: the old version's folder goes and the new copy runs. The probe has
+//!   no key, yet its engine id is the folder id (a made key, audit finding 8), and what its options page saved
+//!   in `chrome.storage` is still there after the update.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1096,6 +1098,22 @@ pub fn options_reinstall(ctx: &Ctx) -> Result<(), String> {
     })?;
     println!("  Options opens {} in a new tab", s["url"]);
 
+    // Audit finding 8: the probe's manifest has no key, yet the engine's id is the folder id (a made key), so a
+    // new version keeps it, and the extension's saved data with it.
+    if engine != id {
+        return Err(format!(
+            "an unkeyed folder's engine id {engine} is not its folder id {id}"
+        ));
+    }
+    let kept = page_promise(
+        &mut run,
+        "chrome.storage.local.set({fbKeep: 'kept-1'}).then(() => 'set')",
+    )?;
+    if kept != "set" {
+        return Err(format!("the options page could not save: {kept}"));
+    }
+    println!("  the engine's id is the folder id ({id}); the options page saved a value");
+
     // The same folder again: the same id, one entry, the engine's copy replaced.
     let again = install(&mut run, &path)?;
     let s = run.cmd(json!({"do": "extensions"}))?;
@@ -1137,5 +1155,58 @@ pub fn options_reinstall(ctx: &Ctx) -> Result<(), String> {
     reload(ctx, &mut run, "1")?;
     has_mark(&mut run, &engine)?;
     println!("  1.0.1 replaces 1.0.0, its folder goes and the new copy runs");
+
+    // The new version has the same engine id and still has what the old one saved.
+    if engine != id {
+        return Err(format!(
+            "1.0.1's engine id {engine} is not the folder id {id}"
+        ));
+    }
+    run.cmd(json!({"do": "ext-options", "index": 0}))?;
+    run.wait_for("the options page again", Duration::from_secs(30), |s| {
+        s["url"]
+            .as_str()
+            .is_some_and(|u| u.eq_ignore_ascii_case(&options))
+            && s["title"] == "fb-probe options"
+            && s["loading"] != true
+    })?;
+    let got = page_promise(
+        &mut run,
+        "chrome.storage.local.get('fbKeep').then(v => v.fbKeep || 'none')",
+    )?;
+    if got != "kept-1" {
+        return Err(format!(
+            "the value 1.0.0 saved is gone after the update to 1.0.1 (read {got})"
+        ));
+    }
+    let runs = page_promise(
+        &mut run,
+        "Promise.resolve(chrome.runtime.getManifest().version)",
+    )?;
+    if runs != "1.0.1" {
+        return Err(format!("the engine runs version {runs}, not 1.0.1"));
+    }
+    println!("  1.0.1 keeps the engine id and reads the value 1.0.0 saved");
     run.quit()
+}
+
+/// Runs the promise `js` in the page in front and waits for the text it settles with.
+fn page_promise(run: &mut Run, js: &str) -> Result<String, String> {
+    run.script(
+        false,
+        &format!(
+            "window.__fbP = undefined; ({js}).then(v => window.__fbP = String(v), e => window.__fbP = 'error: ' + e); 'started'"
+        ),
+    )?;
+    let t0 = Instant::now();
+    loop {
+        let v = run.script(false, "window.__fbP === undefined ? null : window.__fbP")?;
+        if let Some(t) = v.as_str() {
+            return Ok(t.to_string());
+        }
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("the page's promise did not settle: {js}"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

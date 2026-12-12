@@ -22,6 +22,9 @@ export global SettingsSections {
     out property <length> row-h: 44px;
     // The page area narrower than this puts the list along the top.
     out property <length> across-below: 620px;
+    // So does a page area too short for the column (its title, then a 36 px step for each section, and a margin):
+    // the terminal docked at the bottom of a short window covered the lower sections (audit 2026-12-07, finding 37).
+    out property <length> column-min-h: 74px + self.names.length * 36px + 8px;
 }
 
 // The list of sections: a column at the page's left, or a row along its top (`across`). Icon and label; in a row too

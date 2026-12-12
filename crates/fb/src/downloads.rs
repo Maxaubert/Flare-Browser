@@ -280,7 +280,13 @@ pub struct Downloads {
     open: bool,
     /// Counts the changes to what the window shows.
     generation: u64,
+    /// Rows whose file was not there when Open or Show in folder was pressed (this run only: a file put back
+    /// shows again after a restart).
+    gone: std::collections::HashSet<i64>,
 }
+
+/// What the list says of a finished download whose file is not there any more.
+pub const GONE_TEXT: &str = "Moved or deleted";
 
 impl Downloads {
     /// Downloads go to `folder`; None refuses them all. The store is asked for the list.
@@ -502,6 +508,7 @@ impl Downloads {
             return false;
         }
         let item = self.items.remove(index);
+        self.gone.remove(&item.id);
         self.ops
             .push(StoreOp::Write(Write::RemoveDownload(item.id)));
         self.changed();
@@ -518,6 +525,28 @@ impl Downloads {
     pub fn folder_target(&self, id: i64) -> Option<PathBuf> {
         let item = self.item(id)?;
         whole_path(&item.path).then(|| item.path.clone())
+    }
+
+    /// The row `id`'s file was not found at a press on Open or Show in folder: the row says so and offers only
+    /// Remove (audit 2026-12-07, finding 19: the press did nothing visible).
+    pub fn mark_gone(&mut self, id: i64) {
+        let done = self.item(id).is_some_and(|i| i.status == Status::Done);
+        if done && self.gone.insert(id) {
+            self.changed();
+        }
+    }
+
+    pub fn is_gone(&self, id: i64) -> bool {
+        self.gone.contains(&id)
+    }
+
+    /// What the list says under the row's name ([`status_text`], or [`GONE_TEXT`]).
+    pub fn text_of(&self, item: &Item) -> String {
+        if self.is_gone(item.id) {
+            GONE_TEXT.to_string()
+        } else {
+            status_text(item)
+        }
     }
 
     /// The app is ending: the downloads under way stop with it (the engine cancels them), so they are written
@@ -564,19 +593,29 @@ pub fn size_text(bytes: u64) -> String {
     if bytes < 1000 {
         return format!("{bytes} B");
     }
+    // Round to the shown precision first, then move up a unit when the
+    // rounded value reaches 1000 (audit 2026-12-07, finding 40: 999.6 KB
+    // showed as "1000 KB", 9.96 KB as "10.0 KB").
     let mut v = bytes as f64;
-    let mut unit = "B";
-    for u in UNITS {
-        v /= 1000.0;
-        unit = u;
-        if v < 1000.0 {
-            break;
+    let mut i = 0;
+    v /= 1000.0;
+    loop {
+        let shown = if v < 10.0 {
+            (v * 10.0).round() / 10.0
+        } else {
+            v.round()
+        };
+        if shown >= 1000.0 && i + 1 < UNITS.len() {
+            v /= 1000.0;
+            i += 1;
+            continue;
         }
-    }
-    if v < 10.0 {
-        format!("{v:.1} {unit}")
-    } else {
-        format!("{v:.0} {unit}")
+        let unit = UNITS[i];
+        return if shown < 10.0 {
+            format!("{shown:.1} {unit}")
+        } else {
+            format!("{shown:.0} {unit}")
+        };
     }
 }
 
@@ -953,5 +992,18 @@ mod tests {
         ] {
             assert_eq!(Status::of_word(&s.word()), s);
         }
+    }
+
+    /// Audit 2026-12-07, finding 40: a size that rounds up to the next
+    /// unit or past 10 shows as that, never "1000 KB" or "10.0 KB".
+    #[test]
+    fn sizes_at_a_unit_edge_round_into_the_next() {
+        assert_eq!(size_text(999_600), "1.0 MB");
+        assert_eq!(size_text(999_499), "999 KB");
+        assert_eq!(size_text(9_960), "10 KB");
+        assert_eq!(size_text(9_940), "9.9 KB");
+        assert_eq!(size_text(1_000), "1.0 KB");
+        assert_eq!(size_text(999_960_000), "1.0 GB");
+        assert_eq!(size_text(9_999_999_999_999_999), "10000 TB");
     }
 }

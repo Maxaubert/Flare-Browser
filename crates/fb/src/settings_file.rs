@@ -168,6 +168,23 @@ mod tests {
         assert!(settings.iter().any(|s| s == "Show when AI works in a page"));
     }
 
+    /// Audit 2026-12-07, finding 28: the added bubble names no extensions button (gone since PR 28) and no button
+    /// in the toolbar (it may be unpinned or left out); it points at the settings page.
+    #[test]
+    fn the_added_bubble_points_at_the_settings_page() {
+        let words = slint_strings(include_str!("../ui/ext_dialog.slint"));
+        assert!(
+            words
+                .iter()
+                .any(|s| s == "Manage it in Settings, under Extensions."),
+            "{words:?}"
+        );
+        for s in &words {
+            assert!(!s.contains("extensions button"), "{s:?}");
+            assert!(!s.contains("is in the toolbar"), "{s:?}");
+        }
+    }
+
     fn file_with(bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
