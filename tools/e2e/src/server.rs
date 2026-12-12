@@ -301,6 +301,18 @@ let last=facts();const step=()=>{fx.frames++;const f=facts();if(f!==last){fx.jum
 if(fx.log.length<20)fx.log.push(last+' -> '+f);last=f;}requestAnimationFrame(step);};requestAnimationFrame(step);\
 </script></body></html>";
 
+/// `/noise`'s title.
+pub const NOISE_TITLE: &str = "fb-e2e noise";
+
+const NOISE_PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>fb-e2e noise</title>\
+<style>html,body{margin:0;height:100%;overflow:hidden}canvas{position:fixed;left:0;top:0;width:100vw;height:100vh}\
+</style></head><body><canvas id=\"c\"></canvas><script>\
+const c=document.getElementById('c');const w=Math.round(innerWidth*devicePixelRatio),h=Math.round(innerHeight*devicePixelRatio);\
+c.width=w;c.height=h;const g=c.getContext('2d');const img=g.createImageData(w,h);const d=img.data;\
+let x=2463534242;for(let i=0;i<d.length;i+=4){x^=x<<13;x^=x>>>17;x^=x<<5;d[i]=x&255;d[i+1]=(x>>>8)&255;\
+d[i+2]=(x>>>16)&255;d[i+3]=255;}g.putImageData(img,0,0);\
+</script></body></html>";
+
 /// `/login`'s title.
 pub const LOGIN_DONE: &str = "fb-e2e login done";
 
@@ -347,6 +359,9 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
         // colour is read. A frame drawn scaled or moved (a viewport emulation) shows magenta or bare ground where green
         // was. Its script counts what a page sees of such a change in `window.__fx`.
         "/flicker" => ("200 OK", String::new(), FLICKER_PAGE.to_string()),
+        // `quick-tone-cost`'s page: random noise over the whole viewport at its device pixels, a picture no PNG can
+        // make small (a worse case than any photo).
+        "/noise" => ("200 OK", String::new(), NOISE_PAGE.to_string()),
         "/redirect" => {
             let to = query(path, "to").unwrap_or_default();
             ("302 Found", format!("Location: {to}\r\n"), String::new())

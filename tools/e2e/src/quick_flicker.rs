@@ -267,13 +267,18 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
         )?;
         Ok(())
     })?;
-    let (whole, whole_ms) = try_read(&mut run, area, "the whole viewport", |run| {
-        run.cdp(
+    let (whole, whole_ms) = try_read(
+        &mut run,
+        area,
+        "the whole viewport (the app's read)",
+        |run| {
+            run.cdp(
             "Page.captureScreenshot",
-            &json!({"format": "png", "fromSurface": true, "optimizeForSpeed": true}),
+            &json!({"format": "jpeg", "quality": 40, "fromSurface": true, "captureBeyondViewport": false, "optimizeForSpeed": true}),
         )?;
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     let (script, _) = try_read(&mut run, area, "a page script", |run| {
         run.cdp(
             "Runtime.evaluate",
@@ -384,5 +389,84 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)?;
+    run.quit()
+}
+
+/// `quick-tone-cost`: what the whole-viewport read costs at about a 4K page area (the window 1800 by 1000 at the
+/// e2e's scale), on a flat page and on a page of random noise (no PNG makes it small: worse than any photo). Printed
+/// for each: the answer's size, a read's time, the first colour after the open, the open's steps and a frame's cost.
+/// Checked: the open's first frame still goes out at once and its motion ends on time, and a colour comes.
+pub fn cost(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start_in(ctx, &format!("{}/flicker", ctx.base), |p| {
+        std::fs::write(
+            p.join("window.json"),
+            json!({"width": 1800, "height": 1000, "maximised": false}).to_string(),
+        )
+    })?;
+    let s = run.wait_for("the flicker page", Duration::from_secs(45), |s| {
+        front_title(s, FLICKER_TITLE)
+    })?;
+    check_park(&s)?;
+    run.wait_for("the bar's window made ahead", WAIT, |s| {
+        s["quick"]["window"]["styled"] == true
+    })?;
+    println!(
+        "  the page area {} (scale {})",
+        s["ui"]["page_rect"], s["ui"]["scale"]
+    );
+    for (path, title, name) in [
+        ("/flicker", FLICKER_TITLE, "flat"),
+        ("/noise", crate::server::NOISE_TITLE, "noise"),
+    ] {
+        if name != "flat" {
+            run.cmd(json!({"do": "address", "text": typed(ctx, path)}))?;
+            run.wait_for(&format!("the {name} page"), WAIT, |s| front_title(s, title))?;
+        }
+        let s = run.wait_for(&format!("the {name} page read ahead"), WAIT, |s| {
+            s["quick"]["window"]["glow_ahead"] == true
+        })?;
+        let g = glow(&s);
+        println!(
+            "  {name}: read ahead in {} ms, its answer {} bytes",
+            g["last_ms"], g["last_bytes"]
+        );
+        let r0 = reads(&s);
+        run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+        let s = run.wait_for(&format!("the open over the {name} page timed"), WAIT, |s| {
+            s["quick"]["timing"]["done"] == true && !glow(s)["first_ms"].is_null()
+        })?;
+        let steps = &s["quick"]["timing"]["steps"];
+        let g = glow(&s);
+        println!(
+            "  {name}: the open took {steps} (a frame costs {} ms); first colour {} ms after the open",
+            s["quick"]["window"]["present_ms"], g["first_ms"]
+        );
+        let at = |k: &str| steps[k].as_f64().unwrap_or(f64::MAX);
+        check(
+            at("drawn") <= 50.0 && at("open") <= 300.0,
+            &format!(
+                "over the {name} page the bar shows at once and its open ends on time ({steps})"
+            ),
+            &s,
+        )?;
+        std::thread::sleep(Duration::from_secs(2));
+        let s = run.state().ok_or("no state")?;
+        let g = glow(&s);
+        println!(
+            "  {name}: {} reads in 2 s open, the last {} ms, {} bytes, {} failed ({})",
+            reads(&s) - r0,
+            g["last_ms"],
+            g["last_bytes"],
+            g["fails"],
+            g["last_error"]
+        );
+        check(
+            reads(&s) > r0 && g["fails"] == 0,
+            &format!("the {name} page's colour was read"),
+            &s,
+        )?;
+        run.cmd(json!({"do": "press", "key": "escape"}))?;
+        run.wait_for("the bar closed", WAIT, |s| s["quick"]["state"] == "closed")?;
+    }
     run.quit()
 }

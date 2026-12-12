@@ -2,11 +2,11 @@
 //! 2026-12-11: "can it adapt to the bg".
 //!
 //! How it is measured: the page's own picture of its whole viewport, through DevTools (`Page.captureScreenshot` with
-//! no clip, at scale 1, from its surface), of which a worker thread decodes only the rows of the stretch under the
-//! bar and keeps their average colour. Why this way:
-//! - It never changes what the page shows. A clip or a scale makes the engine emulate another viewport for the
-//!   capture (an offset and a scale for the page's compositor), and the page is drawn that way on the screen for a
-//!   frame or more: a flash. Max, 2026-12-12: "the screen flickers in flare browser, when I create a new tab or right
+//! no clip, at scale 1, from its surface, as a JPEG), which a worker thread decodes, keeping only the average colour
+//! of the stretch under the bar. Why this way:
+//! - It never changes what the page shows. With a clip (at any scale) the page is drawn moved and scaled on the
+//!   screen for a frame or more: a flash (most likely the engine emulating another viewport for the capture; the
+//!   page itself sees no event). Max, 2026-12-12: "the screen flickers in flare browser, when I create a new tab or right
 //!   before a search finishes loading it flashes the screen", and "if I open the ctrl space message bar it flashes the
 //!   screen repeatedly like once a second, until I close it". e2e `quick-flicker` saw it (green share 0 in 39 of 200
 //!   frames over 12 clipped, scaled captures; 28 of 209 at scale 1 too) with no event in the page (no `resize`, no
@@ -15,10 +15,11 @@
 //! - It is the page's real pixels (photos, gradients, a canvas), which a script reading the computed background
 //!   cannot see.
 //! - It is the page alone: the bar and its glow are another window, so it never measures the glow.
-//! - Nothing heavy runs on the window's thread, so the open's motion does not stutter: the engine encodes the PNG
-//!   (`optimizeForSpeed`), and the base64, the PNG's rows and the average are a worker's. Only the stretch's rows are
-//!   kept, never the whole picture (`png_image::decode_png_part`). A whole page still through WebView2
-//!   (`CapturePreview`) took over 250 ms on Max's 4K screen (PR 23), on the window's thread.
+//! - It is small and nothing heavy runs on the window's thread, so the open's motion does not stutter: a JPEG at
+//!   quality 40 (a PNG of a whole 4K page was 157 KB flat and 31 MB for noise, whose read took 1.3 s; the JPEG is
+//!   64 KB and 3.3 MB, read in about 85 to 120 and 190 to 230 ms), and the base64, the JPEG and the average are a worker's. e2e
+//!   `quick-tone-cost` measures it at about a 4K page area (the open's first frame stays 5 to 8 ms). A whole page still through WebView2 (`CapturePreview`) took over 250 ms on Max's 4K
+//!   screen (PR 23), on the window's thread.
 //! - It works headless (the e2e's page is parked off the screen), and reads nothing of the profile: only pixels of
 //!   the page in front, kept in memory, of which only the average colour is kept.
 //!
@@ -119,6 +120,8 @@ pub struct Tone {
     pub reads: u64,
     pub fails: u64,
     last_ms: f64,
+    /// The last picture's answer, in bytes (the base64 JPEG of the whole viewport).
+    last_bytes: usize,
     last_error: Option<String>,
     /// From the open to its first colour (ms), and whether the open's page colour was known at the open (read ahead),
     /// for the e2e.
@@ -150,6 +153,7 @@ impl Tone {
             reads: 0,
             fails: 0,
             last_ms: 0.0,
+            last_bytes: 0,
             last_error: None,
             first_ms: None,
             known_at_open: false,
@@ -272,6 +276,7 @@ impl Tone {
             "blend_check_ms": self.check_ms.map(|v| (v * 100.0).round() / 100.0),
             "asking": self.ask.is_some(),
             "last_ms": (self.last_ms * 10.0).round() / 10.0,
+            "last_bytes": self.last_bytes,
             "last_error": self.last_error,
             "blend": match self.blend() { Blend::Srgb => "srgb", Blend::Linear => "linear" },
             "blend_forced": self.forced.is_some(),
@@ -279,12 +284,13 @@ impl Tone {
     }
 }
 
-/// `Page.captureScreenshot`'s parameters: the whole viewport as the page shows it, with no `clip` and so no scale.
-/// Never add a clip or a scale: either makes the engine emulate another viewport for the capture, and the page
-/// flashes on the screen (Max, 2026-12-12; e2e `quick-flicker`).
+/// `Page.captureScreenshot`'s parameters: the whole viewport as the page shows it, with no `clip` and so no scale, as
+/// a JPEG (small, quick to make; its average colour is the page's). Never add a clip: the page flashes on the screen
+/// (Max, 2026-12-12; e2e `quick-flicker`).
 pub fn shot_params() -> String {
     serde_json::json!({
-        "format": "png",
+        "format": "jpeg",
+        "quality": SHOT_QUALITY,
         "fromSurface": true,
         "captureBeyondViewport": false,
         "optimizeForSpeed": true,
@@ -292,15 +298,55 @@ pub fn shot_params() -> String {
     .to_string()
 }
 
+/// The capture's JPEG quality: its average colour stays the page's (the blocks' means are kept best).
+const SHOT_QUALITY: u32 = 40;
+
 /// The average colour of the stretch `f` (fractions of the viewport: x, y, w, h) of `Page.captureScreenshot`'s answer
-/// (a base64 PNG of the whole viewport). Run on a worker thread: the picture may be a whole 4K page.
+/// (a base64 JPEG of the whole viewport). Run on a worker thread: the picture may be a whole 4K page.
 pub fn colour_in(shot: &str, f: [f64; 4]) -> Option<[f32; 3]> {
     let v: serde_json::Value = serde_json::from_str(shot).ok()?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(v.get("data")?.as_str()?)
         .ok()?;
-    let img = crate::png_image::decode_png_part(&bytes, crate::png_image::STILL_MAX_PIXELS, f)?;
-    quick_glow::average(&img.pixels)
+    let mut dec = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(bytes.as_slice()));
+    dec.decode_headers().ok()?;
+    let (w, h) = dec.dimensions()?;
+    let n = w.checked_mul(h)?;
+    if n == 0 || n as u64 > crate::png_image::STILL_MAX_PIXELS {
+        return None;
+    }
+    let px = dec.decode().ok()?;
+    let per = px.len() / n;
+    if per == 0 || px.len() != n * per {
+        return None;
+    }
+    let edge = |v: f64, n: usize| (v * n as f64).clamp(0.0, n as f64);
+    let (x0, x1) = (
+        edge(f[0], w).floor() as usize,
+        edge(f[0] + f[2], w).ceil() as usize,
+    );
+    let (y0, y1) = (
+        edge(f[1], h).floor() as usize,
+        edge(f[1] + f[3], h).ceil() as usize,
+    );
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let mut part = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+    for y in y0..y1 {
+        for p in px
+            .get((y * w + x0) * per..(y * w + x1) * per)?
+            .chunks_exact(per)
+        {
+            let rgb = if per >= 3 {
+                [p[0], p[1], p[2]]
+            } else {
+                [p[0]; 3]
+            };
+            part.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        }
+    }
+    quick_glow::average(&part)
 }
 
 impl Ctl {
@@ -569,9 +615,10 @@ impl Ctl {
         };
         match ask.step {
             Step::Shot(f) => {
-                // Decoded on a worker: the base64 and the PNG of a whole 4K page take some ms. The read stays under
+                // Decoded on a worker: the base64 and the JPEG of a whole 4K page take some ms. The read stays under
                 // way (no other read starts) until its colour comes back.
                 let id = ask.id;
+                self.qwin.tone.last_bytes = json.len();
                 self.qwin.tone.ask = Some(Ask {
                     step: Step::Decode,
                     ..ask
@@ -682,34 +729,23 @@ mod tests {
         assert_eq!(p["captureBeyondViewport"], false);
     }
 
+    /// A 32 by 32 JPEG (quality 40): green (#1fa040) on its top half, #14857a below.
+    const TWO_BANDS: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAgACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCCiiiuU8kKKKKAIqKKK7xhRRRQB//Z";
+
     /// The colour is the stretch's average, not the whole picture's.
     #[test]
     fn a_shots_colour_is_its_stretchs_average() {
-        let mut pixels = Vec::new();
-        for y in 0..4 {
-            for _ in 0..4 {
-                pixels.extend_from_slice(if y < 3 {
-                    &[31, 160, 64, 255]
-                } else {
-                    &[20, 133, 122, 255]
-                });
-            }
-        }
-        let img = crate::png_image::Rgba {
-            width: 4,
-            height: 4,
-            pixels,
-        };
-        let png = crate::png_image::encode_png(&img).expect("a png");
-        let json =
-            serde_json::json!({ "data": base64::engine::general_purpose::STANDARD.encode(png) });
-        let c = colour_in(&json.to_string(), [0.25, 0.75, 0.5, 0.25]).expect("a colour");
-        assert!(
-            (c[0] - 20.0).abs() < 0.01
-                && (c[1] - 133.0).abs() < 0.01
-                && (c[2] - 122.0).abs() < 0.01
-        );
+        let json = serde_json::json!({ "data": TWO_BANDS }).to_string();
+        let near = |c: [f32; 3], want: [f32; 3]| (0..3).all(|i| (c[i] - want[i]).abs() < 4.0);
+        let foot = colour_in(&json, [0.25, 0.5, 0.5, 0.5]).expect("a colour");
+        assert!(near(foot, [20.0, 133.0, 122.0]), "{foot:?}");
+        let top = colour_in(&json, [0.0, 0.0, 1.0, 0.5]).expect("a colour");
+        assert!(near(top, [31.0, 160.0, 64.0]), "{top:?}");
+        // A box past the edge is cut to the picture; nothing in it, broken bytes: no colour.
+        assert!(colour_in(&json, [-1.0, 0.5, 3.0, 2.0]).is_some_and(|c| near(c, foot)));
+        assert!(colour_in(&json, [0.5, 1.0, 0.5, 0.5]).is_none());
         assert!(colour_in(r#"{"data":"!!"}"#, [0.0, 0.0, 1.0, 1.0]).is_none());
+        assert!(colour_in(r#"{"data":"aGVsbG8="}"#, [0.0, 0.0, 1.0, 1.0]).is_none());
         assert!(colour_in("not json", [0.0, 0.0, 1.0, 1.0]).is_none());
     }
 

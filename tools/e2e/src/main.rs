@@ -188,6 +188,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("quick-bar", quick::bar, Needs::Nothing),
     ("quick-glow", quick::glow, Needs::Nothing),
     ("quick-flicker", quick_flicker::flicker, Needs::Nothing),
+    ("quick-tone-cost", quick_flicker::cost, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-pick", quick::pick, Needs::Nothing),
     ("quick-card", quick::card, Needs::Nothing),

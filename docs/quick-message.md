@@ -144,12 +144,18 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       ends 22 px under the pill, inside the window's 26 px foot; `quick-bar` and `quick-glow` check the window's foot
       row and side columns stay fully see-through (`edge_alpha` 0).
     - The page's colour (`quick_tone.rs`): DevTools' `Page.captureScreenshot` of the whole viewport (no clip, scale
-      1, from the surface, `optimizeForSpeed`); a worker thread decodes only the rows of the stretch under the bar and
-      its glow (`png_image::decode_png_part`, never the whole picture) and averages it in linear light. Why: it is
+      1, from the surface, a JPEG at quality 40, `optimizeForSpeed`); a worker thread decodes it (`zune-jpeg`, the
+      version Slint already ships) and averages the stretch under the bar and its glow in linear light. Why: it is
       the page's real pixels (photos and gradients too, which a script reading the computed background cannot see),
       the page alone (never the bar's own glow, another window), nothing heavy on the window's thread (a whole page
       still through WebView2's `CapturePreview` took over 250 ms there on Max's 4K screen), headless, and it reads
-      nothing of the profile; only the average colour is kept, in memory. Read ahead while the bar is closed, once per loaded page (tab,
+      nothing of the profile; only the average colour is kept, in memory. Cost at about a 4K page area (3535 by 2158
+      px, e2e `quick-tone-cost`, 5 runs): a flat page's answer 64 KB, a read 85 to 122 ms, the first colour 100 to 130 ms
+      after the open (180 in a run under load); a page of random noise (worse than any photo) 3.3 MB, a read 190 to
+      230 ms, the first colour 200 to 250 ms (330 under load). As a PNG the same reads were 157 KB and 31 MB, the
+      noise read 1.3 s: hence the JPEG. The clipped read before was 25 to 35 ms, but it flashed. The open's first
+      frame stays 5 to 15 ms and its motion ends at 202 to 218 ms (once 276 under load). With a read ahead the open
+      starts from its page's colour anyway; these times matter only for a page not read yet. Read ahead while the bar is closed, once per loaded page (tab,
       navigation and load count are the key): the first DevTools read of a page took 0.5 to 1.5 s in the e2e, later
       ones 25 to 140 ms. Read again in the turn after the open's first frame (the open never waits for it), then
       every 400 ms while open and the page is on the screen (a scroll, a navigation); not behind the still (Blur,
@@ -166,8 +172,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       create a new tab or right before a search finishes loading it flashes the screen, don't think that was there
       before", and "if I open the ctrl space message bar it flashes the screen repeatedly like once a second, until I
       close it"). The cause was this read: it first asked for a clip of the stretch at a low scale. With a clip (at
-      any scale) Chromium emulates another viewport for the capture (an offset and a scale for the page's
-      compositor), and the page is drawn that way on the screen for a frame or more. The read ahead once each page had
+      any scale) the page is drawn moved and scaled on the screen for a frame or more (most likely the engine
+      emulating another viewport for the capture; the page itself sees no event, only the pictures show it). The read ahead once each page had
       loaded gave the flash on a new tab and at the end of a load; the reads every 400 ms gave the repeated one while
       the bar was open. e2e `quick-flicker` proves it headless: a page green on top with a magenta band under the
       bar, recorded with `PrintWindow` every few ms (the page's view included) while the page counts `resize`,
@@ -177,7 +183,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       green (share 0), the same at scale 1, and the page saw no event at all (only the pictures show it). The whole
       viewport at scale 1, and a page script, flashed in none. The old app: a new tab 2 flashed frames, a
       navigation 2, the bar open 4 s 29 (10 reads). This build: 0, 0 and 0, the colour read (#c0208c), the first
-      colour 71 ms after the open, a read 64 ms (page area 2140 by 1663 px, scale 2.25). Never add a clip or a scale
+      colour 71 to 82 ms after the open, a read 57 to 67 ms (page area 2140 by 1663 px, scale 2.25). Never add a clip or a scale
       to the capture (`quick_tone::shot_params`, unit-tested).
     - Why the read ahead runs before the bar is ever opened (review of 2026-12-11 asked to start it only after the
       first open): the first DevTools read of a page takes 0.5 to 1.5 s, longer than the open, so without it the
