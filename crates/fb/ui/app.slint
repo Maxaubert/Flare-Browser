@@ -13,6 +13,7 @@ import { FindBar } from "find.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
+import { SettingsPage } from "settings.slint";
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel, TermTabItem } from "term.slint";
 import { OmniBar } from "omni.slint";
@@ -216,6 +217,9 @@ export component AppWindow inherits Window {
     // The extensions (PR 9): the toolbar buttons, the extensions page, its prompt and its rows.
     in property <[ExtButtonItem]> ext-buttons;
     in property <bool> extensions-open;
+    // The settings page (PR 24, Ctrl+,) and its switch: Claude in the terminal may act in pages.
+    in property <bool> settings-open;
+    in property <bool> helper-actions: true;
     in property <[ExtRowItem]> ext-rows;
     in property <string> ext-message;
     in property <bool> ext-message-error;
@@ -278,7 +282,8 @@ export component AppWindow inherits Window {
         head-close-right: root.history-open ? history.close-right
             : root.downloads-open ? downloads.close-right
             : root.shield-open ? shield.close-right
-            : root.extensions-open ? extensions.close-right : 0px,
+            : root.extensions-open ? extensions.close-right
+            : root.settings-open ? settings.close-right : 0px,
         history-actions-right: history.actions-right,
         history-list-h: history.list-h,
         history-head-scrolls: history.head-scrolls,
@@ -365,6 +370,7 @@ export component AppWindow inherits Window {
         : downloads.visible ? downloads.opacity
         : shield.visible ? shield.opacity
         : extensions.visible ? extensions.opacity
+        : settings.visible ? settings.opacity
         : 0;
     // The tab menu.
     in property <bool> menu-open;
@@ -435,6 +441,7 @@ export component AppWindow inherits Window {
     out property <bool> downloads-focused: downloads.list-has-focus;
     out property <bool> shield-focused: shield.page-has-focus;
     out property <bool> extensions-focused: extensions.page-has-focus;
+    out property <bool> settings-focused: settings.page-has-focus;
 
     callback minimize-clicked();
     callback maximize-clicked();
@@ -515,6 +522,9 @@ export component AppWindow inherits Window {
     callback ext-options(int);
     callback ext-remove(int);
     callback ext-action(int, length, length, length, length);
+    // The settings page: closed, and its switch pressed.
+    callback settings-close();
+    callback helper-actions-toggled();
     // The content area changed size: Rust shares it out again.
     callback content-moved();
     // The splitter: pressed and dragged, at the pointer's place in the window (logical).
@@ -559,6 +569,8 @@ export component AppWindow inherits Window {
     public function shield-scroll-to-end() { shield.scroll-to-end(); }
     // The extensions page takes the keys (Escape closes it).
     public function focus-extensions() { extensions.focus-page(); }
+    // The settings page takes the keys (Escape closes it).
+    public function focus-settings() { settings.focus-page(); }
     // The terminal takes the keys; its find row takes them.
     public function focus-term() { term.focus-term(); }
     public function focus-term-find() { term.focus-find(); }
@@ -810,6 +822,15 @@ export component AppWindow inherits Window {
                         options(i) => { root.ext-options(i); }
                         remove(i) => { root.ext-remove(i); }
                         close => { root.extensions-close(); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    }
+                    settings := SettingsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.settings-open;
+                        helper-actions: root.helper-actions;
+                        helper-actions-toggled => { root.helper-actions-toggled(); }
+                        close => { root.settings-close(); }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                     // The page hides behind its still while the suggestions show: a click on it is a way out

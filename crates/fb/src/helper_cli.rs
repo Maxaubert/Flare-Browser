@@ -13,8 +13,6 @@ use fb_win::names;
 
 /// How long the hook waits for the app: a prompt must never hang on it.
 const HOOK_WAIT: Duration = Duration::from_millis(1000);
-/// How long a tool waits (the app itself gives up on a page after 10 seconds).
-const TOOL_WAIT: Duration = Duration::from_secs(15);
 /// The largest message the MCP server reads from Claude Code.
 const LINE_MAX: usize = 1024 * 1024;
 
@@ -67,15 +65,18 @@ pub fn mcp() -> u8 {
     let mut out = std::io::stdout().lock();
     let mut handle = |msg: &Value| {
         let mut ask = |method: &str, params: Value| match &link {
-            Some(l) => l.ask(method, params, TOOL_WAIT),
+            Some(l) => {
+                let wait = helper::tool_wait(method, &params);
+                l.ask(method, params, wait)
+            }
             None => Err("this is not a shell in Flare Browser's terminal panel".to_string()),
         };
-        let mut navigation = || {
+        let mut actions = || {
             link.as_ref()
                 .and_then(|l| l.ask("hello", json!({}), HOOK_WAIT * 2).ok())
-                .is_some_and(|h| h["navigation"] == true)
+                .is_some_and(|h| h["actions"] == true)
         };
-        helper::mcp_handle(msg, &mut ask, &mut navigation)
+        helper::mcp_handle(msg, &mut ask, &mut actions)
     };
     serve_lines(&mut input, &mut out, LINE_MAX, &mut handle);
     0

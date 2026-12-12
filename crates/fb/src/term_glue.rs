@@ -95,6 +95,13 @@ fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
 }
 
 impl Ctl {
+    /// The settings page's "Let Claude act in pages" switch (PR 24): flipped, saved, and in force at once.
+    pub(crate) fn toggle_helper_actions(&mut self) {
+        let on = !self.term.helper.actions();
+        self.term.helper.set_actions(on);
+        self.sync();
+    }
+
     /// Ctrl+`: the panel opens (made at the first open, with one tab), or hides.
     pub(crate) fn toggle_terminal(&mut self) {
         if self.term.panel.is_some() && self.term.dock.open {
@@ -507,6 +514,17 @@ impl Ctl {
             && fb_tabs::keymap::vk_of_slint(text) == Some(fb_tabs::keymap::vk::OEM_3)
         {
             self.toggle_terminal();
+            return true;
+        }
+        // Ctrl+, opens the settings page from the terminal too (PR 24): the helper's refusal while actions are off
+        // names it, and the person reads that in the terminal.
+        if ctrl
+            && !shift
+            && !alt
+            && fb_tabs::keymap::vk_of_slint(text) == Some(fb_tabs::keymap::vk::OEM_COMMA)
+        {
+            let acts = self.shell.toggle_settings();
+            self.apply(acts);
             return true;
         }
         let Some(panel) = self.term.panel.as_mut() else {

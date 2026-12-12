@@ -160,6 +160,10 @@ pub enum Cmd {
     ShieldClose,
     /// The shield page scrolled to its foot, where the About block is (PR 21).
     ShieldScrollEnd,
+    /// The settings page (Ctrl+,; PR 24): it opens or closes, its "Let Claude act in pages" switch, its Close.
+    Settings,
+    SettingsActions,
+    SettingsClose,
     /// The extensions button (its page opens or closes), and the page's Close.
     Extensions,
     ExtClose,
@@ -285,6 +289,7 @@ pub fn parse_key(text: &str) -> Option<Key> {
             "esc" => k.vk = vk::ESCAPE,
             "enter" => k.vk = vk::RETURN,
             "`" | "backtick" => k.vk = vk::OEM_3,
+            "comma" => k.vk = vk::OEM_COMMA,
             f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok() => {
                 let n: u32 = f[1..].parse().ok()?;
                 if !(1..=12).contains(&n) {
@@ -435,6 +440,9 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "shield-all" => Cmd::ShieldAll,
         "shield-close" => Cmd::ShieldClose,
         "shield-scroll-end" => Cmd::ShieldScrollEnd,
+        "settings" => Cmd::Settings,
+        "settings-actions" => Cmd::SettingsActions,
+        "settings-close" => Cmd::SettingsClose,
         "extensions" => Cmd::Extensions,
         "ext-close" => Cmd::ExtClose,
         "ext-install" => Cmd::ExtInstall(v["text"].as_str()?.to_string()),
@@ -743,6 +751,9 @@ pub struct UiFacts {
     /// The extensions page is drawn, and it holds the keys.
     pub extensions_shown: bool,
     pub extensions_focused: bool,
+    /// The settings page is drawn, and it holds the keys (PR 24).
+    pub settings_shown: bool,
+    pub settings_focused: bool,
     /// Where the first extension button sits (logical pixels, window coordinates).
     pub ext_row: (f32, f32),
     /// The sidebar slides now, and its width now (logical pixels) (PR 11).
@@ -1192,6 +1203,11 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["downloads"] = downloads_json(shell, ui);
     v["adblock"] = adblock_json(shell, ui);
     v["extensions"] = extensions_json(shell, ui);
+    v["settings"] = json!({
+        "open": shell.view().settings_open,
+        "shown": ui.settings_shown,
+        "focused": ui.settings_focused,
+    });
     v["layout"] = ui.layout.clone();
     v["cmd_done"] = json!(ui.cmd_done);
     v
@@ -1496,6 +1512,9 @@ mod tests {
             ("shield-close", Cmd::ShieldClose),
             ("shield-scroll-end", Cmd::ShieldScrollEnd),
             ("dialog-details", Cmd::DialogDetails),
+            ("settings", Cmd::Settings),
+            ("settings-actions", Cmd::SettingsActions),
+            ("settings-close", Cmd::SettingsClose),
         ] {
             let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((7, cmd)));

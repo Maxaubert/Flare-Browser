@@ -1,0 +1,86 @@
+// The settings page (PR 24): over the page area, as the shield page is, so the page is covered by its still while it
+// shows (spec section 3). Ctrl+, opens it, or closes it. It holds the few switches the app has; the first is the
+// browsing helper's: whether Claude in the terminal panel may act in pages (open, click, type), or only read them.
+// Designed in code, not through mockups (Max was away): the shield page's look.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { ViewThumb } from "scrollbar.slint";
+import { PageHead, Section, Ink, PageColumn } from "page.slint";
+import { SwitchRow } from "shield.slint";
+
+export component SettingsPage inherits Rectangle {
+    // Claude in the terminal panel may act in pages (`settings.json` `helper.allow_actions`).
+    in property <bool> helper-actions: true;
+    callback helper-actions-toggled();
+    callback close();
+    // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
+    callback tip(string, length, length, length, length);
+    background: Theme.ground;
+    // The page comes in with a short fade over the page's still.
+    opacity: self.visible ? 1 : 0;
+    animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+
+    // Escape closes the page.
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    public function focus-page() { keys.focus(); }
+    out property <bool> page-has-focus: keys.has-focus;
+    // The head's close button's right end (window coordinates), for the e2e's layout check.
+    out property <length> close-right: page-head.close-right;
+
+    list := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: body.preferred-height + 48px;
+        body := VerticalLayout {
+            width: PageColumn.width(parent.width);
+            x: (parent.width - self.width) / 2;
+            padding-top: 24px;
+            spacing: 0px;
+            alignment: start;
+            page-head := PageHead {
+                title: "Settings";
+                compact: body.width < 300px;
+                subtitle: "Changes are saved at once.";
+                glyph: Glyphs.terminal;
+                close => { root.close(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            VerticalLayout {
+                padding-top: 24px;
+                padding-bottom: 10px;
+                Section { text: "Claude in the terminal"; }
+            }
+            Rectangle {
+                background: Ink.surface;
+                border-radius: 10px;
+                border-width: Px.hair();
+                border-color: Theme.divider;
+                VerticalLayout {
+                    SwitchRow {
+                        title: "Let Claude act in pages";
+                        line: root.helper-actions
+                            ? "Claude can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
+                            : "Claude can only read pages. Turn this on to let it browse for you.";
+                        checked: root.helper-actions;
+                        toggled => { root.helper-actions-toggled(); }
+                    }
+                }
+            }
+        }
+    }
+    ViewThumb {
+        x: root.width - self.width - 3px;
+        y: 0px;
+        view-h: list.height;
+        content-h: list.content-height;
+        scrolled: list.content-y;
+    }
+}

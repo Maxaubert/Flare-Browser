@@ -211,6 +211,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-mouse", term::mouse, Needs::Nothing),
     ("term-close", term::close, Needs::Nothing),
     ("term-helper", term::helper, Needs::Nothing),
+    ("term-acts", term::acts, Needs::Nothing),
     ("sleep-levels", sleep::levels, Needs::Nothing),
     ("sleep-download", sleep::download, Needs::Nothing),
     ("sleep-ram", sleep::ram, Needs::Nothing),
