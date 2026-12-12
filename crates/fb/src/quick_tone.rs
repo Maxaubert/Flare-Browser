@@ -28,8 +28,9 @@
 //! - It works headless (the e2e's page is parked off the screen), and reads nothing of the profile: only pixels of
 //!   the page in front, kept in memory, of which only the average colour is kept.
 //!
-//! When: as the bar opens, in the turn after its first frame (so the bar still shows at once), then every [`EVERY`]
-//! while it is open and the page is on the screen (a scroll, a navigation, a page that changes). Not while the page
+//! When: as the bar opens with no colour known for its page, in the turn after its first frame (so the bar still
+//! shows at once); with one known (read ahead), once the open's 200 ms motion has ended (a read's answer over a 4K
+//! page of noise held up a step of the motion by about 50 ms). Then every [`EVERY`] while it is open and the page is on the screen (a scroll, a navigation, a page that changes). Not while the page
 //! is hidden behind its still (Blur, Both) or the window is minimised: the colour stays. A new colour comes in over
 //! [`EASE`] instead of a jump. A read that fails, or does not come back in [`ASK_TIMEOUT`], waits [`RETRY`] before
 //! the next try on the same page, doubled for each failure in a row up to [`RETRY_MAX`]. While the bar is closed a
@@ -379,7 +380,8 @@ impl Drop for Decoding {
 
 impl Ctl {
     /// The bar opens: its glow starts from the colour last read on this tab, else it waits unseen for the first
-    /// read. The read is asked for in the turn after the first frame, and how the screen blends is read again then.
+    /// read. That read is asked for in the turn after the first frame; with a colour known, the next read waits for
+    /// the open's motion to end. How the screen blends is read again in the turn after the first frame.
     pub(crate) fn quick_tone_open(&mut self) {
         let tab = self.shell.active().unwrap_or_default().to_string();
         let page = self.tone_page_key(&tab);
@@ -414,7 +416,15 @@ impl Ctl {
         };
         t.last_read = known.map(|_| Instant::now());
         slint::Timer::single_shot(Duration::ZERO, || with_ctl(Ctl::quick_blend_check));
-        slint::Timer::single_shot(first, || with_ctl(Ctl::quick_tone_read));
+        // Only for this open: a close and a quick reopen do not get a read in the middle of the new motion.
+        let this_open = t.opened;
+        slint::Timer::single_shot(first, move || {
+            with_ctl(move |c| {
+                if c.qwin.tone.opened == this_open {
+                    c.quick_tone_read();
+                }
+            })
+        });
     }
 
     /// Reads how the screen the bar is on blends, now, on this thread (when the bar's window is made, before its
