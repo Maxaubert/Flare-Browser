@@ -141,7 +141,7 @@ const BOTTOM_GAP: f64 = 16.0;
 const BAR_H: f64 = 36.0;
 
 /// Where the shot `name` goes: `--shots`, or the run's profile.
-fn shot_path(ctx: &Ctx, run: &Run, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn shot_path(ctx: &Ctx, run: &Run, name: &str) -> Result<PathBuf, String> {
     let dir = ctx
         .shots
         .clone()
@@ -609,4 +609,127 @@ fn no_cover_timed_out(s: &Value) -> Result<(), String> {
         &format!("no still's cover went by its time-out or was missing ({bad:?})"),
         s,
     )
+}
+
+/// The suggestion rows' addresses (the records' rows, after any open tab's).
+fn rows(s: &Value) -> Vec<String> {
+    s["records"]["suggestions"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|r| r["url"].as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Goes to `path` in the front tab by the toolbar's field and waits for the page.
+fn visit(run: &mut Run, ctx: &Ctx, path: &str) -> Result<Value, String> {
+    let want = format!("{}{path}", ctx.base);
+    run.cmd(json!({"do": "address", "text": typed(ctx, path)}))?;
+    run.wait_for(&format!("the page {path}"), WAIT, |s| {
+        s["url"] == want.as_str() && s["bar"]["loading"] == false && views_follow_front(s)
+    })
+}
+
+/// `omni-recents` (Max, 2026-12-11: "I just see an empty search bar when I open it"): Ctrl+L opens the bar with a
+/// list already, the recent pages newest first (one row per page, not the page in front) under "Recent", then the
+/// bookmarks not among them under "Bookmarks". Down and Enter open a recent page; a click on the bookmark's row (under
+/// both labels) opens it; typed text lists matches, and an emptied field brings the recent pages back. A shot of the
+/// list is written (`omni-recents.png`).
+pub fn recents(ctx: &Ctx) -> Result<(), String> {
+    let nav1 = format!("{}/nav-1", ctx.base);
+    let mut run = start(ctx, "/nav-1", "fb-e2e nav 1")?;
+    // nav 1 is bookmarked, then seven newer pages push it out of the recent rows that leave the bookmarks room.
+    run.cmd(json!({"do": "star"}))?;
+    run.wait_for("nav 1 bookmarked", WAIT, |s| {
+        s["records"]["starred"] == true
+    })?;
+    for v in 1..=7 {
+        visit(&mut run, ctx, &format!("/page-a?v={v}"))?;
+    }
+    visit(&mut run, ctx, "/page-b")?;
+
+    run.key("ctrl+l")?;
+    run.wait_for("the centered bar shown", WAIT, shown)?;
+    let want_first = format!("{}/page-a?v=7", ctx.base);
+    let s = run.wait_for("the recent pages and the bookmark listed", WAIT, |s| {
+        s["records"]["suggest_recent"] == 6 && rows(s).len() == 7
+    })?;
+    let r = rows(&s);
+    let page_b = format!("{}/page-b", ctx.base);
+    check(
+        r[0] == want_first && r[5] == format!("{}/page-a?v=2", ctx.base),
+        &format!("the recent pages, newest first: {r:?}"),
+        &s,
+    )?;
+    check(!r.contains(&page_b), "the page in front is not offered", &s)?;
+    check(
+        r[6] == nav1 && s["records"]["suggestions"][6]["bookmarked"] == true,
+        "the bookmark follows the recent pages",
+        &s,
+    )?;
+    check(
+        omni(&s)["text"] == page_b.as_str() && s["records"]["suggest_selected"].is_null(),
+        "the field holds the page's address, no row picked",
+        &s,
+    )?;
+    // The list shows under the field with both labels: 7 rows and 2 labels.
+    let path = shot_path(ctx, &run, "omni-recents")?;
+    let s = settle(&mut run, &path)?;
+    println!("    shot: {}", path.display());
+    let h = f(&omni(&s)["box"][3]);
+    check(
+        h >= 54.0 + 7.0 * 44.0 + 2.0 * 26.0,
+        &format!("the bar ({h} tall) holds 7 rows and 2 labels"),
+        &s,
+    )?;
+
+    // Down and Enter: the newest recent page opens.
+    run.cmd(json!({"do": "press", "key": "down"}))?;
+    run.wait_for("the first recent row picked", WAIT, |s| {
+        s["records"]["suggest_selected"] == 0
+    })?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("the recent page opened by Enter", WAIT, |s| {
+        s["url"] == want_first.as_str() && omni(s)["state"] == "closed" && views_follow_front(s)
+    })?;
+
+    // A click on the bookmark's row (below both labels): it opens.
+    run.key("ctrl+l")?;
+    run.wait_for("the recent pages again", WAIT, |s| {
+        shown(s) && rows(s).len() == 7 && rows(s)[6] == nav1
+    })?;
+    // Drawn in full before the click (the parked window draws only on a shot; this one stays in the run's profile).
+    let path = run.profile().join("omni-recents-again.png");
+    settle(&mut run, &path)?;
+    run.cmd(json!({"do": "click-suggestion", "index": 6}))?;
+    run.wait_for("the bookmark opened by a click", WAIT, |s| {
+        s["url"] == nav1.as_str() && omni(s)["state"] == "closed" && views_follow_front(s)
+    })?;
+
+    // Typed text lists matches (no labels); an emptied field brings the recent pages back.
+    run.key("ctrl+l")?;
+    run.wait_for("the bar for typing", WAIT, |s| {
+        shown(s) && s["records"]["suggest_recent"].is_u64()
+    })?;
+    run.cmd(json!({"do": "type-here", "text": "nav"}))?;
+    run.wait_for("the match for the typed text", WAIT, |s| {
+        s["records"]["suggest_recent"].is_null() && rows(s) == [nav1.clone()]
+    })?;
+    // One key per command: keys sent in one command reach the window's handler through zero-delay timers, whose
+    // order is not kept (a person's keys come one by one from the event loop).
+    for left in ["na", "n", ""] {
+        run.cmd(json!({"do": "type-here", "text": "\u{8}"}))?;
+        run.wait_for(&format!("the field holds \"{left}\""), WAIT, |s| {
+            omni(s)["text"] == left
+        })?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    run.wait_for("the recent pages after the field emptied", WAIT, |s| {
+        omni(s)["text"] == "" && s["records"]["suggest_recent"].is_u64() && rows(s).len() >= 6
+    })?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed", WAIT, live_again)?;
+    run.quit()
 }

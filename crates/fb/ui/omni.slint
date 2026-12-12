@@ -3,7 +3,8 @@
 // soft shadow; the page area dims behind it. On a window too short for the list, the list scrolls (the selected row
 // kept in view). It opens with
 // the page's address selected. Its list holds the open tabs that match ("Switch to tab"), then the history and the
-// bookmarks, each with its site's mark. Up and down pick a row, Enter goes, Escape or a click outside closes it.
+// bookmarks, each with its site's mark. With its field empty (and as it opens, the page's address selected) the list
+// shows the recent pages, newest first, then the bookmarks, each part under a small label (Max, 2026-12-11). Up and down pick a row, Enter goes, Escape or a click outside closes it.
 // A click on the toolbar's own field types there (no centered bar).
 //
 // The page is a child window above everything Slint draws, so the bar shows only once the page is covered by its
@@ -19,6 +20,9 @@ export global OmniLook {
     out property <length> max-w: 640px;
     out property <length> input-h: 54px;
     out property <length> row-h: 44px;
+    // A section label's height (the empty field's "Recent" and "Bookmarks"; two at most, inside the fullest list's
+    // room, as that list is 8 rows then).
+    out property <length> head-h: 26px;
     // The list's padding above and below its rows.
     out property <length> pad: 6px;
     // The most rows the list can hold: 3 open tabs (`TAB_HITS_MAX`) and 8 records (`SUGGESTIONS_MAX`).
@@ -151,6 +155,7 @@ export component OmniBar inherits Rectangle {
     out property <length> box-h: panel.height;
     out property <length> rows-y: panel.absolute-position.y + OmniLook.input-h + Px.hair() + OmniLook.pad + rows-view.content-y;
     out property <float> shown: root.grow;
+    out property <length> head-h: OmniLook.head-h;
     // What it draws over the page behind it: 0 off, 1 dim (the default), 2 blur, 3 both (`backdrop_prefs.rs`).
     in property <int> backdrop: 1;
     callback submit(string);
@@ -219,7 +224,9 @@ export component OmniBar inherits Rectangle {
     property <length> full-w: min(OmniLook.max-w, root.width - 48px);
     // The rows' own height, and the part of it shown: on a short window the list ends `bottom-gap` above the window's
     // foot and scrolls, one row at least (audit 2026-12-06, 40).
-    property <length> rows-h: root.rows.length * OmniLook.row-h;
+    // The section labels push the rows down: the last row counts them all.
+    property <int> heads: root.rows.length > 0 ? root.rows[root.rows.length - 1].lead : 0;
+    property <length> rows-h: root.rows.length * OmniLook.row-h + root.heads * OmniLook.head-h;
     property <length> rows-room: max(OmniLook.row-h, root.height - OmniLook.bottom-gap - root.rest-y - OmniLook.input-h - Px.hair() - OmniLook.pad * 2);
     property <length> rows-shown-h: min(root.rows-h, root.rows-room);
     property <length> list-h: root.rows.length > 0 ? Px.hair() + OmniLook.pad * 2 + root.rows-shown-h : 0px;
@@ -231,12 +238,18 @@ export component OmniBar inherits Rectangle {
     out property <length> view-top: rows-view.absolute-position.y;
     out property <length> view-h: rows-view.height;
     out property <length> view-scrolled: -rows-view.content-y;
-    // Brings row `i` into the shown part of the list.
+    // Where row `i` starts in the list (under the section labels above it).
+    function row-top(i: int) -> length {
+        i * OmniLook.row-h + root.rows[i].lead * OmniLook.head-h
+    }
+    // Brings row `i` into the shown part of the list (with its label, when it has one).
     function show-row(i: int) {
-        if (i * OmniLook.row-h + rows-view.content-y < 0px) {
-            rows-view.content-y = -i * OmniLook.row-h;
-        } else if ((i + 1) * OmniLook.row-h + rows-view.content-y > rows-view.height) {
-            rows-view.content-y = rows-view.height - (i + 1) * OmniLook.row-h;
+        let top = root.row-top(i) - (root.rows[i].head != "" ? OmniLook.head-h : 0px);
+        let bottom = root.row-top(i) + OmniLook.row-h;
+        if (top + rows-view.content-y < 0px) {
+            rows-view.content-y = -top;
+        } else if (bottom + rows-view.content-y > rows-view.height) {
+            rows-view.content-y = rows-view.height - bottom;
         }
     }
     // New rows start at the list's top.
@@ -378,14 +391,35 @@ export component OmniBar inherits Rectangle {
             height: root.rows-shown-h;
             content-height: root.rows-h;
             interactive: root.open;
-            for row[i] in root.rows: OmniRow {
-                x: Px.snap(6px);
-                y: i * OmniLook.row-h;
-                width: parent.width - Px.snap(12px);
-                item: row;
-                live: root.open;
-                picked => { root.picked(i); }
-                came-selected => { root.show-row(i); }
+            for row[i] in root.rows: Rectangle {
+                property <length> label-h: row.head != "" ? OmniLook.head-h : 0px;
+                x: 0px;
+                y: i * OmniLook.row-h + row.lead * OmniLook.head-h - self.label-h;
+                width: parent.width;
+                height: self.label-h + OmniLook.row-h;
+                // The section's label, in the sidebar's "Bookmarks" header look.
+                if row.head != "": Text {
+                    x: Px.snap(20px);
+                    y: 0px;
+                    width: parent.width - Px.snap(40px);
+                    height: OmniLook.head-h;
+                    text: row.head;
+                    font-family: Theme.font-ui;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    letter-spacing: 0.2px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+                OmniRow {
+                    x: Px.snap(6px);
+                    y: parent.label-h;
+                    width: parent.width - Px.snap(12px);
+                    item: row;
+                    live: root.open;
+                    picked => { root.picked(i); }
+                    came-selected => { root.show-row(i); }
+                }
             }
         }
     }

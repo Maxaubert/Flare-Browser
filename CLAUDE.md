@@ -68,6 +68,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   types inline. It is an overlay (still, view hidden), fades out over the still and goes live at `finish_omni`.
   `Motion.reduce` follows Windows' "Animation effects" (not under `--e2e`). The parked e2e window draws only on a
   `snapshot`, so the e2e takes shots until an animation ends.
+- The centered bar opens on the recent pages and bookmarks (`Library::recent`, a `Read::History` with no text; e2e
+  `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
