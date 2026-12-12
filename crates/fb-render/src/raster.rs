@@ -45,7 +45,7 @@ pub struct Rasterizer {
     generation: u64,
     units: FontUnits,
     cache: HashMap<GlyphKey, Option<GlyphBitmap>>,
-    /// Entries the cache holds before it starts over (the atlas keeps what is on screen).
+    /// Entries the cache holds before it starts over.
     cache_cap: usize,
     /// The (lazy family, character) pairs already asked for and found useless: a family is tried
     /// again for a character it was not asked about, never twice for the same one.

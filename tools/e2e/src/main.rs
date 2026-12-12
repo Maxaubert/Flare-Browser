@@ -215,6 +215,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("sleep-ram", sleep::ram, Needs::Nothing),
     ("page-design", pages::design, Needs::Nothing),
     ("layout-small", layout::small, Needs::Nothing),
+    ("about-slint", layout::about, Needs::Nothing),
 ];
 
 /// What a scenario has: the exe, the test server and whether to keep the profile folders.

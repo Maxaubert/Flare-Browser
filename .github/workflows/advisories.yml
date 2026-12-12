@@ -1,0 +1,35 @@
+name: Advisories
+
+# A new RUSTSEC advisory against a pinned crate is found even while no PR runs CI (audit 2026-12-06, finding 17).
+# Daily, and by hand. It checks the advisories only: licences, bans and sources are CI's job on every PR. A schedule
+# runs on the default branch only.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: cargo deny advisories
+    # Cargo.lock is the same on every OS, and deny.toml's graph is set to the Windows target, so Linux is enough.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml pins the toolchain (1.99); cargo-deny reads the graph through its `cargo metadata`.
+      - name: Toolchain
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+        with:
+          tool: cargo-deny
+
+      - name: Advisories
+        run: cargo deny --locked check advisories

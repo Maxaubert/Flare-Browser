@@ -327,14 +327,6 @@ pub struct EdgeReport {
     pub min_track: (i32, i32),
 }
 
-/// Sends a real `WM_NCHITTEST` for the screen point to the window and returns its answer.
-pub fn send_hit_test(hwnd: isize, sx: i32, sy: i32) -> u32 {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
-    let lp = ((sy as u16 as isize) << 16) | (sx as u16 as isize);
-    // SAFETY: sends to a window of this process (from its own thread).
-    unsafe { SendMessageW(hwnd as HWND, WM_NCHITTEST, 0, lp) as u32 }
-}
-
 /// Reads the window's rectangle, DPI, band, style and minimum track size.
 pub fn report(hwnd: isize) -> EdgeReport {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongPtrW, WS_SIZEBOX};

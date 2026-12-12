@@ -68,9 +68,6 @@ impl Probe for RealProbe {
         }
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
-        // macOS: the probe leads a process group of its own, so a timeout can end all of it.
-        #[cfg(not(windows))]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let Ok(mut child) = cmd
             .args(args)
             .stdin(Stdio::null())
@@ -234,20 +231,12 @@ pub fn get_or_detect<'a>(
 
 /// Detected once per run and cached. The FIRST call blocks (up to two probes): worker threads only.
 pub fn cached_shells() -> &'static [ShellDef] {
-    // macOS: zsh, bash, fish and pwsh, the login shell first (`macos::detect`).
-    #[cfg(not(windows))]
-    {
-        crate::macos::detect::cached()
-    }
-    #[cfg(windows)]
-    {
-        // sync-ok: runs only on the spawn worker, cached for the run
-        static CELL: OnceLock<Vec<ShellDef>> = OnceLock::new();
-        let cwd = std::env::current_dir()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        get_or_detect(&CELL, &RealProbe::default(), sys_tools(), &cwd)
-    }
+    // sync-ok: runs only on the spawn worker, cached for the run
+    static CELL: OnceLock<Vec<ShellDef>> = OnceLock::new();
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    get_or_detect(&CELL, &RealProbe::default(), sys_tools(), &cwd)
 }
 
 #[cfg(test)]
@@ -465,14 +454,6 @@ mod tests {
         let r = p.run(&sys.cmd, &["/c", "ping -n 6 127.0.0.1 >nul"]);
         assert!(!r.ok);
         assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn real_probe_reads_stdout_on_macos() {
-        let r = RealProbe::default().run("/bin/sh", &["-c", "echo flare"]);
-        assert!(r.ok);
-        assert!(String::from_utf8_lossy(&r.stdout).contains("flare"));
     }
 
     #[cfg(windows)]

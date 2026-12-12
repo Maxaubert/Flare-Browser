@@ -72,11 +72,6 @@ pub fn past_edge_px(y: f64, m: &CellMetrics, rows: usize) -> f64 {
     }
 }
 
-/// A CSS/logical length to device pixels at `scale` (no rounding): `v * scale`.
-pub fn to_phys(v: f64, scale: f32) -> f64 {
-    v * scale as f64
-}
-
 /// The eight scales every geometry test runs at.
 pub const SCALES: [f32; 8] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0];
 
@@ -199,10 +194,5 @@ mod tests {
         assert_eq!(past_edge_px(pad - 10.0, &m, 24), -10.0);
         assert_eq!(past_edge_px(pad + 5.0, &m, 24), 0.0);
         assert_eq!(past_edge_px(pad + 24.0 * ch + 7.0, &m, 24), 7.0);
-    }
-
-    #[test]
-    fn to_phys_multiplies() {
-        assert_eq!(to_phys(100.0, 2.25), 225.0);
     }
 }

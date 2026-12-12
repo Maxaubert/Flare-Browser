@@ -2137,6 +2137,14 @@ impl Shell {
         }
     }
 
+    /// A press on the About block's Slint badge: Slint's site opens in a new tab in front, which closes the shield
+    /// page (`front_changed`), as "Get extensions" does.
+    pub fn open_slint_site(&mut self) -> Vec<UiAct> {
+        let id = self.new_tab(crate::shield::SLINT_URL, Place::End, true);
+        self.focus_when_ready = Some(id);
+        vec![UiAct::FocusPage]
+    }
+
     /// Blocking off or on for the site in front (`all`: everywhere). The page closes and the page in front loads
     /// again, under the switch as it is now.
     pub fn shield_switch(&mut self, all: bool) -> Vec<UiAct> {
@@ -6817,6 +6825,20 @@ mod tests {
                 .as_deref(),
             Some("http://127.0.0.1:9/")
         );
+    }
+
+    #[test]
+    fn the_slint_badge_opens_slints_site_in_a_new_tab_and_closes_the_shield() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/page", rect(800));
+        drain(&mut s, &seen);
+        s.toggle_shield();
+        assert!(s.shield().is_open());
+        assert_eq!(s.open_slint_site(), vec![UiAct::FocusPage]);
+        assert!(!s.shield().is_open(), "the shield page closes");
+        assert_eq!(s.tabs().len(), 2);
+        assert_eq!(s.active(), Some(order(&s)[1].as_str()));
+        assert_eq!(s.page().url, "https://slint.dev/");
     }
 
     #[test]

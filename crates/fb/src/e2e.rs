@@ -158,6 +158,8 @@ pub enum Cmd {
     ShieldAll,
     /// The shield page's Close.
     ShieldClose,
+    /// The shield page scrolled to its foot, where the About block is (PR 21).
+    ShieldScrollEnd,
     /// The extensions button (its page opens or closes), and the page's Close.
     Extensions,
     ExtClose,
@@ -424,6 +426,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "shield-site" => Cmd::ShieldSite,
         "shield-all" => Cmd::ShieldAll,
         "shield-close" => Cmd::ShieldClose,
+        "shield-scroll-end" => Cmd::ShieldScrollEnd,
         "extensions" => Cmd::Extensions,
         "ext-close" => Cmd::ExtClose,
         "ext-install" => Cmd::ExtInstall(v["text"].as_str()?.to_string()),
@@ -722,6 +725,8 @@ pub struct UiFacts {
     pub shield_count: i32,
     /// The shield page's line about the lists (its status, with the last check's trouble).
     pub shield_lists: String,
+    /// The shield page's About line (PR 21).
+    pub shield_about: String,
     /// The extensions page is drawn, and it holds the keys.
     pub extensions_shown: bool,
     pub extensions_focused: bool,
@@ -950,6 +955,7 @@ pub fn adblock_json(shell: &Shell, ui: &UiFacts) -> Value {
         "focused": ui.shield_focused,
         "button_count": ui.shield_count,
         "lists_line": ui.shield_lists,
+        "about": ui.shield_about,
         "blocked": shell.tabs().tabs().iter()
             .map(|t| shell.page_of(&t.id).map_or(0, |p| p.blocked))
             .collect::<Vec<_>>(),
@@ -1445,6 +1451,7 @@ mod tests {
             ("shield-site", Cmd::ShieldSite),
             ("shield-all", Cmd::ShieldAll),
             ("shield-close", Cmd::ShieldClose),
+            ("shield-scroll-end", Cmd::ShieldScrollEnd),
             ("dialog-details", Cmd::DialogDetails),
         ] {
             let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
