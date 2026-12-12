@@ -275,8 +275,9 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
 /// What the rings last drew: the area, the scale's bits, the look, the area's corner on the screen.
 type Drawn = ((i32, i32, i32, i32), u32, Look, (i32, i32));
 
-/// The pointer's last picture: the scale's bits and the ripple's step it was drawn for, and where its tip is in it.
-type PointerPic = (u32, Option<u32>, (i32, i32));
+/// The pointer's last picture: the scale's bits and the ripple's step it was drawn for, where its tip is in it, and
+/// the picture (the window shows the part of it inside the page area).
+type PointerPic = (u32, Option<u32>, (i32, i32), Pic);
 
 /// The glow's windows.
 pub struct GlowWindows {
@@ -291,9 +292,13 @@ pub struct GlowWindows {
     drawn: Option<Drawn>,
     /// The pointer's label at a scale (the framed bubble and its margin).
     chip: Option<(u32, (Pic, i32))>,
+    /// The pointer's arrow at a scale (its picture and pad), made once per scale.
+    arrow: Option<(u32, (Pic, i32))>,
     /// The picture in the pointer's DIB, and the screen point it was last shown at.
     pointer_pic: Option<PointerPic>,
     pointer_at: Option<(i32, i32)>,
+    /// The part of the picture in the pointer's DIB (its corner in the picture, its size).
+    pointer_crop: Option<(i32, i32, i32, i32)>,
     /// One frame's paint time (ms, the rings and the pointer), smoothed, and its worst.
     pub frame_ms: f64,
     pub worst_ms: f64,
@@ -318,8 +323,10 @@ impl GlowWindows {
             pending: None,
             drawn: None,
             chip: None,
+            arrow: None,
             pointer_pic: None,
             pointer_at: None,
+            pointer_crop: None,
             frame_ms: 0.0,
             worst_ms: 0.0,
             frames: 0,
@@ -456,29 +463,46 @@ impl GlowWindows {
         // The ripple in 60 steps: as smooth as the frames, and an unchanged step is not drawn again.
         let step = k.map(|k| (k.clamp(0.0, 1.0) * 60.0).round() as u32);
         let bits = scale.to_bits();
-        let at = match self.pointer_pic {
-            Some((b, s, at)) if b == bits && s == step => at,
-            _ => {
-                if self.chip.as_ref().is_none_or(|c| c.0 != bits) {
-                    self.chip = chip_pic(scale).map(|c| (bits, c));
-                }
-                let chip = self.chip.as_ref().map(|c| &c.1);
-                let (pic, at) = glow::pointer_pic(scale, chip, k);
-                if !self.pointer.size(pic.w, pic.h) {
-                    self.pointer_pic = None;
-                    self.pointer.hide();
-                    return false;
-                }
-                self.pointer.pixels().copy_from_slice(&pic.px);
-                self.pointer_pic = Some((bits, step, at));
-                self.pointer_at = None;
-                at
+        if !matches!(&self.pointer_pic, Some((b, s, _, _)) if *b == bits && *s == step) {
+            if self.chip.as_ref().is_none_or(|c| c.0 != bits) {
+                self.chip = chip_pic(scale).map(|c| (bits, c));
             }
+            if self.arrow.as_ref().is_none_or(|a| a.0 != bits) {
+                self.arrow = Some((bits, glow::arrow(scale)));
+            }
+            let chip = self.chip.as_ref().map(|c| &c.1);
+            let Some((_, arrow)) = self.arrow.as_ref() else {
+                return false;
+            };
+            let (pic, at) = glow::pointer_pic(scale, arrow, chip, k);
+            self.pointer_pic = Some((bits, step, at, pic));
+            self.pointer_crop = None;
+        }
+        let Some((_, _, at, pic)) = self.pointer_pic.as_ref() else {
+            return false;
         };
-        let place = (
-            origin.x + tip.0.round() as i32 - at.0,
-            origin.y + tip.1.round() as i32 - at.1,
-        );
+        // The picture's corner from the page area's corner, and the part of it inside the page (PR 27 review: the 3x
+        // label and ripple near an edge would show over the terminal panel or outside the window).
+        let rel = (tip.0.round() as i32 - at.0, tip.1.round() as i32 - at.1);
+        let Some(crop) = glow::clip_to_area(rel, (pic.w, pic.h), (area.2, area.3)) else {
+            let was = self.pointer.shown;
+            self.pointer.hide();
+            self.pointer_at = None;
+            return was;
+        };
+        if self.pointer_crop != Some(crop) {
+            let part = pic.crop(crop.0, crop.1, crop.2, crop.3);
+            if !self.pointer.size(part.w, part.h) {
+                self.pointer_pic = None;
+                self.pointer_crop = None;
+                self.pointer.hide();
+                return false;
+            }
+            self.pointer.pixels().copy_from_slice(&part.px);
+            self.pointer_crop = Some(crop);
+            self.pointer_at = None;
+        }
+        let place = (origin.x + rel.0 + crop.0, origin.y + rel.1 + crop.1);
         if self.pointer_at == Some(place) && self.pointer.shown {
             return false;
         }
@@ -506,8 +530,13 @@ impl GlowWindows {
     }
 
     /// What the e2e reads: each edge's window and the pointer's, the alpha of each edge's outer middle pixel in the
-    /// DIB last handed to the system (top, bottom, left, right), and the paint time.
+    /// DIB last handed to the system (top, bottom, left, right), the top window's middle column from the edge inward
+    /// (the fade, PR 27), the pointer's picture size and its DIB's (the part inside the page), and the paint time.
     pub fn facts(&self) -> serde_json::Value {
+        let top = &self.edges[0];
+        let fade: Vec<u8> = (0..top.h)
+            .filter_map(|y| top.alpha_at(top.w / 2, y))
+            .collect();
         let probe = |s: &Surface, i: usize| match i {
             0 => s.alpha_at(s.w / 2, 0),
             1 => s.alpha_at(s.w / 2, s.h - 1),
@@ -517,6 +546,10 @@ impl GlowWindows {
         serde_json::json!({
             "edges": self.edges.iter().map(|s| s.facts(self.owner)).collect::<Vec<_>>(),
             "edge_alpha": self.edges.iter().enumerate().map(|(i, s)| probe(s, i)).collect::<Vec<_>>(),
+            "fade": fade,
+            // The whole picture, and the part of it inside the page that the window shows.
+            "pointer_size": self.pointer_pic.as_ref().map(|p| [p.3.w, p.3.h]),
+            "pointer_shown_size": [self.pointer.w, self.pointer.h],
             "pointer": self.pointer.facts(self.owner),
             "frame_ms": (self.frame_ms * 100.0).round() / 100.0,
             "worst_ms": (self.worst_ms * 100.0).round() / 100.0,
@@ -526,8 +559,9 @@ impl GlowWindows {
     }
 }
 
-/// The pointer's label: "Claude" in a small bubble of the tooltip's kind, dark with a hairline of the glow's first
-/// colour.
+/// The pointer's label: "Claude" in a bubble of the tooltip's kind, dark with a hairline of the glow's first colour,
+/// drawn at the pointer's size ([`glow::pointer_scale`]: three times the tooltip's, sharp, as GDI draws it at that
+/// size).
 pub fn chip_pic(scale: f32) -> Option<(Pic, i32)> {
     let look = crate::tip_window::Look {
         fill: [0x24, 0x1d, 0x33],
@@ -535,7 +569,7 @@ pub fn chip_pic(scale: f32) -> Option<(Pic, i32)> {
         divider: [0xbc, 0x82, 0xf3, 0xff],
         font: "Segoe UI".into(),
     };
-    let b = crate::tip_window::Bubble::draw("Claude", &look, scale)?;
+    let b = crate::tip_window::Bubble::draw("Claude", &look, glow::pointer_scale(scale))?;
     let (w, h, px, m) = b.framed()?;
     Some((Pic { w, h, px }, m))
 }
@@ -566,7 +600,7 @@ pub fn compose(
     }
     if let Some((x, y)) = pointer {
         let chip = chip_pic(scale);
-        let (pic, at) = glow::pointer_pic(scale, chip.as_ref(), Some(0.35));
+        let (pic, at) = glow::pointer_pic(scale, &glow::arrow(scale), chip.as_ref(), Some(0.35));
         over_rgba(page, &pic, x.round() as i32 - at.0, y.round() as i32 - at.1);
     }
 }
@@ -612,11 +646,54 @@ mod tests {
     fn the_label_is_a_small_dark_bubble() {
         let (pic, m) = chip_pic(1.0).expect("drawn");
         assert!(m > 0);
-        assert!(pic.w > 2 * m + 30 && pic.w < 2 * m + 80, "width {}", pic.w);
-        assert!(pic.h > 2 * m + 14 && pic.h < 2 * m + 30, "height {}", pic.h);
-        // Its box's first inner pixel row: the fill, opaque.
-        let i = (((m + 3) * pic.w + m + 3) * 4) as usize;
+        // Three times the tooltip's bubble (PR 27): the text at 36 px.
+        let (iw, ih) = (pic.w - 2 * m, pic.h - 2 * m);
+        assert!(iw > 90 && iw < 240, "width {iw}");
+        assert!(ih > 42 && ih < 90, "height {ih}");
+        // Inside its box, left of the text (padded 8 px times 3): the fill, opaque.
+        let i = (((pic.h / 2) * pic.w + m + 6) * 4) as usize;
         assert_eq!(pic.px[i + 3], 255);
+    }
+
+    /// By hand: pictures of the glow at rest and grown, with the pointer, on a light and a dark page, into the folder
+    /// `FB_GLOW_SHOTS` names (`cargo test -p fb glow_pictures -- --ignored`).
+    #[test]
+    #[ignore = "writes pictures for a person to look at"]
+    fn glow_pictures() {
+        let Some(dir) = std::env::var_os("FB_GLOW_SHOTS") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let (w, h) = (900u32, 560u32);
+        for (bg, page) in [
+            ("light", [250u8, 250, 252, 255]),
+            ("dark", [24, 24, 28, 255]),
+        ] {
+            for (name, level, pointer) in
+                [("rest", 0.0, None), ("grown", 1.0, Some((420.0, 260.0)))]
+            {
+                for scale in [1.0f32, 1.5] {
+                    let (sw, sh) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
+                    let mut img = crate::png_image::Rgba {
+                        width: sw,
+                        height: sh,
+                        pixels: page.repeat((sw * sh) as usize),
+                    };
+                    let look = Look {
+                        opacity: 1.0,
+                        r: glow::R_OPEN,
+                        level,
+                        angles: [40.0, 200.0],
+                    };
+                    let p = pointer
+                        .map(|(x, y): (f64, f64)| (x * f64::from(scale), y * f64::from(scale)));
+                    compose(&mut img, scale, &look, p);
+                    let png = crate::png_image::encode_png(&img).expect("encoded");
+                    std::fs::write(dir.join(format!("glow-{name}-{bg}-{scale}x.png")), png)
+                        .expect("written");
+                }
+            }
+        }
     }
 
     #[test]
@@ -631,19 +708,23 @@ mod tests {
             opacity: 1.0,
             r: glow::R_OPEN,
             level: 1.0,
-            angles: [0.0; 3],
+            angles: [0.0; 2],
         };
         compose(&mut page, 1.0, &look, Some((150.0, 100.0)));
         let at = |x: u32, y: u32| {
             let i = ((y * w + x) * 4) as usize;
             [page.pixels[i], page.pixels[i + 1], page.pixels[i + 2]]
         };
-        // The top edge's middle: the gradient's start, purple.
+        // The top edge's middle: the gradient's start, a purple tint over the white page (a haze, not a bar).
         let top = at(150, 0);
-        assert!(top[0] < 230 && top[1] < 180, "{top:?}");
+        assert!(
+            top[1] < 225 && top[1] < top[0] && top[1] < top[2],
+            "{top:?}"
+        );
+        assert!(top[0] > 180, "see-through: {top:?}");
         // The page's middle beside the pointer stays white.
         assert_eq!(at(100, 100), [255, 255, 255]);
-        // The pointer's arrow just below its tip is drawn.
-        assert_ne!(at(152, 108), [255, 255, 255]);
+        // The pointer's arrow below its tip is drawn (its fill, past the white edge).
+        assert_ne!(at(156, 124), [255, 255, 255]);
     }
 }

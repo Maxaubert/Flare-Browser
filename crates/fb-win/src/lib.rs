@@ -25,6 +25,8 @@ pub mod resize_edges;
 pub mod session_end;
 pub mod shell_open;
 pub mod single_instance;
+#[cfg(windows)]
+pub mod system_caret;
 #[cfg(target_arch = "x86_64")]
 pub mod thread_stack;
 pub mod tip_look;

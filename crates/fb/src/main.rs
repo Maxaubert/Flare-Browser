@@ -44,6 +44,7 @@ mod sleep_settings;
 mod still_cover;
 mod store_page;
 mod term;
+mod term_caret;
 mod term_glue;
 mod term_mouse;
 mod tip_window;
