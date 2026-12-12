@@ -6,7 +6,7 @@
 //! `agy` or `custom`) and `custom_command`. A missing or broken value keeps its default; a key the settings page would
 //! refuse is not used.
 
-use fb_tabs::keymap::{self, DEFAULT_TERMINAL_KEY, Key};
+use fb_tabs::keymap::{self, Chord, DEFAULT_TERMINAL_KEY, Key};
 use serde_json::{Value, json};
 
 /// The `settings.json` key.
@@ -151,11 +151,17 @@ impl TermPrefs {
         })
     }
 
-    /// The settings `settings.json`'s object holds; anything missing, broken or refused keeps its default.
+    /// The settings `settings.json`'s object holds; anything missing, broken or refused keeps its default (checked
+    /// against the quick message bar's key as it is set now).
     pub fn from_json(v: &Value) -> Self {
+        Self::from_json_with(v, keymap::quick_key())
+    }
+
+    /// As [`TermPrefs::from_json`], with `quick` as the quick message bar's key.
+    pub fn from_json_with(v: &Value, quick: Key) -> Self {
         let mut p = TermPrefs::default();
         if let Some(k) = v["toggle_key"].as_str().and_then(keymap::parse_key_name)
-            && keymap::check_terminal_key(&k).is_ok()
+            && keymap::check_key(&k, (Chord::QuickMessage, quick)).is_ok()
         {
             p.key = k;
         }
@@ -169,9 +175,26 @@ impl TermPrefs {
     }
 }
 
-/// The settings as `settings.json` at `file` holds them.
-pub fn read(file: &std::path::Path) -> TermPrefs {
-    TermPrefs::from_json(&crate::settings_file::read(file).get(SETTINGS_KEY))
+/// The line the settings page shows when the saved key is one the browser took since (Ctrl+Space, the quick message
+/// bar's key) or one it refuses: why, and that Ctrl+` is the key again. None when the saved key is fine or missing.
+pub fn refused_note(v: &Value) -> Option<String> {
+    refused_note_with(v, keymap::quick_key())
+}
+
+/// As [`refused_note`], with `quick` as the quick message bar's key.
+pub fn refused_note_with(v: &Value, quick: Key) -> Option<String> {
+    let k = v["toggle_key"].as_str().and_then(keymap::parse_key_name)?;
+    let why = keymap::check_key(&k, (Chord::QuickMessage, quick)).err()?;
+    Some(format!(
+        "{} The terminal's key is Ctrl+` again.",
+        why.message(&k)
+    ))
+}
+
+/// The settings as `settings.json` at `file` holds them, and the [`refused_note`] for the saved key.
+pub fn read_noting(file: &std::path::Path) -> (TermPrefs, Option<String>) {
+    let v = crate::settings_file::read(file).get(SETTINGS_KEY);
+    (TermPrefs::from_json(&v), refused_note(&v))
 }
 
 /// Writes them to `settings.json` at `file`, every other key kept.
@@ -258,6 +281,33 @@ mod tests {
         assert_eq!(alt.key, Key::new(vk::F1 + 1, false, false, true));
     }
 
+    /// Ctrl+Space was a valid terminal key before the quick message bar took it: a saved one falls back to Ctrl+`,
+    /// and the settings page says so.
+    #[test]
+    fn a_saved_ctrl_space_falls_back_to_ctrl_backtick() {
+        let v = json!({"toggle_key": "Ctrl+Space", "start_with": "claude"});
+        let p = TermPrefs::from_json(&v);
+        assert_eq!(p.key, DEFAULT_TERMINAL_KEY);
+        assert_eq!(p.start, StartWith::Claude, "the rest is kept");
+        assert_eq!(
+            refused_note(&v).as_deref(),
+            Some(
+                "Ctrl+Space is the browser's key for the quick message bar. The terminal's key is Ctrl+` again."
+            )
+        );
+        assert_eq!(refused_note(&json!({"toggle_key": "Ctrl+Shift+K"})), None);
+        assert_eq!(refused_note(&json!({"toggle_key": "Banana"})), None);
+        assert_eq!(refused_note(&Value::Null), None);
+        // Through the file: once saved again (the app does so when it notes it), the note is gone.
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("settings.json");
+        std::fs::write(&f, r#"{"terminal_options": {"toggle_key": "Ctrl+Space"}}"#).unwrap();
+        let (p, note) = read_noting(&f);
+        assert!(note.is_some());
+        save(&f, &p).unwrap();
+        assert_eq!(read_noting(&f), (TermPrefs::default(), None));
+    }
+
     #[test]
     fn the_choice_numbers_match_the_page() {
         for s in StartWith::ALL {
@@ -298,7 +348,7 @@ mod tests {
             ..TermPrefs::default()
         };
         save(&f, &p).unwrap();
-        assert_eq!(read(&f), p);
+        assert_eq!(read_noting(&f), (p, None));
         let s = crate::settings_file::read(&f);
         assert_eq!(s.get("terminal"), json!({"place": "left"}));
         assert_eq!(s.get("helper"), json!({"x": 1}));

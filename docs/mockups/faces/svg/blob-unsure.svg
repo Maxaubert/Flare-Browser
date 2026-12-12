@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-labelledby="title">
+  <title id="title">Blob unsure face</title>
+  <defs><linearGradient id="tile" x1="0" y1="0" x2=".8" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#ffda88"/><stop offset=".7" stop-color="#f0b43c"/></linearGradient></defs>
+  <path fill="url(#tile)" d="M12 0C21 0 24 3 24 12s-3 12-12 12S0 21 0 12 3 0 12 0Z"/>
+  <g fill="#2a1d04"><rect x="6.5" y="9" width="3" height="4" rx="1.5"/><rect x="14.5" y="9" width="3" height="4" rx="1.5"/><path d="M5.5 5.7h4v1.8h-4ZM14.5 4.5l4 1-.5 1.8-4-1ZM7.5 14.5q2.5-1 5 1t4-.2l1 1.7q-2.7 2.2-5.9.3t-4.1.2Z"/></g>
+</svg>

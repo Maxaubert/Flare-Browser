@@ -663,14 +663,16 @@ mod tests {
         // Inside its box, left of the text (padded 8 px): the fill, opaque.
         let i = (((pic.h / 2) * pic.w + m + 3) * 4) as usize;
         assert_eq!(pic.px[i + 3], 255);
-        // Scaled for the DPI: at 2 it is twice as big (within the rounding), and so much smaller than the 3x arrow.
+        // Scaled for the DPI: at 2 it is twice as big (within the rounding), and smaller than the arrow
+        // (`glow::POINTER_SIZE` times its old size; 2x since 2026-12-08, 3x before).
         let (pic2, m2) = chip_pic(2.0).expect("drawn");
         let ih2 = pic2.h - 2 * m2;
         assert!((ih2 - 2 * ih).abs() <= 3, "{ih} then {ih2}");
         let (a, pad) = glow::arrow(1.0);
         assert!(
-            ih * 2 < a.h - 2 * pad,
-            "the label is far smaller than the arrow"
+            ih < a.h - 2 * pad,
+            "the label ({ih}) is smaller than the arrow ({})",
+            a.h - 2 * pad
         );
     }
 

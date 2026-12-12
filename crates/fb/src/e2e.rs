@@ -185,6 +185,9 @@ pub enum Cmd {
     NavButton(bool),
     /// A key in the extension popup's view (`"key": "esc"`), through the engine's key path.
     PopupKey(Key),
+    /// A key typed into the window that has the keys, as Windows delivers it (`fb_win::page_key`): only under
+    /// `--e2e-focus` on the hidden desktop, where the page engine's own window can hold the keys.
+    OsKey(Key),
     /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
     TermDock(i32),
     /// The panel's New, a tab's close button, and Hide.
@@ -298,12 +301,79 @@ pub enum Cmd {
     DetachedSnapshot(String),
     /// The settings page's "Reset to Ctrl+`" on the terminal's key, as its callback runs (PR 28).
     TermKeyReset,
+    /// The settings page's "Reset to Ctrl+Space" on the quick message key, as its callback runs.
+    QuickKeyReset,
+    /// The quick message key as Windows hands it to the window in front (its `WM_HOTKEY`, posted to the window:
+    /// `fb_win::front_key`; a real hot key cannot be pressed on the e2e's hidden desktop).
+    FrontKey,
+    /// A click outside the open quick bar by Windows' activation (real focus only): a button held for a moment and the
+    /// main window made the active one (`Ctl::quick_click_outside_e2e`; no real input, which would reach the person's
+    /// desktop).
+    QuickClickOutside,
+    /// The quick message bar's pickers (docs/quick-message.md 2.7): the stand-in a built-in agent starts as under the
+    /// e2e (`"agent"`: `claude`, `codex` or `agy`; `"command"`), never the real tool.
+    QuickAgent {
+        agent: String,
+        command: String,
+    },
+    /// A pointer on the open bar through its window (`"what"`: `agent` the icon, `chip` the model's name, `row` the
+    /// open menu's row `"n"`, `undo` the restart line's Undo, `hover-agent` the pointer over the icon only).
+    QuickClick {
+        what: String,
+        n: usize,
+    },
+    /// The settings page's custom agent, as its fields' callbacks run (each field given: `name`, `letter`,
+    /// `command`, `models` (one per line), `template`; `how`: 0 a start flag, 1 a command in the session), then
+    /// written at once.
+    QuickCustom(serde_json::Value),
     /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
     /// when given, its command field's text, as their callbacks run (PR 28).
     TermStart {
         index: i32,
         command: Option<String>,
     },
+    /// A choice on the settings page's Backgrounds card (`"row"`: `search` or `quick`; `"index"`: 0 off, 1 dim, 2
+    /// blur, 3 both), as its callback runs.
+    Backdrop {
+        quick: bool,
+        index: i32,
+    },
+    /// The faces and the Read all button drawn over the window for a snapshot (`"on"`), the quick message's look
+    /// check (`faces.slint`).
+    FaceLook(bool),
+    /// A helper request for the corner card, through the same path as the pipe's (`"method"`: `card`, `question`,
+    /// `notice`, or `stop` for the stop hook's turn end; `tabs`, a browser action of Claude's that lights the glow
+    /// and ends the send dot's wait; `hello`, `page` (the prompt hook's) and `turn`, through the helper's whole path
+    /// as the pipe's are; `"params"` its parameters).
+    Card {
+        method: String,
+        params: Value,
+    },
+    /// How long the quick message's send dot waits for Claude to start (`"ms"`, for the next dots; 60 s by default).
+    QuickDotWait(u64),
+    /// Windows' animation effects off (`"on"`: true) or on for the window, as the setting would set them at the start.
+    MotionReduce(bool),
+    /// A press on the corner card, through its callbacks (`"what"`: `read-all`, `click` (on the card, not a button),
+    /// `close` (Escape), `act`, `other`, `pick` with `"n"`, `reply`, `other-text` and `link` with `"text"`, `page` for a
+    /// click in the main window, `tap-*` for real clicks: see `Ctl::card_press`).
+    CardPress {
+        what: String,
+        n: usize,
+        text: String,
+    },
+    /// The corner card's window as Slint draws it, written as a PNG to `path`.
+    CardSnapshot(String),
+    /// The quick message bar's window as it goes to the screen (with its alpha and its glow), written as a PNG to
+    /// `path`; with `seen`, also as the screen shows it over the page's colour. With `at` (0 to 1, the bar open and
+    /// still; in thousandths), the open's look that far into it for this shot only (the frames of the open,
+    /// docs/screenshots/quick).
+    QuickSnapshot {
+        path: String,
+        seen: Option<String>,
+        at: Option<u32>,
+    },
+    /// How the screen blends the quick bar's window, for its glow: "srgb", "linear", or none (as Windows says).
+    QuickBlend(Option<String>),
     /// A picture of the front page with the glow at `level` percent and, when `pointer` is given (CSS px of the
     /// page), Claude's pointer there with its label, written as a PNG to `path` (PR 25: the look is checked by eye
     /// from these; the e2e window is off the screen, so the app draws the picture itself from the page's still and
@@ -355,6 +425,7 @@ pub fn parse_key(text: &str) -> Option<Key> {
             "pgdn" => k.vk = vk::NEXT,
             "esc" => k.vk = vk::ESCAPE,
             "enter" => k.vk = vk::RETURN,
+            "space" => k.vk = vk::SPACE,
             "`" | "backtick" => k.vk = vk::OEM_3,
             "comma" => k.vk = vk::OEM_COMMA,
             f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok() => {
@@ -473,7 +544,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "type-here" => Cmd::TypeHere(v["text"].as_str()?.to_string()),
         "press" => {
             let key = v["key"].as_str()?;
-            if !matches!(key, "down" | "up" | "enter" | "escape") {
+            if !matches!(key, "down" | "up" | "home" | "end" | "enter" | "escape") {
                 return None;
             }
             Cmd::Press(key.to_string())
@@ -526,6 +597,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             _ => return None,
         }),
         "popup-key" => Cmd::PopupKey(parse_key(v["key"].as_str()?)?),
+        "os-key" => Cmd::OsKey(parse_key(v["key"].as_str()?)?),
         "term-dock" => Cmd::TermDock(match v["place"].as_str()? {
             "right" => 0,
             "bottom" => 1,
@@ -616,12 +688,65 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "detached-snapshot" => Cmd::DetachedSnapshot(v["path"].as_str()?.to_string()),
         "term-key-reset" => Cmd::TermKeyReset,
+        "quick-key-reset" => Cmd::QuickKeyReset,
+        "front-key" => Cmd::FrontKey,
+        "quick-click-outside" => Cmd::QuickClickOutside,
+        "quick-agent-cmd" => Cmd::QuickAgent {
+            agent: v["agent"]
+                .as_str()
+                .filter(|a| matches!(*a, "claude" | "codex" | "agy"))?
+                .to_string(),
+            command: v["command"].as_str()?.to_string(),
+        },
+        "quick-click" => Cmd::QuickClick {
+            what: v["what"]
+                .as_str()
+                .filter(|w| matches!(*w, "agent" | "chip" | "row" | "undo" | "hover-agent"))?
+                .to_string(),
+            n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
+        },
+        "quick-custom" => Cmd::QuickCustom(v.clone()),
         "term-start" => Cmd::TermStart {
             index: i32::try_from(v["index"].as_i64()?)
                 .ok()
                 .filter(|i| (0..=4).contains(i))?,
             command: v["command"].as_str().map(str::to_string),
         },
+        "backdrop" => Cmd::Backdrop {
+            quick: match v["row"].as_str()? {
+                "search" => false,
+                "quick" => true,
+                _ => return None,
+            },
+            index: i32::try_from(v["index"].as_i64()?)
+                .ok()
+                .filter(|i| (0..=3).contains(i))?,
+        },
+        "face-look" => Cmd::FaceLook(v["on"].as_bool()?),
+        "card" => Cmd::Card {
+            method: match v["method"].as_str()? {
+                m @ ("card" | "question" | "notice" | "stop" | "tabs" | "hello" | "page"
+                | "turn") => m.to_string(),
+                _ => return None,
+            },
+            params: v["params"].clone(),
+        },
+        "quick-dot-wait" => Cmd::QuickDotWait(v["ms"].as_u64().filter(|&n| n > 0)?),
+        "motion-reduce" => Cmd::MotionReduce(v["on"].as_bool()?),
+        "card-press" => Cmd::CardPress {
+            what: v["what"].as_str()?.to_string(),
+            n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
+            text: v["text"].as_str().unwrap_or_default().to_string(),
+        },
+        "card-snapshot" => Cmd::CardSnapshot(v["path"].as_str()?.to_string()),
+        "quick-snapshot" => Cmd::QuickSnapshot {
+            path: v["path"].as_str()?.to_string(),
+            seen: v["seen"].as_str().map(str::to_string),
+            at: v["at"]
+                .as_f64()
+                .map(|t| (t.clamp(0.0, 1.0) * 1000.0).round() as u32),
+        },
+        "quick-blend" => Cmd::QuickBlend(v["blend"].as_str().map(str::to_string)),
         "detached-pointer" => Cmd::DetachedPointer {
             x: i32::try_from(v["x"].as_i64().unwrap_or(0)).ok()?,
             y: i32::try_from(v["y"].as_i64().unwrap_or(0)).ok()?,
@@ -1440,6 +1565,10 @@ mod tests {
             Some(Key::new(vk::KEY_1, true, false, false))
         );
         assert_eq!(parse_key("ctrl+pgdn").map(|k| k.vk), Some(vk::NEXT));
+        assert_eq!(
+            parse_key("ctrl+space"),
+            Some(Key::new(vk::SPACE, true, false, false))
+        );
         for bad in ["", "ctrl", "ctrl+", "f13", "ctrl+%", "banana"] {
             assert_eq!(parse_key(bad), None, "{bad}");
         }
@@ -1737,8 +1866,111 @@ mod tests {
         );
         assert_eq!(parse_cmd(r#"{"id":6,"do":"term-start","index":5}"#), None);
         assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"backdrop","row":"quick","index":3}"#),
+            Some((
+                7,
+                Cmd::Backdrop {
+                    quick: true,
+                    index: 3
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"backdrop","row":"search","index":0}"#),
+            Some((
+                7,
+                Cmd::Backdrop {
+                    quick: false,
+                    index: 0
+                }
+            ))
+        );
+        for bad in [
+            r#"{"id":7,"do":"backdrop","row":"quick","index":4}"#,
+            r#"{"id":7,"do":"backdrop","row":"page","index":1}"#,
+            r#"{"id":7,"do":"backdrop","index":1}"#,
+        ] {
+            assert_eq!(parse_cmd(bad), None, "{bad}");
+        }
+        // The card's time is gone (Max, 2026-12-09): no command sets it.
+        assert_eq!(parse_cmd(r#"{"id":8,"do":"card-close","index":0}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":8,"do":"face-look","on":true}"#),
+            Some((8, Cmd::FaceLook(true)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":8,"do":"face-look"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"notice","params":{"kind":"x"}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "notice".into(),
+                    params: serde_json::json!({"kind": "x"})
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"navigate"}"#),
+            None
+        );
+        // A browser action that only reads (it lights the glow and ends the send dot's wait).
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"tabs","params":{}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "tabs".into(),
+                    params: serde_json::json!({})
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"quick-dot-wait","ms":1500}"#),
+            Some((9, Cmd::QuickDotWait(1500)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"quick-dot-wait","ms":0}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"motion-reduce","on":true}"#),
+            Some((9, Cmd::MotionReduce(true)))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"motion-reduce"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card","method":"hello","params":{}}"#),
+            Some((
+                9,
+                Cmd::Card {
+                    method: "hello".into(),
+                    params: serde_json::json!({})
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"card-press","what":"pick","n":2}"#),
+            Some((
+                9,
+                Cmd::CardPress {
+                    what: "pick".into(),
+                    n: 2,
+                    text: String::new()
+                }
+            ))
+        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"card-snapshot"}"#), None);
+        assert_eq!(
             parse_cmd(r#"{"id":6,"do":"term-key-reset"}"#),
             Some((6, Cmd::TermKeyReset))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"quick-key-reset"}"#),
+            Some((7, Cmd::QuickKeyReset))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":8,"do":"front-key"}"#),
+            Some((8, Cmd::FrontKey))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":9,"do":"quick-click-outside"}"#),
+            Some((9, Cmd::QuickClickOutside))
         );
         assert_eq!(
             parse_cmd(r#"{"id":4,"do":"detached-pointer","x":10,"y":20,"hover":true}"#),
@@ -1830,6 +2062,39 @@ mod tests {
             Some((13, Cmd::Press("down".into())))
         );
         assert_eq!(parse_cmd(r#"{"id":1,"do":"press","key":"f1"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"id":2,"do":"press","key":"home"}"#),
+            Some((2, Cmd::Press("home".into())))
+        );
+        // The pickers' commands: only the built-in agents get a stand-in, and only the bar's own parts are clicked.
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"quick-agent-cmd","agent":"codex","command":"node x.js"}"#),
+            Some((
+                3,
+                Cmd::QuickAgent {
+                    agent: "codex".into(),
+                    command: "node x.js".into()
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":3,"do":"quick-agent-cmd","agent":"custom","command":"x"}"#),
+            None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"row","n":2}"#),
+            Some((
+                4,
+                Cmd::QuickClick {
+                    what: "row".into(),
+                    n: 2
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"send"}"#),
+            None
+        );
         assert_eq!(
             parse_cmd(r#"{"id":14,"do":"click-suggestion","index":0}"#),
             Some((14, Cmd::ClickSuggestion(0)))

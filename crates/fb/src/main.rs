@@ -17,6 +17,10 @@
 mod act_job;
 mod act_web;
 mod args;
+mod backdrop_glue;
+mod backdrop_prefs;
+mod card_body;
+mod card_glue;
 mod dock;
 mod downloads;
 mod e2e;
@@ -31,6 +35,18 @@ mod library;
 mod page_look;
 mod png_image;
 mod popup_frame;
+mod quick_agent;
+mod quick_dot;
+mod quick_glow;
+mod quick_glue;
+mod quick_key_glue;
+mod quick_picker;
+mod quick_prefs;
+mod quick_ring;
+mod quick_send;
+mod quick_stamps;
+mod quick_tone;
+mod quick_window;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
 #[cfg(test)]
@@ -41,6 +57,7 @@ mod shield;
 mod side_slide;
 mod site_icons;
 mod sleep_settings;
+mod still_blur;
 mod still_cover;
 mod store_page;
 mod term;
@@ -291,6 +308,18 @@ fn window_attributes(
     } else {
         attributes
     };
+    // The corner card (`card_glue`) and the quick bar's window (`quick_window`): shown without activation, no taskbar
+    // button, born off every screen (each is made ahead of its first use and placed when it shows).
+    let attributes = if card_glue::take_card_next() || quick_window::take_quick_next() {
+        attributes
+            .with_active(false)
+            .with_skip_taskbar(true)
+            .with_position(slint::winit_030::winit::dpi::PhysicalPosition::new(
+                -32000, -32000,
+            ))
+    } else {
+        attributes
+    };
     match OWNER.load(std::sync::atomic::Ordering::Relaxed) {
         0 => attributes,
         owner => attributes.with_owner_window(owner),
@@ -495,6 +524,8 @@ struct Ctl {
     /// The window moves the keys for real (SetFocus, the views' MoveFocus): a normal run, or `--e2e-focus` on a
     /// desktop that is not the person's (PR 16). Never in a plain e2e run: its parked window must not be activated.
     real_focus: bool,
+    /// The keys the e2e typed as Windows delivers them (`os-key`), and where each went.
+    os_keys: Vec<serde_json::Value>,
     /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
     rows: Rc<slint::VecModel<TabRow>>,
     /// Each tab's decoded icon, by the icon's count.
@@ -514,6 +545,8 @@ struct Ctl {
     bookmark_model: Rc<slint::VecModel<BookmarkItem>>,
     /// The decoded still, by its count.
     still: (u64, Option<slint::Image>),
+    /// The bars' backgrounds and the blurred still (`backdrop_glue`).
+    backdrop: backdrop_glue::BackdropUi,
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
@@ -530,6 +563,18 @@ struct Ctl {
     glow_frames: u64,
     /// The centered bar's fade-out (PR 13): its end brings the live page back.
     omni_timer: slint::Timer,
+    /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
+    quick: quick_glue::QuickUi,
+    /// The quick message key: its row on the settings page and the key Windows hands the window in front.
+    quick_keys: quick_key_glue::QuickKeyUi,
+    /// The corner card's window (`card_glue`): the quick message's replies, questions and notices.
+    card: card_glue::CardUi,
+    /// The quick message bar's own window over the live page (`quick_window`).
+    qwin: quick_window::QuickWin,
+    /// The quick message bar's agent and model pickers (docs/quick-message.md 2.7).
+    picker: quick_picker::Picker,
+    /// The send dot after a quick message (`quick_dot`).
+    qdot: quick_dot::DotUi,
     /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
     front: Option<String>,
     /// The last e2e command done.
@@ -653,6 +698,8 @@ impl Ctl {
         }
         let acts = self.shell.on_event(e);
         self.helper_drain();
+        // The quick bar's page colour reads, as their answers come.
+        self.quick_tone_drain();
         self.apply(acts);
     }
 
@@ -818,6 +865,11 @@ impl Ctl {
                         app.invoke_focus_ext_dialog();
                     }
                 }
+                UiAct::FocusQuick => self.focus_quick(true),
+                UiAct::CloseQuick => self.quick_close(),
+                UiAct::QuickSend(text) => {
+                    self.quick_send(&text);
+                }
             }
         }
         self.sync();
@@ -924,6 +976,8 @@ impl Ctl {
             self.term.recording = false;
             self.term.key_note = None;
             self.term.start_note = None;
+        } else if let Some(note) = self.term.refused_note.take() {
+            self.term.key_note = Some((note, true));
         }
         let p = &self.term.prefs;
         app.set_term_key_label(p.key_label().into());
@@ -1191,6 +1245,8 @@ impl Ctl {
         match click_guard::ClickGuard::show(self.hwnd, area) {
             Ok(g) => {
                 self.click_guard = Some(g);
+                // The quick bar (Blur, Both) stays over the guard.
+                self.raise_quick_window();
                 self.write_state();
             }
             Err(why) => log::warn!("the page area's click guard could not show: {why}"),
@@ -1506,6 +1562,9 @@ impl Ctl {
             c.close();
             self.note_cover(shown, why, facts);
             self.cover_timer.stop();
+            if let Some(app) = self.app.upgrade() {
+                app.set_page_bare(true);
+            }
         }
     }
 
@@ -1548,6 +1607,7 @@ impl Ctl {
                             log::info!("the still's cover went by its time-out");
                         }
                         c.end_cover(why);
+                        c.stamp_bar();
                         c.write_state();
                     } else if let Some(app) = c.app.upgrade() {
                         app.set_still_repaint(app.get_still_repaint().wrapping_add(1));
@@ -1638,34 +1698,65 @@ impl Ctl {
             app.set_menu_can_sleep(v.rows.get(i).is_some_and(|r| r.can_sleep));
             app.set_menu_keep_awake(v.rows.get(i).is_some_and(|r| r.keep_awake));
         }
+        // A bar set to Blur or Both shows the still blurred (`backdrop_glue`): made once per still on a thread of its
+        // own; the view stays up until it comes (the shell waits for it), and the sharp still is decoded only when
+        // the blurred one is not wanted, could not be made, or is late after the view hid anyway.
+        let blur = self.still_wants_blur();
+        let covering = self.shell.covering();
         let (png, generation) = self.shell.still();
+        let has_png = png.is_some();
+        let blurred = if blur && has_png {
+            self.backdrop.blurred(generation).map(|b| b.cloned())
+        } else {
+            None
+        };
+        let blur_waiting = blur && has_png && self.backdrop.waiting(generation);
+        let mut blur_png = None;
         if png.is_none() {
             // No still (the overlay closed): its pixels are let go, here and in the window.
             if self.still.1.is_some() {
                 self.still = (generation, None);
                 app.set_still(slint::Image::default());
             }
-        } else if self.still.0 != generation {
-            self.still = (
-                generation,
-                png.and_then(|b| slint_image(b, png_image::STILL_MAX_PIXELS)),
-            );
+            self.backdrop.forget();
+        } else {
+            if blur && blurred.is_none() && !blur_waiting {
+                blur_png = png.map(<[u8]>::to_vec);
+            }
+            let sharp_needed =
+                !blur || matches!(blurred, Some(None)) || (blur_waiting && covering.is_none());
+            if sharp_needed && self.still.0 != generation {
+                self.still = (
+                    generation,
+                    png.and_then(|b| slint_image(b, png_image::STILL_MAX_PIXELS)),
+                );
+            }
         }
-        let picture = png.is_some() && self.still.1.is_some();
+        let sharp = self.still.1.clone().filter(|_| self.still.0 == generation);
+        let shown = match blurred {
+            Some(Some(img)) => Some(img),
+            _ => sharp,
+        };
+        if let Some(bytes) = blur_png {
+            self.start_blur(generation, &bytes);
+        }
+        let blur_waiting = blur && has_png && self.backdrop.waiting(generation);
+        let picture = has_png && shown.is_some();
         app.set_has_still(picture);
-        if let Some(img) = self.still.1.clone().filter(|_| picture) {
+        if let Some(img) = shown.clone().filter(|_| picture) {
             app.set_still(img);
         }
         // The still arrived and is decoded (PR 15): its cover goes over the page area first, then the view is told
         // to hide and the window draws the still in its place, in the frames that follow; the cover goes once the
         // view's window is really hidden and the window has drawn since (`still_cover`).
         let mut show_still = v.show_still;
-        if let Some(token) = self.shell.covering() {
+        if let Some(token) = covering.filter(|_| blur_waiting) {
+            // The blurred still is being made: the view stays up a little longer for it.
+            self.shell.cover_wait(token, backdrop_glue::BLUR_WAIT);
+        } else if let Some(token) = covering {
             let r = page_rect(&app);
             let tab = self.shell.active().unwrap_or_default().to_string();
-            let cover = self
-                .still
-                .1
+            let cover = shown
                 .as_ref()
                 .filter(|_| picture)
                 .and_then(still_cover::StillPixels::of)
@@ -1677,6 +1768,8 @@ impl Ctl {
             let covered = match cover {
                 Ok(c) => {
                     self.cover = Some(c);
+                    // The quick bar (Blur, Both) stays over the still's cover.
+                    self.raise_quick_window();
                     true
                 }
                 Err(why) => {
@@ -1706,13 +1799,18 @@ impl Ctl {
             repaint_page_area(&app);
         }
         app.set_show_still(show_still);
+        app.set_page_bare(self.cover.is_none());
         app.set_omni_open(v.omni);
+        self.sync_quick_window();
+        self.stamp_bar();
         app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
         self.show_term_prefs(&app, v.settings_open);
+        self.show_quick_key(&app, v.settings_open);
+        self.show_backdrop(&app, v.settings_open);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -2159,6 +2257,30 @@ impl Ctl {
         state["settings"]["key_note_error"] = serde_json::json!(app.get_key_note_error());
         state["settings"]["term_start"] = serde_json::json!(app.get_term_start());
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
+        state["settings"]["quick_key"] = self.quick_key_json(&app);
+        // The Backgrounds card as the page shows it, and the blurred stills made.
+        state["settings"]["backdrop"] = serde_json::json!({
+            "search": app.get_search_backdrop(),
+            "quick": app.get_quick_backdrop(),
+            "note": app.get_backdrop_note().to_string(),
+        });
+        state["still_blur"] = serde_json::json!({
+            "made": self.backdrop.made,
+            "wanted": self.still_wants_blur(),
+        });
+        state["face_look"] = serde_json::json!(app.get_face_look());
+        // The quick message bar and its sends (docs/quick-message.md).
+        state["quick"] = self.quick_json(&app);
+        state["quick"]["picker"] = self.picker_json();
+        state["quick"]["dot"] = self.quick_dot_json();
+        state["card"] = self.card_json();
+        // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
+        state["page_keys"] = serde_json::json!({
+            "heard": fb_web::host::heard_keys().iter().map(|(k, taken)| serde_json::json!({
+                "vk": k.vk, "ctrl": k.ctrl, "shift": k.shift, "alt": k.alt, "taken": taken,
+            })).collect::<Vec<_>>(),
+            "typed": self.os_keys,
+        });
         // PR 30: the toolbar's pins, its menu and the Toolbar section's rows and boxes.
         state["toolbar"]["pins"] = self.toolbar_json(&app);
         state["toolbar"]["cog"] = serde_json::json!([
@@ -2499,10 +2621,12 @@ impl Ctl {
                 }
             }
             Cmd::TypeHere(text) => {
-                // Into the window that holds the keys: the detached terminal's while it is out.
-                let target = match self.term.window.as_ref() {
-                    Some(w) => w.window(),
-                    None => app.window(),
+                // Into the window that holds the keys: the quick bar's while it is open, the detached terminal's while
+                // it is out.
+                let target = match (self.quick_keys_window(), self.term.window.as_ref()) {
+                    (Some(q), _) => q,
+                    (None, Some(w)) => w.window(),
+                    (None, None) => app.window(),
                 };
                 for c in text.chars() {
                     key_event_in(target, slint::SharedString::from(c.to_string()));
@@ -2513,12 +2637,15 @@ impl Ctl {
                 let k = match name.as_str() {
                     "down" => Key::DownArrow,
                     "up" => Key::UpArrow,
+                    "home" => Key::Home,
+                    "end" => Key::End,
                     "enter" => Key::Return,
                     _ => Key::Escape,
                 };
-                let target = match self.term.window.as_ref() {
-                    Some(w) => w.window(),
-                    None => app.window(),
+                let target = match (self.quick_keys_window(), self.term.window.as_ref()) {
+                    (Some(q), _) => q,
+                    (None, Some(w)) => w.window(),
+                    (None, None) => app.window(),
                 };
                 key_event_in(target, slint::SharedString::from(k));
             }
@@ -2759,6 +2886,32 @@ impl Ctl {
             }
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
             Cmd::TermKeyReset => self.term_key_reset(),
+            Cmd::QuickKeyReset => self.quick_key_reset(),
+            Cmd::QuickClickOutside => self.quick_click_outside_e2e(),
+            Cmd::QuickAgent { agent, command } => {
+                if let Some(a) = quick_agent::Agent::from_word(&agent) {
+                    self.picker.e2e_cmds.insert(a, command);
+                }
+            }
+            Cmd::QuickClick { what, n } => self.quick_click_e2e(&what, n),
+            Cmd::QuickCustom(v) => {
+                // The way first: its choice starts its template over.
+                if let Some(how) = v["how"].as_i64().and_then(|i| i32::try_from(i).ok()) {
+                    self.set_custom_how(how);
+                }
+                for field in ["name", "letter", "command", "models", "template"] {
+                    if let Some(text) = v[field].as_str() {
+                        self.set_custom_field(field, text);
+                    }
+                }
+                self.flush_custom_agent();
+                self.sync_custom_page(true);
+            }
+            Cmd::FrontKey => {
+                if !self.post_quick_key() {
+                    log::warn!("e2e: the quick message key's message could not be posted");
+                }
+            }
             Cmd::TermStart { index, command } => {
                 if let Some(text) = command {
                     self.set_term_custom(&text);
@@ -2768,6 +2921,57 @@ impl Ctl {
                 }
                 self.set_term_start(index);
             }
+            Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
+            Cmd::Card { method, params } => {
+                let done = match method.as_str() {
+                    "card" => self.helper_card(&params),
+                    "question" => self.helper_question(&params),
+                    "notice" => {
+                        self.helper_notice(&params);
+                        Ok(())
+                    }
+                    // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
+                    // send dot).
+                    m @ ("tabs" | "hello" | "page" | "turn") => {
+                        let (tx, _answer) = std::sync::mpsc::channel();
+                        self.helper_request(m, &params, tx);
+                        Ok(())
+                    }
+                    _ => {
+                        self.quick_turn_stop(&params);
+                        Ok(())
+                    }
+                };
+                if let Err(e) = done {
+                    log::warn!("e2e card: {e}");
+                }
+            }
+            Cmd::CardPress { what, n, text } => self.card_press(&what, n, &text),
+            Cmd::CardSnapshot(path) => self.snapshot = self.card_snapshot(Path::new(&path)),
+            Cmd::QuickSnapshot { path, seen, at } => {
+                self.snapshot = self.quick_snapshot_at(
+                    Path::new(&path),
+                    seen.as_deref().map(Path::new),
+                    at.map(|a| a as f32 / 1000.0),
+                );
+            }
+            Cmd::QuickBlend(b) => {
+                use crate::quick_glow::Blend;
+                self.qwin.tone.force_blend(match b.as_deref() {
+                    Some("linear") => Some(Blend::Linear),
+                    Some("srgb") => Some(Blend::Srgb),
+                    _ => None,
+                });
+                if self.qwin.shown {
+                    self.present_quick();
+                }
+            }
+            Cmd::QuickDotWait(ms) => self.qdot.dot.wait = Duration::from_millis(ms),
+            Cmd::MotionReduce(on) => app.global::<Motion>().set_reduce(on),
+            Cmd::FaceLook(on) => {
+                app.set_face_look(on);
+                self.sync();
+            }
             Cmd::DetachedSnapshot(path) => {
                 self.snapshot = match self.term.window.as_ref() {
                     Some(w) => window_snapshot(w.window(), Path::new(&path)),
@@ -2775,8 +2979,14 @@ impl Ctl {
                 };
             }
             Cmd::Chord { key, detached } => {
-                let target = match (detached, self.term.window.as_ref()) {
-                    (true, Some(w)) => w.window(),
+                // The quick bar's window has the keys while it is open: its own key closes it from there.
+                let target = match (
+                    detached,
+                    self.term.window.as_ref(),
+                    self.quick_keys_window(),
+                ) {
+                    (true, Some(w), _) => w.window(),
+                    (_, _, Some(q)) => q,
                     _ => app.window(),
                 };
                 if let Some(parts) = e2e::chord_parts(&key) {
@@ -2838,6 +3048,26 @@ impl Ctl {
                     self.helper_drain();
                     self.apply(acts);
                 }
+            }
+            // A typed key as Windows delivers it, to the window that has the keys: only where the window takes the
+            // keys for real (`--e2e-focus` on the hidden desktop). Its key up comes 150 ms later.
+            Cmd::OsKey(key) => {
+                if self.real_focus {
+                    let p = fb_win::page_key::press(key.vk, key.ctrl, key.shift, key.alt);
+                    self.os_keys.push(serde_json::json!({
+                        "key": keymap::key_name(&key).unwrap_or_default(),
+                        "hwnd": p.hwnd,
+                        "class": p.class.clone(),
+                    }));
+                    slint::Timer::single_shot(Duration::from_millis(150), move || {
+                        fb_win::page_key::release(&p);
+                    });
+                }
+            }
+            Cmd::ClickPage if self.shell.quick() == shell::Omni::Open => {
+                // The quick bar is a window of its own over the page: a click on the page reaches the page's view (a
+                // child window the e2e never clicks into), so the handler a real click outside runs is called.
+                self.quick_close_outside();
             }
             Cmd::ClickPage => {
                 let r = page_rect(&app);
@@ -3109,7 +3339,22 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
             )
         })
         .flatten();
+    // The faces' look check (`face-look`): how many pixels of each face's colour and of the Read all button's purples
+    // the window drew (device pixels; the faces are SVGs, so this says the renderer drew them).
+    let faces = app.get_face_look().then(|| {
+        let count = |rgb, tol| png_image::count_near(&shot, rgb, tol);
+        serde_json::json!({
+            "green": count([0x6f, 0xd3, 0x91], 6),
+            "blue": count([0x7f, 0xa6, 0xec], 6),
+            "yellow": count([0xff, 0xdf, 0x4f], 6),
+            // The sparkles fade in and out: lit most of their beat, over their green glow.
+            "sparkle": count([0xf2, 0xff, 0xf6], 24),
+            "edge": count([0x6f, 0x5a, 0xe0], 6),
+            "fill": count([0x8f, 0x73, 0xff], 6),
+        })
+    });
     serde_json::json!({
+        "faces": faces,
         "logo_ink": logo.as_ref().map_or(0, png_image::ink),
         "logo_colours": logo.as_ref().map_or(0, |b| png_image::colours(b, 4096)),
         "path": path.to_string_lossy(),
@@ -3419,6 +3664,9 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
+                    // The corner card and the quick bar follow the page area.
+                    c.place_card();
+                    c.place_quick_window();
                 });
             }
             WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
@@ -3434,6 +3682,8 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
+                    // The quick bar's window (hidden or open) goes with the page area to its monitor.
+                    c.place_quick_window();
                 });
                 if let Some(st) = reapply.take(Instant::now())
                     && !w.is_maximized()
@@ -3595,10 +3845,16 @@ fn wire_tabs(app: &AppWindow) {
     app.on_key({
         let weak = app.as_weak();
         move |text, ctrl, shift, alt, repeat| {
-            // The settings page waits for the terminal's new key (PR 28): every key is its, none acts.
+            // The settings page waits for the terminal's new key (PR 28) or the quick message key's: every key is its,
+            // none acts.
             if weak.upgrade().is_some_and(|a| a.get_key_recording()) {
                 let text = text.to_string();
                 with_ctl(move |c| c.term_key_recorded(&text, ctrl, shift, alt));
+                return true;
+            }
+            if weak.upgrade().is_some_and(|a| a.get_quick_key_recording()) {
+                let text = text.to_string();
+                with_ctl(move |c| c.quick_key_recorded(&text, ctrl, shift, alt));
                 return true;
             }
             let Some(vk) = slint_vk(&text, ctrl) else {
@@ -3633,6 +3889,20 @@ fn wire_tabs(app: &AppWindow) {
             true
         }
     });
+}
+
+/// A key the quick bar's field did not take, from its own window: true when it is one of the app's chords, which then
+/// acts as from the main window's widgets (its own key closes the bar; Ctrl+L, Ctrl+T and the rest close it and act).
+fn window_chord(text: &str, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> bool {
+    let Some(vk) = slint_vk(text, ctrl) else {
+        return false;
+    };
+    let key = Key::new(vk, ctrl, shift, alt);
+    if !Shell::takes_key(&key) {
+        return false;
+    }
+    with_ctl(move |c| c.slint_key(vk, (ctrl, shift, alt), repeat));
+    true
 }
 
 /// The star, the suggestions, the history page and the bookmarks.
@@ -3919,7 +4189,12 @@ fn wire_settings(app: &AppWindow) {
     app.on_settings_section(|i| with_ctl(move |c| c.settings_section(i)));
     app.on_key_record(|on| with_ctl(move |c| c.term_key_record(on)));
     app.on_key_reset(|| with_ctl(|c| c.term_key_reset()));
+    app.on_quick_key_record(|on| with_ctl(move |c| c.quick_key_record(on)));
+    app.on_quick_key_reset(|| with_ctl(|c| c.quick_key_reset()));
+    app.on_term_focus_changed(|| with_ctl(|c| c.quick_key_term_focus()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
+    app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
+    app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
     app.on_command_edited(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.set_term_custom(&t))
@@ -3928,6 +4203,12 @@ fn wire_settings(app: &AppWindow) {
         let t = t.to_string();
         with_ctl(move |c| c.term_custom_done(&t))
     });
+    // The quick message bar's custom agent (`quick_picker.rs`).
+    app.on_custom_edited(|f, t| {
+        let (f, t) = (f.to_string(), t.to_string());
+        with_ctl(move |c| c.set_custom_field(&f, &t))
+    });
+    app.on_custom_how_picked(|i| with_ctl(move |c| c.set_custom_how(i)));
 }
 
 /// The extensions button's, page's and buttons' callbacks.
@@ -4277,6 +4558,8 @@ fn start(
     app.set_history_rows(slint::ModelRc::from(Rc::clone(&history_model)));
     let bookmark_model = Rc::new(slint::VecModel::<BookmarkItem>::default());
     app.set_bookmarks(slint::ModelRc::from(Rc::clone(&bookmark_model)));
+    // Both settable keys are read first, together: the terminal's settings below see the quick message key.
+    let quick_keys = quick_key_glue::QuickKeyUi::new(profile);
     let ctl = Rc::new(RefCell::new(Ctl {
         app: app.as_weak(),
         shell,
@@ -4284,6 +4567,7 @@ fn start(
         hook,
         e2e,
         real_focus,
+        os_keys: Vec::new(),
         rows,
         icons: HashMap::new(),
         site_icons: site_icons::SiteIcons::new(site_icons::MAX),
@@ -4303,6 +4587,12 @@ fn start(
         glow_failed: false,
         glow_frames: 0,
         omni_timer: slint::Timer::default(),
+        quick: quick_glue::QuickUi::new(),
+        quick_keys,
+        card: card_glue::CardUi::new(),
+        qwin: quick_window::QuickWin::new(),
+        picker: quick_picker::Picker::new(profile, e2e),
+        qdot: quick_dot::DotUi::new(),
         front: None,
         cmd_done: 0,
         store,
@@ -4324,6 +4614,7 @@ fn start(
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
+        backdrop: backdrop_glue::BackdropUi::new(profile),
         helper: helper_host::Host::new(profile),
         toolbar: toolbar_glue::ToolbarUi::new(profile),
         ext_worker,
@@ -4336,9 +4627,11 @@ fn start(
         slide_steps: SlideSteps::default(),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
+    quick_key_glue::install(hwnd);
     // Its updates go through the controller, so the thread starts once the controller is there.
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().sync();
+    ctl.borrow().sync_custom_page(true);
 
     // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
     // so the window and the page come first.
@@ -4474,6 +4767,12 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
             with_ctl(move |c| {
                 // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
                 c.helper_tick();
+                // The corner card: its place, its time, a click on the page.
+                c.card_tick();
+                // The quick bar's window, made ahead.
+                c.quick_win_tick();
+                c.quick_dot_tick();
+                c.stamp_bar();
                 if c.shell.tick(Instant::now()) {
                     c.sync();
                 } else if let Some(app) = c.app.upgrade() {

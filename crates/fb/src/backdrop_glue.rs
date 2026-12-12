@@ -1,0 +1,148 @@
+//! The window's side of the bars' backgrounds (`backdrop_prefs.rs`, `still_blur.rs`): the settings page's
+//! Backgrounds card, and the blurred still the window shows under a bar set to Blur or Both.
+//!
+//! The blur of a still runs once, on a thread of its own, when a bar that wants it is open over a new still. Until it
+//! comes the view stays up (the shell waits up to [`BLUR_WAIT`] instead of its usual time-out), then the window
+//! covers the page area with the blurred pixels and draws the same pixels as its still, so the cover's going changes
+//! nothing on the screen.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::backdrop_prefs::{self, Backdrop, BackdropPrefs};
+use crate::png_image::Rgba;
+use crate::{AppWindow, Ctl, shell, with_ctl};
+
+/// The longest the view waits for the blurred still before it hides anyway (the sharp still is then drawn until
+/// the blur comes). A 4K still blurs in well under this in a release build.
+pub const BLUR_WAIT: Duration = Duration::from_millis(900);
+
+/// The backgrounds' settings and the blurred still.
+pub struct BackdropUi {
+    pub prefs: BackdropPrefs,
+    settings_file: PathBuf,
+    /// A failed save, said under the card in red.
+    pub note: Option<String>,
+    /// The blurred still: the still's count and its picture (None: it could not be made; the sharp one shows).
+    blurred: Option<(u64, Option<slint::Image>)>,
+    /// The still's count a blur runs for now.
+    pending: Option<u64>,
+    /// How many blurs were made and handed to the window (e2e).
+    pub made: u64,
+}
+
+impl BackdropUi {
+    pub fn new(profile: &std::path::Path) -> Self {
+        let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
+        Self {
+            prefs: backdrop_prefs::read(&settings_file),
+            settings_file,
+            note: None,
+            blurred: None,
+            pending: None,
+            made: 0,
+        }
+    }
+
+    /// No still: the blurred one goes too (a blur still running is dropped when it comes).
+    pub fn forget(&mut self) {
+        self.blurred = None;
+        self.pending = None;
+    }
+
+    /// The blurred still `generation`: Some(picture) when made, Some(None) when it could not be, None while it is
+    /// not made (yet).
+    pub fn blurred(&self, generation: u64) -> Option<Option<&slint::Image>> {
+        self.blurred
+            .as_ref()
+            .filter(|b| b.0 == generation)
+            .map(|b| b.1.as_ref())
+    }
+
+    /// A blur of the still `generation` is running.
+    pub fn waiting(&self, generation: u64) -> bool {
+        self.pending == Some(generation)
+    }
+}
+
+impl Ctl {
+    /// The settings page's Backgrounds card: a row's choice (0 off, 1 dim, 2 blur, 3 both), saved at once. `quick`:
+    /// the quick message bar's row, else the search bar's.
+    pub(crate) fn set_backdrop(&mut self, quick: bool, which: i32) {
+        if let Some(b) = Backdrop::from_index(which) {
+            if quick {
+                self.backdrop.prefs.quick = b;
+            } else {
+                self.backdrop.prefs.search = b;
+            }
+            self.backdrop.note =
+                backdrop_prefs::save(&self.backdrop.settings_file, &self.backdrop.prefs)
+                    .inspect_err(|e| log::warn!("the backgrounds' settings: {e}"))
+                    .err()
+                    .map(|e| format!("Not saved: {e}"));
+        }
+        // Only Blur and Both need the page's still under the quick bar (it is a window of its own over the page).
+        self.shell
+            .set_quick_still(self.backdrop.prefs.quick.blurs());
+        self.sync();
+    }
+
+    /// Shows the Backgrounds card and gives the search bar its background.
+    pub(crate) fn show_backdrop(&mut self, app: &AppWindow, settings_open: bool) {
+        if !settings_open {
+            self.backdrop.note = None;
+        }
+        self.shell
+            .set_quick_still(self.backdrop.prefs.quick.blurs());
+        app.set_search_backdrop(self.backdrop.prefs.search.index());
+        app.set_quick_backdrop(self.backdrop.prefs.quick.index());
+        app.set_backdrop_note(self.backdrop.note.clone().unwrap_or_default().into());
+    }
+
+    /// The still shown now should be blurred: a bar set to Blur or Both is open (or fading): the centered address bar
+    /// by the search row, the quick message bar by its own.
+    pub(crate) fn still_wants_blur(&self) -> bool {
+        (self.shell.omni() != shell::Omni::Closed && self.backdrop.prefs.search.blurs())
+            || (self.shell.quick() != shell::Omni::Closed && self.backdrop.prefs.quick.blurs())
+    }
+
+    /// Starts the blur of the still `generation` unless it is made or running.
+    pub(crate) fn start_blur(&mut self, generation: u64, png: &[u8]) {
+        if self.backdrop.blurred(generation).is_some() || self.backdrop.waiting(generation) {
+            return;
+        }
+        let started = crate::still_blur::spawn(generation, png.to_vec(), |g, img| {
+            // Back on the UI thread; a still that went since is dropped there.
+            let posted = slint::invoke_from_event_loop(move || {
+                with_ctl(move |c| c.still_blurred(g, img));
+            });
+            if let Err(e) = posted {
+                log::warn!("the still's blur: {e}");
+            }
+        });
+        if started {
+            self.backdrop.pending = Some(generation);
+        } else {
+            self.backdrop.blurred = Some((generation, None));
+        }
+    }
+
+    /// The blur of the still `generation` came (None: it could not be made).
+    fn still_blurred(&mut self, generation: u64, img: Option<Rgba>) {
+        if !self.backdrop.waiting(generation) {
+            return;
+        }
+        self.backdrop.pending = None;
+        let picture = img.map(|i| {
+            let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                &i.pixels, i.width, i.height,
+            );
+            slint::Image::from_rgba8(buf)
+        });
+        if picture.is_some() {
+            self.backdrop.made += 1;
+        }
+        self.backdrop.blurred = Some((generation, picture));
+        self.sync();
+    }
+}

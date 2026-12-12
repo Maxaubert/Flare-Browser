@@ -151,6 +151,8 @@ export component OmniBar inherits Rectangle {
     out property <length> box-h: panel.height;
     out property <length> rows-y: panel.absolute-position.y + OmniLook.input-h + Px.hair() + OmniLook.pad + rows-view.content-y;
     out property <float> shown: root.grow;
+    // What it draws over the page behind it: 0 off, 1 dim (the default), 2 blur, 3 both (`backdrop_prefs.rs`).
+    in property <int> backdrop: 1;
     callback submit(string);
     callback escape();
     // A click outside the bar.
@@ -204,13 +206,14 @@ export component OmniBar inherits Rectangle {
             }
         }
     }
-    // The page area dims a little behind the bar.
+    // The page area dims a little behind the bar: Dim and Both of the settings page's "Search bar background" (Blur
+    // is the still itself, blurred by the window before it shows; Off draws nothing).
     Rectangle {
         x: root.dim-x;
         y: root.dim-y;
         width: root.dim-w;
         height: root.dim-h;
-        background: #000000.with-alpha(0.32 * root.grow);
+        background: #000000.with-alpha((root.backdrop == 1 || root.backdrop == 3 ? 0.32 : 0) * root.grow);
     }
 
     property <length> full-w: min(OmniLook.max-w, root.width - 48px);

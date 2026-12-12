@@ -1,0 +1,292 @@
+// The quick message's look (docs/quick-message.md section 2.4): the four mood faces of the corner card, the excited
+// face's sparkles, and the card's Read all button. The faces are Max's speech bubble set
+// (docs/mockups/faces/final, 2026-12-08), drawn from SVG (this build's Slint renders SVG through resvg); the
+// excited face is the happy one with three sparkles drawn here, so they can move. `FaceLook` shows them all for the
+// e2e's look check (`face-look`).
+import { Theme, Motion } from "theme.slint";
+
+// A reply's mood: happy (green), excited (green, sparkles), sad (blue: also any failure), lots (yellow, wide eyes:
+// a big answer, read all).
+export enum Mood { happy, excited, sad, lots }
+
+// One sparkle, a four-pointed star `size` wide at its rest, centred on (cx, cy), and a green glow behind it. `phase`
+// is where it is in its 1.6 s beat (0 to 1): it grows from 0.45 to 1.15 and lights up, settles at 1, then fades and
+// shrinks. Still (full size, fully lit) when `still`.
+component Sparkle inherits Rectangle {
+    in property <length> cx;
+    in property <length> cy;
+    in property <length> size;
+    in property <float> phase;
+    in property <bool> still;
+    property <float> grow: root.still ? 1
+        : root.phase < 0.45 ? 0.45 + (1.15 - 0.45) * root.phase / 0.45
+        : root.phase < 0.6 ? 1.15 - 0.15 * (root.phase - 0.45) / 0.15
+        : 1 - (1 - 0.45) * (root.phase - 0.6) / 0.4;
+    property <float> lit: root.still ? 1
+        : root.phase < 0.45 ? 0.25 + 0.75 * root.phase / 0.45
+        : root.phase < 0.6 ? 1
+        : 1 - 0.75 * (root.phase - 0.6) / 0.4;
+    property <length> s: root.size * root.grow;
+    Image {
+        x: root.cx - root.s;
+        y: root.cy - root.s;
+        width: root.s * 2;
+        height: root.s * 2;
+        source: @image-url("faces/sparkle-glow.svg");
+        opacity: 0.4 * root.lit;
+    }
+    Image {
+        x: root.cx - root.s / 2;
+        y: root.cy - root.s / 2;
+        width: root.s;
+        height: root.s;
+        source: @image-url("faces/sparkle.svg");
+        opacity: root.lit;
+    }
+}
+
+// The excited face's three sparkles, over a face `size` wide (their places are the mockup's, in its 24-unit box): one
+// beat each, a third of a beat apart. Still when Windows' animation effects are off.
+export component Sparkles inherits Rectangle {
+    in property <length> size: 28px;
+    property <length> u: root.size / 24;
+    property <bool> still: Motion.reduce;
+    // The beat (0 to 1), from the window's animation clock; only read while the sparkles move.
+    property <float> beat: root.still ? 0 : mod(animation-tick() / 1600ms, 1);
+    width: root.size;
+    height: root.size;
+    Sparkle {
+        cx: 22.2 * root.u;
+        cy: 1.8 * root.u;
+        size: 5.6 * root.u;
+        phase: root.beat;
+        still: root.still;
+    }
+    Sparkle {
+        cx: 1.6 * root.u;
+        cy: 22 * root.u;
+        size: 4 * root.u;
+        phase: mod(root.beat + 1 - 0.55 / 1.6, 1);
+        still: root.still;
+    }
+    Sparkle {
+        cx: 22.6 * root.u;
+        cy: 20.4 * root.u;
+        size: 2.8 * root.u;
+        phase: mod(root.beat + 1 - 1.1 / 1.6, 1);
+        still: root.still;
+    }
+}
+
+// A mood face, `size` wide (28 px on the card).
+export component Face inherits Rectangle {
+    in property <Mood> mood: Mood.happy;
+    in property <length> size: 28px;
+    width: root.size;
+    height: root.size;
+    accessible-role: image;
+    accessible-label: root.mood == Mood.sad ? "Sad face" : root.mood == Mood.lots ? "Wide-eyed face"
+        : root.mood == Mood.excited ? "Excited face" : "Happy face";
+    Image {
+        width: root.size;
+        height: root.size;
+        source: root.mood == Mood.sad ? @image-url("faces/sad.svg")
+            : root.mood == Mood.lots ? @image-url("faces/lots.svg")
+            : root.mood == Mood.excited ? @image-url("faces/excited.svg")
+            : @image-url("faces/happy.svg");
+    }
+    if root.mood == Mood.excited: Sparkles {
+        size: root.size;
+    }
+}
+
+// The look of the Read all button (Max's pick, "combo 1" of docs/mockups/2026-12-08-gist-cards.html).
+export global ReadAllLook {
+    out property <length> w: 114px;
+    out property <length> h: 36px;
+    out property <color> rest-edge: #6f5ae0;
+    out property <color> full-edge: #b9a8ff;
+    out property <color> ground: #14161c;
+    // The purple fill and the wave's crest: one colour (the software renderer draws a gradient in a rounded box
+    // with square corners).
+    out property <color> fill: #8f73ff;
+}
+
+// Read all: an outline pill. On hover a purple fill rises from its foot with a moving wave edge (two sines, and a
+// lighter wave behind), and the label goes from cream to white; on press it squashes (1.06 wide, 0.9 high, its foot
+// kept) and springs back. Without animation effects the fill is there or not, and there is no squash.
+export component ReadAllButton inherits Rectangle {
+    in property <string> label: "Read all \u{2192}";
+    // The e2e's look check: the fill held at this level (0 to 1); below 0 the pointer drives it.
+    in property <float> preview-level: -1;
+    callback clicked();
+    width: ReadAllLook.w;
+    height: ReadAllLook.h;
+    accessible-role: button;
+    accessible-label: "Read all";
+    accessible-action-default => { root.clicked(); }
+
+    // How full it is: 1 while the pointer is over it.
+    property <float> level: root.preview-level >= 0 ? root.preview-level : ta.has-hover ? 1 : 0;
+    animate level { duration: Motion.reduce ? 0ms : 520ms; easing: cubic-bezier(0.3, 1.25, 0.5, 1); }
+    // The squash: 1 while pressed, springing back after.
+    property <float> squash: ta.pressed && !Motion.reduce ? 1 : 0;
+    animate squash { duration: ta.pressed ? 70ms : 420ms; easing: ease-out-elastic; }
+    // The wave moves only while the level does; it is flat at rest and when full.
+    property <bool> moving: !Motion.reduce && root.level > 0.002 && root.level < 0.998;
+    property <float> t: root.moving ? animation-tick() / 1ms : 0;
+    property <float> amp: Motion.reduce ? 0 : 1.5 + 3.5 * sin(root.level * 180deg);
+    // The surface's rest line (in the button's 114 by 36 box): under the foot when empty, over the top when full.
+    property <float> surf: (36 + root.amp + 3) - min(1.08, max(-0.05, root.level)) * (36 + 2 * root.amp + 6);
+    // The line under the lowest trough: the fill is flat from here down (a rounded box of its own: the software
+    // renderer clips to rectangles only), and the wave is drawn above it in the straight middle of the pill,
+    // tapered to this line at both ends.
+    property <float> base: root.surf + 1.35 * root.amp;
+    property <float> stop: max(0, min(1, root.base / 36));
+    property <float> k: 2 * 3.14159 / (114 * 0.62);
+    property <float> p1: root.t * 0.0031;
+    property <float> p2: 1.7 - root.t * 0.0022;
+    pure function front(x: float) -> float {
+        return root.surf + root.amp * sin((root.k * x + root.p1) * 1rad)
+            + root.amp * 0.35 * sin((root.k * 2.3 * x + root.p1 * 1.6) * 1rad);
+    }
+    pure function back(x: float) -> float {
+        return root.surf - 2 + root.amp * 0.85 * sin((root.k * 0.8 * x + root.p2) * 1rad)
+            + root.amp * 0.3 * sin((root.k * 1.7 * x - root.p2 * 1.3) * 1rad);
+    }
+    // A wave's height w at x (18 to 96), tapered to the base line at both ends and kept inside the box.
+    pure function crest(w: float, x: float) -> float {
+        return max(0, min(36, root.base - sin((x - 18) / 78 * 180deg) * (root.base - w)));
+    }
+
+    // The squashed body, its foot kept where it is.
+    body := Rectangle {
+        width: root.width * (1 + 0.06 * root.squash);
+        height: root.height * (1 - 0.1 * root.squash);
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height;
+        border-radius: self.height / 2;
+        background: ReadAllLook.ground;
+        clip: true;
+        // The flat fill, from the base line down (its top corners round off like the pill's ends; the wave covers
+        // the middle).
+        Rectangle {
+            y: parent.height * root.stop;
+            height: parent.height - self.y;
+            border-radius: min(parent.border-radius, self.height / 2);
+            background: ReadAllLook.fill;
+        }
+        // The wave behind (lighter) and the wave's crest, above the flat fill.
+        Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 114;
+            viewbox-height: 36;
+            fill: #b9a8ff66;
+            MoveTo { x: 18; y: max(0, min(36, root.base)); }
+            LineTo { x: 18; y: root.crest(root.back(18), 18); }
+            LineTo { x: 24.5; y: root.crest(root.back(24.5), 24.5); }
+            LineTo { x: 31; y: root.crest(root.back(31), 31); }
+            LineTo { x: 37.5; y: root.crest(root.back(37.5), 37.5); }
+            LineTo { x: 44; y: root.crest(root.back(44), 44); }
+            LineTo { x: 50.5; y: root.crest(root.back(50.5), 50.5); }
+            LineTo { x: 57; y: root.crest(root.back(57), 57); }
+            LineTo { x: 63.5; y: root.crest(root.back(63.5), 63.5); }
+            LineTo { x: 70; y: root.crest(root.back(70), 70); }
+            LineTo { x: 76.5; y: root.crest(root.back(76.5), 76.5); }
+            LineTo { x: 83; y: root.crest(root.back(83), 83); }
+            LineTo { x: 89.5; y: root.crest(root.back(89.5), 89.5); }
+            LineTo { x: 96; y: root.crest(root.back(96), 96); }
+            Close { }
+        }
+        Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 114;
+            viewbox-height: 36;
+            fill: ReadAllLook.fill;
+            MoveTo { x: 18; y: max(0, min(36, root.base)); }
+            LineTo { x: 18; y: root.crest(root.front(18), 18); }
+            LineTo { x: 24.5; y: root.crest(root.front(24.5), 24.5); }
+            LineTo { x: 31; y: root.crest(root.front(31), 31); }
+            LineTo { x: 37.5; y: root.crest(root.front(37.5), 37.5); }
+            LineTo { x: 44; y: root.crest(root.front(44), 44); }
+            LineTo { x: 50.5; y: root.crest(root.front(50.5), 50.5); }
+            LineTo { x: 57; y: root.crest(root.front(57), 57); }
+            LineTo { x: 63.5; y: root.crest(root.front(63.5), 63.5); }
+            LineTo { x: 70; y: root.crest(root.front(70), 70); }
+            LineTo { x: 76.5; y: root.crest(root.front(76.5), 76.5); }
+            LineTo { x: 83; y: root.crest(root.front(83), 83); }
+            LineTo { x: 89.5; y: root.crest(root.front(89.5), 89.5); }
+            LineTo { x: 96; y: root.crest(root.front(96), 96); }
+            Close { }
+        }
+        // The gloss along the top, as the liquid nears it.
+        Rectangle {
+            x: parent.height * 0.3;
+            y: 3px;
+            width: parent.width - parent.height * 0.6;
+            height: parent.height * 0.32;
+            border-radius: self.height / 2;
+            background: #ffffff2e;
+            opacity: max(0, min(1, (root.level - 0.6) / 0.4));
+        }
+        Text {
+            text: root.label;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            font-weight: 700;
+            color: root.level > 0.5 ? #ffffff : #f3f1ec;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        // The edge: purple at rest, lilac once full.
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: 1.5px;
+            border-color: root.level > 0.9 ? ReadAllLook.full-edge : ReadAllLook.rest-edge;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The e2e's look check: every face at the card's 28 px and at 56 px, and the Read all button empty, half full and
+// full, on the card's dark ground, over the window's top left corner (only in a snapshot: the e2e window is parked).
+export component FaceLook inherits Rectangle {
+    width: 420px;
+    height: 220px;
+    background: #1b1b1f;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: #ffffff1f;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 18px;
+        HorizontalLayout {
+            spacing: 16px;
+            alignment: start;
+            for m in [Mood.happy, Mood.excited, Mood.sad, Mood.lots]: Face {
+                mood: m;
+                size: 28px;
+            }
+        }
+        HorizontalLayout {
+            spacing: 24px;
+            alignment: start;
+            for m in [Mood.happy, Mood.excited, Mood.sad, Mood.lots]: Face {
+                mood: m;
+                size: 56px;
+            }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: start;
+            ReadAllButton { preview-level: 0; }
+            ReadAllButton { preview-level: 0.5; }
+            ReadAllButton { preview-level: 1; }
+        }
+    }
+}

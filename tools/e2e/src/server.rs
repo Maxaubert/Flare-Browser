@@ -129,6 +129,35 @@ pub fn icon_png() -> Vec<u8> {
     out
 }
 
+/// The trap's handlers: every key event with Ctrl or Alt is cancelled and stopped in the capture phase on window and
+/// document, and counted in `window.trapped` (`type:code` of each in `window.trappedCodes`, as `keydown:Space`).
+const KEYTRAP: &str = concat!(
+    "<input id=\"field\" autofocus placeholder=\"Search\" style=\"font-size:20px;width:300px\">",
+    "<script>window.trapped = 0; window.trappedCodes = []; \
+function fbTrap(e) { if (e.ctrlKey || e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); \
+window.trapped++; window.trappedCodes.push(e.type + ':' + e.code); } } \
+window.addEventListener('keydown', fbTrap, true); document.addEventListener('keydown', fbTrap, true); \
+window.addEventListener('keypress', fbTrap, true); window.addEventListener('keyup', fbTrap, true); \
+var host = new URLSearchParams(location.search).get('ad') || location.host; \
+var f = document.createElement('iframe'); f.id = 'fr'; f.src = 'http://' + host + '/keytrap-frame'; \
+f.style.width = '400px'; f.style.height = '120px'; document.body.appendChild(f); \
+window.frameSays = null; window.addEventListener('message', function (m) { window.frameSays = m.data; });</script>",
+);
+
+/// The frame: a field, the same handlers, and on a `focus` message its field takes the keys; it answers with what it
+/// has (`{active, has_focus, trapped}`) to every message.
+const KEYTRAP_FRAME: &str = concat!(
+    "<input id=\"inner\" placeholder=\"In the frame\">",
+    "<script>window.trapped = 0; window.trappedCodes = []; \
+function fbTrap(e) { if (e.ctrlKey || e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); \
+window.trapped++; window.trappedCodes.push(e.type + ':' + e.code); } } \
+window.addEventListener('keydown', fbTrap, true); document.addEventListener('keydown', fbTrap, true); \
+window.addEventListener('keypress', fbTrap, true); window.addEventListener('keyup', fbTrap, true); \
+window.addEventListener('message', function (m) { if (m.data === 'focus') { document.getElementById('inner').focus(); } \
+parent.postMessage({active: document.activeElement ? document.activeElement.id : null, has_focus: document.hasFocus(), \
+trapped: window.trapped, codes: window.trappedCodes}, '*'); });</script>",
+);
+
 /// The pages, by path: (path, title, body).
 const PAGES: &[(&str, &str, &str)] = &[
     (
@@ -199,6 +228,11 @@ var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; 
         "fb-e2e magenta",
         "<style>html,body{margin:0;height:100%;background:#c0208c}</style><p>A magenta page.</p>",
     ),
+    // The quick message key against a page that fights for it: a focused search field, capture-phase keydown
+    // handlers on window and document that cancel and stop every key with Ctrl or Alt (and count it), and a frame
+    // from another site (`?ad=<host>`, else this one) with a field and the same handlers.
+    ("/keytrap", "fb-e2e keytrap", KEYTRAP),
+    ("/keytrap-frame", "fb-e2e keytrap frame", KEYTRAP_FRAME),
     (
         "/auto-popup",
         "fb-e2e auto popup",
@@ -242,6 +276,43 @@ pub const LOGIN_COOKIE: &str = "fb_login=yes";
 /// `/whoami`'s titles.
 pub const LOGGED_IN: &str = "fb-e2e logged in";
 pub const LOGGED_OUT: &str = "fb-e2e logged out";
+/// `/tone`'s title, before its colour (`fb-e2e tone 121212`).
+pub const TONE_TITLE: &str = "fb-e2e tone";
+/// `/flicker`'s title.
+pub const FLICKER_TITLE: &str = "fb-e2e flicker";
+
+/// `/flicker`: counts `resize`, `visualViewport` resize and scroll, a change of `matchMedia` for its resolution, a
+/// `ResizeObserver` call after the first, and each animation frame whose viewport facts (inner size, device pixel
+/// ratio, visual viewport's scale, size and offsets) differ from the frame before.
+const FLICKER_PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>fb-e2e flicker</title>\
+<style>html,body{margin:0;height:100%;background:#1fa040}\
+#foot{position:fixed;left:0;right:0;bottom:0;height:35vh;background:#c0208c}</style></head>\
+<body><div id=\"foot\"></div><script>\
+const fx={resize:0,vv_resize:0,vv_scroll:0,mq:0,ro:0,jumps:0,frames:0,log:[]};window.__fx=fx;\
+addEventListener('resize',()=>fx.resize++);\
+visualViewport.addEventListener('resize',()=>fx.vv_resize++);\
+visualViewport.addEventListener('scroll',()=>fx.vv_scroll++);\
+const watch=()=>{const m=matchMedia('(resolution: '+devicePixelRatio+'dppx)');\
+m.addEventListener('change',()=>{fx.mq++;watch();},{once:true});};watch();\
+let first=true;new ResizeObserver(()=>{if(first){first=false;}else{fx.ro++;}}).observe(document.documentElement);\
+const facts=()=>{const v=visualViewport;return [innerWidth,innerHeight,devicePixelRatio,v.scale,v.width,v.height,\
+v.offsetLeft,v.offsetTop].join(',');};\
+let last=facts();const step=()=>{fx.frames++;const f=facts();if(f!==last){fx.jumps++;\
+if(fx.log.length<20)fx.log.push(last+' -> '+f);last=f;}requestAnimationFrame(step);};requestAnimationFrame(step);\
+</script></body></html>";
+
+/// `/noise`'s title.
+pub const NOISE_TITLE: &str = "fb-e2e noise";
+
+const NOISE_PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>fb-e2e noise</title>\
+<style>html,body{margin:0;height:100%;overflow:hidden}canvas{position:fixed;left:0;top:0;width:100vw;height:100vh}\
+</style></head><body><canvas id=\"c\"></canvas><script>\
+const c=document.getElementById('c');const w=Math.round(innerWidth*devicePixelRatio),h=Math.round(innerHeight*devicePixelRatio);\
+c.width=w;c.height=h;const g=c.getContext('2d');const img=g.createImageData(w,h);const d=img.data;\
+let x=2463534242;for(let i=0;i<d.length;i+=4){x^=x<<13;x^=x>>>17;x^=x<<5;d[i]=x&255;d[i+1]=(x>>>8)&255;\
+d[i+2]=(x>>>16)&255;d[i+3]=255;}g.putImageData(img,0,0);\
+</script></body></html>";
+
 /// `/login`'s title.
 pub const LOGIN_DONE: &str = "fb-e2e login done";
 
@@ -265,6 +336,32 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             let title = if logged_in { LOGGED_IN } else { LOGGED_OUT };
             ("200 OK", String::new(), html(title, "<p>Who am I?</p>"))
         }
+        // A page of one colour (`bg`, six hex digits) for the quick bar's glow; with `bg2` it is three screens tall,
+        // `bg` on top and `bg2` below, so a scroll to its foot changes the colour under the bar.
+        "/tone" => {
+            let hex = |k: &str| {
+                query(path, k).filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            };
+            let bg = hex("bg").unwrap_or_else(|| "121212".to_string());
+            let body = match hex("bg2") {
+                Some(bg2) => format!(
+                    "<div style=\"height:150vh;background:#{bg}\"></div><div style=\"height:150vh;background:#{bg2}\"></div>"
+                ),
+                None => String::new(),
+            };
+            let page = format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\"><title>{TONE_TITLE} {bg}</title></head>\
+<body style=\"margin:0;background:#{bg}\">{body}</body></html>"
+            );
+            ("200 OK", String::new(), page)
+        }
+        // `quick-flicker`'s page: green (#1fa040) with a magenta (#c0208c) band over its foot, where the quick bar's
+        // colour is read. A frame drawn scaled or moved (a viewport emulation) shows magenta or bare ground where green
+        // was. Its script counts what a page sees of such a change in `window.__fx`.
+        "/flicker" => ("200 OK", String::new(), FLICKER_PAGE.to_string()),
+        // `quick-tone-cost`'s page: random noise over the whole viewport at its device pixels, a picture no PNG can
+        // make small (a worse case than any photo).
+        "/noise" => ("200 OK", String::new(), NOISE_PAGE.to_string()),
         "/redirect" => {
             let to = query(path, "to").unwrap_or_default();
             ("302 Found", format!("Location: {to}\r\n"), String::new())

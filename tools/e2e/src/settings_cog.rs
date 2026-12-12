@@ -13,6 +13,7 @@
 //!   (Ctrl+T) and a bare key (K) are refused with a reason, Escape cancels, Ctrl+Shift+K is taken and saved. Then
 //!   Ctrl+Shift+K opens and hides the terminal from the window and from the panel, Ctrl+` no longer does, and it
 //!   works in the detached window too. Reset brings Ctrl+` back.
+//! - `settings-quick-key`: the same for the quick message bar's key (its row under the terminal's).
 //! - `settings-term-start`: "New terminal tabs start with" a command of the person's own: a new tab runs it (a
 //!   fake command that prints a mark); a command that is not found leaves the shell usable; tabs open before the
 //!   change are left as they are; "Shell only" starts plain shells again.
@@ -356,6 +357,168 @@ pub fn term_key(ctx: &Ctx) -> Result<(), String> {
         &format!("the reset is saved ({})", saved["terminal_options"]),
         &s,
     )?;
+    run.quit()
+}
+
+fn quick_key(s: &Value) -> &Value {
+    &s["settings"]["quick_key"]
+}
+
+/// A chord through the main window while the page waits for the quick message key; the state once the page answered.
+fn record_quick(run: &mut Run, key: &str) -> Result<Value, String> {
+    let before = run
+        .state()
+        .map(|s| quick_key(&s)["note"].clone())
+        .unwrap_or(Value::Null);
+    run.cmd(json!({"do": "chord", "key": key}))?;
+    run.wait_for(&format!("the page's answer to {key}"), WAIT, |s| {
+        quick_key(s)["recording"] == false || quick_key(s)["note"] != before
+    })
+}
+
+/// `settings-quick-key`: the Terminal section's second key row changes the quick message bar's key (Max, 2026-12-09:
+/// "let it be remappable"), with the terminal key's rules: the terminal's own key and a browser key are refused with
+/// a reason, Ctrl+Shift+K is taken and saved, then opens the bar while Ctrl+Space no longer does; the General
+/// section's Backgrounds line names the new key; Reset brings Ctrl+Space back.
+pub fn quick_key_row(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    let dir = shots_dir(ctx, &run)?;
+    resize(&mut run, 1100.0, 760.0)?;
+    let s = terminal_section(&mut run)?;
+    check(
+        quick_key(&s)["key"] == "Ctrl+Space" && quick_key(&s)["default"] == true,
+        &format!(
+            "the quick message key is Ctrl+Space at first ({})",
+            quick_key(&s)
+        ),
+        &s,
+    )?;
+    // Under the e2e no key is registered with Windows; what would be is read (Ctrl, no repeat, Space).
+    check(
+        quick_key(&s)["front_key"] == json!({"mods": 0x4002, "vk": 0x20}),
+        "Windows would hand the window Ctrl+Space",
+        &s,
+    )?;
+    let change = middle(&quick_key(&s)["change"]);
+    click(&mut run, change)?;
+    let s = run.wait_for("the page waits for the quick message key", WAIT, |s| {
+        quick_key(s)["recording"] == true
+    })?;
+    check(
+        settings(&s)["recording"] == false && quick_key(&s)["front_key"].is_null(),
+        "only one row waits, and no key is taken from Windows while it does",
+        &s,
+    )?;
+    // The terminal's key and a browser key are refused, each with its reason.
+    let s = record_quick(&mut run, "ctrl+`")?;
+    let note = quick_key(&s)["note"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    check(
+        quick_key(&s)["recording"] == true
+            && quick_key(&s)["note_error"] == true
+            && note.contains("terminal")
+            && term(&s)["open"] != true,
+        &format!("Ctrl+` is refused, as the terminal's (\"{note}\"), and opened nothing"),
+        &s,
+    )?;
+    let s = record_quick(&mut run, "ctrl+l")?;
+    let note = quick_key(&s)["note"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    check(
+        quick_key(&s)["recording"] == true && note.contains("address"),
+        &format!("Ctrl+L is refused (\"{note}\")"),
+        &s,
+    )?;
+    shot(&mut run, &dir, "settings-quick-key-refused")?;
+    let s = record_quick(&mut run, "ctrl+shift+k")?;
+    check(
+        quick_key(&s)["recording"] == false
+            && quick_key(&s)["key"] == "Ctrl+Shift+K"
+            && quick_key(&s)["default"] == false
+            && quick_key(&s)["note_error"] == false
+            && quick_key(&s)["front_key"] == json!({"mods": 0x4006, "vk": 0x4B}),
+        &format!("Ctrl+Shift+K is taken ({})", quick_key(&s)),
+        &s,
+    )?;
+    shot(&mut run, &dir, "settings-quick-key-changed")?;
+    let file = run.profile().join("settings.json");
+    let saved: Value = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    check(
+        saved["quick_message"]["key"] == "Ctrl+Shift+K",
+        &format!(
+            "the key is saved in settings.json ({})",
+            saved["quick_message"]
+        ),
+        &s,
+    )?;
+    // The terminal may not take it now.
+    click(&mut run, middle(&settings(&s)["key_change"]))?;
+    run.wait_for("the terminal's row waits", WAIT, |s| {
+        settings(s)["recording"] == true
+    })?;
+    let s = record(&mut run, "ctrl+shift+k")?;
+    let note = settings(&s)["key_note"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    check(
+        settings(&s)["recording"] == true && note.contains("quick message"),
+        &format!("the terminal's row refuses Ctrl+Shift+K (\"{note}\")"),
+        &s,
+    )?;
+    run.cmd(json!({"do": "chord", "key": "esc"}))?;
+    run.wait_for("the wait cancelled", WAIT, |s| {
+        settings(s)["recording"] == false
+    })?;
+    // The General section's Backgrounds line names the key.
+    section(&mut run, 0, "Settings")?;
+    shot(&mut run, &dir, "settings-quick-key-backgrounds")?;
+    // Closed: Ctrl+Space is no chord now; Ctrl+Shift+K opens the bar.
+    run.key("ctrl+comma")?;
+    run.wait_for("the settings page closed", WAIT, |s| {
+        s["internal_page"].is_null()
+    })?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    std::thread::sleep(Duration::from_millis(500));
+    let s = run.state().ok_or("no state")?;
+    check(
+        s["quick"]["state"] == "closed",
+        "Ctrl+Space no longer opens the bar",
+        &s,
+    )?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+shift+k"}))?;
+    run.wait_for(
+        "Ctrl+Shift+K opened the bar, its field has the keys",
+        WAIT,
+        |s| s["quick"]["state"] == "open" && s["quick"]["focused"] == true,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed", WAIT, |s| s["quick"]["state"] == "closed")?;
+    // Reset: Ctrl+Space again, saved.
+    run.cmd(json!({"do": "quick-key-reset"}))?;
+    let s = run.wait_for("the key reset", WAIT, |s| {
+        quick_key(s)["key"] == "Ctrl+Space" && quick_key(s)["default"] == true
+    })?;
+    let saved: Value = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    check(
+        saved["quick_message"]["key"] == "Ctrl+Space",
+        &format!("the reset is saved ({})", saved["quick_message"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    run.wait_for("Ctrl+Space opens the bar again", WAIT, |s| {
+        s["quick"]["state"] == "open"
+    })?;
     run.quit()
 }
 

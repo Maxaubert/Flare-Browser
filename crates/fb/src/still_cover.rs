@@ -141,6 +141,11 @@ const CLASS: &[u16] = &[
 ];
 
 impl Cover {
+    /// Its window (the e2e's look at the order of the windows over the page).
+    pub fn hwnd(&self) -> isize {
+        self.hwnd as isize
+    }
+
     /// Shows the still over the page area `(x, y, w, h)` (client px of `owner`), now, stretched when the area's
     /// size changed since the still was taken. Err with a reason when no cover could be shown (the view then hides
     /// as before).

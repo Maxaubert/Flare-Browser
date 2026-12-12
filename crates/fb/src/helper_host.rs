@@ -132,9 +132,13 @@ fn save_helper_switch(settings: &Path, key: &str, on: bool) -> Result<(), String
     crate::settings_file::update(settings, "helper", helper)
 }
 
-/// The requests that do not count as Claude at work: the hook's own (`hello`, `page`, `turn`).
+/// The requests that do not count as Claude at work: the hooks' own (`hello`, `page`, `turn`, `question`, `notice`),
+/// the MCP server's `session` and the reply card (`card`), which is no work on a page.
 fn quiet(method: &str) -> bool {
-    matches!(method, "hello" | "page" | "turn")
+    matches!(
+        method,
+        "hello" | "page" | "turn" | "card" | "question" | "notice" | "session"
+    )
 }
 
 /// The requests answered at once (no job, nothing waited for): they grow the glow for a moment
@@ -288,6 +292,9 @@ pub struct Host {
     /// `settings.json` `helper.show_work`, on by default).
     pub glow: glow::Glow,
     pub show_glow: bool,
+    /// A turn of Claude's runs: from its prompt hook to its stop hook, whatever the glow's switch says and with no
+    /// idle end (the glow's turn has both). The quick message bar says "Queued" for a text sent meanwhile.
+    pub turn_on: bool,
     /// Claude's pointer (device px of the page area) and where it is asked to go next (CSS px, a press).
     pub pointer: glow::Pointer,
     pointer_goes: Vec<(f64, f64, bool)>,
@@ -305,6 +312,7 @@ impl Host {
         Self {
             glow: glow::Glow::new(glow::reduced_motion()),
             show_glow: glow_allowed(&file),
+            turn_on: false,
             pointer: glow::Pointer::default(),
             pointer_goes: Vec::new(),
             pointer_asks: HashMap::new(),
@@ -619,10 +627,18 @@ impl Ctl {
         // The glow (PR 25): any request of Claude at work keeps its turn on (and starts one the prompt hook did not
         // tell of); a quick one grows the rings for a moment, a job grows them while it runs (`Host::busy`).
         let host = &mut self.helper;
-        if host.show_glow && helper::METHODS.contains(&method) && !quiet(method) {
+        let works = helper::METHODS.contains(&method) && !quiet(method);
+        let glow = host.show_glow;
+        if glow && works {
             let now = host.glow_now();
             host.glow.request(now, instant(method));
             self.glow_kick();
+        }
+        // Claude's first browser action after a quick message: its send dot bursts into the glow (or fades with
+        // the glow turned off). Like the glow, it is not tied to a session: the helper's requests carry no tab, so a
+        // second Claude tab at work in the browser also ends an armed dot's wait (docs/quick-message.md 2.2).
+        if works {
+            self.quick_dot_work(glow);
         }
         let answer = match method {
             "hello" => {
@@ -632,9 +648,13 @@ impl Ctl {
                 let host = &mut self.helper;
                 let now = host.glow_now();
                 match params["phase"].as_str() {
-                    Some("start") if host.show_glow => host.glow.turn_start(now),
-                    Some("start") => {}
+                    Some("start") if host.show_glow => {
+                        host.turn_on = true;
+                        host.glow.turn_start(now);
+                    }
+                    Some("start") => host.turn_on = true,
                     Some("stop") => {
+                        host.turn_on = false;
                         host.glow.turn_stop(now, "stop");
                         // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
                         host.pointer_goes.clear();
@@ -646,17 +666,27 @@ impl Ctl {
                 }
                 let on = host.glow.on();
                 self.glow_kick();
+                if params["phase"] == "stop" {
+                    // The quick message bar's turn ends: its card from Claude's last message when none came.
+                    self.quick_turn_stop(params);
+                }
                 helper::answer_ok(json!({ "glow": on }))
             }
             "page" => {
                 // The prompt hook's one request (review of PR 25): `turn: "start"` begins Claude's turn as the
                 // `turn` method does, so the hook waits for one answer, not two.
                 let host = &mut self.helper;
-                if params["turn"] == "start" && host.show_glow {
+                let start = params["turn"] == "start";
+                if start {
+                    host.turn_on = true;
+                }
+                if start && host.show_glow {
                     let now = host.glow_now();
                     host.glow.turn_start(now);
                     self.glow_kick();
                 }
+                // Whether the quick message bar sent this prompt: its note then asks for the card.
+                let quick = start && self.quick_turn_start(params["prompt"].as_str());
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
@@ -665,8 +695,25 @@ impl Ctl {
                     "loading": p.loading,
                     "internal": internal,
                     "actions": actions,
+                    "quick": quick,
                 }))
             }
+            "card" => match self.helper_card(params) {
+                Ok(()) => helper::answer_ok(json!({ "shown": true })),
+                Err(e) => helper::answer_err(&e),
+            },
+            "question" => match self.helper_question(params) {
+                Ok(()) => helper::answer_ok(json!({})),
+                Err(e) => helper::answer_err(&e),
+            },
+            "notice" => {
+                self.helper_notice(params);
+                helper::answer_ok(json!({}))
+            }
+            "session" => match self.helper_session(params) {
+                Ok(()) => helper::answer_ok(json!({})),
+                Err(e) => helper::answer_err(&e),
+            },
             "tabs" => helper::answer_ok(json!({ "tabs": self.helper_tabs() })),
             "page_text" | "screenshot" => {
                 let tab = match self.helper_front(front, internal) {
@@ -1480,7 +1527,10 @@ mod tests {
     /// PR 25: the hook's own requests are not Claude at work; the requests answered at once grow the glow a moment.
     #[test]
     fn which_requests_count_as_work() {
-        for m in ["hello", "page", "turn"] {
+        // Nor do they end the send dot's wait (the card, the question and the notice end it their own way).
+        for m in [
+            "hello", "page", "turn", "session", "card", "question", "notice",
+        ] {
             assert!(quiet(m), "{m}");
         }
         for m in ["snapshot", "click", "page_text", "screenshot", "navigate"] {
