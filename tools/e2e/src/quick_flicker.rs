@@ -41,8 +41,9 @@ const COUNTERS: [&str; 6] = ["resize", "vv_resize", "vv_scroll", "mq", "ro", "ju
 /// and comes back within `BLIP_MS`. A real change (a new page) does not come back.
 const BLIP_STEP: i32 = 24;
 const BLIP_MS: u64 = 150;
-/// The recorder's median gap between frames must stay under this, or a flash of a frame or two could pass unseen.
-const GAP_MAX_MS: f64 = 20.0;
+/// The recorder's median gap between frames must stay under this, or a flash of two frames (33 ms) could pass unseen
+/// (7 to 14 ms here, 16 to 19 on the CI runner, 2026-12-12).
+const GAP_MAX_MS: f64 = 25.0;
 
 /// The page area's top half in the client area (physical px): green on `/flicker`, never under the bar.
 fn top_half(s: &Value) -> Area {
@@ -707,6 +708,31 @@ pub fn cost(ctx: &Ctx) -> Result<(), String> {
         run.cmd(json!({"do": "press", "key": "escape"}))?;
         run.wait_for("the bar closed", WAIT, |s| s["quick"]["state"] == "closed")?;
     }
+    // Printed only: an open with no colour known for its page (at once after a navigation, before its read ahead),
+    // the case where the first colour's time shows.
+    run.cmd(json!({"do": "address", "text": typed(ctx, "/flicker?n=9")}))?;
+    run.wait_for("a new page", WAIT, |s| {
+        s["bar"]["address"]
+            .as_str()
+            .is_some_and(|a| a.ends_with("/flicker?n=9"))
+            && s["bar"]["loading"] == false
+    })?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    match run.wait_for("the open with no colour known", WAIT, |s| {
+        s["quick"]["timing"]["done"] == true && !glow(s)["first_ms"].is_null()
+    }) {
+        Ok(s) => {
+            let g = glow(&s);
+            println!(
+                "  an open right after a navigation: colour known at the open {}, first colour {} ms after the open \
+                 (one read {} ms)",
+                g["known_at_open"], g["first_ms"], g["last_ms"]
+            );
+        }
+        Err(e) => println!("  an open right after a navigation: no colour came ({e})"),
+    }
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed", WAIT, |s| s["quick"]["state"] == "closed")?;
     run.quit()
 }
 

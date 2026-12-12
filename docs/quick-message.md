@@ -150,30 +150,34 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       page alone (never the bar's own glow, another window), nothing heavy on the window's thread (a whole page still
       through WebView2's `CapturePreview` took over 250 ms there on Max's 4K screen), headless, and it reads nothing
       of the profile; only the average colour is kept, in memory. Cost at about a 4K page area (3535 by 2158 px, e2e
-      `quick-tone-cost`, 5 runs): a flat page's answer 64 KB, a read 85 to 122 ms, the first colour 100 to 130 ms
-      after the open (180 in a run under load); a page of random noise (worse than any photo) 3.3 MB, a read 190 to
-      230 ms, the first colour 200 to 250 ms (330 under load). As a PNG the same reads were 157 KB and 31 MB, the
-      noise read 1.3 s: hence the JPEG. The clipped read before was 25 to 35 ms, but it flashed. The open's first
-      frame stays 5 to 15 ms and its motion ends at 202 to 218 ms (once 276 under load). With a read ahead the open
-      starts from its page's colour anyway; these times matter only for a page not read yet. Read ahead while the bar
-      is closed, once per loaded page (tab, navigation and load count are the key) once it has been in front for 500
-      ms (`WARM_AFTER`: a redirect or tabs gone through with the keys cost no capture): the first DevTools read of a
-      page took 0.5 to 1.5 s in the e2e, later ones 25 to 140 ms. At the open: with its page's colour known, the next
-      read waits for the open's motion to end (200 ms), because a read's answer over a 4K page of noise held a step of
-      the motion up to 49 ms (e2e `quick-tone-cost`, 2026-12-12; after: 22.5 to 23.6 ms, checked: at most 15 ms over
-      the flat page's); with none known, read in the turn after the open's first frame (the open never waits for it).
-      Then every 400 ms while open and the page is on the screen (a scroll, a navigation); not behind the still (Blur,
-      Both) nor while minimised. One decode at a time: no read starts while a worker still decodes the last picture
-      (even one given up), so two 4K decodes never overlap. A new colour eases in over 200 ms. An open with no colour
-      for its page yet keeps the glow unseen until the first read, then fades it in (a glow solved for a guessed grey
-      looked like the old harsh one for that moment on an HDR screen); no read by 1.5 s: it fades in for #808080, and
-      a later read eases to the page's colour. A read ahead still under way at the open is kept. A read may take 4 s
-      before it is given up (well over the slowest first read). A failed read (an error, a picture that does not
-      decode, no answer) waits 2 s before the next try on that page, doubled for each failure in a row up to 32 s;
-      while the bar is closed a page is given up after 3 failures in a row, so a page that never gives a picture (an
-      internal page, a PDF viewer) costs no DevTools calls in the background. Review of 2026-12-11: before this a
-      failed read was asked again every 400 ms. The answers have their own ids (`TONE_IDS`), are taken as they come,
-      and never reach the e2e's answers.
+      `quick-tone-cost`, 5 runs): a flat page's answer 64 KB, a read 85 to 122 ms, the first colour (read at the open)
+      100 to 130 ms after the open (180 in a run under load); a page of random noise (worse than any photo) 3.3 MB, a
+      read 190 to 230 ms, the first colour 200 to 250 ms (330 under load). Those were measured with the read at once;
+      since the review of 2026-12-12 an open whose colour is known reads again only after its motion (the next colour
+      255 to 270 ms after the open, 365 to 378 on noise, the glow drawn from the known colour all along), and an open
+      with no colour known (right after a navigation, before its read ahead, printed by `quick-tone-cost`) gets its
+      first colour 94 to 97 ms after the open (a read 83 to 86 ms, flat page, 4K). As a PNG the same reads were 157 KB
+      and 31 MB, the noise read 1.3 s: hence the JPEG. The clipped read before was 25 to 35 ms, but it flashed. The
+      open's first frame stays 5 to 15 ms and its motion ends at 202 to 218 ms (once 276 under load). With a read
+      ahead the open starts from its page's colour anyway; these times matter only for a page not read yet. Read ahead
+      while the bar is closed, once per loaded page (tab, navigation and load count are the key) once it has been in
+      front for 500 ms (`WARM_AFTER`: a redirect or tabs gone through with the keys cost no capture): the first
+      DevTools read of a page took 0.5 to 1.5 s in the e2e, later ones 25 to 140 ms. At the open: with its page's
+      colour known, the next read waits for the open's motion to end (200 ms), because a read's answer over a 4K page
+      of noise held a step of the motion up to 49 ms (e2e `quick-tone-cost`, 2026-12-12; after: 22.5 to 23.6 ms,
+      checked: at most 15 ms over the flat page's); with none known, read in the turn after the open's first frame
+      (the open never waits for it). Then every 400 ms while open and the page is on the screen (a scroll, a
+      navigation); not behind the still (Blur, Both) nor while minimised. One decode at a time: no read starts while a
+      worker still decodes the last picture (even one given up), so two 4K decodes never overlap. A new colour eases
+      in over 200 ms. An open with no colour for its page yet keeps the glow unseen until the first read, then fades
+      it in (a glow solved for a guessed grey looked like the old harsh one for that moment on an HDR screen); no read
+      by 1.5 s: it fades in for #808080, and a later read eases to the page's colour. A read ahead still under way at
+      the open is kept. A read may take 4 s before it is given up (well over the slowest first read). A failed read
+      (an error, a picture that does not decode, no answer) waits 2 s before the next try on that page, doubled for
+      each failure in a row up to 32 s; while the bar is closed a page is given up after 3 failures in a row, so a
+      page that never gives a picture (an internal page, a PDF viewer) costs no DevTools calls in the background.
+      Review of 2026-12-11: before this a failed read was asked again every 400 ms. The answers have their own ids
+      (`TONE_IDS`), are taken as they come, and never reach the e2e's answers.
     - What it costs in the background (review of 2026-12-12): each read is a whole-viewport capture, at about a 4K
       page area 85 to 230 ms of the engine's and a worker's time and a decoded picture of about 23 MB for that while,
       once per page that stays loaded and in front for 500 ms, whether or not the bar is ever opened (the old clipped
@@ -196,17 +200,21 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       32 to 39 frames of about 220 lost the green (share 0), the same at scale 1, and the page saw no event at all
       (only the pictures show it). The whole viewport at scale 1, and a page script, flashed in none. The old app: a
       new tab 2 flashed frames, a navigation 2, the bar open 4 s 29 (10 reads). This build: 0, 0 and 0, the colour
-      read (#c0208c), the first colour 71 to 140 ms after the open, a read 57 to 67 ms (page area 2140 by 1663 px,
-      scale 2.25). Never add a clip or a scale to the capture (`quick_tone::shot_params`, unit-tested).
+      read (#c0208c), the first colour 71 to 140 ms after the open with the read at once (255 to 257 ms since the read
+      waits for the motion, the colour known all along), a read 57 to 67 ms (page area 2140 by 1663 px, scale 2.25).
+      Never add a clip or a scale to the capture (`quick_tone::shot_params`, unit-tested).
     - `quick-flicker` also (review of 2026-12-12): a second detector, blips, judges any page by its mean colour (it
       leaves the colour it settled on and is back within 150 ms; a new page stays). With it the moment a tab is made
       is recorded from before Ctrl+T, judged from the new tab's first page frame on, and a clipped capture over the
       new tab's page is the control (it shows as blips). The old build fails there too (2 to 3 frames, #f4f4f4 over
       the dark new-tab page). Each app step must see a read while recorded, and the recorder must keep a median frame
-      gap of 20 ms or less (else "the recorder too slow", not a pass). Seen in some runs of both the old and the fixed
-      build: one white frame as a new tab's view is made, over the bare ground, before its page's first frame and so
-      before any read. Not the glow's; printed as a NOTE, not fixed here (most likely the engine's default white
-      before its first paint).
+      gap of 25 ms or less (7 to 14 here, 16 to 19 on CI) (else "the recorder too slow", not a pass). Seen in some
+      runs of both the old and the fixed build: one white frame as a new tab's view is made, over the bare ground,
+      before its page's first frame and so before any read. Not the glow's; printed as a NOTE, not fixed here (most
+      likely the engine's default white before its first paint: with `WEBVIEW2_DEFAULT_BACKGROUND_COLOR` at `FF121212`
+      it came in 0 of 5 runs, against 5 of 9 without; whether the screen shows it as PrintWindow does is not proven).
+      Also seen, in about 1 of 10 runs of `quick-tone-cost` on this build, the builder's and the old clipped read's
+      alike: the browser's process ends on the navigation to `/noise`.
     - Why the read ahead runs before the bar is ever opened (review of 2026-12-11 asked to start it only after the
       first open): the first DevTools read of a page takes 0.5 to 1.5 s, longer than the open, so without it the
       first open of each page would show no glow for that long. It runs in the engine, once per loaded page, and
