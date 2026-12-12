@@ -1434,8 +1434,15 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         .and_then(|v| v["result"]["tools"].as_array().cloned())
         .unwrap_or_default();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    if names.len() != 13
-        || names[..4] != ["current_page", "list_tabs", "screenshot", "snapshot"]
+    if names.len() != 14
+        || names[..5]
+            != [
+                "current_page",
+                "list_tabs",
+                "screenshot",
+                "snapshot",
+                "show_card",
+            ]
         || ![
             "navigate",
             "open_tab",
@@ -1600,7 +1607,15 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         .iter()
         .filter_map(|t| t["name"].as_str().map(str::to_string))
         .collect();
-    if names != ["current_page", "list_tabs", "screenshot", "snapshot"] {
+    if names
+        != [
+            "current_page",
+            "list_tabs",
+            "screenshot",
+            "snapshot",
+            "show_card",
+        ]
+    {
         return Err(format!("tools/list with actions off: {names:?}"));
     }
     for id in [3, 4] {
@@ -1624,7 +1639,7 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("a refused action moved the browser: {}", s["url"]));
     }
     println!(
-        "  actions: on by default (12 tools; file: and javascript: refused); off in settings.json: 4 tools, actions refused"
+        "  actions: on by default (14 tools; file: and javascript: refused); off in settings.json: 5 tools, actions refused"
     );
     run.quit()
 }
@@ -1923,14 +1938,24 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
         "  switch_tab fronts its tab, wait load waits for the slow page, a load ends the refs, scroll moves the page, the terminal keeps the keys"
     );
 
-    // The settings page: Ctrl+, from the terminal opens it and again closes it; Ctrl+, from the page opens it, it
-    // holds the keys, and Escape closes it.
+    // The settings page: Ctrl+, from the terminal opens its tab, and again keeps it (2026-12-12: pages are tabs);
+    // its close closes the tab. Ctrl+, from the page opens it, it holds the keys, and Escape closes it.
     run.cmd(json!({"do": "term-key", "key": ",", "ctrl": true}))?;
     run.wait_for("the settings page from the terminal", WAIT, |s| {
         s["settings"]["open"] == true && s["settings"]["shown"] == true
     })?;
     run.cmd(json!({"do": "term-key", "key": ",", "ctrl": true}))?;
-    run.wait_for("the settings page closed from the terminal", WAIT, |s| {
+    let s = run.wait_for("Ctrl+, again keeps the settings tab", WAIT, |s| {
+        s["settings"]["open"] == true
+    })?;
+    if s["tabs"].as_array().map_or(0, |t| {
+        t.iter().filter(|t| t["app_page"] == "Settings").count()
+    }) != 1
+    {
+        return Err(format!("one settings tab: {}", s["tabs"]));
+    }
+    run.cmd(json!({"do": "settings-close"}))?;
+    run.wait_for("the settings page closed", WAIT, |s| {
         s["settings"]["open"] == false
     })?;
     run.cmd(json!({"do": "key", "key": "ctrl+comma"}))?;
@@ -1977,11 +2002,11 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
         .get(&3)
         .and_then(|v| v["result"]["tools"].as_array().map(Vec::len))
         .unwrap_or(0);
-    if n != 4 {
+    if n != 5 {
         return Err(format!("tools/list after the switch: {n} tools"));
     }
     println!(
-        "  the settings page's switch: saved, the prompt written again, actions refused, 4 tools"
+        "  the settings page's switch: saved, the prompt written again, actions refused, 5 tools"
     );
     run.quit()
 }
@@ -2506,7 +2531,7 @@ fn glow_hidden_and_back(run: &mut Run, dir: &std::path::Path, ctx: &Ctx) -> Resu
     glow_shown(run, "the glow hidden on the settings page", false, |s| {
         s["settings"]["any"] == true && !s["internal_page"].is_null()
     })?;
-    run.cmd(json!({"do": "settings"}))?;
+    run.cmd(json!({"do": "settings-close"}))?;
     glow_shown(run, "the glow back after the settings page", true, |s| {
         s["settings"]["any"] == false && s["internal_page"].is_null()
     })?;

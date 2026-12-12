@@ -361,8 +361,9 @@ pub fn store_button(ctx: &Ctx) -> Result<(), String> {
         "the store's home in a new tab",
         Duration::from_secs(30),
         |s| {
-            s["tabs"].as_array().map_or(0, Vec::len) == 2
-                && s["active_index"] == 1
+            // The page's tab, the settings tab (2026-12-12: pages are tabs) and the store's, at the end.
+            s["tabs"].as_array().map_or(0, Vec::len) == 3
+                && s["active_index"] == 2
                 && s["url"].as_str().is_some_and(|u| u.starts_with(&site))
                 && s["extensions"]["open"] == false
         },

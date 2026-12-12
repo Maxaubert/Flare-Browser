@@ -12,6 +12,9 @@
 //! key the fixed table already uses, a key that types or edits text when pressed alone, Ctrl+Alt (AltGr) and the system's
 //! and editing keys. A key alone is fine when it types nothing (F1, for example; Max, 2026-12-08: "remove the
 //! requirement that a hotkey has to have ctrl or alt, I wanna be able to just use whatever key I want like f1").
+//!
+//! The quick message bar's key (Ctrl+Space) can be changed the same way (Max, 2026-12-09: "let it be remappable"):
+//! [`set_quick_key`], [`check_quick_key`]. The two settable keys are checked against each other, so they never match.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -79,6 +82,9 @@ pub enum Chord {
     Terminal,
     /// Ctrl+, (PR 24): the settings page opens, or closes.
     Settings,
+    /// Ctrl+Space by default, or the key set on the settings page: the quick message bar opens over the page. A focused
+    /// terminal keeps the key (Ctrl+Space types NUL there).
+    QuickMessage,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -145,9 +151,20 @@ pub const DEFAULT_TERMINAL_KEY: Key = Key {
     alt: false,
 };
 
+/// Ctrl+Space, the quick message bar's key unless the person set another (Max, 2026-12-09: "let it be remappable").
+pub const DEFAULT_QUICK_KEY: Key = Key {
+    vk: vk::SPACE,
+    ctrl: true,
+    shift: false,
+    alt: false,
+};
+
 /// The terminal's key now, packed ([`pack`]). One for the process: the page's key hook asks from a closure that holds
 /// no state, and every key arrives on the UI thread.
 static TERMINAL_KEY: AtomicU32 = AtomicU32::new(pack(DEFAULT_TERMINAL_KEY));
+
+/// The quick message bar's key now, packed, as [`TERMINAL_KEY`].
+static QUICK_KEY: AtomicU32 = AtomicU32::new(pack(DEFAULT_QUICK_KEY));
 
 const fn pack(k: Key) -> u32 {
     (k.vk & 0xFFFF) | ((k.ctrl as u32) << 16) | ((k.shift as u32) << 17) | ((k.alt as u32) << 18)
@@ -172,6 +189,16 @@ pub fn set_terminal_key(k: Key) {
     TERMINAL_KEY.store(pack(k), Ordering::Relaxed);
 }
 
+/// The key that opens the quick message bar now.
+pub fn quick_key() -> Key {
+    unpack(QUICK_KEY.load(Ordering::Relaxed))
+}
+
+/// Sets the quick message bar's key (checked by [`check_quick_key`] first; this only stores it).
+pub fn set_quick_key(k: Key) {
+    QUICK_KEY.store(pack(k), Ordering::Relaxed);
+}
+
 /// The scan code of the key left of 1 (`KeyCode::Backquote`), the same on every layout.
 pub const BACKQUOTE_SCAN: u32 = 0x29;
 
@@ -191,20 +218,23 @@ pub fn layout_free_vk(vk: u32, scan: u32, extended: bool) -> u32 {
     }
 }
 
-/// The chord a key press is, if it is one (the terminal's key as it is set now).
+/// The chord a key press is, if it is one (the terminal's and the quick message bar's keys as they are set now).
 pub fn chord_of(k: &Key) -> Option<Chord> {
-    chord_with(k, terminal_key())
+    chord_with(k, terminal_key(), quick_key())
 }
 
-/// The chord a key press is, with `terminal` as the terminal's key.
-pub fn chord_with(k: &Key, terminal: Key) -> Option<Chord> {
+/// The chord a key press is, with `terminal` as the terminal's key and `quick` as the quick message bar's.
+pub fn chord_with(k: &Key, terminal: Key, quick: Key) -> Option<Chord> {
     if *k == terminal {
         return Some(Chord::Terminal);
+    }
+    if *k == quick {
+        return Some(Chord::QuickMessage);
     }
     fixed_chord(k)
 }
 
-/// The chords that cannot be changed: every one but the terminal's.
+/// The chords that cannot be changed: every one but the terminal's and the quick message bar's.
 fn fixed_chord(k: &Key) -> Option<Chord> {
     let (c, s, a) = (k.ctrl, k.shift, k.alt);
     let chord = match k.vk {
@@ -263,6 +293,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::Downloads
             | Chord::Terminal
             | Chord::Settings
+            | Chord::QuickMessage
     )
 }
 
@@ -287,11 +318,12 @@ impl Chord {
             Chord::Downloads => "the downloads",
             Chord::Terminal => "the terminal",
             Chord::Settings => "the settings",
+            Chord::QuickMessage => "the quick message bar",
         }
     }
 }
 
-/// Why a key cannot be the terminal's: what the settings page says under the key.
+/// Why a key cannot be the terminal's or the quick message bar's: what the settings page says under the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyRefusal {
     /// A key with no Ctrl or Alt (Shift alone included) that types or edits text (a letter, Space, an arrow): taken
@@ -337,9 +369,29 @@ impl KeyRefusal {
     }
 }
 
-/// Whether `k` may be the terminal's key: a key the app can name, not Ctrl and Alt together, alone (or with Shift)
-/// only a key that types nothing (the F keys), and no use in the browser's fixed table, in Windows or in editing.
+/// Whether `k` may be the terminal's key: [`check_key`] against the quick message bar's key as it is set now.
 pub fn check_terminal_key(k: &Key) -> Result<(), KeyRefusal> {
+    check_key(k, (Chord::QuickMessage, quick_key()))
+}
+
+/// Whether `k` may be the quick message bar's key: [`check_key`] against the terminal's key as it is set now.
+pub fn check_quick_key(k: &Key) -> Result<(), KeyRefusal> {
+    check_key(k, (Chord::Terminal, terminal_key()))
+}
+
+/// Whether `k` may be one of the keys the person sets (the terminal's, the quick message bar's): a key the app can
+/// name, not Ctrl and Alt together, alone (or with Shift) only a key that types nothing (the F keys), and no use in the
+/// browser's fixed table, as the other settable key (`other`: its chord and its key now), in Windows or in editing.
+pub fn check_key(k: &Key, other: (Chord, Key)) -> Result<(), KeyRefusal> {
+    check_settable(k)?;
+    if *k == other.1 {
+        return Err(KeyRefusal::Browser(other.0));
+    }
+    check_editing(k)
+}
+
+/// [`check_key`]'s rules up to the browser's fixed table.
+fn check_settable(k: &Key) -> Result<(), KeyRefusal> {
     if !k.ctrl && !k.alt && !(vk::F1..=vk::F24).contains(&k.vk) {
         if vk_name(k.vk).is_none() {
             return Err(KeyRefusal::Unnamed);
@@ -355,6 +407,11 @@ pub fn check_terminal_key(k: &Key) -> Result<(), KeyRefusal> {
     if let Some(c) = fixed_chord(k) {
         return Err(KeyRefusal::Browser(c));
     }
+    Ok(())
+}
+
+/// [`check_key`]'s rules after the browser's own keys: the terminal's find, Windows' and the editing keys.
+fn check_editing(k: &Key) -> Result<(), KeyRefusal> {
     // The terminal panel's find: the app's key handler runs first, so the panel would never see it.
     if k.vk == vk::F && k.ctrl && k.shift {
         return Err(KeyRefusal::PanelFind);
@@ -485,9 +542,60 @@ pub fn vk_of_slint(text: &str) -> Option<u32> {
     }
 }
 
+/// The text Slint gives a key ([`vk_of_slint`] the other way), for a key that reached the app some other way (the
+/// quick message key from Windows) and is handed on as Slint would have handed it: a letter in upper case with Shift.
+/// Every key [`vk_name`] names has one.
+pub fn slint_text_of_vk(v: u32, shift: bool) -> Option<String> {
+    let ch = match v {
+        vk::A..=vk::Z if shift => char::from_u32(v)?,
+        vk::A..=vk::Z => char::from_u32(v + 0x20)?,
+        vk::KEY_0..=vk::KEY_9 => char::from_u32(v)?,
+        vk::F1..=vk::F24 => char::from_u32(0xF704 + (v - vk::F1))?,
+        vk::TAB => '\t',
+        vk::RETURN => '\r',
+        vk::ESCAPE => '\u{1b}',
+        vk::BACK => '\u{8}',
+        vk::DELETE => '\u{7f}',
+        vk::UP => '\u{F700}',
+        vk::DOWN => '\u{F701}',
+        vk::LEFT => '\u{F702}',
+        vk::RIGHT => '\u{F703}',
+        vk::INSERT => '\u{F727}',
+        vk::HOME => '\u{F729}',
+        vk::END => '\u{F72B}',
+        vk::PRIOR => '\u{F72C}',
+        vk::NEXT => '\u{F72D}',
+        vk::SPACE => ' ',
+        vk::OEM_3 => '`',
+        vk::OEM_COMMA => ',',
+        vk::OEM_PERIOD => '.',
+        vk::OEM_MINUS => '-',
+        _ => return None,
+    };
+    Some(ch.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_named_key_has_its_slint_text_back() {
+        for v in 0..=0xFFu32 {
+            if vk_name(v).is_none() {
+                continue;
+            }
+            for shift in [false, true] {
+                let text = slint_text_of_vk(v, shift)
+                    .unwrap_or_else(|| panic!("no Slint text for {v:#x}"));
+                assert_eq!(vk_of_slint(&text), Some(v), "{v:#x} as {text:?}");
+            }
+        }
+        assert_eq!(slint_text_of_vk(vk::SPACE, false).as_deref(), Some(" "));
+        assert_eq!(slint_text_of_vk(0x4B, true).as_deref(), Some("K"));
+        assert_eq!(slint_text_of_vk(0x4B, false).as_deref(), Some("k"));
+        assert_eq!(slint_text_of_vk(0x0C, false), None);
+    }
 
     fn ctrl(vk: u32) -> Key {
         Key::new(vk, true, false, false)
@@ -623,6 +731,29 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_space_is_the_quick_message_bar() {
+        assert_eq!(chord_of(&ctrl(vk::SPACE)), Some(Chord::QuickMessage));
+        assert_eq!(vk_of_slint(" "), Some(vk::SPACE));
+        // A held Ctrl+Space opens the bar once.
+        assert!(!repeats(Chord::QuickMessage));
+        // Only Ctrl+Space: with Shift, with Alt, or alone it is no chord (Alt+Space stays the window's menu).
+        for k in [
+            Key::new(vk::SPACE, true, true, false),
+            Key::new(vk::SPACE, false, false, true),
+            Key::new(vk::SPACE, false, false, false),
+        ] {
+            assert_eq!(chord_of(&k), None, "{k:?}");
+        }
+        // It can no longer be the terminal's key, and the settings page says why.
+        let why = check_terminal_key(&ctrl(vk::SPACE));
+        assert_eq!(why, Err(KeyRefusal::Browser(Chord::QuickMessage)));
+        assert_eq!(
+            KeyRefusal::Browser(Chord::QuickMessage).message(&ctrl(vk::SPACE)),
+            "Ctrl+Space is the browser's key for the quick message bar."
+        );
+    }
+
+    #[test]
     fn the_terminal_key_is_the_key_left_of_1_on_every_layout() {
         // US: VK_OEM_3 on scan 0x29.
         assert_eq!(layout_free_vk(vk::OEM_3, BACKQUOTE_SCAN, false), vk::OEM_3);
@@ -644,12 +775,13 @@ mod tests {
     #[test]
     fn the_terminal_key_can_be_changed() {
         let k = Key::new(vk::KEY_0 + 2, false, false, true);
-        assert_eq!(chord_with(&k, k), Some(Chord::Terminal));
-        assert_eq!(chord_with(&ctrl(vk::OEM_3), k), None);
+        let q = DEFAULT_QUICK_KEY;
+        assert_eq!(chord_with(&k, k, q), Some(Chord::Terminal));
+        assert_eq!(chord_with(&ctrl(vk::OEM_3), k, q), None);
         // The fixed chords stay whatever the terminal's key is.
-        assert_eq!(chord_with(&ctrl(vk::T), k), Some(Chord::NewTab));
+        assert_eq!(chord_with(&ctrl(vk::T), k, q), Some(Chord::NewTab));
         assert_eq!(
-            chord_with(&ctrl(vk::OEM_3), DEFAULT_TERMINAL_KEY),
+            chord_with(&ctrl(vk::OEM_3), DEFAULT_TERMINAL_KEY, q),
             Some(Chord::Terminal)
         );
         for key in [
@@ -668,6 +800,73 @@ mod tests {
         set_terminal_key(DEFAULT_TERMINAL_KEY);
         assert_eq!(chord_of(&ctrl(vk::OEM_3)), Some(Chord::Terminal));
         assert_eq!(chord_of(&k), None);
+    }
+
+    /// Max, 2026-12-09: "let it be remappable". The quick message bar's key is settable as the terminal's is: the table
+    /// reads it, Ctrl+Space is then nobody's, and the same rules refuse a key, the terminal's key included.
+    #[test]
+    fn the_quick_key_can_be_changed() {
+        let t = DEFAULT_TERMINAL_KEY;
+        let q = Key::new(vk::F1 + 1, false, false, false);
+        assert_eq!(chord_with(&q, t, q), Some(Chord::QuickMessage));
+        assert_eq!(
+            chord_with(&ctrl(vk::SPACE), t, q),
+            None,
+            "Ctrl+Space goes to the page"
+        );
+        assert_eq!(chord_with(&ctrl(vk::T), t, q), Some(Chord::NewTab));
+        assert_eq!(chord_with(&ctrl(vk::OEM_3), t, q), Some(Chord::Terminal));
+        // The terminal's key wins a tie in the table (the settings never make one).
+        assert_eq!(chord_with(&t, t, t), Some(Chord::Terminal));
+        // The rules: as the terminal's key's, and never the terminal's key.
+        let ok = |k: Key| check_key(&k, (Chord::Terminal, t));
+        assert_eq!(ok(DEFAULT_QUICK_KEY), Ok(()));
+        assert_eq!(ok(q), Ok(()));
+        assert_eq!(ok(Key::new(vk::H + 3, true, true, false)), Ok(()));
+        assert_eq!(ok(t), Err(KeyRefusal::Browser(Chord::Terminal)));
+        assert_eq!(
+            KeyRefusal::Browser(Chord::Terminal).message(&t),
+            "Ctrl+` is the browser's key for the terminal."
+        );
+        assert_eq!(ok(ctrl(vk::L)), Err(KeyRefusal::Browser(Chord::Address)));
+        assert_eq!(
+            ok(Key::new(vk::SPACE, false, false, false)),
+            Err(KeyRefusal::Typed)
+        );
+        assert_eq!(
+            ok(Key::new(vk::SPACE, false, false, true)),
+            Err(KeyRefusal::Reserved)
+        );
+        assert_eq!(ok(ctrl(vk::C)), Err(KeyRefusal::Reserved));
+        assert_eq!(
+            ok(Key::new(vk::T, true, false, true)),
+            Err(KeyRefusal::AltGr)
+        );
+        assert_eq!(
+            ok(Key::new(vk::F, true, true, false)),
+            Err(KeyRefusal::PanelFind)
+        );
+        // Through the process-wide keys: the bar's key moves, and each settable key refuses the other's.
+        set_quick_key(q);
+        assert_eq!(quick_key(), q);
+        assert_eq!(chord_of(&q), Some(Chord::QuickMessage));
+        assert_eq!(chord_of(&ctrl(vk::SPACE)), None);
+        assert_eq!(
+            check_terminal_key(&q),
+            Err(KeyRefusal::Browser(Chord::QuickMessage))
+        );
+        assert_eq!(
+            check_terminal_key(&ctrl(vk::SPACE)),
+            Ok(()),
+            "free for the terminal now"
+        );
+        assert_eq!(
+            check_quick_key(&t),
+            Err(KeyRefusal::Browser(Chord::Terminal))
+        );
+        set_quick_key(DEFAULT_QUICK_KEY);
+        assert_eq!(chord_of(&ctrl(vk::SPACE)), Some(Chord::QuickMessage));
+        assert_eq!(chord_of(&q), None);
     }
 
     #[test]

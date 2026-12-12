@@ -4,15 +4,17 @@
 //! ... also where the terminal sits ... should be one icon in the terminal top row ... that icon should show a list
 //! on hover with those options", and "detach included").
 //!
-//! - `settings-cog`: a click on the title bar's cog opens the settings page; its sections (General, Terminal,
-//!   Extensions, Ad blocking) each show by a click on the section's name; a click on the cog closes any of them, and
-//!   opens the page again at the section shown last.
-//!   The old ways in still work: the `shield` and `extensions` commands (the pages' deep links) open their
-//!   sections, and Ctrl+, closes from there. A narrow window puts the sections in a row across the top.
+//! - `settings-cog`: a click on the title bar's cog opens the settings page in a tab of its own (Max, 2026-12-12:
+//!   "also settings and other different things should open as tabs when you click them"); its sections (General,
+//!   Terminal, Extensions, Ad blocking) each show by a click on the section's name, in the same tab. The cog again
+//!   keeps the tab; from the page's tab it switches back to the settings tab at the section shown last. Ctrl+W
+//!   closes the tab. The old ways in still work: the `shield` and `extensions` commands (the pages' deep links)
+//!   open their sections in the settings tab. A narrow window puts the sections in a row across the top.
 //! - `settings-term-key`: the Terminal section's Change waits for keys pressed through the window: a browser key
 //!   (Ctrl+T) and a bare key (K) are refused with a reason, Escape cancels, Ctrl+Shift+K is taken and saved. Then
 //!   Ctrl+Shift+K opens and hides the terminal from the window and from the panel, Ctrl+` no longer does, and it
 //!   works in the detached window too. Reset brings Ctrl+` back.
+//! - `settings-quick-key`: the same for the quick message bar's key (its row under the terminal's).
 //! - `settings-term-start`: "New terminal tabs start with" a command of the person's own: a new tab runs it (a
 //!   fake command that prints a mark); a command that is not found leaves the shell usable; tabs open before the
 //!   change are left as they are; "Shell only" starts plain shells again.
@@ -121,39 +123,54 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     shot(&mut run, &dir, "settings-adblock")?;
-    // The cog again: any section closes.
+    // The cog again with the settings tab in front: the tab stays, at its section (2026-12-12: pages are tabs).
     let at = cog(&s)?;
     click(&mut run, at)?;
-    run.wait_for("every section closed by the cog", WAIT, |s| {
+    let s = run.wait_for("the cog keeps the settings tab", WAIT, |s| {
+        s["internal_page"] == "Shield" && settings(s)["any"] == true
+    })?;
+    check(
+        s["tabs"].as_array().map_or(0, Vec::len) == 2 && s["active_index"] == 1,
+        "one settings tab, in front after the page's",
+        &s,
+    )?;
+    // The page's tab: no section shows; the cog switches back to the settings tab at the section shown last.
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    run.wait_for("the page's tab", WAIT, |s| {
         s["internal_page"].is_null()
             && settings(s)["any"] == false
             && s["overlay"]["phase"] == "live"
     })?;
-    // The cog opens on the section shown last (Ad blocking), and on Terminal once that was the last.
     click(&mut run, at)?;
     run.wait_for(
-        "the settings page on its last section (Ad blocking)",
+        "the settings tab on its last section (Ad blocking)",
         WAIT,
         |s| {
             s["internal_page"] == "Shield"
                 && settings(s)["section"] == 3
                 && settings(s)["any"] == true
+                && s["active_index"] == 1
+                && s["tabs"].as_array().map_or(0, Vec::len) == 2
         },
     )?;
     section(&mut run, 1, "Settings")?;
-    click(&mut run, at)?;
-    run.wait_for("the cog closed the Terminal section", WAIT, |s| {
-        s["internal_page"].is_null() && settings(s)["any"] == false
-    })?;
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    run.wait_for("the page's tab", WAIT, |s| s["internal_page"].is_null())?;
     click(&mut run, at)?;
     run.wait_for(
-        "the settings page on its last section (Terminal)",
+        "the settings tab on its last section (Terminal)",
         WAIT,
         |s| s["internal_page"] == "Settings" && settings(s)["section"] == 1,
     )?;
-    run.key("ctrl+comma")?;
-    run.wait_for("Ctrl+, closed it", WAIT, |s| s["internal_page"].is_null())?;
-    // The deep links: the shield's and the extensions' own ways in, and Ctrl+, closes from either.
+    // Ctrl+W closes the settings tab: the page's tab is in front again.
+    run.key("ctrl+w")?;
+    run.wait_for("Ctrl+W closed the settings tab", WAIT, |s| {
+        s["internal_page"].is_null()
+            && settings(s)["any"] == false
+            && s["tabs"].as_array().map_or(0, Vec::len) == 1
+    })?;
+    // The deep links: the shield's and the extensions' own ways in open the settings tab at their sections; its
+    // close closes the tab.
     for (cmd, label, i) in [("shield", "Shield", 3), ("extensions", "Extensions", 2)] {
         run.cmd(json!({"do": cmd}))?;
         run.wait_for(
@@ -163,12 +180,19 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
                 s["internal_page"] == label
                     && settings(s)["section"] == i
                     && settings(s)["any"] == true
+                    && s["active_index"] == 1
             },
         )?;
-        run.key("ctrl+comma")?;
-        run.wait_for(&format!("Ctrl+, closed the {label} section"), WAIT, |s| {
-            s["internal_page"].is_null() && settings(s)["any"] == false
-        })?;
+        run.key("ctrl+w")?;
+        run.wait_for(
+            &format!("Ctrl+W closed the {label} section's tab"),
+            WAIT,
+            |s| {
+                s["internal_page"].is_null()
+                    && settings(s)["any"] == false
+                    && s["tabs"].as_array().map_or(0, Vec::len) == 1
+            },
+        )?;
     }
     // A narrow window: the sections in a row across the top, the page under it. Ctrl+, opens the section shown
     // last (Extensions, by its command above).
@@ -255,7 +279,8 @@ pub fn term_key(ctx: &Ctx) -> Result<(), String> {
             && settings(&s)["key_note_error"] == true
             && note.contains("new tab")
             && settings(&s)["term_key"] == "Ctrl+`"
-            && s["tabs"].as_array().map_or(0, Vec::len) == 1,
+            // The page's tab and the settings tab (2026-12-12: pages are tabs).
+            && s["tabs"].as_array().map_or(0, Vec::len) == 2,
         &format!("Ctrl+T is refused, as the browser's (\"{note}\"), and opened no tab"),
         &s,
     )?;
@@ -297,7 +322,8 @@ pub fn term_key(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     // Closed: the new key opens the terminal from the window, through its own key handler.
-    run.key("ctrl+comma")?;
+    // Ctrl+W closes the settings tab (2026-12-12: Ctrl+, keeps it).
+    run.key("ctrl+w")?;
     run.wait_for("the settings page closed", WAIT, |s| {
         s["internal_page"].is_null()
     })?;
@@ -359,6 +385,169 @@ pub fn term_key(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+fn quick_key(s: &Value) -> &Value {
+    &s["settings"]["quick_key"]
+}
+
+/// A chord through the main window while the page waits for the quick message key; the state once the page answered.
+fn record_quick(run: &mut Run, key: &str) -> Result<Value, String> {
+    let before = run
+        .state()
+        .map(|s| quick_key(&s)["note"].clone())
+        .unwrap_or(Value::Null);
+    run.cmd(json!({"do": "chord", "key": key}))?;
+    run.wait_for(&format!("the page's answer to {key}"), WAIT, |s| {
+        quick_key(s)["recording"] == false || quick_key(s)["note"] != before
+    })
+}
+
+/// `settings-quick-key`: the Terminal section's second key row changes the quick message bar's key (Max, 2026-12-09:
+/// "let it be remappable"), with the terminal key's rules: the terminal's own key and a browser key are refused with
+/// a reason, Ctrl+Shift+K is taken and saved, then opens the bar while Ctrl+Space no longer does; the General
+/// section's Backgrounds line names the new key; Reset brings Ctrl+Space back.
+pub fn quick_key_row(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    let dir = shots_dir(ctx, &run)?;
+    resize(&mut run, 1100.0, 760.0)?;
+    let s = terminal_section(&mut run)?;
+    check(
+        quick_key(&s)["key"] == "Ctrl+Space" && quick_key(&s)["default"] == true,
+        &format!(
+            "the quick message key is Ctrl+Space at first ({})",
+            quick_key(&s)
+        ),
+        &s,
+    )?;
+    // Under the e2e no key is registered with Windows; what would be is read (Ctrl, no repeat, Space).
+    check(
+        quick_key(&s)["front_key"] == json!({"mods": 0x4002, "vk": 0x20}),
+        "Windows would hand the window Ctrl+Space",
+        &s,
+    )?;
+    let change = middle(&quick_key(&s)["change"]);
+    click(&mut run, change)?;
+    let s = run.wait_for("the page waits for the quick message key", WAIT, |s| {
+        quick_key(s)["recording"] == true
+    })?;
+    check(
+        settings(&s)["recording"] == false && quick_key(&s)["front_key"].is_null(),
+        "only one row waits, and no key is taken from Windows while it does",
+        &s,
+    )?;
+    // The terminal's key and a browser key are refused, each with its reason.
+    let s = record_quick(&mut run, "ctrl+`")?;
+    let note = quick_key(&s)["note"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    check(
+        quick_key(&s)["recording"] == true
+            && quick_key(&s)["note_error"] == true
+            && note.contains("terminal")
+            && term(&s)["open"] != true,
+        &format!("Ctrl+` is refused, as the terminal's (\"{note}\"), and opened nothing"),
+        &s,
+    )?;
+    let s = record_quick(&mut run, "ctrl+l")?;
+    let note = quick_key(&s)["note"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    check(
+        quick_key(&s)["recording"] == true && note.contains("address"),
+        &format!("Ctrl+L is refused (\"{note}\")"),
+        &s,
+    )?;
+    shot(&mut run, &dir, "settings-quick-key-refused")?;
+    let s = record_quick(&mut run, "ctrl+shift+k")?;
+    check(
+        quick_key(&s)["recording"] == false
+            && quick_key(&s)["key"] == "Ctrl+Shift+K"
+            && quick_key(&s)["default"] == false
+            && quick_key(&s)["note_error"] == false
+            && quick_key(&s)["front_key"] == json!({"mods": 0x4006, "vk": 0x4B}),
+        &format!("Ctrl+Shift+K is taken ({})", quick_key(&s)),
+        &s,
+    )?;
+    shot(&mut run, &dir, "settings-quick-key-changed")?;
+    let file = run.profile().join("settings.json");
+    let saved: Value = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    check(
+        saved["quick_message"]["key"] == "Ctrl+Shift+K",
+        &format!(
+            "the key is saved in settings.json ({})",
+            saved["quick_message"]
+        ),
+        &s,
+    )?;
+    // The terminal may not take it now.
+    click(&mut run, middle(&settings(&s)["key_change"]))?;
+    run.wait_for("the terminal's row waits", WAIT, |s| {
+        settings(s)["recording"] == true
+    })?;
+    let s = record(&mut run, "ctrl+shift+k")?;
+    let note = settings(&s)["key_note"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    check(
+        settings(&s)["recording"] == true && note.contains("quick message"),
+        &format!("the terminal's row refuses Ctrl+Shift+K (\"{note}\")"),
+        &s,
+    )?;
+    run.cmd(json!({"do": "chord", "key": "esc"}))?;
+    run.wait_for("the wait cancelled", WAIT, |s| {
+        settings(s)["recording"] == false
+    })?;
+    // The General section's Backgrounds line names the key.
+    section(&mut run, 0, "Settings")?;
+    shot(&mut run, &dir, "settings-quick-key-backgrounds")?;
+    // Closed: Ctrl+Space is no chord now; Ctrl+Shift+K opens the bar.
+    // Ctrl+W closes the settings tab (2026-12-12: Ctrl+, keeps it).
+    run.key("ctrl+w")?;
+    run.wait_for("the settings page closed", WAIT, |s| {
+        s["internal_page"].is_null()
+    })?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    std::thread::sleep(Duration::from_millis(500));
+    let s = run.state().ok_or("no state")?;
+    check(
+        s["quick"]["state"] == "closed",
+        "Ctrl+Space no longer opens the bar",
+        &s,
+    )?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+shift+k"}))?;
+    run.wait_for(
+        "Ctrl+Shift+K opened the bar, its field has the keys",
+        WAIT,
+        |s| s["quick"]["state"] == "open" && s["quick"]["focused"] == true,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed", WAIT, |s| s["quick"]["state"] == "closed")?;
+    // Reset: Ctrl+Space again, saved.
+    run.cmd(json!({"do": "quick-key-reset"}))?;
+    let s = run.wait_for("the key reset", WAIT, |s| {
+        quick_key(s)["key"] == "Ctrl+Space" && quick_key(s)["default"] == true
+    })?;
+    let saved: Value = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    check(
+        saved["quick_message"]["key"] == "Ctrl+Space",
+        &format!("the reset is saved ({})", saved["quick_message"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    run.wait_for("Ctrl+Space opens the bar again", WAIT, |s| {
+        s["quick"]["state"] == "open"
+    })?;
+    run.quit()
+}
+
 /// The number of terminal tabs.
 fn tab_count(s: &Value) -> usize {
     term(s)["panel"]["tabs"].as_array().map_or(0, Vec::len)
@@ -390,7 +579,8 @@ pub fn term_start(ctx: &Ctx) -> Result<(), String> {
         &format!("the start is saved ({})", saved["terminal_options"]),
         &s,
     )?;
-    run.key("ctrl+comma")?;
+    // Ctrl+W closes the settings tab (2026-12-12: Ctrl+, keeps it).
+    run.key("ctrl+w")?;
     run.wait_for("the settings page closed", WAIT, |s| {
         s["internal_page"].is_null()
     })?;

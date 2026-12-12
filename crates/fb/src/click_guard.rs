@@ -63,6 +63,11 @@ fn origin_of(owner: isize) -> Option<(i32, i32)> {
 }
 
 impl ClickGuard {
+    /// Its window (the e2e's look at the order of the windows over the page).
+    pub fn hwnd(&self) -> isize {
+        self.hwnd as isize
+    }
+
     /// Shows a guard over `area` (client px of `owner`), now, without the focus. Err with a reason when no window
     /// could be shown, or the area is empty.
     pub fn show(owner: isize, area: (i32, i32, i32, i32)) -> Result<ClickGuard, &'static str> {

@@ -132,9 +132,13 @@ fn save_helper_switch(settings: &Path, key: &str, on: bool) -> Result<(), String
     crate::settings_file::update(settings, "helper", helper)
 }
 
-/// The requests that do not count as Claude at work: the hook's own (`hello`, `page`, `turn`).
+/// The requests that do not count as Claude at work: the hooks' own (`hello`, `page`, `turn`, `question`, `notice`),
+/// the MCP server's `session` and the reply card (`card`), which is no work on a page.
 fn quiet(method: &str) -> bool {
-    matches!(method, "hello" | "page" | "turn")
+    matches!(
+        method,
+        "hello" | "page" | "turn" | "card" | "question" | "notice" | "session"
+    )
 }
 
 /// The requests that look only at the list of tabs, not at a page: they do not bring the glow in (Max, 2026-12-09:
@@ -296,6 +300,9 @@ pub struct Host {
     /// `settings.json` `helper.show_work`, on by default).
     pub glow: glow::Glow,
     pub show_glow: bool,
+    /// A turn of Claude's runs: from its prompt hook to its stop hook, whatever the glow's switch says and with no
+    /// idle end (the glow's turn has both). The quick message bar says "Queued" for a text sent meanwhile.
+    pub turn_on: bool,
     /// Claude's pointer (device px of the page area) and where it is asked to go next (CSS px, a press).
     pub pointer: glow::Pointer,
     pointer_goes: Vec<(f64, f64, bool)>,
@@ -315,6 +322,7 @@ impl Host {
         Self {
             glow: glow::Glow::new(glow::reduced_motion()),
             show_glow: glow_allowed(&file),
+            turn_on: false,
             pointer: glow::Pointer::default(),
             pointer_goes: Vec::new(),
             pointer_asks: HashMap::new(),
@@ -656,9 +664,17 @@ impl Ctl {
         }
         // The glow (PR 25): any request of Claude at work in the browser brings the glow in (the turn's first one,
         // Max 2026-12-09) or keeps it on; a quick one grows the rings for a moment, a job grows them while it runs
-        // (`Host::busy`).
+        // (`Host::busy`). A look at the tab list alone is no action on a page, so it ends no send dot either.
+        let works = helper::METHODS.contains(&method) && !quiet(method) && !tabs_only(method);
+        let glow = self.helper.show_glow;
         if self.helper.glow_request(method) {
             self.glow_kick();
+        }
+        // Claude's first browser action after a quick message: its send dot bursts into the glow (or fades with
+        // the glow turned off). Like the glow, it is not tied to a session: the helper's requests carry no tab, so a
+        // second Claude tab at work in the browser also ends an armed dot's wait (docs/quick-message.md 2.2).
+        if works {
+            self.quick_dot_work(glow);
         }
         let answer = match method {
             "hello" => {
@@ -668,9 +684,12 @@ impl Ctl {
                 let host = &mut self.helper;
                 let now = host.glow_now();
                 match params["phase"].as_str() {
-                    // A new turn starts dark (Max, 2026-12-09): the glow comes in at its first browser action.
-                    Some("start") => host.turn_begin(),
+                    Some("start") => {
+                        host.turn_on = true;
+                        host.turn_begin();
+                    }
                     Some("stop") => {
+                        host.turn_on = false;
                         host.glow.turn_stop(now, "stop");
                         // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
                         host.pointer_goes.clear();
@@ -682,6 +701,10 @@ impl Ctl {
                 }
                 let on = host.glow.on();
                 self.glow_kick();
+                if params["phase"] == "stop" {
+                    // The quick message bar's turn ends: its card from Claude's last message when none came.
+                    self.quick_turn_stop(params);
+                }
                 helper::answer_ok(json!({ "glow": on }))
             }
             "page" => {
@@ -689,10 +712,14 @@ impl Ctl {
                 // `turn` method does, so the hook waits for one answer, not two. The turn starts dark (Max,
                 // 2026-12-09); its first browser action brings the glow in.
                 let host = &mut self.helper;
-                if params["turn"] == "start" {
+                let start = params["turn"] == "start";
+                if start {
+                    host.turn_on = true;
                     host.turn_begin();
                     self.glow_kick();
                 }
+                // Whether the quick message bar sent this prompt: its note then asks for the card.
+                let quick = start && self.quick_turn_start(params["prompt"].as_str());
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
@@ -701,8 +728,25 @@ impl Ctl {
                     "loading": p.loading,
                     "internal": internal,
                     "actions": actions,
+                    "quick": quick,
                 }))
             }
+            "card" => match self.helper_card(params) {
+                Ok(()) => helper::answer_ok(json!({ "shown": true })),
+                Err(e) => helper::answer_err(&e),
+            },
+            "question" => match self.helper_question(params) {
+                Ok(()) => helper::answer_ok(json!({})),
+                Err(e) => helper::answer_err(&e),
+            },
+            "notice" => {
+                self.helper_notice(params);
+                helper::answer_ok(json!({}))
+            }
+            "session" => match self.helper_session(params) {
+                Ok(()) => helper::answer_ok(json!({})),
+                Err(e) => helper::answer_err(&e),
+            },
             "tabs" => helper::answer_ok(json!({ "tabs": self.helper_tabs() })),
             "page_text" | "screenshot" => {
                 let tab = match self.helper_front(front, internal) {
@@ -747,9 +791,9 @@ impl Ctl {
                             self.sync();
                             self.helper.acted += 1;
                             helper::answer_ok(json!({ "url": url }))
-                        } else if let Some(tab) = front.clone()
-                            && self.shell.helper_navigate(&url)
-                        {
+                        } else if front.is_some() && self.shell.helper_navigate(&url) {
+                            // A page tab (Settings, History, Downloads) became a web tab with a new id.
+                            let tab = self.shell.active().unwrap_or_default().to_string();
                             self.helper_went(&tab);
                             self.sync();
                             self.helper.acted += 1;
@@ -772,7 +816,7 @@ impl Ctl {
                 };
                 let p = self.shell.page();
                 let can = match nav {
-                    fb_web::Nav::Back => p.can_back || internal.is_some(),
+                    fb_web::Nav::Back => p.can_back,
                     fb_web::Nav::Forward => p.can_forward,
                     _ => front.is_some(),
                 };
@@ -883,6 +927,15 @@ impl Ctl {
             .iter()
             .map(|id| {
                 let p = self.shell.page_of(id);
+                // A page tab (Settings, History, Downloads) has no web page: its title, and `internal`.
+                if let Some(page) = self.shell.app_page_of(id) {
+                    return json!({
+                        "front": front == Some(id.as_str()),
+                        "url": "",
+                        "title": page.title(),
+                        "internal": page.title(),
+                    });
+                }
                 json!({
                     "front": front == Some(id.as_str()),
                     "url": helper::clean_text(p.map_or("", |p| p.url.as_str()), helper::HREF_MAX),
@@ -1567,7 +1620,10 @@ mod tests {
     /// PR 25: the hook's own requests are not Claude at work; the requests answered at once grow the glow a moment.
     #[test]
     fn which_requests_count_as_work() {
-        for m in ["hello", "page", "turn"] {
+        // Nor do they end the send dot's wait (the card, the question and the notice end it their own way).
+        for m in [
+            "hello", "page", "turn", "session", "card", "question", "notice",
+        ] {
             assert!(quiet(m), "{m}");
         }
         for m in ["snapshot", "click", "page_text", "screenshot", "navigate"] {

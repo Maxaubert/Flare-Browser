@@ -648,3 +648,108 @@ pub fn drag_pin(ctx: &Ctx) -> Result<(), String> {
     check_park(&s)?;
     run.quit()
 }
+
+/// The sidebar's layout facts (logical pixels, window coordinates).
+fn side_y(s: &Value, key: &str) -> f64 {
+    s["layout"][key].as_f64().unwrap_or(f64::NAN)
+}
+
+/// The new tab row sits right under the last tab (one row step, 32 px, per tab from the first row's top).
+fn new_row_under_last(s: &Value) -> bool {
+    let n = tabs(s).len() as f64;
+    (side_y(s, "new_tab_y") - (side_y(s, "tab_rows_y") + n * 32.0)).abs() <= 1.0
+}
+
+/// `sidebar-newtab` (Max, 2026-12-11: "add the new tab button below the last tab, not at the bottom of the
+/// sidebar"): the New tab row is right under the last tab and moves down as tabs open; a click on it opens a tab.
+/// With more tabs than the list shows it is at the list's end; a tab opened there in front scrolls the list to its end,
+/// so the new tab and the row stay in view (review of PR 54), and a click on it works. Collapsed, it is a plus with the tooltip "New tab". A shot is written (`sidebar-newtab.png`).
+pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let s = run.wait_for(
+        "the new tab row under the only tab",
+        WAIT,
+        new_row_under_last,
+    )?;
+    let list_bottom = side_y(&s, "tab_list_y") + side_y(&s, "tab_list_h");
+    check(
+        side_y(&s, "new_tab_y") + 32.0 < list_bottom - 100.0,
+        &format!(
+            "the new tab row ({}) is high in the sidebar, not at its foot ({list_bottom})",
+            side_y(&s, "new_tab_y")
+        ),
+        &s,
+    )?;
+    open_tab(&mut run, ctx, "/page-b", "fb-e2e page b")?;
+    let s = run.wait_for("the new tab row under two tabs", WAIT, new_row_under_last)?;
+    // A click on it: a third tab, blank, its field holding the keys; the row moves under it.
+    let y = side_y(&s, "new_tab_y") + 16.0;
+    run.cmd(json!({"do": "click-at", "x": 60, "y": y.round() as i64}))?;
+    let s = run.wait_for("a tab opened by the new tab row", WAIT, |s| {
+        tabs(s).len() == 3 && active(s) == "t3" && new_row_under_last(s)
+    })?;
+    check(
+        s["ui"]["address_focused"] == true,
+        "the new tab's field holds the keys",
+        &s,
+    )?;
+    let path = crate::omni::shot_path(ctx, &run, "sidebar-newtab")?;
+    let want = path.to_string_lossy().to_string();
+    let s = run.cmd(json!({"do": "snapshot", "path": want}))?;
+    check(s["snapshot"]["error"].is_null(), "the shot written", &s)?;
+    println!("    shot: {}", path.display());
+
+    // More tabs than the list shows: the row is at the list's end, and the list follows each new tab there.
+    let s = run.state().ok_or("no state")?;
+    let fits = (side_y(&s, "tab_list_h") / 32.0).ceil() as usize;
+    for _ in tabs(&s).len()..fits + 2 {
+        run.cmd(json!({"do": "new-tab"}))?;
+    }
+    let n = fits + 2;
+    let s = run.wait_for("the tabs past the list's height", WAIT, |s| {
+        tabs(s).len() == n && new_row_under_last(s)
+    })?;
+    let (top, h) = (side_y(&s, "tab_list_y"), side_y(&s, "tab_list_h"));
+    let in_view = |s: &Value| {
+        let y = side_y(s, "new_tab_y");
+        new_row_under_last(s) && y >= top - 1.0 && y + 32.0 <= top + h + 1.0
+    };
+    // Scrolled up, then a new tab: the list goes back to its end, the row in full at the list's foot.
+    run.cmd(
+        json!({"do": "wheel-at", "x": 60, "y": (top + h / 2.0).round() as i64, "dy": 100_000}),
+    )?;
+    run.wait_for("the list scrolled to its top", WAIT, |s| !in_view(s))?;
+    run.cmd(json!({"do": "new-tab"}))?;
+    let s = run.wait_for("the list followed the new tab to its end", WAIT, |s| {
+        tabs(s).len() == n + 1 && in_view(s)
+    })?;
+    // A click on the row opens a tab, and the row stays in view under it.
+    let y = side_y(&s, "new_tab_y") + 16.0;
+    run.cmd(json!({"do": "click-at", "x": 60, "y": y.round() as i64}))?;
+    run.wait_for(
+        "a tab opened from the list's end, the row still in view",
+        WAIT,
+        |s| tabs(s).len() == n + 2 && in_view(s),
+    )?;
+
+    // Collapsed: the plus under the last tab, its tooltip "New tab".
+    run.cmd(json!({"do": "sidebar"}))?;
+    let s = run.wait_for("the sidebar collapsed", WAIT, |s| {
+        s["sidebar"]["mode"] == "collapsed" && s["sidebar"]["sliding"] == false
+    })?;
+    let side_w = s["layout"]["side_right"].as_f64().unwrap_or(48.0);
+    let (top, h) = (side_y(&s, "tab_list_y"), side_y(&s, "tab_list_h"));
+    run.cmd(json!({"do": "wheel-at", "x": (side_w / 2.0).round() as i64, "y": (top + h / 2.0).round() as i64, "dy": -100_000}))?;
+    let s = run.wait_for("the collapsed list at its end", WAIT, |s| {
+        let y = side_y(s, "new_tab_y");
+        new_row_under_last(s) && y + 32.0 <= top + h + 1.0
+    })?;
+    let y = side_y(&s, "new_tab_y") + 16.0;
+    run.cmd(json!({"do": "hover-at", "x": (side_w / 2.0).round() as i64, "y": y.round() as i64}))?;
+    run.wait_for("the plus's tooltip", WAIT, |s| {
+        s["extensions"]["tip"]["want"] == "New tab"
+    })?;
+    run.cmd(json!({"do": "click-at", "x": (side_w / 2.0).round() as i64, "y": y.round() as i64}))?;
+    run.wait_for("a tab opened by the plus", WAIT, |s| tabs(s).len() == n + 3)?;
+    run.quit()
+}

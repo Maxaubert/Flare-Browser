@@ -1,15 +1,21 @@
 //! fb-win: the Windows glue of the window (copied from Flare's `flare-win`, selected files): the
 //! names the outside world sees, the profile folders, window state, monitors, the single-instance
 //! lock and hand-off, the frameless window's edges, the DWM frame, the e2e parking spot, the Job
-//! Object, the clipboard write, the shell open, the end of the Windows session and the memory of processes.
+//! Object, the clipboard write, the shell open, the end of the Windows session and the memory of processes. Also the
+//! quick message key while the window is in front (`front_key`) and the e2e's typed keys (`page_key`).
 
+#[cfg(windows)]
+pub mod advanced_color;
 pub mod atomic;
 pub mod child_order;
 pub mod clipboard;
 pub mod debounce;
 #[cfg(windows)]
 pub mod detached;
+#[cfg(windows)]
+pub mod dim_window;
 pub mod dwm;
+pub mod front_key;
 #[cfg(windows)]
 pub mod helper_pipe;
 pub mod job;
@@ -20,9 +26,12 @@ pub mod layered;
 pub mod mem;
 pub mod monitors;
 pub mod names;
+pub mod page_key;
 pub mod paths;
 pub mod popup_look;
 pub mod private_file;
+#[cfg(windows)]
+pub mod proc_watch;
 pub mod resize_edges;
 pub mod session_end;
 pub mod shell_open;

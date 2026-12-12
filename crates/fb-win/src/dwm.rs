@@ -59,6 +59,19 @@ pub fn set_border(hwnd: Hwnd, b: &Border) -> bool {
     native::set_attr(hwnd, DWMWA_BORDER_COLOR, &c)
 }
 
+const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
+/// `DWMWCP_ROUND`: the system's round corners (8 px at 100 % scale, Windows 11).
+const DWMWCP_ROUND: i32 = 2;
+
+/// Asks Windows 11 for round corners on the window (a borderless pop-up has square ones by default). False on an
+/// older Windows, which keeps them square.
+pub fn set_round_corners(hwnd: Hwnd) -> bool {
+    native::set_attr(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND)
+}
+
+/// The radius of [`set_round_corners`]' corners, in logical pixels.
+pub const ROUND_RADIUS: f32 = 8.0;
+
 /// The window's dark or light frame, following the theme's ground.
 pub fn set_immersive_dark(hwnd: Hwnd, dark: bool) -> bool {
     native::set_attr(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &i32::from(dark))
@@ -81,5 +94,6 @@ mod tests {
         assert!(!set_border(0, &Border::Colour("#112233".into())));
         assert!(!set_border(0, &Border::None));
         assert!(!set_immersive_dark(0, true));
+        assert!(!set_round_corners(0));
     }
 }

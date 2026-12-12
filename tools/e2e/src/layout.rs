@@ -129,7 +129,8 @@ fn check_top_row(s: &Value, name: &str) -> Result<(), String> {
 /// The tab list keeps at least half of what it shares with the bookmarks.
 fn check_sidebar(s: &Value, name: &str) -> Result<(), String> {
     let (_, h) = logical(s);
-    let shared = h - 40.0 - 38.0 - 30.0;
+    // The top row and the bookmarks' header (the new tab row is in the tab list, under the last tab).
+    let shared = h - 40.0 - 30.0;
     let list = f(&lay(s)["tab_list_h"]);
     check(
         list >= shared * 0.5 - SLACK,
@@ -282,7 +283,8 @@ fn check_page(
 ) -> Result<(), String> {
     run.cmd(open)?;
     run.wait_for(&format!("{name}: the {page} page"), WAIT, |s| {
-        is_open(s) && s["overlay"]["phase"] == "still"
+        // Its own tab (2026-12-12): nothing of a web page to cover.
+        is_open(s) && s["overlay"]["phase"] == "live"
     })?;
     let got = shot(run, dir, &format!("{name}-{page}"), "page_colours", false)?;
     let s = got.state;
@@ -367,7 +369,7 @@ fn check_pages(
         "downloads",
         json!({"do": "downloads"}),
         |s| s["downloads"]["open"] == true,
-        json!({"do": "downloads"}),
+        json!({"do": "key", "key": "ctrl+w"}),
         None,
     )?;
     check_page(
@@ -1026,7 +1028,7 @@ pub fn about(ctx: &Ctx) -> Result<(), String> {
         resize(&mut run, lw, lh)?;
         run.cmd(json!({"do": "shield"}))?;
         run.wait_for(&format!("{name}: the shield page"), WAIT, |s| {
-            s["adblock"]["open"] == true && s["overlay"]["phase"] == "still"
+            s["adblock"]["open"] == true && s["overlay"]["phase"] == "live"
         })?;
         run.cmd(json!({"do": "shield-scroll-end"}))?;
         // The scroll lands at the next frame: wait until the badge's box is inside the page area.

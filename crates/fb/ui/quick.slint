@@ -1,0 +1,946 @@
+// The quick message bar (docs/quick-message.md 2.2; the look is docs/mockups/2026-12-08-quick-send-flow.html, Max's
+// picks of 2026-12-08): Ctrl+Space opens a pill at the foot of the page area with a rainbow ring and a soft glow
+// in the ring's colours under it (`quick_glow.rs`), the same for every AI. Type, Enter: the text goes to the AI session in the terminal panel, which stays closed.
+// Shift+Enter is a new line (the pill grows to 4 lines, then scrolls). Escape, a click outside or its key again
+// closes it.
+//
+// It is drawn in a window of its own (`QuickWindow`, `quick_window.rs`) over the live page: a layered window whose
+// pixels are this window's snapshot with its alpha, so the pill's round ends and its glow sit on the page itself and
+// no still of the page is needed (Max, 2026-12-09: "ctrl space has a startup time, fix that so its more responsive").
+//
+// Its motions are stepped by the window's code (each step a new snapshot), not by Slint's animations: the window is
+// shown by its own pixels, so a frame is drawn exactly when it is put on the screen. Opening is "Slit" (`o-*`, Max's
+// pick of 2026-12-12): a thin rainbow line, the bar's own edge, draws out to the pill's width, then opens up to its
+// height about its middle line; a cancel plays the same backward; a send pinches to a dot (`pinch`, `said`).
+//
+// The software renderer draws a gradient in a rounded box with square corners, so the ring is four corner arcs (SVG,
+// drawn by resvg) joined by straight gradient strips: the pill can take any width and height.
+import { Theme, Px } from "theme.slint";
+
+export global QuickLook {
+    // The pill's widest, its height on one line, how far it sits above the page area's foot, a line's height and the
+    // most lines shown before the text scrolls.
+    out property <length> max-w: 560px;
+    out property <length> h: 52px;
+    out property <length> foot: 26px;
+    out property <length> line-h: 20px;
+    out property <int> max-lines: 4;
+    // The room around the pill in its window for the glow (each side) and above it.
+    out property <length> side: 24px;
+    out property <length> top: 24px;
+    // The ring's colours where its parts meet (the corner arcs' SVGs end in the same colours).
+    out property <color> left: #ffa64a;
+    out property <color> right: #a964ff;
+    // The glow under the pill is drawn by the window's code under its picture (`quick_glow.rs`): it reaches 22 px
+    // out from a box 6 px inside the pill and 6 px lower, so it fades out inside the window (under `foot`, `side`
+    // and `top`) and the window's edge never cuts it.
+    // The pickers' drop-up menus: a row's height, the most rows shown before the list scrolls, the menu's width, and
+    // how far the pill rises for the restart line under it.
+    out property <length> row-h: 30px;
+    out property <int> max-rows: 9;
+    out property <length> menu-w: 200px;
+    out property <length> note-lift: 18px;
+}
+
+// A row of a picker's menu: its name, the one in use (the check), and a row that cannot be picked yet (the custom
+// agent with nothing set up, drawn dim).
+export struct PickRow {
+    name: string,
+    on: bool,
+    dim: bool,
+}
+
+// The rainbow ring around a box `width` by `height` with round ends 26 px wide, or half the height when less tall
+// (the open starts as a 3 px line). Below the full radius the corners are drawn by the window's code at that radius
+// with the same 1.5 px stroke (`quick_ring.rs`; an SVG drawn smaller would thin its stroke with it).
+component Ring inherits Rectangle {
+    in property <image> tl;
+    in property <image> tr;
+    in property <image> br;
+    in property <image> bl;
+    // Below the full height the radius is whole device px (as the corners are made), so the corners and the straight
+    // edges meet on whole pixels with no see-through column between them.
+    // (Within a device px of the full height counts as full: the one-line pill snapped at any scale.)
+    property <bool> small: root.height < QuickLook.h - 1phx;
+    property <length> r: root.small ? max(1phx, Px.snap(root.height / 2)) : QuickLook.h / 2;
+    // The straight edges' thickness: 1.5 px, or half the height for the open's first line (3 px, snapped to the
+    // device px, so up to one more), so its two edges meet with no see-through row between them.
+    property <length> t: root.height <= 3px + 1phx ? root.height / 2 : 1.5px;
+    property <length> mid-w: max(0px, root.width - 2 * root.r);
+    property <length> mid-h: max(0px, root.height - 2 * root.r);
+    Image { x: 0; y: 0; width: root.r; height: root.r; source: root.small ? root.tl : @image-url("quick/ring-tl.svg"); }
+    Image { x: root.width - root.r; y: 0; width: root.r; height: root.r; source: root.small ? root.tr : @image-url("quick/ring-tr.svg"); }
+    Image { x: root.width - root.r; y: root.height - root.r; width: root.r; height: root.r; source: root.small ? root.br : @image-url("quick/ring-br.svg"); }
+    Image { x: 0; y: root.height - root.r; width: root.r; height: root.r; source: root.small ? root.bl : @image-url("quick/ring-bl.svg"); }
+    // The straight edges, each a run of two-colour gradients (the software renderer drew only the first part of one
+    // gradient with more stops).
+    for seg in [
+        { from: 0, to: 0.36, a: #ffb03a, b: #4fe08a, top: true },
+        { from: 0.36, to: 0.7, a: #4fe08a, b: #4f8bff, top: true },
+        { from: 0.7, to: 1, a: #4f8bff, b: #7a6cff, top: true },
+        { from: 0, to: 0.45, a: #ff8f62, b: #ff6b8b, top: false },
+        { from: 0.45, to: 1, a: #ff6b8b, b: #e45cff, top: false },
+    ]: Rectangle {
+        // Whole device px at each end, so the runs meet with no seam.
+        x: Px.snap(root.r + root.mid-w * seg.from);
+        y: seg.top ? 0 : root.height - root.t;
+        width: Px.snap(root.r + root.mid-w * seg.to) - self.x;
+        height: root.t;
+        visible: root.mid-w > 0;
+        background: @linear-gradient(90deg, seg.a 0%, seg.b 100%);
+    }
+    if root.mid-h > 0: Rectangle {
+        x: 0;
+        y: root.r;
+        width: root.t;
+        height: root.mid-h;
+        background: QuickLook.left;
+    }
+    if root.mid-h > 0: Rectangle {
+        x: root.width - root.t;
+        y: root.r;
+        width: root.t;
+        height: root.mid-h;
+        background: QuickLook.right;
+    }
+}
+
+export component QuickBar inherits Rectangle {
+    // The bar is open (false while it goes), and it left by a send (it pinches to a dot instead of folding back).
+    in property <bool> open;
+    in property <bool> sent;
+    // The send dot (`quick_dot.rs`, its own window) takes over from this one part way into the pinch: from then on
+    // this dot is not drawn.
+    in property <bool> hand-off;
+    // What shows under the dot as it goes ("Queued", or nothing).
+    in property <string> label;
+    in-out property <string> text;
+    // How far the open has come, as the window steps it (`quick_window::open_look`): the pill's share of its way from
+    // a short line to its full width and from 3 px to its full height, the grey fill's opacity, the ring's, the
+    // content's and the glow's. A cancel steps them back. The ring's corners below the full height (`quick_ring.rs`).
+    in property <float> o-wide: 1;
+    in property <float> o-tall: 1;
+    in property <float> o-fill: 1;
+    in property <float> o-ring: 1;
+    in property <float> o-content: 1;
+    in property <float> o-glow: 1;
+    in property <image> ring-tl;
+    in property <image> ring-tr;
+    in property <image> ring-br;
+    in property <image> ring-bl;
+    // The pinch after a send, 0 to 1 over its 360 ms, and the label's own beat (0 to 1 over 1 s), stepped by the window.
+    in property <float> pinch;
+    in property <float> said;
+    out property <bool> input-has-focus: input.has-focus;
+    // The pill's box in the window, for the e2e.
+    out property <length> box-x: pill.x;
+    out property <length> box-y: pill.y;
+    out property <length> box-w: pill.width;
+    out property <length> box-h: pill.height;
+    // The pill's box once fully open (its lines as typed so far): the only part of the window that takes the pointer
+    // (`quick_window.rs` gives the window that shape, so the page above and around the pill gets its clicks, wheel
+    // and hover).
+    out property <length> full-x: (root.width - root.full-w) / 2;
+    out property <length> full-y: root.foot-y - root.full-h;
+    out property <length> full-width: root.full-w;
+    out property <length> full-height: root.full-h;
+    callback submit(string);
+    callback escape();
+    // A click on the bar's window outside the pill (only the corners of the pill's box outside its round ends: the
+    // window's shape is that box).
+    callback dismissed();
+    // A key the field does not take: true when it was one of the app's chords (the main window's key handler).
+    callback key(string, bool, bool, bool, bool) -> bool;
+
+    // The pickers (docs/quick-message.md 2.7; the mockup `2026-12-09-agent-model-picker.html`). The agent's icon
+    // (0 Claude, 1 Codex, 2 Antigravity, 3 the custom agent's letter), its name, the model's name and whether the agent
+    // lists models (else no chip), whether Enter changes the model (the chip is outlined) and whether it restarts the
+    // terminal with another agent (the icon's orange ring and the line under the pill). Set by `quick_picker.rs`.
+    in property <int> agent-icon;
+    in property <string> agent-letter;
+    in property <string> agent-name: "Claude";
+    in property <string> model-name: "Default";
+    in property <bool> has-models;
+    in property <bool> model-changed;
+    in property <bool> pending;
+    // The restart line's words ("Restarts the terminal with Codex", "Restarts Codex with gpt-6.1-sol").
+    in property <string> note-text;
+    in property <[PickRow]> agent-rows;
+    in property <[PickRow]> model-rows;
+    // The row in use in each menu (where the keyboard ring starts).
+    in property <int> agent-on;
+    in property <int> model-on;
+    // The menu open (0 none, 1 the agent's, 2 the model's), the row the keys are on, and whether the keys moved it
+    // (the ring).
+    in-out property <int> menu;
+    in-out property <int> hi;
+    in-out property <bool> kb;
+    callback agent-picked(int);
+    callback model-picked(int);
+    // The line's Undo (or Escape): the agent that runs is the pick again.
+    callback undo();
+    // The menu's box, the restart line's box, and the room the window needs above and below its usual size for them
+    // (logical px in the window), for the window's size and shape.
+    out property <length> menu-x: menu-box.x;
+    out property <length> menu-y: menu-box.y;
+    out property <length> menu-w: root.menu != 0 && root.open ? menu-box.width : 0px;
+    out property <length> menu-h: root.menu != 0 && root.open ? menu-box.height : 0px;
+    out property <length> note-x: note.x;
+    out property <length> note-y: note.y;
+    out property <length> note-w: root.note-on ? note.width : 0px;
+    out property <length> note-h: root.note-on ? note.height : 0px;
+    out property <length> extra-h: (root.menu != 0 && root.open ? root.menu-full-h + 16px : 0px) + (root.note-on ? QuickLook.note-lift : 0px);
+    // Where the e2e clicks (window coordinates): the agent's icon, the chip, the first row of the open menu, and Undo.
+    out property <length> agent-cx: pill.x + agent-btn.x + agent-btn.width / 2;
+    out property <length> agent-cy: pill.y + agent-btn.y + agent-btn.height / 2;
+    out property <length> chip-cx: pill.x + chip.x + chip.width / 2;
+    out property <length> chip-cy: pill.y + chip.y + chip.height / 2;
+    out property <length> row0-cx: menu-box.x + menu-box.width / 2;
+    out property <length> row0-cy: menu-box.y + 4px + QuickLook.row-h / 2 + menu-list.content-y;
+    out property <length> undo-cx: note.x + undo.x + undo.width / 2;
+    out property <length> undo-cy: note.y + note.height / 2;
+    out property <bool> tip-shown: tip.opacity > 0.5;
+    out property <string> tip-text: root.agent-name + "  Alt+A";
+
+    property <bool> note-on: root.pending && root.open && !root.sent;
+    property <[PickRow]> rows: root.menu == 1 ? root.agent-rows : root.model-rows;
+    property <length> menu-full-h: min(root.rows.length, QuickLook.max-rows) * QuickLook.row-h + 8px;
+    property <length> chip-w: min(150px, chip-measure.preferred-width + 34px);
+    chip-measure := Text {
+        visible: false;
+        text: root.model-name;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+    }
+
+    // Opens menu `m` (or closes it when it is open), its row in use under the keys' ring when the keys opened it.
+    function open-menu(m: int, by-key: bool) {
+        if (!root.open) {
+            return;
+        }
+        if (root.menu == m) {
+            root.menu = 0;
+            input.focus();
+            return;
+        }
+        root.menu = m;
+        root.kb = by-key;
+        root.hi = m == 1 ? root.agent-on : root.model-on;
+        menu-list.content-y = 0px;
+        root.show-hi();
+        // The keys stay in the field while a menu is open.
+        input.focus();
+    }
+    // The row under the keys stays in view (a list longer than the menu scrolls).
+    function show-hi() {
+        if (root.hi * QuickLook.row-h < -menu-list.content-y) {
+            menu-list.content-y = -root.hi * QuickLook.row-h;
+        } else if ((root.hi + 1) * QuickLook.row-h > -menu-list.content-y + menu-list.height) {
+            menu-list.content-y = menu-list.height - (root.hi + 1) * QuickLook.row-h;
+        }
+    }
+    function pick-row(i: int) {
+        if (root.menu == 1) {
+            root.agent-picked(i);
+        } else if (root.menu == 2) {
+            root.model-picked(i);
+        }
+        root.menu = 0;
+        root.kb = false;
+        input.focus();
+    }
+
+    // Opens empty, the keys in its field.
+    public function show() {
+        root.text = "";
+        root.scroll = 0px;
+        root.menu = 0;
+        root.kb = false;
+        input.focus();
+    }
+    // Open already: the keys come back to its field; its text stays.
+    public function refocus() {
+        input.focus();
+    }
+
+    // The pinch's parts: the content goes first, the pill narrows to a dot, the dot lights up, then shrinks and fades.
+    property <float> content-out: min(1, root.pinch / 0.3);
+    property <float> narrow: root.pinch < 0.55 ? root.ease-in-out(root.pinch / 0.55) : 1;
+    property <float> lit: max(0, min(1, (root.pinch - 0.4) / 0.2));
+    property <float> vanish: root.pinch < 0.6 ? 0 : (root.pinch - 0.6) / 0.4;
+    pure function ease-in-out(t: float) -> float {
+        return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
+    }
+
+    // A click in the window outside the pill closes it. The window's shape is the pill's box, so only that box's
+    // corners outside the round ends get here; a click on the glow or above the pill goes to the page.
+    TouchArea {
+        enabled: root.open;
+        clicked => {
+            if (root.open) {
+                root.dismissed();
+            }
+        }
+    }
+
+    // The pill's size: its full width (the window is made that wide plus the glow's room), its height from its lines.
+    property <length> full-w: max(QuickLook.h, root.width - 2 * QuickLook.side);
+    property <length> text-h: min(max(QuickLook.line-h, input.preferred-height), QuickLook.line-h * QuickLook.max-lines);
+    property <length> full-h: max(QuickLook.h, root.text-h + 32px);
+    // The open draws a line out from a fifth of the pill's height to its full width, then opens it up from 3 px to
+    // its full height; the pinch narrows it to a dot.
+    property <length> open-w: QuickLook.h * 0.2 + (root.full-w - QuickLook.h * 0.2) * root.o-wide;
+    property <length> open-h: 3px + (root.full-h - 3px) * root.o-tall;
+    property <length> pill-w: root.sent ? root.full-w - (root.full-w - QuickLook.h) * root.narrow : root.open-w;
+    property <length> pill-h: root.sent ? QuickLook.h + (root.full-h - QuickLook.h) * (1 - root.narrow) : root.open-h;
+    property <float> pill-opacity: root.sent ? 1 - root.vanish : 1;
+    // The dot of the pinch: lit as the pill becomes round, then it shrinks and fades. The open has none.
+    property <float> dot-lit: root.sent ? root.lit : 0;
+    property <length> dot-s: QuickLook.h * (1 - root.vanish * 0.9);
+    // Where the pill's middle and foot sit (raised for the restart line under it).
+    property <length> mid-x: root.width / 2;
+    property <length> foot-y: root.height - QuickLook.foot - (root.note-on ? QuickLook.note-lift : 0px);
+
+    // The glow under the pill (Max's pick of 2026-12-11, "Rainbow echo": the ring's colours along the bar, faint on
+    // dark pages and stronger on light ones) is drawn by the window's code under this window's picture
+    // (`quick_glow.rs`): the software renderer draws no blur, and a colour per column and a strength per page need
+    // exact sums. It comes in over the open's second half, and in the pinch it fades with the pill and goes as the
+    // dot lights.
+    out property <float> glow-o: root.sent ? root.pill-opacity * (1 - root.dot-lit) : root.o-glow;
+    pill := Rectangle {
+        width: Px.snap(root.pill-w);
+        height: Px.snap(root.pill-h);
+        x: Px.snap(root.mid-x - self.width / 2);
+        // The pinch keeps its foot; the open opens up about the full pill's middle line.
+        y: root.sent ? Px.snap(root.foot-y - self.height) : Px.snap(root.foot-y - root.full-h / 2 - self.height / 2);
+        opacity: root.pill-opacity;
+        // The grey fill, its round ends half its height while it is less tall than one line.
+        Rectangle {
+            border-radius: min(QuickLook.h / 2, parent.height / 2);
+            background: Theme.side-flat;
+            opacity: root.sent ? 1 : root.o-fill;
+        }
+        // Clicks on the bar stay on it.
+        TouchArea {
+            enabled: root.open;
+        }
+        Ring {
+            width: parent.width;
+            height: parent.height;
+            opacity: root.sent ? 1 : root.o-ring;
+            tl: root.ring-tl;
+            tr: root.ring-tr;
+            br: root.ring-br;
+            bl: root.ring-bl;
+        }
+        // The content: the mark, the field and the send button. It fades in at the end of the open at its full size
+        // about the pill's middle (cut to the pill's width), and squeezes out first in the pinch.
+        content := Rectangle {
+            width: parent.width;
+            height: root.sent ? parent.height : root.full-h;
+            y: root.sent ? 0 : (parent.height - root.full-h) / 2;
+            clip: true;
+            opacity: root.sent ? 1 - root.content-out : root.o-content;
+            // Left: the agent's icon only (Max, 2026-12-09: "only the icon ... and when you open the drop up menu it
+            // shows the names"). A click or Alt+A opens the agent menu.
+            agent-btn := Rectangle {
+                x: Px.snap(10px);
+                y: Px.snap(10px);
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.menu == 1 || agent-ta.has-hover ? Theme.hover-hi : transparent;
+                border-width: root.pending ? 1.5px : 0px;
+                border-color: Theme.accent.with-alpha(0.7);
+                accessible-role: button;
+                accessible-label: "Agent: " + root.agent-name + " (Alt+A)";
+                accessible-action-default => { root.open-menu(1, false); }
+                if root.agent-icon != 3: Image {
+                    x: 7px;
+                    y: 7px;
+                    width: 18px;
+                    height: 18px;
+                    source: root.agent-icon == 0 ? @image-url("quick/agent-claude.svg")
+                        : root.agent-icon == 1 ? @image-url("quick/agent-openai.svg")
+                        : @image-url("quick/agent-agy.svg");
+                }
+                if root.agent-icon == 3: Rectangle {
+                    x: 7px;
+                    y: 7px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 5px;
+                    background: #c2bfb5;
+                    Text {
+                        text: root.agent-letter;
+                        font-family: Theme.font-ui;
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #171717;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                agent-ta := TouchArea {
+                    enabled: root.open;
+                    mouse-cursor: pointer;
+                    clicked => { root.open-menu(1, false); }
+                }
+            }
+            field := Rectangle {
+                x: Px.snap(50px);
+                y: Px.snap((parent.height - root.text-h) / 2);
+                width: max(0px, root.full-w - self.x - 32px - 18px - (root.has-models ? root.chip-w + 6px : 0px));
+                height: root.text-h;
+                clip: true;
+                FocusScope {
+                    capture-key-pressed(event) => {
+                        // Closed: the keys do nothing more here.
+                        if (!root.open) {
+                            return accept;
+                        }
+                        // The pickers' keys (the mockup's): Alt+A the agent menu, Ctrl+M the model menu (AltGr is
+                        // Ctrl+Alt on some layouts, so neither key counts with both held). Ctrl+M arrives as "m", not
+                        // as its control character CR: winit's logical key is not changed by Ctrl (winit 0.30
+                        // `KeyEvent::logical_key`), and Slint's text is that key.
+                        if (event.modifiers.alt && !event.modifiers.control && (event.text == "a" || event.text == "A")) {
+                            root.open-menu(1, true);
+                            return accept;
+                        }
+                        if (event.modifiers.control && !event.modifiers.alt && (event.text == "m" || event.text == "M")) {
+                            if (root.has-models) {
+                                root.open-menu(2, true);
+                            }
+                            return accept;
+                        }
+                        // A menu open: Up, Down, Home and End move, Enter picks, Escape closes the menu (not the bar).
+                        if (root.menu != 0) {
+                            if (event.text == Key.DownArrow || event.text == Key.UpArrow) {
+                                root.kb = true;
+                                root.hi = event.text == Key.DownArrow ? Math.mod(root.hi + 1, root.rows.length)
+                                    : Math.mod(root.hi + root.rows.length - 1, root.rows.length);
+                                root.show-hi();
+                                return accept;
+                            }
+                            if (event.text == Key.Home || event.text == Key.End) {
+                                root.kb = true;
+                                root.hi = event.text == Key.Home ? 0 : root.rows.length - 1;
+                                root.show-hi();
+                                return accept;
+                            }
+                            if (event.text == Key.Return) {
+                                root.pick-row(root.hi);
+                                return accept;
+                            }
+                            if (event.text == Key.Escape) {
+                                root.menu = 0;
+                                return accept;
+                            }
+                        }
+                        // Enter sends; Shift+Enter is a new line (the field takes it). Ctrl+Enter does nothing: it never
+                        // sends (a slip off Ctrl+M must not send the text).
+                        if (event.text == Key.Return && event.modifiers.control) {
+                            return accept;
+                        }
+                        if (event.text == Key.Return && !event.modifiers.shift) {
+                            if (input.text != "") {
+                                root.submit(input.text);
+                            }
+                            return accept;
+                        }
+                        // Escape: a pending agent goes back first (the mockup's Undo), then the bar closes.
+                        if (event.text == Key.Escape) {
+                            if (root.pending) {
+                                root.undo();
+                            } else {
+                                root.escape();
+                            }
+                            return accept;
+                        }
+                        // The app's chords (its own key: it closes the bar; Ctrl+L, Ctrl+T and the rest) go to the
+                        // main window's handler, as from its own widgets.
+                        if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
+                            return accept;
+                        }
+                        reject
+                    }
+                    input := TextInput {
+                        y: root.scroll;
+                        width: field.width;
+                        height: max(field.height, self.preferred-height);
+                        text <=> root.text;
+                        font-family: Theme.font-ui;
+                        font-size: 15px;
+                        color: Theme.text;
+                        selection-background-color: #7a6cff66;
+                        single-line: false;
+                        wrap: word-wrap;
+                        accessible-role: text-input;
+                        accessible-label: "Message " + root.agent-name;
+                        cursor-position-changed(p) => {
+                            // The line with the cursor stays in view (more than 4 lines scroll).
+                            if (p.y + root.scroll < 0px) {
+                                root.scroll = -p.y;
+                            } else if (p.y + QuickLook.line-h + root.scroll > field.height) {
+                                root.scroll = field.height - p.y - QuickLook.line-h;
+                            }
+                        }
+                    }
+                }
+                if input.text == "": Text {
+                    width: parent.width;
+                    height: QuickLook.line-h;
+                    text: "Message " + root.agent-name + "...";
+                    font-family: Theme.font-ui;
+                    font-size: 15px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            // Right, next to send: the model's name as a small chip (Max: "the menu picker on the right side next to
+            // the send button ... simple just list the model names"). A click or Ctrl+M opens the model menu. None
+            // when the agent lists no models.
+            chip := Rectangle {
+                visible: root.has-models;
+                x: send.x - 6px - self.width;
+                y: send.y + 2px;
+                width: root.chip-w;
+                height: 28px;
+                border-radius: 14px;
+                background: root.model-changed ? #7a6cff1f : root.menu == 2 || chip-ta.has-hover ? Theme.hover-hi : #ffffff0a;
+                border-width: 1px;
+                border-color: root.model-changed ? #7a6cff99 : #ffffff12;
+                accessible-role: button;
+                accessible-label: "Model: " + root.model-name + " (Ctrl+M)";
+                accessible-action-default => { root.open-menu(2, false); }
+                chip-text := Text {
+                    x: 11px;
+                    width: parent.width - 11px - 5px - 9px - 9px;
+                    height: parent.height;
+                    text: root.model-name;
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: root.model-changed || root.menu == 2 || chip-ta.has-hover ? Theme.text : Theme.text-soft;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Path {
+                    x: parent.width - 9px - 9px;
+                    y: (parent.height - 9px) / 2;
+                    width: 9px;
+                    height: 9px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M6 15l6-6 6 6";
+                    fill: transparent;
+                    stroke: Theme.text-soft.with-alpha(0.6);
+                    stroke-width: 2.8 * 9px / 24;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                chip-ta := TouchArea {
+                    enabled: root.open && root.has-models;
+                    mouse-cursor: pointer;
+                    clicked => { root.open-menu(2, false); }
+                }
+            }
+            // The send button: grey and dim while the field is empty, the rainbow once there is text.
+            send := Rectangle {
+                x: parent.width - Px.snap(10px) - 32px;
+                y: parent.height - Px.snap((QuickLook.h - 32px) / 2) - 32px;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                property <bool> on: input.text != "";
+                background: self.on ? transparent : Theme.hover;
+                accessible-role: button;
+                accessible-label: "Send";
+                accessible-action-default => { root.submit(input.text); }
+                if send.on: Image {
+                    width: 32px;
+                    height: 32px;
+                    source: @image-url("quick/send-on.svg");
+                }
+                Path {
+                    x: (32px - 16px) / 2 - self.stroke-width / 2;
+                    y: (32px - 16px) / 2 - self.stroke-width / 2;
+                    width: 16px + self.stroke-width;
+                    height: 16px + self.stroke-width;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M12 19V5M6 11l6-6 6 6";
+                    fill: transparent;
+                    stroke: send.on ? #ffffff : Theme.dim;
+                    stroke-width: 2.2 * 16px / 24;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                TouchArea {
+                    enabled: root.open && send.on;
+                    mouse-cursor: pointer;
+                    clicked => { root.submit(input.text); }
+                }
+            }
+        }
+        // The dot the pinch ends in.
+        Image {
+            x: (parent.width - root.dot-s) / 2;
+            y: (parent.height - root.dot-s) / 2;
+            width: root.dot-s;
+            height: root.dot-s;
+            visible: root.dot-lit > 0 && !(root.sent && root.hand-off && root.pinch >= 0.6);
+            opacity: root.dot-lit;
+            source: @image-url("quick/dot.svg");
+        }
+    }
+    // The agent's name and key over its icon, a moment after the pointer comes to it (none while a menu is open).
+    tip := Rectangle {
+        x: pill.x + agent-btn.x + agent-btn.width / 2 - self.width / 2;
+        y: pill.y + agent-btn.y - 8px - self.height;
+        width: tip-row.preferred-width;
+        height: 22px;
+        border-radius: 6px;
+        background: Theme.side-flat;
+        border-width: 1px;
+        border-color: #ffffff12;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000080;
+        opacity: 0;
+        states [
+            on when agent-ta.has-hover && root.menu == 0 && root.open && !root.sent: {
+                opacity: 1;
+                in {
+                    animate opacity { delay: 350ms; duration: 100ms; }
+                }
+                out {
+                    animate opacity { duration: 100ms; }
+                }
+            }
+        ]
+        tip-row := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            alignment: center;
+            Text {
+                text: root.agent-name;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                y: (22px - 16px) / 2;
+                height: 16px;
+                width: key-cap.preferred-width + 8px;
+                border-radius: 4px;
+                background: #ffffff12;
+                key-cap := Text {
+                    text: "Alt+A";
+                    font-family: Theme.font-mono;
+                    font-size: 10.5px;
+                    color: Theme.dim;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // A picker's drop-up menu: names and a check, nothing else (no icons). The agent's opens over its icon on the
+    // left, the model's over the chip and send, right-aligned. A list longer than the menu scrolls.
+    menu-box := Rectangle {
+        visible: root.menu != 0 && root.open;
+        width: QuickLook.menu-w;
+        height: root.menu-full-h;
+        x: root.menu == 1 ? pill.x + agent-btn.x - 2px : pill.x + pill.width - 8px - self.width;
+        y: root.menu == 1 ? pill.y + agent-btn.y - 12px - self.height : pill.y + chip.y - 2px - 12px - self.height;
+        border-radius: 10px;
+        background: Theme.side-flat;
+        border-width: 1px;
+        border-color: #dedacf1a;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #00000099;
+        accessible-role: list;
+        accessible-label: root.menu == 1 ? "Agent" : "Model";
+        // Clicks on the menu stay on it.
+        TouchArea { }
+        menu-list := Flickable {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            content-height: root.rows.length * QuickLook.row-h;
+            for row[i] in root.rows: Rectangle {
+                y: i * QuickLook.row-h;
+                width: parent.width;
+                height: QuickLook.row-h;
+                border-radius: 6px;
+                background: i == root.hi ? Theme.hover-hi : row-ta.has-hover ? Theme.hover : transparent;
+                border-width: root.kb && i == root.hi ? 1px : 0px;
+                border-color: #7a6cff8c;
+                accessible-role: list-item;
+                accessible-label: row.name;
+                accessible-checked: row.on;
+                accessible-action-default => { root.pick-row(i); }
+                Text {
+                    x: 10px;
+                    width: parent.width - 10px - 34px;
+                    height: parent.height;
+                    text: row.name;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    font-weight: row.on ? 600 : 400;
+                    font-italic: row.dim;
+                    color: row.on ? Theme.text : row.dim ? Theme.dim : Theme.text-soft;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if row.on: Path {
+                    x: parent.width - 10px - 14px;
+                    y: (parent.height - 14px) / 2;
+                    width: 14px;
+                    height: 14px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M5 12.5l4.5 4.5L19 7.5";
+                    fill: transparent;
+                    stroke: Theme.accent;
+                    stroke-width: 2.6 * 14px / 24;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                row-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.pick-row(i); }
+                }
+            }
+        }
+    }
+
+    // Under the pill after another agent is picked: what Enter will do, with Undo.
+    note := Rectangle {
+        visible: root.note-on;
+        x: root.mid-x - self.width / 2;
+        y: pill.y + pill.height + 8px;
+        width: note-row.preferred-width;
+        height: 22px;
+        border-radius: 11px;
+        background: #1b1b1af0;
+        border-width: 1px;
+        border-color: #ffffff10;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000059;
+        // Clicks on the line stay on it.
+        TouchArea { }
+        note-row := HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            spacing: 7px;
+            alignment: center;
+            Rectangle {
+                y: (22px - 6px) / 2;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+            Text {
+                text: root.note-text;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.text-soft;
+                vertical-alignment: center;
+            }
+            undo := Rectangle {
+                width: undo-text.preferred-width + 4px;
+                undo-text := Text {
+                    x: 4px;
+                    height: parent.height;
+                    text: "Undo";
+                    font-family: Theme.font-ui;
+                    font-size: 11.5px;
+                    color: undo-ta.has-hover ? Theme.text : Theme.dim;
+                    vertical-alignment: center;
+                }
+                // Underlined on hover.
+                Rectangle {
+                    x: 4px;
+                    y: parent.height / 2 + 7px;
+                    width: undo-text.preferred-width;
+                    height: 1px;
+                    background: Theme.text;
+                    visible: undo-ta.has-hover;
+                }
+                accessible-role: button;
+                accessible-label: "Undo";
+                accessible-action-default => { root.undo(); }
+                undo-ta := TouchArea {
+                    enabled: root.note-on;
+                    mouse-cursor: pointer;
+                    clicked => { root.undo(); }
+                }
+            }
+        }
+    }
+
+    // "Queued": under the dot, while the AI finishes its turn first.
+    if root.sent && root.label != "": Text {
+        x: root.mid-x - 60px;
+        y: root.foot-y - QuickLook.h / 2 + 34px;
+        width: 120px;
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #b9a8ff;
+        horizontal-alignment: center;
+        opacity: root.said < 0.25 ? root.said / 0.25 : root.said < 0.75 ? 1 : (1 - root.said) / 0.25;
+    }
+    // How far the field's text is scrolled up (more than 4 lines).
+    property <length> scroll: 0px;
+}
+
+// The bar's own window: borderless, see-through (its pixels go to Windows with their alpha), owned by the main window
+// and placed over the page area's foot. Its size is the pill's full width plus the glow's room, by the pill's tallest
+// (4 lines) plus the room above it and the foot below.
+export component QuickWindow inherits Window {
+    title: "Flare Browser quick message";
+    no-frame: true;
+    background: transparent;
+    default-font-family: Theme.font-ui;
+    in property <bool> open;
+    in property <bool> sent;
+    in property <bool> hand-off;
+    in property <string> label;
+    in-out property <string> text <=> bar.text;
+    in property <float> o-wide;
+    in property <float> o-tall;
+    in property <float> o-fill;
+    in property <float> o-ring;
+    in property <float> o-content;
+    in property <float> o-glow;
+    in property <image> ring-tl;
+    in property <image> ring-tr;
+    in property <image> ring-br;
+    in property <image> ring-bl;
+    in property <float> pinch;
+    in property <float> said;
+    out property <bool> focused: bar.input-has-focus;
+    // How strong the glow under the pill is now (0 to 1; `quick_glow.rs` draws it).
+    out property <float> glow-o: bar.glow-o;
+    out property <length> box-x: bar.box-x;
+    out property <length> box-y: bar.box-y;
+    out property <length> box-w: bar.box-w;
+    out property <length> box-h: bar.box-h;
+    out property <length> full-x: bar.full-x;
+    out property <length> full-y: bar.full-y;
+    out property <length> full-w: bar.full-width;
+    out property <length> full-h: bar.full-height;
+    // The pill's round ends' size (its height on one line).
+    out property <length> round: QuickLook.h;
+    // The window's height (logical px): the room above the pill, the pill at 4 lines, the foot below it. Its width is
+    // the pill's full width plus the glow's room on each side (`side`), set by the window's code.
+    out property <length> tallest: QuickLook.top + QuickLook.line-h * QuickLook.max-lines + 32px + QuickLook.foot;
+    out property <length> side: QuickLook.side;
+    out property <length> max-w: QuickLook.max-w;
+    out property <float> scale: 1px / 1phx;
+    changed scale => { Px.scale = root.scale; }
+    init => { Px.scale = root.scale; }
+    callback submit(string);
+    callback escape();
+    callback dismissed();
+    callback key(string, bool, bool, bool, bool) -> bool;
+    public function show-bar() { bar.show(); }
+    public function refocus() { bar.refocus(); }
+    // The pickers (see `QuickBar`).
+    in property <int> agent-icon;
+    in property <string> agent-letter;
+    in property <string> agent-name: "Claude";
+    in property <string> model-name: "Default";
+    in property <bool> has-models;
+    in property <bool> model-changed;
+    in property <bool> pending;
+    // The restart line's words ("Restarts the terminal with Codex", "Restarts Codex with gpt-6.1-sol").
+    in property <string> note-text;
+    in property <[PickRow]> agent-rows;
+    in property <[PickRow]> model-rows;
+    in property <int> agent-on;
+    in property <int> model-on;
+    in-out property <int> menu;
+    in-out property <int> hi;
+    in-out property <bool> kb;
+    callback agent-picked(int);
+    callback model-picked(int);
+    callback undo();
+    // The open menu changed (the window grows for it, and its shape takes it in).
+    callback menu-changed(int);
+    changed menu => { root.menu-changed(root.menu); }
+    out property <length> menu-x: bar.menu-x;
+    out property <length> menu-y: bar.menu-y;
+    out property <length> menu-w: bar.menu-w;
+    out property <length> menu-h: bar.menu-h;
+    out property <length> note-x: bar.note-x;
+    out property <length> note-y: bar.note-y;
+    out property <length> note-w: bar.note-w;
+    out property <length> note-h: bar.note-h;
+    out property <length> extra-h: bar.extra-h;
+    out property <length> agent-cx: bar.agent-cx;
+    out property <length> agent-cy: bar.agent-cy;
+    out property <length> chip-cx: bar.chip-cx;
+    out property <length> chip-cy: bar.chip-cy;
+    out property <length> row0-cx: bar.row0-cx;
+    out property <length> row0-cy: bar.row0-cy;
+    out property <length> undo-cx: bar.undo-cx;
+    out property <length> undo-cy: bar.undo-cy;
+    out property <bool> tip-shown: bar.tip-shown;
+    out property <string> tip-text: bar.tip-text;
+    out property <length> row-h: QuickLook.row-h;
+
+    bar := QuickBar {
+        agent-icon: root.agent-icon;
+        agent-letter: root.agent-letter;
+        agent-name: root.agent-name;
+        model-name: root.model-name;
+        has-models: root.has-models;
+        model-changed: root.model-changed;
+        pending: root.pending;
+        note-text: root.note-text;
+        agent-rows: root.agent-rows;
+        model-rows: root.model-rows;
+        agent-on: root.agent-on;
+        model-on: root.model-on;
+        menu <=> root.menu;
+        hi <=> root.hi;
+        kb <=> root.kb;
+        agent-picked(i) => { root.agent-picked(i); }
+        model-picked(i) => { root.model-picked(i); }
+        undo => { root.undo(); }
+        width: root.width;
+        height: root.height;
+        open: root.open;
+        sent: root.sent;
+        hand-off: root.hand-off;
+        label: root.label;
+        o-wide: root.o-wide;
+        o-tall: root.o-tall;
+        o-fill: root.o-fill;
+        o-ring: root.o-ring;
+        o-content: root.o-content;
+        o-glow: root.o-glow;
+        ring-tl: root.ring-tl;
+        ring-tr: root.ring-tr;
+        ring-br: root.ring-br;
+        ring-bl: root.ring-bl;
+        pinch: root.pinch;
+        said: root.said;
+        submit(t) => { root.submit(t); }
+        escape => { root.escape(); }
+        dismissed => { root.dismissed(); }
+        key(t, c, s, a, r) => { return root.key(t, c, s, a, r); }
+    }
+}

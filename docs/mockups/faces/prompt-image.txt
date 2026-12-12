@@ -1,0 +1,8 @@
+Use your imagegen skill (gpt-image-2) to make TWO images and save them in the current folder as faces-pixel.png and faces-smooth.png. Do not change any other file.
+
+Both images: a 5 by 1 row of app icons on a flat dark background (#1c1c1b), each icon about 200 px, with a small light-gray label under each: happy, thinking, unsure, sad, upset. They are tiny status badges (shown at 26 px) in the corner of a notification card in a dark desktop browser UI, so they must read at very small sizes: bold simple shapes, strong contrast, no tiny details, no text inside the icons.
+Colors per mood: happy green #6fd391, thinking purple #a98bff, unsure amber #f0b43c, sad blue #7fa6ec, upset red-orange #ff6a4d. Features in a very dark tint of the same hue.
+
+faces-pixel.png: each icon is a rounded square tile in the mood color with a crisp, charming pixel-art face (a polished 12x12 to 16x16 sprite), expressive eyes and mouth, eyebrows where they help (thinking: eyes looking up to one side; unsure: a crooked mouth and one raised brow; upset: angry slanted brows). Clean pixel edges, a subtle top highlight on the tile.
+faces-smooth.png: the same five moods as smooth, modern vector-style faces on rounded square tiles (squircles), a soft gentle gradient on each tile, simple friendly features, like a premium app's own emoji set. Not the yellow default emoji look.
+When done, print the two file paths.

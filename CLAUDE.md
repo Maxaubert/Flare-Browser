@@ -45,6 +45,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Brave's `dist/resources.json` (checked 2026-12-05) holds 34 Brave-only resources (consent rejecters, YouTube
   fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
+- Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
+  `shell.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 signature check and unpack, staged install, the
   `extensions.json` list, the store fetch). No engine. App side (PR 9): `crates/fb/src/extensions.rs` (the list
@@ -68,6 +70,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   types inline. It is an overlay (still, view hidden), fades out over the still and goes live at `finish_omni`.
   `Motion.reduce` follows Windows' "Animation effects" (not under `--e2e`). The parked e2e window draws only on a
   `snapshot`, so the e2e takes shots until an animation ends.
+- The centered bar opens on the recent pages and bookmarks (`Library::recent`, a `Read::History` with no text; e2e
+  `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
@@ -81,6 +85,23 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   environment), all copied from Flare with the agent, remote and macOS parts cut. App side: `crates/fb/src/term.rs` (tabs,
   keys, painter frames), `term_glue.rs` (Ctrl+`, dock, detached window, splitter), `dock.rs` (the layout maths),
   `ui/term.slint`. Nothing starts before the first Ctrl+`. The dock is saved in `<profile>\settings.json`.
+- Quick message (PR 36, [docs/quick-message.md](docs/quick-message.md)): Ctrl+Space bar `ui/quick.slint` +
+  `quick_glue.rs`, in its own window over the live page `quick_window.rs` (gates in `quick_send.rs`, sends via `Panel::send_text`; a tab is live only while the helper MCP
+  server that sent `session` from it runs, never on bracketed paste alone); the send dot after Enter `quick_dot.rs` (drawn
+  in Rust, its own pointer-through window); corner card `card_glue.rs`, `ui/card.slint`;
+  `show_card` and the hooks in `helper.rs`. A hidden panel writes the e2e state through `Panel::state_key`. e2e
+  `quick-bar`, `quick-send` (a Node stand-in for the AI tool), `quick-card`, `quick-card-click` (no close button, no time:
+  a click on it or the main window; links open in the front tab, `card_body.rs`). Its key is settable (`quick_prefs.rs`,
+  `quick_key_glue.rs`) and registered with Windows only while the window is in front and the terminal does not have
+  the keys (`fb_win::front_key`; `changed term-focused` in `app.slint` re-syncs it; never under `--e2e`); e2e
+  `settings-quick-key`, `quick-page-keys` (hidden desktop). Its unit test registers Ctrl+Alt+Shift+F24 on a
+  message-only window, never Ctrl+Space (a hot key is session-wide). Agent and model pickers (quick-message.md 2.7):
+  `quick_agent.rs` (pure), `quick_picker.rs`; hookless agents are live while the process `Panel::watch_agents` found for them runs
+  and get texts only once settled (`term::AGENT_SETTLE`, `quick_send::START_PROMPTS`); a restart keeps the old tab until
+  the new agent took the text (`quick_glue::Restart`); never hold an emulator lock across a second `emu()`; under
+  `--e2e` only stand-ins start (`quick-agent-cmd`, the custom agent's command) and no model list is read; e2e `quick-pick`.
+  Its glow is drawn in Rust under the snapshot (`quick_glow.rs`, page colour `quick_tone.rs`, e2e `quick-glow`, `quick-flicker`: never a clipped or scaled capture, it flashes the page; `quick-tone-cost`). With
+  HDR on, DWM blends layered windows in linear light: translucent pixels look stronger on dark pages (`fb_win::advanced_color`, 2.2).
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
 - Tab sleeping (PR 10, spec 10.1): `fb-tabs/src/sleep.rs` is the policy (idle clocks, never-sleep guards), driven from
