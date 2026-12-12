@@ -20,9 +20,9 @@
 //!   scale before an open; an open whose window has another scale than the main window's waits for its
 //!   `ScaleFactorChanged` (at most [`SCALE_WAIT`]). Minimised with the main window, both its windows hide.
 //! - Its motions are stepped here (each step a new snapshot), so a frame reaches the screen exactly when it is made:
-//!   it opens by a dot that expands to the pill ([`open_look`], 200 ms, ease-out), a cancel plays that backward
-//!   (160 ms), a send pinches to a dot (360 ms, "Queued" under it for 1 s). Without Windows' animation effects
-//!   (`Motion.reduce`) it shows and goes at once.
+//!   it opens as "Slit" ([`open_look`], 260 ms: a thin rainbow line draws out to the pill's width, then opens up to
+//!   its height), a cancel plays that backward (180 ms), a send pinches to a dot (360 ms, "Queued" under it for 1 s).
+//!   Without Windows' animation effects (`Motion.reduce`) it shows and goes at once.
 //! - The field takes the keys: the window is activated (its owner, the main window, stays the app in front for the
 //!   quick key, `fb_win::front_key::install_companion`). The keys come back to the page when it closes. A click
 //!   outside it (the page, the window's chrome) closes it; the keys leaving it with no click (a page's script taking
@@ -55,10 +55,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::term_glue::hwnd_of_window;
 use crate::{Ctl, QuickWindow, shell, with_ctl};
 
-/// How long the open takes (a dot expanding to the pill), a cancel (the same backward) and a send's pinch (its
-/// 360 ms motion; with "Queued" under the dot, the label's 1 s beat).
-pub const OPEN_FOR: Duration = Duration::from_millis(200);
-pub const CANCEL_FOR: Duration = Duration::from_millis(160);
+/// How long the open takes ("Slit", Max's pick of 2026-12-12: "4. Slit260 ms open, 180 ms close"), a cancel (the
+/// same backward) and a send's pinch (its 360 ms motion; with "Queued" under the dot, the label's 1 s beat).
+pub const OPEN_FOR: Duration = Duration::from_millis(260);
+pub const CANCEL_FOR: Duration = Duration::from_millis(180);
 pub const PINCH_FOR: Duration = Duration::from_millis(360);
 pub const SAID_FOR: Duration = Duration::from_millis(1000);
 /// How often a motion is stepped.
@@ -110,57 +110,52 @@ pub(crate) fn take_quick_next() -> bool {
 /// inactive, off every screen).
 static QUICK_BORN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// How far the open has come, as `QuickBar` draws it: the pill's share of its full width (0: still a dot), the dot's
-/// size (a share of the pill's height) and its light, the pill's opacity and its content's.
+/// How far the open has come, as `QuickBar` draws it ("Slit", Max's pick of 2026-12-12): the pill's share of its way
+/// from a short line (a fifth of its height) to its full width, its share of the way from 3 px to its full height,
+/// the fill's opacity, the rainbow ring's, the content's and the glow's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub wide: f32,
-    pub dot: f32,
-    pub lit: f32,
-    pub alpha: f32,
+    pub tall: f32,
+    pub fill: f32,
+    pub ring: f32,
     pub content: f32,
+    pub glow: f32,
 }
 
 fn ease_out(x: f32) -> f32 {
     1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)
 }
 
+fn ease_in_out(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    if x < 0.5 {
+        4.0 * x * x * x
+    } else {
+        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
+    }
+}
+
 fn share(t: f32, from: f32, span: f32) -> f32 {
     ((t - from) / span).clamp(0.0, 1.0)
 }
 
-/// The bar `t` (0 to 1) into its open, the reverse of the pinch: a small lit dot grows to the pill's height in the
-/// first 30 % (ease-out), the pill comes in behind it and widens from the dot to its full width from 25 % on
-/// (ease-out cubic) as the dot goes out, and the field, its caret and the send button fade in over the last 30 %.
-/// The first frame is already seen (the dot at 45 % of its size, lit at 60 %). A cancel steps the same look back
-/// (`closing`): there the dot fades out with the last 30 % too, so the last frame shows nothing.
-pub fn open_look(t: f32, closing: bool) -> Look {
+/// The bar `t` (0 to 1) into its open, "Slit" (docs/mockups/2026-12-12-quick-open-motion.html, variant 4): it opens
+/// like an eye. A thin rainbow line, the bar's own edge, comes in over the first 12 % and draws out from a fifth of
+/// the pill's height to its full width over the first half (ease-out cubic); from 38 % it opens up from 3 px to its
+/// full height (ease-in-out cubic) about its middle line. The grey fill comes in from 35 % (over 30 %), the glow from
+/// 50 %, and the field, its caret and the send button over the last 30 %. There is no dot. A cancel plays the same
+/// look backward, so a reopen during a cancel goes on from where it is.
+pub fn open_look(t: f32) -> Look {
     let t = t.clamp(0.0, 1.0);
-    let dot_in = ease_out(t / 0.3);
-    let lit_from = if closing {
-        share(t, 0.0, 0.3)
-    } else {
-        0.6 + 0.4 * dot_in
-    };
     Look {
-        wide: ease_out(share(t, 0.25, 0.75)),
-        dot: 0.45 + 0.55 * dot_in,
-        lit: lit_from * (1.0 - share(t, 0.3, 0.25)),
-        alpha: share(t, 0.12, 0.2),
+        wide: ease_out(share(t, 0.0, 0.5)),
+        tall: ease_in_out(share(t, 0.38, 0.62)),
+        fill: share(t, 0.35, 0.3),
+        ring: share(t, 0.0, 0.12),
         content: share(t, 0.7, 0.3),
+        glow: share(t, 0.5, 0.5),
     }
-}
-
-/// The dot's light `t` into an open that began as a reopen from a cancel at `from`. Below 30 % the cancel drew the
-/// closing curve's light (lower than the open's), so the open's light is blended in from there up to 30 %: the dot
-/// does not flash for a frame.
-pub fn reopen_lit(t: f32, from: f32) -> f32 {
-    let open = open_look(t, false).lit;
-    if from >= 0.3 {
-        return open;
-    }
-    let closing = open_look(t, true).lit;
-    closing + (open - closing) * share(t, from, 0.3 - from)
 }
 
 /// The take-backs that count before this one: from 0 again once the last one was [`TAKE_BACK_QUIET`] ago or more.
@@ -304,8 +299,8 @@ pub struct QuickWin {
     pub(crate) tucked: bool,
     /// When the field last took the keys back.
     last_take: Option<Instant>,
-    /// This open began as a reopen from a cancel this far into it (the dot's light is blended, [`reopen_lit`]).
-    reopen_from: Option<f32>,
+    /// The ring's corners while the pill is less tall than one line (`quick_ring.rs`).
+    corners: crate::quick_ring::Corners,
     /// The page's colour under the bar (`quick_tone.rs`) and the glow's table of colours (`quick_glow.rs`).
     pub(crate) tone: crate::quick_tone::Tone,
     glow_table: crate::quick_glow::Table,
@@ -352,7 +347,7 @@ impl QuickWin {
             page_seen: None,
             tucked: false,
             last_take: None,
-            reopen_from: None,
+            corners: crate::quick_ring::Corners::default(),
             tone: crate::quick_tone::Tone::new(),
             glow_table: crate::quick_glow::Table::default(),
         }
@@ -677,23 +672,32 @@ impl Ctl {
     }
 
     /// The window's shape: the pill's full box, with the open picker menu and the restart line under the pill (`on`),
-    /// or nothing (it takes no pointer while it goes). Set only on a change; the system owns the region once set.
+    /// or nothing (it takes no pointer while it goes). While it opens, the pill's box as drawn in this step (from a
+    /// 3 px line), so a click beside the line reaches the page. Set only on a change; the system owns the region once
+    /// set.
     fn shape_quick_window(&mut self, on: bool) {
         let (Some(h), Some(w)) = (self.qwin.hwnd, self.qwin.window.as_ref()) else {
             return;
         };
         let scale = w.window().scale_factor();
         let want: Vec<RoundBox> = if on {
-            let mut parts = vec![shape_of(
+            let pill = if matches!(self.qwin.motion, Motion::Opening(_)) {
                 (
-                    w.get_full_x(),
-                    w.get_full_y(),
-                    w.get_full_w(),
-                    w.get_full_h(),
-                ),
-                w.get_round(),
-                scale,
-            )];
+                    (w.get_box_x(), w.get_box_y(), w.get_box_w(), w.get_box_h()),
+                    w.get_round().min(w.get_box_h()),
+                )
+            } else {
+                (
+                    (
+                        w.get_full_x(),
+                        w.get_full_y(),
+                        w.get_full_w(),
+                        w.get_full_h(),
+                    ),
+                    w.get_round(),
+                )
+            };
+            let mut parts = vec![shape_of(pill.0, pill.1, scale)];
             for (b, round) in [
                 (
                     (
@@ -886,17 +890,24 @@ impl Ctl {
     /// Sets the open's look `t` (0 to 1) into the window (a cancel steps it back).
     fn set_look(&mut self, t: f32) {
         self.qwin.t = t;
-        let closing = matches!(self.qwin.motion, Motion::Cancel { .. });
-        let mut l = open_look(t, closing);
-        if let (Motion::Opening(_), Some(from)) = (self.qwin.motion, self.qwin.reopen_from) {
-            l.lit = reopen_lit(t, from);
-        }
-        if let Some(w) = self.qwin.window.as_ref() {
-            w.set_o_wide(l.wide);
-            w.set_o_dot(l.dot);
-            w.set_o_lit(l.lit);
-            w.set_o_alpha(l.alpha);
-            w.set_o_content(l.content);
+        let l = open_look(t);
+        let Some(w) = self.qwin.window.as_ref() else {
+            return;
+        };
+        w.set_o_wide(l.wide);
+        w.set_o_tall(l.tall);
+        w.set_o_fill(l.fill);
+        w.set_o_ring(l.ring);
+        w.set_o_content(l.content);
+        w.set_o_glow(l.glow);
+        // Less tall than one line: the ring's corners at this radius, with their 1.5 px stroke (`quick_ring.rs`).
+        let r = (w.get_box_h() / 2.0).min(crate::quick_ring::FULL);
+        let (corners, made) = self.qwin.corners.at(r, w.window().scale_factor());
+        if let (Some([tl, tr, br, bl]), true) = (corners, made) {
+            w.set_ring_tl(tl);
+            w.set_ring_tr(tr);
+            w.set_ring_br(br);
+            w.set_ring_bl(bl);
         }
     }
 
@@ -1066,7 +1077,6 @@ impl Ctl {
                 }
                 _ => 0.0,
             };
-            self.qwin.reopen_from = (from > 0.0).then_some(from);
             // Not shown yet and not ready (its HWND still to be styled: a key in the first second; or another scale
             // than the main window's): it shows once it is, with its whole motion.
             if !self.qwin.shown && (self.qwin.hwnd.is_none() || !self.quick_scales_match()) {
@@ -1086,7 +1096,7 @@ impl Ctl {
         self.quick_window_keys();
     }
 
-    /// The open's motion starts `from` (0: a dot; more: a reopen from how far a cancel had come) and its first frame
+    /// The open's motion starts `from` (0: a line; more: a reopen from how far a cancel had come, the same look) and its first frame
     /// goes to the screen now. Without Windows' animation effects it shows fully open at once.
     fn begin_open(&mut self, from: f32) {
         let moves = self
@@ -1202,7 +1212,8 @@ impl Ctl {
                 if t >= 1.0 {
                     self.qwin.motion = Motion::Still;
                     self.qwin.motion_timer.stop();
-                    self.qwin.reopen_from = None;
+                    // The whole pill's box takes the pointer now (it followed the drawn box while it opened).
+                    self.shape_quick_window(true);
                     // Only an open that was seen counts as one.
                     if self.qwin.shown {
                         self.quick.stamps.mark("open", now);
@@ -1710,6 +1721,31 @@ impl Ctl {
         })
     }
 
+    /// [`Self::quick_snapshot`], with the open's look `at` this far into it (the bar open and still) for this shot
+    /// only: the frames of the open as e2e pictures (docs/screenshots/quick). The pill's box is in the answer.
+    pub(crate) fn quick_snapshot_at(
+        &mut self,
+        path: &std::path::Path,
+        seen: Option<&std::path::Path>,
+        at: Option<f32>,
+    ) -> serde_json::Value {
+        let held = at.filter(|_| self.qwin.shown && self.qwin.motion == Motion::Still);
+        if let Some(t) = held {
+            self.set_look(t);
+        }
+        let mut v = self.quick_snapshot(path, seen);
+        if let Some(w) = self.qwin.window.as_ref() {
+            v["box"] =
+                serde_json::json!([w.get_box_x(), w.get_box_y(), w.get_box_w(), w.get_box_h()]);
+            v["glow_o"] = serde_json::json!(w.get_glow_o());
+        }
+        v["at"] = serde_json::json!(held);
+        if held.is_some() {
+            self.set_look(1.0);
+        }
+        v
+    }
+
     /// The bar's window as it goes to the screen (Slint's picture with the glow under it), written as a PNG with its
     /// alpha (e2e), with what its alpha says: the window's corner is see-through and the pill's middle is not. With
     /// `seen`, also the picture as the screen shows it over the page's colour (blended as the screen blends), and how
@@ -1920,63 +1956,72 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_open_expands_a_dot_into_the_pill() {
-        let first = open_look(0.0, false);
-        // The first frame is already seen: a small lit dot, no pill yet.
-        assert!(first.lit >= 0.6 && first.dot < 0.5 && first.alpha == 0.0);
-        assert_eq!((first.wide, first.content), (0.0, 0.0));
-        // The dot grows first, then the pill widens from it as the dot goes out; the text comes last.
-        let early = open_look(0.3, false);
-        assert!((early.dot - 1.0).abs() < 1e-4 && early.alpha > 0.9 && early.wide < 0.2);
-        let mid = open_look(0.6, false);
-        assert!(mid.lit == 0.0 && mid.wide > 0.6 && mid.content == 0.0);
-        let end = open_look(1.0, false);
+    fn the_open_is_a_slit_that_draws_out_then_opens_up() {
+        // The first frame: a line at its shortest, 3 px tall, nothing seen yet (the ring comes in over 12 %).
+        let first = open_look(0.0);
         assert_eq!(
-            end,
+            first,
             Look {
-                wide: 1.0,
-                dot: 1.0,
-                lit: 0.0,
-                alpha: 1.0,
-                content: 1.0
+                wide: 0.0,
+                tall: 0.0,
+                fill: 0.0,
+                ring: 0.0,
+                content: 0.0,
+                glow: 0.0
             }
         );
-        // Each part only grows as the open goes on (ease-out: most of the widening early).
-        let mut last = open_look(0.0, false);
-        for i in 1..=50 {
-            let l = open_look(i as f32 / 50.0, false);
-            assert!(l.wide >= last.wide && l.dot >= last.dot && l.alpha >= last.alpha);
-            assert!(l.content >= last.content);
+        // At 10 %: a thin rainbow line (the bar's own edge) drawing out, no fill, no glow.
+        let line = open_look(0.1);
+        assert!(line.ring > 0.8 && line.wide > 0.4 && line.tall == 0.0 && line.fill == 0.0);
+        assert_eq!((line.content, line.glow), (0.0, 0.0));
+        // At 38 % it is full width (nearly) and only starts to open up; the grey fill is coming in.
+        let wide = open_look(0.38);
+        assert!(wide.wide > 0.97 && wide.tall == 0.0 && wide.fill > 0.0 && wide.ring == 1.0);
+        // At half way: full width, the height opening, still no glow or text.
+        let half = open_look(0.5);
+        assert!(half.wide == 1.0 && half.tall > 0.0 && half.tall < 0.1);
+        assert_eq!((half.content, half.glow), (0.0, 0.0));
+        assert_eq!(
+            open_look(1.0),
+            Look {
+                wide: 1.0,
+                tall: 1.0,
+                fill: 1.0,
+                ring: 1.0,
+                content: 1.0,
+                glow: 1.0
+            }
+        );
+        // Each part only grows as the open goes on; the width moves most early (ease-out).
+        let mut last = first;
+        for i in 1..=100 {
+            let l = open_look(i as f32 / 100.0);
+            assert!(l.wide >= last.wide && l.tall >= last.tall && l.fill >= last.fill);
+            assert!(l.ring >= last.ring && l.content >= last.content && l.glow >= last.glow);
             last = l;
         }
-        assert!(open_look(0.25 + 0.75 / 2.0, false).wide > 0.8);
+        assert!(open_look(0.25).wide > 0.85);
     }
 
     #[test]
-    fn a_cancel_plays_the_open_backward_to_nothing() {
-        // Backward, the last frame shows nothing (no dot left over).
-        let gone = open_look(0.0, true);
-        assert_eq!((gone.lit, gone.alpha, gone.content), (0.0, 0.0, 0.0));
-        // Most of the way back it looks as the open did.
-        assert_eq!(open_look(0.8, true), open_look(0.8, false));
-        assert!(open_look(0.15, true).lit < open_look(0.15, false).lit);
-    }
-
-    #[test]
-    fn a_reopen_from_a_cancel_does_not_flash_the_dot() {
-        // Reopened at 10 %: the first step draws the light the cancel drew, then the open's by 30 %.
-        let from = 0.1;
-        assert!((reopen_lit(from, from) - open_look(from, true).lit).abs() < 1e-5);
-        assert!(reopen_lit(from, from) < open_look(from, false).lit);
-        assert!((reopen_lit(0.3, from) - open_look(0.3, false).lit).abs() < 1e-5);
-        assert_eq!(reopen_lit(0.7, from), open_look(0.7, false).lit);
-        // From past 30 % the two curves agree: nothing to blend.
-        assert_eq!(reopen_lit(0.5, 0.4), open_look(0.5, false).lit);
-        let mut last = reopen_lit(from, from);
-        for i in 0..=20 {
-            let l = reopen_lit(from + (0.3 - from) * i as f32 / 20.0, from);
-            assert!(l >= last - 1e-5, "the light only grows up to 30 %");
-            last = l;
+    fn a_cancel_plays_the_open_backward_and_a_reopen_goes_on_from_there() {
+        // One look for both ways (`open_look` takes no direction): a reopen during a cancel at 0.3 draws the frame
+        // the cancel drew there and goes on from it, so there is no jump either way.
+        // Backward, the last frame shows nothing.
+        let gone = open_look(0.0);
+        assert_eq!(
+            (gone.ring, gone.fill, gone.content, gone.glow),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+        // Small steps move the look a little: no frame jumps (the 16 ms step is 6 % of the open, 9 % of the cancel).
+        // The bounds are the curves' steepest parts: the ring's fade in (12 %), the width's ease-out start and the
+        // height's ease-in-out middle.
+        let step = 16.0 / 180.0;
+        let mut t = 0.0;
+        while t < 1.0 {
+            let (a, b) = (open_look(t), open_look((t + step).min(1.0)));
+            assert!(b.ring - a.ring <= 0.8 && b.wide - a.wide <= 0.6 && b.tall - a.tall <= 0.45);
+            t += step;
         }
     }
 
@@ -2043,7 +2088,7 @@ mod tests {
     #[test]
     fn a_motion_s_progress_is_clamped() {
         assert_eq!(progress(Duration::ZERO, OPEN_FOR), 0.0);
-        assert_eq!(progress(Duration::from_millis(100), OPEN_FOR), 0.5);
+        assert_eq!(progress(Duration::from_millis(130), OPEN_FOR), 0.5);
         assert_eq!(progress(Duration::from_secs(1), OPEN_FOR), 1.0);
     }
 
@@ -2060,6 +2105,11 @@ mod tests {
 
     /// The bar fully open, 600 logical px wide, drawn at `scale` with no screen.
     fn headless_bar(scale: f32) -> QuickWin {
+        headless_bar_at(scale, 1.0)
+    }
+
+    /// The bar `t` into its open, 600 logical px wide, drawn at `scale` with no screen.
+    fn headless_bar_at(scale: f32, t: f32) -> QuickWin {
         // Once per test thread; a second call on the same thread fails harmlessly and keeps the first.
         let _ = slint::platform::set_platform(Box::new(Headless));
         let w = QuickWindow::new().expect("the bar's window");
@@ -2068,18 +2118,113 @@ mod tests {
                 scale_factor: scale,
             });
         w.set_open(true);
-        w.set_o_wide(1.0);
-        w.set_o_dot(1.0);
-        w.set_o_lit(0.0);
-        w.set_o_alpha(1.0);
-        w.set_o_content(1.0);
         let size = (600.0 * scale, w.get_tallest() * scale);
         w.window()
             .set_size(slint::PhysicalSize::new(size.0 as u32, size.1 as u32));
         w.show().expect("shown");
         let mut q = QuickWin::new();
+        let l = open_look(t);
+        w.set_o_wide(l.wide);
+        w.set_o_tall(l.tall);
+        w.set_o_fill(l.fill);
+        w.set_o_ring(l.ring);
+        w.set_o_content(l.content);
+        w.set_o_glow(l.glow);
+        let r = (w.get_box_h() / 2.0).min(crate::quick_ring::FULL);
+        if let (Some([tl, tr, br, bl]), _) = q.corners.at(r, scale) {
+            w.set_ring_tl(tl);
+            w.set_ring_tr(tr);
+            w.set_ring_br(br);
+            w.set_ring_bl(bl);
+        }
         q.window = Some(w);
         q
+    }
+
+    /// Straight RGBA of the bar's snapshot, its width and the pill's box in device px (x, y, w, h).
+    fn shot_of(q: &QuickWin, scale: f32) -> (Vec<u8>, usize, [usize; 4]) {
+        let w = q.window.as_ref().expect("a window");
+        let shot = w.window().take_snapshot().expect("a snapshot");
+        let b = [w.get_box_x(), w.get_box_y(), w.get_box_w(), w.get_box_h()]
+            .map(|v| (v * scale).round() as usize);
+        (shot.as_bytes().to_vec(), shot.width() as usize, b)
+    }
+
+    /// Max, 2026-12-12: "the blue dot appears super quick then disappears and doesn't flow well with the bar". The
+    /// open's early frames are a clean thin rainbow line: every device row of the pill's box is drawn along its middle
+    /// (no see-through row between the ring's two 1.5 px strips), its round ends are drawn, nothing is drawn beside
+    /// it, and no frame has the old blue dot (a light violet-white middle).
+    #[test]
+    fn the_open_starts_as_a_clean_thin_line_with_no_dot() {
+        for scale in [1.0, 1.5, 2.25] {
+            for t in [0.05, 0.1, 0.2, 0.3] {
+                let q = headless_bar_at(scale, t);
+                let (px, sw, [bx, by, bw, bh]) = shot_of(&q, scale);
+                let a = |x: usize, y: usize| px[(y * sw + x) * 4 + 3];
+                assert!(bh <= (3.0 * scale).ceil() as usize + 1, "{scale} {t}: {bh}");
+                // As strong as the ring's fade in allows (it comes in over the first 12 %).
+                let full = 255.0 * open_look(t).ring;
+                for y in by..by + bh {
+                    for x in [bx + bw / 4, bx + bw / 2, bx + bw * 3 / 4] {
+                        let seen = f32::from(a(x, y));
+                        assert!(
+                            seen >= 0.85 * full,
+                            "{scale} {t}: row {y} at {x}: alpha {seen} of {full}"
+                        );
+                    }
+                }
+                // The round ends: drawn at the box's middle row, at its first and last device px but one; and no
+                // see-through column anywhere along the line between them (where the corners and the straight runs
+                // meet).
+                let mid = by + bh / 2;
+                for x in bx + 2..bx + bw - 2 {
+                    let seen = f32::from(a(x, mid));
+                    assert!(
+                        seen >= 0.85 * full,
+                        "{scale} {t}: column {x}: alpha {seen} of {full}"
+                    );
+                }
+                let end = 0.25 * full;
+                assert!(
+                    f32::from(a(bx + 1, mid)) > end && f32::from(a(bx + bw - 2, mid)) > end,
+                    "{scale} {t}: the ends"
+                );
+                // Nothing beside the line (the glow comes from half way).
+                for (x, y) in [
+                    (bx + bw / 2, by.saturating_sub(3)),
+                    (bx + bw / 2, by + bh + 3),
+                ] {
+                    assert_eq!(a(x, y), 0, "{scale} {t}: at {x}, {y}");
+                }
+                // No light dot in the middle: its colour is the ring's top edge (green to blue there), not white.
+                let i = (mid * sw + bx + bw / 2) * 4;
+                let (r, g, b) = (px[i], px[i + 1], px[i + 2]);
+                assert!(
+                    !(r > 200 && g > 190 && b > 220),
+                    "{scale} {t}: ({r}, {g}, {b})"
+                );
+            }
+        }
+    }
+
+    /// Part way up (from 38 % on) the pill is drawn as a whole at every height: its middle filled, its ring's ends
+    /// round, nothing outside its box.
+    #[test]
+    fn the_slit_opens_up_cleanly() {
+        for scale in [1.0, 2.25] {
+            for t in [0.5, 0.6, 0.75, 0.9] {
+                let q = headless_bar_at(scale, t);
+                let (px, sw, [bx, by, bw, bh]) = shot_of(&q, scale);
+                let a = |x: usize, y: usize| px[(y * sw + x) * 4 + 3];
+                let mid = by + bh / 2;
+                assert!(a(bx + bw / 2, mid) > 100, "{scale} {t}: the middle");
+                assert!(a(bx + bw / 2, by) > 120, "{scale} {t}: the top edge");
+                // The box's top-left corner is outside the round end once it is more than a few px tall.
+                if bh > (8.0 * scale) as usize {
+                    assert!(a(bx, by) < 80, "{scale} {t}: the corner {}", a(bx, by));
+                }
+            }
+        }
     }
 
     /// Task A of 2026-12-11, in numbers: the exact bytes that go to `UpdateLayeredWindow`, blended over a page as the

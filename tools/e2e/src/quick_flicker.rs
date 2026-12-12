@@ -618,7 +618,7 @@ const STEP_GAP_MORE_MS: f64 = 15.0;
 /// `quick-tone-cost`: what the whole-viewport read costs at about a 4K page area (the window 1800 by 1000 at the
 /// e2e's scale), on a flat page and on a page of random noise (no PNG makes it small: worse than any photo). Printed
 /// for each: the answer's size, a read's time, the first colour after the open, the open's steps and a frame's cost.
-/// Checked: the open's first frame still goes out at once and its motion is not held up (it ends by 500 ms; 200 ms
+/// Checked: the open's first frame still goes out at once and its motion is not held up (it ends by 500 ms; 260 ms
 /// is its length), and a colour comes.
 pub fn cost(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/flicker", ctx.base), |p| {

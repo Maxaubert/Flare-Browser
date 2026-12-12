@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick message: open and close motion</title>
+<style>
+  :root { --bg:#121212; --card:#191918; --text:#dedacf; --dim:#8a877f; --fill:#1f1f1e; --accent:#fe8f34; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0d0d0c; color:var(--text); font:14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { position:sticky; top:0; z-index:5; background:#0d0d0cf2; padding:14px 24px 12px; border-bottom:1px solid #ffffff12;
+           display:flex; flex-wrap:wrap; gap:18px; align-items:center; }
+  h1 { font-size:16px; margin:0 12px 0 0; font-weight:600; }
+  .grp { display:flex; gap:6px; align-items:center; color:var(--dim); }
+  button { background:#262624; color:var(--text); border:1px solid #ffffff1a; border-radius:7px; padding:5px 11px; font:inherit; cursor:pointer; }
+  button.on { background:var(--accent); color:#1a1208; border-color:transparent; font-weight:600; }
+  main { display:grid; grid-template-columns:repeat(auto-fill, minmax(620px, 1fr)); gap:18px; padding:20px 24px 40px; }
+  .card { background:var(--card); border:1px solid #ffffff10; border-radius:12px; overflow:hidden; }
+  .card h2 { font-size:14px; margin:0; padding:12px 14px 2px; font-weight:600; }
+  .card p { margin:0; padding:0 14px 10px; color:var(--dim); font-size:12.5px; }
+  .card .row { display:flex; gap:6px; padding:0 14px 12px; }
+  .stage { position:relative; height:190px; background:var(--bg); overflow:hidden; cursor:pointer; }
+  body.light .stage { background:#f3f1ec; }
+  .page { position:absolute; inset:16px 22px 0; opacity:.55; }
+  .page i { display:block; height:10px; border-radius:5px; background:#ffffff14; margin:0 0 10px; }
+  body.light .page i { background:#00000014; }
+  .dimmer { position:absolute; inset:0; background:#000; opacity:0; pointer-events:none; }
+  .anchor { position:absolute; left:50%; bottom:26px; width:0; height:0; }
+  .glow { position:absolute; left:0; bottom:-10px; height:40px; border-radius:30px; transform:translateX(-50%);
+          background:linear-gradient(90deg,#ffa64a,#ffb03a 12%,#4fe08a 36%,#4f8bff 70%,#7a6cff 85%,#a964ff);
+          filter:blur(16px); opacity:0; }
+  .bar { position:absolute; left:0; bottom:0; transform-origin:50% 50%; }
+  .fill { position:absolute; inset:0; border-radius:26px; background:var(--fill); }
+  .bar svg.ring { position:absolute; left:0; top:0; overflow:visible; }
+  .content { position:absolute; left:0; top:0; height:52px; display:flex; align-items:center; gap:12px; padding:0 10px; white-space:nowrap; overflow:hidden; }
+  .agent { width:32px; height:32px; border-radius:16px; display:grid; place-items:center; color:#d97757; font-size:19px; flex:none; }
+  .ph { color:#77746c; font-size:14.5px; flex:1; }
+  .caret { display:inline-block; width:1.5px; height:18px; background:var(--text); vertical-align:-4px; margin-right:2px; }
+  .send { width:32px; height:32px; border-radius:16px; background:#ffffff12; display:grid; place-items:center; color:#77746c; flex:none; font-size:15px; }
+  .dot { position:absolute; left:0; top:0; border-radius:50%; transform:translate(-50%,-50%); opacity:0; pointer-events:none; }
+  .dot.blue { background:radial-gradient(circle, #ffffff 0, #d9c9ff 35%, #a35cff 75%, #7a6cff 100%); }
+  .hint { position:absolute; right:10px; top:8px; font-size:11px; color:#ffffff40; }
+  body.light .hint { color:#00000050; }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:9px; background:#ffffff10; color:var(--dim); margin-left:6px; vertical-align:1px; font-weight:400; }
+  .tag.now { background:#fe8f3433; color:#f6a25b; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Quick message bar: open and close</h1>
+  <div class="grp">Speed
+    <button data-speed="1" class="on">1x</button><button data-speed="0.5">0.5x</button><button data-speed="0.2">0.2x (slow)</button>
+  </div>
+  <div class="grp">Page
+    <button data-page="dark" class="on">Dark</button><button data-page="light">Light</button>
+  </div>
+  <div class="grp">Play
+    <button data-loop="1" class="on">Loop all</button><button data-loop="0">Click a card to play</button>
+  </div>
+</header>
+<main id="grid"></main>
+
+<script>
+const W = 520, H = 52, R = 26;
+const clamp = v => Math.max(0, Math.min(1, v));
+const share = (t, a, len) => clamp((t - a) / len);
+const eo = t => 1 - Math.pow(1 - t, 2);
+const eo3 = t => 1 - Math.pow(1 - t, 3);
+const eio = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
+const back = t => { const c1 = 1.5, c3 = c1 + 1; return 1 + c3*Math.pow(t-1,3) + c1*Math.pow(t-1,2); };
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// Each look: w, h (pill box), fill, ring (opacity), dash (0-1 of ring drawn), content, cy (content lift px),
+// scale, ty, blur, clip (css), glow, dim, dot {s, o, kind}
+const base = () => ({ w: W, h: H, fill: 1, ring: 1, dash: 1, content: 1, cy: 0, scale: 1, ty: 0, blur: 0, clip: 'none', glow: 1, dim: 1, dot: null });
+
+const VARIANTS = [
+  { name: 'Today', tag: 'now', open: 200, close: 160,
+    note: 'What ships now: a lit blue/violet dot, then the grey pill widens out of it. The dot is a different colour and gone in about 60 ms.',
+    look(t, closing) {
+      const L = base();
+      const dotIn = eo(t / .3);
+      const litFrom = closing ? share(t, 0, .3) : .6 + .4 * dotIn;
+      const lit = litFrom * (1 - share(t, .3, .25));
+      const wide = eo3(share(t, .25, .75));
+      const alpha = share(t, .12, .2);
+      L.w = H + (W - H) * wide; L.fill = alpha; L.ring = alpha; L.content = share(t, .7, .3);
+      L.glow = alpha * (1 - lit); L.dim = share(t, 0, .6);
+      L.dot = { s: H * (.45 + .55 * dotIn), o: lit, kind: 'blue' };
+      return L;
+    } },
+  { name: 'Grey seed', open: 240, close: 180,
+    note: 'Same idea, no blue: the seed is a small piece of the bar itself (grey with the rainbow edge). It swells to full height, then stretches sideways.',
+    look(t) {
+      const L = base();
+      const grow = eo3(share(t, 0, .35));
+      const wide = eio(share(t, .2, .8));
+      L.w = lerp(H * .5, H, grow) + (W - H) * wide; L.h = lerp(H * .5, H, grow);
+      L.fill = share(t, 0, .15); L.ring = L.fill;
+      L.content = share(t, .65, .35); L.glow = share(t, .4, .6); L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Spring stretch', open: 340, close: 180,
+    note: 'Grey seed with a little bounce: the pill overshoots its width by a few px and settles. Feels alive, still one colour.',
+    look(t, closing) {
+      const L = base();
+      const grow = eo3(share(t, 0, .25));
+      const wide = closing ? eio(share(t, .2, .8)) : back(share(t, .18, .82));
+      L.h = lerp(H * .55, H, grow); L.w = Math.max(L.h, lerp(H * .55, H, grow) + (W - H) * wide);
+      L.fill = share(t, 0, .12); L.ring = L.fill;
+      L.content = share(t, .6, .4); L.cy = (1 - eo(share(t, .6, .4))) * 4;
+      L.glow = share(t, .45, .55); L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Slit', open: 260, close: 180,
+    note: 'Opens like an eye: a thin rainbow line draws out to full width, then opens up to the bar\'s height. The line is the bar\'s own edge.',
+    look(t) {
+      const L = base();
+      L.w = H * .2 + (W - H * .2) * eo3(share(t, 0, .5));
+      L.h = lerp(3, H, eio(share(t, .38, .62)));
+      L.fill = share(t, .35, .3); L.ring = share(t, 0, .12);
+      L.content = share(t, .7, .3); L.glow = share(t, .5, .5); L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Rise', open: 180, close: 130,
+    note: 'Plain and calm, like Spotlight: the whole bar fades in at 97 % size, 10 px low, and settles. No seed at all.',
+    look(t) {
+      const L = base();
+      const e = eo3(t);
+      L.fill = share(t, 0, .55); L.ring = L.fill; L.scale = lerp(.97, 1, e); L.ty = lerp(10, 0, e);
+      L.content = share(t, .25, .75); L.glow = share(t, .2, .8); L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Focus in', open: 240, close: 150,
+    note: 'The bar comes into focus: it starts blurred and slightly large, the glow blooms first, then it sharpens.',
+    look(t) {
+      const L = base();
+      const e = eo3(t);
+      L.fill = share(t, 0, .5); L.ring = L.fill; L.blur = lerp(10, 0, e); L.scale = lerp(1.04, 1, e);
+      L.content = share(t, .45, .55); L.glow = share(t, 0, .5); L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Ring trace', open: 340, close: 160,
+    note: 'The grey bar fades in at full size while its rainbow edge draws itself around from the middle. Content follows the line.',
+    look(t, closing) {
+      const L = base();
+      L.fill = share(t, 0, .35); L.dash = closing ? 1 : eio(share(t, .05, .75)); L.ring = closing ? share(t, 0, .4) : 1;
+      L.scale = lerp(.985, 1, eo3(share(t, 0, .4)));
+      L.content = share(t, .5, .5); L.glow = share(t, .6, .4); L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Shutter', open: 220, close: 160,
+    note: 'The full bar is revealed from its middle out to both ends, like a shutter. Grey and rainbow show from the first frame.',
+    look(t) {
+      const L = base();
+      const e = eo3(t);
+      const side = (W / 2) * (1 - e);
+      L.clip = `inset(0 ${side}px 0 ${side}px round 26px)`;
+      L.fill = share(t, 0, .1); L.ring = L.fill;
+      L.content = share(t, .5, .5); L.glow = e; L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Ink spread', open: 240, close: 170,
+    note: 'A circle of the bar\'s grey spreads from the middle until it fills the pill shape. Soft, organic, single colour.',
+    look(t) {
+      const L = base();
+      const e = eio(t);
+      L.clip = `circle(${lerp(6, W * .55, e)}px at 50% 50%)`;
+      L.fill = share(t, 0, .1); L.ring = L.fill;
+      L.content = share(t, .55, .45); L.glow = share(t, .3, .7); L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Rainbow ring seed', open: 260, close: 180,
+    note: 'Keeps a seed, but it is a hollow ring in the bar\'s own rainbow colours, not a blue blob. The grey fills in as it widens.',
+    look(t) {
+      const L = base();
+      const grow = eo3(share(t, 0, .3));
+      const wide = eo3(share(t, .25, .75));
+      const s = lerp(H * .4, H, grow);
+      L.h = s; L.w = s + (W - H) * wide;
+      L.ring = share(t, 0, .1); L.fill = share(t, .2, .4);
+      L.content = share(t, .7, .3); L.glow = share(t, .45, .55); L.dim = share(t, 0, .6);
+      return L;
+    } },
+  { name: 'Grow from the caret', open: 280, close: 180,
+    note: 'Starts as a blinking-caret line where the text will go, which stretches into the bar. Ties the motion to "type here".',
+    look(t) {
+      const L = base();
+      const tall = eo3(share(t, 0, .3));
+      const wide = eio(share(t, .22, .78));
+      L.h = lerp(18, H, tall); L.w = Math.max(3, lerp(3, H * .4, tall) + (W - H * .4) * wide);
+      L.fill = share(t, .2, .3); L.ring = share(t, .15, .3);
+      L.content = share(t, .65, .35); L.glow = share(t, .5, .5); L.dim = share(t, 0, .6);
+      L.dot = { s: 0, o: 1 - share(t, .15, .2), kind: 'caret', h: lerp(18, H, tall), w: L.w };
+      return L;
+    } },
+];
+
+const grid = document.getElementById('grid');
+let speed = 1, loop = true;
+const cards = VARIANTS.map((v, i) => {
+  const card = document.createElement('section');
+  card.className = 'card';
+  const gid = 'rg' + i;
+  card.innerHTML = `
+    <h2>${i + 1}. ${v.name}${v.tag ? '<span class="tag now">today</span>' : ''}<span class="tag">${v.open} ms open, ${v.close} ms close</span></h2>
+    <p>${v.note}</p>
+    <div class="stage">
+      <div class="page">${'<i style="width:%"></i>'.repeat(9).replace(/%/g, () => (35 + Math.round(Math.random() * 55)) + '%')}</div>
+      <div class="dimmer"></div>
+      <div class="hint">click to replay</div>
+      <div class="anchor">
+        <div class="glow"></div>
+        <div class="bar">
+          <div class="fill"></div>
+          <svg class="ring"><defs><linearGradient id="${gid}" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" stop-color="#ffa64a"/><stop offset=".12" stop-color="#ffb03a"/><stop offset=".36" stop-color="#4fe08a"/>
+            <stop offset=".7" stop-color="#4f8bff"/><stop offset=".85" stop-color="#7a6cff"/><stop offset="1" stop-color="#a964ff"/>
+          </linearGradient></defs><rect x=".75" y=".75" fill="none" stroke="url(#${gid})" stroke-width="1.5" pathLength="100"/></svg>
+          <div class="content"><div class="agent">&#10043;</div><div class="ph"><span class="caret"></span>Message Claude</div><div class="send">&#8593;</div></div>
+        </div>
+        <div class="dot"></div>
+      </div>
+    </div>`;
+  grid.appendChild(card);
+  const el = {
+    stage: card.querySelector('.stage'), dim: card.querySelector('.dimmer'), glow: card.querySelector('.glow'),
+    bar: card.querySelector('.bar'), fill: card.querySelector('.fill'), svg: card.querySelector('svg.ring'),
+    rect: card.querySelector('rect'), content: card.querySelector('.content'), dot: card.querySelector('.dot'),
+  };
+  const c = { v, el, start: performance.now() + i * 90, manual: false };
+  el.stage.addEventListener('click', () => { c.start = performance.now(); c.manual = true; });
+  return c;
+});
+
+function draw(c, L) {
+  const { el } = c;
+  el.dim.style.opacity = (L.dim * .28).toFixed(3);
+  el.bar.style.width = L.w + 'px'; el.bar.style.height = L.h + 'px';
+  el.bar.style.left = (-L.w / 2) + 'px';
+  el.bar.style.bottom = (-(L.h - H) / 2) + 'px';
+  el.bar.style.transform = `translateY(${L.ty}px) scale(${L.scale})`;
+  el.bar.style.filter = L.blur > .05 ? `blur(${L.blur}px)` : 'none';
+  el.bar.style.clipPath = L.clip;
+  el.fill.style.opacity = L.fill;
+  el.fill.style.borderRadius = Math.min(26, L.h / 2) + 'px';
+  el.svg.setAttribute('width', L.w); el.svg.setAttribute('height', L.h);
+  el.rect.setAttribute('width', Math.max(0, L.w - 1.5)); el.rect.setAttribute('height', Math.max(0, L.h - 1.5));
+  el.rect.setAttribute('rx', Math.max(0, Math.min(26, L.h / 2) - .75));
+  el.svg.style.opacity = L.ring;
+  if (L.dash < 1) {
+    el.rect.setAttribute('stroke-dasharray', `${L.dash * 50} 100`);
+    el.rect.setAttribute('stroke-dashoffset', `${-(75 - L.dash * 25)}`);
+    // two halves from the top middle: approximate with one dash centred on the bottom middle growing both ways
+  } else { el.rect.removeAttribute('stroke-dasharray'); el.rect.removeAttribute('stroke-dashoffset'); }
+  el.content.style.width = W + 'px';
+  el.content.style.left = ((L.w - W) / 2) + 'px';
+  el.content.style.top = ((L.h - H) / 2 + L.cy) + 'px';
+  el.content.style.opacity = L.content;
+  el.content.style.clipPath = `inset(0 ${Math.max(0, (W - L.w) / 2)}px)`;
+  el.glow.style.width = (L.w * .9) + 'px';
+  el.glow.style.opacity = (L.glow * .38).toFixed(3);
+  const d = L.dot;
+  if (d && d.kind === 'blue') {
+    el.dot.className = 'dot blue';
+    el.dot.style.width = el.dot.style.height = d.s + 'px';
+    el.dot.style.top = (-H / 2) + 'px'; el.dot.style.opacity = d.o; el.dot.style.background = '';
+  } else if (d && d.kind === 'caret') {
+    el.dot.className = 'dot';
+    el.dot.style.width = '2px'; el.dot.style.height = Math.min(d.h, 22) + 'px'; el.dot.style.borderRadius = '1px';
+    el.dot.style.background = '#dedacf'; el.dot.style.top = (-H / 2) + 'px'; el.dot.style.opacity = d.o;
+  } else { el.dot.style.opacity = 0; }
+}
+
+// Timeline per card (at speed 1): pause 500, open, hold 1300, close, pause 600.
+function frame(now) {
+  for (const c of cards) {
+    const { v } = c;
+    const o = v.open / speed, cl = v.close / speed, hold = 1300, pre = 500, post = 700;
+    const total = pre + o + hold + cl + post;
+    let e = now - c.start;
+    if (e < 0) e = 0;
+    if (loop || !c.manual) {
+      if (loop) e = e % total; else if (!c.manual) e = 0;
+    }
+    if (!loop && c.manual && e > total) e = total;
+    let L;
+    if (e < pre) L = v.look(0, false);
+    else if (e < pre + o) L = v.look((e - pre) / o, false);
+    else if (e < pre + o + hold) L = v.look(1, false);
+    else if (e < pre + o + hold + cl) L = v.look(1 - (e - pre - o - hold) / cl, true);
+    else L = v.look(0, true);
+    if (!loop && !c.manual) L = v.look(1, false);
+    // fully closed: hide everything
+    const closed = (e < pre) || (e >= pre + o + hold + cl);
+    draw(c, closed ? { ...L, fill: 0, ring: 0, content: 0, glow: 0, dim: 0, dot: null } : L);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
+  speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
+  const now = performance.now(); cards.forEach((c, i) => c.start = now + i * 90);
+});
+document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => {
+  document.body.classList.toggle('light', b.dataset.page === 'light');
+  document.querySelectorAll('[data-page]').forEach(x => x.classList.toggle('on', x === b));
+});
+document.querySelectorAll('[data-loop]').forEach(b => b.onclick = () => {
+  loop = b.dataset.loop === '1'; document.querySelectorAll('[data-loop]').forEach(x => x.classList.toggle('on', x === b));
+  const now = performance.now(); cards.forEach((c, i) => { c.start = now + i * 90; c.manual = false; });
+});
+</script>
+</body>
+</html>

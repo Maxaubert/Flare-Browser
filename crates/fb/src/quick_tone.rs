@@ -29,7 +29,7 @@
 //!   the page in front, kept in memory, of which only the average colour is kept.
 //!
 //! When: as the bar opens with no colour known for its page, in the turn after its first frame (so the bar still
-//! shows at once); with one known (read ahead), once the open's 200 ms motion has ended (a read's answer over a 4K
+//! shows at once); with one known (read ahead), once the open's 260 ms motion has ended (a read's answer over a 4K
 //! page of noise held up a step of the motion by about 50 ms). Then every [`EVERY`] while it is open and the page is on the screen (a scroll, a navigation, a page that changes). Not while the page
 //! is hidden behind its still (Blur, Both) or the window is minimised: the colour stays. A new colour comes in over
 //! [`EASE`] instead of a jump. A read that fails, or does not come back in [`ASK_TIMEOUT`], waits [`RETRY`] before
@@ -44,7 +44,7 @@
 //! DevTools took 0.5 to 1.5 s in the e2e (later ones 40 to 140 ms), so reading only at the open was too late.
 //!
 //! An open with no colour read for its page yet: the glow waits unseen for the first read and then fades in over
-//! [`EASE`] (the open's own motion takes 200 ms). Starting from a guess would show the wrong strength for the read's
+//! [`EASE`] (the open's own motion takes 260 ms). Starting from a guess would show the wrong strength for the read's
 //! 100 to 150 ms: on an HDR screen a glow solved for grey looks like the old harsh one over a dark page. With no read
 //! by [`FADE_IN_BY`], it fades in for a middle grey, and a read that comes later eases to the page's colour. A read
 //! ahead still under way at the open is kept, not asked again.

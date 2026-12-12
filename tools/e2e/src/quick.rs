@@ -454,12 +454,69 @@ fn open_bar(ctx: &Ctx, run: &mut Run, name: &str) -> Result<Value, String> {
     quick_shot_until(ctx, run, name, quick_shown)
 }
 
+/// Frames of the open ("Slit", Max's pick of 2026-12-12), drawn by the app with the open's look held that far in
+/// (`quick-open-<t>.png`, and as the screen shows them over the page, `quick-open-<t>-seen.png`): a thin rainbow line
+/// 3 px tall that draws out to the pill's width and then opens up to its height, with no dot and no glow until half
+/// way, then the whole pill.
+fn open_frames(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+    let dir = shots_dir(ctx, run)?;
+    let mut widths = Vec::new();
+    for (t, name) in [
+        (0.1, "010"),
+        (0.3, "030"),
+        (0.5, "050"),
+        (0.75, "075"),
+        (1.0, "100"),
+    ] {
+        let path = dir.join(format!("quick-open-{name}.png"));
+        let seen = dir.join(format!("quick-open-{name}-seen.png"));
+        let s = run.cmd(json!({
+            "do": "quick-snapshot",
+            "path": path.to_string_lossy(),
+            "seen": seen.to_string_lossy(),
+            "at": t,
+        }))?;
+        let shot = &s["snapshot"];
+        let b = &shot["box"];
+        let (w, h) = (b[2].as_f64().unwrap_or(0.0), b[3].as_f64().unwrap_or(0.0));
+        let glow = shot["glow_o"].as_f64().unwrap_or(-1.0);
+        println!("  the open at {t}: the pill {w:.1} by {h:.1}, glow {glow:.2}");
+        check(
+            shot["error"].is_null() && shot["at"].as_f64().is_some_and(|a| (a - t).abs() < 1e-3),
+            &format!("the open's frame at {t} drawn ({shot})"),
+            &s,
+        )?;
+        let want = if t < 0.38 {
+            h <= 4.0 && glow == 0.0
+        } else if t < 1.0 {
+            h > 3.0 && h < 52.0
+        } else {
+            (h - 52.0).abs() < 1.0 && (glow - 1.0).abs() < 1e-3
+        };
+        check(
+            want,
+            &format!(
+                "at {t} the pill is a 3 px line before 38 %, opening after, whole at the end ({shot})"
+            ),
+            &s,
+        )?;
+        widths.push(w);
+    }
+    check(
+        widths.windows(2).all(|p| p[1] >= p[0]) && widths[0] > 52.0,
+        &format!("the line draws out wider and wider ({widths:?})"),
+        &json!({}),
+    )?;
+    Ok(())
+}
+
 /// `quick-bar`: Ctrl+Space through the window's own key path opens the quick message bar in its own window, with its
 /// field holding the keys, in each of its four backgrounds (picked on the settings card; shots of the bar's window
 /// `quick-bar-off.png`, `-dim`, `-blur`, `-both`). Off and Dim open over the live page: no still is asked for, the
 /// view never hides, and the bar's first frame goes to the screen in the key's own turn; Dim shows its dim window.
 /// Blur and Both make one blurred still under the bar. The window's pixels carry their alpha (its corner is
-/// see-through, the pill is not), and the open is a dot that expands to the pill (its first frame is the dot). Its
+/// see-through, the pill is not), and the open is "Slit": a thin rainbow line that draws out and opens up to the pill
+/// (its frames held at 10, 30, 50, 75 and 100 %, `quick-open-*.png`). Its
 /// key toggles it: pressed in the bar's own window (Slint's key path) and as the key from Windows (`WM_HOTKEY`), it
 /// closes the bar. Shift+Enter makes new lines and the pill grows to 4 lines at most (`quick-bar-lines.png`). Escape
 /// and a click outside it close it and send nothing, and the page is live again. With no session and no stand-in to
@@ -543,8 +600,8 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
             "  {mode}: the glow's page colour: {} read(s), {} failed ({}), strength {}",
             g["reads"], g["fails"], g["last_error"], g["strength"]
         );
-        // Its first frame went to its window in the key's own turn, and the open's motion (a dot expanding to the
-        // pill, 200 ms) played after it.
+        // Its first frame went to its window in the key's own turn, and the open's motion ("Slit", 260 ms) played
+        // after it.
         let drawn = steps["drawn"].as_u64().unwrap_or(u64::MAX);
         let open = steps["open"].as_u64().unwrap_or(0);
         check(
@@ -634,6 +691,7 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
                 &format!("Windows' hit test finds the bar on the pill only ({hit})"),
                 &s,
             )?;
+            open_frames(ctx, &mut run)?;
         }
         if *mode == "both" {
             run.cmd(json!({"do": "type-here", "text": "Find this cheaper"}))?;

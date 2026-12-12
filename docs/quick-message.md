@@ -8,8 +8,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 
 - Ctrl+Space opens a pill bar over the page. Type, press Enter: the text goes to the Claude session in the terminal
   panel. The panel stays closed.
-- The bar looks like style 2 with the rainbow ring (the same for every AI). Opening: "Unfold". Sending: "Pinch to a
-  dot".
+- The bar looks like style 2 with the rainbow ring (the same for every AI). Opening: "Unfold" (since 2026-12-12
+  "Slit", see "Motion" in 2.2). Sending: "Pinch to a dot".
 - Settings: two rows, Off / Dim / Blur / Both: "Search bar background" (default Dim, today's look) and "Quick message
   bar background" (default Off).
 - Replies never open in the middle of the window. They come as a gist card in the bottom-right corner, over the live
@@ -140,9 +140,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       #f4f4f4 gives 0.38, #14857a about 0.33. Not tuned: the shots matched the mockup.
     - Shape: from a box 6 px inside the pill and 6 px lower (its foot is the pill's foot), out to 22 px, on
       (1 - t)^3 (1 + 3t): close to a Gaussian, flat at both ends, no plateau and no band. A 4 by 4 ordered dither
-      keeps the faint tail smooth. It fades with the pill (`glow-o`: the pill's opacity, gone as the dot lights). It
-      ends 22 px under the pill, inside the window's 26 px foot; `quick-bar` and `quick-glow` check the window's foot
-      row and side columns stay fully see-through (`edge_alpha` 0).
+      keeps the faint tail smooth. It comes in over the open's second half (`glow-o`), and in the pinch fades with
+      the pill and goes as the dot lights. It ends 22 px under the pill, inside the window's 26 px foot; `quick-bar`
+      and `quick-glow` check the window's foot row and side columns stay fully see-through (`edge_alpha` 0).
     - The page's colour (`quick_tone.rs`): DevTools' `Page.captureScreenshot` of the whole viewport (no clip, scale 1,
       from the surface, a JPEG at quality 40, `optimizeForSpeed`); a worker thread decodes it (`zune-jpeg`, the
       version Slint already ships) and averages the stretch under the bar and its glow in linear light. Why: it is the
@@ -163,7 +163,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       while the bar is closed, once per loaded page (tab, navigation and load count are the key) once it has been in
       front for 500 ms (`WARM_AFTER`: a redirect or tabs gone through with the keys cost no capture): the first
       DevTools read of a page took 0.5 to 1.5 s in the e2e, later ones 25 to 140 ms. At the open: with its page's
-      colour known, the next read waits for the open's motion to end (200 ms), because a read's answer over a 4K page
+      colour known, the next read waits for the open's motion to end (260 ms), because a read's answer over a 4K page
       of noise held a step of the motion up to 49 ms (e2e `quick-tone-cost`, 2026-12-12; after: 22.5 to 23.6 ms,
       checked: at most 15 ms over the flat page's); with none known, read in the turn after the open's first frame
       (the open never waits for it). Then every 400 ms while open and the page is on the screen (a scroll, a
@@ -276,15 +276,29 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     about 45 to 75 ms later (the bar and its dim are raised above the still's cover when the cover comes). Both adds
     the dim window.
 - Motion, stepped by Rust every 16 ms (each step a new snapshot, so it plays under the e2e too; `quick_window::Motion`):
-  - Open (Max, 2026-12-09: "id like it to animate the opposite way of how it closes so expanding out"): the reverse of
-    the send's pinch, 200 ms (`open_look`). The first frame is a small lit dot (45 % of the pill's height). The dot
-    grows to the pill's height over the first 30 % (ease-out), the pill fades in behind it from 12 % and widens from
-    the dot to its full width from 25 % on (ease-out cubic) as the dot's light goes, and the field, the caret and the
-    send button fade in over the last 30 %.
-  - Cancel (Escape, its key again, a click outside): the open played backward in 160 ms, to nothing.
+  - Open: "Slit", 260 ms (`open_look`). Max, 2026-12-12: "the opening and closing animation for the quick message is
+    not good the blue dot appears super quick then disappears and doesn't flow well with the bar since the bar is
+    dark grey and the dot is blue". He was shown `docs/mockups/2026-12-12-quick-open-motion.html` and picked
+    "4. Slit260 ms open, 180 ms close". It opens like an eye: a thin rainbow line (the bar's own edge) draws out to
+    the full width, then opens up to the bar's height about its middle line. There is no dot. With t the open's
+    progress (0 to 1), share(t, a, len) = clamp((t - a) / len), H the one-line height (52 px) and W, Hfull the
+    pill's full size:
+    - width: H * 0.2 + (W - H * 0.2) * easeOutCubic(share(t, 0, 0.5))
+    - height: 3 px + (Hfull - 3 px) * easeInOutCubic(share(t, 0.38, 0.62)), centred on the full pill's middle line
+    - rainbow ring opacity share(t, 0, 0.12), grey fill share(t, 0.35, 0.3), content (field, caret, send button)
+      share(t, 0.7, 0.3), glow share(t, 0.5, 0.5), dim share(t, 0, 0.6)
+    - The pill's window shape follows the pill's box in each step of the open (a click beside the line reaches the
+      page), and the whole pill's box once open. The glow (`quick_glow.rs`) follows the box too.
+    - Below the one-line height the ring's corners are drawn in Rust at that radius with the same 1.5 px stroke
+      (`quick_ring.rs`; an SVG drawn smaller thins its stroke with it), and the line's two straight edges are half
+      its height each while it is 3 px tall, so no see-through row shows between them. At the full height the corner
+      SVGs draw as before. Unit tests check a clean line at scales 1, 1.5 and 2.25 (`quick_window` tests).
+  - Cancel (Escape, its key again, a click outside): the same look played backward in 180 ms, to nothing.
   - Send: "Pinch to a dot" as before (360 ms; with "Queued" under the dot, its 1 s beat).
-  - A press of the key while it goes opens it again from how far it still was. Below 30 % the open's dot light is
-    blended in from the cancel's (`reopen_lit`), so the dot does not flash for a frame.
+  - A press of the key while it goes opens it again from how far it still was: the open and the cancel are one look,
+    so the frame does not jump.
+  - The open's frames, drawn by the app with the look held (e2e `quick-bar`, `quick-snapshot` with `at`):
+    `docs/screenshots/quick/open-010.png` (10 %), `open-030.png`, `open-050.png`, `open-075.png`, `open-100.png`.
   - A key before the window is styled (about the first 0.6 s) or while it waits for its scale: the bar shows with its
     whole open motion once it is ready; the "open" step is noted only for an open that was seen.
   - `Motion.reduce` (Windows' animation effects off): it shows and goes at once.
