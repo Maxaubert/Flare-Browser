@@ -48,7 +48,10 @@ mod term_caret;
 mod term_glue;
 mod term_mouse;
 mod term_prefs;
+mod term_ready;
 mod tip_window;
+mod toolbar;
+mod toolbar_glue;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -556,6 +559,8 @@ struct Ctl {
     shield_lists: String,
     /// The terminal panel (PR 8): nothing of it exists before the first Ctrl+`.
     term: term_glue::TermUi,
+    /// The toolbar's pins and its right-click menu (PR 30).
+    toolbar: toolbar_glue::ToolbarUi,
     /// The extensions' thread (None when it could not start).
     ext_worker: Option<ext_worker::ExtWorker>,
     /// The extensions' page and buttons as last handed to the window (their generation and popup).
@@ -1501,6 +1506,24 @@ impl Ctl {
         );
     }
 
+    /// A section of the settings page's list (PR 28): 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar
+    /// (PR 30). General, Terminal and Toolbar are the settings page's own; Extensions and Ad blocking are the pages
+    /// that had their own buttons, shown in the same frame.
+    pub(crate) fn settings_section(&mut self, i: i32) {
+        let page = match i {
+            2 => shell::InternalPage::Extensions,
+            3 => shell::InternalPage::Shield,
+            _ => {
+                if let Some(app) = self.app.upgrade() {
+                    app.set_settings_sub(if i == 4 { 2 } else { i.clamp(0, 1) });
+                }
+                shell::InternalPage::Settings
+            }
+        };
+        let acts = self.shell.open_section(page);
+        self.apply(acts);
+    }
+
     /// Shows the shell's state in the window and writes the e2e state.
     fn sync(&mut self) {
         let Some(app) = self.app.upgrade() else {
@@ -1640,6 +1663,7 @@ impl Ctl {
         self.show_term_prefs(&app, v.settings_open);
         app.set_helper_actions(self.term.helper.actions());
         app.set_helper_glow(self.term.helper.show_glow);
+        self.show_toolbar(&app);
         self.show_records(&app, &v);
         self.dispatch_ext();
         self.dispatch_store();
@@ -2083,6 +2107,8 @@ impl Ctl {
         state["settings"]["key_note_error"] = serde_json::json!(app.get_key_note_error());
         state["settings"]["term_start"] = serde_json::json!(app.get_term_start());
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
+        // PR 30: the toolbar's pins, its menu and the Toolbar section's rows and boxes.
+        state["toolbar"]["pins"] = self.toolbar_json(&app);
         state["toolbar"]["cog"] = serde_json::json!([
             app.get_cog_x(),
             app.get_cog_y(),
@@ -2650,8 +2676,17 @@ impl Ctl {
                     app.invoke_ext_dialog_toggle_details();
                 }
             }
-            Cmd::ClickAt { x, y, stay } => {
-                click_at(&app, x as f32, y as f32);
+            Cmd::ClickAt { x, y, stay, right } => {
+                if right {
+                    click_at_with(
+                        &app,
+                        x as f32,
+                        y as f32,
+                        slint::platform::PointerEventButton::Right,
+                    );
+                } else {
+                    click_at(&app, x as f32, y as f32);
+                }
                 if !stay {
                     app.window()
                         .dispatch_event(slint::platform::WindowEvent::PointerExited);
@@ -2979,18 +3014,17 @@ fn write_shot(w: &slint::Window, path: &Path) -> Result<png_image::Rgba, serde_j
 
 /// A left click at a logical point of the window, through the window (e2e).
 fn click_at(app: &AppWindow, x: f32, y: f32) {
-    use slint::platform::{PointerEventButton, WindowEvent};
+    click_at_with(app, x, y, slint::platform::PointerEventButton::Left);
+}
+
+/// A click of `button` through the window at (x, y), logical (PR 30: a right click for the toolbar's menu).
+fn click_at_with(app: &AppWindow, x: f32, y: f32, button: slint::platform::PointerEventButton) {
+    use slint::platform::WindowEvent;
     let position = slint::LogicalPosition::new(x, y);
     let w = app.window();
     w.dispatch_event(WindowEvent::PointerMoved { position });
-    w.dispatch_event(WindowEvent::PointerPressed {
-        position,
-        button: PointerEventButton::Left,
-    });
-    w.dispatch_event(WindowEvent::PointerReleased {
-        position,
-        button: PointerEventButton::Left,
-    });
+    w.dispatch_event(WindowEvent::PointerPressed { position, button });
+    w.dispatch_event(WindowEvent::PointerReleased { position, button });
 }
 
 /// The window as Slint draws it, written as a PNG to `path` (an e2e command, PR 12). The answer: the file, the
@@ -3117,6 +3151,9 @@ fn animations_off() -> bool {
         unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
     ok != 0 && on == 0
 }
+
+/// How long after the start the terminal's first tab starts in the background, when new tabs start a tool (PR 30).
+const PRESTART_AFTER: Duration = Duration::from_millis(1500);
 
 /// What lives as long as the event loop: the timers and the hand-off pipe.
 struct Live {
@@ -3398,6 +3435,7 @@ fn wire_window(app: &AppWindow) {
     wire_find_downloads(app);
     wire_shield(app);
     wire_extensions(app);
+    toolbar_glue::wire_toolbar(app);
     wire_settings(app);
     term_glue::wire_term(app);
     app.on_close_clicked(|| {
@@ -3835,22 +3873,7 @@ fn wire_settings(app: &AppWindow) {
     });
     // The settings page's sections (PR 28): General and Terminal are the settings page's own; Extensions and Ad
     // blocking are the pages that had their own buttons, shown in the same frame.
-    app.on_settings_section(|i| {
-        with_ctl(move |c| {
-            let page = match i {
-                2 => shell::InternalPage::Extensions,
-                3 => shell::InternalPage::Shield,
-                _ => {
-                    if let Some(app) = c.app.upgrade() {
-                        app.set_settings_sub(i.clamp(0, 1));
-                    }
-                    shell::InternalPage::Settings
-                }
-            };
-            let acts = c.shell.open_section(page);
-            c.apply(acts);
-        })
-    });
+    app.on_settings_section(|i| with_ctl(move |c| c.settings_section(i)));
     app.on_key_record(|on| with_ctl(move |c| c.term_key_record(on)));
     app.on_key_reset(|| with_ctl(|c| c.term_key_reset()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
@@ -4262,6 +4285,7 @@ fn start(
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
+        toolbar: toolbar_glue::ToolbarUi::new(profile),
         ext_worker,
         ext_shown: None,
         ext_icons: HashMap::new(),
@@ -4276,6 +4300,9 @@ fn start(
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().sync();
 
+    // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
+    // so the window and the page come first.
+    slint::Timer::single_shot(PRESTART_AFTER, || with_ctl(Ctl::prestart_terminal));
     let timers = start_timers(app, e2e);
     let server = serve_hand_off(instance);
     Ok(Live {

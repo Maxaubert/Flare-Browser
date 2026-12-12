@@ -2,7 +2,7 @@
 // while it is open, and the body, the grid as Rust paints it (the CPU painter, one image per frame). The same panel
 // sits in the browser window (docked right, bottom or left) or in its own window (detached). A skeleton in the
 // copied style; the visual design comes later through mockups.
-import { Theme, Px } from "theme.slint";
+import { Theme, Px, Motion } from "theme.slint";
 import { IconButton, Icon } from "page.slint";
 import { Glyphs } from "glyphs.slint";
 import { Tip } from "tip.slint";
@@ -46,6 +46,9 @@ export component TermPanel inherits Rectangle {
     in-out property <string> find-query;
     in property <string> find-readout;
     in property <string> status;
+    // A new tab waits for its tool (PR 30): "Starting Claude..." over the body, with a spinner, until the tool drew its
+    // first screen ("": no cover).
+    in property <string> loading;
     // The body's size, read by Rust to size the grid (logical lengths).
     out property <length> body-w: body.width;
     out property <length> body-h: body.height;
@@ -457,6 +460,57 @@ export component TermPanel inherits Rectangle {
                 color: Theme.dim;
                 font-size: 12px;
             }
+            // The loading cover (PR 30): the body's own colour, so the shell's prompt and the typed command never
+            // show; a turning quarter ring and the tool's name in the middle. It takes no input: keys typed now go
+            // to the shell (the tool gets them once it runs).
+            if root.loading != "": Rectangle {
+                background: #171717;
+                property <angle> turn;
+                Timer {
+                    interval: 40ms;
+                    // A still ring when Windows' animation effects are off; the cover's ring is spec 13's exception.
+                    running: !Motion.reduce;
+                    triggered => { parent.turn = parent.turn + 18deg; }
+                }
+                Rectangle {
+                    x: (parent.width - 20px) / 2;
+                    y: (parent.height - 20px) / 2 - 14px;
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 10px;
+                    border-width: 2px;
+                    border-color: Theme.dim.with-alpha(0.35);
+                }
+                // One stroke wider than its box, moved back by half a stroke: Slint fits a stroked Path into its box
+                // less one stroke. The quarter is drawn at its angle (a Path does not turn with transform-rotation).
+                Path {
+                    x: (parent.width - 20px) / 2 - 1px;
+                    y: (parent.height - 20px) / 2 - 14px - 1px;
+                    width: 22px;
+                    height: 22px;
+                    viewbox-width: 20;
+                    viewbox-height: 20;
+                    commands: "M" + (10 + 9 * cos(parent.turn - 90deg)) + " " + (10 + 9 * sin(parent.turn - 90deg))
+                        + "C" + (10 + 9 * cos(parent.turn - 90deg) - 4.97 * sin(parent.turn - 90deg)) + " " + (10 + 9 * sin(parent.turn - 90deg) + 4.97 * cos(parent.turn - 90deg))
+                        + " " + (10 + 9 * cos(parent.turn) + 4.97 * sin(parent.turn)) + " " + (10 + 9 * sin(parent.turn) - 4.97 * cos(parent.turn))
+                        + " " + (10 + 9 * cos(parent.turn)) + " " + (10 + 9 * sin(parent.turn));
+                    fill: transparent;
+                    stroke: Theme.text-soft;
+                    stroke-width: 2px;
+                }
+                Text {
+                    x: 12px;
+                    y: parent.height / 2 + 4px;
+                    width: parent.width - 24px;
+                    text: root.loading;
+                    color: Theme.text-soft;
+                    font-size: 13px;
+                    font-family: Theme.font-ui;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                    accessible-role: text;
+                }
+            }
             keys := FocusScope {
                 key-pressed(event) => {
                     if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt)) {
@@ -638,6 +692,7 @@ export component TermWindow inherits Window {
     in-out property <string> find-query;
     in property <string> find-readout;
     in property <string> status;
+    in property <string> loading;
     out property <float> scale: 1px / 1phx;
     out property <int> body-w: round(panel.body-w / 1phx);
     out property <int> body-h: round(panel.body-h / 1phx);
@@ -698,6 +753,7 @@ export component TermWindow inherits Window {
         find-query <=> root.find-query;
         find-readout: root.find-readout;
         status: root.status;
+        loading: root.loading;
         key(t, c, s, a) => { return root.key(t, c, s, a); }
         pick-tab(i) => { root.pick-tab(i); }
         close-tab(i) => { root.close-tab(i); }

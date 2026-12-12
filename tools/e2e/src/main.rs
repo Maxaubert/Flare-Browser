@@ -32,7 +32,9 @@ mod sleep;
 mod store;
 mod tabs;
 mod term;
+mod term_ready;
 mod tips;
+mod toolbar_pins;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -223,6 +225,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     ("term-dock-list", settings_cog::dock_list, Needs::Nothing),
+    ("toolbar-pins", toolbar_pins::pins_scenario, Needs::Nothing),
+    ("term-ai-ready", term_ready::ai_ready, Needs::Nothing),
     ("sleep-levels", sleep::levels, Needs::Nothing),
     ("sleep-download", sleep::download, Needs::Nothing),
     ("sleep-ram", sleep::ram, Needs::Nothing),

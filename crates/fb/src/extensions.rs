@@ -922,6 +922,32 @@ impl Extensions {
         }
     }
 
+    /// Sets a button's pin (PR 30: the toolbar's menu and the settings page's Toolbar section).
+    pub fn set_pin(&mut self, id: &str, on: bool) {
+        if let Some(e) = self.reg.get_mut(id)
+            && e.pinned != on
+        {
+            e.pinned = on;
+            self.save();
+        }
+    }
+
+    /// The extensions with a toolbar button (an action in the manifest), for the Toolbar section (PR 30).
+    pub fn toolbar_tools(&self) -> Vec<crate::toolbar::ExtTool> {
+        self.reg
+            .entries
+            .iter()
+            .filter(|e| e.has_action)
+            .map(|e| crate::toolbar::ExtTool {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                pinned: e.pinned,
+                enabled: e.enabled,
+                icon: self.icon_path(e),
+            })
+            .collect()
+    }
+
     /// A row's Remove: the engine's copy goes first, then the list's entry and the files.
     pub fn remove(&mut self, id: &str) {
         let Some(e) = self.reg.get(id) else { return };

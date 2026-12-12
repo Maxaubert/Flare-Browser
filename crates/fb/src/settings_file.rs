@@ -114,6 +114,60 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The string literals of a Slint file, its `//` comments left out.
+    fn slint_strings(src: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for line in src.lines() {
+            let mut chars = line.chars().peekable();
+            let mut cur: Option<String> = None;
+            while let Some(c) = chars.next() {
+                match (&mut cur, c) {
+                    (None, '/') if chars.peek() == Some(&'/') => break,
+                    (None, '"') => cur = Some(String::new()),
+                    (Some(s), '\\') => {
+                        if let Some(n) = chars.next() {
+                            s.push(n);
+                        }
+                    }
+                    (Some(_), '"') => out.extend(cur.take()),
+                    (Some(s), c) => s.push(c),
+                    (None, _) => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in tabs, instead let ai
+    /// act in tabs"): no text the settings page and its sections show names Claude. The one exception is the
+    /// "New terminal tabs start with" choice that starts Claude Code, whose label must name the tool.
+    #[test]
+    fn the_settings_page_names_no_claude() {
+        let files = [
+            ("settings.slint", include_str!("../ui/settings.slint")),
+            ("extensions.slint", include_str!("../ui/extensions.slint")),
+            ("shield.slint", include_str!("../ui/shield.slint")),
+        ];
+        let mut seen = 0;
+        for (name, src) in files {
+            for s in slint_strings(src) {
+                seen += 1;
+                if s.to_lowercase().contains("claude") {
+                    assert_eq!(s, "Claude", "{name}: {s:?}");
+                }
+            }
+        }
+        assert!(seen > 50, "the strings were read ({seen})");
+        let settings = slint_strings(files[0].1);
+        assert_eq!(
+            settings.iter().filter(|s| *s == "Claude").count(),
+            1,
+            "only the start choice's label"
+        );
+        assert!(settings.iter().any(|s| s == "Let AI act in tabs"));
+        assert!(settings.iter().any(|s| s == "Show when AI works in a page"));
+    }
+
     fn file_with(bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
