@@ -140,7 +140,10 @@ fn quiet(method: &str) -> bool {
 /// The requests answered at once (no job, nothing waited for): they grow the glow for a moment
 /// ([`glow::PULSE_S`]).
 fn instant(method: &str) -> bool {
-    matches!(method, "navigate" | "open_tab" | "switch_tab" | "tabs")
+    matches!(
+        method,
+        "navigate" | "open_tab" | "switch_tab" | "close_tab" | "tabs"
+    )
 }
 
 /// The middle of the first quad of a `DOM.getContentQuads` answer (CSS px of the viewport).
@@ -599,7 +602,15 @@ impl Ctl {
         let internal = self.shell.internal_page().map(|p| p.label());
         let acts = matches!(
             method,
-            "open_tab" | "navigate" | "switch_tab" | "click" | "type" | "press" | "scroll" | "wait"
+            "open_tab"
+                | "navigate"
+                | "switch_tab"
+                | "close_tab"
+                | "click"
+                | "type"
+                | "press"
+                | "scroll"
+                | "wait"
         );
         if acts && !actions {
             let _ = tx.send(helper::answer_err(ACTIONS_OFF));
@@ -776,6 +787,42 @@ impl Ctl {
                         let p = self.shell.page();
                         helper::answer_ok(json!({
                             "number": n,
+                            "url": helper::clean_text(&p.url, helper::HREF_MAX),
+                            "title": helper::clean_text(&p.title, helper::FIELD_MAX),
+                        }))
+                    }
+                }
+            }
+            "close_tab" => {
+                let ids = self.shell.tabs().ids();
+                let nums: Vec<usize> = params["numbers"]
+                    .as_array()
+                    .map(|l| {
+                        l.iter()
+                            .filter_map(|v| v.as_u64())
+                            .map(|n| n as usize)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // Every number is read against the list as it was, before any tab closes.
+                match nums.iter().find(|n| **n == 0 || **n > ids.len()) {
+                    Some(n) => helper::answer_err(&format!(
+                        "there is no tab {n}: list_tabs numbers {} tabs; nothing was closed",
+                        ids.len()
+                    )),
+                    None if nums.is_empty() => helper::answer_err("give numbers"),
+                    None => {
+                        let picked: Vec<String> = nums.iter().map(|n| ids[n - 1].clone()).collect();
+                        for id in &picked {
+                            self.helper.refs.drop_tab(id);
+                            self.shell.close_tab_quiet(id);
+                        }
+                        self.sync();
+                        self.helper.acted += 1;
+                        let p = self.shell.page();
+                        helper::answer_ok(json!({
+                            "closed": picked.len(),
+                            "open": self.shell.tabs().ids().len(),
                             "url": helper::clean_text(&p.url, helper::HREF_MAX),
                             "title": helper::clean_text(&p.title, helper::FIELD_MAX),
                         }))

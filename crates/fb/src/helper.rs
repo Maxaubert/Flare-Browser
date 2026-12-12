@@ -48,10 +48,11 @@ pub const END: &str = "END PAGE CONTENT";
 pub const READ_TOOLS: [&str; 4] = ["current_page", "list_tabs", "screenshot", "snapshot"];
 
 /// The tools that act in the browser (plan PR 24): listed and answered only while the action switch is on.
-pub const ACTION_TOOLS: [&str; 8] = [
+pub const ACTION_TOOLS: [&str; 9] = [
     "navigate",
     "open_tab",
     "switch_tab",
+    "close_tab",
     "click",
     "type",
     "press",
@@ -75,7 +76,7 @@ pub const PRE_ALLOWED: [&str; 9] = [
 ];
 
 /// The wire's methods.
-pub const METHODS: [&str; 15] = [
+pub const METHODS: [&str; 16] = [
     "hello",
     "page",
     "turn",
@@ -86,6 +87,7 @@ pub const METHODS: [&str; 15] = [
     "open_tab",
     "navigate",
     "switch_tab",
+    "close_tab",
     "click",
     "type",
     "press",
@@ -719,6 +721,13 @@ pub fn tools(actions: bool) -> Value {
                 }), &["number"])
             }),
             json!({
+                "name": "close_tab",
+                "description": "Close one or more tabs of Flare Browser, by their numbers in list_tabs (1 is the first), all in one call: the numbers are read before any tab closes. Closing the last tab leaves a new blank one. The person can bring a closed tab back with Ctrl+Shift+T.",
+                "inputSchema": schema(json!({
+                    "numbers": {"type": "array", "items": {"type": "number"}, "description": "The tabs' numbers in list_tabs."}
+                }), &["numbers"])
+            }),
+            json!({
                 "name": "click",
                 "description": "Click something on the page in Flare Browser's front tab, with the browser's own mouse input. Give one of: ref (from the last snapshot; it is scrolled into view first), text (the visible name of a link, button or field: the first match is clicked, controls before plain text), or x and y (CSS pixels from the page's top left). Optional button (left, right, middle) and double. If something else covers the element, nothing is clicked and the answer says what covers it. The page may change: take a snapshot again before using refs.",
                 "inputSchema": schema(json!({
@@ -851,6 +860,30 @@ pub fn action_params(name: &str, args: &Value) -> Result<Value, String> {
             Some(n) => Ok(json!({"number": n as u64})),
             None => Err("give number, the tab's number in list_tabs (1 is the first)".to_string()),
         },
+        "close_tab" => {
+            let list = args["numbers"]
+                .as_array()
+                .filter(|l| !l.is_empty() && l.len() <= 500);
+            let nums: Option<Vec<u64>> = list.and_then(|l| {
+                l.iter()
+                    .map(|v| {
+                        num(v)
+                            .filter(|n| *n >= 1.0 && n.fract() == 0.0)
+                            .map(|n| n as u64)
+                    })
+                    .collect::<Option<Vec<u64>>>()
+            });
+            match nums {
+                Some(mut n) => {
+                    n.sort_unstable();
+                    n.dedup();
+                    Ok(json!({"numbers": n}))
+                }
+                None => {
+                    Err("give numbers, the tabs' numbers in list_tabs (1 is the first)".to_string())
+                }
+            }
+        }
         "click" => {
             let text = args["text"]
                 .as_str()
@@ -1127,6 +1160,12 @@ pub fn action_report(name: &str, r: &Value) -> String {
         "open_tab" => format!(
             "Flare Browser: opened a new tab in front at {}.",
             quoted(r["url"].as_str().unwrap_or_default(), HREF_MAX)
+        ),
+        "close_tab" => format!(
+            "Flare Browser: closed {} tab(s); {} open now. Take list_tabs again before using tab numbers.{}",
+            r["closed"].as_u64().unwrap_or(0),
+            r["open"].as_u64().unwrap_or(0),
+            fenced(page(r))
         ),
         "switch_tab" => format!(
             "Flare Browser: tab {} is in front now.{}",
@@ -1569,6 +1608,19 @@ mod tests {
         assert!(action_params("navigate", &json!({"action": "home"})).is_err());
         assert!(action_params("switch_tab", &json!({"number": 0})).is_err());
         assert!(action_params("switch_tab", &json!({"number": 1.5})).is_err());
+        // close_tab (Max, 2026-12-08: "fix this so that it can open tabs close tabs"): several at once, sorted, once each.
+        assert_eq!(
+            action_params("close_tab", &json!({"numbers": [4, 2, 4, 5]})).unwrap(),
+            json!({"numbers": [2, 4, 5]})
+        );
+        for bad in [
+            json!({}),
+            json!({"numbers": []}),
+            json!({"numbers": [0]}),
+            json!({"numbers": [1.5]}),
+        ] {
+            assert!(action_params("close_tab", &bad).is_err(), "{bad}");
+        }
         assert_eq!(
             action_params("wait", &json!({"ms": 99_999})).unwrap()["ms"],
             30_000
