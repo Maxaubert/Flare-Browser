@@ -140,6 +140,13 @@ pub fn block(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
 
+    // Ctrl+W closes the settings tab and brings the page back. The switches below act on the web tab used last,
+    // with or without the settings tab in front.
+    run.key("ctrl+w")?;
+    run.wait_for("the settings tab closed", WAIT, |s| {
+        adblock(s)["shown"] == false && s["active_index"] == 0 && s["overlay"]["phase"] == "live"
+    })?;
+
     // Off for the site: the page loads again and its ad script now loads; the switch is in the profile.
     mark_old(&mut run)?;
     run.cmd(json!({"do": "shield-site"}))?;

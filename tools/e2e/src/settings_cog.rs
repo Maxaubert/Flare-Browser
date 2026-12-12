@@ -279,7 +279,8 @@ pub fn term_key(ctx: &Ctx) -> Result<(), String> {
             && settings(&s)["key_note_error"] == true
             && note.contains("new tab")
             && settings(&s)["term_key"] == "Ctrl+`"
-            && s["tabs"].as_array().map_or(0, Vec::len) == 1,
+            // The page's tab and the settings tab (2026-12-12: pages are tabs).
+            && s["tabs"].as_array().map_or(0, Vec::len) == 2,
         &format!("Ctrl+T is refused, as the browser's (\"{note}\"), and opened no tab"),
         &s,
     )?;
@@ -321,7 +322,8 @@ pub fn term_key(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     // Closed: the new key opens the terminal from the window, through its own key handler.
-    run.key("ctrl+comma")?;
+    // Ctrl+W closes the settings tab (2026-12-12: Ctrl+, keeps it).
+    run.key("ctrl+w")?;
     run.wait_for("the settings page closed", WAIT, |s| {
         s["internal_page"].is_null()
     })?;
@@ -504,7 +506,8 @@ pub fn quick_key_row(ctx: &Ctx) -> Result<(), String> {
     section(&mut run, 0, "Settings")?;
     shot(&mut run, &dir, "settings-quick-key-backgrounds")?;
     // Closed: Ctrl+Space is no chord now; Ctrl+Shift+K opens the bar.
-    run.key("ctrl+comma")?;
+    // Ctrl+W closes the settings tab (2026-12-12: Ctrl+, keeps it).
+    run.key("ctrl+w")?;
     run.wait_for("the settings page closed", WAIT, |s| {
         s["internal_page"].is_null()
     })?;
@@ -576,7 +579,8 @@ pub fn term_start(ctx: &Ctx) -> Result<(), String> {
         &format!("the start is saved ({})", saved["terminal_options"]),
         &s,
     )?;
-    run.key("ctrl+comma")?;
+    // Ctrl+W closes the settings tab (2026-12-12: Ctrl+, keeps it).
+    run.key("ctrl+w")?;
     run.wait_for("the settings page closed", WAIT, |s| {
         s["internal_page"].is_null()
     })?;
