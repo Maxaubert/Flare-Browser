@@ -144,11 +144,21 @@ struct TabSleep {
     suspended: bool,
 }
 
+/// Sleep times under this need a finely stepped clock (the e2e's).
+const SHORT: Duration = Duration::from_secs(60);
+
 /// The idle clocks and the level-1 marks of the tabs.
 #[derive(Clone, Debug, Default)]
 pub struct Sleeper {
     cfg: SleepConfig,
     tabs: BTreeMap<String, TabSleep>,
+}
+
+impl Sleeper {
+    /// The times are so short that a clock looked at once a second would blur them.
+    pub fn short_times(&self) -> bool {
+        self.cfg.on && self.cfg.suspend_after.min(self.cfg.discard_after) < SHORT
+    }
 }
 
 impl Sleeper {

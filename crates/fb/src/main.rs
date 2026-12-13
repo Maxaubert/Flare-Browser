@@ -634,6 +634,10 @@ struct Ctl {
     slide_t0: Instant,
     /// Steps the slide when no frame comes (a window that is not drawn); frames step it otherwise.
     slide_timer: slint::Timer,
+    /// The main tick (`start_timers`), the watch of the window's place, and until when the tick stays fast.
+    fast_timer: slint::Timer,
+    place_timer: Rc<slint::Timer>,
+    awake_until: Instant,
     /// The e2e holds the slide at an offset for a check: no frame moves it until released.
     slide_held: bool,
     /// The steps of the last slide, for the e2e: by a frame, by the fallback tick, and how many of them showed a
@@ -711,6 +715,39 @@ impl Ctl {
         // The quick bar's page colour reads, as their answers come.
         self.quick_tone_drain();
         self.apply(acts);
+    }
+
+    /// Something happened: the main tick runs fast for a while.
+    fn wake_tick(&mut self) {
+        self.awake_until = Instant::now() + TICK_LINGER;
+        self.set_main_tick();
+    }
+
+    /// The main tick has something to do within a fraction of a second.
+    fn tick_due(&self) -> bool {
+        self.shell.tick_due()
+            || self.helper_busy()
+            || self.tip_window.is_some()
+            || self.quick_win_due()
+            || self.card_due()
+            || self.quick_dot_due()
+            || self.quick.stamps.running()
+    }
+
+    fn set_main_tick(&mut self) {
+        if self.ending || !self.fast_timer.running() {
+            return;
+        }
+        let want = if Instant::now() < self.awake_until || self.tick_due() {
+            FAST_TICK
+        } else {
+            SLOW_TICK
+        };
+        if self.fast_timer.interval() != want {
+            self.fast_timer.set_interval(want);
+            // The e2e sees the rate (`tick_ms`).
+            self.write_state();
+        }
     }
 
     /// Carries out what the shell asked of the window, then shows its state.
@@ -2310,6 +2347,8 @@ impl Ctl {
         });
         state["face_look"] = serde_json::json!(app.get_face_look());
         // The quick message bar and its sends (docs/quick-message.md).
+        // The main tick's rate now.
+        state["tick_ms"] = serde_json::json!(self.fast_timer.interval().as_millis());
         state["quick"] = self.quick_json(&app);
         state["quick"]["picker"] = self.picker_json();
         state["quick"]["dot"] = self.quick_dot_json();
@@ -3426,15 +3465,33 @@ thread_local! {
 /// Runs `f` on the controller (on the UI thread). A call that arrives while it is busy (a COM call
 /// that pumped messages) is queued again behind the current one.
 fn with_ctl(f: impl FnOnce(&mut Ctl) + 'static) {
+    with_ctl_quiet(|c| {
+        f(c);
+        // Whatever happened may leave work for the main tick: it runs fast again (`Ctl::wake_tick`).
+        c.wake_tick();
+    });
+}
+
+/// [`with_ctl`] for the repeating timers' own looks: they are no event, so the main tick may stay slow.
+fn with_ctl_quiet(f: impl FnOnce(&mut Ctl) + 'static) {
     let ctl = CTL.with(|c| c.borrow().clone());
     let Some(ctl) = ctl else { return };
     match ctl.try_borrow_mut() {
         Ok(mut c) => f(&mut c),
         Err(_) => {
-            slint::Timer::single_shot(Duration::ZERO, move || with_ctl(f));
+            slint::Timer::single_shot(Duration::ZERO, move || with_ctl_quiet(f));
         }
     }
 }
+
+/// The main tick while something is due, and for [`TICK_LINGER`] after an event; else the slow one (audit
+/// 2026-12-13, 13: it woke the CPU 20 times a second for nothing).
+const FAST_TICK: Duration = Duration::from_millis(50);
+const SLOW_TICK: Duration = Duration::from_secs(1);
+const TICK_LINGER: Duration = Duration::from_secs(2);
+/// How often the window's place is looked at, and while it is minimised.
+const PLACE_POLL: Duration = Duration::from_millis(250);
+const PLACE_POLL_MINIMISED: Duration = Duration::from_secs(1);
 
 /// A sync owed for events that only move a count: many of them ask, one sync pays.
 struct Owed(std::sync::atomic::AtomicBool);
@@ -4730,6 +4787,9 @@ fn start(
         slide: side_slide::SideSlide::default(),
         slide_t0: Instant::now(),
         slide_timer: slint::Timer::default(),
+        fast_timer: slint::Timer::default(),
+        place_timer: Rc::default(),
+        awake_until: Instant::now() + TICK_LINGER,
         slide_held: false,
         slide_steps: SlideSteps::default(),
     }));
@@ -4836,78 +4896,85 @@ fn serve_hand_off(
     }
 }
 
-/// The window's timers, held for the run: the window's place (four times a second), the fast tick (`Shell::tick`,
-/// popup focus, the end of a Ctrl+Tab walk) and, under `--e2e`, the hook's quit, script and command watch.
+/// The window's timers: the window's place (four times a second, once while minimised) and the main tick
+/// (`Shell::tick`, popup focus, the end of a Ctrl+Tab walk; [`FAST_TICK`] or [`SLOW_TICK`]), both kept by the
+/// controller, and, under `--e2e`, the hook's quit, script and command watch, held for the run by the caller.
 fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
     let mut timers = Vec::new();
     // The window's place on the screen, looked at four times a second: a move tells the engine, so the
     // popups it draws itself (a select's list) open at the right place. Its size and mode are saved then too.
-    let moved = slint::Timer::default();
+    let moved: Rc<slint::Timer> = Rc::default();
     {
         let weak = app.as_weak();
         let last = RefCell::new(app.window().position());
-        moved.start(
-            slint::TimerMode::Repeated,
-            Duration::from_millis(250),
-            move || {
-                let Some(app) = weak.upgrade() else { return };
-                let now = app.window().position();
-                if *last.borrow() != now {
-                    *last.borrow_mut() = now;
-                    // A moved window closes its popup: the frame goes at once with it.
-                    with_ctl(|c| {
-                        c.shell.parent_moved();
-                        c.sync();
-                    });
+        let own = Rc::downgrade(&moved);
+        moved.start(slint::TimerMode::Repeated, PLACE_POLL, move || {
+            let Some(app) = weak.upgrade() else { return };
+            let now = app.window().position();
+            if *last.borrow() != now {
+                *last.borrow_mut() = now;
+                // A moved window closes its popup: the frame goes at once with it.
+                with_ctl(|c| {
+                    c.shell.parent_moved();
+                    c.sync();
+                });
+            }
+            with_ctl_quiet(Ctl::observe_window);
+            if let Some(timer) = own.upgrade() {
+                let want = if app.window().is_minimized() {
+                    PLACE_POLL_MINIMISED
+                } else {
+                    PLACE_POLL
+                };
+                if timer.interval() != want {
+                    timer.set_interval(want);
                 }
-                with_ctl(Ctl::observe_window);
-            },
-        );
+            }
+        });
     }
-    timers.push(moved);
     // The still of a page under a menu may never come (a hung page), nor the engine's answer for an
-    // extension: looked at every 50 ms (`Shell::tick`), so the page is hidden within the capture's time-out. Outside the e2e, the end of a Ctrl+Tab walk is Ctrl let go.
+    // extension: looked at every 50 ms while anything is due (`Shell::tick`), so the page is hidden within the capture's time-out. Outside the e2e, the end of a Ctrl+Tab walk is Ctrl let go.
     let fast = slint::Timer::default();
-    fast.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(50),
-        move || {
-            with_ctl(move |c| {
-                // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
-                c.helper_tick();
-                // The corner card: its place, its time, a click on the page.
-                c.card_tick();
-                // The quick bar's window, made ahead.
-                c.quick_win_tick();
-                c.quick_dot_tick();
-                c.stamp_bar();
-                if c.shell.tick(Instant::now()) {
-                    c.sync();
-                } else if let Some(app) = c.app.upgrade() {
-                    // The click guard follows the phase, and the page area as the window moves.
-                    c.sync_click_guard(&app);
-                }
-                // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
-                if c.shell.take_popup_focus() {
-                    c.apply(vec![UiAct::FocusPopup]);
-                }
-                // The tooltip's window does not follow the main window: a move the window's events did not tell
-                // (PR 23) ends it too. So does another app in front: while the page holds the keys, the window's
-                // own `Focused(false)` came long before, so an Alt+Tab tells it nothing.
-                if c.tip_window.as_ref().is_some_and(|t| {
-                    t.owner_moved(c.hwnd)
-                        || !tip_window::may_show(e2e, c.hwnd, tip_window::foreground_root())
-                }) {
-                    c.hide_tip();
-                }
-                if !e2e && c.shell.walking() && !ctrl_held() {
-                    c.shell.ctrl_released();
-                    c.sync();
-                }
-            })
-        },
-    );
-    timers.push(fast);
+    fast.start(slint::TimerMode::Repeated, FAST_TICK, move || {
+        with_ctl_quiet(move |c| {
+            // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
+            c.helper_tick();
+            // The corner card: its place, its time, a click on the page.
+            c.card_tick();
+            // The quick bar's window, made ahead.
+            c.quick_win_tick();
+            c.quick_dot_tick();
+            c.stamp_bar();
+            if c.shell.tick(Instant::now()) {
+                c.sync();
+            } else if let Some(app) = c.app.upgrade() {
+                // The click guard follows the phase, and the page area as the window moves.
+                c.sync_click_guard(&app);
+            }
+            // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
+            if c.shell.take_popup_focus() {
+                c.apply(vec![UiAct::FocusPopup]);
+            }
+            // The tooltip's window does not follow the main window: a move the window's events did not tell
+            // (PR 23) ends it too. So does another app in front: while the page holds the keys, the window's
+            // own `Focused(false)` came long before, so an Alt+Tab tells it nothing.
+            if c.tip_window.as_ref().is_some_and(|t| {
+                t.owner_moved(c.hwnd)
+                    || !tip_window::may_show(e2e, c.hwnd, tip_window::foreground_root())
+            }) {
+                c.hide_tip();
+            }
+            if !e2e && c.shell.walking() && !ctrl_held() {
+                c.shell.ctrl_released();
+                c.sync();
+            }
+            c.set_main_tick();
+        })
+    });
+    with_ctl_quiet(move |c| {
+        c.place_timer = moved;
+        c.fast_timer = fast;
+    });
     // The e2e hook's quit request, looked for every 50 ms (e2e only).
     if e2e {
         let quit_watch = slint::Timer::default();
@@ -4915,18 +4982,22 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
             || {
-                with_ctl(|c| {
+                with_ctl_quiet(|c| {
                     if c.hook.as_ref().is_some_and(e2e::Hook::quit_asked) {
                         log::info!("e2e: quit asked");
                         c.shut_down();
                         return;
                     }
                     if let Some(ask) = c.hook.as_ref().and_then(e2e::Hook::take_script) {
+                        c.wake_tick();
                         c.shell.run_script(ask.popup, ask.id, &ask.js);
                         c.write_state();
                     }
                     match c.hook.as_ref().and_then(e2e::Hook::take_cmd) {
-                        Some(Ok((id, cmd))) => c.run_cmd(id, cmd),
+                        Some(Ok((id, cmd))) => {
+                            c.run_cmd(id, cmd);
+                            c.wake_tick();
+                        }
                         Some(Err(Some(id))) => {
                             c.cmd_done = id;
                             c.write_state();

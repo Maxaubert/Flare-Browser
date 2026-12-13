@@ -14,7 +14,7 @@ use crate::dock::{self, Dock, Place, Side};
 use crate::settings_file::{self, Settings};
 use crate::settings_writer;
 use crate::term::{Panel, PointerKind};
-use crate::{AppWindow, Ctl, TermWindow, with_ctl};
+use crate::{AppWindow, Ctl, TermWindow, with_ctl, with_ctl_quiet};
 use fb_term::mouse_report::{MouseButton, MouseMods};
 
 /// How often the panel looks for output while it is open.
@@ -362,7 +362,7 @@ impl Ctl {
         log::info!("the terminal panel was made in {:?}", t0.elapsed());
         let timer = slint::Timer::default();
         timer.start(slint::TimerMode::Repeated, TICK, || {
-            with_ctl(Ctl::term_tick);
+            with_ctl_quiet(Ctl::term_tick);
         });
         self.term.timer = Some(timer);
     }

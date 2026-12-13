@@ -3391,6 +3391,19 @@ impl Shell {
         self.web.close_all();
     }
 
+    /// Something here waits on the window's timer within a fraction of a second: a still on its way, a toolbar
+    /// popup, a held still (e2e), a sleeping tab's scroll read, a Ctrl+Tab walk, or very short sleep times. The
+    /// longer waits (an extension, the added bubble, the sleep clocks) do with a look a second.
+    pub fn tick_due(&self) -> bool {
+        matches!(self.air.phase, Phase::Capturing(_) | Phase::Covering(_))
+            || self.ext_popup.is_some()
+            || self.popup_focus_due
+            || !self.air.held.is_empty()
+            || !self.scroll_reads.is_empty()
+            || self.walking()
+            || self.sleeper.short_times()
+    }
+
     /// Called now and then by the window's timer: a still that did not come in time is given up on, and an
     /// extension the engine has not answered for within [`EXT_TIMEOUT`] lets the page go to its address.
     /// True when something changed.

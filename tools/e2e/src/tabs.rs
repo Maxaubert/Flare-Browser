@@ -457,6 +457,19 @@ fn flare_curve(t: f64) -> f64 {
     at(1.0, 1.0, (lo + hi) / 2.0)
 }
 
+/// `idle-tick` (audit 2026-12-13, 13): with nothing due the app's main tick slows to once a second, an event makes
+/// it fast again, and it slows again after.
+pub fn idle_tick(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    run.wait_for("the slow tick at rest", WAIT, |s| s["tick_ms"] == 1000)?;
+    run.key("ctrl+t")?;
+    run.wait_for("the fast tick after a key", WAIT, |s| {
+        s["tick_ms"] == 50 && tabs(s).len() == 2
+    })?;
+    run.wait_for("the slow tick again", WAIT, |s| s["tick_ms"] == 1000)?;
+    run.quit()
+}
+
 /// `tabs-sidebar-slide` (PR 11): the sidebar slides between the rail and the full width both ways, on Flare's
 /// curve, and the page's view follows the page area at every step (held at an offset for the check).
 pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {

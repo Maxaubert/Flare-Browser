@@ -813,8 +813,13 @@ impl Ctl {
     }
 
     /// The main tick: a still dot's wait (no motion) runs out here.
+    /// The main tick steps a dot that waits with reduced motion.
+    pub(crate) fn quick_dot_due(&self) -> bool {
+        self.qdot.dot.phase == Phase::Waiting && self.qdot.dot.reduce
+    }
+
     pub(crate) fn quick_dot_tick(&mut self) {
-        if self.qdot.dot.phase == Phase::Waiting && self.qdot.dot.reduce {
+        if self.quick_dot_due() {
             self.quick_dot_step();
         }
     }

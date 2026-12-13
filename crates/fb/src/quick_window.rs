@@ -546,6 +546,17 @@ impl Ctl {
         }
     }
 
+    /// The main tick has work for the bar: its window still to be made or styled, the bar on the screen or on its
+    /// way, or a read of the page's colour under way.
+    pub(crate) fn quick_win_due(&self) -> bool {
+        let q = &self.qwin;
+        !q.made_early
+            || (q.window.is_some() && q.hwnd.is_none())
+            || q.shown
+            || q.open_waits
+            || q.tone.asking()
+    }
+
     /// The page area's box on the screen (device px: x, y, w, h).
     pub(crate) fn page_on_screen(&self, app: &crate::AppWindow) -> (i32, i32, i32, i32) {
         let p = crate::page_rect(app);
