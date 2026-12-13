@@ -337,7 +337,7 @@ impl TermTab {
     }
 
     pub fn mark_dirty(&self) {
-        self.shared.dirty.store(true, Ordering::SeqCst);
+        self.shared.dirtied();
     }
 
     /// The cursor's stops since the last call, oldest first (the caret hold reads them each tick).
@@ -417,6 +417,17 @@ impl Drop for TermTab {
     }
 }
 
+impl Shared {
+    /// Something of this tab's screen or life changed: marked, and the window's thread told, once until it takes
+    /// the mark (audit 2026-12-13, 15: the panel's timer need not look 60 times a second at a quiet shell).
+    fn dirtied(&self) {
+        if !self.dirty.swap(true, Ordering::SeqCst) {
+            // No event loop in a unit test, or the window has gone: the timer looks anyway.
+            let _ = slint::invoke_from_event_loop(|| crate::with_ctl(crate::Ctl::term_wake));
+        }
+    }
+}
+
 /// The writer thread: owns the pipe into the shell once the worker has made it, and writes what the UI and the
 /// reader (the emulator's replies) send, in order. Ends when every sender is gone.
 fn writer_loop(rx: Receiver<Vec<u8>>, slot: Arc<Mutex<Option<Box<dyn Write + Send>>>>) {
@@ -455,7 +466,7 @@ fn run_shell(
         lk(&sh.emu).feed(text.as_bytes());
         *lk(&sh.error) = Some(msg);
         sh.ended.store(true, Ordering::SeqCst);
-        sh.dirty.store(true, Ordering::SeqCst);
+        sh.dirtied();
     };
     let Some((shell_id, exe, args)) = pick_shell(opts.e2e) else {
         fail("No shell was found.".into());
@@ -522,7 +533,7 @@ fn run_shell(
                 // Told first: the drop ends the shell's leftover children (`start /b`), but the tab must not
                 // wait on it (review of PR 31, 2).
                 on_exit.ended.store(true, Ordering::SeqCst);
-                on_exit.dirty.store(true, Ordering::SeqCst);
+                on_exit.dirtied();
                 drop(pty);
             });
         if let Err(e) = spawned {
@@ -573,10 +584,10 @@ fn run_shell(
             }
         }
         sh.output.fetch_add(1, Ordering::SeqCst);
-        sh.dirty.store(true, Ordering::SeqCst);
+        sh.dirtied();
     }
     sh.ended.store(true, Ordering::SeqCst);
-    sh.dirty.store(true, Ordering::SeqCst);
+    sh.dirtied();
     log::info!("terminal {id}: the shell's output ended");
 }
 
@@ -1689,6 +1700,17 @@ impl Panel {
             tab.emu().find_close();
             tab.mark_dirty();
         }
+    }
+
+    /// A search still counting, or a refresh of it owed: the timer keeps its fast rate.
+    pub fn find_pending(&self) -> bool {
+        self.find_open
+            && !self.find_query.is_empty()
+            && (self.find_refresh_at.is_some()
+                || self
+                    .tabs
+                    .get(self.active)
+                    .is_some_and(|t| t.emu().find_busy()))
     }
 
     /// The find row's readout: "3 of 7", "No results", or "" while nothing is searched.

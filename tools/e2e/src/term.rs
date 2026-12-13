@@ -269,14 +269,15 @@ pub fn dock(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("a hidden panel has a box: {}", term(&s)));
     }
     println!("  hidden: page {page:?}");
-    // Hidden, the timer slows down; opened again it is fast and the shell still answers.
+    // Hidden, the timer slows down; opened again, a quiet shell is looked at seldom (audit 2026-12-13, 15) and its
+    // output still shows.
     run.wait_for("the hidden panel's slow timer", WAIT, |s| {
         term(s)["tick_ms"] == 500
     })?;
     std::thread::sleep(Duration::from_millis(1200));
     run.key("ctrl+`")?;
-    run.wait_for("the panel open again", WAIT, |s| {
-        term(s)["open"] == true && term(s)["tick_ms"] == 16
+    run.wait_for("the panel open again, quiet", WAIT, |s| {
+        term(s)["open"] == true && term(s)["tick_ms"] == 100
     })?;
     run_line(&mut run, "echo fb-again", "fb-again")?;
     run.quit()

@@ -22,6 +22,12 @@ const TICK: Duration = Duration::from_millis(16);
 /// How often it looks while hidden, with nothing due: only for shells that ended (`exit`), so a hidden panel costs
 /// next to nothing.
 const IDLE_TICK: Duration = Duration::from_millis(500);
+/// An open panel with a quiet shell. Output wakes the panel itself ([`Ctl::term_wake`]); this only catches what
+/// has no event (a resize of its body, the caret's check).
+const QUIET_TICK: Duration = Duration::from_millis(100);
+/// After output, a change or a move of the panel, the timer stays fast this long (the caret's 250 ms hold ends
+/// inside it).
+const BUSY_FOR: Duration = Duration::from_millis(500);
 /// A dock change is written this long after the last one (a splitter drag writes once, at its end).
 const SETTINGS_DELAY: Duration = Duration::from_millis(400);
 /// The longest a quit waits for the shells to end.
@@ -66,6 +72,9 @@ pub struct TermUi {
     pub prestarted: bool,
     /// What the e2e state last said of a hidden panel's tab ([`crate::term::Panel::state_key`]).
     hidden_key: u64,
+    /// The timer stays fast until then, and when its last tick ran.
+    busy_until: Option<Instant>,
+    ticked: Option<Instant>,
 }
 
 /// How long the command field rests before its text is written to `settings.json`.
@@ -126,6 +135,8 @@ impl TermUi {
             split: None,
             settings_file,
             settings_due: None,
+            busy_until: None,
+            ticked: None,
             last_state: None,
             state_owed: false,
             window_styled: false,
@@ -427,18 +438,33 @@ impl Ctl {
         self.set_tick_rate();
     }
 
-    /// The timer runs fast while the panel shows or something is due (a settings write, the e2e state, the
-    /// detached window's styles, a quick message held until its session is ready), else slowly.
+    /// The timer runs fast while something is due (a settings write, the e2e state, the detached window's styles, a
+    /// quick message held until its session is ready) or, with the panel showing, while it moves (output lately, a
+    /// tool loading, a search, the sidebar's slide). A quiet open panel is looked at less often, a hidden one
+    /// seldom.
     pub(crate) fn set_tick_rate(&self) {
         let Some(timer) = self.term.timer.as_ref() else {
             return;
         };
-        let fast = self.term.dock.open
+        let open = self.term.dock.open;
+        let moving = open
+            && (self.term.busy_until.is_some_and(|t| Instant::now() < t)
+                || self.slide.running()
+                || self
+                    .term
+                    .panel
+                    .as_ref()
+                    .is_some_and(|p| p.any_loading() || p.find_pending()));
+        let fast = moving
             || self.term.settings_due.is_some()
             || self.term.state_owed
             || self.quick.holding()
             || (self.term.window.is_some() && !self.term.window_styled);
-        let want = if fast { TICK } else { IDLE_TICK };
+        let want = match (fast, open) {
+            (true, _) => TICK,
+            (false, true) => QUIET_TICK,
+            (false, false) => IDLE_TICK,
+        };
         if timer.interval() != want {
             timer.set_interval(want);
             // The e2e sees the rate (`tick_ms`).
@@ -519,6 +545,9 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        // The body's new size is taken by the next ticks.
+        self.term.busy_until = Some(Instant::now() + BUSY_FOR);
+        self.set_tick_rate();
         let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
         let l = self.term.dock.layout(area);
         app.set_page_box_x(l.page.x);
@@ -687,8 +716,28 @@ impl Ctl {
         self.sync_caret();
     }
 
+    /// A tab's screen changed (its reader thread, or the window's own marks): painted at once when the last tick
+    /// is a frame old or more, else by the fast timer, so a flood of output still paints once a frame at most.
+    pub(crate) fn term_wake(&mut self) {
+        if self.term.timer.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        self.term.busy_until = Some(now + BUSY_FOR);
+        if self
+            .term
+            .ticked
+            .is_none_or(|t| now.saturating_duration_since(t) >= TICK)
+        {
+            self.term_tick();
+        } else {
+            self.set_tick_rate();
+        }
+    }
+
     fn term_tick_inner(&mut self) {
         let now = Instant::now();
+        self.term.ticked = Some(now);
         self.style_term_window();
         if self.term.settings_due.is_some_and(|t| now >= t) {
             self.save_settings();
@@ -779,6 +828,9 @@ impl Ctl {
         }
         if showing {
             self.term_rows();
+        }
+        if changed {
+            self.term.busy_until = Some(now + BUSY_FOR);
         }
         self.term_state_due(changed, now);
         self.set_tick_rate();
