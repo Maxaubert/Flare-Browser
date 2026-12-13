@@ -21,6 +21,7 @@
 //!   card when no `show_card` came), and four hooks of their own: `AskUserQuestion` before (the question card) and
 //!   after (answered), `PermissionRequest` (a permission prompt waits, at once) and `Notification` (its card, or Claude
 //!   idle). None of the hooks decides anything.
+//!   Since PR 37 the prompt hook starts each turn dark: the glow comes in at the turn's first browser tool call.
 //! - The action tools are on unless `settings.json` says `"helper": {"allow_actions": false}` (the switch on the
 //!   Settings page). The read tools always work.
 //! - Page text, titles, addresses and element names are cleaned (no control or invisible characters) and fenced as
