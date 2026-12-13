@@ -166,7 +166,7 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
     out.push(Row {
         tool: Tool::Settings,
         title: "Settings".into(),
-        line: "Always in the toolbar, so these settings can always be reached.".into(),
+        line: "At the bottom of the sidebar, so these settings can always be reached.".into(),
         on: true,
         locked: true,
         icon: None,

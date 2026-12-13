@@ -782,12 +782,12 @@ export component AppWindow inherits Window {
                     height: Theme.bar-height;
                     background: Theme.title;
                     // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
-                    // audit 2026-12-06, 31): the tools move to the sidebar's top, left of its collapse button. They come
+                    // audit 2026-12-06, 31): the tools move to the sidebar's top. They come
                     // back to the row only once it holds them with every pinned button the sidebar's top showed, beside
                     // the bar with all its buttons and a 120 px field (224 px), so a wider window never shows fewer
                     // pinned buttons or folds Reload (review of PR 20, 2).
                     property <int> side-pinned: min(root.ext-buttons.length,
-                        max(0, Math.floor((side.width - Px.snap(48px) - tools.base-w) / Px.snap(28px))));
+                        max(0, Math.floor((side.width - Px.snap(16px) - tools.base-w) / Px.snap(28px))));
                     property <bool> tools-in-side: side.width >= Px.snap(166px)
                         && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px)
                             - self.side-pinned * Px.snap(28px) < 0px;
@@ -824,7 +824,7 @@ export component AppWindow inherits Window {
                     // The tools sit at the row's right end, just left of the window buttons (PR 11).
                     // Never over the sidebar's controls: in the row, the pinned buttons that do not fit beside the bar
                     // with all its buttons and a 120 px field are left out; in the sidebar's top, those that do not fit
-                    // left of its collapse button.
+                    // its width.
                     tools := ToolRow {
                         x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
                         max-pinned: parent.tools-in-side
