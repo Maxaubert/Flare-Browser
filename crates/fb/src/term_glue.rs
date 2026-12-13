@@ -75,6 +75,7 @@ pub struct TermUi {
     /// The timer stays fast until then, and when its last tick ran.
     busy_until: Option<Instant>,
     ticked: Option<Instant>,
+    tick_reported: Option<Duration>,
 }
 
 /// How long the command field rests before its text is written to `settings.json`.
@@ -137,6 +138,7 @@ impl TermUi {
             settings_due: None,
             busy_until: None,
             ticked: None,
+            tick_reported: None,
             last_state: None,
             state_owed: false,
             window_styled: false,
@@ -467,7 +469,15 @@ impl Ctl {
         };
         if timer.interval() != want {
             timer.set_interval(want);
-            // The e2e sees the rate (`tick_ms`).
+        }
+    }
+
+    /// The e2e sees the panel's rate (`tick_ms`). Written from the tick only: a state written in the middle of an
+    /// event (a dock change, before its boxes are set) would send the runner's clicks to where things were.
+    fn report_term_tick(&mut self) {
+        let now = self.term.timer.as_ref().map(slint::Timer::interval);
+        if self.term.tick_reported != now {
+            self.term.tick_reported = now;
             self.write_state();
         }
     }
@@ -714,6 +724,7 @@ impl Ctl {
         // A quick message held until its session is ready goes now, or gives up (its loading cover was looked at).
         self.quick_hold_tick();
         self.sync_caret();
+        self.report_term_tick();
     }
 
     /// A tab's screen changed (its reader thread, or the window's own marks): painted at once when the last tick
