@@ -987,7 +987,15 @@ impl Extensions {
         let Some(e) = self.reg.get(id) else { return };
         match e.engine_id.clone() {
             Some(eid) => {
-                self.removing.insert(id.to_string(), None);
+                // An update waiting for the old copy to go adds nothing now: the install it was ends here, else
+                // no other could start for the rest of the run (audit 2026-12-13, 23).
+                if let Some(Some((folder, _))) = self.removing.insert(id.to_string(), None)
+                    && self.installing.as_ref() == Some(&folder)
+                {
+                    self.installing = None;
+                    self.busy = false;
+                    self.changed();
+                }
                 self.engine_ops.push(EngineOp::Remove(eid));
             }
             None => {
@@ -1332,6 +1340,28 @@ mod tests {
         // The store's button works again.
         x.install_store(A);
         assert!(matches!(x.dialog(), Some(DialogView::Getting)));
+    }
+
+    /// Audit 2026-12-13, 23: the engine's id of `installed` is not the folder id, so an update removes the old
+    /// copy first. A Remove in that gap left the install busy until a restart.
+    #[test]
+    fn a_remove_while_an_update_waits_for_the_old_copy_ends_the_install() {
+        let mut x = installed();
+        x.install("update.zip");
+        x.on_done(ExtDone::Staged(Ok(staged(A, "2.0"))));
+        x.confirm();
+        let folder = PathBuf::from(format!(r"C:\p\extensions\{A}\2.0"));
+        x.on_done(ExtDone::Committed(Ok((staged(A, "2.0"), folder))));
+        assert!(x.busy());
+        x.remove(A);
+        assert!(!x.busy());
+        x.take_jobs();
+        x.on_changed(EA, ExtChange::Removed, Ok(()));
+        x.on_changed(EA, ExtChange::Removed, Ok(()));
+        assert!(x.registry().get(A).is_none() && !x.busy());
+        x.take_jobs();
+        x.install("other");
+        assert_eq!(x.take_jobs(), vec![ExtJob::Stage("other".into())]);
     }
 
     #[test]

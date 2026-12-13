@@ -76,7 +76,7 @@ use crate::backend::{
     ViewSink, WebBackend, WebEvent, WebNote,
 };
 use crate::bridge::DocBridge;
-use crate::filter::{DocScripts, MainDocument, filter_requests};
+use crate::filter::{DocScripts, MainDocument, filter_requests, watch_requests};
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
     failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob,
@@ -1245,7 +1245,6 @@ impl WebHost {
             scripts.hear_dom_loaded(&webview);
         }
         if slot.is_page()
-            && self.requests.borrow().is_some()
             && let Some(Env::Ready(env)) = &self.state.env
         {
             filter_requests(
@@ -1255,6 +1254,9 @@ impl WebHost {
                 Rc::clone(&started),
                 ViewSink::new(&self.sink, slot),
             );
+            if self.requests.borrow().is_some() {
+                watch_requests(&webview, true);
+            }
         }
         take_new_windows(&webview, ViewSink::new(&self.sink, slot), app_links.clone());
         read_favicons(&webview, ViewSink::new(&self.sink, slot));
@@ -2640,7 +2642,19 @@ impl WebBackend for WebHost {
     }
 
     fn set_request_filter(&mut self, filter: Option<RequestFilter>) {
-        *self.requests.borrow_mut() = filter;
+        let on = filter.is_some();
+        let was = std::mem::replace(&mut *self.requests.borrow_mut(), filter).is_some();
+        if was == on {
+            return;
+        }
+        // The live page views too; one still being made reads the cell when it comes.
+        for (slot, view) in &self.state.views {
+            if slot.is_page()
+                && let Some(l) = &view.live
+            {
+                watch_requests(&l.webview, on);
+            }
+        }
     }
 
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>) {

@@ -1,6 +1,9 @@
 //! The window's side of the bars' backgrounds (`backdrop_prefs.rs`, `still_blur.rs`): the settings page's
 //! Backgrounds card, and the blurred still the window shows under a bar set to Blur or Both.
 //!
+//! The sharp still a view waits for is decoded on a thread too (`still_cover::spawn_decode`); the shell waits for it
+//! the same way.
+//!
 //! The blur of a still runs once, on a thread of its own, when a bar that wants it is open over a new still. Until it
 //! comes the view stays up (the shell waits up to [`BLUR_WAIT`] instead of its usual time-out), then the window
 //! covers the page area with the blurred pixels and draws the same pixels as its still, so the cover's going changes
@@ -10,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::backdrop_prefs::{self, Backdrop, BackdropPrefs};
-use crate::png_image::Rgba;
+use crate::still_cover::{self, Picture, Ready};
 use crate::{AppWindow, Ctl, shell, with_ctl};
 
 /// The longest the view waits for the blurred still before it hides anyway (the sharp still is then drawn until
@@ -24,9 +27,11 @@ pub struct BackdropUi {
     /// A failed save, said under the card in red.
     pub note: Option<String>,
     /// The blurred still: the still's count and its picture (None: it could not be made; the sharp one shows).
-    blurred: Option<(u64, Option<slint::Image>)>,
+    blurred: Option<(u64, Option<Picture>)>,
     /// The still's count a blur runs for now.
     pending: Option<u64>,
+    /// The still's count the sharp still is being decoded for.
+    decoding: Option<u64>,
     /// How many blurs were made and handed to the window (e2e).
     pub made: u64,
 }
@@ -40,6 +45,7 @@ impl BackdropUi {
             note: None,
             blurred: None,
             pending: None,
+            decoding: None,
             made: 0,
         }
     }
@@ -48,11 +54,17 @@ impl BackdropUi {
     pub fn forget(&mut self) {
         self.blurred = None;
         self.pending = None;
+        self.decoding = None;
+    }
+
+    /// The sharp still `generation` is being decoded.
+    pub fn decoding(&self, generation: u64) -> bool {
+        self.decoding == Some(generation)
     }
 
     /// The blurred still `generation`: Some(picture) when made, Some(None) when it could not be, None while it is
     /// not made (yet).
-    pub fn blurred(&self, generation: u64) -> Option<Option<&slint::Image>> {
+    pub fn blurred(&self, generation: u64) -> Option<Option<&Picture>> {
         self.blurred
             .as_ref()
             .filter(|b| b.0 == generation)
@@ -112,9 +124,11 @@ impl Ctl {
             return;
         }
         let started = crate::still_blur::spawn(generation, png.to_vec(), |g, img| {
+            // Still on the blur's thread: the cover's pixels are made here too.
+            let ready = img.and_then(Ready::of);
             // Back on the UI thread; a still that went since is dropped there.
             let posted = slint::invoke_from_event_loop(move || {
-                with_ctl(move |c| c.still_blurred(g, img));
+                with_ctl(move |c| c.still_blurred(g, ready));
             });
             if let Err(e) = posted {
                 log::warn!("the still's blur: {e}");
@@ -128,21 +142,46 @@ impl Ctl {
     }
 
     /// The blur of the still `generation` came (None: it could not be made).
-    fn still_blurred(&mut self, generation: u64, img: Option<Rgba>) {
+    fn still_blurred(&mut self, generation: u64, ready: Option<Ready>) {
         if !self.backdrop.waiting(generation) {
             return;
         }
         self.backdrop.pending = None;
-        let picture = img.map(|i| {
-            let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                &i.pixels, i.width, i.height,
-            );
-            slint::Image::from_rgba8(buf)
-        });
+        let picture = ready.map(Picture::from);
         if picture.is_some() {
             self.backdrop.made += 1;
         }
         self.backdrop.blurred = Some((generation, picture));
+        self.sync();
+    }
+
+    /// Starts the decode of the sharp still `generation` on a thread of its own, unless one runs.
+    pub(crate) fn start_decode(&mut self, generation: u64, png: &[u8]) {
+        if self.backdrop.decoding(generation) {
+            return;
+        }
+        let started = still_cover::spawn_decode(generation, png.to_vec(), |g, ready| {
+            let posted = slint::invoke_from_event_loop(move || {
+                with_ctl(move |c| c.still_decoded(g, ready));
+            });
+            if let Err(e) = posted {
+                log::warn!("the still: {e}");
+            }
+        });
+        if started {
+            self.backdrop.decoding = Some(generation);
+        } else {
+            self.still = (generation, None);
+        }
+    }
+
+    /// The sharp still `generation` came (None: it could not be decoded; it is not tried again).
+    fn still_decoded(&mut self, generation: u64, ready: Option<Ready>) {
+        if !self.backdrop.decoding(generation) {
+            return;
+        }
+        self.backdrop.decoding = None;
+        self.still = (generation, ready.map(Picture::from));
         self.sync();
     }
 }
