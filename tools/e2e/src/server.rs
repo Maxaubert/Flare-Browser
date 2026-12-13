@@ -382,6 +382,14 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
 <link rel=\"icon\" type=\"image/png\" href=\"/icon.png\"></head><body><p>A page with an icon.</p></body></html>"
             ),
         ),
+        // An SVG icon on a page whose rules allow nothing but that picture (`favicon-sharp`).
+        "/icon-svg" => (
+            "200 OK",
+            "Content-Security-Policy: default-src 'none'; img-src 'self'\r\n".to_string(),
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>fb-e2e svg icon</title>\
+<link rel=\"icon\" type=\"image/svg+xml\" href=\"/icon.svg\"></head><body><p>An SVG icon.</p></body></html>"
+                .to_string(),
+        ),
         "/many" => {
             let n = query(path, "n")
                 .and_then(|n| n.parse::<usize>().ok())
@@ -614,6 +622,17 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
                 png.len()
             )?;
             out.write_all(&png)?;
+            return out.flush();
+        }
+        "/icon.svg" => {
+            const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\">\
+<circle cx=\"8\" cy=\"8\" r=\"7\" fill=\"#c2185b\"/></svg>";
+            let mut out = stream;
+            write!(
+                out,
+                "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{SVG}",
+                SVG.len()
+            )?;
             return out.flush();
         }
         "/lists/resources.json" => {

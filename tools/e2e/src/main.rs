@@ -170,6 +170,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::HiddenDesktop,
     ),
     ("pages-tabs", pages_nav::tabs_scenario, Needs::Nothing),
+    ("favicon-sharp", pages_nav::favicon_sharp, Needs::Nothing),
     (
         "newtab-no-stale-page",
         pages_nav::new_tab_stale,

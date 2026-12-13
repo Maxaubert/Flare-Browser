@@ -107,6 +107,29 @@ fn web_front(run: &mut Run, what: &str, url: &str, title: &str) -> Result<Value,
     })
 }
 
+/// `favicon-sharp`: the engine's own icon is 16 px whatever the screen's scale; the app gets the icon's file drawn
+/// large: a PNG at its 32 px, an SVG at 64 px, the latter under a page whose rules allow no script.
+pub fn favicon_sharp(ctx: &Ctx) -> Result<(), String> {
+    let png = format!("{}/icon-page", ctx.base);
+    let mut run = Run::start(ctx, &png)?;
+    let wide = |s: &Value, w: u64| {
+        s["tabs"]
+            .as_array()
+            .is_some_and(|t| t.iter().any(|t| t["active"] == true && t["favicon_w"] == w))
+    };
+    run.wait_for("the PNG icon at its 32 px", Duration::from_secs(45), |s| {
+        wide(s, 32)
+    })?;
+    let svg = format!("{}/icon-svg", ctx.base);
+    run.cmd(json!({"do": "address", "text": svg}))?;
+    run.wait_for(
+        "the SVG icon drawn at 64 px",
+        Duration::from_secs(30),
+        |s| front_title(s, "fb-e2e svg icon") && wide(s, 64),
+    )?;
+    run.quit()
+}
+
 /// `pages-tabs`.
 pub fn tabs_scenario(ctx: &Ctx) -> Result<(), String> {
     let (nav1, nav2) = (format!("{}/nav-1", ctx.base), format!("{}/nav-2", ctx.base));

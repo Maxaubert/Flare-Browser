@@ -456,13 +456,14 @@ fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
     Some(slint::Image::from_rgba8(buf))
 }
 
-/// A site's icon for the marks: a PNG made no larger than [`site_icons::PX`], so a long session's many sites stay
-/// small in memory.
-fn site_icon_image(png: &[u8]) -> Option<slint::Image> {
-    let img = png_image::shrink(
-        png_image::decode_png(png, png_image::ICON_MAX_PIXELS)?,
-        site_icons::PX,
-    );
+/// The size a page's icon is drawn at (its place in a row is 16 wide), in the window's physical pixels.
+fn icon_px(scale: f32) -> u32 {
+    (16.0 * scale).round().max(16.0) as u32
+}
+
+/// A page's or a site's icon at exactly `px` pixels ([`png_image::fit`]): the renderer then draws it 1:1.
+fn icon_image(png: &[u8], px: u32) -> Option<slint::Image> {
+    let img = png_image::fit(png_image::decode_png(png, png_image::ICON_MAX_PIXELS)?, px);
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
         &img.pixels,
         img.width,
@@ -533,7 +534,7 @@ struct Ctl {
     /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
     rows: Rc<slint::VecModel<TabRow>>,
     /// Each tab's decoded icon, by the icon's count.
-    icons: HashMap<String, (u64, Option<slint::Image>)>,
+    icons: HashMap<String, (u64, u32, Option<slint::Image>)>,
     /// The last icon seen for each site (by host) this session, for the history page and the bookmarks (PR 12;
     /// nothing is kept on disk), and its count of changes (a change only when a site's icon is new or another).
     site_icons: site_icons::SiteIcons<slint::Image>,
@@ -2061,13 +2062,20 @@ impl Ctl {
     /// One sidebar row as Slint draws it, its icon decoded once per change.
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = if r.has_favicon {
-            let cached = self.icons.get(&r.id).filter(|(g, _)| *g == r.favicon_gen);
+            let px = self
+                .app
+                .upgrade()
+                .map_or(16, |app| icon_px(app.window().scale_factor()));
+            let cached = self
+                .icons
+                .get(&r.id)
+                .filter(|(g, at, _)| *g == r.favicon_gen && *at == px);
             match cached {
-                Some((_, img)) => img.clone(),
+                Some((_, _, img)) => img.clone(),
                 None => {
                     let page = self.shell.page_of(&r.id);
                     let bytes = page.and_then(|p| p.favicon.as_deref());
-                    let img = bytes.and_then(|b| slint_image(b, png_image::ICON_MAX_PIXELS));
+                    let img = bytes.and_then(|b| icon_image(b, px));
                     // The icon is its site's: the site of the address it was seen on (the tab may be on another
                     // by now), kept small. The same icon again changes nothing, so the rows are not rebuilt.
                     let host = page
@@ -2077,12 +2085,15 @@ impl Ctl {
                         && img.is_some()
                         && self
                             .site_icons
-                            .put(&host, site_icons::bytes_hash(b), || site_icon_image(b))
+                            // The size is part of what is kept: another screen's scale draws it again.
+                            .put(&host, site_icons::bytes_hash(b) ^ u64::from(px), || {
+                                icon_image(b, px)
+                            })
                     {
                         self.site_icons_gen += 1;
                     }
                     self.icons
-                        .insert(r.id.clone(), (r.favicon_gen, img.clone()));
+                        .insert(r.id.clone(), (r.favicon_gen, px, img.clone()));
                     img
                 }
             }
