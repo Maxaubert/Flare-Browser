@@ -531,8 +531,11 @@ impl Ctl {
 
     /// The splitter was pressed at (x, y) in the window.
     pub(crate) fn split_press(&mut self, x: f32, y: f32) {
-        if let Some(side) = self.term.dock.docked_side() {
-            self.term.split = Some((x, y, self.term.dock.size(side)));
+        if let Some(side) = self.term.dock.docked_side()
+            && let Some(app) = self.app.upgrade()
+        {
+            let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+            self.term.split = Some((x, y, self.term.dock.shown_size(side, area)));
         }
     }
 

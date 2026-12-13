@@ -237,6 +237,12 @@ impl Dock {
         }
     }
 
+    /// The size `side` shows in `area`: the saved size inside the area's limits (what [`layout`] draws). A splitter
+    /// drag starts here, else the splitter waits until the pointer has covered the gap to the saved size.
+    pub fn shown_size(&self, side: Side, area: Rect) -> f32 {
+        clamp_size(side, area, self.size(side))
+    }
+
     /// The side the panel takes space on now: None while closed or detached.
     pub fn docked_side(&self) -> Option<Side> {
         match (self.open, self.place) {
@@ -469,6 +475,19 @@ mod tests {
         d.detached_closed();
         assert_eq!(d.place, Place::Docked(Side::Right));
         assert!(!d.open);
+    }
+
+    #[test]
+    fn a_drag_starts_from_the_size_shown_not_the_size_saved() {
+        let mut d = Dock::default();
+        // Saved wider than the area allows (the window shrank): the first step of a drag moves the splitter.
+        d.set_size(Side::Right, 2000.0);
+        let shown = d.shown_size(Side::Right, AREA);
+        assert_eq!(shown, AREA.w - SPLITTER - MIN_PAGE_W);
+        assert_eq!(dragged_size(Side::Right, AREA, shown, 10.0), shown - 10.0);
+        // Saved under the minimum (a drag in a tiny area).
+        d.set_size(Side::Bottom, 30.0);
+        assert_eq!(d.shown_size(Side::Bottom, AREA), MIN_PANEL_H);
     }
 
     #[test]

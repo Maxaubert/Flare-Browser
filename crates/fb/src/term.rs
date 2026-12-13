@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use fb_render::color::Palette;
 use fb_render::cpu::{RgbaImage, paint_scene};
-use fb_render::decor::{DecorInk, build_scene_decor, hair_px};
+use fb_render::decor::{Decor, DecorInk, build_scene_decor, hair_px};
 use fb_render::glyph::GlyphSource;
 use fb_render::grid::Grid;
 use fb_render::hit::hit_cell;
@@ -758,7 +758,8 @@ impl View {
         )
     }
 
-    /// Paints the emulator's screen into a `w` x `h` device-pixel image.
+    /// Paints the emulator's screen into a `w` x `h` device-pixel image ([`View::capture`], then [`View::paint`]).
+    #[cfg(test)]
     pub fn render(
         &mut self,
         emu: &mut Emulator,
@@ -767,9 +768,13 @@ impl View {
         focused: bool,
         find_open: bool,
     ) -> slint::Image {
-        let (w, h) = (w.max(1), h.max(1));
-        self.glyphs.apply_fallbacks();
-        let metrics = self.metrics();
+        let decor = self.capture(emu, focused, find_open);
+        self.paint(&decor, w, h)
+    }
+
+    /// Copies what a frame needs out of the emulator: the screen into the view's grid, and its marks. The part
+    /// that needs the emulator's lock, which the shell's reader waits on; the paint runs without it.
+    pub fn capture(&mut self, emu: &mut Emulator, focused: bool, find_open: bool) -> Decor {
         emu.snapshot_into(&mut self.grid);
         self.grid.cursor.hollow = !focused;
         let mut req = DecorReq {
@@ -779,14 +784,21 @@ impl View {
             find_open,
             ink: Some(DecorInk::pt_default()),
         };
-        let decor = emu.decor(&mut req);
+        emu.decor(&mut req)
+    }
+
+    /// Paints the captured screen into a `w` x `h` device-pixel image.
+    pub fn paint(&mut self, decor: &Decor, w: u32, h: u32) -> slint::Image {
+        let (w, h) = (w.max(1), h.max(1));
+        self.glyphs.apply_fallbacks();
+        let metrics = self.metrics();
         let scene = build_scene_decor(
             &mut self.grid,
             &self.palette,
             &metrics,
             w,
             h,
-            &decor,
+            decor,
             hair_px(self.scale),
         );
         paint_scene(&scene, &mut self.glyphs, &mut self.image);
@@ -1039,6 +1051,7 @@ impl Panel {
             self.active = index;
             self.anchor = None;
             self.mouse.reset();
+            self.fit_front();
             self.tabs[index].mark_dirty();
             self.find_again();
         }
@@ -1076,6 +1089,7 @@ impl Panel {
         self.mouse.reset();
         self.anchor = None;
         self.active = active_after_close(self.active, index, self.tabs.len());
+        self.fit_front();
         if let Some(t) = self.tabs.get(self.active) {
             t.mark_dirty();
         }
@@ -1116,7 +1130,7 @@ impl Panel {
         !ended.is_empty()
     }
 
-    /// The body's size changed (device pixels): every tab's grid follows.
+    /// The body's size changed (device pixels): the front tab's grid follows.
     /// The image is painted again even when the grid keeps its columns and rows: the old one would be stretched to
     /// the new box.
     pub fn set_body(&mut self, w: u32, h: u32) {
@@ -1135,13 +1149,22 @@ impl Panel {
         }
     }
 
-    /// Every tab's grid to the body at the view's scale, and a new frame.
+    /// The front tab's grid to the body at the view's scale, and a new frame.
     fn regrid(&mut self) {
-        let (cols, rows) = self.view.dims(self.body.0, self.body.1);
-        for t in &self.tabs {
+        self.fit_front();
+        self.repaint = true;
+    }
+
+    /// The tab in front takes the grid the body holds. A tab behind it (a restart keeps the old one a while) keeps
+    /// its own until it comes to the front, so a splitter drag or a window resize reflows one scrollback per step.
+    fn fit_front(&self) {
+        if self.body.0 == 0 || self.body.1 == 0 {
+            return;
+        }
+        if let Some(t) = self.tabs.get(self.active) {
+            let (cols, rows) = self.view.dims(self.body.0, self.body.1);
             t.resize(cols, rows);
         }
-        self.repaint = true;
     }
 
     /// Something other than the shell's output asks for a frame: a new body or scale, or a fallback font that
@@ -1697,8 +1720,9 @@ impl Panel {
         }
         self.repaint = false;
         let find_open = self.find_open;
-        let mut emu = tab.emu();
-        let img = self.view.render(&mut emu, w, h, focused, find_open);
+        // The lock is let go before the paint (milliseconds): the shell's output goes on meanwhile.
+        let decor = self.view.capture(&mut tab.emu(), focused, find_open);
+        let img = self.view.paint(&decor, w, h);
         self.frames += 1;
         Some(img)
     }
@@ -2171,6 +2195,26 @@ mod tests {
         assert!(p.frame(false, false).is_none(), "and then nothing is new");
         p.set_body(900, 400);
         assert!(p.frame(false, false).is_some(), "a new body is painted");
+    }
+
+    /// A new body size reflows the front tab only; a tab behind it takes the size when it comes to the front.
+    #[test]
+    fn a_tab_behind_is_resized_when_it_comes_to_the_front() {
+        let mut p = Panel::new(1.0, true);
+        for id in [1, 2] {
+            p.tabs.push(TermTab::idle(id));
+        }
+        p.active = 0;
+        p.set_body(800, 400);
+        let cols = usize::from(p.view.dims(800, 400).0);
+        assert_ne!(
+            cols, 20,
+            "the body asks for another width than the tabs have"
+        );
+        assert_eq!(p.tabs[0].emu().cols(), cols);
+        assert_eq!(p.tabs[1].emu().cols(), 20);
+        p.pick(1);
+        assert_eq!(p.tabs[1].emu().cols(), cols);
     }
 
     /// Audit 2026-12-07, finding 11: with find open, the tab brought to the front (picked, or after a close) is
