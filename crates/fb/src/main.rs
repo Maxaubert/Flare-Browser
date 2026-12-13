@@ -638,6 +638,7 @@ struct Ctl {
     fast_timer: slint::Timer,
     place_timer: Rc<slint::Timer>,
     awake_until: Instant,
+    tick_reported: Duration,
     /// The e2e holds the slide at an offset for a check: no frame moves it until released.
     slide_held: bool,
     /// The steps of the last slide, for the e2e: by a frame, by the fallback tick, and how many of them showed a
@@ -745,7 +746,15 @@ impl Ctl {
         };
         if self.fast_timer.interval() != want {
             self.fast_timer.set_interval(want);
-            // The e2e sees the rate (`tick_ms`).
+        }
+    }
+
+    /// The e2e sees the main tick's rate (`tick_ms`). Written from the tick itself only: an event's state written
+    /// before the window has laid it out again would send the runner's clicks to where things were.
+    fn report_main_tick(&mut self) {
+        let now = self.fast_timer.interval();
+        if self.tick_reported != now {
+            self.tick_reported = now;
             self.write_state();
         }
     }
@@ -4790,6 +4799,7 @@ fn start(
         fast_timer: slint::Timer::default(),
         place_timer: Rc::default(),
         awake_until: Instant::now() + TICK_LINGER,
+        tick_reported: FAST_TICK,
         slide_held: false,
         slide_steps: SlideSteps::default(),
     }));
@@ -4969,6 +4979,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.sync();
             }
             c.set_main_tick();
+            c.report_main_tick();
         })
     });
     with_ctl_quiet(move |c| {
