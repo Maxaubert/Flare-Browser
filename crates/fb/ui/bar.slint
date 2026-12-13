@@ -172,7 +172,7 @@ export component WebBar inherits Rectangle {
         label: "Back";
         live: root.can-back;
         activated => { root.back(); }
-        hovered(on) => { root.tip(on ? "Back" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? "Back (Alt+Left)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     fwd-btn := WebButton {
         x: back-btn.x + self.width + Px.snap(2px);
@@ -182,7 +182,7 @@ export component WebBar inherits Rectangle {
         label: "Forward";
         live: root.can-forward;
         activated => { root.forward(); }
-        hovered(on) => { root.tip(on ? "Forward" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? "Forward (Alt+Right)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     reload-btn := WebButton {
         x: (root.show-fwd ? fwd-btn.x : back-btn.x) + self.width + Px.snap(2px);
@@ -191,7 +191,7 @@ export component WebBar inherits Rectangle {
         path: root.loading ? Glyphs.close : Glyphs.reload;
         label: root.loading ? "Stop loading" : "Reload";
         activated => { if (root.loading) { root.stop(); } else { root.reload(); } }
-        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? (root.loading ? self.label : "Reload (Ctrl+R)") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     field := Rectangle {
         x: (root.show-reload ? reload-btn.x : back-btn.x) + reload-btn.width + Px.snap(8px);

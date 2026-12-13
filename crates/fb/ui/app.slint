@@ -534,6 +534,7 @@ export component AppWindow inherits Window {
     in property <length> tip-x;
     in property <length> tip-y;
     in property <bool> tip-shown;
+    in property <int> tip-side;
     // The bubble's size for the tooltip text set now.
     out property <length> tip-w: tip.tip-w;
     out property <length> tip-h: tip.tip-h;
@@ -1234,7 +1235,7 @@ export component AppWindow inherits Window {
         at-x: root.tip-x;
         at-y: root.tip-y;
         visible-tip: root.tip-shown;
-        side: 0;
+        side: root.tip-side;
     }
 
     // The quick message's faces and Read all button, for the e2e's look check (`face-look`): over everything, in a

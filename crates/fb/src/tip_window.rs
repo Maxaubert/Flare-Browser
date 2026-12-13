@@ -60,6 +60,8 @@ pub fn foreground_root() -> isize {
 pub struct Look {
     pub fill: Rgb,
     pub ink: Rgb,
+    /// A shortcut's colour, at the text's end.
+    pub dim: Rgb,
     pub divider: Rgba,
     pub font: String,
 }
@@ -89,6 +91,28 @@ fn cut(text: &str) -> std::borrow::Cow<'_, str> {
         None => text.into(),
     }
 }
+
+/// A label's shortcut, written "Name (Ctrl+K)": the name and the key, drawn apart with the key dim. A title of a
+/// page that only ends in brackets is left whole.
+fn split_key(text: &str) -> (&str, Option<&str>) {
+    let Some((name, key)) = text.strip_suffix(')').and_then(|t| t.rsplit_once(" (")) else {
+        return (text, None);
+    };
+    let is_key = ["Ctrl+", "Alt+", "Shift+"]
+        .iter()
+        .any(|m| key.starts_with(m))
+        || key
+            .strip_prefix('F')
+            .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)));
+    if is_key && !name.is_empty() {
+        (name, Some(key))
+    } else {
+        (text, None)
+    }
+}
+
+/// The room between a label and its shortcut, logical pixels.
+const KEY_GAP: f32 = 10.0;
 
 /// The largest `k` in `0..=n` for which `fits(k)` holds, `fits` being true up to some point and false after it.
 fn longest_fit(n: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
@@ -157,7 +181,9 @@ impl Bubble {
         } else {
             1.0
         };
-        let mut chars: Vec<u16> = cut(text).encode_utf16().collect();
+        let (name, key) = split_key(text);
+        let mut chars: Vec<u16> = cut(name).encode_utf16().collect();
+        let mut key: Vec<u16> = key.unwrap_or("").encode_utf16().collect();
         let mut n = i32::try_from(chars.len()).ok()?;
         // `DT_EDITCONTROL`: a word wider than the line breaks inside it (as an edit control does), and a last line
         // that does not fit whole is left out.
@@ -191,7 +217,7 @@ impl Bubble {
                 // Wide glyphs (CJK, emoji, wide capitals) need more than MAX_LINES lines before MAX_CHARS: the text is
                 // shortened until it fits, with an ellipsis (audit 2026-12-07, finding 36: the lines past the box were
                 // dropped with no sign).
-                let all: Vec<char> = cut(text).trim_end_matches('\u{2026}').chars().collect();
+                let all: Vec<char> = cut(name).trim_end_matches('\u{2026}').chars().collect();
                 let calc = |k: usize| {
                     let mut c = shortened(&all, k);
                     let mut rr = RECT {
@@ -217,7 +243,20 @@ impl Bubble {
                 (r.bottom - r.top).clamp(1, max_h),
             );
             let (px, py) = ((PAD_X * s).round() as i32, (PAD_Y * s).round() as i32);
-            let (w, h) = (tw + 2 * px, th + 2 * py);
+            // The shortcut's room, after the name.
+            let mut kr = RECT {
+                left: 0,
+                top: 0,
+                right: max_w,
+                bottom: 0,
+            };
+            let kn = i32::try_from(key.len()).unwrap_or(0);
+            if kn > 0 {
+                DrawTextW(dc, key.as_mut_ptr(), kn, &raw mut kr, flags | DT_CALCRECT);
+            }
+            let gap = (KEY_GAP * s).round() as i32;
+            let extra = if kn > 0 { gap + kr.right - kr.left } else { 0 };
+            let (w, h) = (tw + extra + 2 * px, th + 2 * py);
             let mut out = None;
             if let Some((bmp, bits)) = layered::dib32(dc, w, h) {
                 let old_bmp = SelectObject(dc, bmp as HGDIOBJ);
@@ -239,6 +278,16 @@ impl Bubble {
                     bottom: py + th,
                 };
                 DrawTextW(dc, chars.as_mut_ptr(), n, &raw mut at, flags);
+                if kn > 0 {
+                    SetTextColor(dc, colorref(look.dim));
+                    let mut at = RECT {
+                        left: px + tw + gap,
+                        top: py,
+                        right: w - px,
+                        bottom: py + th,
+                    };
+                    DrawTextW(dc, key.as_mut_ptr(), kn, &raw mut at, flags);
+                }
                 GdiFlush();
                 let len = usize::try_from(w).unwrap_or(0) * usize::try_from(h).unwrap_or(0) * 4;
                 let inner = std::slice::from_raw_parts(bits, len).to_vec();
@@ -264,7 +313,8 @@ impl Bubble {
     /// The bubble framed as its window shows it: the rounded box, the hairline and the shadow, premultiplied BGRA,
     /// with the margin around the box (PR 25: Claude's pointer label is such a bubble).
     pub fn framed(&self) -> Option<(i32, i32, Vec<u8>, i32)> {
-        let (w, h, px) = tip_look::pixels(self.w, self.h, self.scale, &self.inner, self.border)?;
+        let (w, h, px) =
+            tip_look::pixels(self.w, self.h, self.scale, &self.inner, self.border, None)?;
         Some((w, h, px, tip_look::margin(self.scale)))
     }
 }
@@ -296,6 +346,7 @@ impl TipWindow {
         text: &str,
         bubble: &Bubble,
         (x, y): (i32, i32),
+        arrow: Option<(tip_look::Edge, f32)>,
     ) -> Result<TipWindow, &'static str> {
         let (fw, fh, px) = tip_look::pixels(
             bubble.w,
@@ -303,6 +354,7 @@ impl TipWindow {
             bubble.scale,
             &bubble.inner,
             bubble.border,
+            arrow,
         )
         .ok_or("no-picture")?;
         let m = tip_look::margin(bubble.scale);
@@ -388,6 +440,7 @@ mod tests {
         Look {
             fill: [0x1f, 0x1f, 0x1e],
             ink: [0xf0, 0xf0, 0xf0],
+            dim: [0x92, 0x90, 0x89],
             divider: [0xff, 0xff, 0xff, 0x12],
             font: "Segoe UI".into(),
         }
@@ -398,8 +451,8 @@ mod tests {
     fn the_bubble_draws_its_text_on_its_fill() {
         let l = look();
         let b = Bubble::draw("Ad blocking", &l, 1.0).expect("drawn");
-        assert!(b.w > 2 * 8 + 20 && b.w < 200, "width {}", b.w);
-        assert!(b.h > 2 * 4 + 8 && b.h < 40, "height {}", b.h);
+        assert!(b.w > 2 * 11 + 20 && b.w < 200, "width {}", b.w);
+        assert!(b.h > 2 * 6 + 8 && b.h < 44, "height {}", b.h);
         assert_eq!(b.inner.len(), usize::try_from(b.w * b.h * 4).unwrap());
         let fill = [l.fill[2], l.fill[1], l.fill[0]];
         let px: Vec<[u8; 3]> = b
@@ -432,8 +485,8 @@ mod tests {
             "width {}",
             b.w
         );
-        let line = one.h - 2 * 4;
-        assert!(b.h <= line * MAX_LINES + 2 * 4 + 2, "height {}", b.h);
+        let line = one.h - 2 * 6;
+        assert!(b.h <= line * MAX_LINES + 2 * 6 + 2, "height {}", b.h);
         assert!(b.h >= line * 2, "broken over lines: height {}", b.h);
         assert_eq!(cut(&long).chars().count(), MAX_CHARS + 1);
         assert_eq!(cut("short"), "short");
@@ -446,12 +499,12 @@ mod tests {
     fn wide_text_past_six_lines_ends_in_an_ellipsis() {
         let l = look();
         let one = Bubble::draw("x", &l, 1.0).expect("drawn");
-        let line = one.h - 2 * 4;
+        let line = one.h - 2 * 6;
         for text in ["\u{6f22}".repeat(270), "W".repeat(270)] {
             let b = Bubble::draw(&text, &l, 1.0).expect("drawn");
             assert!(b.shown.ends_with('\u{2026}'), "{:?}", b.shown);
             assert!(b.shown.chars().count() < text.chars().count(), "shortened");
-            assert!(b.h <= line * MAX_LINES + 2 * 4 + 2, "height {}", b.h);
+            assert!(b.h <= line * MAX_LINES + 2 * 6 + 2, "height {}", b.h);
             // As much as fits: at least five lines' worth stayed.
             assert!(b.h >= line * 5, "height {} for six lines of {line}", b.h);
         }
@@ -460,6 +513,20 @@ mod tests {
         assert_eq!(longest_fit(10, |k| k <= 4), 4);
         assert_eq!(longest_fit(10, |_| true), 10);
         assert_eq!(longest_fit(10, |_| false), 0);
+    }
+
+    #[test]
+    fn a_shortcut_is_drawn_apart_and_a_title_s_brackets_are_not_one() {
+        assert_eq!(split_key("Settings (Ctrl+,)"), ("Settings", Some("Ctrl+,")));
+        assert_eq!(split_key("Reload (F5)"), ("Reload", Some("F5")));
+        assert_eq!(split_key("Back (Alt+Left)"), ("Back", Some("Alt+Left")));
+        for t in ["GitHub (beta)", "Rust (F1 2026)", "(Ctrl+K)", "New tab"] {
+            assert_eq!(split_key(t), (t, None));
+        }
+        let l = look();
+        let plain = Bubble::draw("Settings", &l, 1.0).expect("drawn");
+        let keyed = Bubble::draw("Settings (Ctrl+,)", &l, 1.0).expect("drawn");
+        assert!(keyed.w > plain.w + 30 && keyed.h == plain.h);
     }
 
     #[test]

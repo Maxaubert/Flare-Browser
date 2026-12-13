@@ -1,5 +1,6 @@
-// The tooltip bubble (copied from Flare's `tip.slint`): max width 320, padding 4 8, radius 6, a hairline border,
-// 12 px ink, a 120 ms entrance leaning 2 px from its side.
+// The tooltip bubble (from Flare's `tip.slint`; Max's pick of 2026-12-13): padding 6 11, radius 8, a hairline
+// border, an arrow toward what it belongs to, 12 px ink, a 120 ms entrance leaning 2 px from its side. The window
+// that draws most tooltips (`tip_window.rs`, `fb_win::tip_look`) draws the same.
 import { Theme, Px, Motion } from "theme.slint";
 
 export component Tip inherits Rectangle {
@@ -20,23 +21,23 @@ export component Tip inherits Rectangle {
     bubble := Rectangle {
         x: root.at-x + (root.shown ? 0px : root.lean-x);
         y: root.at-y + (root.shown ? 0px : root.lean-y);
-        width: min(measure.preferred-width, 312px) + 16px;
-        height: measure.preferred-height + 8px;
+        width: min(measure.preferred-width, 312px) + 22px;
+        height: measure.preferred-height + 12px;
         opacity: root.shown ? 1 : 0;
-        background: Theme.side-flat;
-        border-radius: 6px;
+        background: Theme.side-flat.mix(Theme.text, 0.96);
+        border-radius: 8px;
         border-width: Px.hair();
-        border-color: Theme.divider;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-blur: 18px;
-        drop-shadow-color: #0000008c;
+        border-color: Theme.text.with-alpha(0.12);
+        drop-shadow-offset-y: 8px;
+        drop-shadow-blur: 22px;
+        drop-shadow-color: #00000073;
         animate x { duration: Motion.d(120ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
         animate y { duration: Motion.d(120ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
         animate opacity { duration: Motion.d(120ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
         measure := Text {
-            x: 8px;
-            y: 4px;
+            x: 11px;
+            y: 6px;
             width: min(self.preferred-width, 312px);
             text: root.text;
             wrap: word-wrap;
@@ -44,5 +45,27 @@ export component Tip inherits Rectangle {
             font-size: 12px;
             color: Theme.text;
         }
+    }
+    // The arrow: two hairline sides over the bubble's edge, its foot inside the bubble.
+    property <int> edge: root.side;
+    Path {
+        width: root.edge >= 2 ? 6px : 11px;
+        height: root.edge >= 2 ? 11px : 6px;
+        x: root.edge == 2 ? bubble.x - self.width + Px.hair()
+            : root.edge == 3 ? bubble.x + bubble.width - Px.hair()
+            : bubble.x + (bubble.width - self.width) / 2;
+        y: root.edge == 0 ? bubble.y - self.height + Px.hair()
+            : root.edge == 1 ? bubble.y + bubble.height - Px.hair()
+            : bubble.y + (bubble.height - self.height) / 2;
+        opacity: bubble.opacity;
+        viewbox-width: root.edge >= 2 ? 6 : 11;
+        viewbox-height: root.edge >= 2 ? 11 : 6;
+        commands: root.edge == 0 ? "M0 6 L5.5 0.5 L11 6"
+            : root.edge == 1 ? "M0 0 L5.5 5.5 L11 0"
+            : root.edge == 2 ? "M6 0 L0.5 5.5 L6 11"
+            : "M0 0 L5.5 5.5 L0 11";
+        fill: Theme.side-flat.mix(Theme.text, 0.96);
+        stroke: Theme.text.with-alpha(0.12);
+        stroke-width: Px.hair();
     }
 }
