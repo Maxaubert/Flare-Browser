@@ -456,9 +456,31 @@ fn slint_image(png: &[u8], max_pixels: u64) -> Option<slint::Image> {
     Some(slint::Image::from_rgba8(buf))
 }
 
-/// The size a page's icon is drawn at (its place in a row is 16 wide), in the window's physical pixels.
-fn icon_px(scale: f32) -> u32 {
-    (16.0 * scale).round().max(16.0) as u32
+/// The widths a site's icon is drawn at, logical: a pinned bookmark, a row, the centered bar.
+const MARK_SMALL: f32 = 14.0;
+const MARK_ROW: f32 = 16.0;
+const MARK_LARGE: f32 = 20.0;
+
+/// An icon `side` logical pixels wide, in the window's physical pixels (as `Px.snap` rounds it).
+fn icon_px(side: f32, scale: f32) -> u32 {
+    (side * scale).round().max(1.0) as u32
+}
+
+/// A site's icon once at each width it is drawn at.
+#[derive(Clone)]
+struct MarkIcons {
+    small: slint::Image,
+    row: slint::Image,
+    large: slint::Image,
+}
+
+fn mark_icons(png: &[u8], scale: f32) -> Option<MarkIcons> {
+    let at = |side| icon_image(png, icon_px(side, scale));
+    Some(MarkIcons {
+        small: at(MARK_SMALL)?,
+        row: at(MARK_ROW)?,
+        large: at(MARK_LARGE)?,
+    })
 }
 
 /// A page's or a site's icon at exactly `px` pixels ([`png_image::fit`]): the renderer then draws it 1:1.
@@ -537,7 +559,7 @@ struct Ctl {
     icons: HashMap<String, (u64, u32, Option<slint::Image>)>,
     /// The last icon seen for each site (by host) this session, for the history page and the bookmarks (PR 12;
     /// nothing is kept on disk), and its count of changes (a change only when a site's icon is new or another).
-    site_icons: site_icons::SiteIcons<slint::Image>,
+    site_icons: site_icons::SiteIcons<MarkIcons>,
     site_icons_gen: u64,
     /// The pages' lists, each kept as one model, so a row's own state (a hover, a press, a bar's or a switch's
     /// motion) lives through an update: changed rows are set in place ([`set_rows`]).
@@ -1414,8 +1436,8 @@ impl Ctl {
     }
 
     /// A site's mark for a record of `url`: its icon when one was seen this session, else its letter (from its host,
-    /// else from `title`) and that letter's colour.
-    fn site_mark(&self, url: &str, title: &str) -> SiteMark {
+    /// else from `title`) and that letter's colour. `side` is the width the icon is drawn at ([`MARK_ROW`] and so on).
+    fn site_mark(&self, url: &str, title: &str, side: f32) -> SiteMark {
         let host = page_look::host_of(url);
         let key = if host.is_empty() {
             title
@@ -1424,7 +1446,15 @@ impl Ctl {
         };
         let (r, g, b) = page_look::mark_colour(key);
         SiteMark {
-            icon: self.site_icons.get(&host),
+            icon: self.site_icons.get(&host).map(|i| {
+                if side < MARK_ROW {
+                    i.small
+                } else if side > MARK_ROW {
+                    i.large
+                } else {
+                    i.row
+                }
+            }),
             letter: page_look::monogram(key),
             tint: slint::Color::from_rgb_u8(r, g, b),
         }
@@ -1470,7 +1500,7 @@ impl Ctl {
         let suggestions: Vec<SuggestRow> = rows
             .enumerate()
             .map(|(i, (url, title, bookmarked, tab))| {
-                let mark = self.site_mark(url, title);
+                let mark = self.site_mark(url, title, MARK_LARGE);
                 let head = head(i);
                 if !head.is_empty() {
                     lead += 1;
@@ -1514,7 +1544,7 @@ impl Ctl {
                         let day = page_look::day_label(e.last_visit, offset, now, now_offset);
                         let first = day != last_day;
                         last_day.clone_from(&day);
-                        let mark = self.site_mark(&e.url, &e.title);
+                        let mark = self.site_mark(&e.url, &e.title, MARK_ROW);
                         HistRow {
                             title: e.title.as_str().into(),
                             url: e.url.as_str().into(),
@@ -1551,7 +1581,7 @@ impl Ctl {
             .bookmarks
             .iter()
             .map(|b| {
-                let mark = self.site_mark(&b.url, &b.title);
+                let mark = self.site_mark(&b.url, &b.title, MARK_SMALL);
                 BookmarkItem {
                     title: b.title.as_str().into(),
                     folder: b.folder,
@@ -2062,10 +2092,11 @@ impl Ctl {
     /// One sidebar row as Slint draws it, its icon decoded once per change.
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = if r.has_favicon {
-            let px = self
+            let scale = self
                 .app
                 .upgrade()
-                .map_or(16, |app| icon_px(app.window().scale_factor()));
+                .map_or(1.0, |app| app.window().scale_factor());
+            let px = icon_px(MARK_ROW, scale);
             let cached = self
                 .icons
                 .get(&r.id)
@@ -2087,7 +2118,7 @@ impl Ctl {
                             .site_icons
                             // The size is part of what is kept: another screen's scale draws it again.
                             .put(&host, site_icons::bytes_hash(b) ^ u64::from(px), || {
-                                icon_image(b, px)
+                                mark_icons(b, scale)
                             })
                     {
                         self.site_icons_gen += 1;

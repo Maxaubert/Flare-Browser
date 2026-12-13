@@ -64,8 +64,8 @@ component PageIcon inherits Rectangle {
         stroke-line-join: round;
     }
     if root.glyph == "" && root.has-icon: Image {
-        width: 16px;
-        height: 16px;
+        width: Px.snap(16px);
+        height: Px.snap(16px);
         source: root.icon;
         image-fit: contain;
         opacity: root.dim ? 0.55 : 1;
