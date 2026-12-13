@@ -38,6 +38,7 @@
 
 use std::time::{Duration, Instant};
 
+use fb_win::window_state::Area;
 use slint::ComponentHandle;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -187,6 +188,17 @@ fn progress(elapsed: Duration, span: Duration) -> f32 {
 /// screen box): centred on the page area, its foot on the page area's foot.
 pub fn place(page: (i32, i32, i32, i32), w: i32, h: i32) -> (i32, i32, i32, i32) {
     (page.0 + (page.2 - w) / 2, page.1 + page.3 - h, w, h)
+}
+
+/// The height (device px) from the foot of the page area `page` (its screen box) up to the top of the work area above
+/// it in `areas`: the room a picker's menu has. None when no work area is there (a window parked off every screen).
+pub fn room_above(page: (i32, i32, i32, i32), areas: &[Area]) -> Option<i32> {
+    let (mid, foot) = (page.0 + page.2 / 2, page.1 + page.3);
+    areas
+        .iter()
+        .filter(|a| mid >= a.x && mid < a.x + a.width && foot > a.y)
+        .map(|a| foot - a.y)
+        .min()
 }
 
 /// The window's logical size for a page area `page_w` wide: the pill's full width (at most `max_w`, 24 px in from
@@ -870,6 +882,10 @@ impl Ctl {
         if page_w < MIN_PAGE_W {
             return false;
         }
+        // An open menu is no taller than the screen above the page's foot (set before its height is read).
+        let areas = fb_win::monitors::work_areas();
+        let room = room_above(self.page_on_screen(&app), &areas);
+        w.set_menu_room(room.map_or(10_000.0, |r| r as f32 / scale));
         // Taller while a picker's menu is open or the restart line shows (it grows upward).
         let size = window_size(
             page_w,
@@ -1954,6 +1970,22 @@ fn wire(w: &QuickWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_s_room_ends_at_the_work_area_s_top() {
+        let screen = |y| Area {
+            x: 0,
+            y,
+            width: 1920,
+            height: 1040,
+        };
+        assert_eq!(room_above((100, 50, 800, 300), &[screen(0)]), Some(350));
+        // Screens one above the other: the nearest top counts.
+        let two = [screen(-1080), screen(0)];
+        assert_eq!(room_above((100, 50, 800, 300), &two), Some(350));
+        // Parked off every screen (the e2e): no limit.
+        assert_eq!(room_above((-32000, -32000, 800, 300), &two), None);
+    }
 
     #[test]
     fn the_open_is_a_slit_that_draws_out_then_opens_up() {

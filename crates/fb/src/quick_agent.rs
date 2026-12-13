@@ -135,7 +135,7 @@ fn model_arg(m: &str) -> Option<String> {
 
 /// The custom agent's flag template with the model in it: quoted once (a template that quotes `{model}` itself gets
 /// the model in single quotes, its own quotes replaced).
-fn fill_flag(template: &str, m: &str) -> Option<String> {
+pub(crate) fn fill_flag(template: &str, m: &str) -> Option<String> {
     let arg = model_arg(m)?;
     let quoted = quote_always(m);
     Some(

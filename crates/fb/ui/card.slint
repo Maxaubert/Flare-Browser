@@ -411,6 +411,12 @@ export component CardWindow inherits Window {
     changed scale => { Px.scale = root.scale; }
     init => { Px.scale = root.scale; }
 
+    // A new card starts at its top (a gist or question taller than the card scrolls).
+    public function to-top() {
+        gist-scroll.content-y = 0px;
+        question-scroll.content-y = 0px;
+    }
+
     // Escape, and a click on the card that is not on a button.
     callback dismiss();
     callback clicked();
@@ -474,50 +480,58 @@ export component CardWindow inherits Window {
         // Gist and notice: the face top right.
         Rectangle {
             visible: root.mode == 0 || root.mode == 3;
-            gist-lay := VerticalLayout {
-                padding-left: 14px;
-                padding-right: 44px;
-                padding-top: 12px;
-                padding-bottom: 12px;
-                spacing: 4px;
-                alignment: start;
-                Text {
-                    text: root.heading;
-                    font-family: Theme.font-ui;
-                    font-size: 12px;
-                    font-weight: 600;
-                    color: Theme.dim;
-                    wrap: word-wrap;
-                    max-lines: 2;
-                    overflow: elide;
-                }
-                // Always made (the e2e taps it), no room when there is no verdict.
-                verdict-text := StyledText {
-                    visible: root.has-verdict;
-                    height: root.has-verdict ? self.preferred-height : 0px;
-                    text: root.verdict;
-                    default-color: Theme.text;
-                    default-font-family: Theme.font-ui;
-                    default-font-size: 14px;
-                    link-color: CardLook.link;
-                    link-clicked(l) => { root.link(l); }
-                }
-                if root.table.length > 0: MiniTable {
-                    padding-top: 6px;
-                    rows: root.table;
-                    link(l) => { root.link(l); }
-                    hover(h) => { root.link-hint = h; }
-                }
-                if root.has-body || root.action != "": HorizontalLayout {
-                    padding-top: 8px;
+            // A short page area cuts the card: the wheel scrolls it (no drag, so a click does as it did).
+            gist-scroll := Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-height: gist-lay.preferred-height;
+                mouse-drag-pan-enabled: false;
+                gist-lay := VerticalLayout {
+                    width: gist-scroll.width;
+                    padding-left: 14px;
+                    padding-right: 44px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 4px;
                     alignment: start;
-                    if root.has-body: ReadAllButton {
-                        clicked => { root.read-all(); }
+                    Text {
+                        text: root.heading;
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                        max-lines: 2;
+                        overflow: elide;
                     }
-                    if !root.has-body && root.action != "": PillButton {
-                        label: root.action;
-                        strong: true;
-                        clicked => { root.act(); }
+                    // Always made (the e2e taps it), no room when there is no verdict.
+                    verdict-text := StyledText {
+                        visible: root.has-verdict;
+                        height: root.has-verdict ? self.preferred-height : 0px;
+                        text: root.verdict;
+                        default-color: Theme.text;
+                        default-font-family: Theme.font-ui;
+                        default-font-size: 14px;
+                        link-color: CardLook.link;
+                        link-clicked(l) => { root.link(l); }
+                    }
+                    if root.table.length > 0: MiniTable {
+                        padding-top: 6px;
+                        rows: root.table;
+                        link(l) => { root.link(l); }
+                        hover(h) => { root.link-hint = h; }
+                    }
+                    if root.has-body || root.action != "": HorizontalLayout {
+                        padding-top: 8px;
+                        alignment: start;
+                        if root.has-body: ReadAllButton {
+                            clicked => { root.read-all(); }
+                        }
+                        if !root.has-body && root.action != "": PillButton {
+                            label: root.action;
+                            strong: true;
+                            clicked => { root.act(); }
+                        }
                     }
                 }
             }
@@ -624,124 +638,131 @@ export component CardWindow inherits Window {
         // A question: its options as keycaps, Other, and the terminal's button.
         Rectangle {
             visible: root.mode == 2;
-            question-lay := VerticalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 6px;
-                alignment: start;
-                HorizontalLayout {
-                    spacing: 7px;
-                    Face {
-                        mood: root.mood;
-                        size: 20px;
+            question-scroll := Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-height: question-lay.preferred-height;
+                mouse-drag-pan-enabled: false;
+                question-lay := VerticalLayout {
+                    width: question-scroll.width;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+                    spacing: 6px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 7px;
+                        Face {
+                            mood: root.mood;
+                            size: 20px;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.question-header != "" ? root.question-header : "Claude asks";
+                            font-family: Theme.font-ui;
+                            font-size: 12px;
+                            color: Theme.dim;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
                     Text {
-                        horizontal-stretch: 1;
-                        text: root.question-header != "" ? root.question-header : "Claude asks";
+                        text: root.heading;
                         font-family: Theme.font-ui;
-                        font-size: 12px;
+                        font-size: 16px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.picked > 0 ? "Sent to the terminal."
+                            : root.can-pick ? "Pick one: it is typed into the terminal." : "Answer in the terminal.";
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
                         color: Theme.dim;
-                        vertical-alignment: center;
-                        overflow: elide;
+                        wrap: word-wrap;
                     }
-                }
-                Text {
-                    text: root.heading;
-                    font-family: Theme.font-ui;
-                    font-size: 16px;
-                    font-weight: 600;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: root.picked > 0 ? "Sent to the terminal."
-                        : root.can-pick ? "Pick one: it is typed into the terminal." : "Answer in the terminal.";
-                    font-family: Theme.font-ui;
-                    font-size: 12.5px;
-                    color: Theme.dim;
-                    wrap: word-wrap;
-                }
-                options-lay := VerticalLayout {
-                    padding-top: 6px;
-                    spacing: 4px;
-                    for o in root.options: OptionRow {
-                        option: o;
-                        enabled: root.can-pick && root.picked == 0;
-                        chosen: root.picked == o.n;
-                        touched => { root.option-touched(); }
-                        clicked => { root.pick(o.n); }
-                    }
-                    Rectangle {
-                        visible: root.other-n > 0;
-                        height: root.other-n > 0 ? 44px : 0px;
-                        border-radius: 12px;
-                        background: other-field.has-focus ? #ffffff08 : transparent;
-                        border-width: 1px;
-                        border-color: other-field.has-focus ? CardLook.focus-edge : #ffffff0d;
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 6px;
-                            spacing: 12px;
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 24px;
-                                    height: 24px;
-                                    border-radius: 12px;
-                                    background: #ffffff0d;
-                                    Text {
-                                        text: root.other-n;
-                                        font-family: Theme.font-ui;
-                                        font-size: 11.5px;
-                                        font-weight: 600;
-                                        color: Theme.dim;
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                clip: true;
-                                other-field := TextInput {
-                                    y: (parent.height - self.height) / 2;
-                                    width: parent.width;
-                                    height: self.preferred-height;
-                                    enabled: root.other-open && root.picked == 0;
-                                    font-family: Theme.font-ui;
-                                    font-size: 14px;
-                                    color: Theme.text;
-                                    single-line: true;
-                                    accessible-role: text-input;
-                                    accessible-label: "Other answer";
-                                    accepted => {
-                                        if (self.text != "") {
-                                            root.send-other(self.text);
+                    options-lay := VerticalLayout {
+                        padding-top: 6px;
+                        spacing: 4px;
+                        for o in root.options: OptionRow {
+                            option: o;
+                            enabled: root.can-pick && root.picked == 0;
+                            chosen: root.picked == o.n;
+                            touched => { root.option-touched(); }
+                            clicked => { root.pick(o.n); }
+                        }
+                        Rectangle {
+                            visible: root.other-n > 0;
+                            height: root.other-n > 0 ? 44px : 0px;
+                            border-radius: 12px;
+                            background: other-field.has-focus ? #ffffff08 : transparent;
+                            border-width: 1px;
+                            border-color: other-field.has-focus ? CardLook.focus-edge : #ffffff0d;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 6px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 24px;
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        background: #ffffff0d;
+                                        Text {
+                                            text: root.other-n;
+                                            font-family: Theme.font-ui;
+                                            font-size: 11.5px;
+                                            font-weight: 600;
+                                            color: Theme.dim;
                                         }
                                     }
                                 }
-                                if other-field.text == "": Text {
-                                    x: 0;
-                                    text: root.other-open ? "Type your answer, then Enter" : "Other";
-                                    font-family: Theme.font-ui;
-                                    font-size: 14px;
-                                    color: Theme.dim;
-                                    vertical-alignment: center;
-                                }
-                                if !root.other-open && root.can-pick && root.picked == 0: TouchArea {
-                                    mouse-cursor: text;
-                                    clicked => { root.other-chosen(); }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    clip: true;
+                                    other-field := TextInput {
+                                        y: (parent.height - self.height) / 2;
+                                        width: parent.width;
+                                        height: self.preferred-height;
+                                        enabled: root.other-open && root.picked == 0;
+                                        font-family: Theme.font-ui;
+                                        font-size: 14px;
+                                        color: Theme.text;
+                                        single-line: true;
+                                        accessible-role: text-input;
+                                        accessible-label: "Other answer";
+                                        accepted => {
+                                            if (self.text != "") {
+                                                root.send-other(self.text);
+                                            }
+                                        }
+                                    }
+                                    if other-field.text == "": Text {
+                                        x: 0;
+                                        text: root.other-open ? "Type your answer, then Enter" : "Other";
+                                        font-family: Theme.font-ui;
+                                        font-size: 14px;
+                                        color: Theme.dim;
+                                        vertical-alignment: center;
+                                    }
+                                    if !root.other-open && root.can-pick && root.picked == 0: TouchArea {
+                                        mouse-cursor: text;
+                                        clicked => { root.other-chosen(); }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                HorizontalLayout {
-                    padding-top: 8px;
-                    alignment: end;
-                    if root.action != "": PillButton {
-                        label: root.action;
-                        clicked => { root.act(); }
+                    HorizontalLayout {
+                        padding-top: 8px;
+                        alignment: end;
+                        if root.action != "": PillButton {
+                            label: root.action;
+                            clicked => { root.act(); }
+                        }
                     }
                 }
             }

@@ -524,6 +524,7 @@ impl Ctl {
             }
             fill(w, &card);
             w.set_reply(SharedString::default());
+            w.invoke_to_top();
         }
         w.set_mode(slint_mode(card.kind, self.card.mode));
         w.set_picked(self.card.picked.map_or(0, |n| n as i32));

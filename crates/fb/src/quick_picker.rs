@@ -664,14 +664,17 @@ impl Ctl {
 /// The settings page's example of the template: the command with the flag, or the line typed into the session.
 pub fn custom_example(c: &CustomAgent) -> String {
     let m = c.models.first().map_or("sonnet", String::as_str);
-    let filled = c.template.replace("{model}", &quick_agent::quote_ps(m));
     match c.how {
         How::Flag => {
             let cmd = match c.command.trim() {
                 "" => "aider",
                 cmd => cmd,
             };
-            format!("{cmd} {filled}")
+            // As it is typed (`quick_agent::start_line`), which also refuses some models.
+            match quick_agent::fill_flag(&c.template, m) {
+                Some(filled) => format!("{cmd} {filled}"),
+                None => format!("{cmd} (a model that starts with - is refused)"),
+            }
         }
         How::Session => c.template.replace("{model}", m),
     }
@@ -690,6 +693,15 @@ mod tests {
             ..CustomAgent::default()
         };
         assert_eq!(custom_example(&c), "aider --model 'gpt 6'");
+        // A template that quotes the model itself is quoted once.
+        c.template = "--model \"{model}\"".into();
+        assert_eq!(custom_example(&c), "aider --model 'gpt 6'");
+        c.models = vec!["-x".into()];
+        assert_eq!(
+            custom_example(&c),
+            "aider (a model that starts with - is refused)"
+        );
+        c.models = vec!["gpt 6".into()];
         c.how = How::Session;
         c.template = "/model {model}".into();
         assert_eq!(custom_example(&c), "/model gpt 6");
