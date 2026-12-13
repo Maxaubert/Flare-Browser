@@ -96,6 +96,7 @@ impl Store {
         self.conn
             .busy_timeout(std::time::Duration::from_secs(2))
             .map_err(classify)?;
+        history::add_lower(&self.conn).map_err(classify)?;
         // The version first: a newer build's file is left exactly as it is (no pragma that writes runs on it).
         let at: i64 = self
             .conn

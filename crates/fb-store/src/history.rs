@@ -5,6 +5,7 @@
 //! row is dropped at its first miss, so the words go rarest first ([`ordered_words`]): a search of many common
 //! words and one that misses tests one word per row, not all of them.
 
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, params, params_from_iter};
 
 use crate::{QUERY_MAX, TITLE_MAX, URL_MAX, WORDS_MAX, cap};
@@ -45,9 +46,22 @@ pub(crate) fn like_pattern(word: &str) -> String {
 /// How many of the newest addresses [`ordered_words`] tests each word on.
 const SAMPLE: usize = 500;
 
+/// The SQL function a word with a letter outside ASCII is matched through (see [`word_filter`]).
+const LOWER: &str = "fb_lower";
+
+/// Gives `conn` the [`LOWER`] function (every connection that searches needs it).
+pub(crate) fn add_lower(conn: &Connection) -> rusqlite::Result<()> {
+    conn.create_scalar_function(
+        LOWER,
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase())),
+    )
+}
+
 /// `words` in the order a search tests them: a word another one holds is dropped (the longer one implies it;
-/// `LIKE` folds ASCII case only, and so does this test), then the rest go by how many of the newest
-/// [`SAMPLE`] addresses hold them, fewest first (ties keep the typed order).
+/// this test folds ASCII case only, so it keeps a word too many rather than one too few), then the rest go by
+/// how many of the newest [`SAMPLE`] addresses hold them, fewest first (ties keep the typed order).
 pub(crate) fn ordered_words(conn: &Connection, words: &[String]) -> rusqlite::Result<Vec<String>> {
     let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
     let mut kept: Vec<usize> = Vec::new();
@@ -62,13 +76,18 @@ pub(crate) fn ordered_words(conn: &Connection, words: &[String]) -> rusqlite::Re
     if kept.len() < 2 {
         return Ok(kept.into_iter().map(|i| words[i].clone()).collect());
     }
-    let mut st = conn.prepare(&format!(
-        "SELECT COUNT(*) FROM (SELECT url, title FROM urls ORDER BY last_visit DESC, last_seq DESC LIMIT {SAMPLE})
-         WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'"
-    ))?;
     let mut hits = Vec::with_capacity(kept.len());
     for &i in &kept {
-        let n: i64 = st.query_row([like_pattern(&words[i])], |r| r.get(0))?;
+        let (filter, args) = word_filter(std::slice::from_ref(&words[i]), "url", "title");
+        let n: i64 = conn.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM
+                 (SELECT url, title FROM urls ORDER BY last_visit DESC, last_seq DESC LIMIT {SAMPLE})
+                 WHERE {filter}"
+            ),
+            params_from_iter(args.iter()),
+            |r| r.get(0),
+        )?;
         hits.push((n, i));
     }
     hits.sort_by_key(|&(n, _)| n);
@@ -77,18 +96,33 @@ pub(crate) fn ordered_words(conn: &Connection, words: &[String]) -> rusqlite::Re
 
 /// The `WHERE` part for `words` on the columns `url` and `title` (each word in one or the other), and its
 /// parameters. No words: every row.
+///
+/// The bundled SQLite has no ICU, so its `LIKE` is case-blind for A to Z only (audit 2026-12-13, 12). A word with
+/// any other letter is matched against the lowercased columns; an ASCII word is matched as it stands, which costs
+/// no call per row.
 pub(crate) fn word_filter(words: &[String], url: &str, title: &str) -> (String, Vec<String>) {
     if words.is_empty() {
         return ("1".to_string(), Vec::new());
     }
     let parts: Vec<String> = words
         .iter()
-        .map(|_| format!("({url} LIKE ? ESCAPE '\\' OR {title} LIKE ? ESCAPE '\\')"))
+        .map(|w| {
+            let (url, title) = if w.is_ascii() {
+                (url.to_string(), title.to_string())
+            } else {
+                (format!("{LOWER}({url})"), format!("{LOWER}({title})"))
+            };
+            format!("({url} LIKE ? ESCAPE '\\' OR {title} LIKE ? ESCAPE '\\')")
+        })
         .collect();
     let params = words
         .iter()
         .flat_map(|w| {
-            let p = like_pattern(w);
+            let p = if w.is_ascii() {
+                like_pattern(w)
+            } else {
+                like_pattern(&w.to_lowercase())
+            };
             [p.clone(), p]
         })
         .collect();
@@ -258,11 +292,28 @@ mod tests {
         let mut c = Connection::open_in_memory().unwrap();
         c.execute_batch("PRAGMA foreign_keys = ON").unwrap();
         migrate(&mut c).unwrap();
+        add_lower(&c).unwrap();
         c
     }
 
     fn urls(rows: &[HistoryEntry]) -> Vec<&str> {
         rows.iter().map(|r| r.url.as_str()).collect()
+    }
+
+    /// Audit 2026-12-13, 12: a letter outside ASCII is found in either case.
+    #[test]
+    fn a_search_folds_the_case_of_any_letter() {
+        let c = db();
+        record_visit(&c, "https://a.example/", "\u{d8}konomi i dag", 100).unwrap();
+        record_visit(&c, "https://b.example/", "Sport", 200).unwrap();
+        for text in ["\u{f8}konomi", "\u{d8}KONOMI", "\u{f8}konomi DAG"] {
+            assert_eq!(
+                urls(&search(&c, text, 10).unwrap()),
+                ["https://a.example/"],
+                "{text}"
+            );
+        }
+        assert!(search(&c, "\u{e5}konomi", 10).unwrap().is_empty());
     }
 
     #[test]

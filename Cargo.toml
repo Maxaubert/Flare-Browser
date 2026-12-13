@@ -64,8 +64,9 @@ zune-jpeg = "=0.5.15"
 # The version Slint already pulls in, default features off as Slint has it.
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 # History, bookmarks and downloads (fb-store): SQLite, built from the bundled C source so no system library is
-# needed. Default features off (no statement cache, no wasm build).
-rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
+# needed. Default features off (no statement cache, no wasm build). `functions`: the search's own lowercase
+# function, since this SQLite has no ICU.
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "functions"] }
 # Ad and tracker blocking (fb-adblock, spec section 9): Brave's adblock-rust, MPL-2.0, used unmodified (its notice is in
 # THIRD-PARTY-NOTICES.md). The `single-thread` default is off, so the engine is Send and Sync: it is built on a worker
 # and checked on the UI thread.
@@ -91,3 +92,8 @@ unicode-width = "=0.2.3"
 # profile, in CI as well) time the history search as it runs in the app.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# The shipped exe: smaller and better inlined (audit 2026-12-13, 25). Panics still unwind: the workers catch them.
+[profile.release]
+lto = "thin"
+codegen-units = 1

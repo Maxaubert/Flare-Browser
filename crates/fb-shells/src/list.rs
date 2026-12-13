@@ -38,8 +38,8 @@ const DEFAULT_IDS: [&str; 2] = ["pwsh", "powershell"];
 /// PowerShell 7's full path out of `where pwsh.exe` output: the first non-empty trimmed line that is an
 /// absolute Windows path (drive form `X:\` or `X:/`, or starting with `\\`, `//`, `\` or `/`) whose
 /// CANONICAL form (via `canon`: 8.3 names, trailing dots and `..` resolved) is not inside the canonical
-/// `cwd` or any subfolder of it. A line that cannot be canonicalised is rejected. Returns the canonical
-/// path. None when there is no such line.
+/// `cwd` or any subfolder of it. A line that cannot be canonicalised is rejected, except a Store app alias
+/// ([`alias_path`]). Returns the canonical path. None when there is no such line.
 pub fn pwsh_path(
     where_out: &str,
     cwd: &str,
@@ -50,8 +50,22 @@ pub fn pwsh_path(
         .lines()
         .map(str::trim)
         .filter(|line| is_absolute_windows_path(line))
-        .filter_map(canon)
+        .filter_map(|line| canon(line).or_else(|| alias_path(line, canon)))
         .find(|cand| !is_inside(cand, &cwd_c))
+}
+
+/// A Store PowerShell 7 is reachable only as `...\Microsoft\WindowsApps\pwsh.exe`, an app execution alias:
+/// Windows starts it but cannot open it, so it has no canonical form (audit 2026-12-13, 10). Its folder's
+/// canonical form is checked instead. None for any other line.
+fn alias_path(line: &str, canon: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let (dir, name) = line.rsplit_once(['\\', '/'])?;
+    if !name.eq_ignore_ascii_case("pwsh.exe") {
+        return None;
+    }
+    let dir = canon(dir)?;
+    dir.to_ascii_lowercase()
+        .ends_with("\\microsoft\\windowsapps")
+        .then(|| format!("{dir}\\{name}"))
 }
 
 /// True when `path` is `dir` or lies under it (case-insensitive, either slash, trailing slashes ignored).
@@ -243,6 +257,28 @@ mod tests {
     #[test]
     fn pwsh_path_rejects_what_cannot_be_canonicalised() {
         assert!(pwsh_path(GOOD, "C:\\x", &|_| None).is_none());
+    }
+
+    /// Audit 2026-12-13, 10: an app execution alias cannot be canonicalised, and the Store's PowerShell 7 was
+    /// dropped.
+    #[test]
+    fn pwsh_path_takes_a_store_alias() {
+        let alias = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe";
+        // Every file fails but the folders answer, as with a real alias.
+        let folders = |p: &str| (!p.ends_with(".exe")).then(|| p.to_string());
+        assert_eq!(
+            pwsh_path(alias, "C:\\Program Files\\FlareBrowser", &folders),
+            Some(alias.to_string())
+        );
+        // The current folder's rule holds for it too.
+        assert!(pwsh_path(alias, "C:\\Users\\me", &folders).is_none());
+        // No other file that cannot be canonicalised gets in this way.
+        for other in [
+            "C:\\tools\\pwsh.exe",
+            "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\other.exe",
+        ] {
+            assert!(pwsh_path(other, "C:\\x", &folders).is_none(), "{other}");
+        }
     }
 
     #[test]
