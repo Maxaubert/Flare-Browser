@@ -29,6 +29,10 @@ pub trait Probe: Send + Sync {
     fn exists(&self, path: &str) -> bool {
         std::path::Path::new(path).is_file() // sync-ok: runs on the detect worker
     }
+    /// The PATH, whose folders [`pwsh_path`] trusts.
+    fn path_var(&self) -> String {
+        std::env::var("PATH").unwrap_or_default()
+    }
     /// The canonical form of a path, None when it does not exist.
     fn canonical(&self, path: &str) -> Option<String> {
         canonical_path(path) // sync-ok: runs on the detect worker
@@ -214,7 +218,7 @@ pub fn detect_shells_with(probe: &dyn Probe, sys: &SysTools, cwd: &str) -> Vec<S
         let where_result = probe.run(&sys.where_exe, &["pwsh.exe"]);
         if where_result.ok {
             let out = decode_code_page(&where_result.stdout, CP_OEMCP);
-            pwsh_path(&out, cwd, &|p| probe.canonical(p))
+            pwsh_path(&out, cwd, &probe.path_var(), &|p| probe.canonical(p))
         } else {
             None
         }
@@ -324,6 +328,9 @@ mod tests {
         }
         fn canonical(&self, path: &str) -> Option<String> {
             Some(path.replace('/', "\\").replace("DOWNLO~1", "Downloads"))
+        }
+        fn path_var(&self) -> String {
+            String::new()
         }
         fn run(&self, exe: &str, args: &[&str]) -> ProbeResult {
             self.calls.lock().unwrap().push((
