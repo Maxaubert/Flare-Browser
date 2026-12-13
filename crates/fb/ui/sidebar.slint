@@ -127,6 +127,78 @@ export component SideButton inherits Rectangle {
     }
 }
 
+// A button row at the sidebar's foot (Settings, Collapse): the icon and its label, the icon alone (with a tooltip)
+// while collapsed.
+component FootRow inherits Rectangle {
+    in property <bool> collapsed;
+    in property <string> path;
+    in property <string> label;
+    in property <string> tip-text;
+    in property <bool> active;
+    callback clicked();
+    callback menu(length, length, length, length);
+    callback tip(string, length, length, length, length);
+    // The button's box in the window, for the e2e's click and the menu.
+    out property <length> box-x: card.absolute-position.x;
+    out property <length> box-y: card.absolute-position.y;
+    out property <length> box-w: card.width;
+    out property <length> box-h: card.height;
+    height: 32px;
+    card := Rectangle {
+        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
+        y: 1px;
+        width: root.collapsed ? 32px : parent.width - 12px;
+        height: 30px;
+        border-radius: Theme.radius-row;
+        background: root.active ? Theme.text.with-alpha(0.09) : ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
+        animate background { duration: Motion.d(90ms); }
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
+        Path {
+            x: (root.collapsed ? (parent.width - 14px) / 2 : 9px) - self.stroke-width / 2;
+            y: (parent.height - 14px) / 2 - self.stroke-width / 2;
+            width: 14px + self.stroke-width;
+            height: 14px + self.stroke-width;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.path;
+            fill: transparent;
+            stroke: ta.has-hover ? Theme.text : Theme.icon;
+            stroke-width: 1.7 * 14px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        if !root.collapsed: Text {
+            x: 32px;
+            width: max(0px, parent.width - 36px);
+            height: parent.height;
+            text: root.label;
+            font-family: Theme.font-ui;
+            font-size: 12.5px;
+            color: ta.has-hover || root.active ? Theme.text : Theme.dim;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        ta := TouchArea {
+            clicked => { root.clicked(); }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                    root.menu(card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+                }
+            }
+            changed has-hover => {
+                if (root.collapsed && self.has-hover) {
+                    root.tip(root.tip-text, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+                } else if (!self.has-hover) {
+                    root.tip("", 0px, 0px, 0px, 0px);
+                }
+            }
+        }
+    }
+}
+
 // One row's slot; the card moves inside it by the carry offset.
 component SideRow inherits Rectangle {
     in property <TabRow> tab;
@@ -338,6 +410,15 @@ export component Sidebar inherits Rectangle {
     callback new-tab();
     callback toggle();
     callback tip(string, length, length, length, length);
+    // The settings row at the foot (Max, 2026-12-13: settings and collapse at the sidebar's bottom): lit while a
+    // settings page is in front; a right click asks for its menu.
+    in property <bool> settings-open;
+    callback settings();
+    callback settings-menu(length, length, length, length);
+    out property <length> cog-x: settings-row.box-x;
+    out property <length> cog-y: settings-row.box-y;
+    out property <length> cog-w: settings-row.box-w;
+    out property <length> cog-h: settings-row.box-h;
 
     // Under the top, the tab list (its new tab row at its end), the bookmarks' header and the bookmarks share the
     // height. The bookmarks take at most 240 px, and at most 40 % of what they share with the tab list (two rows at
@@ -363,25 +444,12 @@ export component Sidebar inherits Rectangle {
     clip: true;
 
     VerticalLayout {
-        // The top: the window moves by it, and the collapse button sits at its end.
+        // The top: the window moves by it.
         top := Rectangle {
             height: Theme.bar-height;
             WindowMoveArea {
                 width: parent.width;
                 height: parent.height;
-            }
-            SideButton {
-                x: root.collapsed ? (parent.width - self.width) / 2 : parent.width - 8px - self.width;
-                y: (parent.height - self.height) / 2;
-                size: 24px;
-                glyph: 14px;
-                stroke-units: 1.7;
-                path: Glyphs.menu-panel;
-                label: root.collapsed ? "Expand the sidebar" : "Collapse the sidebar";
-                clicked => { root.toggle(); }
-                hovered(on) => {
-                    root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
-                }
             }
         }
         body := Rectangle {
@@ -528,6 +596,29 @@ export component Sidebar inherits Rectangle {
                     clicked => { root.bookmark-clicked(i); }
                     menu(x, y) => { root.bookmark-menu(i, x, y); }
                 }
+            }
+        }
+        // The foot: Settings, and under it Collapse or Expand.
+        foot := VerticalLayout {
+            padding-top: 2px;
+            padding-bottom: 4px;
+            settings-row := FootRow {
+                collapsed: root.collapsed;
+                path: Glyphs.cog;
+                label: "Settings";
+                tip-text: "Settings (Ctrl+,)";
+                active: root.settings-open;
+                clicked => { root.settings(); }
+                menu(x, y, w, h) => { root.settings-menu(x, y, w, h); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            FootRow {
+                collapsed: root.collapsed;
+                path: root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
+                label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
+                tip-text: self.label;
+                clicked => { root.toggle(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
         }
     }

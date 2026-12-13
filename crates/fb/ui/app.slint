@@ -298,8 +298,8 @@ export component AppWindow inherits Window {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
-    // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the title
-    // bar's cog.
+    // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the sidebar's
+    // Settings row.
     callback settings-section(int);
     callback settings-clicked();
     // The terminal key's Change button (window coordinates), for the e2e.
@@ -355,18 +355,18 @@ export component AppWindow inherits Window {
     in property <bool> ext-popup-open;
     out property <length> ext-row-x: tools.ext-row-x;
     out property <length> ext-row-y: tools.ext-row-y;
-    // The tools' left end (the downloads button) and right end (the settings cog), and where the window buttons start
+    // The tools' left end (the downloads button) and right end (the terminal button), and where the window buttons start
     // (logical, window coordinates): the e2e checks they sit side by side at the row's end. The cog's box, for its
     // click.
     out property <length> tools-ext-x: tools.first-btn-x;
     out property <length> tools-right: tools.last-btn-right;
-    out property <length> cog-x: tools.cog-x;
-    out property <length> cog-y: tools.cog-y;
-    out property <length> cog-w: tools.cog-w;
-    out property <length> cog-h: tools.cog-h;
+    out property <length> cog-x: side.cog-x;
+    out property <length> cog-y: side.cog-y;
+    out property <length> cog-w: side.cog-w;
+    out property <length> cog-h: side.cog-h;
     out property <length> window-buttons-x: buttons.absolute-position.x;
     // The toolbar's pins (PR 30): Downloads and Terminal shown, a right click on a tool (0 Downloads, 1 Terminal,
-    // 2 the cog, 100 + i an extension's button, with its box), the menu it opens ("" rows: closed) and its place,
+    // 2 the cog at the sidebar's foot, 100 + i an extension's button, with its box), the menu it opens ("" rows: closed) and its place,
     // and a row picked or the menu dismissed. The Downloads and Terminal buttons' boxes, for the e2e.
     in property <bool> show-downloads: true;
     in property <bool> show-terminal: true;
@@ -766,6 +766,9 @@ export component AppWindow inherits Window {
                 tab-menu(i, x, y) => { root.tab-menu(i, x, y); }
                 new-tab => { root.new-tab(); }
                 toggle => { root.toggle-sidebar(); }
+                settings-open: root.settings-any;
+                settings => { root.settings-clicked(); }
+                settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 bookmarks: root.bookmarks;
                 store-error: root.store-error;
@@ -834,8 +837,6 @@ export component AppWindow inherits Window {
                         terminal-open: root.term-open;
                         terminal-key: root.term-key-label;
                         ext-buttons: root.ext-buttons;
-                        settings-open: root.settings-any;
-                        settings => { root.settings-clicked(); }
                         show-downloads: root.show-downloads;
                         show-terminal: root.show-terminal;
                         tool-menu(i, x, y, w, h) => { root.tool-menu(i, x, y, w, h); }
@@ -1216,7 +1217,7 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         name: root.ext-bubble;
-        anchor-x: tools.cog-x;
+        anchor-x: tools.last-btn-right - 26px;
         anchor-y: page.absolute-position.y + 6px;
         limit-w: root.width;
         area-x: page.absolute-position.x;
