@@ -296,6 +296,19 @@ fn glow_read(s: &Value, c: [f64; 3]) -> bool {
         && (0..3).all(|i| t[i].as_f64().is_some_and(|v| (v - c[i]).abs() <= 2.0))
 }
 
+/// Opens and closes the bar once: pages are read ahead only from the bar's first open of a run.
+pub(crate) fn use_bar_once(run: &mut Run) -> Result<(), String> {
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    run.wait_for("the bar's first open", WAIT, |s| {
+        s["quick"]["state"] == "open"
+    })?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the bar closed again", WAIT, |s| {
+        s["quick"]["state"] == "closed"
+    })?;
+    Ok(())
+}
+
 /// `quick-glow`: the bar's glow ("Rainbow echo", Max's pick of 2026-12-11) over a dark page (#121212), a light one
 /// (#f4f4f4) and a coloured one (#14857a, three screens tall, #f4f4f4 below). Each time the page's colour under the
 /// bar is read (DevTools: the page's own picture, that stretch cut from it) ahead, while the bar is closed, so the bar opens
@@ -311,18 +324,31 @@ pub fn glow(ctx: &Ctx) -> Result<(), String> {
         ("light", "f4f4f4", [244.0, 244.0, 244.0], ""),
         ("colour", "14857a", [20.0, 133.0, 122.0], "&bg2=f4f4f4"),
     ];
-    let mut run = Run::start(ctx, &format!("{}/tone?bg={}", ctx.base, pages[0].1))?;
+    let mut run = Run::start(ctx, &format!("{}/tone?bg=333333", ctx.base))?;
     let dir = shots_dir(ctx, &run)?;
     run.wait_for(
         "the bar's window made ahead",
         Duration::from_secs(45),
         |s| s["quick"]["window"]["styled"] == true,
     )?;
-    for (i, (name, bg, c, more)) in pages.iter().enumerate() {
+    // Audit 2026-12-13, 8: with the bar never opened, a loaded page in front is not captured.
+    run.wait_for("the first page", Duration::from_secs(45), |s| {
+        front_title(s, &format!("{TONE_TITLE} 333333"))
+    })?;
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = fresh_state(&mut run)?;
+    check(
+        s["quick"]["window"]["glow"]["reads"] == 0 && s["quick"]["window"]["glow_ahead"] == false,
+        &format!(
+            "no page is read before the bar's first open ({})",
+            s["quick"]["window"]["glow"]
+        ),
+        &s,
+    )?;
+    use_bar_once(&mut run)?;
+    for (name, bg, c, more) in &pages {
         let title = format!("{TONE_TITLE} {bg}");
-        if i > 0 {
-            run.cmd(json!({"do": "address", "text": typed(ctx, &format!("/tone?bg={bg}{more}"))}))?;
-        }
+        run.cmd(json!({"do": "address", "text": typed(ctx, &format!("/tone?bg={bg}{more}"))}))?;
         run.wait_for(&format!("the {name} page"), Duration::from_secs(45), |s| {
             front_title(s, &title)
         })?;

@@ -22,8 +22,8 @@
 //!   and no frame of its motion waits long). A whole page still through WebView2 (`CapturePreview`) took over
 //!   250 ms on Max's 4K screen (PR 23), on the window's thread.
 //! - Its cost: each read is a capture of the whole viewport (at 4K about 85 to 230 ms of the engine's and a worker's
-//!   time, and a decoded picture of about 23 MB for that while). It runs once per loaded page (after [`WARM_AFTER`])
-//!   and every [`EVERY`] while the bar is open; one decode at a time. A cheaper way, if needed: one frame of
+//!   time, and a decoded picture of about 23 MB for that while). It runs every [`EVERY`] while the bar is open and,
+//!   once the bar has been opened in this run, once per loaded page (after [`WARM_AFTER`]); one decode at a time. A cheaper way, if needed: one frame of
 //!   `Page.startScreencast` at a small `maxWidth` (screened as flash-free, needs DevTools events in `fb-web`).
 //! - It works headless (the e2e's page is parked off the screen), and reads nothing of the profile: only pixels of
 //!   the page in front, kept in memory, of which only the average colour is kept.
@@ -37,7 +37,8 @@
 //! page is given up after [`WARM_TRIES`] failures in a row (an internal page or a PDF viewer may never give a
 //! picture): no DevTools calls go on in the background for it. A new page or a navigation starts again at once.
 //!
-//! Ahead of an open: while the bar is closed, the page in front is read once each time it has loaded and stayed in
+//! Ahead of an open: once the bar has been opened in this run (never for a person who does not use it; audit
+//! 2026-12-13, 8), while it is closed, the page in front is read once each time it has loaded and stayed in
 //! front for [`WARM_AFTER`] (its tab, its navigation and its load count are the key), so an open usually starts from
 //! its page's colour. The bar's window is
 //! placed over the page area's foot even while hidden, so the same stretch is read. The first read of a page through
@@ -110,6 +111,8 @@ pub struct Tone {
     from_k: f32,
     to_k: f32,
     since: Option<Instant>,
+    /// The bar has been opened in this run: only then are pages read ahead.
+    used: bool,
     /// When this open began, and no read before this (after a failed read).
     opened: Option<Instant>,
     retry_at: Option<Instant>,
@@ -155,6 +158,7 @@ impl Tone {
             from_k: 1.0,
             to_k: 1.0,
             since: None,
+            used: false,
             opened: None,
             retry_at: None,
             streak: None,
@@ -393,6 +397,7 @@ impl Ctl {
             .filter(|(k, _)| Some(*k) == page)
             .map(|(_, c)| *c);
         let t = &mut self.qwin.tone;
+        t.used = true;
         let start = known.unwrap_or(FALLBACK.map(f32::from));
         let k = if known.is_some() { 1.0 } else { 0.0 };
         (t.from, t.to, t.from_k, t.to_k) = (start, start, k, k);
@@ -543,7 +548,11 @@ impl Ctl {
     }
 
     /// While the bar is closed: the page in front, once it has loaded, is read if its colour is not known yet.
+    /// Nothing before the bar's first open of the run.
     fn quick_tone_warm(&mut self) {
+        if !self.qwin.tone.used {
+            return;
+        }
         let Some(tab) = self.shell.active().map(str::to_string) else {
             return;
         };

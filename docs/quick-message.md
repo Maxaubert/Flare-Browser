@@ -160,7 +160,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       and 31 MB, the noise read 1.3 s: hence the JPEG. The clipped read before was 25 to 35 ms, but it flashed. The
       open's first frame stays 5 to 15 ms and its motion ends at 202 to 218 ms (once 276 under load). With a read
       ahead the open starts from its page's colour anyway; these times matter only for a page not read yet. Read ahead
-      while the bar is closed, once per loaded page (tab, navigation and load count are the key) once it has been in
+      while the bar is closed (only once it has been opened in this run), once per loaded page (tab, navigation and load count are the key) once it has been in
       front for 500 ms (`WARM_AFTER`: a redirect or tabs gone through with the keys cost no capture): the first
       DevTools read of a page took 0.5 to 1.5 s in the e2e, later ones 25 to 140 ms. At the open: with its page's
       colour known, the next read waits for the open's motion to end (260 ms), because a read's answer over a 4K page
@@ -180,7 +180,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       (`TONE_IDS`), are taken as they come, and never reach the e2e's answers.
     - What it costs in the background (review of 2026-12-12): each read is a whole-viewport capture, at about a 4K
       page area 85 to 230 ms of the engine's and a worker's time and a decoded picture of about 23 MB for that while,
-      once per page that stays loaded and in front for 500 ms, whether or not the bar is ever opened (the old clipped
+      once per page that stays loaded and in front for 500 ms, once the bar has been opened in this run (the old clipped
       read was a picture of about 160 px, but it flashed). While the bar is open, the same every 400 ms. A cheaper way
       if this shows: one frame of `Page.startScreencast` at a small `maxWidth` (the engine scales it down; starting
       and stopping one flashed in no frame in a screening), which needs DevTools events in `fb-web`. Any new way must
@@ -216,10 +216,11 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
       against 5 of 9 without; whether the screen shows it as PrintWindow does is not proven). Also seen, in about 1 of
       10 runs of `quick-tone-cost` on this build, the builder's and the old clipped read's alike: the browser's
       process ends on the navigation to `/noise`.
-    - Why the read ahead runs before the bar is ever opened (review of 2026-12-11 asked to start it only after the
-      first open): the first DevTools read of a page takes 0.5 to 1.5 s, longer than the open, so without it the
-      first open of each page would show no glow for that long. It runs in the engine, once per loaded page, and
-      stops on failures (above).
+    - The read ahead starts with the bar's first open of the run (audit 2026-12-13, finding 8, as the review of
+      2026-12-11 asked): a person who never uses the bar pays for no capture. That first open has no colour yet: the
+      glow waits for its read (0.5 to 1.5 s the first time) and fades in, or comes in for a middle grey at 1.5 s. Later
+      opens start from their page's colour. It runs in the engine, once per loaded page, and stops on failures
+      (above).
     - Cost (release, headless, scale 2.25, linear blend, the pill at full width): premultiply about 1 ms, the glow
       about 2.3 ms more; the colour table (256 places by 65 alphas, about 2.5 ms) is made again only when the
       blend, the pill's full width, the scale or (on a linear screen only) the page's colour changes. It is solved
