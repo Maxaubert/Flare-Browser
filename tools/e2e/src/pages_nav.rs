@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::frames::{Area, Recorder, wall_ms};
 use crate::tabs::front_title;
 use crate::{Ctx, Run, check_park};
 
@@ -200,5 +201,67 @@ pub fn tabs_scenario(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "history-close"}))?;
     web_front(&mut run, "History: its own close", &nav1, NAV1)?;
     println!("  the pages' own close buttons close their tabs");
+    run.quit()
+}
+
+/// `newtab-no-stale-page` (Max, 2026-12-12: "opening a new tab flashes the settings tab"): after the settings tab
+/// was in front, a web tab's page covers the window's own pixels. A new tab hides that page before its own is up,
+/// so no frame the window shows then may be the settings page.
+pub fn new_tab_stale(ctx: &Ctx) -> Result<(), String> {
+    let green = format!("{}/green", ctx.base);
+    let mut run = Run::start(ctx, &green)?;
+    let s = run.wait_for("the first page", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e green")
+    })?;
+    check_park(&s)?;
+    let area = crate::omni::page_area(&s);
+    // No column is left out: there is no bar here.
+    let area = Area {
+        skip: (0, 0),
+        ..area
+    };
+
+    // One recording over the whole walk: the window's GDI paints reach `PrintWindow` only while one runs.
+    let rec = Recorder::start(run.hwnd()?, area, [0, 0, 0]);
+    run.key("ctrl+comma")?;
+    run.wait_for("the settings tab", WAIT, |s| {
+        s["internal_page"] == "Settings"
+    })?;
+    std::thread::sleep(Duration::from_millis(800));
+    let on_settings = wall_ms();
+
+    // Back on the web tab, then a new tab.
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    web_front(&mut run, "the web tab", &green, "fb-e2e green")?;
+    std::thread::sleep(Duration::from_millis(800));
+    let new_tab = wall_ms();
+    run.key("ctrl+t")?;
+    std::thread::sleep(Duration::from_millis(1500));
+    let all = rec.finish()?;
+    let settings = all
+        .iter()
+        .rfind(|f| f.ms < on_settings)
+        .ok_or("no frame of the settings page")?
+        .mean;
+    // A page never painted reads black, and then no frame could match it: that proves nothing.
+    if settings == [0, 0, 0] {
+        return Err("the recording never saw the settings page painted".into());
+    }
+    let frames: Vec<_> = all.into_iter().filter(|f| f.ms >= new_tab).collect();
+    let mut seen: Vec<([u8; 3], usize)> = Vec::new();
+    for f in &frames {
+        match seen.last_mut() {
+            Some((m, n)) if *m == f.mean => *n += 1,
+            _ => seen.push((f.mean, 1)),
+        }
+    }
+    println!("    settings {settings:?}; after Ctrl+T (mean, frames): {seen:?}");
+    let stale = frames.iter().filter(|f| f.mean == settings).count();
+    if stale > 0 {
+        return Err(format!(
+            "{stale} of {} frames showed the settings page after Ctrl+T",
+            frames.len()
+        ));
+    }
     run.quit()
 }

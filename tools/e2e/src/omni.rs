@@ -499,7 +499,7 @@ pub fn first_open(ctx: &Ctx) -> Result<(), String> {
 
 /// The page area in the client area (physical px), with the bar's column (at most 640 px and its shadow) left out
 /// of the samples.
-fn page_area(s: &Value) -> Area {
+pub(crate) fn page_area(s: &Value) -> Area {
     let p = &s["ui"]["page_rect"];
     let px = |v: &Value| v.as_i64().and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
     let scale = f(&s["ui"]["scale"]).max(0.5);

@@ -122,7 +122,10 @@ fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<
             if PrintWindow(hwnd, dc, PW_FLAGS) != 0 {
                 frames.push(sample(px, cw, ch, a, want));
             }
-            std::thread::sleep(Duration::from_millis(2));
+            // No pause: a window parked off screen keeps the app's GDI paints only while it is being read, and a
+            // paint that lands between two reads is lost for good (softbuffer copies each changed area once). With
+            // a 2 ms pause `newtab-no-stale-page` failed about 1 run in 6 on a correct app, with 30 ms 1 in 2.
+            std::thread::sleep(Duration::ZERO);
         }
         SelectObject(dc, old);
         DeleteObject(bmp as HGDIOBJ);
