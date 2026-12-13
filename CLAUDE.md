@@ -48,6 +48,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
   `shell.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
+- Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
+  up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size
+  (`png_image::fit`) before they reach a `.slint` `Image`.
 - `crates/fb-ext`: extension packages (manifest parse, CRX3 signature check and unpack, staged install, the
   `extensions.json` list, the store fetch). No engine. App side (PR 9): `crates/fb/src/extensions.rs` (the list
   against the engine, the page, buttons), `ext_worker.rs` (its thread), `ui/extensions.slint`. The first tab waits on

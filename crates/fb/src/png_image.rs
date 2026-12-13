@@ -82,6 +82,78 @@ pub fn encode_png(img: &Rgba) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// `img` made exactly `side` pixels on its longer side (its shape kept), up or down, smoothly: the window's renderer
+/// takes the nearest pixel of a scaled image, so an icon is handed to it at the size it is drawn. A new pixel is the
+/// average of the old ones under it, by the area of each and its alpha; scaled up, of the old ones around its middle.
+pub fn fit(img: Rgba, side: u32) -> Rgba {
+    let (w, h) = (img.width, img.height);
+    let longer = w.max(h);
+    if side == 0
+        || longer == side
+        || w == 0
+        || h == 0
+        || img.pixels.len() != w as usize * h as usize * 4
+    {
+        return img;
+    }
+    let scaled = |v: u32| {
+        u32::try_from((u64::from(v) * u64::from(side) + u64::from(longer) / 2) / u64::from(longer))
+            .unwrap_or(side)
+            .max(1)
+    };
+    let (nw, nh) = (scaled(w), scaled(h));
+    // For each new pixel of a line: the old pixels it takes, and how much of each.
+    let taps = |old: u32, new: u32| -> Vec<Vec<(usize, f32)>> {
+        let step = old as f32 / new as f32;
+        (0..new)
+            .map(|n| {
+                if new > old {
+                    let at = ((n as f32 + 0.5) * step - 0.5).clamp(0.0, (old - 1) as f32);
+                    let i = at as usize;
+                    let k = at - i as f32;
+                    vec![(i, 1.0 - k), ((i + 1).min(old as usize - 1), k)]
+                } else {
+                    let (from, to) = (n as f32 * step, (n as f32 + 1.0) * step);
+                    (from as usize..(to.ceil() as usize).min(old as usize))
+                        .map(|i| (i, to.min(i as f32 + 1.0) - from.max(i as f32)))
+                        .collect()
+                }
+            })
+            .collect()
+    };
+    let (across, down) = (taps(w, nw), taps(h, nh));
+    let mut pixels = Vec::with_capacity(nw as usize * nh as usize * 4);
+    for ys in &down {
+        for xs in &across {
+            let (mut c, mut a, mut n) = ([0f32; 3], 0f32, 0f32);
+            for &(y, ky) in ys {
+                for &(x, kx) in xs {
+                    let i = (y * w as usize + x) * 4;
+                    let k = kx * ky;
+                    let pa = f32::from(img.pixels[i + 3]) * k;
+                    for (sum, v) in c.iter_mut().zip(&img.pixels[i..i + 3]) {
+                        *sum += f32::from(*v) * pa;
+                    }
+                    a += pa;
+                    n += k;
+                }
+            }
+            if a > 0.0 {
+                pixels.extend(c.map(|v| (v / a).round().clamp(0.0, 255.0) as u8));
+                pixels.push((a / n).round().clamp(0.0, 255.0) as u8);
+            } else {
+                // Wholly see-through.
+                pixels.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    Rgba {
+        width: nw,
+        height: nh,
+        pixels,
+    }
+}
+
 /// `img` made no larger than `max` pixels on its longer side (its shape kept), each new pixel the average of the
 /// old pixels it covers, weighted by their alpha. An image that already fits comes back as it is.
 pub fn shrink(img: Rgba, max: u32) -> Rgba {
@@ -197,6 +269,36 @@ pub fn count_near(img: &Rgba, rgb: [u8; 3], tol: u8) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_icon_is_scaled_to_exactly_its_size_and_smoothly() {
+        let two = |a: u8, b: u8| Rgba {
+            width: 2,
+            height: 1,
+            pixels: vec![a, a, a, 255, b, b, b, 255],
+        };
+        // Up: the ends keep their colours, the middle blends (the nearest pixel would give 0, 0, 200, 200).
+        let up = fit(two(0, 200), 4);
+        assert_eq!((up.width, up.height), (4, 2));
+        let reds: Vec<u8> = up.pixels[..16].iter().step_by(4).copied().collect();
+        assert_eq!(reds, [0, 50, 150, 200]);
+        // Down by 3 to 2: each new pixel takes the old ones by their area.
+        let three = Rgba {
+            width: 3,
+            height: 1,
+            pixels: vec![0, 0, 0, 255, 90, 90, 90, 255, 180, 180, 180, 255],
+        };
+        let down = fit(three, 2);
+        assert_eq!(down.pixels, [30, 30, 30, 255, 150, 150, 150, 255]);
+        // See-through pixels give no colour, and an image of the size already stays as it is.
+        let half = Rgba {
+            width: 2,
+            height: 1,
+            pixels: vec![255, 0, 0, 255, 0, 255, 0, 0],
+        };
+        assert_eq!(fit(half, 1).pixels, [255, 0, 0, 128]);
+        assert_eq!(fit(two(1, 2), 2), two(1, 2));
+    }
 
     #[test]
     fn colours_near_one_are_counted() {

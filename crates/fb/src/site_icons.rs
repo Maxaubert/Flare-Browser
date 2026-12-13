@@ -9,8 +9,6 @@ use std::hash::{Hash, Hasher};
 
 /// The most sites kept.
 pub const MAX: usize = 512;
-/// The longest side a kept icon has, in pixels: a mark is drawn at 16 to 20 px, so this is sharp at 200% too.
-pub const PX: u32 = 40;
 
 /// A hash of an icon's bytes (stable within the session).
 pub fn bytes_hash(bytes: &[u8]) -> u64 {

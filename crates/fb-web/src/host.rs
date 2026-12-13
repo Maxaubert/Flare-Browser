@@ -2086,29 +2086,66 @@ fn window_route(plan: PopupPlan, own_blob: bool, uri: &str) -> WindowRoute {
     }
 }
 
-/// The page's icon, read as PNG each time it changes. A runtime too old to say it (no `ICoreWebView2_15`)
-/// leaves every tab with the app's own icon.
+/// The page's icon, read as PNG each time it changes: first the engine's own 16 px one, then the icon's file drawn
+/// large ([`crate::favicon`]). A runtime too old to say it (no `ICoreWebView2_15`) leaves every tab with the app's
+/// own icon.
 fn read_favicons(webview: &ICoreWebView2, events: ViewSink) {
     let Ok(w15) = webview.cast::<ICoreWebView2_15>() else {
         return;
     };
+    // Which change of the icon is the newest: a read of an older one says nothing.
+    let newest = Rc::new(std::cell::Cell::new(0u64));
+    let drawn = Rc::new(std::cell::RefCell::new(crate::favicon::Drawn::default()));
     let h = FaviconChangedEventHandler::create(Box::new(move |w, _args| {
-        let Some(w15) = w.and_then(|w| w.cast::<ICoreWebView2_15>().ok()) else {
+        let Some(webview) = w else {
+            return Ok(());
+        };
+        let Ok(w15) = webview.cast::<ICoreWebView2_15>() else {
             return Ok(());
         };
         // The address now, before the icon is read: the read ends later, maybe after the next navigation.
         // SAFETY: `w15` is the live sender of this callback.
         let url = get_string(|p| unsafe { w15.Source(p) });
+        // SAFETY: as above.
+        let icon_url = get_string(|p| unsafe { w15.FaviconUri(p) });
+        let turn = newest.get() + 1;
+        newest.set(turn);
+        // The same icon as the last one drawn (the next page of a site): its sharp one at once, no small one between.
+        if let Some(png) = drawn.borrow().kept(&icon_url) {
+            let png = Some(png);
+            events.send(|tab| WebEvent::Favicon { tab, url, png });
+            return Ok(());
+        }
+        let done_drawn = Rc::clone(&drawn);
         let done_events = events.clone();
         let done_url = url.clone();
+        let done_newest = Rc::clone(&newest);
+        let view = webview.clone();
         let done = GetFaviconCompletedHandler::create(Box::new(move |err, stream| {
+            if done_newest.get() != turn {
+                return Ok(());
+            }
             let png = err
                 .ok()
                 .and(stream)
                 .and_then(|s| read_stream(&s))
                 .filter(|b| b.len() <= FAVICON_MAX);
+            let found = png.is_some();
             let url = done_url.clone();
             done_events.send(|tab| WebEvent::Favicon { tab, url, png });
+            if found && done_drawn.borrow_mut().may_draw(&done_url) {
+                let (events, url) = (done_events.clone(), done_url.clone());
+                let newest = Rc::clone(&done_newest);
+                let drawn = Rc::clone(&done_drawn);
+                let of = icon_url.clone();
+                crate::favicon::sharp(&view, icon_url.clone(), move |png| {
+                    drawn.borrow_mut().keep(of, &png);
+                    if newest.get() == turn {
+                        let png = Some(png);
+                        events.send(|tab| WebEvent::Favicon { tab, url, png });
+                    }
+                });
+            }
             Ok(())
         }));
         // SAFETY: `w15` and the handler are live COM objects.

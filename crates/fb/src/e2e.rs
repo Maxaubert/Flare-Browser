@@ -1067,6 +1067,11 @@ pub fn tabs_json(shell: &Shell) -> Value {
                 v["can_back"] = json!(page.can_back);
                 v["can_forward"] = json!(page.can_forward);
                 v["favicon"] = json!(page.favicon.as_ref().map(Vec::len));
+                // The icon's width: a PNG's header holds it (`favicon-sharp`).
+                v["favicon_w"] =
+                    json!(page.favicon.as_ref().and_then(|b| {
+                        Some(u32::from_be_bytes(b.get(16..20)?.try_into().ok()?))
+                    }));
                 v["opened"] = json!(page.opened);
                 v["asleep"] = json!(shell.is_asleep(&t.id));
                 v["sleep"] = json!(shell.sleep_level(&t.id).word());

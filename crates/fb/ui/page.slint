@@ -191,9 +191,12 @@ export component SiteMark inherits Rectangle {
     in property <length> size: 16px;
     width: root.size;
     height: root.size;
+    // Snapped to whole screen pixels: the icon comes at exactly that size, and any other would scale it roughly.
     if root.has-icon: Image {
-        width: root.size;
-        height: root.size;
+        x: 0px;
+        y: 0px;
+        width: Px.snap(root.size);
+        height: Px.snap(root.size);
         source: root.icon;
         image-fit: contain;
     }
