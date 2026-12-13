@@ -17,13 +17,14 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use fb_render::color::Palette;
-use fb_render::cpu::{RgbaImage, paint_scene};
+use fb_render::cpu::{RgbaImage, paint_scene, repaint_scene};
 use fb_render::decor::{Decor, DecorInk, build_scene_decor, hair_px};
 use fb_render::glyph::GlyphSource;
 use fb_render::grid::Grid;
 use fb_render::hit::hit_cell;
 use fb_render::metrics::{BASE_FONT_PX, CellMetrics, cell_metrics_at, grid_dims};
 use fb_render::raster::{DEFAULT_FAMILIES, Rasterizer};
+use fb_render::scene::Scene;
 use fb_term::click_caret::MouseTracking;
 use fb_term::emulator::{DecorReq, Emulator, TermEvent};
 use fb_term::keys::KeyEvent;
@@ -726,8 +727,36 @@ pub struct View {
     glyphs: Rasterizer,
     palette: Palette,
     image: RgbaImage,
+    /// What `image` shows; None when the next frame must paint it all (none yet, or the glyphs changed).
+    shown: Option<Scene>,
+    /// The two pixel buffers the window is handed in turn, so a frame copies only the rows that changed into the
+    /// one the window let go of, and the rows each still lacks.
+    buffers: [Buffer; 2],
+    front: usize,
     grid: Grid,
     scale: f32,
+}
+
+type PixelBuffer = slint::SharedPixelBuffer<slint::Rgba8Pixel>;
+
+/// One of the window's two buffers, and the rows of the picture it has not been given yet.
+#[derive(Default)]
+struct Buffer {
+    pixels: Option<PixelBuffer>,
+    lacks: Vec<(u32, u32)>,
+}
+
+/// Copies the rows `spans` of `image` into `buffer`, which has its size. (A buffer the window still holds is
+/// copied whole first, by Slint.)
+fn copy_rows(buffer: &mut PixelBuffer, image: &RgbaImage, spans: &[(u32, u32)]) {
+    let row = image.width as usize * 4;
+    let bytes = buffer.make_mut_bytes();
+    for &(from, to) in spans {
+        // A span from when the picture was taller ends at its end (a change of size paints it all anyway).
+        let (from, to) = (from.min(image.height), to.min(image.height));
+        let part = from as usize * row..to as usize * row;
+        bytes[part.clone()].copy_from_slice(&image.data[part]);
+    }
 }
 
 impl View {
@@ -736,6 +765,9 @@ impl View {
             glyphs: Rasterizer::new(DEFAULT_FAMILIES, scale),
             palette: Palette::pt_default(),
             image: RgbaImage::new(0, 0),
+            shown: None,
+            buffers: Default::default(),
+            front: 0,
             grid: Grid::new(1, 1),
             scale,
         }
@@ -746,6 +778,7 @@ impl View {
         if (scale - self.scale).abs() > f32::EPSILON && scale > 0.0 {
             self.scale = scale;
             self.glyphs.set_scale(scale);
+            self.shown = None;
             return true;
         }
         false
@@ -801,7 +834,9 @@ impl View {
     /// Paints the captured screen into a `w` x `h` device-pixel image.
     pub fn paint(&mut self, decor: &Decor, w: u32, h: u32) -> slint::Image {
         let (w, h) = (w.max(1), h.max(1));
-        self.glyphs.apply_fallbacks();
+        if self.glyphs.apply_fallbacks() {
+            self.shown = None;
+        }
         let metrics = self.metrics();
         let scene = build_scene_decor(
             &mut self.grid,
@@ -812,13 +847,46 @@ impl View {
             decor,
             hair_px(self.scale),
         );
-        paint_scene(&scene, &mut self.glyphs, &mut self.image);
-        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-            &self.image.data,
-            self.image.width,
-            self.image.height,
-        );
-        slint::Image::from_rgba8_premultiplied(buf)
+        let spans = match &self.shown {
+            Some(prev) => repaint_scene(prev, &scene, &mut self.glyphs, &mut self.image),
+            None => {
+                paint_scene(&scene, &mut self.glyphs, &mut self.image);
+                vec![(0, h)]
+            }
+        };
+        self.shown = Some(scene);
+        slint::Image::from_rgba8_premultiplied(self.hand_over(&spans))
+    }
+
+    /// The buffer with the picture now, `changed` being the rows painted since the last one.
+    fn hand_over(&mut self, changed: &[(u32, u32)]) -> PixelBuffer {
+        let size = (self.image.width, self.image.height);
+        for b in &mut self.buffers {
+            b.lacks.extend_from_slice(changed);
+        }
+        // Nothing changed: the one the window has is it.
+        if changed.is_empty()
+            && let Some(b) = &self.buffers[self.front].pixels
+        {
+            return b.clone();
+        }
+        self.front = 1 - self.front;
+        let slot = &mut self.buffers[self.front];
+        let lacks = std::mem::take(&mut slot.lacks);
+        match &mut slot.pixels {
+            Some(b) if (b.width(), b.height()) == size => {
+                copy_rows(b, &self.image, &lacks);
+                b.clone()
+            }
+            _ => slot
+                .pixels
+                .insert(PixelBuffer::clone_from_slice(
+                    &self.image.data,
+                    size.0,
+                    size.1,
+                ))
+                .clone(),
+        }
     }
 
     /// The cell under (x, y) device pixels in a body holding `cols` x `rows`: (view row, column), clamped.
@@ -2312,6 +2380,54 @@ mod tests {
 
     /// Audit 2026-12-06, 19: a cell only a lazily found fallback font covers is drawn blank at first; when the font
     /// arrives the panel asks for a frame, even with no output from the shell after it.
+    /// Audit 2026-12-13, 14: a view repaints only the rows that changed, and its frame is still the one a fresh
+    /// view paints, also while the window holds the last frame.
+    #[test]
+    fn a_repainted_frame_equals_a_full_one() {
+        let pixels = |i: &slint::Image| i.to_rgba8_premultiplied().unwrap().as_bytes().to_vec();
+        let mut view = View::new(1.25);
+        let mut emu = Emulator::new(30, 6);
+        let writes = [
+            "one\r\n",
+            "\x1b[31mtwo\x1b[0m gjpqy |\r\n",
+            "\x1b[1;1Hover\x1b[6;1H",
+            "",
+            "\x1b[4munder\x1b[0m\x1b[7mback\x1b[0m",
+            "\x1b[2J",
+            "a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\nh",
+            "\x1b[3;3H",
+        ];
+        // The frame the window holds, as it holds the last one.
+        let mut held = None;
+        for (i, w) in writes.iter().enumerate() {
+            emu.feed(w.as_bytes());
+            let focused = i % 3 != 0;
+            let now = view.render(&mut emu, 320, 130, focused, false);
+            let full = View::new(1.25).render(&mut emu, 320, 130, focused, false);
+            assert!(pixels(&now) == pixels(&full), "write {i}");
+            held = Some(now);
+        }
+        drop(held);
+        // Sizes that grow, shrink and come back: a buffer of an old size may be the right one again, owing rows the
+        // picture no longer has.
+        let sizes = [
+            (300, 120),
+            (300, 120),
+            (400, 300),
+            (300, 120),
+            (300, 120),
+            (200, 80),
+            (400, 300),
+            (300, 120),
+        ];
+        for (i, (w, h)) in sizes.into_iter().enumerate() {
+            emu.feed(format!("\r\nsize {i}").as_bytes());
+            let now = view.render(&mut emu, w, h, true, false);
+            let full = View::new(1.25).render(&mut emu, w, h, true, false);
+            assert!(pixels(&now) == pixels(&full), "size {i}: {w} x {h}");
+        }
+    }
+
     #[test]
     fn a_fallback_font_that_arrives_asks_for_a_frame() {
         let mut p = Panel::new(1.0, true);

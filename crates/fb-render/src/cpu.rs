@@ -3,7 +3,7 @@
 use crate::blend::{blend_mask, blend_premul};
 use crate::color::Rgba;
 use crate::glyph::{GlyphKind, GlyphSource};
-use crate::scene::{RectFill, Scene};
+use crate::scene::{GlyphDraw, RectFill, Scene};
 
 /// A row-major RGBA image with no row padding.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,9 +41,109 @@ pub fn paint_scene(scene: &Scene, glyphs: &mut dyn GlyphSource, out: &mut RgbaIm
     if out.width != scene.width || out.height != scene.height {
         *out = RgbaImage::new(scene.width, scene.height);
     }
-    fill_all(out, scene.clear);
+    paint_rows(scene, glyphs, out, (0, scene.height));
+}
+
+/// The height of the strips [`repaint_scene`] compares: much less than a text row, so a changed row paints little
+/// more than itself.
+const BAND: u32 = 8;
+
+/// What one strip of a scene is made of, each list in painting order.
+#[derive(Default, PartialEq)]
+struct Band<'a> {
+    rects: Vec<&'a RectFill>,
+    glyphs: Vec<&'a GlyphDraw>,
+    overlays: Vec<&'a RectFill>,
+}
+
+/// Paints `next` into `out`, which holds the picture of `prev`: only the rows of pixels where the two differ are
+/// painted again (audit 2026-12-13, 14: one changed line cost the whole panel). Returns those rows as (from, to)
+/// spans. The result is byte for byte what [`paint_scene`] gives.
+///
+/// The glyphs of `prev` must still be what `glyphs` gives for their keys: after a change of font or scale, or when
+/// a fallback font arrives, use [`paint_scene`].
+pub fn repaint_scene(
+    prev: &Scene,
+    next: &Scene,
+    glyphs: &mut dyn GlyphSource,
+    out: &mut RgbaImage,
+) -> Vec<(u32, u32)> {
+    let same_frame = prev.width == next.width
+        && prev.height == next.height
+        && prev.clear == next.clear
+        && out.width == next.width
+        && out.height == next.height;
+    if !same_frame {
+        paint_scene(next, glyphs, out);
+        return vec![(0, next.height)];
+    }
+    let old = bands(prev, glyphs);
+    let new = bands(next, glyphs);
+    let mut spans: Vec<(u32, u32)> = Vec::new();
+    let mut y = 0;
+    for (a, b) in old.iter().zip(&new) {
+        let to = (y + BAND).min(next.height);
+        if a != b {
+            match spans.last_mut() {
+                Some(last) if last.1 == y => last.1 = to,
+                _ => spans.push((y, to)),
+            }
+        }
+        y = to;
+    }
+    for span in &spans {
+        paint_rows(next, glyphs, out, *span);
+    }
+    spans
+}
+
+/// `scene`'s primitives by the strips they reach.
+fn bands<'a>(scene: &'a Scene, glyphs: &mut dyn GlyphSource) -> Vec<Band<'a>> {
+    let mut out: Vec<Band<'a>> = Vec::new();
+    out.resize_with(scene.height.div_ceil(BAND) as usize, Band::default);
+    let height = i64::from(scene.height);
+    let reach = |top: i64, h: u32| {
+        let (from, to) = (top.max(0), (top + i64::from(h)).min(height));
+        if from < to {
+            (from / i64::from(BAND)) as usize..((to - 1) / i64::from(BAND)) as usize + 1
+        } else {
+            0..0
+        }
+    };
+    for r in &scene.rects {
+        for i in reach(i64::from(r.y), r.h) {
+            out[i].rects.push(r);
+        }
+    }
+    for d in &scene.glyphs {
+        let Some((top, h)) = glyphs
+            .glyph(&d.key)
+            .map(|b| (i64::from(d.baseline_y) - i64::from(b.top), b.height))
+        else {
+            continue;
+        };
+        for i in reach(top, h) {
+            out[i].glyphs.push(d);
+        }
+    }
+    for r in &scene.overlays {
+        for i in reach(i64::from(r.y), r.h) {
+            out[i].overlays.push(r);
+        }
+    }
+    out
+}
+
+/// Paints the rows `from..to` of `scene` into `out`, which has the scene's size.
+fn paint_rows(
+    scene: &Scene,
+    glyphs: &mut dyn GlyphSource,
+    out: &mut RgbaImage,
+    (from, to): (u32, u32),
+) {
+    fill_all(out, scene.clear, (from, to));
     for rect in &scene.rects {
-        fill_rect(out, rect);
+        fill_rect(out, rect, (from, to));
     }
     for draw in &scene.glyphs {
         let Some(bitmap) = glyphs.glyph(&draw.key) else {
@@ -52,7 +152,10 @@ pub fn paint_scene(scene: &Scene, glyphs: &mut dyn GlyphSource, out: &mut RgbaIm
         let origin_x = i64::from(draw.pen_x) + i64::from(bitmap.left);
         let origin_y = i64::from(draw.baseline_y) - i64::from(bitmap.top);
         let w = bitmap.width as usize;
-        for j in 0..bitmap.height as usize {
+        // Only the bitmap's rows inside `from..to`.
+        let first = (i64::from(from) - origin_y).clamp(0, i64::from(bitmap.height)) as usize;
+        let last = (i64::from(to) - origin_y).clamp(0, i64::from(bitmap.height)) as usize;
+        for j in first..last {
             for i in 0..w {
                 let x = origin_x + i as i64;
                 let y = origin_y + j as i64;
@@ -87,24 +190,27 @@ pub fn paint_scene(scene: &Scene, glyphs: &mut dyn GlyphSource, out: &mut RgbaIm
         }
     }
     for overlay in &scene.overlays {
-        fill_rect(out, overlay);
+        fill_rect(out, overlay, (from, to));
     }
 }
 
-fn fill_all(out: &mut RgbaImage, color: Rgba) {
+/// Fills the rows `from..to`.
+fn fill_all(out: &mut RgbaImage, color: Rgba, (from, to): (u32, u32)) {
     let px = [color.r, color.g, color.b, color.a];
-    for chunk in out.data.as_chunks_mut::<4>().0 {
+    let row = out.width as usize * 4;
+    let part = &mut out.data[from as usize * row..to as usize * row];
+    for chunk in part.as_chunks_mut::<4>().0 {
         *chunk = px;
     }
 }
 
-/// Writes a solid rectangle, clipped to the image.
-fn fill_rect(out: &mut RgbaImage, rect: &RectFill) {
+/// Writes a solid rectangle, clipped to the image and to the rows `from..to`.
+fn fill_rect(out: &mut RgbaImage, rect: &RectFill, (from, to): (u32, u32)) {
     let px = [rect.color.r, rect.color.g, rect.color.b, rect.color.a];
     let x0 = i64::from(rect.x).max(0);
-    let y0 = i64::from(rect.y).max(0);
+    let y0 = i64::from(rect.y).max(i64::from(from));
     let x1 = (i64::from(rect.x) + i64::from(rect.w)).min(i64::from(out.width));
-    let y1 = (i64::from(rect.y) + i64::from(rect.h)).min(i64::from(out.height));
+    let y1 = (i64::from(rect.y) + i64::from(rect.h)).min(i64::from(to));
     for y in y0..y1 {
         for x in x0..x1 {
             let idx = pixel_index(out, x, y);
@@ -126,7 +232,6 @@ mod tests {
     use super::*;
     use crate::color::Palette;
     use crate::glyph::{FakeGlyphs, GlyphKey};
-    use crate::scene::GlyphDraw;
 
     const WHITE: Rgba = Rgba::rgb(255, 255, 255);
     const RED: Rgba = Rgba::rgb(255, 0, 0);
@@ -296,5 +401,86 @@ mod tests {
         paint_scene(&scene, &mut FakeGlyphs::new(4, 6), &mut out);
         assert_eq!(out.pixel(9, 9), [0, 0, 0, 0]);
         assert_eq!(out.pixel(0, 9), [0, 0, 0, 0]);
+    }
+
+    /// Audit 2026-12-13, 14: a repaint of what changed gives byte for byte the full paint, over random edits:
+    /// rects and glyphs that come, go and move, reach into a neighbour row or off the image, overlap each other,
+    /// colour glyphs and overlays.
+    #[test]
+    fn a_damaged_repaint_equals_a_full_paint() {
+        let mut seed = 0x2026_1213_u64;
+        let mut rand = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let colour = |n: u64| Rgba::rgb((n * 40) as u8, (n * 17) as u8, (255 - n * 30) as u8);
+        let (w, h) = (60_u32, 101_u32);
+        let mut glyphs = HalfGlyphs {
+            inner: FakeGlyphs::new(5, 13),
+            last: None,
+        };
+        let mut prev = empty_scene(w, h, Palette::pt_default().bg);
+        let mut out = RgbaImage::new(0, 0);
+        paint_scene(&prev, &mut glyphs, &mut out);
+        let mut partial = 0;
+        for step in 0..600 {
+            let mut next = prev.clone();
+            for _ in 0..1 + rand(3) {
+                let at = (rand(70) as i32 - 5, rand(120) as i32 - 10);
+                let ink = colour(rand(6));
+                match rand(9) {
+                    0 => next
+                        .rects
+                        .push(rect(at.0, at.1, rand(20) as u32, rand(20) as u32, ink)),
+                    1 => next.glyphs.push(glyph("A", at.0, at.1, ink)),
+                    2 => next.glyphs.push(glyph("\u{1F600}", at.0, at.1, ink)),
+                    3 => next
+                        .overlays
+                        .push(rect(at.0, at.1, rand(20) as u32, rand(4) as u32, ink)),
+                    4 if !next.rects.is_empty() => {
+                        let i = rand(next.rects.len() as u64) as usize;
+                        next.rects.remove(i);
+                    }
+                    5 if !next.glyphs.is_empty() => {
+                        let i = rand(next.glyphs.len() as u64) as usize;
+                        next.glyphs.remove(i);
+                    }
+                    6 if !next.glyphs.is_empty() => {
+                        let i = rand(next.glyphs.len() as u64) as usize;
+                        next.glyphs[i].color = ink;
+                    }
+                    7 if next.glyphs.len() > 1 => {
+                        let i = rand(next.glyphs.len() as u64 - 1) as usize;
+                        next.glyphs.swap(i, i + 1);
+                    }
+                    8 if !next.overlays.is_empty() => {
+                        next.overlays.remove(0);
+                    }
+                    _ => {}
+                }
+            }
+            if step % 97 == 96 {
+                next.rects.clear();
+                next.glyphs.clear();
+                next.overlays.clear();
+            }
+            let spans = repaint_scene(&prev, &next, &mut glyphs, &mut out);
+            let painted: u32 = spans.iter().map(|s| s.1 - s.0).sum();
+            partial += usize::from(painted < h);
+            let mut full = RgbaImage::new(0, 0);
+            paint_scene(&next, &mut glyphs, &mut full);
+            assert!(out == full, "step {step}: {spans:?}");
+            prev = next;
+        }
+        assert!(partial > 500, "most repaints are partial ({partial})");
+        assert!(repaint_scene(&prev, &prev.clone(), &mut glyphs, &mut out).is_empty());
+        let other = empty_scene(w + 1, h, prev.clear);
+        assert_eq!(
+            repaint_scene(&prev, &other, &mut glyphs, &mut out),
+            [(0, h)],
+            "another size paints it all"
+        );
     }
 }
