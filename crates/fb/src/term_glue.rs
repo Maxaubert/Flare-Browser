@@ -12,6 +12,7 @@ use slint::ComponentHandle;
 
 use crate::dock::{self, Dock, Place, Side};
 use crate::settings_file::{self, Settings};
+use crate::settings_writer;
 use crate::term::{Panel, PointerKind};
 use crate::{AppWindow, Ctl, TermWindow, with_ctl};
 use fb_term::mouse_report::{MouseButton, MouseMods};
@@ -21,6 +22,12 @@ const TICK: Duration = Duration::from_millis(16);
 /// How often it looks while hidden, with nothing due: only for shells that ended (`exit`), so a hidden panel costs
 /// next to nothing.
 const IDLE_TICK: Duration = Duration::from_millis(500);
+/// An open panel with a quiet shell. Output wakes the panel itself ([`Ctl::term_wake`]); this only catches what
+/// has no event (a resize of its body, the caret's check).
+const QUIET_TICK: Duration = Duration::from_millis(100);
+/// After output, a change or a move of the panel, the timer stays fast this long (the caret's 250 ms hold ends
+/// inside it).
+const BUSY_FOR: Duration = Duration::from_millis(500);
 /// A dock change is written this long after the last one (a splitter drag writes once, at its end).
 const SETTINGS_DELAY: Duration = Duration::from_millis(400);
 /// The longest a quit waits for the shells to end.
@@ -65,6 +72,10 @@ pub struct TermUi {
     pub prestarted: bool,
     /// What the e2e state last said of a hidden panel's tab ([`crate::term::Panel::state_key`]).
     hidden_key: u64,
+    /// The timer stays fast until then, and when its last tick ran.
+    busy_until: Option<Instant>,
+    ticked: Option<Instant>,
+    tick_reported: Option<Duration>,
 }
 
 /// How long the command field rests before its text is written to `settings.json`.
@@ -125,6 +136,9 @@ impl TermUi {
             split: None,
             settings_file,
             settings_due: None,
+            busy_until: None,
+            ticked: None,
+            tick_reported: None,
             last_state: None,
             state_owed: false,
             window_styled: false,
@@ -223,18 +237,24 @@ impl Ctl {
 
     /// Writes the start choice and its command; a failure is said under "Start with".
     fn save_start(&mut self) {
-        self.term.start_note = self
-            .save_term_prefs()
-            .err()
-            .map(|e| format!("Not saved: {e}"));
+        self.term.start_note = None;
+        self.save_term_prefs(|c, e| {
+            c.term.start_note = Some(format!("Not saved: {e}"));
+            c.sync();
+        });
     }
 
-    fn save_term_prefs(&mut self) -> Result<(), String> {
+    /// The terminal's settings, written off the window's thread; `failed` is told why they were not.
+    fn save_term_prefs(&mut self, failed: impl FnOnce(&mut Ctl, String) + Send + 'static) {
         self.term.custom_unsaved = false;
         self.term.custom_save.stop();
-        crate::term_prefs::save(&self.term.settings_file, &self.term.prefs).inspect_err(|e| {
-            log::warn!("the terminal's settings: {e}");
-        })
+        let file = self.term.settings_file.clone();
+        let prefs = self.term.prefs.clone();
+        settings_writer::later(
+            "the terminal's settings",
+            move || crate::term_prefs::save(&file, &prefs),
+            failed,
+        );
     }
 
     /// The settings page's "Change" on the terminal's key (PR 28): the next key pressed in the window is the new
@@ -306,9 +326,10 @@ impl Ctl {
             ),
             false,
         ));
-        if let Err(e) = self.save_term_prefs() {
-            self.term.key_note = Some((format!("Not saved: {e}"), true));
-        }
+        self.save_term_prefs(|c, e| {
+            c.term.key_note = Some((format!("Not saved: {e}"), true));
+            c.sync();
+        });
     }
 
     /// Ctrl+`: the panel opens (made at the first open, with one tab), or hides.
@@ -419,21 +440,44 @@ impl Ctl {
         self.set_tick_rate();
     }
 
-    /// The timer runs fast while the panel shows or something is due (a settings write, the e2e state, the
-    /// detached window's styles, a quick message held until its session is ready), else slowly.
+    /// The timer runs fast while something is due (a settings write, the e2e state, the detached window's styles, a
+    /// quick message held until its session is ready) or, with the panel showing, while it moves (output lately, a
+    /// tool loading, a search, the sidebar's slide). A quiet open panel is looked at less often, a hidden one
+    /// seldom.
     pub(crate) fn set_tick_rate(&self) {
         let Some(timer) = self.term.timer.as_ref() else {
             return;
         };
-        let fast = self.term.dock.open
+        let open = self.term.dock.open;
+        let moving = open
+            && (self.term.busy_until.is_some_and(|t| Instant::now() < t)
+                || self.slide.running()
+                || self
+                    .term
+                    .panel
+                    .as_ref()
+                    .is_some_and(|p| p.any_loading() || p.find_pending()));
+        let fast = moving
             || self.term.settings_due.is_some()
             || self.term.state_owed
             || self.quick.holding()
             || (self.term.window.is_some() && !self.term.window_styled);
-        let want = if fast { TICK } else { IDLE_TICK };
+        let want = match (fast, open) {
+            (true, _) => TICK,
+            (false, true) => QUIET_TICK,
+            (false, false) => IDLE_TICK,
+        };
         if timer.interval() != want {
             timer.set_interval(want);
-            // The e2e sees the rate (`tick_ms`).
+        }
+    }
+
+    /// The e2e sees the panel's rate (`tick_ms`). Written from the tick only: a state written in the middle of an
+    /// event (a dock change, before its boxes are set) would send the runner's clicks to where things were.
+    fn report_term_tick(&mut self) {
+        let now = self.term.timer.as_ref().map(slint::Timer::interval);
+        if self.term.tick_reported != now {
+            self.term.tick_reported = now;
             self.write_state();
         }
     }
@@ -511,6 +555,9 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        // The body's new size is taken by the next ticks.
+        self.term.busy_until = Some(Instant::now() + BUSY_FOR);
+        self.set_tick_rate();
         let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
         let l = self.term.dock.layout(area);
         app.set_page_box_x(l.page.x);
@@ -531,8 +578,11 @@ impl Ctl {
 
     /// The splitter was pressed at (x, y) in the window.
     pub(crate) fn split_press(&mut self, x: f32, y: f32) {
-        if let Some(side) = self.term.dock.docked_side() {
-            self.term.split = Some((x, y, self.term.dock.size(side)));
+        if let Some(side) = self.term.dock.docked_side()
+            && let Some(app) = self.app.upgrade()
+        {
+            let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+            self.term.split = Some((x, y, self.term.dock.shown_size(side, area)));
         }
     }
 
@@ -565,10 +615,13 @@ impl Ctl {
             let w = w.clone_strong();
             self.save_detached_size(&w);
         }
-        let file = &self.term.settings_file;
-        if let Err(e) = settings_file::update(file, "terminal", self.term.dock.to_json()) {
-            log::warn!("the dock's settings: {e}");
-        }
+        let file = self.term.settings_file.clone();
+        let dock = self.term.dock.to_json();
+        settings_writer::later(
+            "the dock's settings",
+            move || settings_file::update(&file, "terminal", dock),
+            |_, _| {},
+        );
     }
 
     fn save_detached_size(&mut self, w: &TermWindow) {
@@ -671,10 +724,31 @@ impl Ctl {
         // A quick message held until its session is ready goes now, or gives up (its loading cover was looked at).
         self.quick_hold_tick();
         self.sync_caret();
+        self.report_term_tick();
+    }
+
+    /// A tab's screen changed (its reader thread, or the window's own marks): painted at once when the last tick
+    /// is a frame old or more, else by the fast timer, so a flood of output still paints once a frame at most.
+    pub(crate) fn term_wake(&mut self) {
+        if self.term.timer.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        self.term.busy_until = Some(now + BUSY_FOR);
+        if self
+            .term
+            .ticked
+            .is_none_or(|t| now.saturating_duration_since(t) >= TICK)
+        {
+            self.term_tick();
+        } else {
+            self.set_tick_rate();
+        }
     }
 
     fn term_tick_inner(&mut self) {
         let now = Instant::now();
+        self.term.ticked = Some(now);
         self.style_term_window();
         if self.term.settings_due.is_some_and(|t| now >= t) {
             self.save_settings();
@@ -765,6 +839,9 @@ impl Ctl {
         }
         if showing {
             self.term_rows();
+        }
+        if changed {
+            self.term.busy_until = Some(now + BUSY_FOR);
         }
         self.term_state_due(changed, now);
         self.set_tick_rate();
@@ -979,7 +1056,7 @@ impl Ctl {
         // The quick message bar's custom agent, if its last edit waits to be written.
         self.flush_custom_agent();
         if self.term.custom_unsaved {
-            let _ = self.save_term_prefs();
+            self.save_term_prefs(|_, _| {});
         }
         if self.term.settings_due.is_some() || self.term.window.is_some() {
             self.save_settings();

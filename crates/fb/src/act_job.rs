@@ -671,6 +671,11 @@ impl Job {
         let Some(stage) = self.stage.take() else {
             return Out::Idle;
         };
+        // Another job's answer is not read at all.
+        if stage.ignores(id) {
+            self.stage = Some(stage);
+            return Out::Idle;
+        }
         let r = parse(reply);
         let (stage, out) = self.step(stage, id, r, now_ms, ids);
         match out {
@@ -688,9 +693,6 @@ impl Job {
         now_ms: u64,
         ids: &mut Ids<'_>,
     ) -> (Option<Stage>, Out) {
-        if stage.ignores(id) {
-            return (Some(stage), Out::Idle);
-        }
         match stage {
             Stage::LookA { layout, ax, enable } => {
                 self.look_answered(layout, ax, enable, id, r, ids)
@@ -1033,8 +1035,13 @@ impl Job {
         } else if id == ax.0 {
             ax.1 = Some(r);
         }
-        let (Some(l), Some(a)) = (layout.1.clone(), ax.1.clone()) else {
+        if layout.1.is_none() || ax.1.is_none() {
             return (Some(Stage::LookA { layout, ax, enable }), Out::Idle);
+        }
+        // Moved out, never copied: the accessibility tree of a heavy page is many megabytes, on the UI thread
+        // (audit 2026-12-13, 4).
+        let (Some(l), Some(a)) = (layout.1.take(), ax.1.take()) else {
+            return done(err(Fail::Internal, "the snapshot's answers went missing"));
         };
         let Some(vp) = l.ok().and_then(|v| viewport_of(&v)) else {
             return done(err(

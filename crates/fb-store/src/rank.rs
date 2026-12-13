@@ -152,6 +152,7 @@ mod tests {
         let mut c = Connection::open_in_memory().unwrap();
         c.execute_batch("PRAGMA foreign_keys = ON").unwrap();
         migrate(&mut c).unwrap();
+        crate::history::add_lower(&c).unwrap();
         c
     }
 

@@ -474,6 +474,22 @@ impl Glow {
     }
 }
 
+// ---- the paint's rate ----
+
+/// At rest the rings are painted this often at most: every other frame of the 16 ms timer, about 30 a second.
+pub const REST_PAINT: std::time::Duration = std::time::Duration::from_millis(25);
+/// A level change since the last paint below this counts as rest: the level nears its target and never lands.
+const REST_LEVEL_STEP: f64 = 0.002;
+
+/// Are the rings due for a paint, `since` after the one that showed `drawn`? A grow, a fade or the mask's opening is
+/// painted on every frame. At rest only the slow gradient turns, and half the frames show that as well.
+pub fn paint_due(drawn: &Look, look: &Look, since: std::time::Duration) -> bool {
+    drawn.opacity != look.opacity
+        || drawn.r != look.r
+        || (drawn.level - look.level).abs() >= REST_LEVEL_STEP
+        || since >= REST_PAINT
+}
+
 // ---- the rings' pixels ----
 
 /// How far in from the page area's edge the glow can reach, device px: the widest haze grown, plus three of its
@@ -1446,6 +1462,34 @@ mod tests {
         g.request(3.0, true);
         g.frame(3.0, false);
         assert!(g.level() < 1e-9, "the new turn starts at rest");
+    }
+
+    #[test]
+    fn a_glow_at_rest_is_painted_every_other_frame() {
+        let tick = std::time::Duration::from_millis(16);
+        let mut g = Glow::new(false);
+        g.request(0.0, false);
+        let mut drawn = g.frame(0.0, true).expect("on");
+        // Coming in and growing: every frame.
+        for i in 1..=10 {
+            let look = g.frame(f64::from(i) / 60.0, true).expect("on");
+            assert!(paint_due(&drawn, &look, tick), "frame {i}");
+            drawn = look;
+        }
+        // Long at rest: only the gradient turns, so one frame is skipped and the next is painted.
+        let mut t = 10.0 / 60.0;
+        while t < 6.0 {
+            t += 1.0 / 60.0;
+            drawn = g.frame(t, false).expect("on");
+        }
+        let next = g.frame(t + 1.0 / 60.0, false).expect("on");
+        assert_ne!(next.angles, drawn.angles);
+        assert!(!paint_due(&drawn, &next, tick));
+        assert!(paint_due(&drawn, &next, tick * 2));
+        // Leaving: every frame again.
+        g.turn_stop(t + 2.0 / 60.0, "stop");
+        let leaving = g.frame(t + 4.0 / 60.0, false).expect("still fading");
+        assert!(paint_due(&drawn, &leaving, tick));
     }
 
     /// Review of PR 25: the corner is the exact blur of the inset frame. Far from a corner it is the one-edge

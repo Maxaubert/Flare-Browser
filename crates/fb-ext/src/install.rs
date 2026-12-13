@@ -531,6 +531,18 @@ mod tests {
                 "{bad:?}"
             );
             discard(root.path(), &b.folder);
+            // And in a zip (audit 2026-12-13, 16: an empty key counted as an id there).
+            let zip = zip_of(&[("manifest.json", m.as_bytes())]);
+            let source = Source::File {
+                path: "k.zip".into(),
+            };
+            let z = stage_package(root.path(), &zip, source, None).unwrap();
+            assert_eq!(
+                key_id(&z.manifest).as_deref(),
+                Some(z.id.as_str()),
+                "zip {bad:?}"
+            );
+            discard(root.path(), &z.folder);
         }
     }
 

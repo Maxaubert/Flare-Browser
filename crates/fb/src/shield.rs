@@ -127,6 +127,11 @@ impl Shield {
         }
     }
 
+    /// Blocking is on (some sites may still have it off).
+    pub fn on(&self) -> bool {
+        self.blocker.borrow().switches().on
+    }
+
     /// The filter the engine asks for each request of a tab's page.
     pub fn request_filter(&self) -> RequestFilter {
         let b = Rc::clone(&self.blocker);

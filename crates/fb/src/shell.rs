@@ -824,6 +824,8 @@ pub struct Shell {
     tool_menu: Option<crate::toolbar::Tool>,
     /// The ad blocker and the shield page.
     shield: Shield,
+    /// The engine was handed the ad blocker's requests (`take_requests`; not under `--no-request-filter`).
+    filtering: bool,
     /// The installed extensions, their page and their buttons.
     exts: Extensions,
     /// The settings page is open over the page area (PR 24).
@@ -950,6 +952,7 @@ impl Shell {
             bookmark_menu: None,
             tool_menu: None,
             shield: Shield::default(),
+            filtering: false,
             exts: Extensions::none(),
             settings_open: false,
             last_section: InternalPage::Settings,
@@ -1524,9 +1527,9 @@ impl Shell {
             self.tabs.pick(&b);
             closed.front = Some(b);
         }
-        if self.has_view(id) {
-            self.web.close(id);
-        }
+        // Closed at the end, once the next front tab has its view: the engine lets the browser go with its
+        // last view, and waking a sleeping tab after that would start a whole new one (audit 2026-12-13, 1).
+        let had_view = self.has_view(id);
         self.asleep.remove(id);
         if let (Some(index), Some(page)) = (index, self.pages.remove(id)) {
             // A blank tab is not worth bringing back, nor one the engine may not open again (the list
@@ -1568,6 +1571,9 @@ impl Shell {
             if acts.is_empty() {
                 acts.push(self.keys_to_front());
             }
+        }
+        if had_view {
+            self.web.close(id);
         }
         acts
     }
@@ -2523,9 +2529,16 @@ impl Shell {
 
     /// Hands the engine the ad blocker's request filter and page scripts (before the first view).
     pub fn take_requests(&mut self) {
-        self.web
-            .set_request_filter(Some(self.shield.request_filter()));
+        self.filtering = true;
+        self.hand_request_filter();
         self.web.set_page_scripts(Some(self.shield.page_scripts()));
+    }
+
+    /// The engine has the request filter only while blocking is on somewhere: with it, every request waits for
+    /// the app (audit 2026-12-13, 19).
+    fn hand_request_filter(&mut self) {
+        let filter = self.shield.on().then(|| self.shield.request_filter());
+        self.web.set_request_filter(filter);
     }
 
     /// What the ad blocker's thread handed over (a new engine, or its status).
@@ -2590,6 +2603,9 @@ impl Shell {
         let url = self.site_page().url.clone();
         let changed = if all {
             self.shield.toggle_all();
+            if self.filtering {
+                self.hand_request_filter();
+            }
             true
         } else {
             self.shield.toggle_site(&url)
@@ -5199,6 +5215,19 @@ mod tests {
             status: fb_adblock::Status::default(),
         });
         (s, fake, seen)
+    }
+
+    /// Audit 2026-12-13, 19: with blocking off everywhere every request still waited for the app.
+    #[test]
+    fn the_engine_has_no_request_filter_while_blocking_is_off_everywhere() {
+        let (mut s, fake, seen) = blocking();
+        s.open("https://shop.example/", rect(800));
+        drain(&mut s, &seen);
+        assert!(fake.state.borrow().requests.is_some());
+        s.shield_switch(true);
+        assert!(fake.state.borrow().requests.is_none());
+        s.shield_switch(true);
+        assert!(fake.state.borrow().requests.is_some());
     }
 
     #[test]
@@ -7889,6 +7918,33 @@ mod tests {
         let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
         let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
         assert!(acts.is_empty(), "{acts:?}");
+    }
+
+    /// Audit 2026-12-13, 1: the only view closed before the next tab woke, and the engine lets the browser go
+    /// with its last view.
+    #[test]
+    fn closing_the_only_awake_tab_wakes_the_next_one_before_its_view_goes() {
+        let (mut s, fake, seen) = shell();
+        s.restore(
+            &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
+            None,
+            rect(800),
+        );
+        drain(&mut s, &seen);
+        assert!(s.is_asleep("t2"));
+        s.close_tab("t1");
+        let calls = fake.calls();
+        let open = calls
+            .iter()
+            .position(|c| matches!(c, Call::Open { tab, .. } if tab == "t2"))
+            .expect("t2 wakes");
+        let close = calls
+            .iter()
+            .position(|c| *c == Call::Close("t1".into()))
+            .expect("t1's view closes");
+        assert!(open < close, "{calls:?}");
+        assert_eq!(fake.controllers(), 1);
+        assert!(visible(&fake, "t2"));
     }
 
     #[test]

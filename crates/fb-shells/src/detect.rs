@@ -29,6 +29,10 @@ pub trait Probe: Send + Sync {
     fn exists(&self, path: &str) -> bool {
         std::path::Path::new(path).is_file() // sync-ok: runs on the detect worker
     }
+    /// The PATH, whose folders [`pwsh_path`] trusts.
+    fn path_var(&self) -> String {
+        std::env::var("PATH").unwrap_or_default()
+    }
     /// The canonical form of a path, None when it does not exist.
     fn canonical(&self, path: &str) -> Option<String> {
         canonical_path(path) // sync-ok: runs on the detect worker
@@ -155,6 +159,54 @@ fn decode_utf16le(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&units).replace('\0', "")
 }
 
+/// The system's OEM code page, as `MultiByteToWideChar` names it.
+const CP_OEMCP: u32 = 1;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+// SAFETY: the signature is the one of the Win32 function.
+unsafe extern "system" {
+    fn MultiByteToWideChar(
+        code_page: u32,
+        flags: u32,
+        bytes: *const u8,
+        len: i32,
+        wide: *mut u16,
+        cap: i32,
+    ) -> i32;
+}
+
+/// `bytes` in the Windows code page `code_page` as text: `where.exe` writes the OEM code page when its output is
+/// piped, so a path with a letter outside ASCII is not UTF-8 (audit 2026-12-13, 20). Read as UTF-8 if Windows
+/// refuses.
+#[cfg(windows)]
+fn decode_code_page(bytes: &[u8], code_page: u32) -> String {
+    let lossy = || String::from_utf8_lossy(bytes).into_owned();
+    let len = match i32::try_from(bytes.len()) {
+        Ok(len) if len > 0 => len,
+        _ => return lossy(),
+    };
+    // SAFETY: `bytes` holds `len` bytes; no output buffer is given, so only the needed length is returned.
+    let need =
+        unsafe { MultiByteToWideChar(code_page, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
+    let Ok(cap) = usize::try_from(need) else {
+        return lossy();
+    };
+    let mut wide = vec![0u16; cap];
+    // SAFETY: as above; `wide` has room for `need` units.
+    let got =
+        unsafe { MultiByteToWideChar(code_page, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), need) };
+    match usize::try_from(got) {
+        Ok(got) if got > 0 => String::from_utf16_lossy(&wide[..got.min(cap)]),
+        _ => lossy(),
+    }
+}
+
+#[cfg(not(windows))]
+fn decode_code_page(bytes: &[u8], _code_page: u32) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 /// pwsh, powershell, cmd, then one "wsl-<name>" per distro. No Git Bash probe (decision O21).
 pub fn detect_shells_with(probe: &dyn Probe, sys: &SysTools, cwd: &str) -> Vec<ShellDef> {
     let mut list = Vec::new();
@@ -165,9 +217,8 @@ pub fn detect_shells_with(probe: &dyn Probe, sys: &SysTools, cwd: &str) -> Vec<S
     } else {
         let where_result = probe.run(&sys.where_exe, &["pwsh.exe"]);
         if where_result.ok {
-            pwsh_path(&String::from_utf8_lossy(&where_result.stdout), cwd, &|p| {
-                probe.canonical(p)
-            })
+            let out = decode_code_page(&where_result.stdout, CP_OEMCP);
+            pwsh_path(&out, cwd, &probe.path_var(), &|p| probe.canonical(p))
         } else {
             None
         }
@@ -277,6 +328,9 @@ mod tests {
         }
         fn canonical(&self, path: &str) -> Option<String> {
             Some(path.replace('/', "\\").replace("DOWNLO~1", "Downloads"))
+        }
+        fn path_var(&self) -> String {
+            String::new()
         }
         fn run(&self, exe: &str, args: &[&str]) -> ProbeResult {
             self.calls.lock().unwrap().push((
@@ -390,6 +444,17 @@ mod tests {
         marked.extend(utf16("Ubuntu\r\nDebian\r\n"));
         assert_eq!(wsl(marked), want, "UTF-16 with its mark");
         assert_eq!(wsl(utf16("Ubuntu\r\nDebian\r\n")), want, "UTF-16");
+    }
+
+    /// Audit 2026-12-13, 20: 0x9B is a Scandinavian o in code page 850 and not UTF-8.
+    #[cfg(windows)]
+    #[test]
+    fn where_output_is_read_in_its_code_page() {
+        assert_eq!(
+            decode_code_page(b"C:\\Bj\x9Brn\\pwsh.exe\r\n", 850),
+            "C:\\Bj\u{f8}rn\\pwsh.exe\r\n"
+        );
+        assert_eq!(decode_code_page(b"", 850), "");
     }
 
     #[test]

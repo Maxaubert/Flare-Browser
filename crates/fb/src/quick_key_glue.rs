@@ -260,9 +260,15 @@ impl Ctl {
             format!("{} opens the quick message bar.", quick_prefs::label(&key)),
             false,
         ));
-        if let Err(e) = quick_prefs::save(&self.quick_keys.settings_file, &key) {
-            self.quick_keys.key_note = Some((format!("Not saved: {e}"), true));
-        }
+        let file = self.quick_keys.settings_file.clone();
+        crate::settings_writer::later(
+            "the quick message key",
+            move || quick_prefs::save(&file, &key),
+            |c, e| {
+                c.quick_keys.key_note = Some((format!("Not saved: {e}"), true));
+                c.sync();
+            },
+        );
     }
 
     /// Shows the key on the settings page (and in the Backgrounds card's line). The wait and the line go when the

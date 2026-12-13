@@ -52,6 +52,7 @@ mod click_guard;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
+mod settings_writer;
 mod shell;
 mod shield;
 mod side_slide;
@@ -547,7 +548,7 @@ struct Ctl {
     history_model: Rc<slint::VecModel<HistRow>>,
     bookmark_model: Rc<slint::VecModel<BookmarkItem>>,
     /// The decoded still, by its count.
-    still: (u64, Option<slint::Image>),
+    still: (u64, Option<still_cover::Picture>),
     /// The bars' backgrounds and the blurred still (`backdrop_glue`).
     backdrop: backdrop_glue::BackdropUi,
     /// The tooltip asked for: its text and the box it belongs to.
@@ -699,7 +700,13 @@ impl Ctl {
         if matches!(e, WebEvent::Key { .. }) {
             self.hide_tip();
         }
+        // A blocked request only moves the shield's count, and an ad-heavy page has hundreds: they share one sync.
+        let count_only = matches!(e, WebEvent::Blocked { .. });
         let acts = self.shell.on_event(e);
+        if count_only {
+            sync_soon();
+            return;
+        }
         self.helper_drain();
         // The quick bar's page colour reads, as their answers come.
         self.quick_tone_drain();
@@ -1657,6 +1664,8 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        // This sync shows whatever a later one was owed for.
+        SYNC_OWED.take();
         self.sync_popup_frame(app.window().scale_factor());
         self.sync_click_guard(&app);
         let v = self.shell.view();
@@ -1716,7 +1725,8 @@ impl Ctl {
         }
         // A bar set to Blur or Both shows the still blurred (`backdrop_glue`): made once per still on a thread of its
         // own; the view stays up until it comes (the shell waits for it), and the sharp still is decoded only when
-        // the blurred one is not wanted, could not be made, or is late after the view hid anyway.
+        // the blurred one is not wanted, could not be made, or is late after the view hid anyway. While the view still
+        // shows, it is decoded on a thread of its own and the shell waits for it the same way.
         let blur = self.still_wants_blur();
         let covering = self.shell.covering();
         let (png, generation) = self.shell.still();
@@ -1728,6 +1738,7 @@ impl Ctl {
         };
         let blur_waiting = blur && has_png && self.backdrop.waiting(generation);
         let mut blur_png = None;
+        let mut decode_png = None;
         if png.is_none() {
             // No still (the overlay closed): its pixels are let go, here and in the window.
             if self.still.1.is_some() {
@@ -1742,10 +1753,17 @@ impl Ctl {
             let sharp_needed =
                 !blur || matches!(blurred, Some(None)) || (blur_waiting && covering.is_none());
             if sharp_needed && self.still.0 != generation {
-                self.still = (
-                    generation,
-                    png.and_then(|b| slint_image(b, png_image::STILL_MAX_PIXELS)),
-                );
+                if covering.is_some() {
+                    // Copied once: not again while its decode runs.
+                    decode_png = png
+                        .filter(|_| !self.backdrop.decoding(generation))
+                        .map(<[u8]>::to_vec);
+                } else {
+                    // The view is hidden already: the page area must not stay bare for a thread's answer.
+                    let ready = png
+                        .and_then(|b| still_cover::Ready::decode(b, png_image::STILL_MAX_PIXELS));
+                    self.still = (generation, ready.map(still_cover::Picture::from));
+                }
             }
         }
         let sharp = self.still.1.clone().filter(|_| self.still.0 == generation);
@@ -1756,18 +1774,22 @@ impl Ctl {
         if let Some(bytes) = blur_png {
             self.start_blur(generation, &bytes);
         }
-        let blur_waiting = blur && has_png && self.backdrop.waiting(generation);
+        if let Some(bytes) = decode_png {
+            self.start_decode(generation, &bytes);
+        }
+        let making = (blur && has_png && self.backdrop.waiting(generation))
+            || (shown.is_none() && self.backdrop.decoding(generation));
         let picture = has_png && shown.is_some();
         app.set_has_still(picture);
-        if let Some(img) = shown.clone().filter(|_| picture) {
-            app.set_still(img);
+        if let Some(p) = shown.as_ref().filter(|_| picture) {
+            app.set_still(p.image.clone());
         }
         // The still arrived and is decoded (PR 15): its cover goes over the page area first, then the view is told
         // to hide and the window draws the still in its place, in the frames that follow; the cover goes once the
         // view's window is really hidden and the window has drawn since (`still_cover`).
         let mut show_still = v.show_still;
-        if let Some(token) = covering.filter(|_| blur_waiting) {
-            // The blurred still is being made: the view stays up a little longer for it.
+        if let Some(token) = covering.filter(|_| making) {
+            // The still's picture is being made: the view stays up a little longer for it.
             self.shell.cover_wait(token, backdrop_glue::BLUR_WAIT);
         } else if let Some(token) = covering {
             let r = page_rect(&app);
@@ -1775,11 +1797,9 @@ impl Ctl {
             let cover = shown
                 .as_ref()
                 .filter(|_| picture)
-                .and_then(still_cover::StillPixels::of)
+                .map(|p| p.pixels.as_ref())
                 .ok_or("no-picture")
-                .and_then(|px| {
-                    still_cover::Cover::show(self.hwnd, &tab, (r.x, r.y, r.w, r.h), &px)
-                });
+                .and_then(|px| still_cover::Cover::show(self.hwnd, &tab, (r.x, r.y, r.w, r.h), px));
             self.end_cover("replaced");
             let covered = match cover {
                 Ok(c) => {
@@ -3102,6 +3122,8 @@ impl Ctl {
                 click_at(&app, x, y);
             }
         }
+        // The runner reads `settings.json` as soon as the command is answered.
+        settings_writer::flush_within(settings_writer::CLOSE_WITHIN);
         self.cmd_done = id;
         self.sync();
     }
@@ -3175,6 +3197,10 @@ impl Ctl {
             s.stop();
         }
         self.close_terminal();
+        // The settings asked for reach the file before the process goes (never longer than the limit).
+        if !settings_writer::flush_within(settings_writer::CLOSE_WITHIN) {
+            log::warn!("quit: a settings save was not done in time (left)");
+        }
         self.shell.close_all();
         log::info!(
             "quit: the hand-off pipe stopped and the views closed in {:?}",
@@ -3407,6 +3433,42 @@ fn with_ctl(f: impl FnOnce(&mut Ctl) + 'static) {
         Err(_) => {
             slint::Timer::single_shot(Duration::ZERO, move || with_ctl(f));
         }
+    }
+}
+
+/// A sync owed for events that only move a count: many of them ask, one sync pays.
+struct Owed(std::sync::atomic::AtomicBool);
+
+impl Owed {
+    const fn new() -> Self {
+        Self(std::sync::atomic::AtomicBool::new(false))
+    }
+
+    /// True for the first ask since the last [`Owed::take`]: the caller schedules the sync.
+    fn ask(&self) -> bool {
+        !self.0.swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// True when one is owed; it is not any more.
+    fn take(&self) -> bool {
+        self.0.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+static SYNC_OWED: Owed = Owed::new();
+/// How long a count may wait for its sync.
+const SYNC_SOON: Duration = Duration::from_millis(50);
+
+/// One sync in [`SYNC_SOON`] for all who ask until then; none if another sync comes first.
+fn sync_soon() {
+    if SYNC_OWED.ask() {
+        slint::Timer::single_shot(SYNC_SOON, || {
+            with_ctl(|c| {
+                if SYNC_OWED.take() {
+                    c.sync();
+                }
+            });
+        });
     }
 }
 
@@ -4743,6 +4805,7 @@ fn watch_session_end(
         // would mean waiting on the window's thread while Windows is ending the session; losing the last
         // event's visit is the smaller cost.
         db.flush(Duration::from_secs(2));
+        settings_writer::flush_within(settings_writer::CLOSE_WITHIN);
         log::info!("the Windows session ends: saved");
     });
     match watch {
@@ -4881,6 +4944,17 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_count_events_owe_one_sync() {
+        let owed = Owed::new();
+        assert!(!owed.take());
+        assert!(owed.ask(), "the first schedules it");
+        assert!(!owed.ask() && !owed.ask(), "the rest ride along");
+        assert!(owed.take());
+        assert!(!owed.take(), "paid");
+        assert!(owed.ask(), "a later event schedules the next");
+    }
 
     /// Finding 30: a Slint row index is a list index, and a negative one names no row.
     #[test]

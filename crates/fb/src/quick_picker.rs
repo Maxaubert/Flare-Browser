@@ -443,11 +443,14 @@ impl Ctl {
         let p = self.picker.pick.clone();
         self.picker.prefs.pick = Some(p.clone());
         let file = self.picker.settings_file.clone();
-        let saved = quick_prefs::save_field(&file, "agent", serde_json::json!(p.agent.word()))
-            .and_then(|()| quick_prefs::save_field(&file, "model", serde_json::json!(p.model)));
-        if let Err(e) = saved {
-            log::warn!("the quick message's pick: {e}");
-        }
+        crate::settings_writer::later(
+            "the quick message's pick",
+            move || {
+                quick_prefs::save_field(&file, "agent", serde_json::json!(p.agent.word()))?;
+                quick_prefs::save_field(&file, "model", serde_json::json!(p.model))
+            },
+            |_, _| {},
+        );
     }
 
     /// The pick has run (the message went, or the terminal restarted with it): the tab's agent and model are the pick.
@@ -569,11 +572,16 @@ impl Ctl {
             return;
         }
         let file = self.picker.settings_file.clone();
-        self.picker.save_note =
-            match quick_prefs::save_field(&file, "custom", self.picker.prefs.custom.to_json()) {
-                Ok(()) => String::new(),
-                Err(e) => format!("Not saved: {e}"),
-            };
+        let custom = self.picker.prefs.custom.to_json();
+        self.picker.save_note = String::new();
+        crate::settings_writer::later(
+            "the custom agent",
+            move || quick_prefs::save_field(&file, "custom", custom),
+            |c, e| {
+                c.picker.save_note = format!("Not saved: {e}");
+                c.sync_custom_page(false);
+            },
+        );
         self.sync_custom_page(false);
     }
 
@@ -664,14 +672,17 @@ impl Ctl {
 /// The settings page's example of the template: the command with the flag, or the line typed into the session.
 pub fn custom_example(c: &CustomAgent) -> String {
     let m = c.models.first().map_or("sonnet", String::as_str);
-    let filled = c.template.replace("{model}", &quick_agent::quote_ps(m));
     match c.how {
         How::Flag => {
             let cmd = match c.command.trim() {
                 "" => "aider",
                 cmd => cmd,
             };
-            format!("{cmd} {filled}")
+            // As it is typed (`quick_agent::start_line`), which also refuses some models.
+            match quick_agent::fill_flag(&c.template, m) {
+                Some(filled) => format!("{cmd} {filled}"),
+                None => format!("{cmd} (a model that starts with - is refused)"),
+            }
         }
         How::Session => c.template.replace("{model}", m),
     }
@@ -690,6 +701,15 @@ mod tests {
             ..CustomAgent::default()
         };
         assert_eq!(custom_example(&c), "aider --model 'gpt 6'");
+        // A template that quotes the model itself is quoted once.
+        c.template = "--model \"{model}\"".into();
+        assert_eq!(custom_example(&c), "aider --model 'gpt 6'");
+        c.models = vec!["-x".into()];
+        assert_eq!(
+            custom_example(&c),
+            "aider (a model that starts with - is refused)"
+        );
+        c.models = vec!["gpt 6".into()];
         c.how = How::Session;
         c.template = "/model {model}".into();
         assert_eq!(custom_example(&c), "/model gpt 6");

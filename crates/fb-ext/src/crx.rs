@@ -386,6 +386,8 @@ pub fn unpack(bytes: &[u8], dest: &Path) -> Result<Unpacked, CrxError> {
             .key
             .as_deref()
             .and_then(base64_decode)
+            // An empty key gives no id (audit 2026-12-13, 16): the made key replaces it.
+            .filter(|k| !k.is_empty())
             .map(|k| id_from_key(&k));
         let header_id = package.header.as_ref().and_then(CrxHeader::id);
         if let (Some(m), Some(h)) = (&manifest_id, &header_id)
@@ -513,8 +515,9 @@ pub fn safe_entry_path(name: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-/// Writes the public key into `manifest.json` as `"key"` when it has none; true when it was written. The
-/// file is read with the manifest's size limit, and its comments are dropped (the rewritten file has none).
+/// Writes the public key into `manifest.json` as `"key"` when it has none or an empty one; true when it was
+/// written. The file is read with the manifest's size limit, and its comments are dropped (the rewritten file has
+/// none).
 pub(crate) fn add_key(dest: &Path, der: &[u8]) -> Result<bool, CrxError> {
     write_key(dest, der, false)
 }
@@ -536,7 +539,8 @@ fn write_key(dest: &Path, der: &[u8], over: bool) -> Result<bool, CrxError> {
             "not an object".into(),
         )));
     };
-    if !over && obj.contains_key("key") {
+    // An empty key is none: a CRX's own key is written over it.
+    if !over && obj.get("key").is_some_and(|k| k.as_str() != Some("")) {
         return Ok(false);
     }
     obj.insert("key".into(), serde_json::Value::String(base64_encode(der)));

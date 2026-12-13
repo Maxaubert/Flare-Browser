@@ -47,6 +47,30 @@ The table was not measured again after the review fixes (8faab91 and later): the
 stands in for "Edge with the same pages" (the spec's comparison): the same engine, run with no launch of `msedge.exe`
 (that would put a window on the screen). A comparison with real Edge is still open (see below).
 
+## 2026-12-13, PR 63 (audit fixes)
+
+Measured 2026-12-13 with `fb-ram`: commit 4da0770, WebView2 Runtime 158.0.4370.61, AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD, 32 logical processors, 62 GiB RAM. 3 run(s), median; each number is the median of 5 looks taken after 8 s to settle. Pages: `tools/ram/src/server.rs` (8 MiB of script memory each, a canvas, 150 paragraphs, a 300-row table, a 1 s timer), one loopback site per tab. Took 1128 s.
+
+| Scenario | Flare Browser, whole tree (MiB) | FlareBrowser.exe alone (MiB) | Processes | Private commit (MiB) | Stock WebView2, whole tree (MiB) | Processes | Stock commit (MiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Empty start (one blank tab) | 87.4 | 25.8 | 7 | 191.6 | 90.8 | 7 | 195.0 |
+| 1 tab | 115.2 | 26.2 | 7 | 246.7 | 118.5 | 7 | 252.4 |
+| 10 tabs, 10 sites | 270.2 | 27.2 | 16 | 821.2 | 401.6 | 16 | 831.4 |
+| 10 tabs, 9 at level 1 (suspended) | 269.3 | 27.2 | 16 | 806.9 | 401.6 | 16 | 831.4 |
+| 10 tabs, 9 at level 2 (no view) | 148.2 | 27.5 | 7 | 299.6 | 401.6 | 16 | 831.4 |
+| 20 restored tabs, 1 awake | 113.3 | 26.3 | 7 | 243.3 | n/a | n/a | n/a |
+
+The stock column's level rows repeat its 10-tab number: it does not sleep.
+
+### The engine switches, 10 tabs (whole tree, MiB; processes)
+
+| Variant | 10 sites | 1 site |
+|---|---:|---:|
+| All switches (shipped) | 270.2 (16) | 167.1 (7) |
+| Without `--process-per-site` | 265.8 (16) | 267.5 (16) |
+| Without the hygiene switches | 230.3 (16) | n/a |
+| Stock WebView2 (no switches, no low target) | 401.6 (16) | 397.2 (16) |
+
 ## What the numbers say
 
 | Target (spec 10.2) | Measured | Verdict |

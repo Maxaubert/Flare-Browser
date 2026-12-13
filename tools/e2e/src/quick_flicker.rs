@@ -319,6 +319,7 @@ pub fn flicker(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     // The app's own read ahead of this page is done first, so nothing else reads while the ways are tried.
+    crate::quick::use_bar_once(&mut run)?;
     run.wait_for("the page's colour read ahead", WAIT, |s| {
         s["quick"]["window"]["glow_ahead"] == true
     })?;
@@ -638,6 +639,7 @@ pub fn cost(ctx: &Ctx) -> Result<(), String> {
         "  the page area {} (scale {})",
         s["ui"]["page_rect"], s["ui"]["scale"]
     );
+    crate::quick::use_bar_once(&mut run)?;
     let mut flat_gap = 0.0;
     for (path, title, name) in [
         ("/flicker", FLICKER_TITLE, "flat"),

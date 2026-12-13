@@ -15,9 +15,12 @@
 //! that does not hide, or a window that draws no frames, ends it after [`COVER_MAX`]. It also goes at once when the
 //! window moves or resizes, the page area moves, or another tab comes to the front ([`Cover::tab`]).
 
+use std::borrow::Cow;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::png_image::{self, Rgba};
 use fb_win::layered;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
@@ -73,25 +76,34 @@ pub struct StillPixels {
 }
 
 impl StillPixels {
-    pub fn of(img: &slint::Image) -> Option<StillPixels> {
-        let px = img.to_rgba8()?;
-        let w = i32::try_from(px.width()).ok()?;
-        let h = i32::try_from(px.height()).ok()?;
-        let mut bgra = Vec::with_capacity(px.as_slice().len() * 4);
-        for p in px.as_slice() {
-            bgra.extend_from_slice(&[p.b, p.g, p.r, 255]);
+    /// RGBA rows top down, turned into BGRA in place and made opaque. None when the bytes do not fill the size.
+    pub fn from_rgba(w: u32, h: u32, mut px: Vec<u8>) -> Option<StillPixels> {
+        let len = usize::try_from(w)
+            .ok()?
+            .checked_mul(usize::try_from(h).ok()?)?
+            .checked_mul(4)?;
+        if len == 0 || px.len() != len {
+            return None;
         }
-        (w > 0 && h > 0).then_some(StillPixels { w, h, bgra })
+        for p in px.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
+            p[3] = 255;
+        }
+        Some(StillPixels {
+            w: i32::try_from(w).ok()?,
+            h: i32::try_from(h).ok()?,
+            bgra: px,
+        })
     }
 
     /// The pixels stretched to `w` by `h` (nearest pixel), for a page area that changed size since the still was
-    /// taken. The same pixels when the size is the same.
-    pub fn sized(&self, w: i32, h: i32) -> Option<Vec<u8>> {
+    /// taken. The same pixels, not copied, when the size is the same.
+    pub fn sized(&self, w: i32, h: i32) -> Option<Cow<'_, [u8]>> {
         if w <= 0 || h <= 0 || self.w <= 0 || self.h <= 0 {
             return None;
         }
         if (w, h) == (self.w, self.h) {
-            return Some(self.bgra.clone());
+            return Some(Cow::Borrowed(&self.bgra));
         }
         let (sw, sh) = (i64::from(self.w), i64::from(self.h));
         let mut out = Vec::with_capacity(usize::try_from(w).ok()? * usize::try_from(h).ok()? * 4);
@@ -103,8 +115,67 @@ impl StillPixels {
                 out.extend_from_slice(self.bgra.get(i..i + 4)?);
             }
         }
-        Some(out)
+        Some(Cow::Owned(out))
     }
+}
+
+/// A still made ready off the UI thread: the window's picture and the cover's pixels, from the same decode.
+pub struct Ready {
+    buffer: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+    pixels: StillPixels,
+}
+
+impl Ready {
+    pub fn of(img: Rgba) -> Option<Ready> {
+        let (w, h) = (img.width, img.height);
+        if img.pixels.len() != usize::try_from(w).ok()? * usize::try_from(h).ok()? * 4 {
+            return None;
+        }
+        let buffer =
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&img.pixels, w, h);
+        let pixels = StillPixels::from_rgba(w, h, img.pixels)?;
+        Some(Ready { buffer, pixels })
+    }
+
+    /// The PNG of at most `max_pixels` pixels, decoded and made ready.
+    pub fn decode(png: &[u8], max_pixels: u64) -> Option<Ready> {
+        Ready::of(png_image::decode_png(png, max_pixels)?)
+    }
+}
+
+/// A still as the window holds it (cheap to clone).
+#[derive(Clone)]
+pub struct Picture {
+    pub image: slint::Image,
+    pub pixels: Rc<StillPixels>,
+}
+
+impl From<Ready> for Picture {
+    fn from(r: Ready) -> Picture {
+        Picture {
+            image: slint::Image::from_rgba8(r.buffer),
+            pixels: Rc::new(r.pixels),
+        }
+    }
+}
+
+/// Decodes the still `generation` (its PNG) on a thread of its own; `done` gets the generation and the still (None
+/// when it could not be decoded) on that thread. False when the thread could not start (`done` is not called).
+pub fn spawn_decode(
+    generation: u64,
+    png: Vec<u8>,
+    done: impl FnOnce(u64, Option<Ready>) + Send + 'static,
+) -> bool {
+    std::thread::Builder::new()
+        .name("fb-still".into())
+        .spawn(move || {
+            let t0 = std::time::Instant::now();
+            let ready = Ready::decode(&png, png_image::STILL_MAX_PIXELS);
+            log::debug!("the still decoded in {} ms", t0.elapsed().as_millis());
+            done(generation, ready);
+        })
+        .inspect_err(|e| log::warn!("the still: no thread: {e}"))
+        .is_ok()
 }
 
 /// A shown cover.
@@ -263,7 +334,9 @@ fn view_shows(owner: isize, area: (i32, i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{COVER_MAX, HOLD_FRAMES, StillPixels, covers_most, verdict};
+    use super::{COVER_MAX, HOLD_FRAMES, StillPixels, covers_most, spawn_decode, verdict};
+    use crate::png_image::{self, Rgba};
+    use std::borrow::Cow;
     use std::time::Duration;
 
     #[test]
@@ -305,12 +378,35 @@ mod tests {
             h: 1,
             bgra: vec![0, 0, 255, 255, 255, 0, 0, 255],
         };
-        assert_eq!(s.sized(2, 1), Some(s.bgra.clone()));
+        // The same size is the same pixels, not a copy.
+        assert!(matches!(s.sized(2, 1), Some(Cow::Borrowed(p)) if p == s.bgra.as_slice()));
         let big = s.sized(4, 2).expect("stretched");
         assert_eq!(big.len(), 4 * 2 * 4);
         assert_eq!(&big[0..4], &[0, 0, 255, 255]);
         assert_eq!(&big[12..16], &[255, 0, 0, 255]);
         assert_eq!(&big[16..20], &[0, 0, 255, 255]);
         assert_eq!(s.sized(0, 5), None);
+    }
+
+    #[test]
+    fn a_still_is_decoded_for_the_cover_off_the_thread() {
+        let s = StillPixels::from_rgba(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).expect("fits");
+        assert_eq!((s.w, s.h), (2, 1));
+        assert_eq!(s.bgra, vec![3, 2, 1, 255, 7, 6, 5, 255]);
+        assert!(StillPixels::from_rgba(2, 2, vec![0; 8]).is_none());
+        assert!(StillPixels::from_rgba(0, 1, Vec::new()).is_none());
+
+        let png = png_image::encode_png(&Rgba {
+            width: 1,
+            height: 1,
+            pixels: vec![10, 20, 30, 255],
+        })
+        .expect("it encodes");
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(spawn_decode(7, png, move |g, ready| {
+            let _ = tx.send((g, ready.map(|r| r.pixels.bgra)));
+        }));
+        let got = rx.recv_timeout(Duration::from_secs(10)).expect("an answer");
+        assert_eq!(got, (7, Some(vec![30, 20, 10, 255])));
     }
 }

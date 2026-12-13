@@ -292,7 +292,9 @@ pub struct GlowWindows {
     /// One frame's paint time (ms, the rings and the pointer), smoothed, and its worst.
     pub frame_ms: f64,
     pub worst_ms: f64,
-    /// Frames painted, and frames found unchanged (not painted).
+    /// When the rings were last painted (read only while `drawn` is set).
+    painted_at: std::time::Instant,
+    /// Frames painted, and frames not painted (unchanged, or at rest and not yet due).
     pub frames: u64,
     pub skipped: u64,
 }
@@ -312,6 +314,7 @@ impl GlowWindows {
             maps: None,
             pending: None,
             drawn: None,
+            painted_at: std::time::Instant::now(),
             chip: None,
             arrow: None,
             pointer_pic: None,
@@ -395,8 +398,17 @@ impl GlowWindows {
             return false;
         };
         let now_drawn = (area, scale.to_bits(), *look, (origin.x, origin.y));
-        if self.drawn == Some(now_drawn) && self.edges.iter().all(|s| s.shown) {
-            return false;
+        let started = std::time::Instant::now();
+        if let Some(d) = &self.drawn
+            && self.edges.iter().all(|s| s.shown)
+        {
+            let same_place = (d.0, d.1, d.3) == (now_drawn.0, now_drawn.1, now_drawn.3);
+            // Unchanged, or at rest and painted a moment ago (`glow::paint_due`).
+            if *d == now_drawn
+                || (same_place && !glow::paint_due(&d.2, look, started - self.painted_at))
+            {
+                return false;
+            }
         }
         let Some((_, st, maps)) = &self.maps else {
             return false;
@@ -422,6 +434,7 @@ impl GlowWindows {
             }
         }
         self.drawn = Some(now_drawn);
+        self.painted_at = started;
         true
     }
 

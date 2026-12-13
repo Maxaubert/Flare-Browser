@@ -105,9 +105,8 @@ pub fn is_main_document(context: i32, url: &str, main: &str) -> bool {
         && without_fragment(url) == without_fragment(main)
 }
 
-/// Sends every request of the page past the app's filter. A blocked one gets an empty 403 answer (the page sees a
-/// failed load) and the tab is told. The filter is set up for every source the engine can name (workers too)
-/// where the runtime knows them, else for the page's documents.
+/// Sends the page's watched requests ([`watch_requests`]) past the app's filter. A blocked one gets an empty 403
+/// answer (the page sees a failed load) and the tab is told.
 pub(crate) fn filter_requests(
     webview: &ICoreWebView2,
     env: &ICoreWebView2Environment,
@@ -164,23 +163,45 @@ pub(crate) fn filter_requests(
     let mut token = 0i64;
     // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
     let _ = unsafe { webview.add_WebResourceRequested(&h, &mut token) };
+}
+
+/// Starts (`on`) or stops sending every request of the page to the handler of [`filter_requests`]: a watched
+/// request waits for the app, so none is while there is nothing to block (audit 2026-12-13, 19). Every source the
+/// engine can name (workers too) is watched where the runtime knows them, else the page's documents.
+pub(crate) fn watch_requests(webview: &ICoreWebView2, on: bool) {
     let all = webview.cast::<ICoreWebView2_22>().and_then(|w22| {
+        let (context, sources) = (
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+        );
         // SAFETY: a live view; the filter text is a static NUL-terminated string.
         unsafe {
-            w22.AddWebResourceRequestedFilterWithRequestSourceKinds(
-                w!("*"),
-                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-            )
+            if on {
+                w22.AddWebResourceRequestedFilterWithRequestSourceKinds(w!("*"), context, sources)
+            } else {
+                w22.RemoveWebResourceRequestedFilterWithRequestSourceKinds(
+                    w!("*"),
+                    context,
+                    sources,
+                )
+            }
         }
     });
     if all.is_err() {
         // SAFETY: as above.
         let r = unsafe {
-            webview.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+            if on {
+                webview
+                    .AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+            } else {
+                webview.RemoveWebResourceRequestedFilter(
+                    w!("*"),
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                )
+            }
         };
         if let Err(e) = r {
-            log::warn!("the request filter could not be set: {}", e.message());
+            log::warn!("the request filter could not be changed: {}", e.message());
         }
     }
 }

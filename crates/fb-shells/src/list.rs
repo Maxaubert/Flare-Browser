@@ -38,30 +38,69 @@ const DEFAULT_IDS: [&str; 2] = ["pwsh", "powershell"];
 /// PowerShell 7's full path out of `where pwsh.exe` output: the first non-empty trimmed line that is an
 /// absolute Windows path (drive form `X:\` or `X:/`, or starting with `\\`, `//`, `\` or `/`) whose
 /// CANONICAL form (via `canon`: 8.3 names, trailing dots and `..` resolved) is not inside the canonical
-/// `cwd` or any subfolder of it. A line that cannot be canonicalised is rejected. Returns the canonical
-/// path. None when there is no such line.
+/// `cwd` or any subfolder of it, unless its folder is an absolute entry of `path_var` (the PATH). A line that
+/// cannot be canonicalised is rejected, except a Store app alias ([`alias_path`]). Returns the canonical path.
+/// None when there is no such line.
+///
+/// The PATH's folders are let through because `cwd` is inherited: a start from a terminal in the user's own
+/// folder must not drop the Store's PowerShell, scoop's or a `dotnet tool` one (audit 2026-12-13, 10).
+/// `where.exe` itself runs in System32 ([`crate::detect::probe_dir`]), so it never searches `cwd`.
 pub fn pwsh_path(
     where_out: &str,
     cwd: &str,
+    path_var: &str,
     canon: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
     let cwd_c = canon(cwd).unwrap_or_else(|| cwd.to_string());
+    let on_path: Vec<String> = path_var
+        .split(';')
+        .map(|d| d.trim().trim_matches('"'))
+        .filter(|d| is_absolute_windows_path(d))
+        .filter_map(canon)
+        .map(|d| normal(&d))
+        .collect();
+    let listed = |line: &str| {
+        line.rsplit_once(['\\', '/'])
+            .and_then(|(dir, _)| canon(dir))
+            .is_some_and(|dir| on_path.contains(&normal(&dir)))
+    };
     where_out
         .lines()
         .map(str::trim)
         .filter(|line| is_absolute_windows_path(line))
-        .filter_map(canon)
-        .find(|cand| !is_inside(cand, &cwd_c))
+        .filter_map(|line| {
+            let cand = canon(line).or_else(|| alias_path(line, canon))?;
+            (!is_inside(&cand, &cwd_c) || listed(line)).then_some(cand)
+        })
+        .next()
+}
+
+/// A Store PowerShell 7 is reachable only as `...\Microsoft\WindowsApps\pwsh.exe`, an app execution alias:
+/// Windows starts it but cannot open it, so it has no canonical form (audit 2026-12-13, 10). Its folder's
+/// canonical form is checked instead. None for any other line.
+fn alias_path(line: &str, canon: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let (dir, name) = line.rsplit_once(['\\', '/'])?;
+    if !name.eq_ignore_ascii_case("pwsh.exe") {
+        return None;
+    }
+    let dir = canon(dir)?;
+    dir.to_ascii_lowercase()
+        .ends_with("\\microsoft\\windowsapps")
+        .then(|| format!("{dir}\\{name}"))
 }
 
 /// True when `path` is `dir` or lies under it (case-insensitive, either slash, trailing slashes ignored).
 fn is_inside(path: &str, dir: &str) -> bool {
-    let norm = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
-    let (p, d) = (norm(path), norm(dir));
+    let (p, d) = (normal(path), normal(dir));
     if d.is_empty() {
         return false;
     }
     p == d || p.starts_with(&format!("{d}\\"))
+}
+
+/// A path as it is compared: backslashes, no trailing one, lower case.
+fn normal(s: &str) -> String {
+    s.replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
 /// The real canonical path: `std::fs::canonicalize` with the `\\?\` verbatim prefix removed.
@@ -190,11 +229,11 @@ mod tests {
     fn pwsh_path_skips_the_current_directory() {
         let out = format!("C:\\Downloads\\evil\\pwsh.exe\r\n{GOOD}\r\n");
         assert_eq!(
-            pwsh_path(&out, "C:\\Downloads\\evil", &canon),
+            pwsh_path(&out, "C:\\Downloads\\evil", "", &canon),
             Some(GOOD.to_string())
         );
         assert_eq!(
-            pwsh_path(&format!("{GOOD}\n"), "C:\\Users\\me", &canon),
+            pwsh_path(&format!("{GOOD}\n"), "C:\\Users\\me", "", &canon),
             Some(GOOD.to_string())
         );
     }
@@ -203,13 +242,14 @@ mod tests {
     fn pwsh_path_rejects_a_cwd_subfolder() {
         let out = format!("C:\\Downloads\\evil\\bin\\deep\\pwsh.exe\n{GOOD}\n");
         assert_eq!(
-            pwsh_path(&out, "C:\\Downloads\\evil", &canon),
+            pwsh_path(&out, "C:\\Downloads\\evil", "", &canon),
             Some(GOOD.to_string())
         );
         assert!(
             pwsh_path(
                 "C:\\Downloads\\evil\\bin\\pwsh.exe\n",
                 "C:\\Downloads\\evil",
+                "",
                 &canon
             )
             .is_none()
@@ -225,7 +265,7 @@ mod tests {
             "C:/Downloads/EVIL/pwsh.exe",
         ] {
             assert!(
-                pwsh_path(cand, "C:\\Downloads\\evil", &canon).is_none(),
+                pwsh_path(cand, "C:\\Downloads\\evil", "", &canon).is_none(),
                 "{cand}"
             );
         }
@@ -234,6 +274,7 @@ mod tests {
             pwsh_path(
                 "C:\\Downloads\\evil\\pwsh.exe",
                 "C:\\DOWNLO~1\\evil",
+                "",
                 &canon
             )
             .is_none()
@@ -242,7 +283,54 @@ mod tests {
 
     #[test]
     fn pwsh_path_rejects_what_cannot_be_canonicalised() {
-        assert!(pwsh_path(GOOD, "C:\\x", &|_| None).is_none());
+        assert!(pwsh_path(GOOD, "C:\\x", "", &|_| None).is_none());
+    }
+
+    /// Audit 2026-12-13, 10: an app execution alias cannot be canonicalised, and the Store's PowerShell 7 was
+    /// dropped.
+    #[test]
+    fn pwsh_path_takes_a_store_alias() {
+        let alias = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe";
+        // Every file fails but the folders answer, as with a real alias.
+        let folders = |p: &str| (!p.ends_with(".exe")).then(|| p.to_string());
+        assert_eq!(
+            pwsh_path(alias, "C:\\Program Files\\FlareBrowser", "", &folders),
+            Some(alias.to_string())
+        );
+        // The current folder's rule holds for it too, unless its folder is on the PATH: a start from a terminal in
+        // the user's own folder keeps the Store's PowerShell.
+        assert!(pwsh_path(alias, "C:\\Users\\me", "", &folders).is_none());
+        let path = "C:\\Windows;\"C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\\"";
+        assert_eq!(
+            pwsh_path(alias, "C:\\Users\\me", path, &folders),
+            Some(alias.to_string())
+        );
+        // No other file that cannot be canonicalised gets in this way.
+        for other in [
+            "C:\\tools\\pwsh.exe",
+            "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\other.exe",
+        ] {
+            assert!(pwsh_path(other, "C:\\x", "", &folders).is_none(), "{other}");
+        }
+    }
+
+    /// Under the current folder, only a folder that is itself on the PATH counts: not the current folder's other
+    /// subfolders, and a relative PATH entry names none.
+    #[test]
+    fn pwsh_path_takes_a_path_folder_under_the_current_one() {
+        let shim = "C:\\Users\\me\\scoop\\shims\\pwsh.exe";
+        let planted = "C:\\Users\\me\\Downloads\\pwsh.exe";
+        let path = "C:\\Users\\me\\scoop\\shims;.;Downloads;C:\\Users\\me\\scoop";
+        assert_eq!(
+            pwsh_path(
+                &format!("{planted}\n{shim}\n"),
+                "C:\\Users\\me",
+                path,
+                &canon
+            ),
+            Some(shim.to_string())
+        );
+        assert!(pwsh_path(planted, "C:\\Users\\me", path, &canon).is_none());
     }
 
     #[test]
@@ -259,11 +347,12 @@ mod tests {
 
     #[test]
     fn pwsh_path_is_none_when_where_finds_nothing() {
-        assert!(pwsh_path("", "C:\\x", &canon).is_none());
+        assert!(pwsh_path("", "C:\\x", "", &canon).is_none());
         assert!(
             pwsh_path(
                 "INFO: Could not find files for the given pattern(s).",
                 "C:\\x",
+                "",
                 &canon
             )
             .is_none()

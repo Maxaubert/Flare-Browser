@@ -55,10 +55,14 @@ const LINK_SCAN_MAX: usize = 4 * LINK_URL_MAX;
 pub fn blocks(md: &str) -> Vec<Block> {
     let mut out = Vec::new();
     let mut text: Vec<&str> = Vec::new();
-    let mut code: Option<Vec<&str>> = None;
+    // An open code block: its fence (the character and how many of it), and its lines.
+    let mut code: Option<((char, usize), Vec<&str>)> = None;
+    // The `|` lines right above this one (the table it is in).
+    let mut table_lines = 0;
     for line in md.lines() {
-        if let Some(lines) = code.as_mut() {
-            if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+        let above = std::mem::take(&mut table_lines);
+        if let Some((open, lines)) = code.as_mut() {
+            if closes_fence(line, *open) {
                 out.push(Block::Code(lines.join("\n")));
                 code = None;
             } else {
@@ -67,9 +71,9 @@ pub fn blocks(md: &str) -> Vec<Block> {
             continue;
         }
         let t = line.trim();
-        if t.starts_with("```") || t.starts_with("~~~") {
+        if let Some(open) = fence(t) {
             flush(&mut out, &mut text);
-            code = Some(Vec::new());
+            code = Some((open, Vec::new()));
             continue;
         }
         if t.is_empty() {
@@ -88,8 +92,12 @@ pub fn blocks(md: &str) -> Vec<Block> {
         }
         if t.starts_with('|') {
             flush(&mut out, &mut text);
-            if is_divider(t) {
-                if let Some(Block::Row { head, .. }) = out.last_mut() {
+            table_lines = above + 1;
+            // A divider only counts right under a table's first row: further down, dashes are a row's cells.
+            if above <= 1 && is_divider(t) {
+                if above == 1
+                    && let Some(Block::Row { head, .. }) = out.last_mut()
+                {
                     *head = true;
                 }
             } else {
@@ -107,11 +115,25 @@ pub fn blocks(md: &str) -> Vec<Block> {
         };
         text.push(line);
     }
-    if let Some(lines) = code {
+    if let Some((_, lines)) = code {
         out.push(Block::Code(lines.join("\n")));
     }
     flush(&mut out, &mut text);
     out
+}
+
+/// The code fence a line opens (three or more of a back tick or `~`): its character and how many of it.
+fn fence(t: &str) -> Option<(char, usize)> {
+    let c = t.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let n = t.chars().take_while(|&x| x == c).count();
+    (n >= 3).then_some((c, n))
+}
+
+/// Whether `line` closes the block `open` began: the same character, at least as many, and nothing after them (so a
+/// shorter or other fence quoted inside stays code).
+fn closes_fence(line: &str, open: (char, usize)) -> bool {
+    let t = line.trim();
+    fence(t).is_some_and(|(c, n)| c == open.0 && n >= open.1 && t.chars().all(|x| x == c))
 }
 
 /// A paragraph's lines as one text block.
@@ -765,6 +787,37 @@ mod tests {
                 row(&[("Kjell", None), ("189 kr", None)], false),
             ]
         );
+    }
+
+    #[test]
+    fn a_row_of_dashes_below_the_first_row_is_a_row() {
+        assert_eq!(
+            blocks("| x | y |\n|---|---|\n| - | - |"),
+            vec![
+                row(&[("x", None), ("y", None)], true),
+                row(&[("-", None), ("-", None)], false),
+            ]
+        );
+        // A table after a blank line takes its own divider.
+        assert_eq!(
+            blocks("| a |\n| b |\n\n| c |\n|---|"),
+            vec![
+                row(&[("a", None)], false),
+                row(&[("b", None)], false),
+                row(&[("c", None)], true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fence_closes_only_on_its_own_kind_and_length() {
+        assert_eq!(
+            blocks("````md\n```js\nx\n```\n````"),
+            vec![Block::Code("```js\nx\n```".into())]
+        );
+        assert_eq!(blocks("~~~\n```\n~~~"), vec![Block::Code("```".into())]);
+        // A longer fence closes a shorter one.
+        assert_eq!(blocks("```\na\n````"), vec![Block::Code("a".into())]);
     }
 
     #[test]

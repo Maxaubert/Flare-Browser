@@ -334,6 +334,7 @@ impl Emulator {
         // O23), so it is read before and set again after with its columns clamped to the width.
         let new_cols = cols != self.cols();
         let kept = if new_cols { self.sel_bounds() } else { None };
+        let kept_text = kept.map(|_| self.sel_text()).unwrap_or_default();
         crate::resize::resize_conpty(&mut self.term, cols, rows);
         if new_cols {
             // The lines reflowed: the matches counted at the old width point at other cells now (audit 2026-12-06,
@@ -359,6 +360,11 @@ impl Emulator {
                     b: e.1.min(c),
                 },
             }));
+            // The rows are the old numbers: a reflow above them can put other text there, and Ctrl+C would copy
+            // it. The selection stays only while it holds what it held (or the part the width left of it).
+            if !holds_part_of(&self.sel_text(), &kept_text) {
+                self.term.selection = None;
+            }
         }
     }
 
@@ -1189,6 +1195,15 @@ impl Emulator {
     }
 }
 
+/// Each line of `now` is the start of the same line of `before` (and blank only where that was blank).
+fn holds_part_of(now: &str, before: &str) -> bool {
+    now.split("\r\n").count() == before.split("\r\n").count()
+        && now
+            .split("\r\n")
+            .zip(before.split("\r\n"))
+            .all(|(n, b)| b.starts_with(n) && (!n.is_empty() || b.is_empty()))
+}
+
 /// A match's pieces that fall on the viewport `top..top + rows`, as viewport rows.
 fn visible_pieces(m: FindMatch, cols: usize, top: usize, rows: usize) -> Vec<RowSpan> {
     m.pieces(cols)
@@ -1925,6 +1940,17 @@ mod tests {
         e.sel_apply(sel(false, 0, 12, 0, 15));
         e.resize(10, 3);
         assert!(!e.has_selection());
+    }
+
+    /// A reflow above the selection puts other text on its rows: it goes, and Ctrl+C cannot copy the wrong line.
+    #[test]
+    fn a_column_resize_drops_a_selection_the_reflow_moved_off() {
+        let mut e = Emulator::new(20, 6);
+        e.feed(b"hello world foo bar baz\r\nsecond");
+        e.sel_apply(sel(false, 2, 0, 2, 6));
+        assert_eq!(e.sel_text(), "second");
+        e.resize(10, 6);
+        assert!(!e.has_selection(), "{:?}", e.sel_text());
     }
 
     #[test]

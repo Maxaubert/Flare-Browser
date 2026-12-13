@@ -102,9 +102,17 @@ impl Ctl {
             Tool::Settings => {}
             _ => {
                 if self.toolbar.pins.set(tool, on) {
-                    self.toolbar.error = toolbar::save(&self.toolbar.file, self.toolbar.pins)
-                        .inspect_err(|e| log::warn!("the toolbar's pins: {e}"))
-                        .err();
+                    self.toolbar.error = None;
+                    let file = self.toolbar.file.clone();
+                    let pins = self.toolbar.pins;
+                    crate::settings_writer::later(
+                        "the toolbar's pins",
+                        move || toolbar::save(&file, pins),
+                        |c, e| {
+                            c.toolbar.error = Some(e);
+                            c.sync();
+                        },
+                    );
                 }
             }
         }

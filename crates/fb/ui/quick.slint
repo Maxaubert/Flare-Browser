@@ -204,8 +204,16 @@ export component QuickBar inherits Rectangle {
 
     property <bool> note-on: root.pending && root.open && !root.sent;
     property <[PickRow]> rows: root.menu == 1 ? root.agent-rows : root.model-rows;
-    property <length> menu-full-h: min(root.rows.length, QuickLook.max-rows) * QuickLook.row-h + 8px;
-    property <length> chip-w: min(150px, chip-measure.preferred-width + 34px);
+    // The height from the page area's foot up to the screen's work area (`quick_window.rs`): an open menu stays on
+    // the screen and scrolls, with one row at the least.
+    in property <length> menu-room: 10000px;
+    property <length> menu-full-h: min(min(root.rows.length, QuickLook.max-rows) * QuickLook.row-h + 8px,
+        max(QuickLook.row-h + 8px, root.menu-room - QuickLook.foot - (root.note-on ? QuickLook.note-lift : 0px) - root.full-h - 6px));
+    // The chip takes the room the field can spare (the field keeps 96 px), up to 150 px, and goes when that is too
+    // little to read a name in (a narrow page area; Ctrl+M still opens the model menu).
+    property <length> chip-room: root.full-w - 50px - 32px - 18px - 6px - 96px;
+    property <bool> chip-on: root.has-models && root.chip-room >= 60px;
+    property <length> chip-w: min(150px, min(chip-measure.preferred-width + 34px, max(0px, root.chip-room)));
     chip-measure := Text {
         visible: false;
         text: root.model-name;
@@ -390,7 +398,7 @@ export component QuickBar inherits Rectangle {
             field := Rectangle {
                 x: Px.snap(50px);
                 y: Px.snap((parent.height - root.text-h) / 2);
-                width: max(0px, root.full-w - self.x - 32px - 18px - (root.has-models ? root.chip-w + 6px : 0px));
+                width: max(0px, root.full-w - self.x - 32px - 18px - (root.chip-on ? root.chip-w + 6px : 0px));
                 height: root.text-h;
                 clip: true;
                 FocusScope {
@@ -502,7 +510,7 @@ export component QuickBar inherits Rectangle {
             // the send button ... simple just list the model names"). A click or Ctrl+M opens the model menu. None
             // when the agent lists no models.
             chip := Rectangle {
-                visible: root.has-models;
+                visible: root.chip-on;
                 x: send.x - 6px - self.width;
                 y: send.y + 2px;
                 width: root.chip-w;
@@ -540,7 +548,7 @@ export component QuickBar inherits Rectangle {
                     stroke-line-join: round;
                 }
                 chip-ta := TouchArea {
-                    enabled: root.open && root.has-models;
+                    enabled: root.open && root.chip-on;
                     mouse-cursor: pointer;
                     clicked => { root.open-menu(2, false); }
                 }
@@ -726,7 +734,8 @@ export component QuickBar inherits Rectangle {
         visible: root.note-on;
         x: root.mid-x - self.width / 2;
         y: pill.y + pill.height + 8px;
-        width: note-row.preferred-width;
+        // A narrow window cuts the words short, never Undo.
+        width: min(note-row.preferred-width, root.width - 8px);
         height: 22px;
         border-radius: 11px;
         background: #1b1b1af0;
@@ -755,6 +764,7 @@ export component QuickBar inherits Rectangle {
                 font-size: 12px;
                 color: Theme.text-soft;
                 vertical-alignment: center;
+                overflow: elide;
             }
             undo := Rectangle {
                 width: undo-text.preferred-width + 4px;
@@ -874,6 +884,7 @@ export component QuickWindow inherits Window {
     in-out property <int> menu;
     in-out property <int> hi;
     in-out property <bool> kb;
+    in property <length> menu-room: 10000px;
     callback agent-picked(int);
     callback model-picked(int);
     callback undo();
@@ -917,6 +928,7 @@ export component QuickWindow inherits Window {
         menu <=> root.menu;
         hi <=> root.hi;
         kb <=> root.kb;
+        menu-room: root.menu-room;
         agent-picked(i) => { root.agent-picked(i); }
         model-picked(i) => { root.model-picked(i); }
         undo => { root.undo(); }
