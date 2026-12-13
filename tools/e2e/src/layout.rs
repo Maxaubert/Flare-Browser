@@ -129,8 +129,9 @@ fn check_top_row(s: &Value, name: &str) -> Result<(), String> {
 /// The tab list keeps at least half of what it shares with the bookmarks.
 fn check_sidebar(s: &Value, name: &str) -> Result<(), String> {
     let (_, h) = logical(s);
-    // The top row and the bookmarks' header (the new tab row is in the tab list, under the last tab).
-    let shared = h - 40.0 - 30.0;
+    // The top row, the bookmarks' header and the foot's two rows (Settings, Collapse); the new tab row is in the tab
+    // list, under the last tab.
+    let shared = h - 40.0 - 30.0 - 70.0;
     let list = f(&lay(s)["tab_list_h"]);
     check(
         list >= shared * 0.5 - SLACK,

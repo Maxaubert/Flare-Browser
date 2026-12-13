@@ -177,7 +177,7 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
                 "  \"{text}\": its own window at {} (bubble {}), over the page: {}",
                 w["screen_box"], w["box"], s["extensions"]["tip_over_page"]
             );
-            if spot.is_none() && text == "Reload" {
+            if spot.is_none() && text == "Reload (Ctrl+R)" {
                 spot = Some((text.clone(), x));
             }
             if !seen.contains(&text) {
@@ -186,7 +186,7 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
             x = next.max(x + 8.0);
         }
     }
-    for want in ["Settings (Ctrl+,)", "Downloads", "Terminal (Ctrl+`)"] {
+    for want in ["Reload (Ctrl+R)", "Downloads", "Terminal (Ctrl+`)"] {
         check(
             seen.iter().any(|t| t == want),
             &format!("the \"{want}\" icon's tooltip showed ({seen:?})"),
@@ -194,10 +194,8 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
         )?;
     }
     check(
-        over_page.iter().any(|t| t == "Settings (Ctrl+,)"),
-        &format!(
-            "the settings cog's tooltip reaches over the page area, as on Max's screen ({over_page:?})"
-        ),
+        over_page.iter().any(|t| t == "Downloads"),
+        &format!("a tool's tooltip reaches over the page area, as on Max's screen ({over_page:?})"),
         &Value::Null,
     )?;
     // The pointer onto the page: the tooltip's window goes.

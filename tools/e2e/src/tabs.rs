@@ -663,7 +663,7 @@ fn new_row_under_last(s: &Value) -> bool {
 /// `sidebar-newtab` (Max, 2026-12-11: "add the new tab button below the last tab, not at the bottom of the
 /// sidebar"): the New tab row is right under the last tab and moves down as tabs open; a click on it opens a tab.
 /// With more tabs than the list shows it is at the list's end; a tab opened there in front scrolls the list to its end,
-/// so the new tab and the row stay in view (review of PR 54), and a click on it works. Collapsed, it is a plus with the tooltip "New tab". A shot is written (`sidebar-newtab.png`).
+/// so the new tab and the row stay in view (review of PR 54), and a click on it works. Collapsed, it is a plus with the tooltip "New tab (Ctrl+T)". A shot is written (`sidebar-newtab.png`).
 pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     let s = run.wait_for(
@@ -732,7 +732,7 @@ pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
         |s| tabs(s).len() == n + 2 && in_view(s),
     )?;
 
-    // Collapsed: the plus under the last tab, its tooltip "New tab".
+    // Collapsed: the plus under the last tab, its tooltip "New tab (Ctrl+T)".
     run.cmd(json!({"do": "sidebar"}))?;
     let s = run.wait_for("the sidebar collapsed", WAIT, |s| {
         s["sidebar"]["mode"] == "collapsed" && s["sidebar"]["sliding"] == false
@@ -747,7 +747,7 @@ pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
     let y = side_y(&s, "new_tab_y") + 16.0;
     run.cmd(json!({"do": "hover-at", "x": (side_w / 2.0).round() as i64, "y": y.round() as i64}))?;
     run.wait_for("the plus's tooltip", WAIT, |s| {
-        s["extensions"]["tip"]["want"] == "New tab"
+        s["extensions"]["tip"]["want"] == "New tab (Ctrl+T)"
     })?;
     run.cmd(json!({"do": "click-at", "x": (side_w / 2.0).round() as i64, "y": y.round() as i64}))?;
     run.wait_for("a tab opened by the plus", WAIT, |s| tabs(s).len() == n + 3)?;
