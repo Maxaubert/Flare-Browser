@@ -14,7 +14,7 @@ use crate::dock::{self, Dock, Place, Side};
 use crate::settings_file::{self, Settings};
 use crate::settings_writer;
 use crate::term::{Panel, PointerKind};
-use crate::{AppWindow, Ctl, TermWindow, with_ctl, with_ctl_quiet};
+use crate::{AppWindow, Ctl, TermWindow, with_ctl};
 use fb_term::mouse_report::{MouseButton, MouseMods};
 
 /// How often the panel looks for output while it is open.
@@ -364,7 +364,7 @@ impl Ctl {
         log::info!("the terminal panel was made in {:?}", t0.elapsed());
         let timer = slint::Timer::default();
         timer.start(slint::TimerMode::Repeated, TICK, || {
-            with_ctl_quiet(Ctl::term_tick);
+            with_ctl(Ctl::term_tick);
         });
         self.term.timer = Some(timer);
     }
@@ -555,9 +555,9 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        // The body's new size is taken by the next ticks, which stay fast a while. The rate itself is set by the
-        // next one: setting it here would write the e2e's state with the boxes half moved.
+        // The body's new size is taken by the next ticks.
         self.term.busy_until = Some(Instant::now() + BUSY_FOR);
+        self.set_tick_rate();
         let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
         let l = self.term.dock.layout(area);
         app.set_page_box_x(l.page.x);

@@ -211,7 +211,6 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tabs-layout", tabs::layout, Needs::Nothing),
     ("tabs-drag-pin", tabs::drag_pin, Needs::Nothing),
     ("tabs-sidebar-slide", tabs::sidebar_slide, Needs::Nothing),
-    ("idle-tick", tabs::idle_tick, Needs::Nothing),
     ("toolbar-right", tabs::toolbar_right, Needs::Nothing),
     ("session-restore", session::restore, Needs::Nothing),
     ("session-cookie", session::cookie, Needs::Nothing),

@@ -195,11 +195,6 @@ impl Tone {
         }
     }
 
-    /// A read is under way.
-    pub fn asking(&self) -> bool {
-        self.ask.is_some()
-    }
-
     /// The page's colour the ease is going to (the one read last).
     pub fn target(&self) -> [f32; 3] {
         self.to

@@ -1309,11 +1309,6 @@ impl Ctl {
         self.helper_drain();
     }
 
-    /// A request or an action waits for something (the main tick looks at it).
-    pub(crate) fn helper_busy(&self) -> bool {
-        !self.helper.jobs.is_empty()
-    }
-
     /// Hands the engine's answers to the requests and actions waiting for them. An answer can bring the next calls,
     /// and a view that answers at once answers inside them: looked at until none is left.
     pub(crate) fn helper_drain(&mut self) {

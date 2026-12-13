@@ -921,14 +921,6 @@ impl Ctl {
 
     /// The 50 ms tick: the window made ahead, its styles once it exists, its place (the main window may have moved),
     /// and a click in the main window (the page or the chrome). No card goes by time.
-    /// The main tick has work for the card: its window still to be made or styled, or a card on the screen (its
-    /// place, and a click on the page).
-    pub(crate) fn card_due(&self) -> bool {
-        !self.card.made_early
-            || (self.card.window.is_some() && self.card.hwnd.is_none())
-            || self.card.shown
-    }
-
     pub(crate) fn card_tick(&mut self) {
         if !self.card.made_early
             && self.hwnd != 0
