@@ -71,6 +71,33 @@ The stock column's level rows repeat its 10-tab number: it does not sleep.
 | Without the hygiene switches | 230.3 (16) | n/a |
 | Stock WebView2 (no switches, no low target) | 401.6 (16) | 397.2 (16) |
 
+## 2026-12-13, PR 64 (sharp page icons)
+
+One run, not three: `fb-ram` often ends with "no page 0 within 45s" (2 of 3 tries, the same on the build from before
+the 2026-12-13 audit fixes). Its pages have no icons, so the large icon reads of PR 64 are not measured here.
+
+Measured 2026-12-13 with `fb-ram`: commit c6c681f, WebView2 Runtime 158.0.4370.61, AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD, 32 logical processors, 62 GiB RAM. 1 run(s), median; each number is the median of 5 looks taken after 8 s to settle. Pages: `tools/ram/src/server.rs` (8 MiB of script memory each, a canvas, 150 paragraphs, a 300-row table, a 1 s timer), one loopback site per tab. Took 358 s.
+
+| Scenario | Flare Browser, whole tree (MiB) | FlareBrowser.exe alone (MiB) | Processes | Private commit (MiB) | Stock WebView2, whole tree (MiB) | Processes | Stock commit (MiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Empty start (one blank tab) | 87.2 | 25.9 | 7 | 243.4 | 93.1 | 7 | 197.0 |
+| 1 tab | 114.6 | 26.6 | 7 | 298.6 | 120.9 | 7 | 253.9 |
+| 10 tabs, 10 sites | 272.5 | 27.6 | 16 | 867.2 | 412.6 | 16 | 833.8 |
+| 10 tabs, 9 at level 1 (suspended) | 271.3 | 27.5 | 16 | 854.2 | 412.6 | 16 | 833.8 |
+| 10 tabs, 9 at level 2 (no view) | 151.6 | 28.5 | 7 | 353.5 | 412.6 | 16 | 833.8 |
+| 20 restored tabs, 1 awake | 114.4 | 26.5 | 7 | 297.4 | n/a | n/a | n/a |
+
+The stock column's level rows repeat its 10-tab number: it does not sleep.
+
+### The engine switches, 10 tabs (whole tree, MiB; processes)
+
+| Variant | 10 sites | 1 site |
+|---|---:|---:|
+| All switches (shipped) | 272.5 (16) | 200.8 (7) |
+| Without `--process-per-site` | 274.7 (16) | 271.0 (16) |
+| Without the hygiene switches | 275.8 (16) | n/a |
+| Stock WebView2 (no switches, no low target) | 412.6 (16) | 404.7 (16) |
+
 ## What the numbers say
 
 | Target (spec 10.2) | Measured | Verdict |
