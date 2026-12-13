@@ -23,7 +23,7 @@ fn write_atomic_with(
     write: impl FnOnce(&Path, &str) -> io::Result<()>,
 ) -> io::Result<()> {
     let tmp = suffixed(file, ".tmp");
-    write_tmp(&tmp, data, write)?; // sync-ok: the startup read, the quit flush and a settings change (a small file, on a click)
+    write_tmp(&tmp, data, write)?; // sync-ok: only the startup read and the quit flush call this on a live path
     if let Err(e) = rename_file(&tmp, file) {
         let _ = remove_file(&tmp);
         return Err(e);

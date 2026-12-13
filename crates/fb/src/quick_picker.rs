@@ -443,11 +443,14 @@ impl Ctl {
         let p = self.picker.pick.clone();
         self.picker.prefs.pick = Some(p.clone());
         let file = self.picker.settings_file.clone();
-        let saved = quick_prefs::save_field(&file, "agent", serde_json::json!(p.agent.word()))
-            .and_then(|()| quick_prefs::save_field(&file, "model", serde_json::json!(p.model)));
-        if let Err(e) = saved {
-            log::warn!("the quick message's pick: {e}");
-        }
+        crate::settings_writer::later(
+            "the quick message's pick",
+            move || {
+                quick_prefs::save_field(&file, "agent", serde_json::json!(p.agent.word()))?;
+                quick_prefs::save_field(&file, "model", serde_json::json!(p.model))
+            },
+            |_, _| {},
+        );
     }
 
     /// The pick has run (the message went, or the terminal restarted with it): the tab's agent and model are the pick.
@@ -569,11 +572,16 @@ impl Ctl {
             return;
         }
         let file = self.picker.settings_file.clone();
-        self.picker.save_note =
-            match quick_prefs::save_field(&file, "custom", self.picker.prefs.custom.to_json()) {
-                Ok(()) => String::new(),
-                Err(e) => format!("Not saved: {e}"),
-            };
+        let custom = self.picker.prefs.custom.to_json();
+        self.picker.save_note = String::new();
+        crate::settings_writer::later(
+            "the custom agent",
+            move || quick_prefs::save_field(&file, "custom", custom),
+            |c, e| {
+                c.picker.save_note = format!("Not saved: {e}");
+                c.sync_custom_page(false);
+            },
+        );
         self.sync_custom_page(false);
     }
 

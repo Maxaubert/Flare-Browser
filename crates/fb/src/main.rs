@@ -52,6 +52,7 @@ mod click_guard;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
+mod settings_writer;
 mod shell;
 mod shield;
 mod side_slide;
@@ -3121,6 +3122,8 @@ impl Ctl {
                 click_at(&app, x, y);
             }
         }
+        // The runner reads `settings.json` as soon as the command is answered.
+        settings_writer::flush_within(settings_writer::CLOSE_WITHIN);
         self.cmd_done = id;
         self.sync();
     }
@@ -3194,6 +3197,10 @@ impl Ctl {
             s.stop();
         }
         self.close_terminal();
+        // The settings asked for reach the file before the process goes (never longer than the limit).
+        if !settings_writer::flush_within(settings_writer::CLOSE_WITHIN) {
+            log::warn!("quit: a settings save was not done in time (left)");
+        }
         self.shell.close_all();
         log::info!(
             "quit: the hand-off pipe stopped and the views closed in {:?}",
@@ -4798,6 +4805,7 @@ fn watch_session_end(
         // would mean waiting on the window's thread while Windows is ending the session; losing the last
         // event's visit is the smaller cost.
         db.flush(Duration::from_secs(2));
+        settings_writer::flush_within(settings_writer::CLOSE_WITHIN);
         log::info!("the Windows session ends: saved");
     });
     match watch {

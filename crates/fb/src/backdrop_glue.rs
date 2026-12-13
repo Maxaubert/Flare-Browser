@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::backdrop_prefs::{self, Backdrop, BackdropPrefs};
+use crate::settings_writer;
 use crate::still_cover::{self, Picture, Ready};
 use crate::{AppWindow, Ctl, shell, with_ctl};
 
@@ -87,11 +88,17 @@ impl Ctl {
             } else {
                 self.backdrop.prefs.search = b;
             }
-            self.backdrop.note =
-                backdrop_prefs::save(&self.backdrop.settings_file, &self.backdrop.prefs)
-                    .inspect_err(|e| log::warn!("the backgrounds' settings: {e}"))
-                    .err()
-                    .map(|e| format!("Not saved: {e}"));
+            self.backdrop.note = None;
+            let file = self.backdrop.settings_file.clone();
+            let prefs = self.backdrop.prefs;
+            settings_writer::later(
+                "the backgrounds' settings",
+                move || backdrop_prefs::save(&file, &prefs),
+                |c, e| {
+                    c.backdrop.note = Some(format!("Not saved: {e}"));
+                    c.sync();
+                },
+            );
         }
         // Only Blur and Both need the page's still under the quick bar (it is a window of its own over the page).
         self.shell

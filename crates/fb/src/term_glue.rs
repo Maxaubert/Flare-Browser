@@ -12,6 +12,7 @@ use slint::ComponentHandle;
 
 use crate::dock::{self, Dock, Place, Side};
 use crate::settings_file::{self, Settings};
+use crate::settings_writer;
 use crate::term::{Panel, PointerKind};
 use crate::{AppWindow, Ctl, TermWindow, with_ctl};
 use fb_term::mouse_report::{MouseButton, MouseMods};
@@ -223,18 +224,24 @@ impl Ctl {
 
     /// Writes the start choice and its command; a failure is said under "Start with".
     fn save_start(&mut self) {
-        self.term.start_note = self
-            .save_term_prefs()
-            .err()
-            .map(|e| format!("Not saved: {e}"));
+        self.term.start_note = None;
+        self.save_term_prefs(|c, e| {
+            c.term.start_note = Some(format!("Not saved: {e}"));
+            c.sync();
+        });
     }
 
-    fn save_term_prefs(&mut self) -> Result<(), String> {
+    /// The terminal's settings, written off the window's thread; `failed` is told why they were not.
+    fn save_term_prefs(&mut self, failed: impl FnOnce(&mut Ctl, String) + Send + 'static) {
         self.term.custom_unsaved = false;
         self.term.custom_save.stop();
-        crate::term_prefs::save(&self.term.settings_file, &self.term.prefs).inspect_err(|e| {
-            log::warn!("the terminal's settings: {e}");
-        })
+        let file = self.term.settings_file.clone();
+        let prefs = self.term.prefs.clone();
+        settings_writer::later(
+            "the terminal's settings",
+            move || crate::term_prefs::save(&file, &prefs),
+            failed,
+        );
     }
 
     /// The settings page's "Change" on the terminal's key (PR 28): the next key pressed in the window is the new
@@ -306,9 +313,10 @@ impl Ctl {
             ),
             false,
         ));
-        if let Err(e) = self.save_term_prefs() {
-            self.term.key_note = Some((format!("Not saved: {e}"), true));
-        }
+        self.save_term_prefs(|c, e| {
+            c.term.key_note = Some((format!("Not saved: {e}"), true));
+            c.sync();
+        });
     }
 
     /// Ctrl+`: the panel opens (made at the first open, with one tab), or hides.
@@ -568,10 +576,13 @@ impl Ctl {
             let w = w.clone_strong();
             self.save_detached_size(&w);
         }
-        let file = &self.term.settings_file;
-        if let Err(e) = settings_file::update(file, "terminal", self.term.dock.to_json()) {
-            log::warn!("the dock's settings: {e}");
-        }
+        let file = self.term.settings_file.clone();
+        let dock = self.term.dock.to_json();
+        settings_writer::later(
+            "the dock's settings",
+            move || settings_file::update(&file, "terminal", dock),
+            |_, _| {},
+        );
     }
 
     fn save_detached_size(&mut self, w: &TermWindow) {
@@ -982,7 +993,7 @@ impl Ctl {
         // The quick message bar's custom agent, if its last edit waits to be written.
         self.flush_custom_agent();
         if self.term.custom_unsaved {
-            let _ = self.save_term_prefs();
+            self.save_term_prefs(|_, _| {});
         }
         if self.term.settings_due.is_some() || self.term.window.is_some() {
             self.save_settings();

@@ -400,11 +400,20 @@ impl Host {
     /// A switch that could not be saved stays as the file says (the page shows that), so this run and the next agree.
     pub fn set_actions(&mut self, on: bool) {
         let file = self.profile.join(names::SETTINGS_FILE);
-        if let Err(e) = save_actions(&file, on) {
-            log::warn!("the helper's action switch was not saved: {e}");
-            self.actions = actions_allowed(&file);
-            return;
-        }
+        crate::settings_writer::later(
+            "the helper's action switch was not saved",
+            move || save_actions(&file, on),
+            |c, _| {
+                let file = c.helper.profile.join(names::SETTINGS_FILE);
+                c.helper.actions_are(actions_allowed(&file));
+                c.sync();
+            },
+        );
+        self.actions_are(on);
+    }
+
+    /// The action switch is `on` from now: the files a `claude` reads at its start say so too.
+    fn actions_are(&mut self, on: bool) {
         self.actions = on;
         if self.server.is_some() {
             let written = std::env::current_exe()
@@ -497,13 +506,22 @@ impl Host {
     /// A switch that could not be saved stays as the file says.
     pub fn set_show_glow(&mut self, on: bool) {
         let file = self.profile.join(names::SETTINGS_FILE);
-        if let Err(e) = save_helper_switch(&file, "show_work", on) {
-            log::warn!("the glow's switch was not saved: {e}");
-            self.show_glow = glow_allowed(&file);
-        } else {
-            self.show_glow = on;
-        }
-        if !self.show_glow {
+        crate::settings_writer::later(
+            "the glow's switch was not saved",
+            move || save_helper_switch(&file, "show_work", on),
+            |c, _| {
+                let file = c.helper.profile.join(names::SETTINGS_FILE);
+                c.helper.glow_is(glow_allowed(&file));
+                c.glow_kick();
+                c.sync();
+            },
+        );
+        self.glow_is(on);
+    }
+
+    fn glow_is(&mut self, on: bool) {
+        self.show_glow = on;
+        if !on {
             self.glow.clear("off");
             self.pointer.hide();
             self.pointer_goes.clear();
@@ -1532,6 +1550,9 @@ mod tests {
         h.glow.turn_start(0.0);
         h.pointer.go(0.0, (1.0, 1.0), true, (0.0, 0.0), false);
         h.set_show_glow(false);
+        assert!(crate::settings_writer::flush_within(
+            crate::settings_writer::CLOSE_WITHIN
+        ));
         assert!(!h.show_glow && !glow_allowed(&f));
         assert!(
             !h.glow.visible() && !h.pointer.shown(),
