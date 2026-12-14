@@ -1123,7 +1123,9 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             open: root.omni-open;
-            covered: root.show-still;
+            // Once the still's cover is gone (`page-bare`): the cover is a window above this one, so a bar that
+            // began its entrance under it showed up part way grown when the cover went (a flicker).
+            covered: root.show-still && root.page-bare;
             backdrop: root.search-backdrop;
             rows: root.omni-open ? root.suggestions : [];
             dim-x: page.absolute-position.x;
