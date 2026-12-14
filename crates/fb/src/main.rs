@@ -32,6 +32,7 @@ mod helper;
 mod helper_cli;
 mod helper_host;
 mod library;
+mod omni_window;
 mod page_look;
 mod png_image;
 mod popup_frame;
@@ -312,7 +313,10 @@ fn window_attributes(
     };
     // The corner card (`card_glue`) and the quick bar's window (`quick_window`): shown without activation, no taskbar
     // button, born off every screen (each is made ahead of its first use and placed when it shows).
-    let attributes = if card_glue::take_card_next() || quick_window::take_quick_next() {
+    let attributes = if card_glue::take_card_next()
+        || quick_window::take_quick_next()
+        || omni_window::take_omni_next()
+    {
         attributes
             .with_active(false)
             .with_skip_taskbar(true)
@@ -507,9 +511,6 @@ const EXT_ICON_MAX: u64 = 1024 * 1024;
 const ADBLOCK_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 /// Room around the tooltip bubble that still counts as the bubble (its drop shadow, its 2 px entrance).
 const TIP_MARGIN: f32 = 12.0;
-/// How long the centered bar's fade-out takes before the live page comes back (its `Motion.d(140ms)`, and a frame).
-const OMNI_FADE: Duration = Duration::from_millis(160);
-
 /// How far a tooltip stands from what it belongs to, and the least it keeps from the window's edges.
 const TIP_GAP: f32 = 8.0;
 const TIP_EDGE: f32 = 6.0;
@@ -613,7 +614,8 @@ struct Ctl {
     /// The glow's model frames (shown or not).
     glow_frames: u64,
     /// The centered bar's fade-out (PR 13): its end brings the live page back.
-    omni_timer: slint::Timer,
+    /// The centered bar's own window over the live page (`omni_window`).
+    owin: omni_window::OmniWin,
     /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
     quick: quick_glue::QuickUi,
     /// The quick message key: its row on the settings page and the key Windows hands the window in front.
@@ -790,16 +792,11 @@ impl Ctl {
                                 );
                             }
                         }
-                        // The bar is made visible first, so its field can take the keys at once (it shows once the
-                        // page's still covers the page).
+                        // Hides the toolbar field's own list under the bar.
                         app.set_omni_open(true);
-                        if fresh {
-                            app.invoke_focus_omni();
-                        } else {
-                            // Open already (Ctrl+L again): its text and list stay, the text selected again.
-                            app.invoke_reselect_omni();
-                        }
                     }
+                    // The bar's window opens over the live page and takes the keys (`omni_window.rs`).
+                    self.open_omni_window(fresh);
                 }
                 UiAct::FocusPage => {
                     if let Some(app) = self.app.upgrade() {
@@ -1896,6 +1893,7 @@ impl Ctl {
         app.set_page_bare(self.cover.is_none());
         app.set_omni_open(v.omni);
         self.sync_quick_window();
+        self.sync_omni_window();
         self.stamp_bar();
         app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
         self.show_find_and_downloads(&app, &v);
@@ -2297,22 +2295,29 @@ impl Ctl {
                 app.get_ext_get_w(),
                 app.get_ext_get_h(),
             ],
-            omni_drawn: app.get_omni_drawn(),
-            omni_focused: app.get_omni_focused(),
-            omni_text: app.get_omni_text().to_string(),
-            omni_shown: app.get_omni_shown(),
-            omni_box: [
-                app.get_omni_x(),
-                app.get_omni_y(),
-                app.get_omni_w(),
-                app.get_omni_h(),
-            ],
-            omni_rows_y: app.get_omni_rows_y(),
             layout: layout_json(&app.get_layout_facts()),
             cmd_done: self.cmd_done,
         };
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
+        state["omni"]["window"] = self.omni_window_json();
+        // The old keys, from the bar's window (the e2e's scenarios read them).
+        let ow = state["omni"]["window"].clone();
+        state["omni"]["drawn"] = ow["shown"].clone();
+        // Focused once it is also on the screen (its keys go to it only then).
+        state["omni"]["focused"] = serde_json::json!(ow["focused"] == true && ow["shown"] == true);
+        state["omni"]["text"] = ow["text"].clone();
+        state["omni"]["shown"] = ow["t"].clone();
+        state["omni"]["box"] = ow["box"].clone();
+        // Window coordinates of the main window (the bar's own are from its top).
+        let top = ow["box"][1].as_f64().unwrap_or(0.0);
+        let at_top = |k: &str| serde_json::json!(top + ow[k].as_f64().unwrap_or(0.0));
+        state["omni"]["rows_y"] = at_top("rows_y");
+        state["layout"]["omni_bottom"] = at_top("list_bottom");
+        state["layout"]["omni_scrolls"] = ow["list_scrolls"].clone();
+        state["layout"]["omni_view_top"] = at_top("view_top");
+        state["layout"]["omni_view_h"] = ow["view_h"].clone();
+        state["layout"]["omni_scrolled"] = ow["scrolled"].clone();
         state["snapshot"] = self.snapshot.clone();
         // The still's covers (PR 15): when each showed and went (wall clock ms), why it went, ms from its show until
         // the view was seen hidden, and whether the view was seen shown at the show; a still with no cover is a
@@ -2430,13 +2435,9 @@ impl Ctl {
     /// One timer, started again by each close: a close, a reopen and a close within the fade leave only the last
     /// fade's end, so an earlier one cannot end the later fade early.
     fn omni_closed(&mut self, acts: Vec<UiAct>) {
-        if self.shell.omni() == shell::Omni::Closing {
-            self.omni_timer
-                .start(slint::TimerMode::SingleShot, OMNI_FADE, || {
-                    with_ctl(Ctl::omni_faded)
-                });
-        }
         self.apply(acts);
+        // The window leaves by its motion (or at once), and finishes the shell's bar when it is gone.
+        self.sync_omni_window();
     }
 
     /// The centered bar's fade is over. When another control took the keys during the fade (a click on the toolbar
@@ -2742,7 +2743,7 @@ impl Ctl {
             Cmd::TypeHere(text) => {
                 // Into the window that holds the keys: the quick bar's while it is open, the detached terminal's while
                 // it is out.
-                let target = match (self.quick_keys_window(), self.term.window.as_ref()) {
+                let target = match (self.keys_window(), self.term.window.as_ref()) {
                     (Some(q), _) => q,
                     (None, Some(w)) => w.window(),
                     (None, None) => app.window(),
@@ -2761,7 +2762,7 @@ impl Ctl {
                     "enter" => Key::Return,
                     _ => Key::Escape,
                 };
-                let target = match (self.quick_keys_window(), self.term.window.as_ref()) {
+                let target = match (self.keys_window(), self.term.window.as_ref()) {
                     (Some(q), _) => q,
                     (None, Some(w)) => w.window(),
                     (None, None) => app.window(),
@@ -2769,26 +2770,37 @@ impl Ctl {
                 key_event_in(target, slint::SharedString::from(k));
             }
             Cmd::ClickSuggestion(i) => {
-                // The centered bar's rows while it is open (PR 13), else the toolbar field's list.
-                let (x, y) = if app.get_omni_open() {
+                // The centered bar's rows while it is open (in its own window), else the toolbar field's list.
+                if let Some(w) = self.owin.window.as_ref().filter(|_| self.owin.shown) {
                     // A row sits under the section labels above it (the empty field's list).
                     let lead = self.shown.suggestions.get(i).map_or(0, |r| r.lead);
-                    (
-                        app.get_omni_x() + 60.0,
-                        app.get_omni_rows_y()
-                            + 44.0 * i as f32
-                            + app.get_omni_head_h() * lead as f32
-                            + 22.0,
-                    )
+                    let (x, y) = (
+                        60.0,
+                        w.get_rows_y() + 44.0 * i as f32 + w.get_head_h() * lead as f32 + 22.0,
+                    );
+                    let position = slint::LogicalPosition::new(x, y);
+                    let button = slint::platform::PointerEventButton::Left;
+                    use slint::platform::WindowEvent;
+                    w.window()
+                        .dispatch_event(WindowEvent::PointerMoved { position });
+                    w.window()
+                        .dispatch_event(WindowEvent::PointerPressed { position, button });
+                    w.window()
+                        .dispatch_event(WindowEvent::PointerReleased { position, button });
                 } else {
-                    (
+                    click_at(
+                        &app,
                         app.get_suggest_x() + 40.0,
                         app.get_suggest_y() + 4.0 + 34.0 * i as f32 + 17.0,
-                    )
-                };
-                click_at(&app, x, y);
+                    );
+                }
             }
             Cmd::ClickAddress => {
+                // A click on the toolbar field takes the keys from the bar's window: the bar closes, as the window's
+                // own loss of the keys does for a real click (the e2e's windows never get the system's focus).
+                if self.shell.omni() == shell::Omni::Open {
+                    self.omni_blurred();
+                }
                 click_at(
                     &app,
                     app.get_field_x() + app.get_field_w().min(200.0) / 2.0,
@@ -3104,11 +3116,7 @@ impl Ctl {
             }
             Cmd::Chord { key, detached } => {
                 // The quick bar's window has the keys while it is open: its own key closes it from there.
-                let target = match (
-                    detached,
-                    self.term.window.as_ref(),
-                    self.quick_keys_window(),
-                ) {
+                let target = match (detached, self.term.window.as_ref(), self.keys_window()) {
                     (true, Some(w), _) => w.window(),
                     (_, _, Some(q)) => q,
                     _ => app.window(),
@@ -3187,6 +3195,10 @@ impl Ctl {
                         fb_win::page_key::release(&p);
                     });
                 }
+            }
+            Cmd::ClickPage if self.shell.omni() == shell::Omni::Open => {
+                // The centered bar is a window of its own over the page, with a dim window that takes the click.
+                self.omni_close_outside();
             }
             Cmd::ClickPage if self.shell.quick() == shell::Omni::Open => {
                 // The quick bar is a window of its own over the page: a click on the page reaches the page's view (a
@@ -4772,7 +4784,7 @@ fn start(
         glow_timer: slint::Timer::default(),
         glow_failed: false,
         glow_frames: 0,
-        omni_timer: slint::Timer::default(),
+        owin: omni_window::OmniWin::new(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
         card: card_glue::CardUi::new(),
@@ -4958,6 +4970,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.card_tick();
                 // The quick bar's window, made ahead.
                 c.quick_win_tick();
+                c.omni_window_tick();
                 c.quick_dot_tick();
                 c.stamp_bar();
                 if c.shell.tick(Instant::now()) {

@@ -139,6 +139,11 @@ export component OmniBar inherits Rectangle {
     // The bar is open (false while it fades out), and the page is covered by its still (it may show now).
     in property <bool> open;
     in property <bool> covered;
+    // Drawn in a window of its own (`OmniWindow`): the window is the bar (no dim, shadow or entrance here: the app moves and
+    // fades the window), and `room` is the list's room (the app knows the main window's height).
+    in property <bool> windowed: false;
+    in property <length> room: 0px;
+    callback chord(string, bool, bool, bool, bool) -> bool;
     in property <[SuggestRow]> rows;
     in-out property <string> text;
     // The page area (window coordinates): it dims behind the bar.
@@ -183,6 +188,8 @@ export component OmniBar inherits Rectangle {
         input.focus();
         input.select-all();
     }
+    // The list back at its top (new rows with none selected).
+    public function to-top() { rows-view.content-y = 0px; }
 
     changed open => {
         if (!root.open && input.has-focus) {
@@ -191,15 +198,15 @@ export component OmniBar inherits Rectangle {
     }
 
     // 0: gone, 1: fully shown. It heads for 1 once the page's still covers the page, and back to 0 on close.
-    property <float> grow: root.open && root.covered ? 1 : 0;
+    property <float> grow: root.windowed ? 1 : root.open && root.covered ? 1 : 0;
     animate grow { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
     // Made always (its field keeps the keys from the first moment), drawn only while open or fading.
-    visible: root.open || root.grow > 0.001;
+    visible: root.windowed || root.open || root.grow > 0.001;
 
     // A click on the dimmed page area outside the bar closes it. The window's chrome (the title row and its buttons,
     // the sidebar, the terminal) stays outside it and takes its own clicks. Only while the bar shows: a bar that
     // fades out (or is not drawn yet) takes no clicks from the window under it.
-    TouchArea {
+    if !root.windowed: TouchArea {
         x: root.dim-x;
         y: root.dim-y;
         width: root.dim-w;
@@ -213,7 +220,7 @@ export component OmniBar inherits Rectangle {
     }
     // The page area dims a little behind the bar: Dim and Both of the settings page's "Search bar background" (Blur
     // is the still itself, blurred by the window before it shows; Off draws nothing).
-    Rectangle {
+    if !root.windowed: Rectangle {
         x: root.dim-x;
         y: root.dim-y;
         width: root.dim-w;
@@ -227,7 +234,7 @@ export component OmniBar inherits Rectangle {
     // The section labels push the rows down: the last row counts them all.
     property <int> heads: root.rows.length > 0 ? root.rows[root.rows.length - 1].lead : 0;
     property <length> rows-h: root.rows.length * OmniLook.row-h + root.heads * OmniLook.head-h;
-    property <length> rows-room: max(OmniLook.row-h, root.height - OmniLook.bottom-gap - root.rest-y - OmniLook.input-h - Px.hair() - OmniLook.pad * 2);
+    property <length> rows-room: root.windowed ? max(OmniLook.row-h, root.room) : max(OmniLook.row-h, root.height - OmniLook.bottom-gap - root.rest-y - OmniLook.input-h - Px.hair() - OmniLook.pad * 2);
     property <length> rows-shown-h: min(root.rows-h, root.rows-room);
     property <length> list-h: root.rows.length > 0 ? Px.hair() + OmniLook.pad * 2 + root.rows-shown-h : 0px;
     // The list's foot and whether it scrolls, for the e2e's layout check.
@@ -262,7 +269,7 @@ export component OmniBar inherits Rectangle {
     out property <length> rest-y: Px.snap(max(Theme.bar-height + 32px, min(root.height * OmniLook.top-share, root.height - OmniLook.bottom-gap - root.full-h)));
     // The soft shadow under the bar, drawn as layers (the software renderer draws no blur): each a little wider and
     // lower, fainter as it spreads.
-    for layer[i] in [
+    for layer[i] in root.windowed ? [] : [
         { grow: 1px, drop: 2px, alpha: 0.07 },
         { grow: 2px, drop: 4px, alpha: 0.05 },
         { grow: 4px, drop: 6px, alpha: 0.04 },
@@ -279,18 +286,18 @@ export component OmniBar inherits Rectangle {
     }
     // A slight grow on the way in: from 96 % of its width and 10 px higher.
     panel := Rectangle {
-        width: Px.snap(root.full-w * (0.96 + 0.04 * root.grow));
+        width: root.windowed ? root.width : Px.snap(root.full-w * (0.96 + 0.04 * root.grow));
         height: OmniLook.input-h + root.list-h;
-        x: Px.snap((root.width - self.width) / 2);
-        y: Px.snap(root.rest-y - 10px * (1 - root.grow));
+        x: root.windowed ? 0px : Px.snap((root.width - self.width) / 2);
+        y: root.windowed ? 0px : Px.snap(root.rest-y - 10px * (1 - root.grow));
         opacity: root.grow;
         border-radius: 14px;
         background: Theme.side-flat;
         border-width: Px.hair();
         border-color: Theme.text.with-alpha(0.10);
-        drop-shadow-offset-y: 16px;
-        drop-shadow-blur: 44px;
-        drop-shadow-color: #000000b0;
+        drop-shadow-offset-y: root.windowed ? 0px : 16px;
+        drop-shadow-blur: root.windowed ? 0px : 44px;
+        drop-shadow-color: root.windowed ? transparent : #000000b0;
         clip: true;
         // Clicks on the bar stay on it.
         TouchArea {
@@ -336,6 +343,10 @@ export component OmniBar inherits Rectangle {
                 }
                 if (event.text == Key.DownArrow) {
                     root.move(1);
+                    return accept;
+                }
+                // The app's chords from the window's field (Ctrl+L again, Ctrl+T, ...): the main window's own handler.
+                if (root.windowed && event.modifiers.control && root.chord(event.text, true, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
                     return accept;
                 }
                 reject
@@ -422,5 +433,61 @@ export component OmniBar inherits Rectangle {
                 }
             }
         }
+    }
+}
+
+// The centered bar in a window of its own over the live page (`omni_window.rs`): no still, no cover. The app places it,
+// sizes it to the bar (`box-changed`) and fades it in and out; the list's rows come from the app.
+export component OmniWindow inherits Window {
+    title: "Flare Browser search";
+    no-frame: true;
+    // Transparent: the app takes the window's snapshot (rounded corners and all) and puts it on a layered window.
+    background: transparent;
+    default-font-family: Theme.font-ui;
+    in property <bool> open;
+    in property <[SuggestRow]> rows;
+    in property <length> room;
+    in-out property <string> text <=> bar.text;
+    out property <bool> focused: bar.input-has-focus;
+    out property <length> box-w: bar.box-w;
+    out property <length> box-h: bar.box-h;
+    out property <length> rows-y: bar.rows-y;
+    out property <length> head-h: bar.head-h;
+    out property <length> list-bottom: bar.list-bottom;
+    out property <bool> list-scrolls: bar.list-scrolls;
+    out property <length> view-top: bar.view-top;
+    out property <length> view-h: bar.view-h;
+    out property <length> view-scrolled: bar.view-scrolled;
+    callback submit(string);
+    callback escape();
+    callback typed(string);
+    callback move(int);
+    callback picked(int);
+    callback blurred();
+    callback chord(string, bool, bool, bool, bool) -> bool;
+    // The bar's height changed (its list grew or shrank): the app sizes the window.
+    callback box-changed(length);
+    public function show(url: string) { bar.show(url); }
+    public function reselect() { bar.reselect(); }
+    public function to-top() { bar.to-top(); }
+    property <length> bar-h: bar.box-h;
+    changed bar-h => { root.box-changed(root.bar-h); }
+    bar := OmniBar {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        windowed: true;
+        open: root.open;
+        covered: true;
+        rows: root.rows;
+        room: root.room;
+        submit(t) => { root.submit(t); }
+        escape => { root.escape(); }
+        typed(t) => { root.typed(t); }
+        move(d) => { root.move(d); }
+        picked(i) => { root.picked(i); }
+        blurred => { root.blurred(); }
+        chord(t, c, s, a, r) => { return root.chord(t, c, s, a, r); }
     }
 }

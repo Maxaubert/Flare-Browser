@@ -93,29 +93,13 @@ pub fn face_look(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-fn omni_shown(s: &Value) -> bool {
-    let o = &s["omni"];
-    o["state"] == "open"
-        && o["drawn"] == true
-        && s["overlay"]["phase"] == "still"
-        && s["overlay"]["still_shown"] == true
-        && o["shown"].as_f64().unwrap_or(0.0) >= 0.999
-}
-
 fn made(s: &Value) -> u64 {
     s["still_blur"]["made"].as_u64().unwrap_or(0)
 }
 
-fn last_hide(s: &Value) -> String {
-    s["overlay"]["hides"]
-        .as_array()
-        .and_then(|h| h.last())
-        .and_then(|h| h[1].as_str())
-        .unwrap_or_default()
-        .to_string()
-}
-
-/// `backdrop-blur`.
+/// `backdrop-blur`: the settings are read and saved. The centered bar (Ctrl+L) is a window of its own over the live
+/// page (docs/omni-window.md): its Blur and Both take no still, so it dims the page as Dim does (the quick bar's Blur
+/// is checked by `quick-blur`).
 pub fn backdrop_blur(ctx: &Ctx) -> Result<(), String> {
     let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
         std::fs::write(
@@ -135,33 +119,21 @@ pub fn backdrop_blur(ctx: &Ctx) -> Result<(), String> {
     )?;
     check(made(&s) == 0, "no blur before a bar opens", &s)?;
     run.key("ctrl+l")?;
-    // The parked window draws (and so runs the bar's entrance) only for a shot: the shot waits for that.
-    run.wait_for("the bar over the blurred still", WAIT, |s| {
+    let s = run.wait_for("the bar over the live page", WAIT, |s| {
         s["omni"]["state"] == "open"
-            && s["overlay"]["phase"] == "still"
-            && made(s) == 1
-            && s["still_blur"]["wanted"] == true
+            && s["overlay"]["phase"] == "live"
+            && s["omni"]["window"]["shown"] == true
     })?;
-    let s = shot_until(ctx, &mut run, "backdrop-blur", omni_shown)?;
     check(
-        last_hide(&s) == "covered",
-        &format!(
-            "the blurred still's cover went over the page before the view hid ({})",
-            s["overlay"]["hides"]
-        ),
+        made(&s) == 0 && s["omni"]["window"]["dims"] == true,
+        "Blur makes no still for the centered bar: it dims the page",
         &s,
     )?;
-    check(made(&s) == 1, "one blur for one still", &s)?;
     run.cmd(json!({"do": "press", "key": "escape"}))?;
-    let s = run.wait_for("the bar closed, the page live", WAIT, |s| {
+    run.wait_for("the bar closed, the page live", WAIT, |s| {
         s["omni"]["state"] == "closed" && s["overlay"]["phase"] == "live"
     })?;
-    check(
-        s["still_blur"]["wanted"] == false,
-        "no blur wanted once closed",
-        &s,
-    )?;
-    // Back to Dim on the settings card: saved, and the next open makes no blur.
+    // Back to Dim on the settings card: saved.
     let s = run.cmd(json!({"do": "backdrop", "row": "search", "index": 1}))?;
     check(
         s["settings"]["backdrop"]["search"] == 1 && s["settings"]["backdrop"]["note"] == "",
@@ -176,16 +148,18 @@ pub fn backdrop_blur(ctx: &Ctx) -> Result<(), String> {
         &format!("Dim is saved ({saved})"),
         &s,
     )?;
-    run.key("ctrl+l")?;
-    run.wait_for("the bar over the dimmed still", WAIT, |s| {
-        s["omni"]["state"] == "open" && s["overlay"]["phase"] == "still"
-    })?;
-    let s = shot_until(ctx, &mut run, "backdrop-dim", omni_shown)?;
+    // Off: the bar dims nothing.
+    let s = run.cmd(json!({"do": "backdrop", "row": "search", "index": 0}))?;
     check(
-        made(&s) == 1 && s["still_blur"]["wanted"] == false,
-        "no blur for Dim",
+        s["settings"]["backdrop"]["search"] == 0,
+        "Off is picked",
         &s,
     )?;
+    run.key("ctrl+l")?;
+    let s = run.wait_for("the bar over the live page, no dim", WAIT, |s| {
+        s["omni"]["state"] == "open" && s["omni"]["window"]["shown"] == true
+    })?;
+    check(s["omni"]["window"]["dims"] == false, "Off dims nothing", &s)?;
     run.cmd(json!({"do": "press", "key": "escape"}))?;
     let s = run.wait_for("the bar closed again", WAIT, |s| {
         s["omni"]["state"] == "closed" && s["overlay"]["phase"] == "live"

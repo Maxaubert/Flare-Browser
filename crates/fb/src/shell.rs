@@ -1888,10 +1888,11 @@ impl Shell {
 
     /// An overlay other than the added bubble is open.
     fn other_overlay_open(&self) -> bool {
-        self.omni != Omni::Closed
-            || self.quick_covers()
+        // The centered bar is a window of its own over the live page (`omni_window.rs`): it covers nothing, and the list
+        // it shows is its own, not the toolbar field's.
+        self.quick_covers()
             || self.menu.is_some()
-            || self.lib.suggesting()
+            || (self.lib.suggesting() && self.omni == Omni::Closed)
             || self.exts.dialog_open()
             || self.bookmark_menu.is_some()
             || self.tool_menu.is_some()
@@ -5504,7 +5505,10 @@ mod tests {
         assert!(!v.can_back && !v.can_forward && !v.loading && !v.can_star);
         assert!(!v.show_still, "nothing to cover: the page tab has no view");
         s.open_omni();
-        assert!(s.view().show_still, "the centered bar may show at once");
+        assert!(
+            !s.view().show_still,
+            "the centered bar is a window of its own: no still"
+        );
         assert_eq!(s.phase(), Phase::Live);
         s.close_omni(false);
         assert_eq!(s.phase(), Phase::Live);
@@ -5760,32 +5764,32 @@ mod tests {
     // ---- the centered address bar (PR 13) ----
 
     #[test]
-    fn ctrl_l_opens_the_centered_bar_over_the_still_and_its_fade_ends_live() {
+    fn ctrl_l_opens_the_centered_bar_over_the_live_page_and_its_fade_ends_with_the_keys_back() {
         let (mut s, fake, seen) = three();
         assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::FocusOmni]);
         assert!(s.view().omni);
         assert_eq!(s.omni(), Omni::Open);
-        // The page is covered by its still before the bar shows (the view is a window above the bar).
-        assert!(matches!(s.phase(), Phase::Capturing(_)));
+        // The bar is a window of its own over the page (`omni_window.rs`): no still, the view stays shown.
+        assert_eq!(s.phase(), Phase::Live);
         drain(&mut s, &seen);
-        assert_eq!(s.phase(), Phase::Still);
-        assert!(s.view().show_still && !visible(&fake, "t3"));
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(!s.view().show_still && visible(&fake, "t3"));
         // Ctrl+L again: it stays open, its text selected again.
         assert_eq!(s.on_key(&ctrl(vk::L), false), [UiAct::SelectOmni]);
         assert_eq!(s.omni(), Omni::Open);
-        // Escape: it fades out over the still, the page still hidden...
+        // Escape: it fades out (its window's motion), the page live all the while...
         assert!(s.close_omni(true).is_empty());
         assert_eq!(s.omni(), Omni::Closing);
         assert!(!s.view().omni);
-        assert_eq!(s.phase(), Phase::Still);
-        assert!(!visible(&fake, "t3"));
-        // ...and at the fade's end the page is live and takes the keys.
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3"));
+        // ...and at the fade's end the page takes the keys.
         assert_eq!(s.finish_omni(), [UiAct::FocusPage]);
         assert_eq!(s.omni(), Omni::Closed);
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t3") && !s.view().show_still);
         assert!(s.finish_omni().is_empty());
-        // With no fade (Windows' animations off) the page comes back at once.
+        // With no fade (Windows' animations off) the keys come back at once.
         s.open_omni();
         drain(&mut s, &seen);
         assert_eq!(s.close_omni(false), [UiAct::FocusPage]);
@@ -5907,6 +5911,7 @@ mod tests {
         // Ctrl+Space from the centered bar: the same the other way.
         assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
         assert_eq!((s.quick(), s.omni()), (Omni::Open, Omni::Closed));
+        drain(&mut s, &seen);
         assert_eq!(s.phase(), Phase::Still);
         // Another chord closes the quick bar at once; the chord's own result shows.
         assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
@@ -5941,7 +5946,8 @@ mod tests {
     fn the_view_hides_only_once_the_window_has_the_still_covered() {
         let (mut s, fake, seen) = three();
         fake.state.borrow_mut().still = Some(vec![9, 9]);
-        s.on_key(&ctrl(vk::L), false);
+        s.set_quick_still(true);
+        s.open_quick();
         drain_events(&mut s, &seen);
         // The still arrived: the window has it ready, the view still on top (hidden at once, the first open showed
         // the bare area until the still's first frame).
@@ -5965,10 +5971,11 @@ mod tests {
     fn the_bar_closed_before_the_stills_frame_leaves_the_page_live() {
         let (mut s, fake, seen) = three();
         fake.state.borrow_mut().still = Some(vec![9, 9]);
-        s.on_key(&ctrl(vk::L), false);
+        s.set_quick_still(true);
+        s.open_quick();
         drain_events(&mut s, &seen);
         let t = s.covering().expect("covering");
-        assert_eq!(s.close_omni(false), [UiAct::FocusPage]);
+        s.close_quick(false);
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t3") && !s.view().show_still);
         // The window's late turn hides nothing.
@@ -5980,7 +5987,8 @@ mod tests {
     fn a_stills_frame_that_never_comes_hides_the_view_after_its_time_out() {
         let (mut s, fake, seen) = three();
         fake.state.borrow_mut().still = Some(vec![9, 9]);
-        s.on_key(&ctrl(vk::L), false);
+        s.set_quick_still(true);
+        s.open_quick();
         drain_events(&mut s, &seen);
         assert!(s.covering().is_some());
         let now = Instant::now();
@@ -6000,7 +6008,8 @@ mod tests {
     fn a_still_being_blurred_keeps_the_view_up_for_the_wait_asked() {
         let (mut s, fake, seen) = three();
         fake.state.borrow_mut().still = Some(vec![9, 9]);
-        s.on_key(&ctrl(vk::L), false);
+        s.set_quick_still(true);
+        s.open_quick();
         drain_events(&mut s, &seen);
         let t = s.covering().expect("covering");
         // An older token asks for nothing.
@@ -6013,8 +6022,9 @@ mod tests {
         assert!(s.hide_behind_still(t, true));
         assert!(!visible(&fake, "t3"));
         // The next still waits the usual time again.
-        assert_eq!(s.close_omni(false), [UiAct::FocusPage]);
-        s.on_key(&ctrl(vk::L), false);
+        s.close_quick(false);
+        s.set_quick_still(true);
+        s.open_quick();
         drain_events(&mut s, &seen);
         assert!(s.covering().is_some());
         assert!(s.tick(Instant::now() + Duration::from_millis(COVER_TIMEOUT_MS)));
@@ -6025,7 +6035,8 @@ mod tests {
     fn a_still_being_blurred_hides_the_view_when_its_wait_ends() {
         let (mut s, fake, seen) = three();
         fake.state.borrow_mut().still = Some(vec![9, 9]);
-        s.on_key(&ctrl(vk::L), false);
+        s.set_quick_still(true);
+        s.open_quick();
         drain_events(&mut s, &seen);
         let t = s.covering().expect("covering");
         s.cover_wait(t, Duration::from_millis(900));
@@ -6038,10 +6049,11 @@ mod tests {
     fn another_tab_in_front_while_the_still_is_drawn_starts_over() {
         let (mut s, fake, seen) = three();
         fake.state.borrow_mut().still = Some(vec![9, 9]);
-        s.on_key(&ctrl(vk::L), false);
+        s.set_quick_still(true);
+        s.open_quick();
         drain_events(&mut s, &seen);
         let t = s.covering().expect("covering");
-        s.close_omni(false);
+        s.close_quick(false);
         s.pick("t1");
         drain(&mut s, &seen);
         assert!(!s.hide_behind_still(t, true));
@@ -6111,8 +6123,8 @@ mod tests {
         assert_eq!(s.open_omni(), [UiAct::FocusOmni]);
         assert!(s.finish_omni().is_empty());
         assert_eq!(s.omni(), Omni::Open);
-        assert_eq!(s.phase(), Phase::Still);
-        assert!(!visible(&fake, "t3"));
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3"));
     }
 
     #[test]

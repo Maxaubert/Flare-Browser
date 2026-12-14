@@ -45,3 +45,20 @@ Gates for each PR: the gates of build rule 11 (em-dash, identity, fmt, clippy, n
 - Windows refuses `UpdateLayeredWindow` on winit's own window (error 87, noted in `quick_window.rs`); the quick bar's two-window solution is reused as is.
 - The list can change size while typing; the quick bar's pill grows the same way, so the snapshot's size follows the list.
 - A click on the page while the bar is open must close it, never reach the page: the quick bar's click-outside path.
+
+## What was built (2026-12-14)
+
+- One PR, not three: the window code is its own small module (`omni_window.rs`), so the quick bar's window code was not
+  shared out (PR A dropped). The old in-window bar was removed in the same PR (A and C).
+- The bar's Slint window holds the keys at alpha 1 and is not seen. What is seen is its snapshot on a layered window
+  (the quick bar's method): the software renderer leaves holes in a faded or resized layered window. The entrance is
+  the old look (96 % width, 10 px higher, fading in) over 200 ms, stepped by the app each 16 ms; the clock starts after
+  the first frame is drawn, so a slow first frame cannot eat the motion.
+- Measured headless: the first open shows the bar in about 70 ms (the window is made on the spot), later opens in
+  about 4 ms, against about 490 ms before on Max's 4K screen. Entrances take 12 to 13 steps.
+- Blur and Both of "Search bar background" dim the page like Dim (Blur needs the page's still). Open, if wanted: the quick
+  bar's still-under-the-bar path for the search bar too.
+- No soft shadow (the snapshot could carry one: a later polish).
+- A Ctrl+L in the first second, before the window has its handle, waits for it (`pending`) instead of doing nothing.
+- e2e: `omni-window` replaces `omni-first-open` and `omni-cover` (no still, no cover); `omni-bar`, `omni-recents`,
+  `layout-small`, `tabs-nav` and `backdrop-blur` follow the new design.
