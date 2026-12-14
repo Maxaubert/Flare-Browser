@@ -92,6 +92,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan for `shell.rs`, `main.rs`, `url.rs`:
   `docs/arch-split-plan.md` (waits for Max).
+- `tools/import-browser` (PR 5): reads Zen and Chrome profiles from copies and writes the `--import-file` JSON ([README](tools/import-browser/README.md)); counts mode first, Chrome v20 (app-bound) cookies are counted and never copied, no value is ever printed. Not in the app or installer.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).

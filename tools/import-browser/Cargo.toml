@@ -1,0 +1,23 @@
+[package]
+name = "import-browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Reads Zen and Chrome profiles (from copies) and writes the --import-file JSON for Flare Browser"
+
+[[bin]]
+name = "import-browser"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true

@@ -14,6 +14,7 @@ members = [
     "crates/fb-win",
     "crates/fb-web",
     "tools/e2e",
+    "tools/import-browser",
     "tools/ram",
 ]
 
