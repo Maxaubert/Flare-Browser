@@ -116,6 +116,10 @@ fn cookies(c: &Connection, ex: &mut Export, st: &mut Stats) {
             st.partitioned += 1;
             continue;
         }
+        if !origin.is_empty() {
+            st.other_context += 1;
+            continue;
+        }
         // Firefox writes seconds; an old or odd file may hold milliseconds.
         let s = if expiry > 100_000_000_000 {
             expiry / 1000
@@ -170,7 +174,8 @@ fn bookmarks(c: &Connection, ex: &mut Export) {
     let Ok(mut q) = c.prepare(
         "SELECT p.url, COALESCE(b.title, p.title, ''), COALESCE(f.title, ''), COALESCE(f.parent, 0), f.guid \
          FROM moz_bookmarks b JOIN moz_places p ON p.id = b.fk LEFT JOIN moz_bookmarks f ON f.id = b.parent \
-         WHERE b.type = 1",
+         LEFT JOIN moz_bookmarks pf ON pf.id = f.parent \
+         WHERE b.type = 1 AND COALESCE(pf.guid, '') <> 'tags________'",
     ) else {
         return;
     };
@@ -210,7 +215,8 @@ mod tests {
              INSERT INTO moz_cookies VALUES (1,'','sid','v1','.example.com','/',1900000000,1,1,1);
              INSERT INTO moz_cookies VALUES (2,'','pref','v2','example.org','/a',1900000000000,0,0,0);
              INSERT INTO moz_cookies VALUES (3,'^partitionKey=%28https%2Cx.com%29','p','v3','.t.com','/',1900000000,1,0,0);
-             INSERT INTO moz_cookies VALUES (4,'','sess','v4','s.com','/',0,0,0,2);",
+             INSERT INTO moz_cookies VALUES (4,'','sess','v4','s.com','/',0,0,0,2);
+             INSERT INTO moz_cookies VALUES (5,'^userContextId=2','sid','v5','.example.com','/',1900000000,1,1,1);",
         )
         .unwrap();
         let p = Connection::open(dir.join("places.sqlite")).unwrap();
@@ -228,7 +234,10 @@ mod tests {
              INSERT INTO moz_bookmarks VALUES (4,1,1,3,'A mark','g1');
              INSERT INTO moz_bookmarks VALUES (5,1,4,2,'B mark','g2');
              INSERT INTO moz_bookmarks VALUES (6,1,5,2,'File','g3');
-             INSERT INTO moz_bookmarks VALUES (7,1,2,2,'Query','g4');",
+             INSERT INTO moz_bookmarks VALUES (7,1,2,2,'Query','g4');
+             INSERT INTO moz_bookmarks VALUES (8,2,NULL,1,'','tags________');
+             INSERT INTO moz_bookmarks VALUES (9,2,NULL,8,'mytag','tagfolder123');
+             INSERT INTO moz_bookmarks VALUES (10,1,4,9,'','g5');",
         )
         .unwrap();
     }
@@ -238,8 +247,12 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         fixture(d.path());
         let (ex, st) = read(d.path()).unwrap();
-        assert_eq!(st.cookie_rows, 4);
+        assert_eq!(st.cookie_rows, 5);
         assert_eq!(st.partitioned, 1);
+        assert_eq!(
+            st.other_context, 1,
+            "a container's cookie is not the normal one"
+        );
         assert_eq!(ex.cookies.len(), 3);
         assert_eq!(ex.cookies[0].expires, Some(1_900_000_000));
         assert_eq!(ex.cookies[0].same_site, "lax");
@@ -276,7 +289,7 @@ mod tests {
         let before = std::fs::read(p.join("cookies.sqlite")).unwrap();
         let l = list(root.path());
         assert_eq!(l.len(), 1);
-        assert_eq!((l[0].name.as_str(), l[0].cookies), ("abc.Default", Some(4)));
+        assert_eq!((l[0].name.as_str(), l[0].cookies), ("abc.Default", Some(5)));
         assert_eq!(std::fs::read(p.join("cookies.sqlite")).unwrap(), before);
     }
 

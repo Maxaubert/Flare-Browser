@@ -160,6 +160,8 @@ fn read(
 /// can read; the app deletes it after the import.
 fn write_out(path: &Path, ex: &model::Export) -> Result<(), String> {
     use std::io::Write;
+    // Built before the file exists, so a failure here leaves nothing behind.
+    let json = serde_json::to_vec(ex).map_err(|e| e.to_string())?;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -170,8 +172,14 @@ fn write_out(path: &Path, ex: &model::Export) -> Result<(), String> {
                 e.kind()
             )
         })?;
-    let json = serde_json::to_vec(ex).map_err(|e| e.to_string())?;
-    f.write_all(&json).map_err(|e| e.to_string())
+    // The file holds cookie values: a write that fails part way must not leave the part on the disk.
+    let done = f.write_all(&json).and_then(|()| f.sync_all());
+    drop(f);
+    if let Err(e) = done {
+        let _ = std::fs::remove_file(path);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 fn main() {

@@ -61,6 +61,9 @@ pub struct Stats {
     pub unreadable: usize,
     /// Firefox cookies partitioned by the top site: not copied.
     pub partitioned: usize,
+    /// Firefox cookies of a container or private window (origin attributes): not copied, so they cannot replace a
+    /// cookie of the same name from the normal context.
+    pub other_context: usize,
     /// Notes in plain words (a locked file, a missing file).
     pub notes: Vec<String>,
 }
@@ -109,6 +112,12 @@ pub fn counts_text(e: &Export, s: &Stats) -> String {
     }
     if s.partitioned > 0 {
         o += &format!("{} partitioned cookies not copied\n", s.partitioned);
+    }
+    if s.other_context > 0 {
+        o += &format!(
+            "{} container cookies not copied (they are not the normal profile's)\n",
+            s.other_context
+        );
     }
     o += &format!("history rows: {}\n", e.history.len());
     o += &format!("bookmarks: {}\n", e.bookmarks.len());

@@ -146,10 +146,20 @@ fn same_site(n: i64) -> &'static str {
 }
 
 fn cookies(c: &Connection, key: Option<&Gcm>, ex: &mut Export, st: &mut Stats) {
-    let Ok(mut q) = c.prepare(
-        "SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite, has_expires \
-         FROM cookies",
-    ) else {
+    // A cookie partitioned by its top site (CHIPS) belongs to that one site: it is never copied as a plain cookie.
+    let partition = if c
+        .prepare("SELECT top_frame_site_key FROM cookies LIMIT 0")
+        .is_ok()
+    {
+        "COALESCE(top_frame_site_key, '')"
+    } else {
+        "''"
+    };
+    let sql = format!(
+        "SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite, has_expires, {partition} \
+         FROM cookies"
+    );
+    let Ok(mut q) = c.prepare(&sql) else {
         st.notes.push("the cookie file has no cookies table".into());
         return;
     };
@@ -165,12 +175,17 @@ fn cookies(c: &Connection, key: Option<&Gcm>, ex: &mut Export, st: &mut Stats) {
             r.get::<_, i64>(7)? != 0,
             r.get::<_, i64>(8)?,
             r.get::<_, i64>(9)? != 0,
+            r.get::<_, String>(10)?,
         ))
     }) else {
         return;
     };
-    for (host, name, plain, enc, path, exp, secure, http_only, ss, has_exp) in rows.flatten() {
+    for (host, name, plain, enc, path, exp, secure, http_only, ss, has_exp, top) in rows.flatten() {
         st.cookie_rows += 1;
+        if !top.is_empty() {
+            st.partitioned += 1;
+            continue;
+        }
         let value = if enc.is_empty() {
             Some(plain)
         } else if enc.starts_with(b"v20") {
@@ -478,6 +493,32 @@ mod tests {
             .map(|b| (b.url.as_str(), b.folder.as_str()))
             .collect();
         assert_eq!(b, [("https://top.com/", ""), ("https://in.com/", "Dev")]);
+    }
+
+    #[test]
+    fn a_cookie_partitioned_by_its_top_site_is_not_copied() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, \
+             is_secure INTEGER, is_httponly INTEGER, samesite INTEGER, has_expires INTEGER, top_frame_site_key TEXT);
+             INSERT INTO cookies VALUES ('a.com','n','v1',x'','/',0,0,0,-1,0,'');
+             INSERT INTO cookies VALUES ('b.com','n','v2',x'','/',0,0,0,-1,0,'https://top.com');",
+        )
+        .unwrap();
+        let mut ex = Export {
+            version: 1,
+            source: "chrome",
+            cookies: vec![],
+            bookmarks: vec![],
+            history: vec![],
+        };
+        let mut st = Stats::default();
+        cookies(&c, None, &mut ex, &mut st);
+        assert_eq!(
+            (ex.cookies.len(), st.partitioned, st.cookie_rows),
+            (1, 1, 2)
+        );
+        assert_eq!(ex.cookies[0].host, "a.com");
     }
 
     #[test]
