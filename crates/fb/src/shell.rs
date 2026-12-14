@@ -1398,6 +1398,11 @@ impl Shell {
         &self.downloads
     }
 
+    /// The person looked at the downloads (the popup is open): the button's check mark goes.
+    pub fn downloads_seen(&mut self) {
+        self.downloads.note_seen();
+    }
+
     /// Changes whenever what [`Shell::records`] gives changes.
     pub fn records_key(&self) -> (u64, Option<i64>) {
         (self.lib.generation(), self.bookmark_menu)

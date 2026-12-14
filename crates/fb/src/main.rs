@@ -23,6 +23,7 @@ mod card_body;
 mod card_glue;
 mod dock;
 mod downloads;
+mod downloads_popup;
 mod e2e;
 mod ext_worker;
 mod extensions;
@@ -316,6 +317,7 @@ fn window_attributes(
     let attributes = if card_glue::take_card_next()
         || quick_window::take_quick_next()
         || omni_window::take_omni_next()
+        || downloads_popup::take_next()
     {
         attributes
             .with_active(false)
@@ -616,6 +618,8 @@ struct Ctl {
     /// The centered bar's fade-out (PR 13): its end brings the live page back.
     /// The centered bar's own window over the live page (`omni_window`).
     owin: omni_window::OmniWin,
+    /// The downloads popup (`downloads_popup.rs`).
+    dpop: downloads_popup::DlPop,
     /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
     quick: quick_glue::QuickUi,
     /// The quick message key: its row on the settings page and the key Windows hands the window in front.
@@ -992,6 +996,7 @@ impl Ctl {
         app.set_downloads_open(v.downloads_open);
         app.set_dl_active(i32::try_from(v.downloads_mark.active).unwrap_or(i32::MAX));
         app.set_dl_fraction(v.downloads_mark.fraction.unwrap_or(-1.0));
+        app.set_dl_done(v.downloads_mark.done);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
         if self.downloads_shown == Some(d.generation()) {
@@ -2301,6 +2306,7 @@ impl Ctl {
         let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
         state["omni"]["window"] = self.omni_window_json();
+        state["dl_popup"] = self.dl_popup_json();
         // The old keys, from the bar's window (the e2e's scenarios read them).
         let ow = state["omni"]["window"].clone();
         state["omni"]["drawn"] = ow["shown"].clone();
@@ -2821,6 +2827,11 @@ impl Ctl {
                 let acts = self.shell.close_find();
                 self.apply(acts);
             }
+            Cmd::DownloadsButton => {
+                self.dl_popup_click();
+                self.sync();
+            }
+            Cmd::DownloadsPopupAll => self.dl_popup_all(),
             Cmd::Downloads => {
                 let acts = self.shell.toggle_downloads();
                 self.apply(acts);
@@ -3021,6 +3032,11 @@ impl Ctl {
                 w.dispatch_event(WindowEvent::PointerExited);
             }
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
+            Cmd::DownloadsPopupShot(path) => {
+                if let Some(w) = self.dpop.window.as_ref() {
+                    let _ = write_shot(w.window(), Path::new(&path));
+                }
+            }
             Cmd::TermKeyReset => self.term_key_reset(),
             Cmd::QuickKeyReset => self.quick_key_reset(),
             Cmd::QuickClickOutside => self.quick_click_outside_e2e(),
@@ -4273,11 +4289,12 @@ fn wire_find_downloads(app: &AppWindow) {
             c.apply(acts);
         })
     });
+    // The button opens the popup (Ctrl+J and the popup's foot row open the full list as a tab).
     app.on_downloads_clicked(|| {
         with_ctl(|c| {
             c.hide_tip();
-            let acts = c.shell.toggle_downloads();
-            c.apply(acts);
+            c.dl_popup_click();
+            c.sync();
         })
     });
     app.on_downloads_close(|| {
@@ -4785,6 +4802,7 @@ fn start(
         glow_failed: false,
         glow_frames: 0,
         owin: omni_window::OmniWin::new(),
+        dpop: downloads_popup::DlPop::new(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
         card: card_glue::CardUi::new(),
@@ -4971,6 +4989,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 // The quick bar's window, made ahead.
                 c.quick_win_tick();
                 c.omni_window_tick();
+                c.dl_popup_tick();
                 c.quick_dot_tick();
                 c.stamp_bar();
                 if c.shell.tick(Instant::now()) {

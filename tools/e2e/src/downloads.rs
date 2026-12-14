@@ -222,6 +222,113 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// The popup's part of the state.
+fn popup_of(s: &Value) -> &Value {
+    &s["dl_popup"]
+}
+
+/// The card's picture into the folder named by `FB_E2E_SHOT_DIR`, when it is set (to look at by hand).
+fn shot(run: &mut Run, name: &str) -> Result<(), String> {
+    if let Ok(dir) = std::env::var("FB_E2E_SHOT_DIR") {
+        let path = Path::new(&dir).join(format!("downloads-popup-{name}.png"));
+        run.cmd(json!({"do": "downloads-popup-shot", "path": path.to_string_lossy()}))?;
+    }
+    Ok(())
+}
+
+/// `downloads-popup`: a download starts and a card shows by itself with its bar and speed over the live page, goes
+/// by itself, the button opens the list (a foot row, no check mark), a finished download leaves a check mark on the
+/// button until the list is looked at, and the foot row opens the full list as a tab.
+pub fn popup(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/boot", "fb-e2e boot")?;
+    run.wait_for("the downloads list read", WAIT, |s| {
+        downloads(s)["loaded"] == true
+    })?;
+    // A slow download starts: the toast shows by itself, over the live page (no still, no hidden view).
+    go(&mut run, ctx, "/slow.bin")?;
+    let s = run.wait_for("the toast with the running download", WAIT, |s| {
+        popup_of(s)["mode"] == "toast"
+            && popup_of(s)["shown"] == true
+            && popup_of(s)["rows"][0]["state"] == "running"
+            && popup_of(s)["t"].as_f64().unwrap_or(0.0) >= 0.999
+    })?;
+    check(
+        s["overlay"]["phase"] == "live" && popup_of(&s)["foot"] == false,
+        "the page stays live under the toast and the toast has no foot row",
+        &s,
+    )?;
+    check(
+        popup_of(&s)["steps"].as_u64().unwrap_or(0) >= 3,
+        &format!("the entrance was stepped ({})", popup_of(&s)["steps"]),
+        &s,
+    )?;
+    shot(&mut run, "toast")?;
+    let s = run.wait_for("a speed in its line", WAIT, |s| {
+        popup_of(s)["rows"][0]["status"]
+            .as_str()
+            .is_some_and(|t| t.contains(" of ") && t.contains("/s"))
+    })?;
+    println!("  toast line: {}", popup_of(&s)["rows"][0]["status"]);
+    // It goes by itself (the download goes on).
+    let s = run.wait_for("the toast gone by itself", Duration::from_secs(30), |s| {
+        popup_of(s)["mode"] == "closed" && popup_of(s)["shown"] == false
+    })?;
+    check(
+        downloads(&s)["active"] == 1,
+        "the download still runs after its toast",
+        &s,
+    )?;
+    // The button opens the list: this download, a foot row.
+    run.cmd(json!({"do": "downloads-button"}))?;
+    let s = run.wait_for("the list open", WAIT, |s| {
+        popup_of(s)["mode"] == "open" && popup_of(s)["shown"] == true
+    })?;
+    check(
+        popup_of(&s)["foot"] == true
+            && popup_of(&s)["rows"][0]["file"] == SLOW_NAME
+            && s["overlay"]["phase"] == "live",
+        "the list has the running download and the foot row, over the live page",
+        &s,
+    )?;
+    shot(&mut run, "list")?;
+    // The button again closes it.
+    run.cmd(json!({"do": "downloads-button"}))?;
+    run.wait_for("the list closed", WAIT, |s| popup_of(s)["shown"] == false)?;
+    // Cancel it, then a whole file: it ends well, the toast shows it, the button carries a check mark.
+    run.cmd(json!({"do": "download-cancel", "index": 0}))?;
+    run.wait_for("the download cancelled", WAIT, |s| {
+        item(s, 0)["state"] == "cancelled"
+    })?;
+    run.wait_for("no toast left", Duration::from_secs(30), |s| {
+        popup_of(s)["shown"] == false
+    })?;
+    go(&mut run, ctx, "/file.bin")?;
+    let s = run.wait_for("the file done, a check mark on the button", WAIT, |s| {
+        item(s, 0)["state"] == "done" && downloads(s)["done_mark"] == true
+    })?;
+    check(downloads(&s)["active"] == 0, "no download runs", &s)?;
+    // Looking (the button) clears the mark.
+    run.wait_for("the toast gone", Duration::from_secs(30), |s| {
+        popup_of(s)["shown"] == false
+    })?;
+    run.cmd(json!({"do": "downloads-button"}))?;
+    let s = run.wait_for("the list open and the mark gone", WAIT, |s| {
+        popup_of(s)["mode"] == "open" && downloads(s)["done_mark"] == false
+    })?;
+    check(
+        popup_of(&s)["rows"][0]["state"] == "done",
+        "the finished file is the list's first row",
+        &s,
+    )?;
+    // The foot row: the full list opens as a tab, the card goes.
+    run.cmd(json!({"do": "downloads-popup-all"}))?;
+    let s = run.wait_for("the full list open, the card gone", WAIT, |s| {
+        downloads(s)["open"] == true && popup_of(s)["shown"] == false
+    })?;
+    check_park(&s)?;
+    run.quit()
+}
+
 /// `downloads-cancel`.
 pub fn cancel(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/boot", "fb-e2e boot")?;

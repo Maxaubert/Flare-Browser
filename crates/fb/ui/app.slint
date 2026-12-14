@@ -21,6 +21,7 @@ import { FaceLook } from "faces.slint";
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { OmniWindow } from "omni.slint";
+export { DownloadsPopup } from "downloads_popup.slint";
 export { CardWindow, CardRow, CardCell, CardOption, CardBlock } from "card.slint";
 export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
@@ -220,6 +221,7 @@ export component AppWindow inherits Window {
     in property <bool> downloads-loaded;
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
+    in property <bool> dl-done;
     // The ad blocker: the shield button's count and the shield page (PR 7).
     in property <bool> shield-open;
     in property <int> shield-count;
@@ -821,6 +823,7 @@ export component AppWindow inherits Window {
                         height: parent.height;
                         dl-active: root.dl-active;
                         dl-fraction: root.dl-fraction;
+                        dl-done: root.dl-done;
                         downloads-open: root.downloads-open;
                         downloads => { root.downloads-clicked(); }
                         terminal-open: root.term-open;

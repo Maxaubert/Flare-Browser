@@ -144,6 +144,10 @@ pub enum Cmd {
     FindClose,
     /// The downloads button.
     Downloads,
+    /// The toolbar button's click (opens the popup).
+    DownloadsButton,
+    /// The popup's foot row.
+    DownloadsPopupAll,
     /// The downloads list's buttons on the row at `index`.
     DownloadPause(usize),
     DownloadResume(usize),
@@ -280,6 +284,8 @@ pub enum Cmd {
     /// The window as Slint draws it, written as a PNG to `path` (PR 12: the pages' design is checked by eye from
     /// these). The answer's state has `snapshot` with the size and how many colours the shot has.
     Snapshot(String),
+    /// The downloads popup's window as Slint draws it, as a PNG.
+    DownloadsPopupShot(String),
     /// The settings page's switch "Show when AI works in a page", as its click does (PR 25).
     SettingsGlow,
     /// A key with its modifiers pressed through a window, as the person's fingers do (PR 28): the modifier keys go
@@ -567,6 +573,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "find-prev" => Cmd::FindPrevious,
         "find-close" => Cmd::FindClose,
         "downloads" => Cmd::Downloads,
+        "downloads-button" => Cmd::DownloadsButton,
+        "downloads-popup-all" => Cmd::DownloadsPopupAll,
         "download-pause" => Cmd::DownloadPause(index("index")?),
         "download-resume" => Cmd::DownloadResume(index("index")?),
         "download-cancel" => Cmd::DownloadCancel(index("index")?),
@@ -678,6 +686,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             dy: i32::try_from(v["dy"].as_i64()?).ok()?,
         },
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
+        "downloads-popup-shot" => Cmd::DownloadsPopupShot(v["path"].as_str()?.to_string()),
         "settings-glow" => Cmd::SettingsGlow,
         "chord" => Cmd::Chord {
             key: v["key"]
@@ -1200,6 +1209,7 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
         "focused": ui.downloads_focused,
         "active": mark.active,
         "fraction": mark.fraction,
+        "done_mark": mark.done,
         "items": d.items().iter().map(|i| json!({
             "id": i.id,
             "file": i.file(),
