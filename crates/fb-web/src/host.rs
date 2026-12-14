@@ -1197,6 +1197,9 @@ impl WebHost {
                 // A page cannot talk to the app.
                 let _ = s.SetIsWebMessageEnabled(false);
                 let _ = s.SetAreHostObjectsAllowed(false);
+                // No status bubble at the window's foot (the address of a link under the pointer, or of the page
+                // loading): Max, 2026-12-14.
+                let _ = s.SetIsStatusBarEnabled(false);
                 // The person's browser: it offers to save a password and fills in saved ones and forms.
                 if let Ok(s4) = s.cast::<ICoreWebView2Settings4>() {
                     let _ = s4.SetIsPasswordAutosaveEnabled(true);
