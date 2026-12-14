@@ -263,6 +263,9 @@ impl Item {
 pub struct Mark {
     pub active: usize,
     pub fraction: Option<f32>,
+    /// A download ended well and nobody has looked yet (the button shows a check mark; opening the popup or the
+    /// list clears it).
+    pub done: bool,
 }
 
 #[derive(Debug, Default)]
@@ -280,6 +283,11 @@ pub struct Downloads {
     open: bool,
     /// Counts the changes to what the window shows.
     generation: u64,
+    /// Downloads begun, and ended well, in this run (the popup's toast follows the first).
+    starts: u64,
+    finishes: u64,
+    /// A download ended well and the popup or the list was not looked at since.
+    unseen_done: bool,
     /// Rows whose file was not there when Open or Show in folder was pressed (this run only: a file put back
     /// shows again after a restart).
     gone: std::collections::HashSet<i64>,
@@ -326,6 +334,27 @@ impl Downloads {
     pub fn set_open(&mut self, open: bool) {
         if self.open != open {
             self.open = open;
+            self.changed();
+        }
+        if open {
+            self.note_seen();
+        }
+    }
+
+    /// Downloads begun in this run.
+    pub fn starts(&self) -> u64 {
+        self.starts
+    }
+
+    /// Downloads ended well in this run.
+    pub fn finishes(&self) -> u64 {
+        self.finishes
+    }
+
+    /// The person looked (the popup is open, or the list): the button's check mark goes.
+    pub fn note_seen(&mut self) {
+        if self.unseen_done {
+            self.unseen_done = false;
             self.changed();
         }
     }
@@ -413,6 +442,7 @@ impl Downloads {
                 sample: Some((now, 0)),
             },
         );
+        self.starts += 1;
         self.put(0);
         self.changed();
         Some(path)
@@ -474,6 +504,10 @@ impl Downloads {
         let changed = status_changed || before.1 != item.received || before.2 != item.total;
         if status_changed {
             self.put(at);
+            if self.items[at].status == Status::Done {
+                self.finishes += 1;
+                self.unseen_done = true;
+            }
         }
         if changed {
             self.changed();
@@ -577,6 +611,7 @@ impl Downloads {
         Mark {
             active: active.len(),
             fraction,
+            done: self.unseen_done,
         }
     }
 }
@@ -617,6 +652,41 @@ pub fn size_text(bytes: u64) -> String {
             format!("{shown:.0} {unit}")
         };
     }
+}
+
+/// How long a running download still needs, as a short text ("21 s left"); None when it cannot be told.
+pub fn left_text(item: &Item) -> Option<String> {
+    let total = item.total?;
+    if item.status != Status::Running || item.speed < 1.0 {
+        return None;
+    }
+    let secs = (total.saturating_sub(item.received) as f64 / item.speed).ceil() as u64;
+    Some(match secs {
+        0..=59 => format!("{} s left", secs.max(1)),
+        60..=3599 => format!("{} min left", secs.div_ceil(60)),
+        _ => format!(
+            "{} h {} min left",
+            secs / 3600,
+            (secs % 3600).div_ceil(60) % 60
+        ),
+    })
+}
+
+/// What the popup says under the row's name: how much, how fast and how long still (the list's text when the
+/// download is not under way).
+pub fn popup_text(item: &Item) -> String {
+    if item.status != Status::Running {
+        return status_text(item);
+    }
+    let mut parts = vec![match item.total {
+        Some(t) => format!("{} of {}", size_text(item.received), size_text(t)),
+        None => size_text(item.received),
+    }];
+    if item.speed >= 1.0 {
+        parts.push(format!("{}/s", size_text(item.speed as u64)));
+    }
+    parts.extend(left_text(item));
+    parts.join(", ")
 }
 
 /// What the list says of a download under its name.
@@ -963,7 +1033,8 @@ mod tests {
             d.mark(),
             Mark {
                 active: 2,
-                fraction: None
+                fraction: None,
+                done: false
             }
         );
         d.progress(2, 25, Some(100), DownloadState::Paused, 2);
@@ -971,9 +1042,70 @@ mod tests {
             d.mark(),
             Mark {
                 active: 2,
-                fraction: Some(0.25)
+                fraction: Some(0.25),
+                done: false
             }
         );
+    }
+
+    #[test]
+    fn a_download_that_ends_well_leaves_a_check_until_it_is_looked_at() {
+        let mut d = list(Some(r"C:\dl"));
+        d.begin(1, "u", "a", 1, |_| false);
+        assert_eq!((d.starts(), d.finishes(), d.mark().done), (1, 0, false));
+        d.progress(1, 50, Some(100), DownloadState::Running, 2);
+        assert!(!d.mark().done);
+        d.progress(1, 100, Some(100), DownloadState::Done, 3);
+        assert_eq!((d.finishes(), d.mark().done), (1, true));
+        // Looking clears it; the next one sets it again.
+        d.note_seen();
+        assert!(!d.mark().done);
+        d.begin(2, "u", "b", 4, |_| false);
+        d.progress(2, 5, Some(10), DownloadState::Cancelled, 5);
+        assert!(!d.mark().done, "a cancel is no news");
+        d.progress(2, 5, Some(10), DownloadState::Cancelled, 6);
+        d.begin(3, "u", "c", 7, |_| false);
+        d.progress(3, 10, Some(10), DownloadState::Done, 8);
+        assert!(d.mark().done);
+        d.set_open(true);
+        assert!(!d.mark().done, "the list open is a look");
+    }
+
+    #[test]
+    fn the_popup_says_how_much_how_fast_and_how_long_still() {
+        let mut d = list(Some(r"C:\dl"));
+        d.begin(1, "u", "a.bin", 1000, |_| false);
+        d.progress(1, 0, Some(80_000_000), DownloadState::Running, 1000);
+        d.progress(
+            1,
+            12_400_000,
+            Some(80_000_000),
+            DownloadState::Running,
+            5000,
+        );
+        let item = d.items()[0].clone();
+        assert!(item.speed > 1.0);
+        let text = popup_text(&item);
+        assert!(text.starts_with("12 MB of 80 MB, "), "{text}");
+        assert!(text.contains("/s, "), "{text}");
+        assert!(text.ends_with(" left"), "{text}");
+        let mut slow = item.clone();
+        slow.speed = 1000.0;
+        slow.received = 0;
+        slow.total = Some(100_000);
+        assert_eq!(left_text(&slow).as_deref(), Some("2 min left"));
+        slow.total = Some(30_000);
+        assert_eq!(left_text(&slow).as_deref(), Some("30 s left"));
+        slow.total = Some(7_300_000);
+        assert_eq!(left_text(&slow).as_deref(), Some("2 h 2 min left"));
+        slow.speed = 0.0;
+        assert_eq!(left_text(&slow), None);
+        slow.total = None;
+        assert_eq!(left_text(&slow), None);
+        // Not running: the list's own words.
+        let mut done = item;
+        done.status = Status::Done;
+        assert_eq!(popup_text(&done), status_text(&done));
     }
 
     #[test]

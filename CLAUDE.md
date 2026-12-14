@@ -73,6 +73,12 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   types inline. It is an overlay (still, view hidden), fades out over the still and goes live at `finish_omni`.
   `Motion.reduce` follows Windows' "Animation effects" (not under `--e2e`). The parked e2e window draws only on a
   `snapshot`, so the e2e takes shots until an animation ends.
+- Downloads popup (2026-12-14, [docs/downloads-popup-and-import.md](docs/downloads-popup-and-import.md)): the toolbar button
+  opens a card under it (`downloads_popup.rs`, `ui/downloads_popup.slint`: a window of its own shown as the centered bar's is);
+  a download that starts or ends well shows it by itself for 4 s (the toast); Ctrl+J and the card's foot row open the full
+  list tab. `Downloads::mark().done` is the button's check mark (a download ended well, nobody looked since); the card
+  open or the list open clears it (`note_seen`). A click elsewhere is found by polling the mouse (not under `--e2e`). e2e
+  `downloads-popup`; `FB_E2E_SHOT_DIR` saves the card's pictures.
 - The centered bar opens on the recent pages and bookmarks (`Library::recent`, a `Read::History` with no text; e2e
   `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest

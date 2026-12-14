@@ -68,6 +68,8 @@ export component WebButton inherits Rectangle {
     in property <string> path;
     in property <string> label;
     in property <bool> live: true;
+    // The accent's colour (a notification the button carries).
+    in property <bool> lit;
     callback activated();
     // The pointer came onto the button or left it (for its tooltip).
     callback hovered(bool);
@@ -92,7 +94,7 @@ export component WebButton inherits Rectangle {
         viewbox-height: 24;
         commands: root.path;
         fill: transparent;
-        stroke: root.live && ta.has-hover ? Theme.text : Theme.icon;
+        stroke: root.lit ? Theme.accent : root.live && ta.has-hover ? Theme.text : Theme.icon;
         stroke-width: 2.0 * 13px / 24;
         stroke-line-cap: round;
         stroke-line-join: round;
@@ -327,6 +329,8 @@ export component ToolRow inherits Rectangle {
     // Downloads under way (the button's mark), and how far they are together (below 0: not known).
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
+    // A download ended well and nobody looked yet: the button shows a check mark.
+    in property <bool> dl-done;
     in property <bool> downloads-open;
     // The terminal panel is open (PR 8), and its key's name for the tooltip (PR 28: the key can be changed).
     in property <bool> terminal-open;
@@ -390,7 +394,8 @@ export component ToolRow inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: root.show-downloads ? Px.snap(26px) : 0px;
         visible: root.show-downloads;
-        path: Glyphs.download;
+        path: root.dl-done && root.dl-active == 0 ? Glyphs.check : Glyphs.download;
+        lit: root.dl-done && root.dl-active == 0;
         label: "Downloads";
         activated => { root.downloads(); }
         context => { root.tool-menu(0, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }

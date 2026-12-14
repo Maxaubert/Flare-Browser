@@ -223,6 +223,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("store-suggest-input", store::suggest_input, Needs::Nothing),
     ("downloads-save", downloads::save, Needs::Nothing),
     ("downloads-cancel", downloads::cancel, Needs::Nothing),
+    ("downloads-popup", downloads::popup, Needs::Nothing),
     ("find-count", downloads::find, Needs::Nothing),
     ("adblock-block", adblock::block, Needs::Nothing),
     ("adblock-hide", adblock::hide, Needs::Nothing),

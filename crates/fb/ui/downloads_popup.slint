@@ -1,0 +1,202 @@
+// The downloads popup (docs/downloads-popup-and-import.md): a small card under the toolbar's downloads button, in a
+// window of its own over the live page (`downloads_popup.rs`, shown as the centered bar's is: its snapshot on a
+// layered window). It shows by itself for a few seconds when a download starts (the toast: the downloads under
+// way, no foot) and opens on a click of the button (the recent downloads and a foot row to the full list).
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { Icon, IconButton, TextButton, Ink } from "page.slint";
+import { DownloadItem } from "downloads.slint";
+
+export global PopupLook {
+    out property <length> width: 380px;
+    out property <length> row-h: 64px;
+    out property <length> foot-h: 40px;
+    out property <length> pad: 6px;
+}
+
+export component DownloadsPopup inherits Window {
+    title: "Flare Browser downloads";
+    no-frame: true;
+    // Transparent: the app takes the window's snapshot (rounded corners and all) and puts it on a layered window.
+    background: transparent;
+    default-font-family: Theme.font-ui;
+    in property <[DownloadItem]> rows;
+    in property <bool> show-foot;
+    in property <bool> loaded: true;
+    // The pointer is over the card (a toast then stays).
+    out property <bool> hover: card-ta.has-hover;
+    callback pause(string);
+    callback resume(string);
+    callback cancel(string);
+    callback open(string);
+    callback show(string);
+    callback all();
+
+    card := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        border-radius: 14px;
+        background: Theme.side-flat;
+        border-width: Px.hair();
+        border-color: Theme.text.with-alpha(0.10);
+        clip: true;
+        card-ta := TouchArea { }
+
+        VerticalLayout {
+            padding: PopupLook.pad;
+            alignment: start;
+            if root.rows.length == 0: Rectangle {
+                height: PopupLook.row-h;
+                Text {
+                    text: "No downloads yet";
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: Theme.dim;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            for row[i] in root.rows: line := Rectangle {
+                property <bool> live: row.state == "running" || row.state == "paused";
+                property <length> acts-w: row.state == "running" ? 54px + 4px + 28px
+                    : row.state == "paused" ? 62px + 4px + 28px
+                    : row.state == "done" ? 44px + 4px + 28px : 0px;
+                property <length> text-w: self.width - 56px - self.acts-w - 14px;
+                height: PopupLook.row-h;
+                border-radius: 8px;
+                background: rta.has-hover ? Ink.row-hover : transparent;
+                animate background { duration: Motion.d(90ms); }
+                rta := TouchArea { }
+                // The file's kind on a tile, the accent's while it comes in.
+                Rectangle {
+                    x: 10px;
+                    y: (parent.height - self.height) / 2;
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 9px;
+                    background: line.live ? Theme.accent.with-alpha(0.14) : Theme.text.with-alpha(0.06);
+                    Text {
+                        text: row.kind;
+                        font-family: Theme.font-ui;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 0.3px;
+                        color: line.live ? Theme.accent-hi : row.state == "ended" ? Theme.dim : Theme.text-soft;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    x: 56px;
+                    y: line.live ? 11px : 15px;
+                    width: line.text-w;
+                    height: 18px;
+                    text: row.file;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: row.state == "ended" ? Theme.dim : Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    x: 56px;
+                    y: line.live ? 30px : 34px;
+                    width: line.text-w;
+                    height: 16px;
+                    text: row.status;
+                    font-family: Theme.font-ui;
+                    font-size: 11.5px;
+                    color: Theme.dim;
+                    overflow: elide;
+                }
+                // How far it is, while it runs: the bar glides to each new step.
+                if line.live: Rectangle {
+                    x: 56px;
+                    y: 51px;
+                    width: line.text-w;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.text.with-alpha(0.08);
+                    Rectangle {
+                        x: 0px;
+                        width: row.fraction < 0 ? parent.width * 0.15 : parent.width * row.fraction;
+                        height: parent.height;
+                        border-radius: 1.5px;
+                        background: row.state == "paused" ? Theme.dim : Theme.accent;
+                        animate width { duration: Motion.d(150ms); easing: ease-out; }
+                    }
+                }
+                HorizontalLayout {
+                    x: parent.width - self.preferred-width - 8px;
+                    y: (parent.height - 28px) / 2;
+                    width: self.preferred-width;
+                    height: 28px;
+                    spacing: 4px;
+                    if row.state == "running": TextButton {
+                        kind: 2;
+                        label: "Pause";
+                        clicked => { root.pause(row.id); }
+                    }
+                    if row.state == "paused": TextButton {
+                        kind: 2;
+                        label: "Resume";
+                        clicked => { root.resume(row.id); }
+                    }
+                    if line.live: IconButton {
+                        path: Glyphs.close;
+                        label: "Cancel";
+                        danger: true;
+                        clicked => { root.cancel(row.id); }
+                    }
+                    if row.state == "done": TextButton {
+                        label: "Open";
+                        clicked => { root.open(row.id); }
+                    }
+                    if row.state == "done": IconButton {
+                        path: Glyphs.folder;
+                        label: "Show in folder";
+                        clicked => { root.show(row.id); }
+                    }
+                }
+            }
+            if root.show-foot: Rectangle {
+                height: PopupLook.foot-h - PopupLook.pad;
+                Rectangle {
+                    y: 0px;
+                    height: Px.hair();
+                    background: Ink.line;
+                }
+                foot-ta := TouchArea {
+                    clicked => { root.all(); }
+                }
+                Rectangle {
+                    x: 2px;
+                    y: 4px;
+                    width: parent.width - 4px;
+                    height: parent.height - 4px;
+                    border-radius: 8px;
+                    background: foot-ta.has-hover ? Ink.row-hover : transparent;
+                    animate background { duration: Motion.d(90ms); }
+                    Text {
+                        x: 12px;
+                        text: "Show all downloads";
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: foot-ta.has-hover ? Theme.text : Theme.text-soft;
+                        vertical-alignment: center;
+                    }
+                    Icon {
+                        x: parent.width - self.width - 12px;
+                        y: (parent.height - self.height) / 2;
+                        size: 13px;
+                        path: Glyphs.link-out;
+                        ink: foot-ta.has-hover ? Theme.text : Theme.icon;
+                    }
+                }
+            }
+        }
+    }
+}
