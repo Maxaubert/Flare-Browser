@@ -158,6 +158,7 @@ impl Store {
                 history::record_visit(&self.conn, url, title, *time)
             }
             Write::Title { url, title } => history::set_title(&self.conn, url, title),
+            Write::ImportVisits(rows) => history::import_visits(&self.conn, rows),
             Write::DeleteUrl(url) => history::delete_url(&self.conn, url),
             Write::DeleteRange { from, to } => history::delete_range(&self.conn, *from, *to),
             Write::ClearHistory => history::clear(&self.conn),

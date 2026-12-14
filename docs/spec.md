@@ -211,6 +211,39 @@ The app records both itself: history from navigation and title events, downloads
 Schema changes use a `user_version` number and forward-only migrations.
 History search starts with indexed `LIKE` on URL and title. FTS5 is added only if that is too slow.
 
+### 6.1 One-off import (`--import-file`)
+
+A tool Max runs by hand (not a feature: no button, menu or setting) copies cookies, history and bookmarks from Zen or
+Chrome into a profile. The app's side is one narrow entry; the plan is
+[downloads-popup-and-import.md](downloads-popup-and-import.md) part 2.
+
+- **Entry.** `FlareBrowser.exe --import-file <path> --user-data-dir <dir> [--import-dry-run]`. Without
+  `--user-data-dir` the launch is refused (exit 2) and the file is left alone: it never runs on the default profile.
+  It is not the app: no window of the app, no tabs, no session, no ad blocker, no terminal, no hand-off to a running
+  instance. A running instance on the profile makes it end with the report word `app-running`.
+- **No screen.** The engine needs a parent window for its one view, so a plain tool window that is never shown (no
+  taskbar button, never active) holds one hidden `about:blank` view of the profile; the cookies go in through it and
+  everything closes. The run then waits (up to 20 s) for the engine's processes to end, as a normal quit does: the
+  engine writes the cookie jar as it ends.
+- **The file** (JSON, UTF-8, `version` 1, `source` `zen` or `chrome`; lists `cookies`, `history`, `bookmarks`) is read once
+  with `fb_guard::read_capped` (64 MiB), and **deleted at once**, also when its content is bad (a dry run keeps it, for
+  the real run after Max's yes). A path that is not a regular file, a device name or over the limit is not read and not
+  deleted. Checks (`import_file.rs`): version, source, list limits (100 000 cookies, 600 000 history rows, 100 000
+  bookmarks: a list over its limit refuses the whole file); per record: no control characters, host (letters, digits,
+  `-`, `_`, one leading dot), cookie name (no space, `;`, `=`, `,`, `"`), value (no `;`), path (starts with `/`), sizes,
+  SameSite word, expiry, `http` and `https` addresses only. A bad record is skipped and counted by reason; the rest goes in.
+- **Cookies** go through `WebBackend::import_cookies` (rule 13): `ICoreWebView2CookieManager::AddOrUpdateCookie`, one call
+  each, on the UI thread of the run. Expired ones are skipped; one of the same host, name and path as an earlier one
+  replaces it. A cookie with no expiry is a **session cookie**: it lives only while the engine runs, and the engine
+  ends when the import ends, so it is not kept (measured in e2e `import-file`). The report counts them (`session`).
+- **History and bookmarks** go through the store: `Write::ImportVisits` (one batch, all or none; an address in the store
+  keeps its title and gets the larger count and the later time, so a second run changes nothing) and
+  `Bookmarks::import` (the same `add` and `add_folder` as the star and a new folder; an address already bookmarked is
+  left as it is, a folder of the same name is reused). One visit row is made per address, at its last time: the count
+  is kept as the file gave it.
+- **The report** `<profile>\import-report.json`: counts, site names, reasons from a fixed list. Never a value, a cookie name,
+  an address or a title. Exit code 0 when everything asked was done, 1 when the report names an error, 2 when refused.
+
 ## 7. Tabs, navigation, session
 
 - The sidebar lists tabs top to bottom: favicon, title, close button. It supports drag to reorder, pinned tabs, a "new tab" row, and a collapsed icon-only width. At its foot: the Settings row, and under it Collapse (<<) or Expand (>>) (Max, 2026-12-13).

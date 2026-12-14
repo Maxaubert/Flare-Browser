@@ -32,6 +32,8 @@ mod glow_window;
 mod helper;
 mod helper_cli;
 mod helper_host;
+mod import_file;
+mod import_run;
 mod library;
 mod omni_window;
 mod page_look;
@@ -132,6 +134,12 @@ fn main() -> ExitCode {
     // SAFETY: the first thing `main` does; no other thread exists yet.
     unsafe { fb_web::host::clear_override_env() };
     let args = Args::parse(std::env::args().skip(1));
+    // The import (`--import-file`) runs only on a profile folder the caller named: never on the default profile by a
+    // slip. The file is left alone; its writer removes it.
+    if args.import_refused() {
+        eprintln!("--import-file works only with an explicit --user-data-dir: refused");
+        return ExitCode::from(2);
+    }
     let Some(profile) = paths::profile_dir(args.user_data_dir.as_deref()) else {
         eprintln!("no profile folder: give --user-data-dir or set APPDATA");
         return ExitCode::from(2);
@@ -174,6 +182,10 @@ fn main() -> ExitCode {
     if let Some(raw) = job.as_deref().map(Job::raw) {
         APP_JOB.store(raw, std::sync::atomic::Ordering::Relaxed);
         fb_term::pty::set_around_spawn(move |start| fb_win::job::with_silent_breakaway(raw, start));
+    }
+    // The one-off import: no window, no app, no hand-off (`import_run.rs`).
+    if let Some((file, dry_run)) = args.import() {
+        return import_run::run(file, dry_run, &profile, job.as_deref());
     }
     let instance = single_instance::instance_names(&profile);
     let _guard = match single_instance::acquire(&instance) {

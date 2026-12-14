@@ -23,9 +23,9 @@ pub mod schema;
 mod store;
 mod worker;
 
-pub use bookmarks::{Bookmark, BookmarkError, Bookmarks};
+pub use bookmarks::{Bookmark, BookmarkError, BookmarkImport, Bookmarks, ImportBookmark};
 pub use downloads::{DOWNLOADS_MAX, DownloadRow, PATH_MAX};
-pub use history::{HistoryEntry, words_of};
+pub use history::{HistoryEntry, ImportVisit, merge_visits, words_of};
 pub use rank::{Suggestion, score};
 pub use store::{OpenError, Store};
 pub use worker::{Db, Reply};
@@ -50,6 +50,9 @@ pub enum Write {
     },
     /// The page at `url` changed its title (after the visit was recorded).
     Title { url: String, title: String },
+    /// A batch of addresses from another browser, applied all or none ([`ImportVisit`]). One row per address:
+    /// its count and last visit are kept as given, never added to what the store holds.
+    ImportVisits(Vec<ImportVisit>),
     /// Every visit of one address.
     DeleteUrl(String),
     /// Every visit in `from..to` (ms since the Unix epoch, `to` not included).

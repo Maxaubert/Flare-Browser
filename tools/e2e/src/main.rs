@@ -19,6 +19,7 @@ mod downloads;
 mod ext;
 mod ext_install;
 mod frames;
+mod import;
 mod layout;
 mod omni;
 mod pages;
@@ -217,6 +218,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("session-kill", session::kill, Needs::Nothing),
     ("session-handoff", session::handoff, Needs::Nothing),
     ("session-lazy-20", session::lazy_twenty, Needs::Nothing),
+    ("import-file", import::file, Needs::Nothing),
     ("store-history", store::history, Needs::Nothing),
     ("store-bookmark", store::bookmark, Needs::Nothing),
     ("store-suggest", store::suggest, Needs::Nothing),

@@ -47,6 +47,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
 - Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
   `shell.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
+- One-off import (PR 4, spec 6.1): `--import-file <path>` with `--user-data-dir` only (else refused, exit 2), `--import-dry-run`.
+  No app, no window: `import_run.rs` reads the file with `read_capped`, deletes it, checks it (`import_file.rs`), puts
+  history and bookmarks in the store (`Write::ImportVisits`, `Bookmarks::import`) and cookies through
+  `WebBackend::import_cookies` (a hidden view in a never-shown window), waits for the engine to end, writes
+  `<profile>\import-report.json` (counts only) and exits. Never log or print a cookie value. e2e `import-file`.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size
