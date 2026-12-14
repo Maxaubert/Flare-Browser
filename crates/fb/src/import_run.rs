@@ -90,8 +90,10 @@ pub fn run(file: &Path, dry_run: bool, profile: &Path, job: Option<&Job>) -> Exi
             return finish(profile, Some(&parsed), None, &out);
         }
         Err(e) => {
+            // Fail closed: without the lock the profile may be in use.
             log::warn!("import: the single-instance lock: {e}");
-            None
+            out.error = Some("lock-failed");
+            return finish(profile, Some(&parsed), None, &out);
         }
     };
     apply_records(profile, &parsed, &mut out);

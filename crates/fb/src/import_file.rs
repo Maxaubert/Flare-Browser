@@ -261,7 +261,12 @@ fn cookie_of(v: &Value, now_s: i64) -> Result<ImportCookie, &'static str> {
     if name.len() > NAME_MAX || path.len() > PATH_MAX || name.len() + value.len() > PAIR_MAX {
         return Err("too-long");
     }
-    let same_site = same_site_of(same_site).ok_or("bad-same-site")?;
+    let mut same_site = same_site_of(same_site).ok_or("bad-same-site")?;
+    // The engine refuses SameSite=None without Secure, and Firefox's default (0, "none") is often exactly that: the
+    // nearest the engine accepts is its own default.
+    if same_site == CookieSameSite::None && !secure {
+        same_site = CookieSameSite::Unspecified;
+    }
     Ok(ImportCookie {
         host,
         name: name.to_string(),
@@ -571,6 +576,20 @@ mod tests {
             reason(with(&cookie(), "same_site", json!("Lax"))),
             "bad-same-site"
         );
+    }
+
+    #[test]
+    fn same_site_none_without_secure_becomes_the_engines_default() {
+        let c = with(
+            &with(&cookie(), "same_site", json!("none")),
+            "secure",
+            json!(false),
+        );
+        let p = parse(&file(json!([c]), json!([]), json!([])), NOW).unwrap();
+        assert_eq!(p.cookies[0].same_site, CookieSameSite::Unspecified);
+        let c = with(&cookie(), "same_site", json!("none"));
+        let p = parse(&file(json!([c]), json!([]), json!([])), NOW).unwrap();
+        assert_eq!(p.cookies[0].same_site, CookieSameSite::None);
     }
 
     #[test]
