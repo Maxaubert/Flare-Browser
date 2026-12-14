@@ -2210,6 +2210,33 @@ Acceptance checks:
   close, the pages' own closes, an address; `settings-cog` opens, keeps and closes the settings tab; the scenarios that
   opened the pages as overlays wait for a live page tab now.
 
+### Import entry: `feat/import-file` (PR 4 of the import plan)
+
+Plan: [downloads-popup-and-import.md](downloads-popup-and-import.md) part 2. Spec: section 6.1. The app's side of a
+one-off import Max runs by hand; the tool that writes the file is PR 5 (`tools/import-browser`).
+
+Built:
+- `fb-store`: `Write::ImportVisits` (batch, all or none, idempotent), `merge_visits`, `Bookmarks::import`. No new
+  migration: the existing tables hold it.
+- `fb-web`: `WebBackend::import_cookies` (`ImportCookie`, `CookieSameSite`, `WebEvent::CookiesImported`), the host's
+  `AddOrUpdateCookie` loop, a fake that records the calls. A cookie's `Debug` never prints its value.
+- `fb`: `args.rs` (`--import-file`, `--import-dry-run`, only with `--user-data-dir`), `import_file.rs` (the checks and
+  the report, pure), `import_run.rs` (the run: capped read, delete, check, store, hidden window plus one view for the
+  cookies, wait for the engine to end, report), dispatch in `main`.
+- e2e `import-file` (the server's `/cookie-echo` shows the request's Cookie header).
+
+Tests: unit tests for every record type and every rejection (`import_file.rs`), the store batch and bookmark merge, the
+fake's cookies, the arguments, the dry run and a bad file (`import_run.rs`); e2e `import-file` (refusal, dry run, two
+real imports, the app's page, history and bookmarks, the report holds nothing secret).
+
+Known gaps:
+- Session cookies (no expiry) do not survive: the engine ends with the import. Chrome keeps them by restoring the session;
+  WebView2 does not. If Max wants them, the choice is a lasting expiry (a number of days) for them: a decision for him.
+- Chrome cookies the same Windows user cannot read (app-bound encryption, Chrome 127 and later) are the tool's matter
+  (PR 5); this entry takes whatever the file holds.
+- A visit made by the import has one visit row (its last time), so deleting a range of time that holds it removes the
+  whole address, whatever its count.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is

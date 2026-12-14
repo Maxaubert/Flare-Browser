@@ -135,6 +135,40 @@ pub trait PageBridger {
 /// The window's [`PageBridger`].
 pub type PageBridge = Rc<dyn PageBridger>;
 
+/// The SameSite of a cookie the app puts in the engine (the import, `WebBackend::import_cookies`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CookieSameSite {
+    None,
+    Lax,
+    Strict,
+    /// The source had no word for it: the engine's own default (Lax).
+    Unspecified,
+}
+
+/// A cookie from another browser, for `WebBackend::import_cookies`. `host` is as the cookie jar keeps it: a leading
+/// dot makes it a domain cookie, none a cookie of that host only. `expires` is Unix seconds; None: a session cookie.
+/// The value is a secret: `Debug` never prints it, and nothing logs it.
+#[derive(Clone, PartialEq)]
+pub struct ImportCookie {
+    pub host: String,
+    pub name: String,
+    pub value: String,
+    pub path: String,
+    pub expires: Option<f64>,
+    pub secure: bool,
+    pub http_only: bool,
+    pub same_site: CookieSameSite,
+}
+
+impl std::fmt::Debug for ImportCookie {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImportCookie")
+            .field("host", &self.host)
+            .field("value", &"<hidden>")
+            .finish_non_exhaustive()
+    }
+}
+
 /// A move through the page's history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nav {
@@ -349,12 +383,25 @@ pub enum WebEvent {
         change: ExtChange,
         result: Result<(), String>,
     },
+    /// The engine answered an `import_cookies` call `id`: how many cookies it took, and the places (in the order
+    /// given) of the ones it refused, or why none could be tried (no live view).
+    CookiesImported {
+        id: u64,
+        result: Result<CookieImport, String>,
+    },
     /// An event of a view that is not a tab's page (an overlay view): the event as a page would say it (its `tab`
     /// is the slot's owner), with the slot it came from. A page's events are never wrapped. See [`addressed`].
     View {
         slot: Slot,
         event: Box<WebEvent>,
     },
+}
+
+/// What the engine did with a batch of cookies: the count it took and the places of those it refused.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CookieImport {
+    pub added: usize,
+    pub refused: Vec<usize>,
 }
 
 /// The event of the view in `slot`: as it is for a tab's page, wrapped in `WebEvent::View` for any other slot.
@@ -531,6 +578,7 @@ impl WebEvent {
             WebEvent::Extension { .. } => "Extension",
             WebEvent::Extensions(_) => "Extensions",
             WebEvent::ExtensionChanged { .. } => "ExtensionChanged",
+            WebEvent::CookiesImported { .. } => "CookiesImported",
             WebEvent::View { .. } => "View",
         }
     }
@@ -754,6 +802,10 @@ pub trait WebBackend {
     /// Removes the extension `id` from the profile (`Remove`); answered by `WebEvent::ExtensionChanged`. The
     /// engine does not delete its folder: the app does.
     fn remove_extension(&mut self, id: &str);
+    /// Puts cookies from another browser in the engine's profile (`AddOrUpdateCookie`, one call each, through a live
+    /// view); answered by `WebEvent::CookiesImported` with the same `id`. A session cookie stays a session cookie.
+    /// The caller has dropped the expired ones. Before the first view is ready the answer is an error.
+    fn import_cookies(&mut self, id: u64, cookies: Vec<ImportCookie>);
     /// The e2e only: the controller's own numbers.
     fn probe(&self, tab: &str) -> Option<ControllerProbe> {
         self.probe_view(&Slot::page(tab))
@@ -1086,5 +1138,64 @@ mod tests {
             ),
             "WebEvent::Audio"
         );
+    }
+
+    fn a_cookie(name: &str) -> ImportCookie {
+        ImportCookie {
+            host: ".example.com".into(),
+            name: name.into(),
+            value: "SECRET-VALUE".into(),
+            path: "/".into(),
+            expires: None,
+            secure: true,
+            http_only: true,
+            same_site: CookieSameSite::Lax,
+        }
+    }
+
+    #[test]
+    fn the_fake_records_cookies_and_answers_by_place() {
+        let (sink, seen) = collecting();
+        let mut f = FakeWeb::new(sink);
+        // Before any view the profile cannot be reached.
+        f.import_cookies(1, vec![a_cookie("a")]);
+        f.open("t1", "about:blank", PhysRect::default(), true);
+        f.state.borrow_mut().cookies_refused = vec![1, 9];
+        f.import_cookies(2, vec![a_cookie("a"), a_cookie("b"), a_cookie("c")]);
+        let answers: Vec<_> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                WebEvent::CookiesImported { id, result } => Some((*id, result.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers[0].0, 1);
+        assert!(answers[0].1.is_err());
+        assert_eq!(
+            answers[1],
+            (
+                2,
+                Ok(CookieImport {
+                    added: 2,
+                    refused: vec![1]
+                })
+            )
+        );
+        let calls = f.calls();
+        assert!(matches!(calls.last(), Some(Call::ImportCookies(2, c)) if c.len() == 3));
+    }
+
+    #[test]
+    fn a_cookie_never_prints_its_value() {
+        let c = a_cookie("sid");
+        let text = format!("{c:?} {:?}", Call::ImportCookies(1, vec![c.clone()]));
+        assert!(!text.contains("SECRET-VALUE"), "{text}");
+        let e = WebEvent::CookiesImported {
+            id: 1,
+            result: Ok(CookieImport::default()),
+        };
+        assert_eq!(format!("{e:?}"), "WebEvent::CookiesImported");
     }
 }

@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::backend::{
-    ControllerProbe, DownloadControl, ExtChange, FindAsk, KeyFilter, LoadedExtension, Nav,
-    PageBridge, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
+    ControllerProbe, CookieImport, DownloadControl, ExtChange, FindAsk, ImportCookie, KeyFilter,
+    LoadedExtension, Nav, PageBridge, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend,
+    WebEvent,
 };
 use crate::url::PhysRect;
 
@@ -56,6 +57,8 @@ pub enum Call {
     EnableExtension(String, bool),
     /// `remove_extension`.
     RemoveExtension(String),
+    /// `import_cookies`: the id and the cookies.
+    ImportCookies(u64, Vec<ImportCookie>),
     Zoom(String, f64),
     /// A DevTools Protocol call: tab, id, method and params.
     Cdp(String, u64, String, String),
@@ -125,6 +128,10 @@ pub struct FakeState {
     pub ext_silent: bool,
     /// When set, `suspend` is never answered (a test answers with `say`).
     pub suspend_silent: bool,
+    /// The places (in a batch) of the cookies `import_cookies` refuses, as the engine refuses a cookie it cannot set.
+    pub cookies_refused: Vec<usize>,
+    /// When set, `import_cookies` is never answered.
+    pub cookies_silent: bool,
 }
 
 #[derive(Clone)]
@@ -555,6 +562,33 @@ impl WebBackend for FakeWeb {
                 change: ExtChange::Removed,
                 result,
             });
+        }
+    }
+
+    fn import_cookies(&mut self, id: u64, cookies: Vec<ImportCookie>) {
+        let answer = {
+            let mut s = self.state.borrow_mut();
+            let n = cookies.len();
+            s.calls.push(Call::ImportCookies(id, cookies));
+            if s.cookies_silent {
+                None
+            } else if s.views.is_empty() {
+                Some(Err("no web view yet".to_string()))
+            } else {
+                let refused: Vec<usize> = s
+                    .cookies_refused
+                    .iter()
+                    .copied()
+                    .filter(|i| *i < n)
+                    .collect();
+                Some(Ok(CookieImport {
+                    added: n - refused.len(),
+                    refused,
+                }))
+            }
+        };
+        if let Some(result) = answer {
+            (self.sink)(WebEvent::CookiesImported { id, result });
         }
     }
 

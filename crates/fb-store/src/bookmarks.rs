@@ -45,6 +45,28 @@ impl std::fmt::Display for BookmarkError {
     }
 }
 
+/// One page from another browser, for [`Bookmarks::import`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportBookmark {
+    pub url: String,
+    pub title: String,
+    /// The top folder it sits in; empty: at the top.
+    pub folder: String,
+}
+
+/// What [`Bookmarks::import`] did, as counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BookmarkImport {
+    /// Pages put in.
+    pub added: usize,
+    /// Pages left out because the address was bookmarked already.
+    pub merged: usize,
+    /// Pages the tree refused (a bad address, or the tree is full).
+    pub rejected: usize,
+    /// Folders made.
+    pub folders_added: usize,
+}
+
 /// The bookmark tree in memory.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bookmarks {
@@ -181,6 +203,47 @@ impl Bookmarks {
         let id = b.id;
         self.items.push(b.clone());
         (id, vec![Write::PutBookmark(b)])
+    }
+
+    /// Puts a batch of pages from another browser in, through the same `add` and `add_folder` as the star and a new
+    /// folder. A page already bookmarked (in the tree, or earlier in the batch) is left as it is: it is merged, never
+    /// doubled. A folder is the top folder of that title, made when there is none; an empty folder name is the top.
+    /// The answer is what happened and the writes in order.
+    pub fn import(&mut self, items: &[ImportBookmark]) -> (BookmarkImport, Vec<Write>) {
+        let mut report = BookmarkImport::default();
+        let mut writes = Vec::new();
+        for it in items {
+            if self.find_url(&it.url).is_some() {
+                report.merged += 1;
+                continue;
+            }
+            if self.items.len() >= crate::store::BOOKMARKS_MAX {
+                report.rejected += 1;
+                continue;
+            }
+            let name = cap(it.folder.trim(), TITLE_MAX);
+            let parent = if name.is_empty() {
+                None
+            } else {
+                match self.folders().into_iter().find(|f| f.title == name) {
+                    Some(f) => Some(f.id),
+                    None => {
+                        let (id, w) = self.add_folder(name);
+                        writes.extend(w);
+                        report.folders_added += 1;
+                        Some(id)
+                    }
+                }
+            };
+            match self.add(&it.url, &it.title, parent) {
+                Ok((_, w)) => {
+                    writes.extend(w);
+                    report.added += 1;
+                }
+                Err(_) => report.rejected += 1,
+            }
+        }
+        (report, writes)
     }
 
     /// Removes a bookmark, or a folder with what is in it.
@@ -546,5 +609,73 @@ mod tests {
         let found = matching(&c, &["rust".to_string()], 10).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].url, "https://docs.rs/");
+    }
+
+    fn ib(url: &str, title: &str, folder: &str) -> ImportBookmark {
+        ImportBookmark {
+            url: url.into(),
+            title: title.into(),
+            folder: folder.into(),
+        }
+    }
+
+    #[test]
+    fn imported_pages_go_to_the_top_or_into_a_folder_made_for_them() {
+        let mut t = Bookmarks::default();
+        let (r, w) = t.import(&[
+            ib("https://a.example/", "A", ""),
+            ib("https://b.example/", "B", "News"),
+            ib("https://c.example/", "C", "News"),
+            ib("https://d.example/", "D", "Work"),
+        ]);
+        assert_eq!(
+            r,
+            BookmarkImport {
+                added: 4,
+                merged: 0,
+                rejected: 0,
+                folders_added: 2
+            }
+        );
+        assert_eq!(t.folders().len(), 2);
+        let news = t.folders()[0].id;
+        assert_eq!(t.children(Some(news)).len(), 2);
+        assert_eq!(t.children(None).len(), 3, "A and the two folders");
+        // The writes carry the same tree to the file.
+        let c = db();
+        apply(&c, &w);
+        assert_eq!(load(&c, 100).unwrap().len(), 6);
+    }
+
+    #[test]
+    fn an_imported_page_that_is_bookmarked_already_is_merged_not_doubled() {
+        let mut t = Bookmarks::default();
+        t.add("https://a.example/", "Mine", None).unwrap();
+        let (r, w) = t.import(&[
+            ib("https://a.example/", "Theirs", "News"),
+            ib("https://b.example/", "B", ""),
+            ib("https://b.example/", "B again", "News"),
+        ]);
+        assert_eq!((r.added, r.merged, r.folders_added), (1, 2, 0));
+        assert_eq!(w.len(), 1);
+        assert_eq!(t.find_url("https://a.example/").unwrap().title, "Mine");
+        // An existing folder of the title is used, not a second one.
+        let (f, _) = t.add_folder("News");
+        let (r, _) = t.import(&[ib("https://c.example/", "C", "News")]);
+        assert_eq!(r.folders_added, 0);
+        assert_eq!(t.children(Some(f)).len(), 1);
+    }
+
+    #[test]
+    fn an_imported_page_with_a_bad_address_is_rejected() {
+        let mut t = Bookmarks::default();
+        let (r, w) = t.import(&[
+            ib("javascript:alert(1)", "x", ""),
+            ib("file:///C:/x", "x", ""),
+            ib("", "x", ""),
+        ]);
+        assert_eq!((r.added, r.rejected), (0, 3));
+        assert!(w.is_empty());
+        assert!(t.all().is_empty());
     }
 }
