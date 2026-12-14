@@ -578,6 +578,7 @@ pub fn chip_pic(scale: f32) -> Option<(Pic, i32)> {
     let look = crate::tip_window::Look {
         fill: [0x24, 0x1d, 0x33],
         ink: [0xf7, 0xf0, 0xff],
+        dim: [0xf7, 0xf0, 0xff],
         divider: [0xbc, 0x82, 0xf3, 0xff],
         font: "Segoe UI".into(),
     };

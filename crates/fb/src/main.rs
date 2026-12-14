@@ -85,6 +85,7 @@ use fb_web::{Sink, WebEvent};
 use fb_win::job::Job;
 use fb_win::session_end::SessionEndWatch;
 use fb_win::single_instance::{self, Acquired, Handoff, SecondLaunch};
+use fb_win::tip_look;
 use fb_win::window_state::{NormalBounds, Observed, WindowState, WindowStateStore};
 use fb_win::{dwm, monitors, names, paths, resize_edges, window_app_id, window_park};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -509,20 +510,43 @@ const TIP_MARGIN: f32 = 12.0;
 /// How long the centered bar's fade-out takes before the live page comes back (its `Motion.d(140ms)`, and a frame).
 const OMNI_FADE: Duration = Duration::from_millis(160);
 
+/// How far a tooltip stands from what it belongs to, and the least it keeps from the window's edges.
+const TIP_GAP: f32 = 8.0;
+const TIP_EDGE: f32 = 6.0;
+
 /// Where a tooltip's bubble `(bw, bh)` goes for the box it belongs to `(x, y, w, h)` in a window `(ww, wh)` (all
-/// logical px): centred below the box, kept inside the window, above the box when there is no room below.
+/// logical px). A box in the sidebar `(side_w, top)` (its column, under the top row) has it at its right, level with
+/// its middle (Max, 2026-12-13: a sidebar button's tooltip sat under it, against the window's foot). Any other has
+/// it centred below, above when there is no room below. Always inside the window.
 fn tip_place(
     (x, y, w, h): (f32, f32, f32, f32),
     (bw, bh): (f32, f32),
     (ww, wh): (f32, f32),
-) -> (f32, f32) {
-    let tx = (x + w / 2.0 - bw / 2.0).clamp(4.0, (ww - bw - 4.0).max(4.0));
-    let ty = if y + h + bh + 6.0 < wh {
-        y + h + 6.0
+    (side_w, top): (f32, f32),
+) -> (f32, f32, tip_look::Edge) {
+    let across = |v: f32| v.clamp(TIP_EDGE, (ww - bw - TIP_EDGE).max(TIP_EDGE));
+    let down = |v: f32| v.clamp(TIP_EDGE, (wh - bh - TIP_EDGE).max(TIP_EDGE));
+    if x + w <= side_w && y >= top {
+        return (
+            across(x + w + TIP_GAP),
+            down(y + h / 2.0 - bh / 2.0),
+            tip_look::Edge::Left,
+        );
+    }
+    let tx = across(x + w / 2.0 - bw / 2.0);
+    let below = y + h + TIP_GAP;
+    if below + bh + TIP_EDGE <= wh {
+        (tx, below, tip_look::Edge::Top)
     } else {
-        (y - bh - 6.0).max(0.0)
-    };
-    (tx, ty)
+        (tx, down(y - bh - TIP_GAP), tip_look::Edge::Bottom)
+    }
+}
+
+/// `a` with `share` of `b` in it.
+fn mix(a: [u8; 3], b: [u8; 3], share: f32) -> [u8; 3] {
+    std::array::from_fn(|k| {
+        (f32::from(a[k]) * (1.0 - share) + f32::from(b[k]) * share).round() as u8
+    })
 }
 
 /// A Slint colour as RGB (its alpha dropped).
@@ -2508,25 +2532,33 @@ impl Ctl {
             page.w as f32 / scale,
             page.h as f32 / scale,
         );
+        let side = (app.get_side_w_now(), area.1);
         // The bubble in its own window (PR 23): drawn at the window's scale, above the page's view.
         let theme = app.global::<Theme>();
         let divider = theme.get_divider();
         let look = tip_window::Look {
-            fill: rgb_of(theme.get_side_flat()),
+            // A shade above the menus' fill, its edge a little stronger than a divider (Max's pick, 2026-12-13).
+            fill: mix(
+                rgb_of(theme.get_side_flat()),
+                rgb_of(theme.get_text()),
+                0.04,
+            ),
             ink: rgb_of(theme.get_text()),
-            divider: [
-                divider.red(),
-                divider.green(),
-                divider.blue(),
-                divider.alpha(),
-            ],
+            dim: rgb_of(theme.get_dim()),
+            divider: [divider.red(), divider.green(), divider.blue(), 0x1f],
             font: theme.get_font_ui().to_string(),
         };
         let shown = tip_window::Bubble::draw(&text, &look, scale).and_then(|b| {
             let (bw, bh) = (b.w as f32 / scale, b.h as f32 / scale);
-            let (tx, ty) = tip_place((x, y, w, h), (bw, bh), window);
+            let (tx, ty, edge) = tip_place((x, y, w, h), (bw, bh), window, side);
             let at = ((tx * scale).round() as i32, (ty * scale).round() as i32);
-            tip_window::TipWindow::show(self.hwnd, &text, &b, at)
+            // The arrow points at the middle of what the tooltip belongs to.
+            let (want, len) = match edge {
+                tip_look::Edge::Left => (y + h / 2.0 - ty, b.h),
+                _ => (x + w / 2.0 - tx, b.w),
+            };
+            let arrow = (edge, tip_look::arrow_at(want * scale, len as f32, scale));
+            tip_window::TipWindow::show(self.hwnd, &text, &b, at, Some(arrow))
                 .map_err(|e| log::warn!("the tooltip's window could not show: {e}"))
                 .ok()
         });
@@ -2540,7 +2572,7 @@ impl Ctl {
         // page (it would be under the page's view, and a tooltip never hides the page).
         app.set_tip_text(text.into());
         let (bw, bh) = (app.get_tip_w(), app.get_tip_h());
-        let (tx, ty) = tip_place((x, y, w, h), (bw, bh), window);
+        let (tx, ty, edge) = tip_place((x, y, w, h), (bw, bh), window, side);
         let m = TIP_MARGIN;
         if overlaps((tx - m, ty - m, bw + 2.0 * m, bh + 2.0 * m), area) {
             // A bubble already shown would keep its old place with the new text.
@@ -2552,6 +2584,11 @@ impl Ctl {
         }
         app.set_tip_x(tx);
         app.set_tip_y(ty);
+        app.set_tip_side(match edge {
+            tip_look::Edge::Top => 0,
+            tip_look::Edge::Bottom => 1,
+            tip_look::Edge::Left => 2,
+        });
         app.set_tip_shown(true);
         self.write_state();
     }
@@ -5010,23 +5047,25 @@ mod tests {
     }
 
     #[test]
-    fn a_tooltip_sits_under_its_box_inside_the_window() {
-        let win = (1000.0, 700.0);
-        // Centred under the box, 6 px below.
-        assert_eq!(
-            tip_place((500.0, 10.0, 26.0, 26.0), (80.0, 24.0), win),
-            (473.0, 42.0)
-        );
-        // At the right edge: kept 4 px inside.
-        assert_eq!(
-            tip_place((980.0, 10.0, 20.0, 26.0), (80.0, 24.0), win),
-            (916.0, 42.0)
-        );
-        // No room below: above the box.
-        assert_eq!(
-            tip_place((10.0, 680.0, 20.0, 18.0), (80.0, 24.0), win),
-            (4.0, 650.0)
-        );
+    fn a_tooltip_stands_beside_the_sidebar_and_under_anything_else_inside_the_window() {
+        let (win, side) = ((1000.0, 700.0), (224.0, 40.0));
+        let at = |b| {
+            let (x, y, _) = tip_place(b, (80.0, 24.0), win, side);
+            (x, y)
+        };
+        let edge = |b| tip_place(b, (80.0, 24.0), win, side).2;
+        assert_eq!(edge((500.0, 10.0, 26.0, 26.0)), tip_look::Edge::Top);
+        assert_eq!(edge((600.0, 680.0, 20.0, 18.0)), tip_look::Edge::Bottom);
+        assert_eq!(edge((8.0, 600.0, 32.0, 30.0)), tip_look::Edge::Left);
+        // Under the box, centred; kept off the window's right edge; above it at the window's foot.
+        assert_eq!(at((500.0, 10.0, 26.0, 26.0)), (473.0, 44.0));
+        assert_eq!(at((980.0, 10.0, 20.0, 26.0)), (914.0, 44.0));
+        assert_eq!(at((600.0, 680.0, 20.0, 18.0)), (570.0, 648.0));
+        // A sidebar button: at its right, level with its middle, and never against the window's foot.
+        assert_eq!(at((8.0, 600.0, 32.0, 30.0)), (48.0, 603.0));
+        assert_eq!(at((8.0, 672.0, 32.0, 30.0)), (48.0, 670.0));
+        // The sidebar's column but in the top row (the tools on the smallest window): below, as the row's others.
+        assert_eq!(at((60.0, 6.0, 26.0, 26.0)), (33.0, 40.0));
     }
 
     #[test]

@@ -1,0 +1,61 @@
+<!doctype html><meta charset="utf-8"><title>Flare Browser tooltips</title>
+<style>
+ body{margin:0;padding:24px;background:#0c0c0c;color:#dedacf;font:13px "Segoe UI",sans-serif}
+ h1{font-size:17px;margin:0 0 4px} p{margin:0 0 16px;color:#929089}
+ .seg button{background:#1f1f1e;color:#dedacf;border:1px solid #ffffff1a;padding:6px 12px;cursor:pointer;font:inherit}
+ .seg button.on{background:#fe8f3433;border-color:#fe8f34}
+ .grid{display:grid;grid-template-columns:repeat(2,minmax(420px,1fr));gap:18px;margin-top:16px}
+ h2{font-size:14px;margin:0 0 6px;font-weight:600}
+ .win{position:relative;height:300px;background:#171717;border:1px solid #ffffff14;border-radius:8px;overflow:hidden}
+ .side{position:absolute;left:0;top:0;bottom:0;width:48px;background:#131313}
+ .page{position:absolute;left:48px;top:36px;right:0;bottom:0;background:#f4f2ee}
+ .b{position:absolute;width:32px;height:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#929089;font-size:15px}
+ .b:hover{background:#ffffff0f;color:#dedacf}
+ .tip{position:absolute;pointer-events:none;white-space:nowrap;opacity:0;z-index:3}
+ .tip.on{opacity:1}
+ .k{color:#929089;margin-left:10px}
+ /* 1 today */
+ .s1 .tip{background:#1f1f1e;border:1px solid #ffffff12;border-radius:6px;padding:4px 8px;font-size:12px;box-shadow:0 6px 18px #0000008c;transition:opacity .12s,transform .12s}
+ /* 2 soft card */
+ .s2 .tip{background:#2a2a28;border:1px solid #ffffff1f;border-radius:10px;padding:7px 12px;font-size:12.5px;box-shadow:0 8px 24px #00000080,0 2px 6px #0006;transition:opacity .14s,transform .14s}
+ .s2 kbd{font:11px "Segoe UI";color:#c2bfb5;background:#ffffff12;border:1px solid #ffffff1f;border-radius:5px;padding:1px 6px;margin-left:10px}
+ /* 3 light */
+ .s3 .tip{background:#e9e5d9;color:#1b1b1a;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;box-shadow:0 6px 18px #00000066;transition:opacity .12s,transform .12s}
+ .s3 .k{color:#6c6a63;font-weight:400}
+ /* 4 arrow */
+ .s4 .tip{background:#262624;border:1px solid #ffffff1f;border-radius:8px;padding:6px 11px;font-size:12px;box-shadow:0 8px 22px #00000073;transition:opacity .12s,transform .12s}
+ .s4 .tip:after{content:"";position:absolute;width:8px;height:8px;background:#262624;border:solid #ffffff1f;transform:rotate(45deg)}
+ .s4 .tip.right:after{left:-5px;top:calc(50% - 5px);border-width:0 0 1px 1px}
+ .s4 .tip.below:after{top:-5px;left:calc(50% - 5px);border-width:1px 0 0 1px}
+ .tip.right{transform:translateX(-4px)} .tip.below{transform:translateY(-4px)} .tip.on{transform:none}
+</style>
+<h1>Tooltips: pick a style and a timing</h1>
+<p>Move the pointer over the buttons. Sidebar tooltips stand to the right. Top row tooltips stand below.</p>
+<div class="seg">Timing: <button data-t="now">Today: 450 ms wait on every button</button><button data-t="new" class="on">New: wait once, then instant on the next button</button></div>
+<div class="grid" id="g"></div>
+<script>
+const names=["1. Today's look","2. Soft card with key caps","3. Light bubble","4. Dark bubble with arrow"];
+const btns=[[8,3,"‹","Back","Alt+Left",60],[8,3,"›","Forward","Alt+Right",96],[8,3,"⟳","Reload","Ctrl+R",132]];
+let mode="new",warm=0,timer;
+names.forEach((n,i)=>{
+ const c=document.createElement("div");c.className="s"+(i+1);
+ c.innerHTML=`<h2>${n}</h2><div class="win"><div class="side"></div><div class="page"></div><div class="tip"></div></div>`;
+ g.appendChild(c);const w=c.querySelector(".win"),tip=c.querySelector(".tip");
+ const add=(x,y,icon,label,key,side)=>{const b=document.createElement("div");b.className="b";b.textContent=icon;b.style.left=x+"px";b.style.top=y+"px";w.appendChild(b);
+  b.onpointerenter=()=>{clearTimeout(timer);const show=()=>{
+     tip.innerHTML=label+(key?(i==1?`<kbd>${key}</kbd>`:`<span class="k">${key}</span>`):"");
+     tip.className="tip "+side;
+     const tw=tip.offsetWidth,th=tip.offsetHeight;
+     tip.style.left=(side=="right"?x+32+10:Math.max(6,x+16-tw/2))+"px";
+     tip.style.top=(side=="right"?Math.min(y+15-th/2,w.clientHeight-th-6):y+30+9)+"px";
+     requestAnimationFrame(()=>tip.classList.add("on"));};
+   const wait=mode=="new"&&Date.now()-warm<500?0:(mode=="new"?350:450);timer=setTimeout(show,wait)};
+  b.onpointerleave=()=>{clearTimeout(timer);if(tip.classList.contains("on"))warm=Date.now();tip.classList.remove("on")};};
+ btns.forEach(([,,ic,l,k,x])=>add(x,3,ic,l,k,"below"));
+ add(8,44,"●","GitHub · Where the world builds software","","right");
+ add(8,80,"+","New tab","Ctrl+T","right");
+ add(8,226,"⚙","Settings","Ctrl+,","right");
+ add(8,262,"»","Expand sidebar","","right");
+});
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{mode=b.dataset.t;warm=0;document.querySelectorAll(".seg button").forEach(x=>x.classList.toggle("on",x==b))});
+</script>

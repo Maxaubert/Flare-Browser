@@ -21,7 +21,7 @@ v1 has:
 - A pop-up terminal panel, like browser devtools. It docks right, bottom or left, or it detaches.
 - Low RAM use, with a measured target.
 
-Out of scope for v1: macOS, sync, profiles UI, an installer and auto-update, a settings page beyond a few toggles (PR 24 made the page, Ctrl+,, with one switch; PR 25 added a second; PR 28 gave it a cog in the title bar and its sections: General, Terminal, Extensions and Ad blocking), a store page for extensions.
+Out of scope for v1: macOS, sync, profiles UI, an installer and auto-update, a settings page beyond a few toggles (PR 24 made the page, Ctrl+,, with one switch; PR 25 added a second; PR 28 gave it a cog (at the sidebar's foot since 2026-12-13) and its sections: General, Terminal, Extensions and Ad blocking), a store page for extensions.
 
 ## 2. Embedding decision
 
@@ -213,7 +213,7 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 
 ## 7. Tabs, navigation, session
 
-- The sidebar lists tabs top to bottom: favicon, title, close button. It supports drag to reorder, pinned tabs, a "new tab" row, and a collapsed icon-only width.
+- The sidebar lists tabs top to bottom: favicon, title, close button. It supports drag to reorder, pinned tabs, a "new tab" row, and a collapsed icon-only width. At its foot: the Settings row, and under it Collapse (<<) or Expand (>>) (Max, 2026-12-13).
   The "new tab" row sits right under the last tab and scrolls with the list (Max, 2026-12-11); the bookmarks stay at
   the sidebar's foot. A tab opened in front at the list's end scrolls the list to its end, so the new tab and the row
   stay in view.
@@ -365,9 +365,10 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - Minimal and quiet: the page is the hero. One sidebar, one slim top row, nothing else by default.
 - Dark first, driven by the `fb-theme` token engine, so a later restyle is a preset change and not a rewrite.
 - Custom title bar, merged with the address row. Window buttons at the top right.
+- Tooltips (Max, 2026-12-13, mockup `docs/mockups/2026-12-13-tooltips.html`, style 4): dark, rounded, with an arrow toward the button; a shortcut is dim at the text's end. Sidebar buttons have it at their right, others below. It shows after 450 ms.
 - Icon-only controls get tooltips. Labelled controls get none.
 - No animations longer than 150 ms, except Claude's glow (PR 25, Max's own timings) and the sidebar's slide between the rail and the full width: 240 ms on Flare's curve, as Max asked (PR 11, 2026-12-05), and the terminal's loading ring (PR 30), which stands still when Windows' animation effects are off. No blur effects that cost GPU memory.
-- The toolbar's tools sit at the top row's right end, next to the window buttons (PR 11): pinned extension buttons, downloads, terminal and, since PR 28, one settings cog in place of the extensions and shield buttons (their pages are sections of the settings page). Since PR 30 a right click on a tool opens a small menu to unpin it, and the settings page's Toolbar section has a check box per tool to pin it back (`settings.json` `toolbar`; an extension's pin stays in `extensions.json`). The cog cannot be unpinned.
+- The toolbar's tools sit at the top row's right end, next to the window buttons (PR 11): pinned extension buttons, downloads and terminal. Settings is a row at the sidebar's foot (2026-12-13); extensions and ad blocking are sections of its page (PR 28). Since PR 30 a right click on a tool opens a small menu to unpin it, and the settings page's Toolbar section has a check box per tool to pin it back (`settings.json` `toolbar`; an extension's pin stays in `extensions.json`). Settings cannot be unpinned.
 - The browser's own pages (Settings, History, Downloads) open as tabs since 2026-12-12 (Max: "also settings and other different things should open as tabs when you click them"). Their rows reuse the tab row with the toolbar's glyph (cog, clock, download arrow) in place of a favicon. Section 7 has the behaviour.
 - Any UI change after the first skeleton starts with mockups that Max picks from.
 - Tab rows show no state marks (Max, 2026-12-12: "remove the dot and moon that shows in the tab bar to indicate loading
@@ -381,7 +382,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 3. Installer and auto-update (Velopack in Flare) are not in this stack. Until they exist, "install" means a release build that runs from the target folder.
 4. macOS later would need CEF without extensions, or WKWebView. Extension support there will be weaker.
 5. Pages as tabs (2026-12-12), built with no mockups: whether Escape should keep closing a page tab, whether an address on a page tab should keep opening in its place (as Chrome does) or in a new tab, and whether an extension's toolbar popup should open over a page tab (it does not now). Max to decide.
-6. The browsing helper's actions are on by default since PR 24, with a switch on the settings page (Ctrl+, or the title bar's cog since PR 28). Decided by the PR 24 task; Max to confirm.
+6. The browsing helper's actions are on by default since PR 24, with a switch on the settings page (Ctrl+, or the sidebar's Settings row). Decided by the PR 24 task; Max to confirm.
 7. The read tools and the tools that only move around (`navigate`, `open_tab`, `switch_tab`, `scroll`, `wait`) are allowed without a question (PR 24); Claude Code asks before `click`, `type` and `press`. A pre-allowed `navigate` can carry data a page planted (a prompt injection) out in an address without a question, and it reaches `localhost` and private addresses too (the GET side of local services). Max to say if `navigate` and `open_tab` should ask too (the change: take them out of `PRE_ALLOWED` in `helper.rs`; the review of PR 24, 3, recommends it).
 
 ## 15. Sources
