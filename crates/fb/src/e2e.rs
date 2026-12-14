@@ -1025,12 +1025,6 @@ pub struct UiFacts {
     pub glow: Value,
     /// The centered address bar (PR 13): drawn, its field holds the keys, its text, how far its entrance has come
     /// (1: fully shown), its box and its first row's top (logical pixels, window coordinates).
-    pub omni_drawn: bool,
-    pub omni_focused: bool,
-    pub omni_text: String,
-    pub omni_shown: f32,
-    pub omni_box: [f32; 4],
-    pub omni_rows_y: f32,
     /// Where the window's parts sit (logical pixels), for the small-window layout check (audit 2026-12-06):
     /// `LayoutFacts` as a JSON object, or null.
     pub layout: Value,
@@ -1440,12 +1434,6 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
             Omni::Open => "open",
             Omni::Closing => "closing",
         },
-        "drawn": ui.omni_drawn,
-        "focused": ui.omni_focused,
-        "text": ui.omni_text,
-        "shown": ui.omni_shown,
-        "box": ui.omni_box,
-        "rows_y": ui.omni_rows_y,
     });
     v["records"] = records_json(shell);
     v["find"] = find_json(shell, ui);

@@ -815,7 +815,7 @@ impl Ctl {
                 || app.get_shield_focused()
                 || app.get_extensions_focused()
                 || app.get_settings_focused()
-                || app.get_omni_focused()
+                || self.owin.focused()
         });
         if taken {
             acts.clear();

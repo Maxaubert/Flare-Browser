@@ -84,7 +84,7 @@ const MIN_PAGE_W: f32 = 120.0;
 type RoundBox = (i32, i32, i32, i32, i32);
 
 /// The picture window's class (NUL-terminated UTF-16).
-const PIXELS_CLASS: &[u16] = &[
+pub(crate) const PIXELS_CLASS: &[u16] = &[
     b'F' as u16,
     b'b' as u16,
     b'Q' as u16,
@@ -457,7 +457,7 @@ impl QuickWin {
 /// Makes `h`, one of this thread's windows, the active one and gives it the keys. Only between our own windows, so
 /// no `SetForegroundWindow`: with the app in front the active window comes to the front with it, and on the e2e's
 /// hidden desktop (never in front) a refused `SetForegroundWindow` flashes the caption, which moves the keys about.
-fn take_keys(h: isize) {
+pub(crate) fn take_keys(h: isize) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
     // SAFETY: plain window-manager calls on our own window, from its thread.
     unsafe {
@@ -1934,7 +1934,8 @@ fn listen_focus(h: isize) -> bool {
 
 /// A click on the dim (from its window procedure): the bar closes, on the UI thread a moment later.
 fn dim_clicked() {
-    let _ = slint::invoke_from_event_loop(|| with_ctl(Ctl::quick_close_outside));
+    // The dim window's one click handler is shared with the centered bar's (`omni_window.rs`).
+    crate::omni_window::dim_clicked();
 }
 
 /// The bar window's callbacks, and its frames and scale from winit.

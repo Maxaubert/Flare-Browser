@@ -16,11 +16,11 @@ import { ExtensionsPage, ExtRowItem } from "extensions.slint";
 import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settings.slint";
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
-import { OmniBar } from "omni.slint";
 import { FaceLook } from "faces.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
+export { OmniWindow } from "omni.slint";
 export { CardWindow, CardRow, CardCell, CardOption, CardBlock } from "card.slint";
 export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
@@ -184,17 +184,7 @@ export component AppWindow inherits Window {
     // The centered address bar (Ctrl+L, PR 13): open (false while it fades out), and for the e2e its field, whether
     // it is drawn, how far its entrance has come and its box (logical, window coordinates).
     in property <bool> omni-open;
-    out property <bool> omni-focused: omni.input-has-focus;
-    out property <string> omni-text: omni.text;
-    out property <bool> omni-drawn: omni.visible;
-    out property <float> omni-shown: omni.shown;
-    out property <length> omni-x: omni.box-x;
-    out property <length> omni-y: omni.box-y;
-    out property <length> omni-w: omni.box-w;
-    out property <length> omni-h: omni.box-h;
-    out property <length> omni-rows-y: omni.rows-y;
-    // A section label's height in the centered bar's list (the empty field's "Recent" and "Bookmarks").
-    out property <length> omni-head-h: omni.head-h;
+    // The bar itself is a window of its own (`OmniWindow`, `omni_window.rs`); this only hides the toolbar field's list.
     // The toolbar field's box (logical, window coordinates), for the e2e's click on it.
     out property <length> field-x: bar.field-x;
     out property <length> field-w: bar.field-w;
@@ -424,8 +414,8 @@ export component AppWindow inherits Window {
         history-actions-right: history.actions-right,
         history-list-h: history.list-h,
         history-head-scrolls: history.head-scrolls,
-        omni-bottom: omni.list-bottom,
-        omni-scrolls: omni.list-scrolls,
+        omni-bottom: 0px,
+        omni-scrolls: false,
         card-y: ext-dialog.card-y,
         card-h: ext-dialog.card-h,
         card-scrolls: ext-dialog.card-scrolls,
@@ -439,9 +429,9 @@ export component AppWindow inherits Window {
         history-head-top: history.head-top,
         history-gap-x: history.gap-x,
         history-gap-y: history.gap-y,
-        omni-view-top: omni.view-top,
-        omni-view-h: omni.view-h,
-        omni-scrolled: omni.view-scrolled,
+        omni-view-top: 0px,
+        omni-view-h: 0px,
+        omni-scrolled: 0px,
         dl-acts-right: downloads.first-acts-right,
         ext-info-right: extensions.first-info-right,
         ext-switch-right: extensions.first-switch-right,
@@ -708,9 +698,7 @@ export component AppWindow inherits Window {
 
     public function focus-address() { bar.focus-address(); }
     // The centered bar takes the keys, the page's address in it, selected (PR 13).
-    public function focus-omni() { omni.show(root.url); }
     // Ctrl+L with the centered bar open: the keys back in its field, its text selected; text and list stay.
-    public function reselect-omni() { omni.reselect(); }
     // The tab in front changed: the address field shows its address.
     public function show-address() { bar.show-address(); }
     // Lets the address field go (the page takes the keys back).
@@ -1114,32 +1102,6 @@ export component AppWindow inherits Window {
                 }
                 }
             }
-        }
-
-        // The centered address bar, inside the keys' scope so the app's chords work from its field (PR 13).
-        omni := OmniBar {
-            x: 0px;
-            y: 0px;
-            width: root.width;
-            height: root.height;
-            open: root.omni-open;
-            // Once the still's cover is gone (`page-bare`): the cover is a window above this one, so a bar that
-            // began its entrance under it showed up part way grown when the cover went (a flicker).
-            covered: root.show-still && root.page-bare;
-            backdrop: root.search-backdrop;
-            rows: root.omni-open ? root.suggestions : [];
-            dim-x: page.absolute-position.x;
-            dim-y: page.absolute-position.y;
-            dim-w: page.width;
-            dim-h: page.height;
-            submit(t) => { root.omni-submit(t); }
-            escape => { root.omni-escape(); }
-            dismissed => { root.omni-dismissed(); }
-            typed(t) => { root.typed(t); }
-            move(d) => { root.suggest-move(d); }
-            picked(i) => { root.omni-picked(i); }
-            blurred => { root.omni-blurred(); }
-            let-go => { keys.focus(); }
         }
     }
 
