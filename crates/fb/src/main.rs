@@ -30,6 +30,7 @@ mod downloads_popup;
 mod e2e;
 mod ext_worker;
 mod extensions;
+mod glass_lens;
 mod glow;
 mod glow_window;
 mod helper;
