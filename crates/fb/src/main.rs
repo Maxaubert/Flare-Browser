@@ -637,6 +637,7 @@ struct Ctl {
     backdrop: backdrop_glue::BackdropUi,
     /// The new tab page: its background, tiles and picture (`newtab_glue`).
     newtab: newtab_glue::NewTabUi,
+    setup_art: setup_glue::SetupArt,
     /// The theme choice and Windows' mode (`theme_glue`).
     theme: theme_glue::ThemeUi,
     /// The window's arrangement (`window_look`).
@@ -2006,6 +2007,7 @@ impl Ctl {
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
         app.set_setup_open(v.setup_open);
+        self.show_setup_art(&app, v.setup_open);
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
@@ -5414,6 +5416,7 @@ fn start(
             b
         },
         newtab: newtab_glue::NewTabUi::new(profile, e2e),
+        setup_art: setup_glue::SetupArt::new(e2e),
         theme: theme_ui,
         window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),

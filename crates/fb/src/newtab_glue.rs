@@ -147,7 +147,7 @@ impl NewTabUi {
 }
 
 /// The window's colours, read from the `Theme` tokens (so Light, Dark and Glass all give their own).
-fn palette(app: &AppWindow) -> Palette {
+pub(crate) fn palette(app: &AppWindow) -> Palette {
     let t = app.global::<Theme>();
     let c = |c: slint::Color| [c.red(), c.green(), c.blue()];
     Palette {
