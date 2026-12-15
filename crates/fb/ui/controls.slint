@@ -120,6 +120,10 @@ export component Slider inherits Rectangle {
         border-radius: 3px;
         background: Theme.wash-1f;
         Rectangle {
+            // x and y stated: a child with a width and no place is centred in its parent, which drew the fill shifted.
+            x: 0px;
+            y: 0px;
+            height: parent.height;
             width: parent.width * root.frac;
             border-radius: 3px;
             background: Theme.accent;

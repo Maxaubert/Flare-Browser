@@ -1004,29 +1004,11 @@ fn h3_settings_window(
     app.set_appearance(t.appearance.index());
     app.set_sun_custom("Custom (59.91, 10.75)".into());
     app.set_sun_place(12);
-    app.set_newtab_background(6);
-    app.set_newtab_art(true);
     app.set_newtab_hidden(2);
     app.set_newtab_line("Your picture: holiday.jpg".into());
-    let thumb = crate::NewThumb {
-        has: true,
-        img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(40, 24)),
-    };
-    let none = crate::NewThumb {
-        has: false,
-        img: Default::default(),
-    };
-    app.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(vec![
-        none.clone(),
-        none.clone(),
-        none.clone(),
-        none,
-        thumb.clone(),
-        thumb.clone(),
-        thumb.clone(),
-        thumb.clone(),
-    ])));
-    app.set_newtab_preview(thumb);
+    fill_newtab_thumbs(&app);
+    app.set_newtab_background(6);
+    app.set_newtab_art(true);
     let tool = |title: &str, line: &str, kind: i32, locked: bool| crate::ToolbarItem {
         title: title.into(),
         line: line.into(),
@@ -1050,6 +1032,48 @@ fn h3_settings_window(
     app.set_settings_open(true);
     app.set_settings_sub(section);
     app
+}
+
+/// The wallpaper picker's pictures, drawn as the app draws them (the four drawn backgrounds), so the New tab section
+/// shows what Max sees.
+fn fill_newtab_thumbs(app: &crate::AppWindow) {
+    use crate::newtab_art::Kind::*;
+    let pal = crate::newtab_art::Palette {
+        ground: [23, 23, 23],
+        ink: [222, 218, 207],
+        accent: [254, 143, 52],
+    };
+    let thumb = |kind: Option<crate::newtab_art::Kind>, w: u32, h: u32| match kind {
+        Some(k) => {
+            let f = crate::newtab_art::render(k, w, h, crate::newtab_art::STILL_STEP, &pal)
+                .expect("a frame");
+            crate::NewThumb {
+                has: true,
+                img: slint::Image::from_rgba8(
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        &f.pixels, f.width, f.height,
+                    ),
+                ),
+            }
+        }
+        None => crate::NewThumb {
+            has: false,
+            img: Default::default(),
+        },
+    };
+    let none = || thumb(None, 1, 1);
+    let list = vec![
+        none(),
+        none(),
+        none(),
+        none(),
+        thumb(Some(Aurora), 176, 52),
+        thumb(Some(Stars), 176, 52),
+        thumb(Some(Waves), 176, 52),
+        thumb(Some(Dots), 176, 52),
+    ];
+    app.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(list)));
+    app.set_newtab_preview(thumb(Some(Waves), 192, 130));
 }
 
 /// Round H3: the settings page inside the real window, every section, as pictures (the harness that looks at it).
@@ -1274,4 +1298,291 @@ fn the_setup_page_steps_and_ends() {
     // Skip is at the head's right end, on any step.
     click(left + col - 40.0, f.page_y + 22.0 + 15.0);
     assert_eq!(skipped.get(), 1);
+}
+
+/// Saves any window's snapshot as a PNG under `FB_LOOK_SHOT_DIR`, laid over a mid grey so the corners of the
+/// transparent card windows show. Returns the number of drawn pixels.
+fn save_win(name: &str, w: &slint::Window) -> usize {
+    settle();
+    let shot = w.take_snapshot().expect("a snapshot");
+    let (sw, sh) = (shot.width(), shot.height());
+    let lit = shot.as_bytes().chunks(4).filter(|p| p[3] != 0).count();
+    if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
+        let mut out = Vec::with_capacity(shot.as_bytes().len());
+        for p in shot.as_bytes().chunks(4) {
+            let a = u32::from(p[3]);
+            for (c, back) in p[..3].iter().zip([0x7au32, 0x80, 0x88]) {
+                // The snapshot is premultiplied: colour + back x (1 - alpha).
+                out.push((u32::from(*c) + back * (255 - a) / 255).min(255) as u8);
+            }
+            out.push(255);
+        }
+        let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+        let file = std::fs::File::create(path).expect("png file");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), sw, sh);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("png header")
+            .write_image_data(&out)
+            .expect("png data");
+    }
+    lit
+}
+
+/// Round H5: every theme, drawn headless for people to look at: the window with tabs, the new tab page, Settings (Look),
+/// the permission drawer, a context menu and a tooltip, and the separate windows (the centered bar with rows, the
+/// downloads popup, the tab switcher, the crash card, the quick message bar). Set `FB_LOOK_SHOT_DIR`; `FB_H5_FAST`
+/// keeps only Dark and Light.
+#[test]
+fn h5_every_theme_pictures() {
+    use fb_theme::look::Appearance;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let fast = std::env::var("FB_H5_FAST").is_ok();
+    let dir = tempfile::tempdir().unwrap();
+    let tile = |host: &str, letter: &str, r: u8| crate::NewTile {
+        url: format!("https://{host}/").into(),
+        label: host.into(),
+        host: host.into(),
+        has_icon: false,
+        icon: Default::default(),
+        letter: letter.into(),
+        tint: slint::Color::from_rgb_u8(r, 90, 140),
+        kind: 0,
+    };
+    let tiles: Vec<crate::NewTile> = [
+        ("example.test", "E", 40),
+        ("news.test", "N", 120),
+        ("docs.test", "D", 80),
+        ("maps.test", "M", 160),
+    ]
+    .into_iter()
+    .map(|(h, l, r)| tile(h, l, r))
+    .collect();
+    let suggest = |title: &str, url: &str, tab: bool, selected: bool| {
+        let [tp, th, tn] = crate::suggest_hit::split(title, "git");
+        let [up, uh, un] = crate::suggest_hit::split(url, "git");
+        crate::SuggestRow {
+            title: title.into(),
+            url: url.into(),
+            bookmarked: !tab && !selected,
+            selected,
+            tab,
+            has_icon: false,
+            icon: Default::default(),
+            letter: title[..1].into(),
+            tint: slint::Color::from_rgb_u8(0x6e, 0x77, 0x81),
+            head: "".into(),
+            lead: 0,
+            title_pre: tp.into(),
+            title_hit: th.into(),
+            title_post: tn.into(),
+            url_pre: up.into(),
+            url_hit: uh.into(),
+            url_post: un.into(),
+        }
+    };
+    let dl = |id: &str, file: &str, status: &str, f: f32, state: &str, failed: bool| {
+        crate::DownloadItem {
+            id: id.into(),
+            file: file.into(),
+            status: status.into(),
+            fraction: f,
+            state: state.into(),
+            kind: "ZIP".into(),
+            failed,
+        }
+    };
+    for a in [
+        Appearance::Dark,
+        Appearance::Oled,
+        Appearance::Light,
+        Appearance::Cream,
+        Appearance::Noctua,
+        Appearance::Glass,
+    ] {
+        let tone = a.word();
+        if fast && !matches!(a, Appearance::Dark | Appearance::Light) {
+            continue;
+        }
+        let l = a.resolve(true);
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        // The window with tabs and the new tab page.
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            let app = window(1, w, h, false, 2, true);
+            crate::look::join(&app, &app);
+            app.set_url("https://example.com/notes".into());
+            app.set_security(1);
+            app.set_can_star(true);
+            save_png(&format!("h5-{tone}-{w}x{h}-main"), &app);
+            app.set_newtab_open(true);
+            app.set_url("".into());
+            app.set_newtab_background(0);
+            app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles.clone())));
+            save_png(&format!("h5-{tone}-{w}x{h}-newtab"), &app);
+            // The permission drawer.
+            app.set_newtab_open(false);
+            app.global::<crate::Motion>().set_reduce(true);
+            app.set_perm_site("meet.example".into());
+            app.set_perm_letter("M".into());
+            app.set_perm_text("wants to use your camera.".into());
+            app.set_perm_more(1);
+            app.set_perm_open(true);
+            app.set_perm_chip("Camera on".into());
+            app.set_perm_stop(true);
+            save_png(&format!("h5-{tone}-{w}x{h}-permission"), &app);
+        }
+        // A tab's context menu and a tooltip.
+        let app = window(1, 1280, 800, false, 2, true);
+        crate::look::join(&app, &app);
+        app.global::<crate::Motion>().set_reduce(true);
+        app.set_menu_x(60.0);
+        app.set_menu_y(70.0);
+        app.set_menu_can_sleep(true);
+        app.set_menu_open(true);
+        app.set_tip_text("Back (Alt+Left)".into());
+        app.set_tip_x(40.0);
+        app.set_tip_y(44.0);
+        app.set_tip_side(0);
+        app.set_tip_shown(true);
+        save_png(&format!("h5-{tone}-menu-tooltip"), &app);
+        // Settings, Look and the other sections.
+        let mut t = crate::theme_glue::ThemeUi::new(dir.path());
+        t.appearance = a;
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            let app = h3_settings_window(&t, w, h, 0);
+            save_png(&format!("h5-{tone}-{w}x{h}-settings-look"), &app);
+        }
+        for section in [1, 3, 9] {
+            let app = h3_settings_window(&t, 1280, 800, section);
+            save_png(&format!("h5-{tone}-1280x800-settings-s{section}"), &app);
+        }
+        // Privacy and Shield and Extensions are pages of their own (the shield page, the extensions page).
+        let app = h3_settings_window(&t, 1280, 800, 0);
+        app.set_settings_open(false);
+        app.set_shield_open(true);
+        save_png(&format!("h5-{tone}-1280x800-settings-shield"), &app);
+        let app = h3_settings_window(&t, 1280, 800, 0);
+        app.set_settings_open(false);
+        app.set_extensions_open(true);
+        save_png(&format!("h5-{tone}-1280x800-settings-extensions"), &app);
+        // The first-run steps.
+        for step in 0..4 {
+            let app = window(1, 1280, 800, false, 0, false);
+            crate::look::join(&app, &app);
+            app.global::<crate::Motion>().set_reduce(true);
+            crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), &t);
+            app.set_appearance(a.index());
+            app.set_window_look(1);
+            app.set_setup_open(true);
+            settle();
+            app.set_setup_step(step);
+            save_png(&format!("h5-{tone}-1280x800-setup{}", step + 1), &app);
+        }
+        // The separate windows.
+        let o = crate::OmniWindow::new().expect("omni window");
+        crate::look::set_all(&o, &l.palette);
+        o.set_open(true);
+        o.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+            suggest(
+                "GitHub: Flare-Browser",
+                "github.com/Maxaubert/Flare-Browser",
+                true,
+                false,
+            ),
+            suggest(
+                "Slint docs: Animations",
+                "slint.dev/docs/animations",
+                false,
+                true,
+            ),
+            suggest(
+                "Git history of a browser",
+                "news.example/item?id=1",
+                false,
+                false,
+            ),
+        ])));
+        o.set_text("git".into());
+        o.set_room(200.0);
+        o.window().set_size(slint::PhysicalSize::new(640, 280));
+        o.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-omni"), o.window()) > 1000);
+        let d = crate::DownloadsPopup::new().expect("popup");
+        crate::look::set_all(&d, &l.palette);
+        d.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+            dl(
+                "1",
+                "big-archive.zip",
+                "41 MB of 90 MB, 6 MB/s",
+                0.45,
+                "running",
+                false,
+            ),
+            dl("2", "report.pdf", "2.1 MB", 1.0, "done", false),
+            dl(
+                "3",
+                "broken.iso",
+                "Failed (server said 403)",
+                0.4,
+                "ended",
+                true,
+            ),
+        ])));
+        d.set_show_foot(true);
+        d.window().set_size(slint::PhysicalSize::new(380, 280));
+        d.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-downloads-popup"), d.window()) > 1000);
+        let sw = crate::TabSwitcher::new().expect("switcher");
+        crate::look::set_all(&sw, &l.palette);
+        let item = |title: &str, marked: bool, r: u8| crate::SwitchItem {
+            title: title.into(),
+            icon: Default::default(),
+            has_icon: false,
+            thumb: Default::default(),
+            has_thumb: false,
+            tint: slint::Color::from_rgb_u8(r, 90, 140),
+            letter: title[..1].into(),
+            marked,
+        };
+        sw.set_items(slint::ModelRc::new(slint::VecModel::from(vec![
+            item("Example", false, 40),
+            item("News", true, 120),
+            item("Docs", false, 80),
+            item("Maps", false, 160),
+        ])));
+        sw.window().set_size(slint::PhysicalSize::new(700, 150));
+        sw.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-switcher"), sw.window()) > 100);
+        let c = crate::CrashWindow::new().expect("crash card");
+        crate::look::set_all(&c, &l.palette);
+        c.set_line("Flare Browser closed in a way it did not plan. Bring back your 7 tabs?".into());
+        c.set_dots(slint::ModelRc::new(slint::VecModel::from(
+            [0x2f7bf5u32, 0xe8504a, 0x3fb950, 0xe8c52c, 0x9b7bff]
+                .map(|c| crate::CrashDot {
+                    colour: slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8),
+                })
+                .to_vec(),
+        )));
+        c.set_more("+2".into());
+        c.window().set_size(slint::PhysicalSize::new(420, 150));
+        c.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-crash"), c.window()) > 100);
+        let q = crate::QuickWindow::new().expect("quick bar");
+        crate::look::set_all(&q, &l.palette);
+        q.set_open(true);
+        q.set_o_wide(1.0);
+        q.set_o_tall(1.0);
+        q.set_o_fill(1.0);
+        q.set_o_content(1.0);
+        q.set_o_ring(0.0);
+        q.set_o_glow(0.0);
+        q.set_label("Claude".into());
+        q.set_text("Fix the failing test in the sidebar".into());
+        q.window()
+            .set_size(slint::PhysicalSize::new(640, q.get_tallest() as u32));
+        q.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-quick"), q.window()) > 100);
+    }
+    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
 }
