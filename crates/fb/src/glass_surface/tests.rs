@@ -264,4 +264,16 @@ fn no_picture_means_flat_and_nothing_is_started() {
     assert_eq!(p.why_flat, "no picture");
 }
 
+#[test]
+fn a_bright_picture_dims_the_glass_and_a_dark_one_keeps_it_clear() {
+    let base = surface_params(12.0, 1.0);
+    let white = rgba(40, 40, |_, _| [250, 250, 250]);
+    let dark = rgba(40, 40, |_, _| [12, 14, 20]);
+    let w = adapt_to_backdrop(base, Some(&white));
+    let d = adapt_to_backdrop(base, Some(&dark));
+    assert!(w.brightness < 0.5 && w.tint[3] > base.tint[3]);
+    assert!((d.brightness - base.brightness).abs() < 1e-6 && d.tint[3] == base.tint[3]);
+    assert_eq!(adapt_to_backdrop(base, None), base);
+}
+
 mod pictures;

@@ -18,8 +18,9 @@ use crate::glass_lens::{
 };
 use crate::png_image::Rgba;
 
-/// The longest one slab may take in a release build before it falls back to its flat tint (ms).
-pub const BUDGET_MS: f64 = 60.0;
+/// The longest one slab may take in a release build before it falls back to its flat tint (ms). The chrome is made on
+/// a thread of its own, once per settled size, so a big sidebar may take longer than a popup's lens (look V3).
+pub const BUDGET_MS: f64 = 450.0;
 /// A slow render is judged only in release builds (debug is 8 to 15 times slower).
 pub const JUDGE: bool = !cfg!(debug_assertions);
 
@@ -71,8 +72,9 @@ pub fn params(kind: Kind, radius: f32, scale: f32) -> LensParams {
     p.saturation = 1.35;
     p.brightness = 1.0;
     p.tint = [0.06, 0.07, 0.10, 0.30];
-    p.rim = 1.0;
-    p.glow = 0.20;
+    p.rim = 1.55;
+    p.back_rim = 0.75;
+    p.glow = 0.26;
     p.shade = 0.26;
     p.spot = 0.0;
     match kind {
@@ -83,7 +85,7 @@ pub fn params(kind: Kind, radius: f32, scale: f32) -> LensParams {
             p.relief = 22.0;
             p.base = 13.0;
             p.max_shift = 30.0;
-            p.dispersion = 0.10;
+            p.dispersion = 0.17;
             p.blur = 1.2;
             p.shadow = Some(Shadow {
                 blur: 14.0,
@@ -147,7 +149,7 @@ pub fn compose(
         let p = params(s.kind, s.radius, scale);
         let known_slow = slow.iter().any(|&(k, a)| k == s.kind && area >= a);
         let t0 = Instant::now();
-        let rendered = if known_slow || !glass_lens::affordable(s.w, s.h) {
+        let rendered = if known_slow || !glass_lens::size_ok(s.w, s.h) {
             None
         } else {
             let back = Backdrop {

@@ -400,10 +400,10 @@ impl LensCache {
 /// Whether a slab this size fits the 60 ms release budget (frosted, the dearest preset, costs about 5 ms per 64 000
 /// pixels in release, estimated from the debug numbers in the PR). Bigger surfaces use the flat tint instead.
 pub fn affordable(w: u32, h: u32) -> bool {
-    size_ok(w, h) && (w as u64) * (h as u64) <= 700_000
+    size_ok(w, h) && (w as u64) * (h as u64) <= 1_200_000
 }
 
-fn size_ok(w: u32, h: u32) -> bool {
+pub fn size_ok(w: u32, h: u32) -> bool {
     w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE && (w as u64) * (h as u64) <= MAX_PIXELS
 }
 

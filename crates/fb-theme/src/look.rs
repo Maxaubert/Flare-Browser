@@ -173,7 +173,7 @@ pub const fn glass_overrides(d: Palette) -> Palette {
         ground_solid: rgba(0x16181fff),
         title: rgba(0xffffff0d),
         side: rgba(0xffffff0f),
-        side_flat: rgba(0xffffff17),
+        side_flat: rgba(0x232733fa),
         text: rgba(0xece9dfff),
         text_soft: rgba(0xcbc8bdff),
         icon: rgba(0xa39f95ff),

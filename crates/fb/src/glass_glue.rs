@@ -233,6 +233,7 @@ impl Ctl {
         let wake = || {
             let _ = slint::invoke_from_event_loop(|| crate::with_ctl(Ctl::glass_ready));
         };
+        let params = glass_surface::adapt_to_backdrop(params, crop.as_deref());
         let s = self.glass_of(which);
         s.key = Some(key);
         s.plate.want(key, &params, || crop, wake);

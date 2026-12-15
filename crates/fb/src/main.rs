@@ -4676,6 +4676,21 @@ fn wire_tabs(app: &AppWindow) {
                 });
                 return true;
             }
+            // Escape while the tab menu or a tool menu is open: it closes, as a press outside it does.
+            if vk == keymap::vk::ESCAPE
+                && !(ctrl || shift || alt)
+                && let Some(a) = weak.upgrade()
+            {
+                use slint::Model;
+                if a.get_menu_open() {
+                    a.invoke_menu_dismissed();
+                    return true;
+                }
+                if a.get_tool_menu_items().row_count() > 0 {
+                    a.invoke_tool_menu_dismissed();
+                    return true;
+                }
+            }
             let key = Key::new(vk, ctrl, shift, alt);
             if !Shell::takes_key(&key) {
                 return false;

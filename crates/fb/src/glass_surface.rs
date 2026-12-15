@@ -27,7 +27,7 @@ use crate::glass_lens::{
 };
 
 /// The longest a render may take in a release build before the surface falls back to the flat tint for good (ms).
-pub const BUDGET_MS: f64 = 60.0;
+pub const BUDGET_MS: f64 = 90.0;
 /// A render slower than the budget is judged only in release builds (a debug build is 8 to 15 times slower).
 const JUDGE: bool = !cfg!(debug_assertions);
 
@@ -46,17 +46,48 @@ pub fn surface_params(radius: f32, scale: f32) -> LensParams {
     p.relief = 22.0;
     p.base = 12.0;
     p.max_shift = 26.0;
-    p.dispersion = 0.14;
+    p.dispersion = 0.20;
     p.blur = 2.0;
-    p.saturation = 1.45;
-    p.brightness = 0.60;
-    p.tint = [0.05, 0.06, 0.09, 0.40];
-    p.rim = 1.0;
-    p.glow = 0.24;
+    p.saturation = 1.5;
+    p.brightness = 0.84;
+    p.tint = [0.05, 0.06, 0.09, 0.32];
+    p.rim = 1.3;
+    p.glow = 0.30;
     p.shade = 0.30;
     p.spot = 0.38;
     crate::glass_style::apply(&mut p);
     p.at_scale(scale)
+}
+
+/// The surface's glass kept readable over THIS picture (look V3): the lens starts bright and clear, so a vivid page
+/// shows through it; a bright page (white, a pale photo) takes the brightness down and the tint up until light text
+/// holds. `rgba` is the straight RGBA picture under the slab (its margin included). None keeps `p`.
+pub fn adapt_to_backdrop(mut p: LensParams, rgba: Option<&[u8]>) -> LensParams {
+    let Some(px) = rgba else {
+        return p;
+    };
+    let n = px.len() / 4;
+    if n == 0 {
+        return p;
+    }
+    // Every 5th pixel is enough for a mean.
+    let (mut sum, mut cnt) = (0.0f64, 0u32);
+    for i in (0..n).step_by(5) {
+        let q = &px[i * 4..i * 4 + 3];
+        sum += 0.2126 * f64::from(q[0]) + 0.7152 * f64::from(q[1]) + 0.0722 * f64::from(q[2]);
+        cnt += 1;
+    }
+    if cnt == 0 {
+        return p;
+    }
+    let lum = (sum / f64::from(cnt) / 255.0) as f32;
+    // What the picture would reach after the lens's brightness and saturation: keep it near 0.34.
+    let cap = (0.34 / lum.max(0.02)).clamp(0.40, 1.2);
+    p.brightness = p.brightness.min(cap);
+    if lum > 0.5 {
+        p.tint[3] = (p.tint[3] + (lum - 0.5) * 0.28).min(0.5);
+    }
+    p
 }
 
 /// The extra picture the blur reads around the slab, in px.
