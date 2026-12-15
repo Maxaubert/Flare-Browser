@@ -98,6 +98,12 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   slot and shrinks, an opening row's slot grows, neighbours slide aside, a release settles with the pointer's speed, a pin flies
   as a ghost along an arc and bumps. `Ctl::sync_tab_motion` feeds it and sets `TabRow.offset/unborn/bump`, `ghosts`, `tab-tail`;
   frames from the `RedrawRequested` hook plus a 16 ms timer. Off under `--e2e` and `Motion.reduce` (plain rows).
+- Glass chrome (look K3): in the Liquid glass theme the main window draws one picture at its bottom (`glass_chrome_glue.rs`;
+  `Theme.glass-mode` 2): the desktop wallpaper cut at the window's place (`glass_ground.rs`, read once on a thread, PNG and JPEG
+  only, aurora when none; never under `--e2e`) with a K1 lens for the sidebar, row, nav group and pill (`glass_chrome.rs`).
+  Slint draws text over it. Made on a thread, again only after the key (size, scale, place, boxes, wallpaper) held 150 ms; the
+  property is set only when a picture came, so an idle window repaints nothing (test `idle_repaints_...`). The held controls
+  take lens pictures of their own track (`glass_sprites.rs`). Slint's `glass-boxes` gives the slabs' boxes.
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan for `shell.rs`, `main.rs`, `url.rs`:

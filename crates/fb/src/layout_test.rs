@@ -16,7 +16,7 @@ impl slint::platform::Platform for Headless {
 
 const SLACK: f32 = 1.5;
 
-fn window(
+pub(crate) fn window(
     look: i32,
     w: u32,
     h: u32,

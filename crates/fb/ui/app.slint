@@ -37,6 +37,17 @@ export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
 // Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
 // 2026-12-06, findings 20, 31, 32, 40, 41, 42 and 47 to 50).
+// A glass slab of the window's chrome (look step K3): `kind` 0 the sidebar, 1 the top row, 2 the nav buttons, 3 the
+// address pill; the box and corner radius in logical px, window coordinates. A width of 0 means no such slab now.
+export struct GlassBox {
+    kind: int,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    r: length,
+}
+
 export struct LayoutFacts {
     // The sidebar's right end, its tab list's height; the address field and the bar folded (Forward hidden); the
     // tools' left and right ends (in the sidebar's top on a narrow row), the window buttons' left end, the pinned buttons shown and pinned.
@@ -180,6 +191,44 @@ export component AppWindow inherits Window {
 
     // The page's title, as the taskbar shows it.
     in property <string> window-title: "Flare Browser";
+    // Liquid glass chrome (look step K3): the picture the app made (the backdrop with the lenses on it, the window's
+    // size in device pixels), drawn at the bottom of the window while `Theme.glass-mode` is 2, and the slabs' boxes
+    // the app reads to make it.
+    in property <image> glass-picture;
+    out property <[GlassBox]> glass-boxes: [
+        {
+            kind: 0,
+            x: root.card ? 6px : 0px,
+            y: root.row-across ? Theme.bar-height : 0px,
+            w: side.width - (root.card ? 12px : 0px),
+            h: max(0px, root.height - (root.row-across ? Theme.bar-height : 0px) - (root.card ? 6px : 0px)),
+            r: root.card ? 22px : 0px,
+        },
+        {
+            kind: 1,
+            x: root.card ? 6px : top-row.x,
+            y: root.card ? 3px : 0px,
+            w: root.card ? root.width - 12px : top-row.width,
+            h: root.card ? Theme.bar-height - 6px : Theme.bar-height,
+            r: root.card ? (Theme.bar-height - 6px) / 2 : 0px,
+        },
+        {
+            kind: 2,
+            x: top-row.x + nav.x - 3px,
+            y: (Theme.bar-height - 28px) / 2,
+            w: root.row-across ? nav.width + 6px : 0px,
+            h: 28px,
+            r: 14px,
+        },
+        {
+            kind: 3,
+            x: top-row.x + top-row.pill-x,
+            y: (Theme.bar-height - 26px) / 2,
+            w: root.row-across ? top-row.pill-w : 0px,
+            h: 26px,
+            r: 13px,
+        },
+    ];
     // The sidebar.
     in property <[TabRow]> rows;
     // Tab row motion (look G1): ghost rows and the list's tail.
@@ -831,6 +880,14 @@ export component AppWindow inherits Window {
     init => { Px.scale = root.scale; }
 
     // The app's chords, wherever the keys are in the window (the page's own keys come through its hook).
+    // The glass chrome's picture (look step K3), under everything: Slint draws its text and icons over it.
+    if Theme.glass-mode == 2: Image {
+        x: 0px;
+        y: 0px;
+        width: root.glass-picture.width * 1phx;
+        height: root.glass-picture.height * 1phx;
+        source: root.glass-picture;
+    }
     keys := FocusScope {
         capture-key-pressed(event) => {
             if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
@@ -909,7 +966,7 @@ export component AppWindow inherits Window {
                     }
                     content := Rectangle {
                     // Pick 15.5E: the frame's ground shows around the page card.
-                    background: root.card ? Theme.side : transparent;
+                    background: root.card ? Theme.chrome(Theme.side) : transparent;
                     changed width => { root.content-moved(); }
                     changed height => { root.content-moved(); }
                     page := Rectangle {
@@ -1212,7 +1269,7 @@ export component AppWindow inherits Window {
             y: 0px;
             width: root.row-across ? root.width : max(0px, root.width - side.width);
             height: Theme.bar-height;
-            background: root.card ? Theme.side : Theme.title;
+            background: root.card ? Theme.chrome(Theme.side) : Theme.chrome(Theme.title);
             // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
             // audit 2026-12-06, 31): the tools move to the sidebar's top. They come
             // back to the row only once it holds them with every pinned button the sidebar's top showed, beside
