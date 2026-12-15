@@ -779,6 +779,11 @@ struct Airspace {
 
 pub struct Shell {
     web: Box<dyn WebBackend>,
+    /// Pictures of the tabs for the Ctrl+Tab switcher (pick 9.15).
+    thumbs: crate::thumbs::Thumbs,
+    /// The tab the walk started from was left (and its picture asked for); the tabs a walk only passes through
+    /// are not (their view had no time to draw).
+    walk_left: bool,
     /// The downloads and their list.
     downloads: Downloads,
     /// Site permission questions, answers and grants (look pick 16A).
@@ -988,6 +993,8 @@ impl Shell {
             popup_fit: None,
             popup_focus_due: false,
             sleeper: Sleeper::new(SleepConfig::default()),
+            thumbs: crate::thumbs::Thumbs::new(),
+            walk_left: false,
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
             audio: BTreeSet::new(),
@@ -1316,6 +1323,33 @@ impl Shell {
 
     pub fn web(&self) -> &dyn WebBackend {
         self.web.as_ref()
+    }
+
+    /// The picture of a tab being left is asked for, before its view hides. Not for a page that is not drawn live
+    /// (an overlay has it hidden behind its still, a suspended page would wake), and in a Ctrl walk only for the tab
+    /// the walk started from.
+    fn ask_thumb(&mut self, tab: &str) {
+        if !self.tabs.walking() {
+            self.walk_left = false;
+        } else if std::mem::replace(&mut self.walk_left, true) {
+            return;
+        }
+        if self.air.phase != Phase::Live || self.suspended.contains(tab) {
+            return;
+        }
+        if let Some(token) = self.thumbs.ask(tab) {
+            self.web.capture_still(tab, token);
+        }
+    }
+
+    /// The Ctrl walk as the switcher shows it: the used list at the first press and the place the walk is at.
+    pub fn walk_view(&self) -> Option<(Vec<String>, usize)> {
+        self.tabs.walk_view().map(|(l, at)| (l.to_vec(), at))
+    }
+
+    /// The small picture of a tab taken when it was left, and a count that changes with it.
+    pub fn thumb_of(&self, id: &str) -> Option<(u64, &crate::png_image::Rgba)> {
+        self.thumbs.get(id)
     }
 
     /// A Ctrl walk is under way: the window looks for Ctrl's release.
@@ -1670,6 +1704,7 @@ impl Shell {
         if let Some(b) = before
             && self.has_view(b)
         {
+            self.ask_thumb(b);
             self.set_shown(b, false);
             self.web.set_background(b, true);
             // The find's marks stay with nobody: the old page's go, and the new front page is searched below.
@@ -3439,6 +3474,9 @@ impl Shell {
     /// extension the engine has not answered for within [`EXT_TIMEOUT`] lets the page go to its address.
     /// True when something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
+        let ids = self.tabs.ids();
+        // Pictures made since the last look come in; those of closed tabs go.
+        self.thumbs.drain(&ids, self.tabs.mru());
         let mut changed = self.sleep_tick(now);
         if self.popup_tick(now) {
             changed = true;
@@ -4781,6 +4819,9 @@ impl Shell {
                     self.audio.remove(&tab);
                 }
             }
+            WebEvent::Still { token, png, .. } if crate::thumbs::Thumbs::owns(token) => {
+                self.thumbs.arrived(token, png);
+            }
             WebEvent::Still { token, png, .. } if token >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Still(token, png));
             }
@@ -5520,8 +5561,13 @@ mod tests {
         assert!(v.open && v.site == "shop.example" && v.site_on);
         let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
         assert_eq!(s.active(), Some(tab.as_str()));
-        // No still of the page: the page tab is in front, and the page's view is only hidden.
-        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Capture(..))));
+        // No still of the page for the overlays (only the switcher's small picture of the tab left): the page tab is
+        // in front, and the page's view is only hidden.
+        assert!(
+            !fake.calls().iter().any(
+                |c| matches!(c, Call::Capture(_, token) if !crate::thumbs::Thumbs::owns(*token))
+            )
+        );
         // The downloads tab, then the shield's again: its own tab each.
         s.toggle_downloads();
         assert!(!s.view().shield.open && s.view().downloads_open);
@@ -6525,6 +6571,61 @@ mod tests {
         let before = fake.calls().len();
         s.place(rect(640));
         assert_eq!(fake.calls().len(), before);
+    }
+
+    /// Pick 9.15: a tab's picture is asked for when it is left, once per Ctrl walk (a tab only passed through has
+    /// not drawn), and the walk's list and place are there for the switcher to show.
+    #[test]
+    fn a_tab_is_pictured_when_left_and_the_walk_is_shown() {
+        let (mut s, fake, seen) = three();
+        let png = crate::png_image::encode_png(&crate::png_image::Rgba {
+            width: 8,
+            height: 4,
+            pixels: vec![120; 8 * 4 * 4],
+        })
+        .unwrap();
+        fake.state.borrow_mut().still = Some(png);
+        let asks = |fake: &FakeWeb| -> Vec<(String, u64)> {
+            fake.calls()
+                .iter()
+                .filter_map(|c| match c {
+                    Call::Capture(t, token) if crate::thumbs::Thumbs::owns(*token) => {
+                        Some((t.clone(), *token))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(s.walk_view(), None);
+        // Opening the tabs left t1 and t2 (their pictures were asked for before the still was set).
+        let base = asks(&fake).len();
+        s.on_key(&ctrl(vk::TAB), false);
+        assert_eq!(
+            s.walk_view(),
+            Some((order(&s).iter().rev().cloned().collect(), 1))
+        );
+        // t3 was left; a second step passes through t2 and asks for nothing more.
+        s.on_key(&ctrl(vk::TAB), true);
+        assert_eq!(s.walk_view().unwrap().1, 2);
+        assert_eq!(asks(&fake).len(), base + 1);
+        assert_eq!(asks(&fake)[base].0, "t3");
+        s.ctrl_released();
+        assert_eq!(s.walk_view(), None);
+        drain(&mut s, &seen);
+        let end = Instant::now() + Duration::from_secs(5);
+        while s.thumb_of("t3").is_none() && Instant::now() < end {
+            s.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (_, img) = s.thumb_of("t3").expect("t3 has a picture");
+        assert_eq!((img.width, img.height), (8, 4));
+        assert!(s.thumb_of("t2").is_none());
+        // A click on another tab leaves t1 (in front after the walk) with a new ask; a closed tab's picture goes.
+        s.pick("t3");
+        assert_eq!(asks(&fake).len(), base + 2);
+        s.close_tab("t3");
+        s.tick(Instant::now());
+        assert!(s.thumb_of("t3").is_none());
     }
 
     #[test]

@@ -70,6 +70,7 @@ mod still_blur;
 mod still_cover;
 mod store_page;
 mod suggest_hit;
+mod switcher_glue;
 mod term;
 mod term_caret;
 mod term_glue;
@@ -77,6 +78,7 @@ mod term_mouse;
 mod term_prefs;
 mod term_ready;
 mod theme_glue;
+mod thumbs;
 mod tip_window;
 mod toolbar;
 mod toolbar_glue;
@@ -327,6 +329,7 @@ fn window_attributes(
         || quick_window::take_quick_next()
         || omni_window::take_omni_next()
         || downloads_popup::take_next()
+        || switcher_glue::take_next()
     {
         attributes
             .with_active(false)
@@ -626,6 +629,8 @@ struct Ctl {
     owin: omni_window::OmniWin,
     /// The downloads popup (`downloads_popup.rs`).
     dpop: downloads_popup::DlPop,
+    /// The Ctrl+Tab switcher (`switcher_glue.rs`).
+    sw: switcher_glue::Switcher,
     /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
     quick: quick_glue::QuickUi,
     /// The quick message key: its row on the settings page and the key Windows hands the window in front.
@@ -4908,6 +4913,7 @@ fn start(
         glow_frames: 0,
         owin: omni_window::OmniWin::new(),
         dpop: downloads_popup::DlPop::new(),
+        sw: switcher_glue::Switcher::new(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
         card: card_glue::CardUi::new(),
@@ -5101,6 +5107,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.quick_win_tick();
                 c.omni_window_tick();
                 c.dl_popup_tick();
+                c.switcher_tick();
                 c.quick_dot_tick();
                 c.stamp_bar();
                 if c.shell.tick(Instant::now()) {

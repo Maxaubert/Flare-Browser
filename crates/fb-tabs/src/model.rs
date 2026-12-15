@@ -75,6 +75,12 @@ impl TabModel {
         self.walk.is_some()
     }
 
+    /// The Ctrl walk as the switcher shows it: the used list as it was at the first press (most recent first) and
+    /// the place the walk is at (the tab it landed on). None outside a walk.
+    pub fn walk_view(&self) -> Option<(&[String], usize)> {
+        self.walk.as_ref().map(|w| (w.list.as_slice(), w.at))
+    }
+
     /// Opens a tab at `place`; `front` puts it in front. The answer is its id.
     pub fn open(&mut self, place: &Place, front: bool) -> String {
         let id = self.new_id();
@@ -293,6 +299,22 @@ mod tests {
         // Shift walks the other way, from the oldest.
         m.step(-1);
         assert_eq!(m.active(), Some(b.as_str()));
+    }
+
+    #[test]
+    fn the_walk_view_names_the_list_and_the_place() {
+        let (mut m, [a, b, c]) = three();
+        assert_eq!(m.walk_view(), None);
+        m.step(1);
+        let (list, at) = m.walk_view().unwrap();
+        assert_eq!(list, [c.as_str(), b.as_str(), a.as_str()]);
+        assert_eq!(at, 1);
+        m.step(1);
+        assert_eq!(m.walk_view().unwrap().1, 2);
+        m.step(-1);
+        assert_eq!(m.walk_view().unwrap().1, 1);
+        m.commit_walk();
+        assert_eq!(m.walk_view(), None);
     }
 
     #[test]
