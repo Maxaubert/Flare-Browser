@@ -267,14 +267,15 @@ impl Appearance {
 }
 
 /// The window's whole arrangement (look plan P4; page 5 and page 15 of the mockups). Saved as a word in
-/// `settings.json` under `window_look`; a missing or broken value is Classic, the arrangement the browser had.
+/// `settings.json` under `window_look`; a missing or broken value is Inset, the picked arrangement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum WindowLook {
     /// The arrangement before the new look: the sidebar full height, the row beside it, the page edge to edge.
-    #[default]
     Classic,
-    /// The picks: flat window buttons (15.1A), an inset rounded page card (15.5E), the address as a centered pill
-    /// that widens on a click (15.6A), Back, Forward and Reload at the far left of a row across the window (17E).
+    /// The picks and the default: flat window buttons (15.1A), an inset rounded page card (15.5E), the address as a
+    /// centered pill that widens on a click (15.6A), Back, Forward and Reload at the far left of a row across the
+    /// window (17E).
+    #[default]
     Inset,
     /// Page 5E, Quiet Pro: the same row as Inset, the page edge to edge, and 1 px lines in place of the card.
     Quiet,
@@ -366,7 +367,7 @@ mod tests {
 
     #[test]
     fn window_looks_round_trip_and_default_to_classic() {
-        assert_eq!(WindowLook::default(), WindowLook::Classic);
+        assert_eq!(WindowLook::default(), WindowLook::Inset);
         for l in WindowLook::ALL {
             assert_eq!(WindowLook::from_word(l.word()), Some(l));
             assert_eq!(WindowLook::from_index(l.index()), Some(l));

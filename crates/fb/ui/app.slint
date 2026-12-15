@@ -185,7 +185,7 @@ export component AppWindow inherits Window {
     in property <length> tab-tail: 0px;
     in property <bool> collapsed;
     // The window's arrangement (look plan P4): 0 Classic, 1 Flare (the picks), 2 Quiet Pro.
-    in property <int> window-look: 0;
+    in property <int> window-look: 1;
     // The row spans the window, nav at the left, the address a centered pill, flat window buttons (17E, 15.6A, 15.1A).
     property <bool> row-across: root.window-look != 0;
     // The page is a rounded card inset from the frame (15.5E).
@@ -863,11 +863,6 @@ export component AppWindow inherits Window {
                     perm-in-use: root.perm-in-use;
                     perm-stop-clicked => { root.perm-stop-clicked(); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    bookmarks: root.bookmarks;
-                    store-error: root.store-error;
-                    bookmark-clicked(i) => { root.bookmark-clicked(i); }
-                    bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
-                    bookmark-folder => { root.bookmark-folder(); }
                 }
                 // The permission question (16A): it opens at the sidebar's edge and pushes the page over.
                 PermissionDrawer {
@@ -1210,10 +1205,16 @@ export component AppWindow inherits Window {
             property <length> middle: (side.width + self.width) / 2;
             property <length> half: min(self.middle - (self.nav-end + Px.snap(8px)), self.tools-left - Px.snap(8px) - self.middle);
             property <bool> centred: self.half * 2 >= Px.snap(240px);
-            property <length> room: self.centred ? self.half * 2 : max(0px, self.tools-left - Px.snap(8px) - (self.nav-end + Px.snap(8px)));
+            // Short of room for a centered pill, it stays over the page (right of the sidebar) when the page's width
+            // from the sidebar's edge to the tools still holds a usable pill, else it takes what lies between the nav
+            // and the tools.
+            property <length> lo: (!self.centred && side.width + Px.snap(8px) > self.nav-end + Px.snap(8px)
+                && self.tools-left - Px.snap(8px) - (side.width + Px.snap(8px)) >= Px.snap(180px))
+                ? side.width + Px.snap(8px) : self.nav-end + Px.snap(8px);
+            property <length> room: self.centred ? self.half * 2 : max(0px, self.tools-left - Px.snap(8px) - self.lo);
             property <length> wish: bar.input-has-focus ? self.room : min(self.room, max(Px.snap(220px), min(Px.snap(460px), (self.width - side.width) * 0.4)));
             property <length> pill-w: self.wish;
-            property <length> pill-x: self.centred ? self.middle - self.pill-w / 2 : self.nav-end + Px.snap(8px) + (self.room - self.pill-w) / 2;
+            property <length> pill-x: self.centred ? self.middle - self.pill-w / 2 : self.lo + (self.room - self.pill-w) / 2;
             // Forward needs a field of 120 px beside the whole nav and the tools.
             property <bool> fwd-fits: self.width - buttons.width - tools.base-w - nav.full-w - Px.snap(20px) - Px.snap(120px) >= 0px;
             WindowMoveArea {

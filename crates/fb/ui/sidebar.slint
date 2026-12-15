@@ -385,7 +385,7 @@ component FootDock inherits Rectangle {
         y: 2px;
         width: root.base + 12px * root.mag(3, root.p);
         glyph: 14px + 8px * root.mag(3, root.p);
-        path: Glyphs.chevrons-left;
+        path: Glyphs.sidebar;
         label: "Collapse sidebar";
         tip-text: "Collapse sidebar";
         clicked => { root.toggle(); }
@@ -531,82 +531,6 @@ component SideRow inherits Rectangle {
     }
 }
 
-// One bookmark row. A click opens the page (or the folder); a right click asks for its menu.
-component BookmarkLine inherits Rectangle {
-    in property <BookmarkItem> item;
-    callback clicked();
-    callback menu(length, length);
-    height: 28px;
-    Rectangle {
-        x: root.item.inner ? 20px : 6px;
-        width: parent.width - self.x - 6px;
-        height: 26px;
-        y: 1px;
-        border-radius: Theme.radius-row;
-        background: ta.pressed ? Theme.text.with-alpha(0.08) : ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
-        animate background { duration: Motion.d(90ms); }
-        accessible-role: button;
-        accessible-label: root.item.title;
-        accessible-action-default => { root.clicked(); }
-        if root.item.folder: Path {
-            x: 8px - self.stroke-width / 2;
-            y: (parent.height - 14px) / 2 - self.stroke-width / 2;
-            width: 14px + self.stroke-width;
-            height: 14px + self.stroke-width;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: Glyphs.folder;
-            fill: root.item.open ? Theme.icon.with-alpha(0.3) : transparent;
-            stroke: ta.has-hover ? Theme.text-soft : Theme.icon;
-            stroke-width: 1.6 * 14px / 24;
-            stroke-line-join: round;
-        }
-        if !root.item.folder: SiteMark {
-            x: 8px;
-            y: (parent.height - self.height) / 2;
-            size: 14px;
-            has-icon: root.item.has-icon;
-            icon: root.item.icon;
-            letter: root.item.letter;
-            tint: root.item.tint;
-        }
-        Text {
-            x: 30px;
-            width: parent.width - 30px - (root.item.folder ? 26px : 8px);
-            height: parent.height;
-            text: root.item.title;
-            font-family: Theme.font-ui;
-            font-size: 12.5px;
-            color: ta.has-hover ? Theme.text : Theme.text-soft;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        // A folder's chevron: right while it is shut, down while it is open.
-        if root.item.folder: Path {
-            x: parent.width - 18px - self.stroke-width / 2;
-            y: (parent.height - 10px) / 2 - self.stroke-width / 2;
-            width: 10px + self.stroke-width;
-            height: 10px + self.stroke-width;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: root.item.open ? Glyphs.chevron-down : Glyphs.chevron-right;
-            fill: transparent;
-            stroke: Theme.dim;
-            stroke-width: 2.2 * 10px / 24;
-            stroke-line-cap: round;
-            stroke-line-join: round;
-        }
-        ta := TouchArea {
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
-                    root.menu(self.mouse-x + self.absolute-position.x, self.mouse-y + self.absolute-position.y);
-                }
-            }
-            clicked => { root.clicked(); }
-        }
-    }
-}
-
 export component Sidebar inherits Rectangle {
     in property <[TabRow]> rows;
     // Tab row motion (G1): the rows that are not in the list now, and how far the list's end is from its slots.
@@ -618,13 +542,6 @@ export component Sidebar inherits Rectangle {
     in property <length> top-h: Theme.bar-height;
     in property <bool> collapsed;
     in property <bool> carrying;
-    // The bookmarks section (hidden while the sidebar is collapsed).
-    in property <[BookmarkItem]> bookmarks;
-    // The store could not be read ("": it could): the empty bookmarks say so in place of the Ctrl+D hint.
-    in property <string> store-error;
-    callback bookmark-clicked(int);
-    callback bookmark-menu(int, length, length);
-    callback bookmark-folder();
     // Where the first row starts in the window, for the drag's lanes (the list scrolled in).
     out property <length> list-top: list.absolute-position.y + list.content-y;
     callback tab-pressed(int, length);
@@ -661,10 +578,8 @@ export component Sidebar inherits Rectangle {
     out property <length> cog-w: root.dock-mode ? dock.box-w : settings-row.box-w;
     out property <length> cog-h: root.dock-mode ? dock.box-h : settings-row.box-h;
 
-    // Under the top, the tab list (its new tab row at its end), the bookmarks' header and the bookmarks share the
-    // height. The bookmarks take at most 240 px, and at most 40 % of what they share with the tab list (two rows at
-    // least), so a short window keeps its tab list (audit 2026-12-06, 41).
-    property <length> shared-h: max(0px, body.height - (root.collapsed ? 0px : 30px));
+    // Under the top, the tab list (its new tab row at its end) takes the whole body; the foot is under it. No
+    // bookmarks block here (Max, 2026-12-15, round H1): bookmarks live in the address bar's list and the pages.
     // The front tab's marker (4.2C): the row it is on, its top and bottom edges (each with its own duration, so the
     // edge that leads moves first), and which way it last moved.
     property <int> mark-i: -1;
@@ -680,9 +595,6 @@ export component Sidebar inherits Rectangle {
         root.mark-bot = n * 32px + 30px;
         root.mark-i = n;
     }
-    property <length> bm-h: root.collapsed ? 0px
-        : root.bookmarks.length == 0 ? 34px
-        : min(root.bookmarks.length * 28px + 6px, min(240px, max(62px, root.shared-h * 0.4)));
     // The tab list's height, and the new tab row's top in the window (it scrolls with the list), for the e2e.
     out property <length> list-h: list.height;
     out property <length> new-tab-y: new-row.absolute-position.y;
@@ -714,7 +626,7 @@ export component Sidebar inherits Rectangle {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
-                height: max(0px, root.shared-h - root.bm-h);
+                height: max(0px, body.height);
                 content-height: max(self.height, root.rows.length * 32px + root.tab-tail + 32px + 4px);
                 interactive: !root.carrying;
                 // 4.2C, the front tab's marker: it slides to the new front row, its leading edge in 90 ms and its
@@ -814,72 +726,6 @@ export component Sidebar inherits Rectangle {
                     }
                 }
             }
-            // The bookmarks: a header with the new folder button, then the rows (scrolled when there are many).
-            if !root.collapsed: Rectangle {
-                y: list.height;
-                width: parent.width;
-                height: 30px;
-                Rectangle {
-                    x: 12px;
-                    y: 0px;
-                    width: parent.width - 24px;
-                    height: Px.hair();
-                    background: Theme.divider;
-                }
-                Text {
-                    x: 14px;
-                    height: parent.height;
-                    text: "Bookmarks";
-                    font-family: Theme.font-ui;
-                    font-size: 11.5px;
-                    font-weight: 600;
-                    letter-spacing: 0.2px;
-                    color: Theme.dim;
-                    vertical-alignment: center;
-                }
-                SideButton {
-                    x: parent.width - 8px - self.width;
-                    y: (parent.height - self.height) / 2;
-                    size: 20px;
-                    glyph: 10px;
-                    path: Glyphs.plus-sidebar;
-                    label: "New folder";
-                    clicked => { root.bookmark-folder(); }
-                    hovered(on) => {
-                        root.tip(on ? "New folder" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
-                    }
-                }
-            }
-            // No bookmarks yet: one line says how to make one.
-            if !root.collapsed && root.bookmarks.length == 0: Rectangle {
-                y: list.height + 30px;
-                width: parent.width;
-                height: 34px;
-                Text {
-                    x: 14px;
-                    width: parent.width - 28px;
-                    height: 26px;
-                    text: root.store-error != "" ? "Bookmarks are not available." : "Press Ctrl+D to bookmark a page.";
-                    font-family: Theme.font-ui;
-                    font-size: 11.5px;
-                    color: Theme.dim;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-            if !root.collapsed && root.bookmarks.length > 0: Flickable {
-                y: list.height + 30px;
-                width: parent.width;
-                height: root.bm-h;
-                content-height: root.bookmarks.length * 28px + 6px;
-                for item[i] in root.bookmarks: BookmarkLine {
-                    y: i * 28px;
-                    width: parent.width;
-                    item: item;
-                    clicked => { root.bookmark-clicked(i); }
-                    menu(x, y) => { root.bookmark-menu(i, x, y); }
-                }
-            }
         }
         // The foot: Settings, and under it Collapse or Expand. The new look's foot is the icon bar (9.16B) with the dock's
         // magnify (9.16D); collapsed, its four buttons are a column.
@@ -928,7 +774,7 @@ export component Sidebar inherits Rectangle {
             FootRow {
                 shown: !root.dock-mode;
                 collapsed: root.collapsed;
-                path: root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
+                path: root.tinted ? Glyphs.sidebar : root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
                 label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
                 tip-text: self.label;
                 clicked => { root.toggle(); }

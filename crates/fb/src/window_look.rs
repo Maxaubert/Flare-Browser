@@ -1,8 +1,8 @@
-//! The window's arrangement (look plan P4): Classic, Inset,: flat window buttons, an inset rounded page
+//! The window's arrangement (look plan P4): Classic, Inset (the default: flat window buttons, an inset rounded page
 //! card, the address as a centered pill, Back, Forward and Reload at the far left of a row across the window) or Quiet
 //! Pro (the same row, the page edge to edge, 1 px lines).
 //!
-//! Kept in `settings.json` under `window_look` as a word; a missing or broken value is Classic. The Slint window takes
+//! Kept in `settings.json` under `window_look` as a word; a missing or broken value is Inset (the picked look). The Slint window takes
 //! the choice as `window-look` and lays itself out; the page's view gets round corners from the engine only in the look
 //! with a card (`WebBackend::set_page_corners`, device pixels, so a change of scale asks again).
 //!
@@ -101,7 +101,7 @@ mod tests {
     fn the_choice_round_trips_through_settings_json() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
-        assert_eq!(read(&file), WindowLook::Classic);
+        assert_eq!(read(&file), WindowLook::Inset);
         crate::settings_file::update(&file, "other", json!(1)).unwrap();
         for l in WindowLook::ALL {
             save(&file, l).unwrap();
@@ -111,10 +111,10 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_value_is_classic() {
-        assert_eq!(from_json(&json!("pink")), WindowLook::Classic);
-        assert_eq!(from_json(&json!(2)), WindowLook::Classic);
-        assert_eq!(from_json(&Value::Null), WindowLook::Classic);
+    fn a_broken_value_is_the_default() {
+        assert_eq!(from_json(&json!("pink")), WindowLook::Inset);
+        assert_eq!(from_json(&json!(2)), WindowLook::Inset);
+        assert_eq!(from_json(&Value::Null), WindowLook::Inset);
         assert_eq!(from_json(&json!("inset")), WindowLook::Inset);
     }
 }
