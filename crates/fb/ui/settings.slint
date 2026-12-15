@@ -19,6 +19,8 @@ export global SettingsSections {
     out property <[string]> start-labels: ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
     // What the centered bars draw over the page behind them, in `backdrop_prefs::Backdrop::index` order.
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
+    // The theme choice (look plan P2), in `fb_theme::look::Appearance::index` order.
+    out property <[string]> appearance-labels: ["Light", "Dark", "System", "Liquid glass"];
     // The list's width as a column, and the row's height along the top.
     out property <length> column-w: 200px;
     out property <length> row-h: 44px;
@@ -361,6 +363,10 @@ export component SettingsPage inherits Rectangle {
     callback quick-key-reset();
     // A failed save of the start choice, said under "Start with" in red ("" when none).
     in property <string> start-note;
+    // The Appearance card (General): 0 Light, 1 Dark, 2 System, 3 Liquid glass; a failed save, in red under it.
+    in property <int> appearance: 1;
+    in property <string> appearance-note;
+    callback appearance-picked(int);
     // The Backgrounds card (General): what the search bar and the quick message bar draw over the page behind them
     // (0 off, 1 dim, 2 blur, 3 both), and a failed save of either, in red under the card ("" when none).
     in property <int> search-backdrop: 1;
@@ -454,6 +460,30 @@ export component SettingsPage inherits Rectangle {
             if root.section == 0: VerticalLayout {
                 VerticalLayout {
                     padding-top: 24px;
+                    padding-bottom: 10px;
+                    Section { text: "Appearance"; }
+                }
+                Rectangle {
+                    background: Ink.surface;
+                    border-radius: 10px;
+                    border-width: Px.hair();
+                    border-color: Theme.divider;
+                    VerticalLayout {
+                        ChoiceRow {
+                            labels: SettingsSections.appearance-labels;
+                            title: "Theme";
+                            line: root.appearance-note != "" ? root.appearance-note
+                                : root.appearance == 2 ? "Follows Windows: light or dark, as its app mode is."
+                                : root.appearance == 3 ? "Liquid glass is on its way. The dark look stands in for it until then."
+                                : "The look of the window and its menus. A page follows it when the site supports it.";
+                            line-error: root.appearance-note != "";
+                            chosen: root.appearance;
+                            picked(i) => { root.appearance-picked(i); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    padding-top: 28px;
                     padding-bottom: 10px;
                     Section { text: "AI in the terminal"; }
                 }

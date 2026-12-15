@@ -24,10 +24,10 @@ export component Tip inherits Rectangle {
         width: min(measure.preferred-width, 312px) + 22px;
         height: measure.preferred-height + 12px;
         opacity: root.shown ? 1 : 0;
-        background: Theme.side-flat.mix(Theme.text, 0.96);
+        background: Theme.tip-ground;
         border-radius: 8px;
         border-width: Px.hair();
-        border-color: Theme.text.with-alpha(0.12);
+        border-color: Theme.tip-edge;
         drop-shadow-offset-y: 8px;
         drop-shadow-blur: 22px;
         drop-shadow-color: Theme.shadow-tip;
@@ -43,7 +43,7 @@ export component Tip inherits Rectangle {
             wrap: word-wrap;
             font-family: Theme.font-ui;
             font-size: 12px;
-            color: Theme.text;
+            color: Theme.tip-ink;
         }
     }
     // The arrow: two hairline sides over the bubble's edge, its foot inside the bubble.
@@ -64,8 +64,8 @@ export component Tip inherits Rectangle {
             : root.edge == 1 ? "M0 0 L5.5 5.5 L11 0"
             : root.edge == 2 ? "M6 0 L0.5 5.5 L6 11"
             : "M0 0 L5.5 5.5 L0 11";
-        fill: Theme.side-flat.mix(Theme.text, 0.96);
-        stroke: Theme.text.with-alpha(0.12);
+        fill: Theme.tip-ground;
+        stroke: Theme.tip-edge;
         stroke-width: Px.hair();
     }
 }

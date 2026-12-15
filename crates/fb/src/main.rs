@@ -70,6 +70,7 @@ mod term_glue;
 mod term_mouse;
 mod term_prefs;
 mod term_ready;
+mod theme_glue;
 mod tip_window;
 mod toolbar;
 mod toolbar_glue;
@@ -90,7 +91,7 @@ use fb_win::session_end::SessionEndWatch;
 use fb_win::single_instance::{self, Acquired, Handoff, SecondLaunch};
 use fb_win::tip_look;
 use fb_win::window_state::{NormalBounds, Observed, WindowState, WindowStateStore};
-use fb_win::{dwm, monitors, names, paths, resize_edges, window_app_id, window_park};
+use fb_win::{monitors, names, paths, resize_edges, window_app_id, window_park};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
@@ -546,13 +547,6 @@ fn tip_place(
     }
 }
 
-/// `a` with `share` of `b` in it.
-fn mix(a: [u8; 3], b: [u8; 3], share: f32) -> [u8; 3] {
-    std::array::from_fn(|k| {
-        (f32::from(a[k]) * (1.0 - share) + f32::from(b[k]) * share).round() as u8
-    })
-}
-
 /// A Slint colour as RGB (its alpha dropped).
 fn rgb_of(c: slint::Color) -> [u8; 3] {
     [c.red(), c.green(), c.blue()]
@@ -602,6 +596,8 @@ struct Ctl {
     still: (u64, Option<still_cover::Picture>),
     /// The bars' backgrounds and the blurred still (`backdrop_glue`).
     backdrop: backdrop_glue::BackdropUi,
+    /// The theme choice and Windows' mode (`theme_glue`).
+    theme: theme_glue::ThemeUi,
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
@@ -1909,6 +1905,7 @@ impl Ctl {
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
+        self.show_appearance(&app);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -2382,6 +2379,15 @@ impl Ctl {
             "quick": app.get_quick_backdrop(),
             "note": app.get_backdrop_note().to_string(),
         });
+        let look = self.theme.look();
+        state["settings"]["appearance"] = serde_json::json!({
+            "choice": self.theme.appearance.word(),
+            "index": app.get_appearance(),
+            "dark": look.dark,
+            "glass": look.glass,
+            "system_dark": self.theme.system_dark,
+            "note": app.get_appearance_note().to_string(),
+        });
         state["still_blur"] = serde_json::json!({
             "made": self.backdrop.made,
             "wanted": self.still_wants_blur(),
@@ -2543,17 +2549,13 @@ impl Ctl {
         let side = (app.get_side_w_now(), area.1);
         // The bubble in its own window (PR 23): drawn at the window's scale, above the page's view.
         let theme = app.global::<Theme>();
-        let divider = theme.get_divider();
+        // The tooltip stays dark in every look (pick 1.4A): its own tokens.
+        let edge = theme.get_tip_edge();
         let look = tip_window::Look {
-            // A shade above the menus' fill, its edge a little stronger than a divider (Max's pick, 2026-12-13).
-            fill: mix(
-                rgb_of(theme.get_side_flat()),
-                rgb_of(theme.get_text()),
-                0.04,
-            ),
-            ink: rgb_of(theme.get_text()),
-            dim: rgb_of(theme.get_dim()),
-            divider: [divider.red(), divider.green(), divider.blue(), 0x1f],
+            fill: rgb_of(theme.get_tip_ground()),
+            ink: rgb_of(theme.get_tip_ink()),
+            dim: rgb_of(theme.get_tip_dim()),
+            divider: [edge.red(), edge.green(), edge.blue(), edge.alpha()],
             font: theme.get_font_ui().to_string(),
         };
         let shown = tip_window::Bubble::draw(&text, &look, scale).and_then(|b| {
@@ -3692,7 +3694,7 @@ fn run(
     // Windows' "Animation effects" off: every motion in the window is 0 ms (never under --e2e, which waits on the
     // motions it checks).
     app.global::<Motion>().set_reduce(!e2e && animations_off());
-    look::start(&app);
+    look::start(&app, &theme_glue::ThemeUi::new(profile).look());
     let placed = place_window(&app, profile, e2e);
     wire_winit_events(&app, placed.clone().filter(|w| !w.maximised), e2e);
     app.show()
@@ -3886,6 +3888,11 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                         c.hide_tip();
                     }
                 });
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                // Windows' app mode changed: a window set to System follows it.
+                let dark = *theme == slint::winit_030::winit::window::Theme::Dark;
+                with_ctl(move |c| c.system_theme_changed(dark));
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 with_ctl(|c| {
@@ -4408,6 +4415,7 @@ fn wire_settings(app: &AppWindow) {
     app.on_quick_key_reset(|| with_ctl(|c| c.quick_key_reset()));
     app.on_term_focus_changed(|| with_ctl(|c| c.quick_key_term_focus()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
+    app.on_appearance_picked(|i| with_ctl(move |c| c.set_appearance(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
     app.on_command_edited(|t| {
@@ -4697,6 +4705,9 @@ fn start(
         },
     );
     let mut shell = Shell::new(Box::new(host), downloads_folder).with_sleep(sleep);
+    // The theme the profile chose, told to the engine before its first view.
+    let theme_ui = theme_glue::ThemeUi::new(profile);
+    shell.set_page_look(theme_glue::page_look(&theme_ui.look()));
     if args.probe_flags_ignored() {
         log::warn!(
             "--load-extension and --ext-popup work only with --e2e and --user-data-dir: ignored"
@@ -4833,6 +4844,7 @@ fn start(
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
         backdrop: backdrop_glue::BackdropUi::new(profile),
+        theme: theme_ui,
         helper: helper_host::Host::new(profile),
         toolbar: toolbar_glue::ToolbarUi::new(profile),
         ext_worker,
@@ -4887,7 +4899,7 @@ fn set_window_mode(hwnd: isize, args: &Args) -> bool {
         window_park::park(hwnd);
     } else {
         resize_edges::install(hwnd);
-        dwm::set_immersive_dark(hwnd, true);
+        look::follow_frame(hwnd);
     }
     if let Err(e) = window_app_id::set(
         hwnd,

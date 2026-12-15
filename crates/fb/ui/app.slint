@@ -284,6 +284,10 @@ export component AppWindow inherits Window {
     in property <string> custom-note;
     callback custom-edited(string, string);
     callback custom-how-picked(int);
+    // The Appearance card (General): see SettingsPage.
+    in property <int> appearance: 1;
+    in property <string> appearance-note;
+    callback appearance-picked(int);
     // The Backgrounds card (General): see SettingsPage. `search-backdrop` also drives the centered address bar.
     in property <int> search-backdrop: 1;
     in property <int> quick-backdrop: 0;
@@ -1033,6 +1037,9 @@ export component AppWindow inherits Window {
                         custom-note: root.custom-note;
                         custom-edited(f, t) => { root.custom-edited(f, t); }
                         custom-how-picked(i) => { root.custom-how-picked(i); }
+                        appearance: root.appearance;
+                        appearance-note: root.appearance-note;
+                        appearance-picked(i) => { root.appearance-picked(i); }
                         search-backdrop: root.search-backdrop;
                         quick-backdrop: root.quick-backdrop;
                         backdrop-note: root.backdrop-note;

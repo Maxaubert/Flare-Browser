@@ -71,9 +71,9 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 
 use crate::backend::{
-    ControllerProbe, DownloadControl, DownloadState, ExtChange, FindAsk, FindMatches, KeyFilter,
-    KeyPress, LoadedExtension, Nav, NoteKind, PageBridge, PageScripts, RequestFilter, Sink, Slot,
-    ViewSink, WebBackend, WebEvent, WebNote,
+    ColorScheme, ControllerProbe, DownloadControl, DownloadState, ExtChange, FindAsk, FindMatches,
+    KeyFilter, KeyPress, LoadedExtension, Nav, NoteKind, PageBridge, PageLook, PageScripts,
+    RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent, WebNote,
 };
 use crate::bridge::DocBridge;
 use crate::filter::{DocScripts, MainDocument, filter_requests, watch_requests};
@@ -380,6 +380,9 @@ pub struct WebHost {
     page_scripts: crate::filter::Cell<PageScripts>,
     /// The page bridge (a tab's page only, [`crate::bridge`], PR 14).
     bridge: crate::filter::Cell<PageBridge>,
+    /// The scheme pages are told and the default background of each view (`set_page_look`): kept for views made
+    /// later.
+    look: Cell<PageLook>,
 }
 
 fn to_rect(r: PhysRect) -> RECT {
@@ -662,6 +665,7 @@ impl WebHost {
             requests: Rc::default(),
             page_scripts: Rc::default(),
             bridge: Rc::default(),
+            look: Cell::new(PageLook::default()),
         }
     }
 
@@ -1191,6 +1195,7 @@ impl WebHost {
         // SAFETY: `controller` is a live COM object.
         let webview = unsafe { controller.CoreWebView2() }
             .map_err(|x| format!("the page: {}", x.message()))?;
+        apply_look(self.look.get(), controller, &webview);
         // SAFETY: `webview` is live; settings are plain flags.
         unsafe {
             if let Ok(s) = webview.Settings() {
@@ -2388,6 +2393,13 @@ impl WebBackend for WebHost {
         self.raise_overlays();
     }
 
+    fn set_page_look(&mut self, look: PageLook) {
+        self.look.set(look);
+        for l in self.state.views.values().filter_map(|v| v.live.as_ref()) {
+            apply_look(look, &l.controller, &l.webview);
+        }
+    }
+
     fn set_background(&mut self, tab: &str, background: bool) {
         let slot = Slot::page(tab);
         if let Some(v) = self.state.views.get_mut(&slot) {
@@ -2947,6 +2959,31 @@ fn resume_if_suspended(webview: &ICoreWebView2) -> bool {
         true
     } else {
         false
+    }
+}
+
+/// Tells one view the preferred colour scheme (the profile's, so every view of it follows) and its default
+/// background. An older Runtime without `ICoreWebView2Controller2` keeps the white one; a failure leaves the view as
+/// it was (cosmetic).
+fn apply_look(look: PageLook, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) {
+    let scheme = match look.scheme {
+        ColorScheme::Light => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        ColorScheme::Dark => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+    };
+    let [r, g, b] = look.background;
+    // SAFETY: live COM objects; the colour is a plain value.
+    unsafe {
+        if let Ok(p) = webview.cast::<ICoreWebView2_13>().and_then(|w| w.Profile()) {
+            let _ = p.SetPreferredColorScheme(scheme);
+        }
+        if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
+            let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                A: 255,
+                R: r,
+                G: g,
+                B: b,
+            });
+        }
     }
 }
 

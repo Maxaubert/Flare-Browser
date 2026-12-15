@@ -725,7 +725,7 @@ impl Ctl {
             fb_win::window_park::make_unfocusable(h);
             fb_win::dwm::set_round_corners(h);
             fb_win::dwm::set_border(h, &fb_win::dwm::Border::None);
-            fb_win::dwm::set_immersive_dark(h, true);
+            crate::look::follow_frame(h);
         }
         // Layered for its whole life, so no motion changes its style.
         self.layer_card(h);
