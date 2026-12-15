@@ -6782,7 +6782,7 @@ mod tests {
                 last_visit: 1,
             }]),
         );
-        assert_eq!(s.library().tiles().len(), 1);
+        assert_eq!(s.library().tiles(8, &[]).len(), 1);
         // Only a web page opens from a tile.
         assert!(s.open_tile("javascript:alert(1)").is_empty());
         assert!(s.view().newtab);

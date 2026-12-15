@@ -17,8 +17,8 @@ pub const RECENT_ASK: usize = SUGGESTIONS_MAX * 2 + 2;
 pub const RECENT_BOOKMARKS_MIN: usize = 2;
 /// How many most-visited addresses the new tab asks the store for: more than it shows, as one site's pages count once.
 pub const TILES_ASK: usize = 60;
-/// How many tiles the new tab shows at most (look pick 10.3E).
-pub const TILES_MAX: usize = 8;
+/// How many tiles the new tab shows at most (look pick 10.3E): the largest of "how many tiles" (4, 8, 12).
+pub const TILES_MAX: usize = 12;
 /// How many rows the history page shows at most.
 pub const HISTORY_ROWS: usize = 300;
 /// The title a new folder gets.
@@ -249,19 +249,19 @@ impl Library {
         self.tiles_token = Some(token);
     }
 
-    /// The new tab's tiles: the most visited addresses, one per site (the host), at most [`TILES_MAX`]. An address
-    /// that is not an `http` or `https` page is left out (the file is not trusted).
-    pub fn tiles(&self) -> Vec<Tile> {
+    /// The new tab's tiles: the most visited addresses, one per site (the host), at most `count`, leaving out the
+    /// hosts in `hidden`. An address that is not an `http` or `https` page is left out (the file is not trusted).
+    pub fn tiles(&self, count: usize, hidden: &[String]) -> Vec<Tile> {
         let mut out: Vec<Tile> = Vec::new();
         for e in &self.tiles {
-            if out.len() == TILES_MAX {
+            if out.len() >= count.min(TILES_MAX) {
                 break;
             }
             if !crate::shell::recordable(&e.url) {
                 continue;
             }
-            let host = crate::page_look::host_of(&e.url);
-            if host.is_empty() || out.iter().any(|t| t.host == host) {
+            let host = crate::page_look::host_of(&e.url).to_ascii_lowercase();
+            if host.is_empty() || hidden.contains(&host) || out.iter().any(|t| t.host == host) {
                 continue;
             }
             out.push(Tile {
@@ -1039,7 +1039,7 @@ mod tests {
             token + 1,
             Answer::Visited(vec![visited("https://x.example/", 1)])
         ));
-        assert!(l.tiles().is_empty());
+        assert!(l.tiles(8, &[]).is_empty());
         let mut rows = vec![
             visited("https://a.example/one", 9),
             visited("javascript:alert(1)", 8),
@@ -1048,12 +1048,23 @@ mod tests {
         ];
         rows.extend((0..12).map(|i| visited(&format!("https://s{i}.example/"), 5)));
         assert!(l.on_answer(token, Answer::Visited(rows)));
-        let t = l.tiles();
-        assert_eq!(t.len(), TILES_MAX);
+        let t = l.tiles(8, &[]);
+        assert_eq!(t.len(), 8);
         assert_eq!(t[0].url, "https://a.example/one");
         assert_eq!(t[0].host, "a.example");
         assert_eq!(t[1].host, "s0.example");
         assert!(t.iter().all(|t| t.url.starts_with("https://")));
+        // How many: 4, 8 or 12.
+        assert_eq!(l.tiles(4, &[]).len(), 4);
+        assert_eq!(l.tiles(12, &[]).len(), 12);
+        assert_eq!(l.tiles(99, &[]).len(), TILES_MAX);
+        // A hidden host is left out and the next site takes its place.
+        let hidden = vec!["a.example".to_string(), "s1.example".to_string()];
+        let t = l.tiles(4, &hidden);
+        assert_eq!(t.len(), 4);
+        assert!(t.iter().all(|t| !hidden.contains(&t.host)));
+        assert_eq!(t[0].host, "s0.example");
+        assert_eq!(t[1].host, "s2.example");
     }
 
     fn suggestion(url: &str) -> Suggestion {

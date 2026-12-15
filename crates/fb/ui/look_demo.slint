@@ -7,6 +7,7 @@ import { Glyphs } from "glyphs.slint";
 import { WebBar, ToolRow } from "bar.slint";
 import { Sidebar, TabRow } from "sidebar.slint";
 import { SettingsPage } from "settings.slint";
+import { NewThumb } from "newtab.slint";
 
 export component ControlsDemo inherits Window {
     in property <[TabRow]> rows;
@@ -57,6 +58,12 @@ export component ControlsDemo inherits Window {
 
 export component SettingsDemo inherits Window {
     in property <string> find;
+    // The wallpaper picker's inputs (the New tab group).
+    in property <int> newtab-background;
+    in property <[NewThumb]> newtab-thumbs;
+    in property <NewThumb> newtab-preview;
+    in property <bool> newtab-art;
+    in property <int> newtab-hidden;
     width: 760px;
     height: 640px;
     background: Theme.ground;
@@ -65,5 +72,10 @@ export component SettingsDemo inherits Window {
         height: parent.height;
         section: 0;
         query: root.find;
+        newtab-background: root.newtab-background;
+        newtab-thumbs: root.newtab-thumbs;
+        newtab-preview: root.newtab-preview;
+        newtab-art: root.newtab-art;
+        newtab-hidden: root.newtab-hidden;
     }
 }

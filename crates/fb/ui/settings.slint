@@ -11,6 +11,7 @@ import { ViewThumb } from "scrollbar.slint";
 import { PageHead, Section, Ink, PageColumn, Icon, TextButton, Field } from "page.slint";
 import { SwitchRow } from "shield.slint";
 import { Segmented, FloatField } from "controls.slint";
+import { WallpaperPicker, NewThumb } from "newtab.slint";
 import { Accordion } from "accordion.slint";
 
 // The settings search (pick 6.4A): whether every word of the query is in a text (a case-blind substring match). Rust
@@ -27,7 +28,10 @@ export global SettingsKeys {
     out property <string> ai-glow: "show when ai works in a page glow pointer";
     out property <string> bg-search: "search bar background centered address ctrl+l dim blur";
     out property <string> bg-quick: "quick message bar background dim blur";
-    out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme tiles";
+    out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
+    out property <string> nt-motion: "new tab background motion drift static still animation moving";
+    out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus";
+    out property <string> nt-hidden: "new tab hidden sites show again bring back tiles";
     out property <string> nt-pic: "new tab picture wallpaper choose file image photo";
 }
 
@@ -40,7 +44,10 @@ export global SettingsSections {
     // What the centered bars draw over the page behind them, in `backdrop_prefs::Backdrop::index` order.
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
     // The new tab's background, in `newtab_prefs::Background::index` order.
-    out property <[string]> newtab-labels: ["Plain", "Soft", "Picture", "Theme"];
+    out property <[string]> newtab-labels: ["Plain", "Soft", "Picture", "Theme", "Aurora", "Stars", "Waves", "Dots"];
+    // Whether a drawn background drifts, and how many tiles.
+    out property <[string]> newtab-motion-labels: ["Drift", "Static"];
+    out property <[string]> newtab-count-labels: ["4", "8", "12"];
     // The theme choice (look plan P2), in `fb_theme::look::Appearance::index` order.
     out property <[string]> appearance-labels: ["Light", "Dark", "System", "Liquid glass"];
     // The window's arrangement (look plan P4), in `fb_theme::look::WindowLook::index` order.
@@ -411,8 +418,20 @@ export component SettingsPage inherits Rectangle {
     in property <string> newtab-line;
     in property <bool> newtab-line-error;
     in property <bool> newtab-busy;
+    // The swatches' pictures (by background number) and the mini window's page.
+    in property <[NewThumb]> newtab-thumbs;
+    in property <NewThumb> newtab-preview;
+    // A drawn background is chosen (its Drift or Static row shows); 0 Drift, 1 Static.
+    in property <bool> newtab-art;
+    in property <int> newtab-motion;
+    // The choice of how many tiles (0 for 4, 1 for 8, 2 for 12), and how many sites are hidden.
+    in property <int> newtab-count;
+    in property <int> newtab-hidden;
     callback newtab-background-picked(int);
     callback newtab-choose();
+    callback newtab-motion-picked(int);
+    callback newtab-count-picked(int);
+    callback newtab-unhide();
     // The Toolbar section (PR 30): every tool with its box, and a box flipped (its row).
     in property <[ToolbarItem]> toolbar-items;
     callback toolbar-toggled(int);
@@ -431,7 +450,8 @@ export component SettingsPage inherits Rectangle {
     }
     property <bool> any-match: root.shows-row(SettingsKeys.theme) || root.shows-row(SettingsKeys.window-look) || root.shows-row(SettingsKeys.ai-actions)
         || root.shows-row(SettingsKeys.ai-glow) || root.shows-row(SettingsKeys.bg-search) || root.shows-row(SettingsKeys.bg-quick)
-        || root.shows-row(SettingsKeys.nt-bg) || root.shows-row(SettingsKeys.nt-pic);
+        || root.shows-row(SettingsKeys.nt-bg) || root.shows-row(SettingsKeys.nt-pic) || root.shows-row(SettingsKeys.nt-motion)
+        || root.shows-row(SettingsKeys.nt-count) || root.shows-row(SettingsKeys.nt-hidden);
     // Change (true: wait for keys) or Cancel (false).
     callback key-record(bool);
     callback key-reset();
@@ -631,7 +651,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                 }
-                if root.shows-group([SettingsKeys.nt-bg, SettingsKeys.nt-pic]): Accordion {
+                if root.shows-group([SettingsKeys.nt-bg, SettingsKeys.nt-count]) || root.shows-row(SettingsKeys.nt-pic) || root.shows-row(SettingsKeys.nt-motion) || root.shows-row(SettingsKeys.nt-hidden): Accordion {
                     title: "New tab";
                     forced: root.query != "";
                     Rectangle {
@@ -640,19 +660,35 @@ export component SettingsPage inherits Rectangle {
                         border-width: Px.hair();
                         border-color: Theme.divider;
                         VerticalLayout {
-                            if root.shows-row(SettingsKeys.nt-bg): ChoiceRow {
-                                labels: SettingsSections.newtab-labels;
-                                tinted: root.query != "";
+                            if root.shows-row(SettingsKeys.nt-bg): StackRow {
                                 title: "Background";
                                 line: root.newtab-background == 0 ? "One flat colour, the page's own."
                                     : root.newtab-background == 1 ? "A soft glow in the accent colour."
                                     : root.newtab-background == 2 ? "Your own picture, under a dark layer so the tiles stay easy to read."
-                                    : "The window's colour. It changes with Light and Dark.";
-                                chosen: root.newtab-background;
-                                picked(i) => { root.newtab-background-picked(i); }
+                                    : root.newtab-background == 3 ? "The window's colour. It changes with Light and Dark."
+                                    : root.newtab-background == 4 ? "Soft bands of colour that drift."
+                                    : root.newtab-background == 5 ? "Stars that stream slowly out from the middle."
+                                    : root.newtab-background == 6 ? "Thin lines that roll like waves."
+                                    : "A grid of dots under a soft light.";
+                                WallpaperPicker {
+                                    chosen: root.newtab-background;
+                                    thumbs: root.newtab-thumbs;
+                                    preview: root.newtab-preview;
+                                    picked(i) => { root.newtab-background-picked(i); }
+                                }
+                            }
+                            if root.newtab-art && root.shows-row(SettingsKeys.nt-motion): StackRow {
+                                divider: root.shows-row(SettingsKeys.nt-bg);
+                                title: "Motion";
+                                line: "Drift moves the picture a little twice a second. It stays still when Windows animation effects are off.";
+                                Segmented {
+                                    labels: SettingsSections.newtab-motion-labels;
+                                    chosen: root.newtab-motion;
+                                    picked(i) => { root.newtab-motion-picked(i); }
+                                }
                             }
                             if root.shows-row(SettingsKeys.nt-pic): StackRow {
-                                divider: root.shows-row(SettingsKeys.nt-bg);
+                                divider: root.shows-row(SettingsKeys.nt-bg) || (root.newtab-art && root.shows-row(SettingsKeys.nt-motion));
                                 title: "Picture";
                                 line: root.newtab-line;
                                 line-error: root.newtab-line-error;
@@ -661,6 +697,29 @@ export component SettingsPage inherits Rectangle {
                                     TextButton {
                                         label: root.newtab-busy ? "Working..." : "Choose picture...";
                                         clicked => { root.newtab-choose(); }
+                                    }
+                                }
+                            }
+                            if root.shows-row(SettingsKeys.nt-count): ChoiceRow {
+                                divider: true;
+                                labels: SettingsSections.newtab-count-labels;
+                                tinted: root.query != "";
+                                title: "How many tiles";
+                                line: "Your most visited sites, and the ones you add with the plus tile.";
+                                chosen: root.newtab-count;
+                                picked(i) => { root.newtab-count-picked(i); }
+                            }
+                            if root.shows-row(SettingsKeys.nt-hidden): StackRow {
+                                divider: true;
+                                title: "Hidden sites";
+                                line: root.newtab-hidden == 0 ? "None. The x on a tile hides that site; its history stays."
+                                    : root.newtab-hidden == 1 ? "1 site is hidden from the tiles. Its history stays."
+                                    : root.newtab-hidden + " sites are hidden from the tiles. Their history stays.";
+                                HorizontalLayout {
+                                    alignment: start;
+                                    if root.newtab-hidden > 0: TextButton {
+                                        label: "Show hidden sites";
+                                        clicked => { root.newtab-unhide(); }
                                     }
                                 }
                             }

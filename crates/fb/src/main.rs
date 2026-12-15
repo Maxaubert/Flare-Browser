@@ -36,6 +36,7 @@ mod helper_cli;
 mod helper_host;
 mod library;
 mod look;
+mod newtab_art;
 mod newtab_glue;
 mod newtab_picture;
 mod newtab_prefs;
@@ -2464,6 +2465,12 @@ impl Ctl {
             "background": app.get_newtab_background(),
             "tiles": app.get_newtab_tiles().row_count(),
             "has_picture": app.get_newtab_has_picture(),
+            "art": self.newtab.art_state().0,
+            "still": self.newtab.prefs.still,
+            "count": self.newtab.prefs.count,
+            "hidden": self.newtab.prefs.hidden,
+            "added": self.newtab.prefs.added,
+            "adding": app.get_newtab_adding(),
             "dialog_requests": self.newtab.dialog_requests,
             "note": self.newtab.note.clone().unwrap_or_default(),
         });
@@ -4549,6 +4556,17 @@ fn wire_settings(app: &AppWindow) {
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
     app.on_newtab_background_picked(|i| with_ctl(move |c| c.set_newtab_background(i)));
     app.on_newtab_choose(|| with_ctl(|c| c.newtab_choose()));
+    app.on_newtab_motion_picked(|i| with_ctl(move |c| c.set_newtab_motion(i)));
+    app.on_newtab_count_picked(|i| with_ctl(move |c| c.set_newtab_count(i)));
+    app.on_newtab_unhide(|| with_ctl(|c| c.newtab_unhide()));
+    app.on_newtab_hide_tile(|u, k| {
+        let url = u.to_string();
+        with_ctl(move |c| c.newtab_hide_tile(&url, k));
+    });
+    app.on_newtab_add_tile(|a| {
+        let text = a.to_string();
+        with_ctl(move |c| c.newtab_add_tile(&text));
+    });
     app.on_crash_restore(|| with_ctl(|c| c.crash_restore()));
     app.on_crash_fresh(|| with_ctl(|c| c.crash_fresh()));
     app.on_newtab_open_tile(|u| {

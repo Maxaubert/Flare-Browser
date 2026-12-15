@@ -20,14 +20,26 @@ pub enum Background {
     Picture,
     /// The window's colour (the sidebar's), which changes with Light and Dark.
     Theme,
+    /// Soft bands of colour that drift (drawn in Rust, `newtab_art.rs`).
+    Aurora,
+    /// Stars that stream slowly out from the middle.
+    Stars,
+    /// Thin lines that roll like waves.
+    Waves,
+    /// A grid of dots under a soft light that moves slowly.
+    Dots,
 }
 
 impl Background {
-    pub const ALL: [Background; 4] = [
+    pub const ALL: [Background; 8] = [
         Background::Plain,
         Background::Soft,
         Background::Picture,
         Background::Theme,
+        Background::Aurora,
+        Background::Stars,
+        Background::Waves,
+        Background::Dots,
     ];
 
     pub fn word(self) -> &'static str {
@@ -36,6 +48,10 @@ impl Background {
             Background::Soft => "soft",
             Background::Picture => "picture",
             Background::Theme => "theme",
+            Background::Aurora => "aurora",
+            Background::Stars => "stars",
+            Background::Waves => "waves",
+            Background::Dots => "dots",
         }
     }
 
@@ -43,41 +59,188 @@ impl Background {
         Self::ALL.into_iter().find(|b| b.word() == w)
     }
 
-    /// The number the settings page's choice and the new tab page take (the order of
-    /// `SettingsSections.newtab-labels`).
+    /// The number the settings page's grid and the new tab page take (the order of `ALL`, and of
+    /// `SettingsSections.newtab-labels`). The first four never change: they are what older builds wrote.
     pub fn index(self) -> i32 {
-        match self {
-            Background::Plain => 0,
-            Background::Soft => 1,
-            Background::Picture => 2,
-            Background::Theme => 3,
-        }
+        Self::ALL
+            .iter()
+            .position(|b| *b == self)
+            .map_or(0, |i| i as i32)
     }
 
     pub fn from_index(i: i32) -> Option<Self> {
-        Self::ALL.into_iter().find(|b| b.index() == i)
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+    }
+
+    /// The picture this background is drawn as, when it is one of the drawn ones.
+    pub fn art(self) -> Option<crate::newtab_art::Kind> {
+        use crate::newtab_art::Kind;
+        match self {
+            Background::Aurora => Some(Kind::Aurora),
+            Background::Stars => Some(Kind::Stars),
+            Background::Waves => Some(Kind::Waves),
+            Background::Dots => Some(Kind::Dots),
+            _ => None,
+        }
     }
 }
 
-/// The saved choice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How many sites the page may hide, and add, and how long a saved host is. The file is not trusted: a long list
+/// or a long text is cut on read.
+pub const HIDDEN_MAX: usize = 100;
+pub const ADDED_MAX: usize = 12;
+const HOST_MAX: usize = 253;
+/// The choices of "how many tiles", and the default.
+pub const COUNTS: [usize; 3] = [4, 8, 12];
+pub const COUNT_DEFAULT: usize = 8;
+
+/// The saved choices.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewTabPrefs {
     pub background: Background,
+    /// A drawn background stands still (one picture), also what Windows' animation effects off give.
+    pub still: bool,
+    /// How many of the most visited sites show (4, 8 or 12).
+    pub count: usize,
+    /// Hosts the person hid with the x (no `www.`, lower case).
+    pub hidden: Vec<String>,
+    /// Addresses the person added with the plus tile (`http` or `https`).
+    pub added: Vec<String>,
+}
+
+impl Default for NewTabPrefs {
+    fn default() -> Self {
+        Self {
+            background: Background::default(),
+            still: false,
+            count: COUNT_DEFAULT,
+            hidden: Vec::new(),
+            added: Vec::new(),
+        }
+    }
+}
+
+/// A host as it is kept: lower case, no `www.`, a plain name (no space, slash, control character or quote).
+fn clean_host(h: &str) -> Option<String> {
+    let h = h.trim().to_ascii_lowercase();
+    let h = h.strip_prefix("www.").unwrap_or(&h);
+    let ok = !h.is_empty()
+        && h.len() <= HOST_MAX
+        && h.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
+    ok.then(|| h.to_string())
 }
 
 impl NewTabPrefs {
-    pub fn to_json(self) -> Value {
-        json!({ "background": self.background.word() })
+    pub fn to_json(&self) -> Value {
+        json!({
+            "background": self.background.word(),
+            "still": self.still,
+            "tiles": self.count,
+            "hidden": self.hidden,
+            "added": self.added,
+        })
     }
 
-    /// The choice `settings.json`'s object holds; anything missing or broken keeps its default.
+    /// The choices `settings.json`'s object holds; anything missing or broken keeps its default.
     pub fn from_json(v: &Value) -> Self {
+        let mut hidden: Vec<String> = Vec::new();
+        for h in v["hidden"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            if hidden.len() == HIDDEN_MAX {
+                break;
+            }
+            if let Some(h) = h.as_str().and_then(clean_host)
+                && !hidden.contains(&h)
+            {
+                hidden.push(h);
+            }
+        }
+        let mut added: Vec<String> = Vec::new();
+        for u in v["added"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            if added.len() == ADDED_MAX {
+                break;
+            }
+            // Only an address the address field would take, in its parsed form.
+            if let Some(u) = u
+                .as_str()
+                .and_then(|u| fb_web::url::normalize_url(u).ok())
+                && !added.contains(&u)
+            {
+                added.push(u);
+            }
+        }
         Self {
             background: v["background"]
                 .as_str()
                 .and_then(Background::from_word)
                 .unwrap_or_default(),
+            still: v["still"].as_bool().unwrap_or(false),
+            count: v["tiles"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|n| COUNTS.contains(n))
+                .unwrap_or(COUNT_DEFAULT),
+            hidden,
+            added,
         }
+    }
+
+    /// Hides the site with this host (a repeat changes nothing; over the cap the oldest is let go).
+    /// True when the list changed.
+    pub fn hide(&mut self, host: &str) -> bool {
+        let Some(h) = clean_host(host) else {
+            return false;
+        };
+        if self.hidden.contains(&h) {
+            return false;
+        }
+        if self.hidden.len() >= HIDDEN_MAX {
+            self.hidden.remove(0);
+        }
+        self.hidden.push(h);
+        true
+    }
+
+    /// Adds an address typed in the plus tile. Err says why not, in words for the person.
+    pub fn add(&mut self, text: &str) -> Result<String, String> {
+        use fb_web::url::UrlError;
+        let url = fb_web::url::normalize_url(text).map_err(|e| match e {
+            UrlError::Empty => "Type an address.".to_string(),
+            UrlError::Scheme => "Only http and https addresses can be added.".to_string(),
+            _ => "That is not an address.".to_string(),
+        })?;
+        if url == "about:blank" {
+            return Err("That is not an address.".to_string());
+        }
+        if self.added.contains(&url) {
+            return Err("It is there already.".to_string());
+        }
+        if self.added.len() >= ADDED_MAX {
+            return Err(format!("{ADDED_MAX} added sites at most."));
+        }
+        // An added site is shown again even if its host was hidden.
+        if let Some(h) = clean_host(&crate::page_look::host_of(&url)) {
+            self.hidden.retain(|x| *x != h);
+        }
+        self.added.push(url.clone());
+        Ok(url)
+    }
+
+    /// Removes an added address. True when it was there.
+    pub fn unadd(&mut self, url: &str) -> bool {
+        let n = self.added.len();
+        self.added.retain(|u| u != url);
+        self.added.len() != n
     }
 }
 
@@ -101,38 +264,100 @@ mod tests {
         for v in [
             json!(null),
             json!({"background": 7}),
-            json!({"background": "aurora"}),
+            json!({"background": "hologram"}),
             json!("x"),
         ] {
-            assert_eq!(NewTabPrefs::from_json(&v).background, Background::Plain);
+            assert_eq!(NewTabPrefs::from_json(&v), NewTabPrefs::default());
         }
     }
 
     #[test]
-    fn the_words_and_numbers_round_trip() {
+    fn the_words_and_numbers_round_trip_and_the_old_four_keep_their_numbers() {
         for b in Background::ALL {
             assert_eq!(Background::from_word(b.word()), Some(b));
             assert_eq!(Background::from_index(b.index()), Some(b));
-            let p = NewTabPrefs { background: b };
+            let p = NewTabPrefs {
+                background: b,
+                ..NewTabPrefs::default()
+            };
             assert_eq!(NewTabPrefs::from_json(&p.to_json()), p);
         }
-        assert_eq!(Background::from_index(4), None);
+        // What the first build wrote and showed.
+        assert_eq!(Background::Plain.index(), 0);
+        assert_eq!(Background::Soft.index(), 1);
+        assert_eq!(Background::Picture.index(), 2);
+        assert_eq!(Background::Theme.index(), 3);
+        assert_eq!(Background::Aurora.art(), Some(crate::newtab_art::Kind::Aurora));
+        assert_eq!(Background::Picture.art(), None);
+        assert_eq!(Background::from_index(8), None);
         assert_eq!(Background::from_index(-1), None);
     }
 
     #[test]
-    fn the_choice_is_saved_with_the_other_keys_kept() {
+    fn the_file_is_not_trusted() {
+        let many: Vec<String> = (0..500).map(|i| format!("h{i}.example")).collect();
+        let v = json!({
+            "tiles": 5,
+            "hidden": many,
+            "added": ["javascript:alert(1)", "file:///C:/x", "https://u:p@a.example/", "https://ok.example/", 7],
+        });
+        let p = NewTabPrefs::from_json(&v);
+        assert_eq!(p.count, COUNT_DEFAULT);
+        assert_eq!(p.hidden.len(), HIDDEN_MAX);
+        assert_eq!(p.added, vec!["https://ok.example/".to_string()]);
+        let v = json!({"tiles": 12, "hidden": ["WWW.A.example", "a.example", "b c", "", "x/y"]});
+        let p = NewTabPrefs::from_json(&v);
+        assert_eq!(p.count, 12);
+        assert_eq!(p.hidden, vec!["a.example".to_string()]);
+    }
+
+    #[test]
+    fn hiding_adding_and_taking_back() {
+        let mut p = NewTabPrefs::default();
+        assert!(p.hide("www.Site.example"));
+        assert!(!p.hide("site.example"), "a repeat changes nothing");
+        assert!(!p.hide("bad host"));
+        for i in 0..HIDDEN_MAX + 5 {
+            p.hide(&format!("h{i}.example"));
+        }
+        assert_eq!(p.hidden.len(), HIDDEN_MAX);
+        assert!(!p.hidden.contains(&"site.example".to_string()), "the oldest went");
+        let url = p.add("example.org/news").unwrap();
+        assert_eq!(url, "https://example.org/news");
+        assert!(p.add("example.org/news").is_err());
+        assert!(p.add("ftp://x.example").is_err());
+        assert!(p.add("javascript:alert(1)").is_err());
+        assert!(p.add("about:blank").is_err());
+        assert!(p.add("").is_err());
+        assert!(p.add("a b").is_err());
+        // An added site comes back from the hidden ones.
+        p.hide("back.example");
+        p.add("https://back.example/").unwrap();
+        assert!(!p.hidden.contains(&"back.example".to_string()));
+        for i in 0..ADDED_MAX {
+            let _ = p.add(&format!("https://n{i}.example/"));
+        }
+        assert_eq!(p.added.len(), ADDED_MAX);
+        assert!(p.add("https://more.example/").is_err());
+        assert!(p.unadd("https://example.org/news"));
+        assert!(!p.unadd("https://example.org/news"));
+    }
+
+    #[test]
+    fn the_choices_are_saved_with_the_other_keys_kept() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         std::fs::write(&file, r#"{"appearance":"dark"}"#).unwrap();
-        save(
-            &file,
-            &NewTabPrefs {
-                background: Background::Soft,
-            },
-        )
-        .unwrap();
-        assert_eq!(read(&file).background, Background::Soft);
+        let mut p = NewTabPrefs {
+            background: Background::Waves,
+            still: true,
+            count: 12,
+            ..NewTabPrefs::default()
+        };
+        p.hide("a.example");
+        p.add("https://b.example/").unwrap();
+        save(&file, &p).unwrap();
+        assert_eq!(read(&file), p);
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("appearance"), "{text}");
     }
