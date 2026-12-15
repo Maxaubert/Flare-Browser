@@ -49,8 +49,8 @@ export component Tip inherits Rectangle {
     // The arrow: two hairline sides over the bubble's edge, its foot inside the bubble.
     property <int> edge: root.side;
     Path {
-        width: root.edge >= 2 ? 6px : 11px;
-        height: root.edge >= 2 ? 11px : 6px;
+        width: root.edge >= 2 ? 7px : 14px;
+        height: root.edge >= 2 ? 14px : 7px;
         x: root.edge == 2 ? bubble.x - self.width + Px.hair()
             : root.edge == 3 ? bubble.x + bubble.width - Px.hair()
             : bubble.x + (bubble.width - self.width) / 2;
@@ -58,12 +58,12 @@ export component Tip inherits Rectangle {
             : root.edge == 1 ? bubble.y + bubble.height - Px.hair()
             : bubble.y + (bubble.height - self.height) / 2;
         opacity: bubble.opacity;
-        viewbox-width: root.edge >= 2 ? 6 : 11;
-        viewbox-height: root.edge >= 2 ? 11 : 6;
-        commands: root.edge == 0 ? "M0 6 L5.5 0.5 L11 6"
-            : root.edge == 1 ? "M0 0 L5.5 5.5 L11 0"
-            : root.edge == 2 ? "M6 0 L0.5 5.5 L6 11"
-            : "M0 0 L5.5 5.5 L0 11";
+        viewbox-width: root.edge >= 2 ? 7 : 14;
+        viewbox-height: root.edge >= 2 ? 14 : 7;
+        commands: root.edge == 0 ? "M0 7 L7 0.5 L14 7"
+            : root.edge == 1 ? "M0 0 L7 6.5 L14 0"
+            : root.edge == 2 ? "M7 0 L0.5 7 L7 14"
+            : "M0 0 L6.5 7 L0 14";
         fill: Theme.tip-ground;
         stroke: Theme.tip-edge;
         stroke-width: Px.hair();

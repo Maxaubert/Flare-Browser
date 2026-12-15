@@ -491,14 +491,63 @@ fn build_map(w: u32, h: u32, r: f32, p: &LensParams) -> LensMap {
                 let sin2 = (theta1.sin() / p.index.max(1.0)).clamp(-1.0, 1.0);
                 let delta = theta1 - sin2.asin();
                 let path = base + relief * hh;
-                let mag = (path * delta.tan()).clamp(0.0, max_shift);
+                // A soft limit (tanh), not a hard one: a hard clamp makes a flat plateau at the rim where many pixels
+                // sample one spot and the picture smears into a band.
+                let raw = (path * delta.tan()).max(0.0);
+                let mag = if max_shift > 0.0 {
+                    max_shift * (raw / max_shift).tanh()
+                } else {
+                    0.0
+                };
                 // The sample comes from nearer the middle: against the outward normal.
                 o.dx = -nx * mag;
                 o.dy = -ny * mag;
             }
         }
     }
+    smooth_shift(
+        &mut px,
+        w,
+        h,
+        (0.15 * bezel).round().clamp(2.0, 5.0) as usize,
+    );
     LensMap { w, h, px }
+}
+
+/// Smooths the displacement field with a masked box blur (only pixels of the slab count). The distance field's
+/// gradient turns by 90 degrees along the diagonal of a corner whose radius is smaller than the bezel; unsmoothed,
+/// that crease draws a thin spike of smeared picture into the corner.
+fn smooth_shift(px: &mut [Px], w: u32, h: u32, r: usize) {
+    let (w, h) = (w as usize, h as usize);
+    for horizontal in [true, false] {
+        let src: Vec<(f32, f32, bool)> = px.iter().map(|p| (p.dx, p.dy, p.cov > 0)).collect();
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                if !src[i].2 {
+                    continue;
+                }
+                let (mut sx, mut sy, mut n) = (0.0f32, 0.0f32, 0.0f32);
+                for k in 0..=2 * r {
+                    let (xx, yy) = if horizontal {
+                        ((x + k).wrapping_sub(r), y)
+                    } else {
+                        (x, (y + k).wrapping_sub(r))
+                    };
+                    if xx < w && yy < h {
+                        let s = src[yy * w + xx];
+                        if s.2 {
+                            sx += s.0;
+                            sy += s.1;
+                            n += 1.0;
+                        }
+                    }
+                }
+                px[i].dx = sx / n;
+                px[i].dy = sy / n;
+            }
+        }
+    }
 }
 
 /// A picture to take the backdrop from: straight RGBA, rows top down.

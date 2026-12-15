@@ -4,8 +4,9 @@
 // page's still while a menu or another overlay is open (a tooltip shows in a window of its own, PR 23). The title bar's window buttons and move area are copied
 // from Flare's `app.slint`.
 import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
 import { Sidebar, TabRow, GhostRow, BookmarkItem } from "sidebar.slint";
-import { WebBar, NavButtons, ToolRow, ExtButtonItem } from "bar.slint";
+import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton } from "bar.slint";
 import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
@@ -427,6 +428,11 @@ export component AppWindow inherits Window {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
+    // The Glass style and strength (look K4), shown in Settings > Look only under the Liquid glass theme.
+    in property <int> glass-style: 0;
+    in property <float> glass-strength: 100;
+    callback glass-style-picked(int);
+    callback glass-strength-edited(float);
     // A section picked in the list (`settings_nav.rs`), and the sidebar's
     // Settings row.
     callback settings-section(int);
@@ -1019,6 +1025,10 @@ export component AppWindow inherits Window {
                             rows: root.history-rows;
                             loaded: root.history-loaded;
                             error: root.history-error;
+                            bookmarks: root.bookmarks;
+                            bookmark-clicked(i) => { root.bookmark-clicked(i); }
+                            bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
+                            bookmark-folder => { root.bookmark-folder(); }
                             query <=> root.history-query;
                             search(t) => { root.history-search(t); }
                             delete(i) => { root.history-delete(i); }
@@ -1170,6 +1180,10 @@ export component AppWindow inherits Window {
                             backdrop-note: root.backdrop-note;
                             search-backdrop-picked(i) => { root.search-backdrop-picked(i); }
                             quick-backdrop-picked(i) => { root.quick-backdrop-picked(i); }
+                            glass-style: root.glass-style;
+                            glass-strength: root.glass-strength;
+                            glass-style-picked(i) => { root.glass-style-picked(i); }
+                            glass-strength-edited(v) => { root.glass-strength-edited(v); }
                             newtab-background: root.newtab-background;
                             newtab-line: root.newtab-line;
                             newtab-line-error: root.newtab-line-error;
@@ -1285,7 +1299,7 @@ export component AppWindow inherits Window {
             // the room on both sides of the middle allows, and no wider than its wish: a quiet width, and the whole room
             // while it has the keys. Short of room for a centered pill (a small window), it takes what lies between the
             // nav and the tools.
-            property <length> nav-end: nav.x + nav.width;
+            property <length> nav-end: nav.x + nav.width + (root.row-across ? Px.snap(32px) : 0px);
             // 7.8A: the pill that has the keys widens over the tool buttons, which step aside (a click there then
             // lands on the pill, as in Safari). Only where the pill is centered over the page (the new row).
             property <bool> tools-aside: bar.input-has-focus && root.row-across && !self.tools-in-side;
@@ -1304,7 +1318,7 @@ export component AppWindow inherits Window {
             property <length> pill-w: self.wish;
             property <length> pill-x: self.centred ? self.middle - self.pill-w / 2 : self.lo + (self.room - self.pill-w) / 2;
             // Forward needs a field of 120 px beside the whole nav and the tools.
-            property <bool> fwd-fits: self.width - buttons.width - tools.base-w - nav.full-w - Px.snap(20px) - Px.snap(120px) >= 0px;
+            property <bool> fwd-fits: self.width - buttons.width - tools.base-w - nav.full-w - Px.snap(32px) - Px.snap(20px) - Px.snap(120px) >= 0px;
             WindowMoveArea {
                 x: 0px;
                 y: 0px;
@@ -1324,6 +1338,20 @@ export component AppWindow inherits Window {
                 reload => { root.reload(); }
                 stop => { root.stop(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            // Pick 17E: Collapse sits right after the nav group, in the row (it slides with the sidebar's edge in the
+            // mockup; here it stays beside the nav).
+            collapse-btn := WebButton {
+                x: nav.x + nav.width + Px.snap(4px);
+                y: (parent.height - self.height) / 2;
+                visible: root.row-across;
+                path: Glyphs.sidebar;
+                size: 16px;
+                weight: 1.8;
+                pose: 4;
+                label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
+                activated => { root.toggle-sidebar(); }
+                hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
             }
             bar := WebBar {
                 bare: root.row-across;

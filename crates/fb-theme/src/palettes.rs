@@ -34,34 +34,34 @@ pub const fn oled_overrides(d: Palette) -> Palette {
 /// Cream: warm paper, brown ink and a deeper orange (so orange text passes 4.5 on the cream).
 pub const fn cream_overrides(l: Palette) -> Palette {
     Palette {
-        ground: rgba(0xf7f0ddff),
-        ground_solid: rgba(0xf7f0ddff),
-        title: rgba(0xf7f0ddff),
-        side: rgba(0xeee5ccff),
-        side_flat: rgba(0xfdf8e9ff),
+        ground: rgba(0xf8ecccff),
+        ground_solid: rgba(0xf8ecccff),
+        title: rgba(0xf8ecccff),
+        side: rgba(0xeedfb4ff),
+        side_flat: rgba(0xfdf3d4ff),
         text: rgba(0x3b2a1aff),
         text_soft: rgba(0x59452fff),
-        icon: rgba(0x77634bff),
-        dim: rgba(0x77634bff),
+        icon: rgba(0x6a563eff),
+        dim: rgba(0x6a563eff),
         dim2: rgba(0x8d7a62ff),
         hover: rgba(0x3b2a1a0f),
         hover_hi: rgba(0x3b2a1a1a),
-        divider: rgba(0x3b2a1a1c),
+        divider: rgba(0x3b2a1a24),
         line: rgba(0x3b2a1a14),
         surface: rgba(0x3b2a1a0a),
         row_hover: rgba(0x3b2a1a0f),
-        field: rgba(0xfffaedd9),
+        field: rgba(0xfff7e0d9),
         accent: rgba(0xe8741cff),
         accent_hi: rgba(0xf08a3cff),
         accent_ink: rgba(0xa5470aff),
         on_accent: rgba(0x2a1203ff),
         selection: rgba(0xe8741c40),
-        card_ground: rgba(0xfffaedff),
-        card_ground_alt: rgba(0xfffaedff),
-        card_raised: rgba(0xefe5ccff),
-        popup_ground: rgba(0xfffaedf2),
+        card_ground: rgba(0xfff6dcff),
+        card_ground_alt: rgba(0xfff6dcff),
+        card_raised: rgba(0xf1e2bcff),
+        popup_ground: rgba(0xfff6dcf2),
         edge_text: rgba(0x3b2a1a1c),
-        chip_tint: rgba(0xddd2b6ff),
+        chip_tint: rgba(0xe3d3a4ff),
         ..l
     }
 }
@@ -167,5 +167,34 @@ mod tests {
         );
         assert_ne!(c, Palette::light());
         assert_ne!(n, Palette::dark());
+    }
+
+    /// Look K4: Light is a cool white and Cream a clearly yellower paper, and both keep their ink readable.
+    #[test]
+    fn light_is_cool_cream_is_yellow_and_both_read() {
+        let (l, c) = (Palette::light(), Palette::cream());
+        assert!(
+            l.ground[2] >= l.ground[0],
+            "light is cool: blue is not below red"
+        );
+        assert!(
+            i32::from(c.ground[0]) - i32::from(c.ground[2]) >= 40,
+            "cream is clearly yellow"
+        );
+        for (name, p) in [("light", &l), ("cream", &c)] {
+            assert!(contrast(rgb(p.text), rgb(p.ground)) >= 7.0, "{name} text");
+            assert!(
+                contrast(rgb(p.text), rgb(p.side)) >= 7.0,
+                "{name} text on the sidebar"
+            );
+            assert!(
+                contrast(rgb(p.icon), rgb(p.side)) >= 4.5,
+                "{name} icons on the sidebar"
+            );
+            assert!(
+                contrast(rgb(p.dim2), rgb(p.ground)) >= 3.0,
+                "{name} faint text"
+            );
+        }
     }
 }

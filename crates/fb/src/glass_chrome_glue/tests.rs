@@ -299,3 +299,82 @@ fn k3_held_controls() {
     }
     crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
 }
+
+/// Look K4: the window in each glass style and at three strengths, over the colourful wallpaper. `FB_K3_SHOTS`.
+#[test]
+fn k4_style_and_strength_pictures() {
+    use crate::glass_style::{self, GlassPrefs, Style};
+    let _ = slint::platform::set_platform(Box::new(crate::layout_test::Headless));
+    for style in Style::ALL {
+        for strength in [50u32, 100, 130] {
+            if strength != 100 && style != Style::Clear {
+                continue;
+            }
+            glass_style::set(GlassPrefs { style, strength });
+            let app = glass_window(1280, 800);
+            let wall = wallpaper(2, 1920, 1080);
+            let ms = apply_glass(&app, Some(&wall), (300, 120));
+            let img = save_shot(&format!("k4-{}-{strength}", style.word()), &app).unwrap();
+            assert_eq!((img.width, img.height), (1280, 800));
+            println!(
+                "K4-WINDOW {} {strength}%: {:?}",
+                style.word(),
+                ms.iter()
+                    .map(|(k, ms, f)| format!("{k:?} {ms:.1}{}", if *f { " flat" } else { "" }))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+    glass_style::set(GlassPrefs::default());
+    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+}
+
+/// Look K4: Settings > Look shows the Glass rows only under the glass theme, and the history page shows the bookmarks
+/// at its top. `FB_K3_SHOTS`.
+#[test]
+fn k4_glass_settings_and_bookmarks_pictures() {
+    use crate::glass_style::{self, GlassPrefs, Style};
+    let _ = slint::platform::set_platform(Box::new(crate::layout_test::Headless));
+    glass_style::set(GlassPrefs {
+        style: Style::Frosted,
+        strength: 80,
+    });
+    let app = glass_window(1280, 800);
+    set_mode(&app, 1);
+    app.set_glass_style(1);
+    app.set_glass_strength(80.0);
+    app.set_settings_open(true);
+    save_shot("k4-settings-glass", &app);
+    // The same page under another theme: no Glass rows.
+    set_mode(&app, 0);
+    save_shot("k4-settings-no-glass", &app);
+    app.set_settings_open(false);
+    // The history page with bookmarks on top.
+    let item = |t: &str, folder: bool, inner: bool, open: bool| crate::BookmarkItem {
+        title: t.into(),
+        folder,
+        open,
+        inner,
+        has_icon: false,
+        icon: Default::default(),
+        letter: t.chars().next().unwrap_or('?').to_string().into(),
+        tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+    };
+    app.set_bookmarks(slint::ModelRc::new(slint::VecModel::from(vec![
+        item("Reading list", true, false, true),
+        item("Slint reference", false, true, false),
+        item("Rust blog", false, true, false),
+        item("Weather, Bergen", false, false, false),
+    ])));
+    app.set_history_loaded(true);
+    app.set_history_open(true);
+    save_shot("k4-history-bookmarks", &app);
+    // A narrow window: nothing overlaps.
+    let small = glass_window(900, 600);
+    small.set_bookmarks(app.get_bookmarks());
+    small.set_history_loaded(true);
+    small.set_history_open(true);
+    save_shot("k4-history-bookmarks-900", &small);
+    glass_style::set(GlassPrefs::default());
+    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+}

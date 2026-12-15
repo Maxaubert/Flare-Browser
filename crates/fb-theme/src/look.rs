@@ -14,32 +14,32 @@ pub(crate) const fn rgba(v: u32) -> Rgba {
 macro_rules! palette_tokens {
     ($m:ident) => {
         $m! {
-        ground: set_ground = 0x171717ff, 0xf5f2ebff,
-        text: set_text = 0xdedacfff, 0x24211bff,
-        text_soft: set_text_soft = 0xc2bfb5ff, 0x4b473fff,
-        icon: set_icon = 0x929089ff, 0x6c675dff,
-        dim: set_dim = 0x929089ff, 0x6c675dff,
-        dim2: set_dim2 = 0x716f6aff, 0x837e73ff,
+        ground: set_ground = 0x171717ff, 0xf4f5f6ff,
+        text: set_text = 0xdedacfff, 0x1b2230ff,
+        text_soft: set_text_soft = 0xc2bfb5ff, 0x3d4658ff,
+        icon: set_icon = 0x929089ff, 0x5f697aff,
+        dim: set_dim = 0x929089ff, 0x5f697aff,
+        dim2: set_dim2 = 0x716f6aff, 0x788294ff,
         hover: set_hover = 0xffffff0f, 0x0000000c,
         hover_hi: set_hover_hi = 0xffffff1c, 0x00000016,
-        divider: set_divider = 0xffffff12, 0x00000014,
+        divider: set_divider = 0xffffff12, 0x1b223016,
         accent: set_accent = 0xfe8f34ff, 0xfe8f34ff,
         accent_hi: set_accent_hi = 0xf6a25bff, 0xf6a25bff,
         accent_ink: set_accent_ink = 0xf6a25bff, 0xa8520eff,
         close_hover: set_close_hover = 0xfb2c36cc, 0xfb2c36cc,
         // The flat window buttons' Close (pick 15.1A, Windows 11's red).
         close_flat: set_close_flat = 0xc42b1cff, 0xc42b1cff,
-        title: set_title = 0x171717ff, 0xf5f2ebff,
-        ground_solid: set_ground_solid = 0x171717ff, 0xf5f2ebff,
-        side: set_side = 0x131313ff, 0xece8dfff,
-        side_flat: set_side_flat = 0x1f1f1eff, 0xfffdf9ff,
+        title: set_title = 0x171717ff, 0xf4f5f6ff,
+        ground_solid: set_ground_solid = 0x171717ff, 0xf4f5f6ff,
+        side: set_side = 0x131313ff, 0xe6eaf0ff,
+        side_flat: set_side_flat = 0x1f1f1eff, 0xffffffff,
         field: set_field = 0xffffff0a, 0xffffffd9,
         on_accent: set_on_accent = 0x1d1306ff, 0x2a1503ff,
         knob: set_knob = 0xf2efe6ff, 0xffffffff,
         danger: set_danger = 0xf0a39aff, 0xb4281cff,
         surface: set_surface = 0xffffff08, 0x00000008,
         row_hover: set_row_hover = 0xffffff0a, 0x0000000a,
-        line: set_line = 0xffffff0f, 0x0000000f,
+        line: set_line = 0xffffff0f, 0x1b223012,
         selection: set_selection = 0xfe8f3459, 0xfe8f3440,
         on_strong: set_on_strong = 0xffffffff, 0xffffffff,
         scrim_base: set_scrim_base = 0x000000ff, 0x000000ff,
@@ -72,11 +72,11 @@ macro_rules! palette_tokens {
         link_wash: set_link_wash = 0xb9a8ff66, 0x5b3fd633,
         caret: set_caret = 0xa98bffff, 0x6a4be0ff,
         violet_ink: set_violet_ink = 0xc9a0ffff, 0x7a3fd0ff,
-        card_ground: set_card_ground = 0x1c1c1bff, 0xfffdf9ff,
-        card_ground_alt: set_card_ground_alt = 0x1c1c1cff, 0xfffdf9ff,
-        card_raised: set_card_raised = 0x2a2a29ff, 0xf0ece3ff,
-        popup_ground: set_popup_ground = 0x1b1b1af0, 0xfffdf9f0,
-        edge_text: set_edge_text = 0xdedacf1a, 0x24211b1a,
+        card_ground: set_card_ground = 0x1c1c1bff, 0xffffffff,
+        card_ground_alt: set_card_ground_alt = 0x1c1c1cff, 0xffffffff,
+        card_raised: set_card_raised = 0x2a2a29ff, 0xe9edf3ff,
+        popup_ground: set_popup_ground = 0x1b1b1af0, 0xfffffff0,
+        edge_text: set_edge_text = 0xdedacf1a, 0x1b22301a,
         chip_tint: set_chip_tint = 0x3b3f46ff, 0xd9dde3ff,
         face_edge: set_face_edge = 0x6f5ae0ff, 0x6f5ae0ff,
         face_ground: set_face_ground = 0x14161cff, 0xf3f1ffff,
@@ -379,9 +379,9 @@ mod tests {
     #[test]
     fn light_is_paper_and_differs_from_dark() {
         let l = Palette::light();
-        assert_eq!(l.ground, [0xf5, 0xf2, 0xeb, 0xff]);
-        assert_eq!(l.text, [0x24, 0x21, 0x1b, 0xff]);
-        assert_eq!(l.side, [0xec, 0xe8, 0xdf, 0xff]);
+        assert_eq!(l.ground, [0xf4, 0xf5, 0xf6, 0xff]);
+        assert_eq!(l.text, [0x1b, 0x22, 0x30, 0xff]);
+        assert_eq!(l.side, [0xe6, 0xea, 0xf0, 0xff]);
         assert_eq!(l.accent, Palette::dark().accent);
         assert_ne!(l, Palette::dark());
         // Light ink on a light ground would be unreadable: the text is darker than the ground.

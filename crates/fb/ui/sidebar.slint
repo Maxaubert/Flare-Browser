@@ -334,8 +334,7 @@ component FootDock inherits Rectangle {
     // The pointer along the bar as it is with nothing magnified (each item's own place plus the pointer in it).
     property <length> p: s.over ? 8px + s.pointer-x
         : h.over ? 8px + (root.base + root.gap) * 1 + h.pointer-x
-        : d.over ? 8px + (root.base + root.gap) * 2 + d.pointer-x
-        : c.over ? 8px + (root.base + root.gap) * 3 + c.pointer-x : -1000px;
+        : d.over ? 8px + (root.base + root.gap) * 2 + d.pointer-x : -1000px;
     pure function mag(i: int, p: length) -> float {
         return max(0.0, 1.0 - abs((8px + (36px + 2px) * i + 18px) - p) / 56px);
     }
@@ -362,7 +361,7 @@ component FootDock inherits Rectangle {
         glyph: 14px + 8px * root.mag(1, root.p);
         path: Glyphs.clock;
         label: "History";
-        tip-text: "History (Ctrl+H)";
+        tip-text: "History and bookmarks (Ctrl+H)";
         clicked => { root.history(); }
         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
     }
@@ -378,17 +377,6 @@ component FootDock inherits Rectangle {
         ring-mode: root.dl-active > 0 ? 1 : root.dl-done ? 2 : 0;
         ring-f: root.ring-f;
         clicked => { root.downloads(); }
-        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-    }
-    c := DockItem {
-        x: d.x + d.width + root.gap;
-        y: 2px;
-        width: root.base + 12px * root.mag(3, root.p);
-        glyph: 14px + 8px * root.mag(3, root.p);
-        path: Glyphs.sidebar;
-        label: "Collapse sidebar";
-        tip-text: "Collapse sidebar";
-        clicked => { root.toggle(); }
         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
     }
 }
@@ -757,7 +745,7 @@ export component Sidebar inherits Rectangle {
                 collapsed: root.collapsed;
                 path: Glyphs.clock;
                 label: "History";
-                tip-text: "History (Ctrl+H)";
+                tip-text: "History and bookmarks (Ctrl+H)";
                 clicked => { root.history(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
@@ -771,8 +759,10 @@ export component Sidebar inherits Rectangle {
                 clicked => { root.downloads(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
+            // The new look's Collapse button is in the top row beside Back, Forward and Reload (mockup 17E); only the
+            // Classic arrangement keeps it here.
             FootRow {
-                shown: !root.dock-mode;
+                shown: !root.tinted;
                 collapsed: root.collapsed;
                 path: root.tinted ? Glyphs.sidebar : root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
                 label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
