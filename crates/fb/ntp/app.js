@@ -2,7 +2,7 @@
  * isolated world of this page relays it. Everything it gets back is cleaned before use (core.js, walls.js). */
 (function () {
   'use strict';
-  var C = window.FBCore, W = window.FBWalls;
+  var C = window.FBCore, W = window.FBWalls, G = window.FBGrid, M = window.FBManifest, WG = window.FBWidgets, B = window.FBBuiltin, ST = window.FBStudio;
   var SPRING = 'linear(0, 0.084, 0.266, 0.471, 0.657, 0.805, 0.911, 0.979, 1.017, 1.035, 1.038, 1.034, 1.027, 1.019, 1.012, 1.007, 1.003, 1.001, 0.999, 0.999, 0.999, 0.999, 0.999, 0.999, 1)';
   var root = document.documentElement;
   function $(id) { return document.getElementById(id); }
@@ -37,7 +37,8 @@
   /* ------------------------------------------------------------------- state ---------------------------------- */
   var S = {
     theme: C.cleanTheme(null), motion: { reduce: false, saver: false }, ui: C.cleanUi(null), wall: W.cleanWall(null),
-    tiles: [], hidden: 0, count: 8, canAdd: true, caps: { picture: '24 MB', video: '200 MB' }, live: false, editing: false, note: ''
+    tiles: [], hidden: 0, count: 8, canAdd: true, caps: { picture: '24 MB', video: '200 MB' }, live: false, editing: false, note: '',
+    layout: G.cleanLayout(null), widgets: {}, panel: false
   };
   var params = new URLSearchParams(location.search);
 
@@ -49,6 +50,7 @@
     root.dataset.theme = t.name;
     root.dataset.dark = t.dark ? '1' : '0';
     root.style.colorScheme = t.dark ? 'dark' : 'light';
+    if (typeof eachInst === 'function') eachInst(function (o) { o.inst.setTheme(S.theme); });
   }
 
   function calm() {
@@ -313,14 +315,501 @@
     setTimeout(function () { b.dataset.moved = ''; }, 50);
   }
 
-  /* ------------------------------------------------------------- edit panel ---------------------------------- */
+  /* ======================================================================== the grid and the widgets (look N2) ======== */
+  var gridEl = $('grid'), geo = G.geometry(Math.max(320, gridEl.clientWidth || 1000));
+  var cells = {};            // item id -> { el, kind, inst }
+  var hist = new G.History(60);
+  var saveLayoutTimer = 0, recs = {}, pendingRecs = {};
+  var ghost = el('div', 'ghost'); gridEl.appendChild(ghost);
+  var lines = el('div', 'gridlines'); for (var li = 1; li < 12; li++) lines.appendChild(el('i')); gridEl.appendChild(lines);
+
+  var ICONS = {
+    gear: 'M8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1',
+    dup: 'M5.5 5.5h7v7h-7zM3.5 10.5v-7h7',
+    rm: 'M3.5 3.5l9 9M12.5 3.5l-9 9',
+    plus: 'M8 3v10M3 8h10',
+    undo: 'M5 3.5L2.5 6 5 8.5M2.5 6h6.2a3.8 3.8 0 010 7.6H6',
+    redo: 'M11 3.5L13.5 6 11 8.5M13.5 6H7.3a3.8 3.8 0 000 7.6H10',
+    layout: 'M2.5 2.5h4.5v6H2.5zM9 2.5h4.5v3H9zM9 7.5h4.5v6H9zM2.5 10.5h4.5v3H2.5z',
+    brush: 'M13.5 2.5L7.5 8.5M6.2 8.7c-1.5 0-2.7 1.2-2.7 2.7 0 .8-.5 1.4-1 1.7 2.8.4 5.4-.5 5.4-3.2M7.5 8.5l1.3 1.3',
+    reset: 'M2.8 8a5.2 5.2 0 105.2-5.2c-1.6 0-3 .7-4 1.8M2.5 2.5v3h3',
+    down: 'M3.5 9.5L8 14l4.5-4.5M8 14V2.5',
+    up: 'M3.5 6.5L8 2l4.5 4.5M8 2v11.5',
+    check: 'M3.5 8.5l3 3 6-6.5'
+  };
+  function icon(name) {
+    var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), pa = document.createElementNS(ns, 'path');
+    svg.setAttribute('viewBox', '0 0 16 16'); pa.setAttribute('d', ICONS[name] || ''); svg.appendChild(pa); return svg;
+  }
+  function eachInst(fn) { Object.keys(cells).forEach(function (k) { if (cells[k].inst) fn(cells[k], k); }); }
+
+  function itemOf(id) { return G.find(S.layout.items, id); }
+  function record(wid) { return B.BUILTIN[wid] ? ST.builtinRec(B.BUILTIN[wid]) : null; }
+  function manifestOf(wid) { return B.BUILTIN[wid] ? B.BUILTIN[wid].manifest : (S.widgets[wid] ? S.widgets[wid].manifest : null); }
+  function bounds(it) {
+    if (it.kind !== 'widget') return { min: { w: 4, h: it.h }, max: { w: 12, h: it.h } };
+    var m = manifestOf(it.wid);
+    return m ? { min: m.size.min, max: m.size.max } : { min: { w: 2, h: 2 }, max: { w: 12, h: 12 } };
+  }
+
+  /* -- saving -- */
+  function saveLayout() {
+    clearTimeout(saveLayoutTimer);
+    saveLayoutTimer = setTimeout(function () { send({ t: 'set_pref', k: 'layout', v: S.layout }); }, 300);
+  }
+  function snap() { return JSON.stringify(S.layout.items); }
+  /* A change the person made: undoable, saved. */
+  function commit(items, keepPreset) {
+    hist.push(snap());
+    S.layout.items = items; S.layout.set = true; if (!keepPreset) S.layout.preset = '';
+    renderGrid(); saveLayout(); syncTools();
+  }
+
+  /* -- geometry -- */
+  function place(items, skipId) {
+    items.forEach(function (it) {
+      var c = cells[it.id]; if (!c) return;
+      var r = G.rect(it, geo);
+      c.el.style.width = r.w + 'px'; c.el.style.height = r.h + 'px';
+      if (it.id !== skipId) c.el.style.transform = 'translate(' + r.x + 'px,' + r.y + 'px)';
+      c.r = r;
+    });
+    var rows = G.rowsUsed(items);
+    gridEl.style.height = (rows ? rows * geo.pitchY - geo.gap + (S.editing ? 90 : 0) : 120) + 'px';
+    lines.style.height = gridEl.style.height;
+    for (var i = 0; i < lines.children.length; i++) lines.children[i].style.left = ((i + 1) * geo.pitchX - geo.gap / 2) + 'px';
+  }
+  function reflow() {
+    var w = gridEl.clientWidth;
+    if (!w) return;
+    geo = G.geometry(w);
+    place(S.layout.items);
+    fitBlocks();
+  }
+  if (window.ResizeObserver) new ResizeObserver(function () { reflow(); }).observe(gridEl);
+
+  /* The rows a block's content needs (the clock block, the sites): the item follows its content. */
+  var fitting = false;
+  function fitBlocks() {
+    if (fitting || dragging) return;
+    fitting = true;
+    var changed = false, items = S.layout.items;
+    items = items.map(function (it) {
+      if (it.kind === 'widget') return it;
+      var c = cells[it.id]; if (!c) return it;
+      var need = G.rowsFor(blockHeight(it, c), geo);
+      if (need !== it.h) { changed = true; var o = Object.assign({}, it); o.h = need; return o; }
+      return it;
+    });
+    if (changed) { S.layout.items = G.compact(items); place(S.layout.items); }
+    fitting = false;
+  }
+  function blockHeight(it, c) {
+    var kids = c.el.children, h = 0;
+    for (var i = 0; i < kids.length; i++) { var k = kids[i]; if (k.classList.contains('ctl') || k.classList.contains('rz')) continue; h += k.offsetHeight + (it.kind === 'tiles' ? 6 : 0); }
+    return Math.max(40, h);
+  }
+  if (window.ResizeObserver) { var bro = new ResizeObserver(function () { fitBlocks(); }); bro.observe($('tiles')); bro.observe(document.querySelector('.hero')); }
+
+  /* -- elements -- */
+  function ctlButton(cls, label, name, on) {
+    var b = el('button', cls); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label; b.appendChild(icon(name));
+    b.addEventListener('click', function (e) { e.stopPropagation(); on(b); });
+    b.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    return b;
+  }
+  function decorate(it, host) {
+    var ctl = el('div', 'ctl');
+    if (it.kind === 'widget') {
+      ctl.appendChild(ctlButton('opt', 'Options', 'gear', function (b) { openOptions(it.id, b); }));
+      ctl.appendChild(ctlButton('dup', 'Duplicate', 'dup', function () { duplicate(it.id); }));
+    }
+    ctl.appendChild(ctlButton('rm', 'Remove', 'rm', function () { removeItem(it.id); }));
+    host.appendChild(ctl);
+    var rz = el('div', 'rz'); rz.setAttribute('aria-label', 'Resize'); host.appendChild(rz);
+  }
+  function mountBlock(it) {
+    var host = it.kind === 'hero' ? $('heroBlk') : $('tilesBlk');
+    host.dataset.id = it.id; host.hidden = false; host.classList.add('blk');
+    if (!host.querySelector(':scope > .ctl')) decorate(it, host);
+    return { el: host, kind: it.kind, inst: null };
+  }
+  function widgetRec(wid) {
+    if (B.BUILTIN[wid]) return Promise.resolve(Object.assign(record(wid), { html: B.BUILTIN[wid].html, js: B.BUILTIN[wid].js }));
+    if (recs[wid]) return Promise.resolve(recs[wid]);
+    if (!pendingRecs[wid]) pendingRecs[wid] = send({ t: 'widget_get', wid: wid }).then(function (r) {
+      delete pendingRecs[wid];
+      if (r && r.ok && r.widget) { var v = M.validateManifest(r.widget.manifest); if (v.ok) { recs[wid] = { id: wid, custom: true, manifest: v.manifest, html: String(r.widget.html || ''), js: String(r.widget.js || ''), approved: r.widget.approved || { hosts: [], perms: [] } }; return recs[wid]; } }
+      return null;
+    });
+    return pendingRecs[wid];
+  }
+  function instDeps(it, c) {
+    return {
+      fetch: function (wid, url) { return send({ t: 'widget_fetch', wid: wid, url: url }, 15000).then(function (r) { if (r && r.ok) return { status: r.status, ctype: String(r.ctype || ''), text: String(r.text || '') }; throw new Error((r && r.note) || 'the request failed'); }); },
+      storageLoad: function (wid) { return send({ t: 'wstore_get', wid: wid }).then(function (r) { return r && r.ok ? r.data : {}; }); },
+      storageSet: function (wid, k, v) { send({ t: 'wstore_set', wid: wid, key: k, value: v }); },
+      storageDel: function (wid, k) { send({ t: 'wstore_del', wid: wid, key: k }); },
+      openUrl: function (url) { send({ t: 'open_url', url: url }); },
+      resized: function (px) {
+        var cur = itemOf(it.id); if (!cur || !cur.auto || dragging) return;
+        var b = bounds(cur), rows = Math.max(b.min.h, Math.min(b.max.h, G.rowsFor(px, geo)));
+        if (rows !== cur.h) { S.layout.items = G.compact(S.layout.items.map(function (x) { if (x.id !== cur.id) return x; var o = Object.assign({}, x); o.h = rows; return o; })); place(S.layout.items); }
+      },
+      place: function () { return S.layout.place; },
+      log: function (e) { ST.log(e); var cc = cells[it.id]; if (cc && e.level === 'error') cc.el.classList.add('haserr'); }
+    };
+  }
+  function mountWidget(it) {
+    var host = el('div', 'gi wcard glass loading'); host.dataset.id = it.id; host.dataset.kind = 'widget';
+    var c = { el: host, kind: 'widget', inst: null, wid: it.wid };
+    var m = manifestOf(it.wid);
+    host.appendChild(el('div', 'werr', m ? '' : 'This widget is not installed any more.'));
+    if (!m) { host.classList.remove('loading'); host.classList.add('bad'); }
+    decorate(it, host);
+    widgetRec(it.wid).then(function (rec) {
+      if (cells[it.id] !== c) return;
+      if (!rec) { host.classList.remove('loading'); host.classList.add('bad'); host.querySelector('.werr').textContent = 'This widget could not be loaded.'; return; }
+      var cur = itemOf(it.id) || it;
+      var inst = new WG.Instance({ rec: rec, theme: S.theme, options: M.mergeOptions(rec.manifest, cur.opts), deps: instDeps(it, c) });
+      c.inst = inst;
+      host.insertBefore(inst.frame, host.firstChild);
+      var r = c.r || G.rect(cur, geo); inst.setSize(Math.round(r.w), Math.round(r.h));
+      var t = setTimeout(function () { host.classList.remove('loading'); host.classList.add('live'); }, 3500);
+      var origNote = inst.note.bind(inst);
+      inst.note = function (lv, tx) { origNote(lv, tx); };
+      var origCall = inst.onCall.bind(inst);
+      inst.onCall = function (d) { if (d && d.m === 'ready') { clearTimeout(t); host.classList.remove('loading'); host.classList.add('live'); } origCall(d); };
+      if (io) io.observe(host);
+    });
+    return c;
+  }
+  var io = window.IntersectionObserver ? new IntersectionObserver(function (es) {
+    es.forEach(function (e) { var id = e.target.dataset.id; var c = cells[id]; if (c && c.inst) c.inst.setVisible(e.isIntersecting && !document.hidden); });
+  }, { threshold: 0.01 }) : null;
+  document.addEventListener('visibilitychange', function () { eachInst(function (o) { o.inst.setVisible(!document.hidden); }); });
+
+  /* Brings the elements in line with the items: new ones appear, gone ones leave. */
+  function renderGrid() {
+    var items = S.layout.items, ids = {};
+    items.forEach(function (it, k) {
+      ids[it.id] = true;
+      var c = cells[it.id];
+      if (!c) {
+        c = it.kind === 'widget' ? mountWidget(it) : mountBlock(it);
+        cells[it.id] = c;
+        if (it.kind === 'widget') gridEl.appendChild(c.el);
+        c.el.classList.add('nomove');
+        var r0 = G.rect(it, geo); c.el.style.transform = 'translate(' + r0.x + 'px,' + r0.y + 'px)';
+        requestAnimationFrame(function () { requestAnimationFrame(function () { c.el.classList.remove('nomove'); }); });
+      }
+      c.el.style.setProperty('--k', String(k));
+    });
+    Object.keys(cells).forEach(function (id) {
+      if (ids[id]) return;
+      var c = cells[id]; delete cells[id];
+      if (c.inst) { c.inst.destroy(); if (io) io.unobserve(c.el); }
+      if (c.kind === 'widget') c.el.remove(); else { c.el.hidden = true; }
+    });
+    // a block that is not in the layout stays hidden
+    [['hero', 'heroBlk'], ['tiles', 'tilesBlk']].forEach(function (b) { if (!items.some(function (i) { return i.kind === b[0]; })) $(b[1]).hidden = true; });
+    place(items);
+    requestAnimationFrame(fitBlocks);
+  }
+
+  /* -- default layout, presets, adding and removing -- */
+  function ensureInstalled(wid) {
+    var def = B.BUILTIN[wid]; if (!def) return Promise.resolve(true);
+    var have = S.widgets[wid], m = def.manifest;
+    if (have && !have.custom && JSON.stringify(have.approved.perms.slice().sort()) === JSON.stringify(m.permissions.slice().sort()) && JSON.stringify(have.approved.hosts.slice().sort()) === JSON.stringify(m.hosts.slice().sort())) return Promise.resolve(true);
+    var rec = ST.builtinRec(def);
+    S.widgets[wid] = { id: wid, custom: false, manifest: m, approved: rec.approved };
+    return send({ t: 'widget_save', w: { custom: false, manifest: m, approved: rec.approved } }).then(function (r) { return !!(r && r.ok); });
+  }
+  function ensureAll(items) { return Promise.all(items.filter(function (i) { return i.kind === 'widget'; }).map(function (i) { return ensureInstalled(i.wid); })); }
+  function widgetCount() { return S.layout.items.filter(function (i) { return i.kind === 'widget'; }).length; }
+
+  function addWidgetItem(wid, opts) {
+    var m = manifestOf(wid); if (!m) return false;
+    if (widgetCount() >= G.WIDGETS_MAX) return false;
+    var d = m.size.default, items = S.layout.items;
+    var spot = G.findSpot(items, d.w, d.h);
+    var it = { id: G.newId(items), kind: 'widget', wid: wid, x: spot.x, y: spot.y, w: d.w, h: d.h, opts: opts || {}, auto: false };
+    commit(G.compact(items.concat([it])));
+    var c = cells[it.id];
+    if (c) setTimeout(function () { c.el.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); }, 120);
+    return true;
+  }
+  function addBlock(kind) {
+    var items = S.layout.items; if (items.some(function (i) { return i.kind === kind; })) return;
+    var w = 12, h = kind === 'hero' ? 6 : 4, spot = G.findSpot(items, w, h);
+    commit(G.compact(items.concat([{ id: G.newId(items), kind: kind, x: 0, y: spot.y, w: w, h: h }])));
+  }
+  function removeItem(id) {
+    var c = cells[id]; var go = function () { commit(G.compact(S.layout.items.filter(function (i) { return i.id !== id; }))); closePop(); };
+    if (c && !calm()) { var a = c.el.animate([{ opacity: 1, scale: 1 }, { opacity: 0, scale: .82 }], { duration: 230, easing: 'ease-in' }); a.onfinish = go; } else go();
+  }
+  function duplicate(id) {
+    var it = itemOf(id); if (!it || widgetCount() >= G.WIDGETS_MAX) return;
+    var items = S.layout.items, spot = G.findSpot(items, it.w, it.h);
+    var d = Object.assign({}, it, { id: G.newId(items), x: spot.x, y: spot.y, opts: JSON.parse(JSON.stringify(it.opts || {})) });
+    commit(G.compact(items.concat([d])));
+  }
+  function applyPreset(name) {
+    var items = G.presetItems(name);
+    ensureAll(items).then(function () { hist.push(snap()); S.layout.items = items; S.layout.set = true; S.layout.preset = name; renderGrid(); saveLayout(); syncTools(); });
+  }
+  function ensureDefault() {
+    if (!S.layout.set && !S.layout.items.length) S.layout.items = G.presetItems('minimal');
+  }
+  function setLayout(l) {
+    S.layout = G.cleanLayout(l); ensureDefault();
+    return ensureAll(S.layout.items).then(function () { renderGrid(); });
+  }
+
+  /* -- the place for the weather -- */
+  function rebuildLocationWidgets() {
+    var ids = Object.keys(cells).filter(function (id) { var c = cells[id]; return c.inst && (c.inst.perms.indexOf('location') >= 0); });
+    ids.forEach(function (id) {
+      var c = cells[id], it = itemOf(id); if (!it) return;
+      c.inst.destroy(); if (io) io.unobserve(c.el); c.inst = null; c.el.classList.remove('live'); c.el.classList.add('loading');
+      widgetRec(it.wid).then(function (rec) {
+        if (!rec || cells[id] !== c) return;
+        var inst = new WG.Instance({ rec: rec, theme: S.theme, options: M.mergeOptions(rec.manifest, it.opts), deps: instDeps(it, c) });
+        c.inst = inst; c.el.insertBefore(inst.frame, c.el.firstChild);
+        var r = c.r || G.rect(it, geo); inst.setSize(Math.round(r.w), Math.round(r.h));
+        var origCall = inst.onCall.bind(inst);
+        inst.onCall = function (d) { if (d && d.m === 'ready') { c.el.classList.remove('loading'); c.el.classList.add('live'); } origCall(d); };
+        if (io) io.observe(c.el);
+      });
+    });
+  }
+  function setPlace(p) {
+    S.layout.place = p ? G.cleanPlace(p) : null; S.layout.set = S.layout.set || S.layout.items.length > 0;
+    saveLayout(); rebuildLocationWidgets();
+  }
+
+  /* -- drag and resize (edit mode) -- */
+  var dragging = null, scrollTimer = 0, lastY = 0;
+  gridEl.addEventListener('pointerdown', function (e) {
+    if (!S.editing || e.button !== 0) return;
+    var gi = e.target.closest('.gi'); if (!gi || e.target.closest('.ctl')) return;
+    var rz = e.target.closest('.rz');
+    if (!rz && e.target.closest('.tile')) return;
+    var id = gi.dataset.id;
+    var it = id && itemOf(id); if (!it) return;
+    var c = cells[id], r = c.r || G.rect(it, geo);
+    dragging = { id: id, mode: rz ? 'size' : 'move', sx: e.clientX, sy: e.clientY, ox: r.x, oy: r.y, ow: r.w, oh: r.h, base: S.layout.items, before: snap(), started: false, pid: e.pointerId, last: null };
+    document.querySelectorAll('.gi.sel').forEach(function (n) { n.classList.remove('sel'); });
+    gi.classList.add('sel'); S.sel = id;
+    window.addEventListener('pointermove', dragMove); window.addEventListener('pointerup', dragEnd); window.addEventListener('pointercancel', dragEnd);
+    e.preventDefault();
+  });
+  function dragMove(e) {
+    var d = dragging; if (!d || e.pointerId !== d.pid) return;
+    var dx = e.clientX - d.sx, dy = e.clientY - d.sy, c = cells[d.id], it = G.find(d.base, d.id);
+    if (!d.started) {
+      if (dx * dx + dy * dy < 25) return;
+      d.started = true; d.scroll0 = $('page').scrollTop; c.el.classList.add(d.mode === 'move' ? 'drag' : 'sizing', 'nomove');
+      eachInst(function (o) { o.inst.setVisible(true); });
+      ghost.classList.add('on'); lastY = e.clientY; scrollTimer = setInterval(autoScroll, 16);
+    }
+    lastY = e.clientY; d.cx = e.clientX; d.cy = e.clientY;
+    var sdy = dy + ($('page').scrollTop - d.scroll0);
+    var next;
+    if (d.mode === 'move') {
+      var px = d.ox + dx, py = Math.max(-10, d.oy + sdy);
+      c.el.style.transform = 'translate(' + px + 'px,' + py + 'px)';
+      var cell = G.cellAt(px, py, geo);
+      var key = cell.x + ',' + cell.y;
+      if (key === d.last) return; d.last = key;
+      next = G.moveTo(d.base, d.id, cell.x, cell.y);
+    } else {
+      var b = bounds(it), pw = Math.max(40, d.ow + dx), ph = Math.max(40, d.oh + sdy);
+      var sn = G.snapSize(pw, ph, geo);
+      var key2 = sn.w + 'x' + sn.h;
+      if (key2 === d.last) { c.el.style.width = pw + 'px'; if (it.kind === 'widget') c.el.style.height = ph + 'px'; return; }
+      d.last = key2;
+      next = G.resizeTo(d.base, d.id, sn.w, it.kind === 'widget' ? sn.h : it.h, b.min, b.max);
+    }
+    d.next = next;
+    var moved = G.find(next, d.id), gr = G.rect(moved, geo);
+    ghost.style.width = gr.w + 'px'; ghost.style.height = gr.h + 'px'; ghost.style.transform = 'translate(' + gr.x + 'px,' + gr.y + 'px)';
+    place(next, d.mode === 'move' ? d.id : null);
+    if (d.mode === 'size') { c.el.style.width = pw + 'px'; if (it.kind === 'widget') c.el.style.height = ph + 'px'; }
+  }
+  function autoScroll() {
+    var pg = $('page'), h = window.innerHeight;
+    if (lastY > h - 70) pg.scrollTop += Math.min(22, (lastY - (h - 70)) / 2);
+    else if (lastY < 80) pg.scrollTop -= Math.min(22, (80 - lastY) / 2);
+    if (dragging && dragging.cx != null) dragMove({ pointerId: dragging.pid, clientX: dragging.cx, clientY: dragging.cy });
+  }
+  function dragEnd() {
+    var d = dragging; dragging = null; clearInterval(scrollTimer);
+    window.removeEventListener('pointermove', dragMove); window.removeEventListener('pointerup', dragEnd); window.removeEventListener('pointercancel', dragEnd);
+    if (!d || !d.started) return;
+    var c = cells[d.id];
+    ghost.classList.remove('on');
+    c.el.classList.remove('drag', 'sizing', 'nomove');
+    var items = d.next || d.base;
+    // widgets the person sized stop following their own content
+    items = items.map(function (x) { if (x.id === d.id && d.mode === 'size' && x.kind === 'widget') { var o = Object.assign({}, x); o.auto = false; return o; } return x; });
+    if (JSON.stringify(items) !== d.before) { hist.push(d.before); S.layout.items = items; S.layout.set = true; S.layout.preset = ''; saveLayout(); syncTools(); }
+    place(S.layout.items);
+    if (d.mode === 'size' && c.inst) { var r = G.rect(G.find(S.layout.items, d.id), geo); c.inst.setSize(Math.round(r.w), Math.round(r.h)); }
+    c.el.dataset.moved = '1'; setTimeout(function () { c.el.dataset.moved = ''; }, 60);
+  }
+
+  /* -- undo and redo -- */
+  function undo() { var cur = snap(), prev = hist.undo(cur); if (prev == null) return; S.layout.items = JSON.parse(prev); saveLayout(); renderGrid(); syncTools(); }
+  function redo() { var cur = snap(), nx = hist.redo(cur); if (nx == null) return; S.layout.items = JSON.parse(nx); saveLayout(); renderGrid(); syncTools(); }
+  document.addEventListener('keydown', function (e) {
+    if (!S.editing || !(e.ctrlKey || e.metaKey) || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')) return;
+    var k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+  });
+
+  /* -- the popover: presets and a widget's options -- */
+  var pop = $('pop');
+  function openPop(anchor, build) {
+    pop.hidden = false; pop.textContent = ''; build(pop);
+    var r = anchor.getBoundingClientRect(), w = pop.offsetWidth || 260;
+    var left = Math.min(window.innerWidth - w - 12, Math.max(12, r.left + r.width / 2 - w / 2));
+    pop.style.left = left + 'px'; pop.style.top = Math.min(window.innerHeight - 120, r.bottom + 10) + 'px';
+    pop.style.setProperty('--ox', (r.left + r.width / 2 - left) + 'px');
+    pop.style.animation = 'none'; void pop.offsetWidth; pop.style.animation = '';
+  }
+  function closePop() { pop.hidden = true; pop.textContent = ''; }
+  document.addEventListener('pointerdown', function (e) { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('.opt') && !e.target.closest('#etools')) closePop(); }, true);
+
+  function openOptions(id, anchor) {
+    var it = itemOf(id), m = it && manifestOf(it.wid); if (!m) return;
+    var c = cells[id];
+    openPop(anchor, function (p) {
+      p.appendChild(el('h4', null, m.name));
+      var frm = el('div', 'frm');
+      var cur = M.mergeOptions(m, it.opts);
+      var push = function () { var o = {}; Object.keys(cur).forEach(function (k) { o[k] = cur[k]; }); var items = S.layout.items.map(function (x) { if (x.id !== id) return x; var y = Object.assign({}, x); y.opts = G.cleanOpts(o); return y; }); S.layout.items = items; S.layout.set = true; saveLayout(); if (c && c.inst) c.inst.setOptions(M.mergeOptions(m, o)); };
+      var any = false;
+      m.options.forEach(function (op) {
+        any = true;
+        var ctl;
+        if (op.type === 'toggle') ctl = toggle(!!cur[op.key], function (v) { cur[op.key] = v; push(); });
+        else if (op.type === 'select') { ctl = el('select', 'field'); op.choices.forEach(function (ch) { var o = el('option', null, ch); o.value = ch; ctl.appendChild(o); }); ctl.value = cur[op.key]; ctl.addEventListener('change', function () { cur[op.key] = ctl.value; push(); }); }
+        else if (op.type === 'number') { ctl = el('input', 'field'); ctl.type = 'number'; if (op.min != null) ctl.min = op.min; if (op.max != null) ctl.max = op.max; if (op.step != null) ctl.step = op.step; ctl.value = cur[op.key]; ctl.addEventListener('input', function () { var v = parseFloat(ctl.value); if (isFinite(v)) { cur[op.key] = v; push(); } }); }
+        else if (op.type === 'color') { ctl = el('input', 'field'); ctl.type = 'color'; ctl.value = /^#[0-9a-f]{6}$/i.test(cur[op.key]) ? cur[op.key] : '#fe8f34'; ctl.style.padding = '2px'; ctl.addEventListener('input', function () { cur[op.key] = ctl.value; push(); }); }
+        else { ctl = el('input', 'field'); ctl.type = 'text'; ctl.maxLength = 300; ctl.value = cur[op.key]; ctl.addEventListener('input', function () { cur[op.key] = ctl.value; push(); }); }
+        frm.appendChild(row(op.label, ctl));
+      });
+      if (!any) frm.appendChild(el('div', 'none', 'This widget has no options.'));
+      p.appendChild(frm);
+      var lg = ST.logsFor(m.id === it.wid ? it.wid : it.wid).slice(-12);
+      if (lg.length) { p.appendChild(el('h4', null, 'Console')); var box = el('div', 'log'); lg.forEach(function (l) { box.appendChild(el('div', l.level === 'error' ? 'e' : l.level === 'warn' ? 'w' : '', l.text)); }); p.appendChild(box); }
+      if (!B.BUILTIN[it.wid]) { var eb = el('button', 'item'); eb.type = 'button'; eb.appendChild(el('b', null, 'Edit the code')); eb.addEventListener('click', function () { closePop(); getSource(it.wid).then(function (r) { if (r) ST.openEditor(r); }); }); p.appendChild(eb); }
+    });
+  }
+
+  /* -- the edit toolbar -- */
+  var tools = $('etools'), tb = {};
+  function tbtn(key, label, ic, cls, on) {
+    var b = el('button', 'tb ' + (cls || '')); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label;
+    if (ic) b.appendChild(icon(ic)); if (label && cls !== 'ico') b.appendChild(el('span', null, label));
+    b.addEventListener('click', function (e) { e.stopPropagation(); on(b); }); tb[key] = b; tools.appendChild(b); return b;
+  }
+  function sep() { tools.appendChild(el('i', 'sep')); }
+  tbtn('add', 'Add widget', 'plus', '', function () { ST.openGallery(); });
+  tbtn('presets', 'Layouts', 'layout', '', function (b) {
+    openPop(b, function (p) {
+      p.appendChild(el('h4', null, 'Layouts'));
+      Object.keys(G.PRESETS).forEach(function (k) {
+        var it = el('button', 'item' + (S.layout.preset === k ? ' on' : '')); it.type = 'button';
+        it.appendChild(el('b', null, G.PRESETS[k].name)); it.appendChild(el('small', null, G.PRESETS[k].note));
+        it.addEventListener('click', function () { closePop(); applyPreset(k); }); p.appendChild(it);
+      });
+    });
+  });
+  sep();
+  tbtn('undo', 'Undo', 'undo', 'ico', undo);
+  tbtn('redo', 'Redo', 'redo', 'ico', redo);
+  tbtn('reset', 'Reset', 'reset', '', function (b) {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.lastChild.textContent = 'Sure?'; setTimeout(function () { b.dataset.sure = ''; b.lastChild.textContent = 'Reset'; }, 2600); return; }
+    b.dataset.sure = ''; b.lastChild.textContent = 'Reset'; applyPreset('minimal');
+  });
+  sep();
+  tbtn('import', 'Import', 'down', '', function () { pickFile(); });
+  tbtn('export', 'Export', 'up', '', function () { exportPage(); });
+  sep();
+  tbtn('appearance', 'Appearance', 'brush', '', function () { setPanel(!S.panel); });
+  tbtn('done', 'Done', 'check', 'primary', function () { setEditing(false); });
+  function syncTools() {
+    if (tb.undo) { tb.undo.disabled = !hist.canUndo(); tb.redo.disabled = !hist.canRedo(); tb.appearance.setAttribute('aria-pressed', String(S.panel)); }
+  }
+
+  /* -- import and export -- */
+  function pickFile() { var f = $('pickjson'); f.value = ''; f.click(); }
+  $('pickjson').addEventListener('change', function () {
+    var f = this.files && this.files[0]; if (!f) return;
+    if (f.size > 400000) { ST.openImport({ ok: false, errors: ['The file is too big (400 KB at most).'] }); return; }
+    var rd = new FileReader();
+    rd.onload = function () { ST.openImport(M.parseWidgetFile(String(rd.result || ''), f.name), f.name); };
+    rd.onerror = function () { ST.openImport({ ok: false, errors: ['The file could not be read.'] }); };
+    rd.readAsText(f);
+  });
+  function exportPage() {
+    var wids = {}; S.layout.items.forEach(function (i) { if (i.kind === 'widget' && !B.BUILTIN[i.wid]) wids[i.wid] = true; });
+    Promise.all(Object.keys(wids).map(getSource)).then(function (list) {
+      var out = { flare_newtab: 1, exported: new Date().toISOString().slice(0, 10), layout: { v: 1, items: S.layout.items, preset: S.layout.preset }, widgets: list.filter(Boolean).map(function (r) { return { manifest: r.manifest, html: r.html, js: r.js }; }) };
+      var blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'flare-new-tab.json'; document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    });
+  }
+
+  /* -- what the studio needs from the page -- */
+  function getSource(wid) { return widgetRec(wid); }
+  function installRecord(rec) {
+    var m = rec.manifest;
+    if (B.BUILTIN[m.id]) return Promise.resolve({ ok: false, note: 'That id belongs to a built-in widget.' });
+    return send({ t: 'widget_save', w: rec }).then(function (r) {
+      if (r && r.ok) {
+        S.widgets[m.id] = { id: m.id, custom: true, manifest: m, approved: rec.approved };
+        recs[m.id] = { id: m.id, custom: true, manifest: m, html: rec.html, js: rec.js, approved: rec.approved };
+        // a widget already on the page runs the new code
+        Object.keys(cells).forEach(function (id) { var c = cells[id]; if (c.wid === m.id && c.inst) { var it = itemOf(id); c.inst.destroy(); c.inst = null; c.el.classList.remove('live'); c.el.classList.add('loading'); widgetRec(m.id).then(function (rec2) { if (!rec2 || cells[id] !== c) return; var inst = new WG.Instance({ rec: rec2, theme: S.theme, options: M.mergeOptions(rec2.manifest, it.opts), deps: instDeps(it, c) }); c.inst = inst; c.el.insertBefore(inst.frame, c.el.firstChild); var oc = inst.onCall.bind(inst); inst.onCall = function (d) { if (d && d.m === 'ready') { c.el.classList.remove('loading'); c.el.classList.add('live'); } oc(d); }; }); } });
+      }
+      return { ok: !!(r && r.ok), note: r && r.note };
+    });
+  }
+  function removeWidgetEverywhere(wid) {
+    return send({ t: 'widget_delete', wid: wid }).then(function () {
+      delete S.widgets[wid]; delete recs[wid];
+      if (S.layout.items.some(function (i) { return i.wid === wid; })) commit(G.compact(S.layout.items.filter(function (i) { return i.wid !== wid; })));
+    });
+  }
+  ST.init({
+    S: S, theme: function () { return S.theme; },
+    addWidget: addWidgetItem, addBlock: addBlock, addBuiltin: function (id) { return ensureInstalled(id).then(function () { return addWidgetItem(id); }); },
+    installRecord: installRecord, removeWidget: removeWidgetEverywhere, getSource: getSource, pickFile: pickFile,
+    fetchAs: function (wid, url) { return send({ t: 'widget_fetch', wid: wid, url: url }, 15000).then(function (r) { if (r && r.ok) return { status: r.status, ctype: String(r.ctype || ''), text: String(r.text || '') }; throw new Error((r && r.note) || 'the request failed'); }); },
+    applyLayout: function (lay) { hist.push(snap()); lay.set = true; S.layout.items = lay.items; S.layout.preset = ''; S.layout.set = true; ensureAll(lay.items).then(function () { renderGrid(); saveLayout(); syncTools(); }); }
+  });
+
+  /* ------------------------------------------------------------- edit mode and the appearance panel ------------- */
   var panel = $('panel');
   var thumbsDone = '';
+  function setPanel(on) {
+    S.panel = !!on; root.classList.toggle('panel', S.panel);
+    if (S.panel) buildPanel(); syncTools();
+    setTimeout(reflow, 20);
+  }
   function setEditing(on) {
     S.editing = !!on;
     root.classList.toggle('editing', S.editing);
     $('editBtn').setAttribute('aria-pressed', S.editing ? 'true' : 'false');
-    if (S.editing) { buildPanel(); }
+    if (!S.editing) { closePop(); ST.close(); setPanel(false); document.querySelectorAll('.gi.sel').forEach(function (n) { n.classList.remove('sel'); }); }
+    else { hist = new G.History(60); syncTools(); }
+    place(S.layout.items);
+    setTimeout(function () { reflow(); }, 30);
   }
   $('editBtn').addEventListener('click', function () { setEditing(!S.editing); });
 
@@ -410,8 +899,8 @@
   function buildPanel(keepScroll) {
     var sc = panel.querySelector('.body'), top = sc ? sc.scrollTop : 0;
     panel.textContent = '';
-    var hd = el('div', 'hd'); hd.appendChild(el('h2', null, 'Customize'));
-    var done = el('button', 'done', 'Done'); done.type = 'button'; done.addEventListener('click', function () { setEditing(false); }); hd.appendChild(done);
+    var hd = el('div', 'hd'); hd.appendChild(el('h2', null, 'Appearance'));
+    var done = el('button', 'done', 'Close'); done.type = 'button'; done.addEventListener('click', function () { setPanel(false); }); hd.appendChild(done);
     panel.appendChild(hd);
     var body = el('div', 'body'); panel.appendChild(body);
 
@@ -452,6 +941,36 @@
     body.appendChild(pn);
     if (calm()) body.appendChild(el('p', 'note', 'Windows animation effects are off, so wallpapers hold a still frame.'));
 
+    body.appendChild(el('h3', null, 'Place'));
+    var placeBox = el('div'); body.appendChild(placeBox);
+    (function drawPlace() {
+      placeBox.textContent = '';
+      var cur = S.layout.place;
+      var inp = el('input', 'field'); inp.type = 'text'; inp.maxLength = 60; inp.placeholder = cur ? cur.name : 'Search a city'; inp.style.width = '100%';
+      var res = el('div', 'places');
+      placeBox.appendChild(inp); placeBox.appendChild(res);
+      if (cur) { var b0 = el('button', 'btn', 'Clear place'); b0.type = 'button'; b0.style.marginTop = '8px'; b0.addEventListener('click', function () { setPlace(null); drawPlace(); }); placeBox.appendChild(b0); }
+      placeBox.appendChild(el('p', 'note', cur ? 'Used by the weather and the sun. Only the city name and a rough position are kept, on this PC.' : 'For the weather and the sun. Type a city and pick it. It is looked up once; nothing else is sent.'));
+      var timer = 0;
+      inp.addEventListener('input', function () {
+        clearTimeout(timer); var q = inp.value.trim();
+        if (q.length < 2) { res.textContent = ''; return; }
+        timer = setTimeout(function () {
+          send({ t: 'place_search', q: q }, 15000).then(function (r) {
+            res.textContent = '';
+            if (!r || !r.ok) { res.appendChild(el('div', 'note err', (r && r.note) || 'The search did not work.')); return; }
+            if (!Array.isArray(r.places) || !r.places.length) { res.appendChild(el('div', 'note', 'No city found.')); return; }
+            r.places.slice(0, 6).forEach(function (p0) {
+              var p = G.cleanPlace(p0); if (!p) return;
+              var b = el('button', null, p.name); b.type = 'button';
+              b.addEventListener('click', function () { setPlace(p); drawPlace(); });
+              res.appendChild(b);
+            });
+          });
+        }, 350);
+      });
+    })();
+
     body.appendChild(el('h3', null, 'Sites'));
     body.appendChild(row('How many', seg([{ label: '4', value: 4 }, { label: '8', value: 8 }, { label: '12', value: 12 }], S.count, function (v) { S.count = v; send({ t: 'set_pref', k: 'tile_count', v: v }); })));
     if (S.hidden > 0) {
@@ -489,12 +1008,18 @@
     if (typeof m.count === 'number') S.count = [4, 8, 12].indexOf(m.count) >= 0 ? m.count : 8;
     if (typeof m.canAdd === 'boolean') S.canAdd = m.canAdd;
     if (m.caps && typeof m.caps === 'object') { S.caps = { picture: String(m.caps.picture || S.caps.picture).slice(0, 12), video: String(m.caps.video || S.caps.video).slice(0, 12) }; }
+    if (m.widgets) { S.widgets = {}; m.widgets.forEach(function (r) { var v = r && r.manifest ? M.validateManifest(r.manifest) : null; if (v && v.ok) S.widgets[v.manifest.id] = { id: v.manifest.id, custom: r.custom === true, manifest: v.manifest, approved: { hosts: (r.approved && r.approved.hosts) || [], perms: (r.approved && r.approved.perms) || [] } }; }); }
+    if (m.layout) { S.layout = G.cleanLayout(m.layout); }
+    ensureDefault();
     applyTheme(); applyWall(); renderClock(); renderTiles();
+    ensureAll(S.layout.items).then(renderGrid);
     root.classList.toggle('perf', S.ui.perf || params.get('perf') === '1');
-    if (S.editing) buildPanel(true);
+    if (S.panel) buildPanel(true);
   }
   pushes.push(function (m) {
     if (m.push === 'state') applyAll(m);
+    else if (m.push === 'layout') { if (!S.editing && m.layout) { S.layout = G.cleanLayout(m.layout); ensureDefault(); ensureAll(S.layout.items).then(renderGrid); } }
+    else if (m.push === 'widgets') { if (m.widgets) { m.widgets.forEach(function (r) { var v = r && r.manifest ? M.validateManifest(r.manifest) : null; if (v && v.ok && !B.BUILTIN[v.manifest.id]) S.widgets[v.manifest.id] = { id: v.manifest.id, custom: r.custom === true, manifest: v.manifest, approved: { hosts: (r.approved && r.approved.hosts) || [], perms: (r.approved && r.approved.perms) || [] } }; }); } }
     else if (m.push === 'tiles') { if (m.tiles) { S.tiles = C.cleanTiles(m.tiles); } if (typeof m.hidden === 'number') S.hidden = Math.max(0, m.hidden | 0); if (typeof m.canAdd === 'boolean') S.canAdd = m.canAdd; S.note = typeof m.note === 'string' ? m.note.slice(0, 120) : ''; renderTiles(); if (S.editing) buildPanel(true); }
   });
 

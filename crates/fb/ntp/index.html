@@ -2,7 +2,7 @@
 <html lang="en" data-ink="theme" data-dark="1" data-theme="dark" data-clock-size="m">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; frame-src about:; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>New tab</title>
@@ -28,26 +28,40 @@
     </button>
   </div>
   <main class="inner">
-    <section class="hero">
-      <div class="clock" id="clock" aria-live="off"><span id="time"></span><small id="ap"></small></div>
-      <div class="greet" id="greet"></div>
-      <div class="date" id="date"></div>
-      <form class="search glass" id="search" autocomplete="off" role="search">
-        <svg viewBox="0 0 20 20"><circle cx="8.6" cy="8.6" r="5.6"/><path d="M13 13l4 4"/></svg>
-        <input id="q" type="text" spellcheck="false" maxlength="2000" placeholder="Search or type an address" aria-label="Search or type an address">
-        <kbd>/</kbd>
-        <button type="submit">Go</button>
-      </form>
-    </section>
-    <section class="tiles" id="tiles" aria-label="Most visited sites"></section>
-    <div class="tiles-note" id="tilesNote"></div>
-    <section class="widgets" id="widgets" aria-label="Widgets"></section>
+    <div class="grid" id="grid">
+      <section class="gi blk" id="heroBlk" data-kind="hero" aria-label="Clock and search">
+        <div class="hero">
+          <div class="clock" id="clock" aria-live="off"><span id="time"></span><small id="ap"></small></div>
+          <div class="greet" id="greet"></div>
+          <div class="date" id="date"></div>
+          <form class="search glass" id="search" autocomplete="off" role="search">
+            <svg viewBox="0 0 20 20"><circle cx="8.6" cy="8.6" r="5.6"/><path d="M13 13l4 4"/></svg>
+            <input id="q" type="text" spellcheck="false" maxlength="2000" placeholder="Search or type an address" aria-label="Search or type an address">
+            <kbd>/</kbd>
+            <button type="submit">Go</button>
+          </form>
+        </div>
+      </section>
+      <section class="gi blk" id="tilesBlk" data-kind="tiles" aria-label="Most visited sites">
+        <section class="tiles" id="tiles"></section>
+        <div class="tiles-note" id="tilesNote"></div>
+      </section>
+    </div>
   </main>
 </div>
+<div id="etools" class="glass" role="toolbar" aria-label="Edit the page"></div>
+<div id="sheet" hidden></div>
+<div id="pop" class="glass" hidden></div>
+<input type="file" id="pickjson" accept=".json,.html,.htm,application/json,text/html" hidden>
 <aside id="panel" class="glass" aria-label="Customize" role="dialog"></aside>
 <div id="perf"></div>
 <script src="core.js"></script>
 <script src="walls.js"></script>
+<script src="grid.js"></script>
+<script src="manifest.js"></script>
+<script src="widgets.js"></script>
+<script src="builtin.js"></script>
+<script src="studio.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use fb_web::backend::PageBridger;
 use serde_json::{Map, Value, json};
 
+use crate::ntp_widgets::{self, Record};
+
 /// The virtual host the page is served at, and its address.
 pub const HOST: &str = "newtab.fbapp.invalid";
 pub const URL: &str = "https://newtab.fbapp.invalid/";
@@ -25,12 +27,17 @@ pub const MEDIA_DIR: &str = "media";
 pub const PREFS_FILE: &str = "newtab-page.json";
 
 /// The files of the page, as they are in the exe.
-pub const ASSETS: [(&str, &str); 5] = [
+pub const ASSETS: [(&str, &str); 10] = [
     ("index.html", include_str!("../ntp/index.html")),
     ("ntp.css", include_str!("../ntp/ntp.css")),
     ("core.js", include_str!("../ntp/core.js")),
     ("walls.js", include_str!("../ntp/walls.js")),
     ("app.js", include_str!("../ntp/app.js")),
+    ("grid.js", include_str!("../ntp/grid.js")),
+    ("manifest.js", include_str!("../ntp/manifest.js")),
+    ("widgets.js", include_str!("../ntp/widgets.js")),
+    ("builtin.js", include_str!("../ntp/builtin.js")),
+    ("studio.js", include_str!("../ntp/studio.js")),
 ];
 
 /// `url` is the page: the address itself, with at most a query or a fragment (never another path).
@@ -114,6 +121,29 @@ pub enum Req {
     Open(Open),
     PickFile(Media),
     ReportReady,
+    /// Install or change a widget: its checked record, or the words for why it was refused (look N2).
+    WidgetSave(Box<Result<Record, String>>),
+    WidgetDelete(String),
+    /// One widget's record with its source.
+    WidgetGet(String),
+    /// A city search for the weather's place (the host asks the geocoder; the page never does).
+    PlaceSearch(String),
+    /// What a widget stored, one write, one removal (the widget must exist and have the storage permission).
+    WStoreGet(String),
+    WStoreSet {
+        wid: String,
+        key: String,
+        value: String,
+    },
+    WStoreDel {
+        wid: String,
+        key: String,
+    },
+    /// A widget's request for an address, answered by the host fetch (`ntp_fetch`).
+    WidgetFetch {
+        wid: String,
+        url: String,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -124,6 +154,8 @@ pub enum Pref {
     Ui(Value),
     TileCount(usize),
     TileOp(TileOp),
+    /// The grid layout and the saved place, cleaned ([`ntp_widgets::clean_layout`]).
+    Layout(Value),
 }
 
 #[derive(Debug, PartialEq)]
@@ -193,6 +225,15 @@ fn text_of(v: &Value, key: &str, max: usize) -> Result<String, Bad> {
     Ok(s.to_string())
 }
 
+fn wid_of(v: &Value, key: &str) -> Result<String, Bad> {
+    let s = text_of(v, key, 40)?;
+    if ntp_widgets::widget_id_ok(&s) {
+        Ok(s)
+    } else {
+        Err(Bad::Shape)
+    }
+}
+
 fn index_of(v: &Value, key: &str) -> Result<usize, Bad> {
     let n = v.get(key).and_then(Value::as_u64).ok_or(Bad::Shape)?;
     usize::try_from(n)
@@ -218,6 +259,33 @@ pub fn parse(payload: &str) -> Result<Msg, Bad> {
         "get_state" => Req::GetState,
         "most_visited" => Req::MostVisited,
         "report_ready" => Req::ReportReady,
+        "widget_save" => Req::WidgetSave(Box::new(ntp_widgets::clean_record(
+            obj.get("w").ok_or(Bad::Shape)?,
+        ))),
+        "widget_delete" => Req::WidgetDelete(wid_of(&v, "wid")?),
+        "widget_get" => Req::WidgetGet(wid_of(&v, "wid")?),
+        "place_search" => Req::PlaceSearch(text_of(&v, "q", 60)?),
+        "wstore_get" => Req::WStoreGet(wid_of(&v, "wid")?),
+        "wstore_set" => Req::WStoreSet {
+            wid: wid_of(&v, "wid")?,
+            key: text_of(&v, "key", 64)?,
+            // a value may be empty text; it is a string of at most 64 KB without a limit on characters
+            value: {
+                let s = v.get("value").and_then(Value::as_str).ok_or(Bad::Shape)?;
+                if s.len() > ntp_widgets::STORE_VALUE {
+                    return Err(Bad::TooBig);
+                }
+                s.to_string()
+            },
+        },
+        "wstore_del" => Req::WStoreDel {
+            wid: wid_of(&v, "wid")?,
+            key: text_of(&v, "key", 64)?,
+        },
+        "widget_fetch" => Req::WidgetFetch {
+            wid: wid_of(&v, "wid")?,
+            url: text_of(&v, "url", crate::ntp_fetch::URL_MAX)?,
+        },
         "open_url" => {
             if obj.contains_key("text") {
                 Req::Open(Open::Text(text_of(&v, "text", ADDRESS_MAX)?))
@@ -235,6 +303,7 @@ pub fn parse(payload: &str) -> Result<Msg, Bad> {
             let val = obj.get("v").ok_or(Bad::Shape)?;
             Req::SetPref(match k {
                 "wall" => Pref::Wall(clean_wall(val)),
+                "layout" => Pref::Layout(ntp_widgets::clean_layout(val)),
                 "ui" => Pref::Ui(clean_ui(val)),
                 "tile_count" => {
                     let n = val.as_u64().ok_or(Bad::Shape)?;
@@ -908,8 +977,118 @@ mod tests {
     }
 
     #[test]
+    fn the_widget_messages_are_closed_and_shaped() {
+        let manifest = json!({ "id": "my-w", "name": "Mine", "permissions": ["storage"] });
+        let Req::WidgetSave(r) =
+            msg(json!({"id":1,"t":"widget_save","w":{"manifest":manifest,"html":"<p>","js":"1"}}))
+                .unwrap()
+                .req
+        else {
+            panic!("a widget save")
+        };
+        assert_eq!(r.as_ref().as_ref().unwrap().id, "my-w");
+        // a bad manifest still parses: the answer carries the words for why it was refused
+        let Req::WidgetSave(bad) =
+            msg(json!({"id":2,"t":"widget_save","w":{"manifest":{"id":"X"}}}))
+                .unwrap()
+                .req
+        else {
+            panic!("a widget save")
+        };
+        assert!(bad.is_err());
+        assert_eq!(msg(json!({"id":3,"t":"widget_save"})), Err(Bad::Shape));
+        assert_eq!(
+            msg(json!({"id":4,"t":"widget_delete","wid":"my-w"}))
+                .unwrap()
+                .req,
+            Req::WidgetDelete("my-w".into())
+        );
+        for wid in ["", "A", "../x", "a b", "x", &"a".repeat(41)] {
+            assert_eq!(
+                msg(json!({"id":5,"t":"wstore_get","wid":wid})),
+                Err(Bad::Shape),
+                "{wid}"
+            );
+        }
+        assert_eq!(
+            msg(json!({"id":6,"t":"wstore_set","wid":"my-w","key":"k","value":""}))
+                .unwrap()
+                .req,
+            Req::WStoreSet {
+                wid: "my-w".into(),
+                key: "k".into(),
+                value: String::new()
+            }
+        );
+        assert_eq!(
+            msg(json!({"id":7,"t":"wstore_set","wid":"my-w","key":"k","value":5})),
+            Err(Bad::Shape)
+        );
+        assert_eq!(
+            msg(json!({"id":8,"t":"wstore_set","wid":"my-w","key":"k","value":"x".repeat(70_000)})),
+            Err(Bad::TooBig)
+        );
+        assert_eq!(
+            msg(json!({"id":9,"t":"widget_fetch","wid":"my-w","url":"https://a.com/x"}))
+                .unwrap()
+                .req,
+            Req::WidgetFetch {
+                wid: "my-w".into(),
+                url: "https://a.com/x".into()
+            }
+        );
+        assert_eq!(
+            msg(json!({"id":10,"t":"widget_fetch","wid":"my-w","url":"https://a.com/\nx"})),
+            Err(Bad::Shape)
+        );
+        assert_eq!(
+            msg(json!({"id":11,"t":"widget_fetch","wid":"my-w","url":"x".repeat(2001)})),
+            Err(Bad::Shape)
+        );
+        // the layout goes through its own cleaning
+        let Req::SetPref(Pref::Layout(l)) = msg(json!({"id":12,"t":"set_pref","k":"layout","v":{"items":[
+            {"id":"a","kind":"hero","x":0,"y":0,"w":12,"h":6},{"id":"b","kind":"widget","wid":"../x","x":0,"y":6,"w":4,"h":4}]}}))
+            .unwrap()
+            .req
+        else {
+            panic!("a layout")
+        };
+        assert_eq!(l["items"].as_array().unwrap().len(), 1);
+        // there is still no way to evaluate, read a file, or reach another address
+        for t in [
+            "eval",
+            "proxy",
+            "read_file",
+            "write_file",
+            "exec",
+            "widget_eval",
+            "storage_all",
+            "fetch_any",
+        ] {
+            assert_eq!(msg(json!({"id":13,"t":t})), Err(Bad::Unknown), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_widget_cannot_stand_in_for_the_page() {
+        // The page's frame policy has no network and the widget frames are sandboxed without allow-same-origin:
+        // the files are checked here so a later edit cannot loosen them without a test failing.
+        let html = ASSETS[0].1;
+        assert!(html.contains("connect-src 'none'"));
+        assert!(!html.contains("allow-same-origin"));
+        let widgets = ASSETS[7].1;
+        assert!(widgets.contains("sandbox', 'allow-scripts'"));
+        assert!(!widgets.contains("allow-same-origin"));
+        assert!(!widgets.contains("allow-top-navigation"));
+        assert!(!widgets.contains("allow-popups"));
+        assert!(!widgets.contains("allow-forms"));
+        // the relay never listens to window messages: only the two elements carry requests
+        assert!(!RELAY.contains("message"));
+    }
+
+    #[test]
     fn the_files_are_in_the_exe_and_written_once() {
-        assert_eq!(ASSETS.len(), 5);
+        assert_eq!(ASSETS.len(), 10);
         for (name, text) in ASSETS {
             assert!(!text.is_empty(), "{name}");
             assert!(!text.contains('\u{2014}'), "{name}");
