@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" data-ink="theme" data-dark="1" data-theme="dark" data-clock-size="m">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>New tab</title>
+<link rel="stylesheet" href="ntp.css">
+</head>
+<body>
+<div id="wall" aria-hidden="true">
+  <div id="wplain"></div>
+  <div id="wsoft"></div>
+  <div id="wtheme"></div>
+  <img id="wimg" alt="" decoding="async" draggable="false">
+  <video id="wvid" muted loop playsinline disablepictureinpicture disableremoteplayback preload="auto" tabindex="-1"></video>
+  <canvas id="wc"></canvas>
+  <div id="wscrim"></div>
+</div>
+<div id="fb-tx" hidden></div>
+<div id="fb-rx" hidden></div>
+<div id="page">
+  <div class="bar">
+    <button class="chip glass edit" id="editBtn" type="button" aria-label="Customize this page">
+      <svg viewBox="0 0 16 16"><path d="M2 12.5V14h1.5l7.8-7.8-1.5-1.5L2 12.5zM13.7 4.1a.9.9 0 000-1.3l-.5-.5a.9.9 0 00-1.3 0l-.8.8 1.8 1.8.8-.8z"/></svg>
+      <span>Customize</span>
+    </button>
+  </div>
+  <main class="inner">
+    <section class="hero">
+      <div class="clock" id="clock" aria-live="off"><span id="time"></span><small id="ap"></small></div>
+      <div class="greet" id="greet"></div>
+      <div class="date" id="date"></div>
+      <form class="search glass" id="search" autocomplete="off" role="search">
+        <svg viewBox="0 0 20 20"><circle cx="8.6" cy="8.6" r="5.6"/><path d="M13 13l4 4"/></svg>
+        <input id="q" type="text" spellcheck="false" maxlength="2000" placeholder="Search or type an address" aria-label="Search or type an address">
+        <kbd>/</kbd>
+        <button type="submit">Go</button>
+      </form>
+    </section>
+    <section class="tiles" id="tiles" aria-label="Most visited sites"></section>
+    <div class="tiles-note" id="tilesNote"></div>
+    <section class="widgets" id="widgets" aria-label="Widgets"></section>
+  </main>
+</div>
+<aside id="panel" class="glass" aria-label="Customize" role="dialog"></aside>
+<div id="perf"></div>
+<script src="core.js"></script>
+<script src="walls.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
