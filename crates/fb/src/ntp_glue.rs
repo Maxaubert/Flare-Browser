@@ -16,7 +16,9 @@ use fb_theme::look::Appearance;
 use serde_json::{Value, json};
 use slint::ComponentHandle;
 
+use crate::ntp_fetch::{self, Cache, Fetched, Rates, Refused};
 use crate::ntp_page::{self, Limiter, Media, Msg, Open, PageState, Pref, Req, TileOp};
+use crate::ntp_widgets::{self, WStore, Widgets};
 use crate::{Ctl, Motion, newtab_prefs, page_look, settings_writer, with_ctl};
 
 /// Messages a tab may send in a second (a slider sends a few, the page waits a moment between saves).
@@ -47,7 +49,22 @@ pub struct NtpGlue {
     looked: Option<Instant>,
     /// File dialog requests under `--e2e` (counted, never shown).
     pub dialog_requests: u64,
+    /// The grid layout, the widgets the person added and what they stored (look N2).
+    pub layout: Value,
+    pub widgets: Widgets,
+    pub wstore: WStore,
+    /// Storage written but not yet on the disk (saved from the tick, so a counter's clicks make one write).
+    wstore_dirty: Option<Instant>,
+    rates: Rates,
+    cache: Cache,
+    /// Host fetches running now (at most 4 at a time).
+    fetching: u32,
+    /// Fetches asked for under `--e2e` (counted, never run).
+    pub fetch_requests: u64,
 }
+
+/// Host fetches at once.
+const FETCH_AT_ONCE: u32 = 4;
 
 impl NtpGlue {
     pub fn new(profile: &std::path::Path, e2e: bool) -> Self {
@@ -66,6 +83,15 @@ impl NtpGlue {
             saver_at: None,
             looked: None,
             dialog_requests: 0,
+            layout: ntp_widgets::read_layout(profile),
+            widgets: Widgets::read(profile),
+            wstore: WStore::read(profile),
+            wstore_dirty: None,
+            // 20 a minute for one widget, 60 a minute for all
+            rates: Rates::new(Duration::from_secs(60), 20, 60),
+            cache: Cache::default(),
+            fetching: 0,
+            fetch_requests: 0,
         }
     }
 
@@ -228,6 +254,11 @@ impl Ctl {
             "prefs".into(),
             json!({ "wall": self.ntp.state.wall, "ui": self.ntp.state.ui }),
         );
+        m.insert("layout".into(), self.ntp.layout.clone());
+        m.insert(
+            "widgets".into(),
+            Value::Array(self.ntp.widgets.list.iter().map(|r| r.meta()).collect()),
+        );
         m.insert(
             "caps".into(),
             json!({
@@ -316,6 +347,45 @@ impl Ctl {
                 self.apply(acts);
             }
             Req::PickFile(kind) => self.ntp_pick(tab, id, kind),
+            Req::WidgetSave(r) => self.ntp_widget_save(tab, id, *r),
+            Req::WidgetDelete(wid) => self.ntp_widget_delete(tab, id, &wid),
+            Req::WidgetGet(wid) => {
+                let v = match self.ntp.widgets.get(&wid) {
+                    Some(r) => ntp_page::answer(id, true, json!({ "widget": r.to_json() })),
+                    None => ntp_page::answer(id, false, json!({ "note": "No such widget." })),
+                };
+                self.ntp_send(tab, &v);
+            }
+            Req::WStoreGet(wid) => {
+                let ok = self.ntp.widgets.get(&wid).is_some_and(|r| r.can("storage"));
+                let v = if ok {
+                    ntp_page::answer(id, true, json!({ "data": self.ntp.wstore.all(&wid) }))
+                } else {
+                    ntp_page::answer(id, false, json!({ "note": "That widget has no storage." }))
+                };
+                self.ntp_send(tab, &v);
+            }
+            Req::WStoreSet { wid, key, value } => {
+                let allowed = self.ntp.widgets.get(&wid).is_some_and(|r| r.can("storage"));
+                let res = if allowed {
+                    self.ntp.wstore.set(&wid, &key, &value)
+                } else {
+                    Err("That widget has no storage.".to_string())
+                };
+                if res.is_ok() {
+                    self.ntp.wstore_dirty.get_or_insert_with(Instant::now);
+                }
+                self.ntp_answer_result(tab, id, res);
+            }
+            Req::WStoreDel { wid, key } => {
+                if self.ntp.widgets.get(&wid).is_some_and(|r| r.can("storage")) {
+                    self.ntp.wstore.remove(&wid, &key);
+                    self.ntp.wstore_dirty.get_or_insert_with(Instant::now);
+                }
+                self.ntp_answer_result(tab, id, Ok(()));
+            }
+            Req::WidgetFetch { wid, url } => self.ntp_widget_fetch(tab, id, &wid, &url),
+            Req::PlaceSearch(q) => self.ntp_place_search(tab, id, &q),
             Req::SetPref(pref) => self.ntp_set_pref(tab, id, pref),
         }
     }
@@ -331,6 +401,12 @@ impl Ctl {
                 let body =
                     json!({ "prefs": { "wall": self.ntp.state.wall, "ui": self.ntp.state.ui } });
                 self.ntp_push("state", body, Some(tab));
+            }
+            Pref::Layout(v) => {
+                self.ntp.layout = v;
+                self.ntp_save_layout();
+                let body = json!({ "layout": self.ntp.layout });
+                self.ntp_push("layout", body, Some(tab));
             }
             Pref::Ui(v) => {
                 self.ntp.state.ui = v;
@@ -386,6 +462,211 @@ impl Ctl {
         if tiles {
             self.ntp_push_tiles("");
         }
+    }
+
+    fn ntp_answer_result(&mut self, tab: &str, id: u64, res: Result<(), String>) {
+        let v = match res {
+            Ok(()) => ntp_page::answer(id, true, json!({})),
+            Err(note) => ntp_page::answer(id, false, json!({ "note": note })),
+        };
+        self.ntp_send(tab, &v);
+    }
+
+    fn ntp_save_layout(&mut self) {
+        let layout = self.ntp.layout.clone();
+        let profile = self.ntp.profile.clone();
+        settings_writer::later(
+            "the new tab layout",
+            move || ntp_widgets::save_layout(&profile, &layout).map_err(|e| e.to_string()),
+            |_c, _e| {},
+        );
+    }
+
+    fn ntp_save_widgets(&mut self) {
+        let widgets = self.ntp.widgets.clone();
+        let profile = self.ntp.profile.clone();
+        settings_writer::later(
+            "the new tab widgets",
+            move || widgets.save(&profile).map_err(|e| e.to_string()),
+            |_c, _e| {},
+        );
+    }
+
+    fn ntp_save_wstore(&mut self) {
+        self.ntp.wstore_dirty = None;
+        let store = self.ntp.wstore.clone();
+        let profile = self.ntp.profile.clone();
+        settings_writer::later(
+            "the new tab widgets' storage",
+            move || store.save(&profile).map_err(|e| e.to_string()),
+            |_c, _e| {},
+        );
+    }
+
+    /// An install or a change of a widget: the record was checked while the message was read.
+    fn ntp_widget_save(&mut self, tab: &str, id: u64, rec: Result<ntp_widgets::Record, String>) {
+        let res = rec.and_then(|r| self.ntp.widgets.put(r));
+        if res.is_ok() {
+            self.ntp_save_widgets();
+            let body = json!({ "widgets": self.ntp.widgets.list.iter().map(|r| r.meta()).collect::<Vec<_>>() });
+            self.ntp_push("widgets", body, Some(tab));
+        }
+        self.ntp_answer_result(tab, id, res);
+    }
+
+    fn ntp_widget_delete(&mut self, tab: &str, id: u64, wid: &str) {
+        if self.ntp.widgets.remove(wid) {
+            self.ntp.wstore.drop_widget(wid);
+            self.ntp_save_widgets();
+            self.ntp_save_wstore();
+            let body = json!({ "widgets": self.ntp.widgets.list.iter().map(|r| r.meta()).collect::<Vec<_>>() });
+            self.ntp_push("widgets", body, Some(tab));
+        }
+        self.ntp_answer_result(tab, id, Ok(()));
+    }
+
+    /// A widget's fetch: only for a widget with the approved `host_fetch` permission and an approved host, rate
+    /// limited, cached for a minute, run on a thread (the page is answered when it ends). Nothing about the person
+    /// is in the request: the address the widget chose, a polite User-Agent, no cookies.
+    fn ntp_widget_fetch(&mut self, tab: &str, id: u64, wid: &str, url: &str) {
+        let Some(rec) = self.ntp.widgets.get(wid).filter(|r| r.can("host_fetch")) else {
+            let v = ntp_page::answer(id, false, json!({ "note": "That widget may not fetch." }));
+            self.ntp_send(tab, &v);
+            return;
+        };
+        let hosts = rec.hosts.clone();
+        self.ntp_run_fetch(tab, id, wid, url, hosts, Self::fetch_answer);
+    }
+
+    /// The shared part: checks, rate, cache, thread. `deliver` shapes the answer from the fetch result.
+    fn ntp_run_fetch(
+        &mut self,
+        tab: &str,
+        id: u64,
+        wid: &str,
+        url: &str,
+        hosts: Vec<String>,
+        deliver: fn(u64, Result<Fetched, Refused>) -> Value,
+    ) {
+        let now = Instant::now();
+        let fail = |c: &mut Self, r: Refused| {
+            let v = ntp_page::answer(id, false, json!({ "note": r.words() }));
+            c.ntp_send(tab, &v);
+        };
+        let target = match ntp_fetch::check_url(url, &hosts) {
+            Ok(t) => t,
+            Err(r) => return fail(self, r),
+        };
+        if let Some(hit) = self.ntp.cache.get(wid, &target.url, now) {
+            let v = deliver(id, Ok(hit));
+            self.ntp_send(tab, &v);
+            return;
+        }
+        if self.ntp.e2e {
+            self.ntp.fetch_requests += 1;
+            let v = ntp_page::answer(id, false, json!({ "note": "No network under test." }));
+            self.ntp_send(tab, &v);
+            return;
+        }
+        if self.ntp.fetching >= FETCH_AT_ONCE || !self.ntp.rates.allow(wid, now) {
+            return fail(self, Refused::RateLimited);
+        }
+        self.ntp.fetching += 1;
+        let (tab_s, wid_s) = (tab.to_string(), wid.to_string());
+        let started = std::thread::Builder::new()
+            .name("fb-ntp-fetch".into())
+            .spawn({
+                let (tab_s, wid_s, url_s) = (tab_s.clone(), wid_s.clone(), target.url.clone());
+                move || {
+                    let result = ntp_fetch::fetch(&url_s, &hosts);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctl(move |c| {
+                            c.ntp_fetched(&tab_s, id, &wid_s, &url_s, result, deliver)
+                        });
+                    });
+                }
+            });
+        if started.is_err() {
+            self.ntp.fetching -= 1;
+            fail(self, Refused::Failed("no thread"));
+        }
+    }
+
+    fn ntp_fetched(
+        &mut self,
+        tab: &str,
+        id: u64,
+        wid: &str,
+        url: &str,
+        result: Result<Fetched, Refused>,
+        deliver: fn(u64, Result<Fetched, Refused>) -> Value,
+    ) {
+        self.ntp.fetching = self.ntp.fetching.saturating_sub(1);
+        if let Ok(f) = &result {
+            self.ntp.cache.put(wid, url, f.clone(), Instant::now());
+        }
+        let v = deliver(id, result);
+        self.ntp_send(tab, &v);
+    }
+
+    fn fetch_answer(id: u64, r: Result<Fetched, Refused>) -> Value {
+        match r {
+            Ok(f) => ntp_page::answer(
+                id,
+                true,
+                json!({ "status": f.status, "ctype": f.ctype, "text": f.text }),
+            ),
+            Err(e) => ntp_page::answer(id, false, json!({ "note": e.words() })),
+        }
+    }
+
+    /// The weather's place: the city the person typed goes to the geocoder (Open-Meteo) and nothing else leaves.
+    fn ntp_place_search(&mut self, tab: &str, id: u64, q: &str) {
+        let mut u = match url::Url::parse("https://geocoding-api.open-meteo.com/v1/search") {
+            Ok(u) => u,
+            Err(_) => return,
+        };
+        u.query_pairs_mut()
+            .append_pair("name", q.trim())
+            .append_pair("count", "6")
+            .append_pair("language", "en")
+            .append_pair("format", "json");
+        let hosts = vec!["geocoding-api.open-meteo.com".to_string()];
+        self.ntp_run_fetch(tab, id, "place", u.as_str(), hosts, Self::place_answer);
+    }
+
+    fn place_answer(id: u64, r: Result<Fetched, Refused>) -> Value {
+        let list = match r {
+            Ok(f) => serde_json::from_str::<Value>(&f.text).unwrap_or(Value::Null),
+            Err(e) => return ntp_page::answer(id, false, json!({ "note": e.words() })),
+        };
+        let mut out = Vec::new();
+        for r in list
+            .get("results")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .take(6)
+        {
+            let name = r.get("name").and_then(Value::as_str).unwrap_or("");
+            let admin = r.get("admin1").and_then(Value::as_str).unwrap_or("");
+            let country = r.get("country").and_then(Value::as_str).unwrap_or("");
+            let label = [name, admin, country]
+                .iter()
+                .filter(|s| !s.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let p = ntp_widgets::clean_place(Some(&json!({
+                "name": label,
+                "lat": r.get("latitude"),
+                "lon": r.get("longitude"),
+            })));
+            if !p.is_null() {
+                out.push(p);
+            }
+        }
+        ntp_page::answer(id, true, json!({ "places": out }))
     }
 
     /// Every page on the new tab gets the tiles again.
@@ -474,6 +755,13 @@ impl Ctl {
     /// Every 50 ms: battery saver, and the pushes for a theme, a motion flag or a tile list that changed.
     pub(crate) fn ntp_tick(&mut self) {
         let now = Instant::now();
+        if self
+            .ntp
+            .wstore_dirty
+            .is_some_and(|t| now.duration_since(t) >= Duration::from_millis(400))
+        {
+            self.ntp_save_wstore();
+        }
         if self.shell.ntp_tabs().is_empty() {
             return;
         }

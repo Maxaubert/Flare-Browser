@@ -38,7 +38,8 @@ http.createServer((req, res) => {
   if (p.startsWith('/media/')) return serveFile(req, res, path.join(media, path.basename(p)));
   if (p === '/index.html') {
     let html = fs.readFileSync(path.join(ntp, 'index.html'), 'utf8');
-    html = html.replace('<script src="app.js"></script>', '<script src="stub.js"></script>\n<script src="app.js"></script>');
+    const hostile = u.searchParams.get('hostile') ? '<script>window.__HOSTILE = ' + JSON.stringify(fs.readFileSync(path.join(here, 'hostile.js'), 'utf8')).replace(/</g, '\\u003c') + ';</script>\n' : '';
+    html = html.replace('<script src="app.js"></script>', hostile + '<script src="stub.js"></script>\n<script src="app.js"></script>');
     res.writeHead(200, { 'Content-Type': types['.html'] }); res.end(html); return;
   }
   const f = path.join(ntp, path.basename(p));

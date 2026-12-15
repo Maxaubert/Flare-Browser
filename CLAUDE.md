@@ -58,6 +58,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   a clean quit or log-off; not used under `--e2e`), `crash_glue.rs`, `ui/crash_card.slint`. After a bad end the start opens
   one blank tab with the card over it and saves nothing until Restore or Start fresh (copy to `session.crashed.json`).
 - Tab switch slide (look G2, 9.14C): `tab_slide.rs` (plan, guards, the pop-up over the page area; setting `tab_switch_effect`, on by default). The old tab's mid-size picture (`thumbs.rs` `mid`, same address and navigation, at most 10 s old) slides 25 % and fades in 150 ms; the new view does not move. Never under `--e2e`, reduced motion or an overlay; `take_switch` in `shell.rs` says when it may.
+- New tab editor and widgets (look N2, [docs/newtab-widgets.md](docs/newtab-widgets.md)): sandboxed iframes with no network of their own; `widget.fetch` goes through `ntp_fetch.rs` (https, public addresses only, checked at connect time). `tools/ntp/security.mjs` is the hostile widget check (by hand, headless Edge); `tools/ntp/test.mjs` runs under nextest.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size

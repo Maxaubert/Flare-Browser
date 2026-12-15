@@ -11,6 +11,11 @@ const dir = path.join(here, '..', '..', 'crates', 'fb', 'ntp');
 const require = createRequire(import.meta.url);
 const C = require(path.join(dir, 'core.js'));
 const W = require(path.join(dir, 'walls.js'));
+const G = require(path.join(dir, 'grid.js'));
+const M = require(path.join(dir, 'manifest.js'));
+globalThis.FBManifest = M;
+const WG = require(path.join(dir, 'widgets.js'));
+const B = require(path.join(dir, 'builtin.js'));
 
 test('greeting follows the hour', () => {
   assert.equal(C.greeting(3), 'Good night');
@@ -142,6 +147,330 @@ test('no file in the page holds an em-dash or a remote address in code', () => {
   for (const f of fs.readdirSync(dir)) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8');
     assert.equal(text.includes('\u2014'), false, f + ' has an em-dash');
-    if (f.endsWith('.js')) assert.equal(/\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\s*\(/.test(text), false, f + ' reaches for the network');
+    // the page itself never opens a connection (a widget's `widget.fetch` is a call to the host through its port)
+    if (f.endsWith('.js')) assert.equal(/(?<![.\w])(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\s*\(|\b(window|globalThis|self|navigator)\.(fetch|sendBeacon)\b|new\s+(XMLHttpRequest|WebSocket|EventSource)/.test(text), false, f + ' reaches for the network');
+  }
+});
+
+
+/* ------------------------------------------------------------------------------------ look N2: the grid ---- */
+const it = (id, x, y, w, h, kind = 'widget') => ({ id, kind, wid: kind === 'widget' ? 'notes' : undefined, x, y, w, h });
+const at = (items, id) => items.find((i) => i.id === id);
+const noOverlap = (items) => items.every((a, i) => items.every((b, j) => i === j || !G.overlaps(a, b)));
+
+test('grid: overlap is by area, not by touching', () => {
+  assert.equal(G.overlaps(it('a', 0, 0, 4, 4), it('b', 4, 0, 4, 4)), false);
+  assert.equal(G.overlaps(it('a', 0, 0, 4, 4), it('b', 3, 3, 4, 4)), true);
+  assert.equal(G.overlaps(it('a', 0, 0, 4, 4), it('b', 0, 4, 4, 4)), false);
+});
+
+test('grid: compaction lifts every item as far as it can go', () => {
+  const out = G.compact([it('a', 0, 5, 4, 2), it('b', 4, 9, 4, 2), it('c', 0, 8, 4, 2)]);
+  assert.equal(at(out, 'a').y, 0);
+  assert.equal(at(out, 'b').y, 0);
+  assert.equal(at(out, 'c').y, 2);
+  assert.ok(noOverlap(out));
+});
+
+test('grid: a moved item keeps its place and the others make room', () => {
+  const items = [it('a', 0, 0, 6, 3), it('b', 6, 0, 6, 3), it('c', 0, 3, 6, 3)];
+  const out = G.moveTo(items, 'c', 0, 0);
+  assert.deepEqual([at(out, 'c').x, at(out, 'c').y], [0, 0]);
+  assert.ok(noOverlap(out));
+  assert.equal(at(out, 'a').y, 3, 'a was pushed below');
+  // clamped to the grid
+  const far = G.moveTo(items, 'a', 99, -5);
+  assert.equal(at(far, 'a').x, 6);
+  assert.equal(at(far, 'a').y, 0);
+  assert.ok(noOverlap(far));
+  assert.deepEqual(G.moveTo(items, 'zz', 1, 1), items);
+  // the input is never changed
+  assert.equal(items[2].y, 3);
+});
+
+test('grid: resize snaps inside the widget\'s own limits and the grid', () => {
+  const items = [it('a', 0, 0, 4, 3), it('b', 4, 0, 4, 3), it('c', 8, 0, 4, 3)];
+  const big = G.resizeTo(items, 'a', 9, 9, { w: 2, h: 2 }, { w: 6, h: 5 });
+  assert.deepEqual([at(big, 'a').w, at(big, 'a').h], [6, 5]);
+  assert.ok(noOverlap(big));
+  const small = G.resizeTo(items, 'a', 0, 0, { w: 2, h: 2 }, { w: 6, h: 5 });
+  assert.deepEqual([at(small, 'a').w, at(small, 'a').h], [2, 2]);
+  const edge = G.resizeTo(items, 'c', 9, 3, { w: 2, h: 2 }, { w: 12, h: 12 });
+  assert.equal(at(edge, 'c').x + at(edge, 'c').w <= 12, true);
+});
+
+test('grid: the first free spot is in reading order', () => {
+  const items = [it('a', 0, 0, 6, 3), it('b', 6, 0, 3, 3)];
+  assert.deepEqual(G.findSpot(items, 3, 3), { x: 9, y: 0 });
+  assert.deepEqual(G.findSpot(items, 6, 3), { x: 0, y: 3 });
+  assert.deepEqual(G.findSpot([], 12, 2), { x: 0, y: 0 });
+});
+
+test('grid: pixels to cells and back', () => {
+  const geo = G.geometry(1120);
+  assert.ok(Math.abs(geo.colW - (1120 - 11 * 14) / 12) < 1e-9);
+  const it1 = it('a', 2, 3, 4, 2);
+  const r = G.rect(it1, geo);
+  assert.deepEqual(G.cellAt(r.x + 3, r.y - 4, geo), { x: 2, y: 3 });
+  assert.deepEqual(G.cellAt(r.x + geo.pitchX * 0.6, r.y, geo), { x: 3, y: 3 });
+  assert.deepEqual(G.snapSize(r.w, r.h, geo), { w: 4, h: 2 });
+  assert.deepEqual(G.snapSize(r.w + geo.pitchX * 0.6, r.h, geo), { w: 5, h: 2 });
+  assert.equal(G.rowsFor(geo.rowH, geo), 1);
+  assert.equal(G.rowsFor(geo.rowH + 1, geo), 2);
+  assert.ok(G.geometry(10).colW >= 8, 'never a zero width column');
+});
+
+test('grid: undo and redo walk a bounded history', () => {
+  const h = new G.History(3);
+  h.push('1'); h.push('2'); h.push('3'); h.push('4');
+  assert.equal(h.past.length, 3, 'bounded');
+  assert.equal(h.undo('5'), '4');
+  assert.equal(h.undo('4'), '3');
+  assert.equal(h.redo('3'), '4');
+  assert.equal(h.canRedo(), true);
+  h.push('x');
+  assert.equal(h.canRedo(), false, 'a new change forgets the redo list');
+  assert.equal(new G.History().undo('a'), null);
+});
+
+test('grid: a saved layout is cleaned like the app cleans it', () => {
+  const raw = {
+    items: [
+      { id: 'a', kind: 'hero', x: 0, y: 0, w: 12, h: 6 }, { id: 'b', kind: 'tiles', x: 0, y: 6, w: 12, h: 4 },
+      { id: 'c', kind: 'widget', wid: 'weather', x: 8, y: 0, w: 5, h: 4 }, { id: 'd', kind: 'widget', wid: 'weather', x: 0, y: 10, w: 4, h: 4, opts: { u: 'C', bad: [1], 'x y': 1, n: 4 } },
+      { id: 'a', kind: 'widget', wid: 'notes', x: 4, y: 10, w: 4, h: 4 }, { id: 'e', kind: 'hero', x: 0, y: 30, w: 4, h: 2 },
+      { id: 'f', kind: 'evil', x: 0, y: 0, w: 1, h: 1 }, { id: 'g', kind: 'widget', wid: '../x', x: 0, y: 0, w: 1, h: 1 }, { id: 'h', kind: 'widget', wid: 'ok-w', x: 0.5, y: 0, w: 1, h: 1 }, null, 5,
+    ],
+    place: { name: 'Oslo', lat: 59.9139, lon: 10.7522 }, preset: 'dashboard',
+  };
+  const l = G.cleanLayout(raw);
+  assert.deepEqual(l.items.map((i) => i.id), ['a', 'b', 'd']);
+  assert.deepEqual(l.items[2].opts, { u: 'C', n: 4 });
+  assert.deepEqual(l.place, { name: 'Oslo', lat: 59.91, lon: 10.75 });
+  assert.equal(l.preset, 'dashboard');
+  assert.equal(G.cleanLayout(null).items.length, 0);
+  assert.equal(G.cleanLayout({ items: 'x', place: { name: 'a', lat: 99, lon: 0 } }).place, null);
+  const many = G.cleanLayout({ items: Array.from({ length: 30 }, (_, i) => ({ id: 'w' + i, kind: 'widget', wid: 'notes', x: 0, y: i, w: 4, h: 1 })) });
+  assert.equal(many.items.length, G.WIDGETS_MAX);
+});
+
+test('grid: every preset is a clean layout without overlaps, and names real widgets', () => {
+  for (const name of Object.keys(G.PRESETS)) {
+    const items = G.presetItems(name);
+    assert.ok(items.length >= 2, name);
+    assert.ok(noOverlap(items), name + ' overlaps');
+    assert.equal(G.cleanLayout({ items }).items.length, items.length, name + ' is not clean');
+    for (const i of items) if (i.kind === 'widget') assert.ok(B.BUILTIN[i.wid], name + ' names ' + i.wid);
+    assert.equal(new Set(items.map((i) => i.id)).size, items.length, name + ' repeats an id');
+  }
+  assert.deepEqual(G.presetItems('nope'), []);
+});
+
+/* ------------------------------------------------------------------- look N2: manifests, hosts and the RPC ---- */
+const goodManifest = () => ({ id: 'my-widget', name: 'Mine', version: '1.0.0', size: { min: { w: 2, h: 2 }, default: { w: 4, h: 3 } }, options: [{ key: 'city', type: 'text', label: 'City', default: 'Oslo' }], permissions: ['storage', 'host_fetch'], hosts: ['api.example.com'] });
+
+test('manifest: a good one is kept and defaulted', () => {
+  const v = M.validateManifest(goodManifest());
+  assert.equal(v.ok, true);
+  assert.deepEqual(v.manifest.size.max, { w: 12, h: 12 });
+  assert.deepEqual(v.manifest.permissions, ['storage', 'host_fetch']);
+  assert.equal(v.manifest.options[0].default, 'Oslo');
+});
+
+test('manifest: every rule has a plain error', () => {
+  const bad = (f) => { const m = goodManifest(); f(m); const v = M.validateManifest(m); assert.equal(v.ok, false); return v.errors.join(' | '); };
+  assert.match(bad((m) => { m.id = 'Bad Id'; }), /id:/);
+  assert.match(bad((m) => { m.id = 'a'; }), /id:/);
+  assert.match(bad((m) => { m.name = ''; }), /name:/);
+  assert.match(bad((m) => { m.permissions = ['root']; }), /not a permission/);
+  assert.match(bad((m) => { m.hosts = ['*']; }), /not a host name/);
+  assert.match(bad((m) => { m.hosts = ['http://a.com']; }), /not a host name/);
+  assert.match(bad((m) => { m.hosts = ['127.0.0.1']; }), /not a host name/);
+  assert.match(bad((m) => { m.hosts = []; }), /host_fetch and hosts/);
+  assert.match(bad((m) => { m.permissions = ['storage']; }), /host_fetch and hosts/);
+  assert.match(bad((m) => { m.size.min = { w: 6, h: 2 }; }), /size:/);
+  assert.match(bad((m) => { m.description = 'x'.repeat(9000); }), /too long/);
+  assert.equal(M.validateManifest(null).ok, false);
+  assert.equal(M.validateManifest([]).ok, false);
+  assert.equal(M.validateManifest('x').ok, false);
+});
+
+test('manifest: option lists are cleaned, defaults merge only known keys and kinds', () => {
+  const v = M.validateManifest({ ...goodManifest(), options: [
+    { key: 'n', type: 'number', label: 'N', min: 1, max: 9, default: 3 }, { key: 's', type: 'select', label: 'S', choices: ['a', 'b'], default: 'a' },
+    { key: 't', type: 'toggle', label: 'T' }, { key: 'bad key', type: 'text', label: 'X' }, { key: 'u', type: 'select', label: 'U', choices: [] }, { key: 'z', type: 'weird', label: 'Z' },
+  ] });
+  assert.deepEqual(v.manifest.options.map((o) => o.key), ['n', 's', 't']);
+  const m = v.manifest;
+  assert.deepEqual(M.optionDefaults(m), { n: 3, s: 'a', t: false });
+  assert.deepEqual(M.mergeOptions(m, { n: 99, s: 'zzz', t: 'yes', other: 1 }), { n: 9, s: 'a', t: false });
+  assert.deepEqual(M.mergeOptions(m, { n: 5, s: 'b', t: true }), { n: 5, s: 'b', t: true });
+  assert.deepEqual(M.mergeOptions(m, null), { n: 3, s: 'a', t: false });
+});
+
+test('hosts: a pattern is a name or a subdomain wildcard and nothing wider', () => {
+  for (const ok of ['api.open-meteo.com', '*.example.com', 'a-b.c.dev']) assert.equal(M.hostPatternOk(ok), true, ok);
+  for (const bad of ['*', '*.*', 'example', '*.com.', '*example.com', 'ex*ample.com', 'Example.com', 'a..b.com', '-a.com', 'a.com/', 'a.com:443', '127.0.0.1', '1.2.3.4', 'a b.com', '', '*.', 'a.1', 5, null]) assert.equal(M.hostPatternOk(bad), false, String(bad));
+  const a = ['*.example.com', 'api.other.org'];
+  assert.equal(M.hostAllowed('x.example.com', a), true);
+  assert.equal(M.hostAllowed('example.com', a), false);
+  assert.equal(M.hostAllowed('badexample.com', a), false);
+  assert.equal(M.hostAllowed('example.com.evil.net', a), false);
+  assert.equal(M.hostAllowed('x.api.other.org', a), false);
+  assert.equal(M.hostAllowed('a.com', ['*']), false);
+  assert.equal(M.httpsHost('https://API.example.com:443/x?y'), 'api.example.com');
+  for (const bad of ['http://a.com/', 'https://u:p@a.com/', 'https://a.com:8443/', 'https://a.com/\nx', 'ftp://a.com', 'javascript:alert(1)', 'https://', '']) assert.equal(M.httpsHost(bad), '', bad);
+});
+
+test('rpc: each method needs its approved permission', () => {
+  const ctx = { perms: ['storage'], hosts: [] };
+  assert.equal(M.validateCall({ v: 1, id: 1, m: 'storage.set', p: { key: 'a', value: '1' } }, ctx).ok, true);
+  assert.equal(M.validateCall({ v: 1, id: 2, m: 'fetch', p: { url: 'https://api.example.com/x' } }, ctx).ok, false);
+  assert.match(M.validateCall({ v: 1, id: 2, m: 'fetch', p: { url: 'https://api.example.com/x' } }, ctx).err, /host_fetch is not approved/);
+  assert.match(M.validateCall({ v: 1, id: 3, m: 'open_url', p: { url: 'https://a.com/' } }, ctx).err, /open_url is not approved/);
+  assert.match(M.validateCall({ v: 1, id: 4, m: 'location.get', p: {} }, ctx).err, /location is not approved/);
+  assert.equal(M.validateCall({ v: 1, id: 5, m: 'options.get', p: {} }, { perms: [] }).ok, true);
+  assert.equal(M.validateCall({ v: 1, id: 5, m: 'log', p: { level: 'info', text: 'x' } }, { perms: [] }).ok, true);
+});
+
+test('rpc: fetch only reaches approved https hosts', () => {
+  const ctx = { perms: ['host_fetch'], hosts: ['api.example.com', '*.cdn.example.org'] };
+  const call = (url) => M.validateCall({ v: 1, id: 1, m: 'fetch', p: { url } }, ctx);
+  assert.equal(call('https://api.example.com/v1?x=1').ok, true);
+  assert.equal(call('https://a.cdn.example.org/z').ok, true);
+  for (const bad of ['http://api.example.com/', 'https://evil.net/', 'https://127.0.0.1/', 'https://localhost/', 'https://[::1]/', 'https://169.254.169.254/latest', 'https://api.example.com.evil.net/', 'https://cdn.example.org/', 'file:///c:/x', 'javascript:1', 'https://api.example.com:8443/', 'https://u:p@api.example.com/', 5, null, undefined]) assert.equal(call(bad).ok, false, String(bad));
+});
+
+test('rpc: open_url takes web addresses only', () => {
+  const ctx = { perms: ['open_url'] };
+  const call = (url) => M.validateCall({ v: 1, id: 1, m: 'open_url', p: { url } }, ctx).ok;
+  assert.equal(call('https://a.com/x'), true);
+  assert.equal(call('http://a.com/x'), true);
+  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'file:///c:/x', 'chrome://settings', 'ftp://a', 'https://a b.com', 'https://a.com/' + 'x'.repeat(2000), '', 5]) assert.equal(call(bad), false, String(bad));
+});
+
+test('rpc: storage keys and sizes', () => {
+  const ctx = { perms: ['storage'] };
+  const set = (key, value) => M.validateCall({ v: 1, id: 1, m: 'storage.set', p: { key, value } }, ctx).ok;
+  assert.equal(set('k_1.a:b-c', 'x'), true);
+  assert.equal(set('k'.repeat(64), ''), true);
+  assert.equal(set('k'.repeat(65), 'x'), false);
+  assert.equal(set('bad key', 'x'), false);
+  assert.equal(set('__proto__ x', 'x'), false);
+  assert.equal(set('k', 'x'.repeat(65536)), true);
+  assert.equal(set('k', 'x'.repeat(65537)), false);
+  assert.equal(set('k', 5), false);
+  assert.equal(set('k', { a: 1 }), false);
+});
+
+test('rpc: nothing a widget sends can throw or name a method that is not on the list', () => {
+  const ctx = { perms: M.PERMS.slice(), hosts: ['api.example.com'] };
+  const junk = [null, undefined, 5, 'x', [], {}, { v: 1 }, { v: 2, id: 1, m: 'ready' }, { v: 1, id: 0, m: 'ready' }, { v: 1, id: -1, m: 'ready' }, { v: 1, id: 1.5, m: 'ready' }, { v: 1, id: '1', m: 'ready' },
+    { v: 1, id: 1, m: 'eval', p: { code: '1' } }, { v: 1, id: 1, m: '__proto__' }, { v: 1, id: 1, m: 'constructor' }, { v: 1, id: 1, m: 'toString' }, { v: 1, id: 1, m: 'hasOwnProperty' }, { v: 1, id: 1, m: ['ready'] },
+    { v: 1, id: 1, m: 'fetch', p: null }, { v: 1, id: 1, m: 'fetch', p: [] }, { v: 1, id: 1, m: 'resize', p: { h: NaN } }, { v: 1, id: 1, m: 'resize', p: { h: Infinity } }, { v: 1, id: 1, m: 'resize', p: { h: 99999 } },
+    { v: 1, id: 1, m: 'log', p: { level: 'fatal', text: 'x' } }, { v: 1, id: 1, m: 'storage.get', p: { key: 5 } }];
+  const evil = {}; Object.defineProperty(evil, 'm', { get() { throw new Error('boom'); } }); junk.push(evil);
+  const loop = { v: 1, id: 1, m: 'log', p: {} }; loop.p.self = loop; loop.p.level = 'log'; loop.p.text = 'x'; junk.push(loop);
+  for (const j of junk) {
+    let r;
+    assert.doesNotThrow(() => { r = M.validateCall(j, ctx); }, JSON.stringify(Object.keys(j || {})));
+    if (r.ok) assert.ok(M.METHOD_NAMES.includes(r.m), 'accepted ' + r.m + ' for ' + String(j && j.m));
+  }
+  const ok = M.validateCall({ v: 1, id: 7, m: 'resize', p: { h: 300.4 } }, ctx);
+  assert.deepEqual([ok.ok, ok.p.h], [true, 300]);
+  assert.deepEqual(M.METHOD_NAMES.slice().sort(), ['fetch', 'location.get', 'log', 'open_url', 'options.get', 'ready', 'resize', 'storage.get', 'storage.keys', 'storage.remove', 'storage.set']);
+});
+
+test('rpc: a message over the size cap is refused whatever it says', () => {
+  const big = { v: 1, id: 1, m: 'log', p: { level: 'log', text: 'x'.repeat(2000) }, junk: 'y'.repeat(M.MESSAGE_MAX) };
+  assert.match(M.validateCall(big, { perms: [] }).err, /too large/);
+});
+
+test('rpc: a token bucket allows a burst and then the rate', () => {
+  const b = new M.Bucket(2, 3);
+  assert.deepEqual([b.take(0), b.take(0), b.take(0), b.take(0)], [true, true, true, false]);
+  assert.equal(b.take(500), true);
+  assert.equal(b.take(500), false);
+  assert.equal(b.take(10000), true);
+});
+
+test('permissions are described in plain words, one line each', () => {
+  const d = M.describePermissions({ permissions: ['host_fetch', 'storage', 'open_url', 'location'], hosts: ['a.com', 'b.org'] });
+  assert.equal(d.length, 4);
+  assert.match(d[0].text, /a\.com, b\.org/);
+  assert.equal(M.describePermissions({ permissions: [], hosts: [] })[0].perm, 'none');
+});
+
+test('files: a widget comes from .json or .html, a page from an export, and nothing is approved', () => {
+  const j = M.parseWidgetFile(JSON.stringify({ manifest: goodManifest(), html: '<p>x</p>', js: '1' }), 'w.json');
+  assert.equal(j.ok, true); assert.equal(j.kind, 'widget'); assert.equal(j.widget.manifest.id, 'my-widget');
+  const h = M.parseWidgetFile('<title>Cool Thing</title><div id=a>hi</div><script>var x = 1;</script><script>x++</script>', 'cool-thing.html');
+  assert.equal(h.ok, true); assert.equal(h.widget.manifest.id, 'cool-thing'); assert.equal(h.widget.manifest.name, 'Cool Thing');
+  assert.match(h.widget.js, /var x = 1;[\s\S]*x\+\+/); assert.doesNotMatch(h.widget.html, /script/); assert.deepEqual(h.widget.manifest.permissions, []);
+  const b = M.parseWidgetFile(JSON.stringify({ flare_newtab: 1, layout: { items: [] }, widgets: [{ manifest: goodManifest(), html: '', js: '' }] }), 'page.json');
+  assert.equal(b.ok, true); assert.equal(b.kind, 'bundle'); assert.equal(b.widgets.length, 1);
+  assert.equal(M.parseWidgetFile('not json', 'x.json').ok, false);
+  assert.equal(M.parseWidgetFile(JSON.stringify({ manifest: { id: 'X' } }), 'x.json').ok, false);
+  assert.equal(M.parseWidgetFile('x'.repeat(400001), 'x.json').ok, false);
+  assert.equal(M.parseWidgetFile(JSON.stringify({ manifest: goodManifest(), html: 'x'.repeat(100001) }), 'x.json').ok, false);
+  assert.equal(M.parseWidgetFile(JSON.stringify({ manifest: { ...goodManifest(), hosts: ['*'] } }), 'x.json').ok, false);
+});
+
+/* ------------------------------------------------------------------------------- look N2: the widget frame ---- */
+test('frame: the page of a widget has a policy that closes the network, and our script runs first', () => {
+  const doc = WG.buildSrcdoc('<p>hi</p>', 'console.log(1)', { name: 'dark', dark: true, tokens: { accent: '#ff8800', text: 'red;background:url(x)' } });
+  assert.match(doc, /Content-Security-Policy/);
+  assert.match(doc, /connect-src 'none'/);
+  assert.match(doc, /default-src 'none'/);
+  assert.match(doc, /frame-src 'none'/);
+  assert.match(doc, /form-action 'none'/);
+  assert.match(doc, /base-uri 'none'/);
+  assert.doesNotMatch(doc, /https?:\/\//);
+  assert.ok(doc.indexOf('Content-Security-Policy') < doc.indexOf('<p>hi</p>'), 'policy before the widget\'s own html');
+  assert.ok(doc.indexOf('window.widget') < doc.indexOf('console.log(1)'), 'sdk before the widget\'s script');
+  assert.match(doc, /--t-accent:#ff8800/);
+  assert.doesNotMatch(doc, /url\(x\)/, 'a token that is not a colour never reaches the page');
+  assert.match(doc, /color-scheme:dark/);
+});
+
+test('frame: a script tag in the widget\'s own code cannot end the script early', () => {
+  const doc = WG.buildSrcdoc('', 'var s = "</script><img src=x onerror=1>";', null);
+  const user = doc.slice(doc.lastIndexOf('<script>'));
+  assert.equal((user.match(/<\/script>/g) || []).length, 1);
+});
+
+test('frame: the sdk is plain code that parses on its own and talks only through a port', () => {
+  const src = WG.sdk.toString();
+  assert.doesNotThrow(() => new Function('(' + src + ')'));
+  assert.doesNotMatch(src, /\b(XMLHttpRequest|WebSocket|sendBeacon|eval|localStorage|document\.cookie)\b/);
+  assert.match(src, /e\.source !== window\.parent/, 'only the parent may hand over the port');
+  assert.match(src, /fbInit/);
+});
+
+test('shipped widgets: manifests are valid, hosts are pinned, scripts parse, no secrets', () => {
+  assert.equal(new Set(B.ORDER).size, B.ORDER.length);
+  assert.deepEqual(Object.keys(B.BUILTIN).sort(), B.ORDER.slice().sort());
+  for (const id of B.ORDER) {
+    const d = B.BUILTIN[id];
+    const v = M.validateManifest(d.manifest);
+    assert.equal(v.ok, true, id + ': ' + (v.errors || []).join(' '));
+    assert.equal(d.manifest.id, id);
+    assert.doesNotThrow(() => new Function(d.js), id + ' script');
+    assert.equal(d.js.includes('\u2014') || d.html.includes('\u2014'), false);
+    // every address in the script is on a host the manifest declares
+    for (const m of d.js.matchAll(/https?:\/\/([a-z0-9.-]+)/g)) {
+      if (['www.prisjakt.no', 'www.amazon.de', 'www.finn.no', 'www.komplett.no', 'camelcamelcamel.com', 'open-meteo.com', 'news.ycombinator.com'].includes(m[1])) continue;
+      assert.ok(M.hostAllowed(m[1], d.manifest.hosts) || m[1] === 'www.w3.org', id + ' reaches ' + m[1] + ' without declaring it');
+    }
+    assert.ok(d.manifest.size.default.w >= d.manifest.size.min.w);
+  }
+});
+
+test('templates: each one is a valid widget a person can start from', () => {
+  assert.deepEqual(B.TEMPLATES.map((t) => t.id), ['hello', 'clock', 'fetch-json', 'counter']);
+  for (const t of B.TEMPLATES) {
+    assert.equal(M.validateManifest(t.manifest).ok, true, t.id);
+    assert.doesNotThrow(() => new Function(t.js), t.id);
+    assert.equal(B.BUILTIN[t.manifest.id], undefined, t.id + ' must not take a shipped id');
   }
 });
