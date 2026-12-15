@@ -55,6 +55,7 @@ mod click_guard;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
+mod settings_find;
 mod settings_writer;
 mod shell;
 mod shield;
@@ -3694,6 +3695,8 @@ fn run(
     // Windows' "Animation effects" off: every motion in the window is 0 ms (never under --e2e, which waits on the
     // motions it checks).
     app.global::<Motion>().set_reduce(!e2e && animations_off());
+    app.global::<SettingsFind>()
+        .on_hit(|text, query| settings_find::hit(&text, &query));
     look::start(&app, &theme_glue::ThemeUi::new(profile).look());
     let placed = place_window(&app, profile, e2e);
     wire_winit_events(&app, placed.clone().filter(|w| !w.maximised), e2e);

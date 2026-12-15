@@ -18,7 +18,10 @@ export component SwitchRow inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
     in property <bool> divider;
+    // A search match (settings 6.4A): a faint accent tint.
+    in property <bool> tinted;
     callback toggled();
+    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
     if root.divider: Rectangle {
         x: 16px;
         y: 0px;
