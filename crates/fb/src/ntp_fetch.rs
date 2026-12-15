@@ -277,44 +277,145 @@ fn ctype_of(v: Option<&str>) -> String {
 
 /// The next address after a redirect: `Location` against the current address, then every rule again.
 pub fn next_hop(current: &str, location: &str, approved: &[String]) -> Result<Target, Refused> {
-    let base = url::Url::parse(current).map_err(|_| Refused::BadAddress)?;
-    let next = base.join(location).map_err(|_| Refused::BadAddress)?;
-    check_url(next.as_str(), approved)
+    next_hop_in(current, location, Scope::Hosts(approved))
 }
 
-/// Fetches `raw` for a widget whose approved hosts are `approved`. Blocking: call it on a thread.
-pub fn fetch(raw: &str, approved: &[String]) -> Result<Fetched, Refused> {
-    let mut target = check_url(raw, approved)?;
+/// Which hosts a request may reach: the ones the person approved for a widget, or (only for the closed readers of
+/// Price Watch and the feed list, where the person typed the address themselves) any public name.
+#[derive(Clone, Copy, Debug)]
+pub enum Scope<'a> {
+    Hosts(&'a [String]),
+    AnyPublic,
+}
+
+/// A name that is not a public internet name at all (checked before any lookup; the lookup is checked again).
+fn internal_name(host: &str) -> bool {
+    !host.contains('.')
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+        || host.ends_with(".internal")
+        || host.ends_with(".lan")
+        || host.ends_with(".home")
+        || host.ends_with(".invalid")
+        || host == "localhost"
+}
+
+/// [`check_url`] for a scope.
+pub fn check_url_in(raw: &str, scope: Scope<'_>) -> Result<Target, Refused> {
+    match scope {
+        Scope::Hosts(h) => check_url(raw, h),
+        Scope::AnyPublic => {
+            // The shape rules are the same; only the list of hosts differs, so ask with a wildcard-free stand-in.
+            let t = check_url(raw, &["any.invalid".to_string()]);
+            match t {
+                Err(Refused::HostNotApproved) => {
+                    let u = url::Url::parse(raw).map_err(|_| Refused::BadAddress)?;
+                    match u.host() {
+                        Some(url::Host::Domain(d)) => {
+                            let host = d.to_ascii_lowercase();
+                            if internal_name(&host) {
+                                return Err(Refused::HostNotApproved);
+                            }
+                            Ok(Target {
+                                url: u.to_string(),
+                                host,
+                            })
+                        }
+                        _ => Err(Refused::HostNotApproved),
+                    }
+                }
+                other => other,
+            }
+        }
+    }
+}
+
+fn next_hop_in(current: &str, location: &str, scope: Scope<'_>) -> Result<Target, Refused> {
+    let base = url::Url::parse(current).map_err(|_| Refused::BadAddress)?;
+    let next = base.join(location).map_err(|_| Refused::BadAddress)?;
+    check_url_in(next.as_str(), scope)
+}
+
+/// What one request asks beyond the address.
+#[derive(Clone, Debug, Default)]
+pub struct Ask<'a> {
+    /// A JSON body: the request is a POST (never followed through a redirect).
+    pub body: Option<&'a str>,
+    /// The `Accept` header.
+    pub accept: Option<&'a str>,
+    /// The cap on the body, in bytes (at most [`BODY_MAX`]).
+    pub cap: Option<u64>,
+}
+
+/// A whole answer, as bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Raw {
+    pub status: u16,
+    pub ctype: String,
+    pub body: Vec<u8>,
+}
+
+/// The one request header the Entur journey planner asks of every client.
+fn client_name(host: &str) -> Option<&'static str> {
+    (host == "api.entur.io").then_some("flarebrowser-newtab")
+}
+
+/// Fetches `raw` under `scope`. Blocking: call it on a thread. A non-2xx answer is returned (the caller decides);
+/// every refusal of the rules is an `Err`.
+pub fn fetch_raw(raw: &str, scope: Scope<'_>, ask: &Ask<'_>) -> Result<Raw, Refused> {
+    let mut target = check_url_in(raw, scope)?;
     let agent = agent();
     let started = Instant::now();
+    let cap = ask.cap.unwrap_or(BODY_MAX).min(BODY_MAX);
     for _ in 0..=HOPS_MAX {
         if started.elapsed() >= TIMEOUT {
             return Err(Refused::Failed("timed out"));
         }
-        let resp = agent
-            .get(&target.url)
-            .header(
-                "Accept",
-                "application/json, text/plain, application/xml, text/xml, */*;q=0.5",
-            )
-            .header("Accept-Language", "en")
-            .call()
-            .map_err(|e| match &e {
-                ureq::Error::Io(io) if io.to_string() == MARK => Refused::PrivateAddress,
-                ureq::Error::Timeout(_) => Refused::Failed("timed out"),
-                ureq::Error::HostNotFound => Refused::Failed("host not found"),
-                ureq::Error::Tls(_) => Refused::Failed("TLS error"),
-                _ => Refused::Failed("network error"),
-            })?;
+        let accept = ask
+            .accept
+            .unwrap_or("application/json, text/plain, application/xml, text/xml, */*;q=0.5");
+        let result = match ask.body {
+            Some(body) => {
+                let mut r = agent
+                    .post(&target.url)
+                    .header("Accept", accept)
+                    .header("Accept-Language", "en")
+                    .header("Content-Type", "application/json");
+                if let Some(n) = client_name(&target.host) {
+                    r = r.header("ET-Client-Name", n);
+                }
+                r.send(body)
+            }
+            None => {
+                let mut r = agent
+                    .get(&target.url)
+                    .header("Accept", accept)
+                    .header("Accept-Language", "en");
+                if let Some(n) = client_name(&target.host) {
+                    r = r.header("ET-Client-Name", n);
+                }
+                r.call()
+            }
+        };
+        let resp = result.map_err(|e| match &e {
+            ureq::Error::Io(io) if io.to_string() == MARK => Refused::PrivateAddress,
+            ureq::Error::Timeout(_) => Refused::Failed("timed out"),
+            ureq::Error::HostNotFound => Refused::Failed("host not found"),
+            ureq::Error::Tls(_) => Refused::Failed("TLS error"),
+            _ => Refused::Failed("network error"),
+        })?;
         let status = resp.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if ask.body.is_some() {
+                return Err(Refused::Failed("the server redirected a post"));
+            }
             let loc = resp
                 .headers()
                 .get("location")
                 .and_then(|v| v.to_str().ok())
                 .ok_or(Refused::BadAddress)?
                 .to_string();
-            target = next_hop(&target.url, &loc, approved)?;
+            target = next_hop_in(&target.url, &loc, scope)?;
             continue;
         }
         let ctype = ctype_of(
@@ -322,23 +423,37 @@ pub fn fetch(raw: &str, approved: &[String]) -> Result<Fetched, Refused> {
                 .get("content-type")
                 .and_then(|v| v.to_str().ok()),
         );
-        let body = fb_guard::read_capped(resp.into_body().into_reader(), BODY_MAX).map_err(
+        let body = fb_guard::read_capped(resp.into_body().into_reader(), cap).map_err(
             |e| match e {
                 fb_guard::Capped::TooLarge => Refused::TooBig,
                 fb_guard::Capped::Io(_) => Refused::Failed("the answer could not be read"),
             },
         )?;
-        let text = String::from_utf8_lossy(&body).into_owned();
-        if !(200..300).contains(&status) {
-            return Err(Refused::Status(status));
-        }
-        return Ok(Fetched {
+        return Ok(Raw {
             status,
             ctype,
-            text,
+            body,
         });
     }
     Err(Refused::TooManyRedirects)
+}
+
+/// Fetches `raw` for a widget whose approved hosts are `approved`. Blocking: call it on a thread.
+pub fn fetch(raw: &str, approved: &[String]) -> Result<Fetched, Refused> {
+    fetch_ask(raw, approved, &Ask::default())
+}
+
+/// [`fetch`] with a body or other asks; the answer is text and a bad status is an error.
+pub fn fetch_ask(raw: &str, approved: &[String], ask: &Ask<'_>) -> Result<Fetched, Refused> {
+    let r = fetch_raw(raw, Scope::Hosts(approved), ask)?;
+    if !(200..300).contains(&r.status) {
+        return Err(Refused::Status(r.status));
+    }
+    Ok(Fetched {
+        status: r.status,
+        ctype: r.ctype,
+        text: String::from_utf8_lossy(&r.body).into_owned(),
+    })
 }
 
 /// A per-key and a global rate limit with a window; `allow` is false when either is full.

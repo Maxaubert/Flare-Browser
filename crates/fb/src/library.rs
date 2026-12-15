@@ -21,6 +21,8 @@ pub const TILES_ASK: usize = 60;
 pub const TILES_MAX: usize = 12;
 /// How many rows the history page shows at most.
 pub const HISTORY_ROWS: usize = 300;
+/// The newest visits the Shopping searches widget looks through.
+pub const SHOP_ROWS: usize = 600;
 /// The title a new folder gets.
 pub const NEW_FOLDER: &str = "New folder";
 /// A page's title is written at most once in this time (ms): a page that animates its title (a ticker, an
@@ -218,6 +220,10 @@ pub struct Library {
     /// The new tab's tiles: the question asked, and the store's answer (the most visited first).
     tiles_token: Option<u64>,
     tiles: Vec<HistoryEntry>,
+    /// The Shopping searches widget's question (the newest visits) and the store's answer, as (address, time).
+    shop_token: Option<u64>,
+    shop_rows: Vec<(String, i64)>,
+    shop_loaded: bool,
 }
 
 /// One tile of the new tab: a site, shown once, by its most visited address.
@@ -247,6 +253,24 @@ impl Library {
     pub fn ask_tiles(&mut self) {
         let token = self.ask(Read::Visited { limit: TILES_ASK });
         self.tiles_token = Some(token);
+    }
+
+    /// A Shopping searches widget looks: asks the store for the newest visits (the answer replaces the rows). One
+    /// question at a time.
+    pub fn ask_shop(&mut self) {
+        if self.shop_token.is_some() {
+            return;
+        }
+        let token = self.ask(Read::History {
+            text: String::new(),
+            limit: SHOP_ROWS,
+        });
+        self.shop_token = Some(token);
+    }
+
+    /// The newest visits the widget looks at (address, time), and whether the store has answered yet.
+    pub fn shop_rows(&self) -> (&[(String, i64)], bool) {
+        (&self.shop_rows, self.shop_loaded)
     }
 
     /// The new tab's tiles: the most visited addresses, one per site (the host), at most `count`, leaving out the
@@ -381,6 +405,16 @@ impl Library {
                 if self.tiles_token == Some(token) {
                     self.tiles_token = None;
                 }
+                if self.shop_token == Some(token) {
+                    self.shop_token = None;
+                    self.shop_loaded = true;
+                }
+                true
+            }
+            Answer::History(entries) if self.shop_token == Some(token) => {
+                self.shop_token = None;
+                self.shop_loaded = true;
+                self.shop_rows = entries.into_iter().map(|e| (e.url, e.last_visit)).collect();
                 true
             }
             Answer::Visited(rows) if self.tiles_token == Some(token) => {
