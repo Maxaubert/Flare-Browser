@@ -49,6 +49,7 @@ export global SettingsSections {
     out property <[string]> newtab-motion-labels: ["Drift", "Static"];
     out property <[string]> newtab-count-labels: ["4", "8", "12"];
     // The theme choice (look plan P2), in `fb_theme::look::Appearance::index` order.
+    out property <[string]> sun-places: ["Oslo", "Bergen", "Tromso", "Stockholm", "Copenhagen", "Helsinki", "London", "Berlin", "New York", "Los Angeles", "Tokyo", "Sydney"];
     out property <[string]> appearance-labels: ["Light", "Dark", "System", "Liquid glass"];
     // The window's arrangement (look plan P4), in `fb_theme::look::WindowLook::index` order.
     out property <[string]> window-look-labels: ["Classic", "Inset", "Quiet Pro"];
@@ -401,6 +402,9 @@ export component SettingsPage inherits Rectangle {
     // "Switch with the sun" (under the theme row).
     in property <bool> sun-theme;
     callback sun-theme-toggled();
+    in property <int> sun-place;
+    in property <string> sun-custom;
+    callback sun-place-picked(int);
     // The Window look row: 0 Classic, 1 Inset, 2 Quiet Pro.
     in property <int> window-look: 0;
     in property <string> window-look-note;
@@ -570,10 +574,30 @@ export component SettingsPage inherits Rectangle {
                                 tinted: root.query != "";
                                 title: "Switch with the sun";
                                 line: root.sun-theme
-                                    ? "With System chosen, light by day and dark after sunset, from the date and the place in settings.json (default 60 N, 10 E). Windows' setting is not used."
+                                    ? "With System chosen, light by day and dark after sunset, from the date and the place in settings.json (a city below). Windows' setting is not used."
                                     : "With System chosen, follow Windows' app mode. Turn this on to follow sunrise and sunset instead.";
                                 checked: root.sun-theme;
                                 toggled => { root.sun-theme-toggled(); }
+                            }
+                            if root.shows-row(SettingsKeys.theme): StackRow {
+                                divider: true;
+                                title: "Place for the sun";
+                                line: "Where sunrise and sunset are worked out. Custom keeps the numbers in settings.json.";
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    for r in 4: HorizontalLayout {
+                                        spacing: 4px;
+                                        for c in 4: Rectangle {
+                                            property <int> k: r * 4 + c;
+                                            if k < 13: Choice {
+                                                width: parent.width;
+                                                label: k == 12 ? root.sun-custom : SettingsSections.sun-places[k];
+                                                on: root.sun-place == k;
+                                                clicked => { root.sun-place-picked(k); }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if root.shows-row(SettingsKeys.window-look): ChoiceRow {
                                 labels: SettingsSections.window-look-labels;

@@ -351,6 +351,9 @@ export component AppWindow inherits Window {
     callback appearance-picked(int);
     in property <bool> sun-theme;
     callback sun-theme-toggled();
+    in property <int> sun-place;
+    in property <string> sun-custom;
+    callback sun-place-picked(int);
     // The Window look control (P4): the `window-look` above is its value.
     in property <string> window-look-note;
     callback window-look-picked(int);
@@ -1060,6 +1063,9 @@ export component AppWindow inherits Window {
                             appearance-picked(i) => { root.appearance-picked(i); }
                             sun-theme: root.sun-theme;
                             sun-theme-toggled => { root.sun-theme-toggled(); }
+                            sun-place: root.sun-place;
+                            sun-custom: root.sun-custom;
+                            sun-place-picked(i) => { root.sun-place-picked(i); }
                         window-look: root.window-look;
                         window-look-note: root.window-look-note;
                         window-look-picked(i) => { root.window-look-picked(i); }

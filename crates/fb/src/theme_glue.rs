@@ -64,6 +64,8 @@ pub struct ThemeUi {
     /// "Switch with the sun": in System, light by day and dark by night at `place`, not Windows' mode.
     pub sun: bool,
     pub place: crate::sun::Place,
+    /// The place choice: a city's index in `sun::CITIES`, or `sun::CUSTOM`.
+    pub place_pick: usize,
     /// The sun is down now (looked at each minute, see `Ctl::sun_tick`).
     pub sun_dark: bool,
     settings_file: PathBuf,
@@ -71,16 +73,35 @@ pub struct ThemeUi {
     pub note: Option<String>,
 }
 
+/// The place and its choice at the start. A saved place wins; with none saved the Windows time zone may give a
+/// city (a guess, kept in memory only: nothing is written until the person picks).
+fn initial_place(saved: &serde_json::Value, zone: Option<String>) -> (crate::sun::Place, usize) {
+    use crate::sun;
+    if let Some(p) = sun::Place::saved(saved) {
+        return (p, sun::saved_city(saved));
+    }
+    if let Some((i, p)) = zone
+        .as_deref()
+        .and_then(sun::city_for_zone)
+        .and_then(|i| sun::city_place(i).map(|p| (i, p)))
+    {
+        return (p, i);
+    }
+    (sun::Place::default(), sun::CUSTOM)
+}
+
 impl ThemeUi {
     pub fn new(profile: &Path) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
         let saved = crate::settings_file::read(&settings_file);
-        let place = crate::sun::Place::from_json(&saved.get(SUN_PLACE_KEY));
+        let (place, place_pick) =
+            initial_place(&saved.get(SUN_PLACE_KEY), fb_win::time_zone::name());
         Self {
             appearance: read(&settings_file),
             system_dark: fb_win::system_theme::apps_use_dark().unwrap_or(true),
             sun: saved.get(SUN_KEY).as_bool().unwrap_or(false),
             place,
+            place_pick,
             sun_dark: crate::sun::is_dark(crate::sun::now_unix(), place),
             settings_file,
             note: None,
@@ -158,6 +179,39 @@ impl Ctl {
         self.sync();
     }
 
+    /// The settings page's place choice: city `index`, or Custom (the saved numbers stay). In force at once, saved.
+    pub(crate) fn set_sun_place(&mut self, index: i32) {
+        let Ok(i) = usize::try_from(index) else {
+            return;
+        };
+        if i > crate::sun::CUSTOM {
+            return;
+        }
+        self.theme.note = None;
+        let value = if let Some(p) = crate::sun::city_place(i) {
+            self.theme.place = p;
+            json!({"lat": p.lat, "lon": p.lon, "name": crate::sun::CITIES[i].0})
+        } else {
+            let p = self.theme.place;
+            json!({"lat": p.lat, "lon": p.lon})
+        };
+        self.theme.place_pick = i;
+        self.theme.sun_dark = crate::sun::is_dark(crate::sun::now_unix(), self.theme.place);
+        if self.theme.sun && self.theme.appearance == Appearance::System {
+            self.apply_look(true);
+        }
+        let file = self.theme.settings_file.clone();
+        settings_writer::later(
+            "the sun place",
+            move || crate::settings_file::update(&file, SUN_PLACE_KEY, value),
+            |c, e| {
+                c.theme.note = Some(format!("Not saved: {e}"));
+                c.sync();
+            },
+        );
+        self.sync();
+    }
+
     /// Each minute: the sun may have set or risen. Only a window in System with the switch on cares.
     pub(crate) fn sun_tick(&mut self) {
         if !self.theme.sun {
@@ -193,6 +247,14 @@ impl Ctl {
     pub(crate) fn show_appearance(&self, app: &AppWindow) {
         app.set_appearance(self.theme.appearance.index());
         app.set_sun_theme(self.theme.sun);
+        app.set_sun_place(i32::try_from(self.theme.place_pick).unwrap_or(0));
+        app.set_sun_custom(
+            format!(
+                "Custom ({:.2}, {:.2})",
+                self.theme.place.lat, self.theme.place.lon
+            )
+            .into(),
+        );
         app.set_appearance_note(self.theme.note.clone().unwrap_or_default().into());
     }
 }
@@ -224,7 +286,15 @@ mod tests {
         let mut t = ThemeUi::new(dir.path());
         assert!(t.sun);
         // A place out of range is Norway.
-        assert_eq!(t.place, crate::sun::Place::default());
+        // A bad saved place is "nothing saved": the default, or the time zone's city (see `initial_place`).
+        assert!(
+            t.place.lat.abs() <= 90.0
+                && t.place
+                    != crate::sun::Place {
+                        lat: 1000.0,
+                        lon: 5.0
+                    }
+        );
         t.appearance = Appearance::System;
         t.system_dark = true;
         t.sun_dark = false;
@@ -256,5 +326,31 @@ mod tests {
         assert_eq!(glass.scheme, ColorScheme::Dark);
         // The engine's ground is opaque, glass or not.
         assert_eq!(glass.background, [0x16, 0x18, 0x1f]);
+    }
+
+    #[test]
+    fn a_saved_place_wins_over_the_time_zone_and_the_zone_only_fills_a_gap() {
+        use crate::sun;
+        let zone = || Some("Tokyo Standard Time".to_string());
+        // Nothing saved: the zone's city (in memory).
+        let (p, i) = initial_place(&serde_json::Value::Null, zone());
+        assert_eq!(sun::CITIES[i].0, "Tokyo");
+        assert_eq!(Some(p), sun::city_place(i));
+        // Bad numbers count as nothing saved.
+        let (_, i) = initial_place(&json!({"lat": 1000, "lon": 5}), zone());
+        assert_eq!(sun::CITIES[i].0, "Tokyo");
+        // A saved city and saved custom numbers are never overridden.
+        let (p, i) = initial_place(
+            &json!({"lat": 51.51, "lon": -0.13, "name": "London"}),
+            zone(),
+        );
+        assert_eq!((sun::CITIES[i].0, p.lat), ("London", 51.51));
+        let (p, i) = initial_place(&json!({"lat": 12.0, "lon": 34.0}), zone());
+        assert_eq!((i, p.lat, p.lon), (sun::CUSTOM, 12.0, 34.0));
+        // No saved place and an unknown zone: the default, shown as Custom.
+        let (p, i) = initial_place(&serde_json::Value::Null, Some("Mars".into()));
+        assert_eq!((p, i), (sun::Place::default(), sun::CUSTOM));
+        let (p, i) = initial_place(&serde_json::Value::Null, None);
+        assert_eq!((p, i), (sun::Place::default(), sun::CUSTOM));
     }
 }
