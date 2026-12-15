@@ -30,6 +30,12 @@ export struct TabRow {
     // card (pick 9.8A: the site, the ads blocked; empty for a browser page).
     tint: color,
     detail: string,
+    // Coloured tabs (T1): the row's washes, the site's colour at three strengths for this theme and the contrast checked
+    // in Rust. `tint` is then the front row's wash (its alpha in it); `wash` rests under the text, `wash-hover` while
+    // the pointer is on the row. When `coloured` is false (the setting is off) the rows are plain.
+    coloured: bool,
+    wash: color,
+    wash-hover: color,
     // Tab row motion (look G1, set from Rust per frame): 1 a row not there yet (opening; a pinned row still in
     // flight), 0 shown; and the pin's bump, 0 to 1 and back (a stepped size, no scale).
     unborn: float,
@@ -422,6 +428,8 @@ component SideRow inherits Rectangle {
 
     property <bool> left-held: false;
     property <bool> hov: ta.has-hover || close-btn.over;
+    // The front row's fill (also the carried row's): the site's colour when the tabs are coloured, else the plain wash.
+    property <color> front-fill: root.tinted && root.tab.coloured ? root.tab.tint : Theme.text.with-alpha(0.09);
     property <int> act-idx: root.tab.active ? root.index : -1;
     changed act-idx => { if (root.act-idx >= 0) { root.activated(root.act-idx, root.tab.id); } }
     init => { if (root.act-idx >= 0) { root.activated(root.act-idx, root.tab.id); } }
@@ -443,7 +451,10 @@ component SideRow inherits Rectangle {
         opacity: (1.0 - root.tab.unborn) * root.shrink;
         border-radius: Theme.radius-row;
         // The front tab's fill is the list's sliding marker (4.2C); a carried row draws its own while it moves.
-        background: root.tab.active && root.carrying ? (root.tinted ? root.tab.tint.with-alpha(0.2) : Theme.text.with-alpha(0.09)) : transparent;
+        // A resting row of a coloured list carries its wash; the front row's is the marker (or this fill while carried).
+        background: root.tab.active ? (root.carrying ? root.front-fill : transparent)
+            : root.tinted && root.tab.coloured ? (root.hov ? root.tab.wash-hover : root.tab.wash) : transparent;
+        animate background { duration: Motion.d(90ms); easing: ease-out; }
         clip: true;
         ta := TouchArea {
             enabled: !root.inert;
@@ -688,8 +699,8 @@ export component Sidebar inherits Rectangle {
                     height: max(0px, root.mark-bot - root.mark-top);
                     opacity: root.mark-born;
                     border-radius: Theme.radius-row;
-                    background: root.tinted && root.mark-i >= 0 && root.mark-i < root.rows.length
-                        ? root.rows[root.mark-i].tint.with-alpha(0.2) : Theme.text.with-alpha(0.09);
+                    background: root.tinted && root.mark-i >= 0 && root.mark-i < root.rows.length && root.rows[root.mark-i].coloured
+                        ? root.rows[root.mark-i].tint : Theme.text.with-alpha(0.09);
                     animate background { duration: Motion.d(150ms); easing: ease-out; }
                     visible: root.mark-i >= 0 && !root.carrying;
                 }

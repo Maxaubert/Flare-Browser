@@ -377,6 +377,10 @@ export component AppWindow inherits Window {
     callback hide-forward-toggled();
     in property <bool> tab-slide: true;
     callback tab-slide-toggled();
+    in property <bool> tab-colours: true;
+    in property <int> tab-colours-strength: 1;
+    callback tab-colours-toggled();
+    callback tab-colours-strength-picked(int);
     in property <int> sun-place;
     in property <string> sun-custom;
     callback sun-place-picked(int);
@@ -1100,6 +1104,10 @@ export component AppWindow inherits Window {
                             hide-forward-toggled => { root.hide-forward-toggled(); }
                             tab-slide: root.tab-slide;
                             tab-slide-toggled => { root.tab-slide-toggled(); }
+                            tab-colours: root.tab-colours;
+                            tab-colours-strength: root.tab-colours-strength;
+                            tab-colours-toggled => { root.tab-colours-toggled(); }
+                            tab-colours-strength-picked(i) => { root.tab-colours-strength-picked(i); }
                             sun-place: root.sun-place;
                             sun-custom: root.sun-custom;
                             sun-place-picked(i) => { root.sun-place-picked(i); }
