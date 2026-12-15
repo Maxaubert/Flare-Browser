@@ -329,6 +329,8 @@ fn k3_chrome_pictures_and_times() {
 /// middle of the slab. A real wallpaper is soft, so this is the picture that shows the warp.
 #[test]
 fn k3_chrome_warp_on_a_sharp_grid() {
+    // The grid is bright on purpose: switch the luma cap off so the lines keep their order of brightness.
+    super::CAP_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
     let (w, h) = (1280u32, 800u32);
     let mut g = wallpaper(0, w, h);
     // A brighter grid every 20 px, so lines fall inside the bezel as well as in the middle.
@@ -360,10 +362,11 @@ fn k3_chrome_warp_on_a_sharp_grid() {
     save("sharp-zoom-side", &zoom(&done.px, w, 0, 30, 240, 160, 5));
     save("sharp-zoom-row", &zoom(&done.px, w, 0, 0, 240, 40, 5));
     save("sharp-zoom-pill", &zoom(&done.px, w, 460, 0, 240, 40, 5));
-    // A vertical grid line is found by its brightest column on a row in the middle of the sidebar's height.
+    // A vertical grid line is found by its brightest column on a row between two horizontal lines, in the middle of the
+    // sidebar's height (the chrome caps bright backdrops, so the grid is dim and a horizontal line would tie).
     let col_of = |lo: u32, hi: u32| -> u32 {
         (lo..hi)
-            .max_by_key(|&x| u32::from(done.px[((400 * w + x) * 4) as usize]))
+            .max_by_key(|&x| u32::from(done.px[((410 * w + x) * 4) as usize]))
             .unwrap()
     };
     // The slab starts at x = 6. The line at x = 120 (114 px in) stays where it is; the one at x = 20 (14 px in, inside
@@ -381,10 +384,14 @@ fn k3_chrome_warp_on_a_sharp_grid() {
     // And down the line it stays vertical in the middle: the same column on every row.
     let col_at = |y: u32| {
         (117..126)
-            .max_by_key(|&x| u32::from(done.px[((y * w + x) * 4) as usize]))
+            .max_by_key(|&x| u32::from(done.px[(((y + 10) * w + x) * 4) as usize]))
             .unwrap()
     };
-    assert!((120..700).step_by(40).all(|y| col_at(y) == mid));
+    let cols: Vec<u32> = (120..700).step_by(40).map(col_at).collect();
+    assert!(
+        cols.iter().all(|&c| c == mid),
+        "mid {mid}, columns {cols:?}"
+    );
 }
 
 /// Look K4: the same sharp grid under the sidebar's corner in every style and at three strengths, zoomed. `FB_K3_SHOTS`.

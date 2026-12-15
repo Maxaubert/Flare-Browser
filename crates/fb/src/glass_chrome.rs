@@ -61,6 +61,22 @@ pub struct Slab {
     pub radius: f32,
 }
 
+/// Tests that measure bright lines switch the luma cap off (each test is its own process under nextest).
+#[cfg(test)]
+pub(crate) static CAP_OFF: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn cap_off() -> bool {
+    #[cfg(test)]
+    {
+        CAP_OFF.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 /// The lens of a kind, for a window of this scale. Lengths are logical px grown by `scale`.
 ///
 /// The sidebar and the row are wide, calm panels: a shallow bezel so the text over them is not bent much, a few px of
@@ -71,6 +87,8 @@ pub fn params(kind: Kind, radius: f32, scale: f32) -> LensParams {
     p.blur = 2.0;
     p.saturation = 1.35;
     p.brightness = 1.0;
+    // Bright wallpaper must not wash out the icons and text over the bars.
+    p.max_luma = if cap_off() { 1.0 } else { 0.18 };
     p.tint = [0.06, 0.07, 0.10, 0.30];
     p.rim = 1.55;
     p.back_rim = 0.75;

@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Model};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRoundRectRgn, SetWindowRgn};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, LWA_ALPHA, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
@@ -291,7 +293,8 @@ impl Ctl {
         // SAFETY: plain input queries.
         let (down, esc) = unsafe {
             (
-                GetAsyncKeyState(i32::from(VK_LBUTTON)) < 0,
+                GetAsyncKeyState(i32::from(VK_LBUTTON)) < 0
+                    || GetAsyncKeyState(i32::from(VK_RBUTTON)) < 0,
                 GetAsyncKeyState(i32::from(VK_ESCAPE)) < 0,
             )
         };

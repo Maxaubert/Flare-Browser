@@ -99,6 +99,9 @@ pub struct LensParams {
     pub brightness: f32,
     /// Added after the brightness, 0..1.
     pub lift: f32,
+    /// After the tint, a pixel brighter than this (sRGB luma, 0..1) is darkened to it, so the ink over bright
+    /// wallpaper stays readable. 1.0 turns it off.
+    pub max_luma: f32,
     /// Tint colour and strength (alpha).
     pub tint: [f32; 4],
     /// Strength of the specular rim.
@@ -132,6 +135,7 @@ impl LensParams {
             saturation: 1.35,
             brightness: 1.0,
             lift: 0.0,
+            max_luma: 1.0,
             tint: if dark {
                 [0.04, 0.05, 0.07, 0.08]
             } else {
@@ -243,6 +247,7 @@ impl LensParams {
         p.saturation = f(p.saturation, 0.0, 4.0, 1.0);
         p.brightness = f(p.brightness, 0.0, 4.0, 1.0);
         p.lift = f(p.lift, -1.0, 1.0, 0.0);
+        p.max_luma = f(p.max_luma, 0.05, 1.0, 1.0);
         for v in p.tint.iter_mut() {
             *v = f(*v, 0.0, 1.0, 0.0);
         }
@@ -667,6 +672,15 @@ pub fn render(
             }
             for k in 0..3 {
                 c[k] = c[k] + (tint[k] - c[k]) * tint[3];
+            }
+            if params.max_luma < 1.0 {
+                let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                if l > params.max_luma {
+                    let g = params.max_luma / l;
+                    for v in c.iter_mut() {
+                        *v *= g;
+                    }
+                }
             }
             // Inner shadow, then glow and the specular rim (screen with the light colour).
             let sh = p.shade as f32 / 255.0;

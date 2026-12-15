@@ -4387,6 +4387,9 @@ fn pump_messages() {
 fn place_window(app: &AppWindow, profile: &Path, e2e: bool) -> Option<WindowState> {
     let file = profile.join(names::WINDOW_FILE);
     if !file.is_file() {
+        if !e2e {
+            centre_first_window(app);
+        }
         return None;
     }
     let (st, _) = WindowStateStore::read_at(&file, monitors::work_areas_at);
@@ -4396,6 +4399,30 @@ fn place_window(app: &AppWindow, profile: &Path, e2e: bool) -> Option<WindowStat
         w.set_position(slint::PhysicalPosition::new(x, y));
     }
     Some(st)
+}
+
+/// A first start has no `window.json`: the OS would cascade the default size from the screen's top left, which on a
+/// short screen runs under the taskbar (the setup's Continue button was cut off). Fit the default size inside the
+/// first monitor's work area and centre it.
+fn centre_first_window(app: &AppWindow) {
+    let Some(a) = monitors::work_areas().into_iter().next() else {
+        return;
+    };
+    let w = app.window();
+    // The window has no monitor yet (its scale reads 1.0), so ask Windows for the primary monitor's scale.
+    // SAFETY: a plain query.
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() };
+    let scale = if dpi >= 48 { dpi as f32 / 96.0 } else { 1.0 };
+    let (dw, dh) = fb_win::window_state::DEFAULT_WINDOW;
+    let lw = (dw as f32).min(a.width as f32 / scale * 0.92);
+    let lh = (dh as f32).min(a.height as f32 / scale * 0.92);
+    w.set_size(slint::LogicalSize::new(lw, lh));
+    let pw = (lw * scale) as i32;
+    let ph = (lh * scale) as i32;
+    w.set_position(slint::PhysicalPosition::new(
+        a.x + (a.width - pw) / 2,
+        a.y + (a.height - ph) / 2,
+    ));
 }
 
 /// How long after the window is made a scale change may still re-apply the saved bounds.
