@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flare Browser look, page 6: the Settings tab</title>
+<style>
+:root{color-scheme:dark;--bg:#0e0e10;--g:#171717;--sd:#131313;--mn:#1f1f1e;--card:#1c1c1b;--tx:#dedacf;--ts:#c2bfb5;--dm:#929089;--d2:#716f6a;--hv:#ffffff0f;--hh:#ffffff1c;--dv:#ffffff12;--fd:#ffffff0a;--ln:#ffffff14;--ac:#fe8f34;--ah:#f6a25b;--aci:#1a1206;--ok:#3ecf8e;--bad:#fb2c36;--hl:#fe8f3433}
+body.light{color-scheme:light;--bg:#e4e2dc;--g:#f7f6f3;--sd:#eeece8;--mn:#ffffff;--card:#ffffff;--tx:#1f1e1b;--ts:#45433f;--dm:#6f6c66;--d2:#97948d;--hv:#0000000a;--hh:#00000014;--dv:#00000010;--fd:#00000007;--ln:#00000017;--ac:#e8761c;--ah:#d9660c;--aci:#fff;--hl:#e8761c33}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--tx);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;min-width:1200px;transition:background-color .15s,color .15s}
+button{font:inherit;color:inherit}
+.hd{max-width:1180px;margin:0 auto;padding:26px 0 6px}
+.hd h1{font:650 24px/1.2 "Segoe UI Variable Display","Segoe UI",system-ui;margin:0 0 6px}
+.hd h1 span{color:var(--dm);font-weight:400}
+.hd p{margin:4px 0;color:var(--ts)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:12px;color:var(--dm)}
+.bdg{display:inline-flex;align-items:center;font:700 10px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:3px 6px;border-radius:4px;color:#0e0e10;white-space:nowrap}
+.bdg.REAL{background:#3ecf8e}.bdg.RUST{background:#f6a25b}.bdg.MICA{background:#6aa8ff}.bdg.STILL{background:#b48cff}.bdg.STRETCH{background:#ff6b6b}.bdg.OK{background:transparent;color:#ff9b6b;box-shadow:inset 0 0 0 1px #ff9b6b88}
+.tnav{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--bg) 92%,transparent);border-bottom:1px solid var(--ln);backdrop-filter:blur(8px)}
+.tnav div{max-width:1180px;margin:0 auto;display:flex;gap:2px;align-items:center;padding:6px 0;flex-wrap:wrap}
+.tnav a{color:var(--ts);text-decoration:none;font-size:12px;padding:4px 8px;border-radius:6px}
+.tnav a:hover{background:var(--hv);color:var(--tx)}
+.tnav a b{color:var(--ac);font-weight:600;margin-right:3px}
+.tnav .thb{margin-left:auto;border:1px solid var(--ln);background:var(--fd);border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer}
+main{max-width:1180px;margin:0 auto;padding-bottom:80px}
+section.s{padding-top:26px;scroll-margin-top:44px}
+section.s>h2{font:600 19px/1.2 "Segoe UI Variable Display","Segoe UI";margin:0 0 2px}
+section.s>h2 b{color:var(--ac);margin-right:6px}
+section.s>p.why{margin:0 0 12px;color:var(--dm);font-size:13px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article.v{background:color-mix(in srgb,var(--g) 60%,var(--bg));border:1px solid var(--ln);border-radius:12px;padding:12px;min-width:0;display:flex;flex-direction:column;gap:6px}
+article.v.wide{grid-column:1/-1}
+article.v>header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vn{font:700 15px/1 "Segoe UI Variable Display","Segoe UI";color:var(--ac);min-width:42px}
+.vt{font-weight:600}
+.rp{margin-left:auto;border:1px solid var(--ln);background:var(--fd);border-radius:6px;padding:2px 10px;font-size:12px;cursor:pointer;color:var(--ts)}
+.rp:hover{background:var(--hh);color:var(--tx)}
+.meta{margin:0;font-size:12px;color:var(--dm)}
+.meta .lx{font:11px "Cascadia Mono",Consolas,monospace;color:var(--ts);background:var(--fd);border:1px solid var(--ln);padding:1px 5px;border-radius:4px;margin-right:6px}
+.note{margin:0;font-size:11.5px;color:var(--d2)}
+.sc{position:relative;height:250px;border-radius:8px;overflow:hidden;background:var(--g);border:1px solid var(--ln);font-size:12.5px;line-height:1.35;user-select:none}
+.err{color:#ff6b6b;padding:12px}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+kbd,.kc{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;font:11.5px/1 "Segoe UI",system-ui;border-radius:5px;background:var(--fd);border:1px solid var(--hh);border-bottom-width:2px;color:var(--tx);white-space:nowrap}
+.kcs{display:inline-flex;gap:3px;align-items:center}
+/* shared controls, every timing at or under 150 ms unless the card says otherwise */
+.sw{position:relative;width:36px;height:20px;flex:none;border-radius:10px;border:0;padding:0;background:var(--hh);cursor:pointer;transition:background-color .15s}
+.sw i{position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:7px;background:var(--ts);transition:left .15s cubic-bezier(.3,1.25,.5,1),width .15s cubic-bezier(.3,1.25,.5,1),background-color .15s}
+.sw[aria-checked=true]{background:var(--ac)}
+.sw[aria-checked=true] i{left:19px;background:#fff}
+.sw:active i{width:19px}.sw[aria-checked=true]:active i{left:14px}
+.sw.slow,.sw.slow i{transition-duration:.4s;transition-timing-function:cubic-bezier(.16,1,.3,1)}
+.seg{position:relative;display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:2px;border-radius:7px;background:var(--fd);border:1px solid var(--ln);flex:none}
+.seg button{position:relative;z-index:1;border:0;background:none;color:var(--dm);font-size:12px;padding:4px 10px;cursor:pointer;white-space:nowrap}
+.seg button[aria-checked=true]{color:var(--tx)}
+.seg .th{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/var(--n));border-radius:5px;background:var(--hh);transform:translateX(calc(var(--i)*100%));transition:transform .15s cubic-bezier(0,0,0,1)}
+.bt{font-size:12px;border-radius:6px;border:1px solid var(--ln);background:var(--fd);color:var(--tx);padding:4px 12px;cursor:pointer;white-space:nowrap;transition:background-color .1s}
+.bt:hover{background:var(--hh)}
+.bt.pr{background:var(--ac);color:var(--aci);border-color:transparent}.bt.pr:hover{background:var(--ah)}
+.bt.dg{color:#ff7a7a}
+.dd{display:inline-flex;align-items:center;gap:6px;font-size:12px;border-radius:6px;border:1px solid var(--ln);background:var(--fd);padding:4px 8px 4px 10px;cursor:pointer;flex:none}
+.in{font:inherit;font-size:12.5px;color:var(--tx);background:var(--fd);border:1px solid var(--ln);border-radius:6px;padding:6px 10px;outline:none;transition:border-color .12s}
+.in:focus{border-color:var(--ac)}
+.rg{-webkit-appearance:none;appearance:none;height:4px;border-radius:2px;background:linear-gradient(var(--ac),var(--ac)) 0/var(--p,50%) 100% no-repeat,var(--hh);outline:none;width:120px}
+.rg::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:7px;background:#fff;border:2px solid var(--ac);cursor:pointer}
+.rg::-moz-range-thumb{width:12px;height:12px;border-radius:7px;background:#fff;border:2px solid var(--ac);cursor:pointer}
+.pg{position:absolute;inset:0;display:flex;background:var(--g);color:var(--tx)}
+.scr{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--hh) transparent}
+.ph{font:600 18px/1.2 "Segoe UI Variable Display","Segoe UI";margin:0 0 10px}
+.sh{font-size:12px;font-weight:600;color:var(--ts);margin:14px 2px 6px}
+.cd{background:var(--card);border:1px solid var(--ln);border-radius:8px}
+.rw{display:flex;align-items:center;gap:12px;padding:8px 12px;min-height:42px}
+.rw>.lb{flex:1;min-width:0}
+.rw>.lb b{display:block;font-weight:500}
+.rw>.lb small{display:block;color:var(--dm);font-size:11.5px}
+.cd>.rw+.rw{border-top:1px solid var(--dv)}
+.ni{position:relative;z-index:1;display:flex;gap:9px;align-items:center;height:30px;padding:0 10px;margin-bottom:2px;border-radius:6px;color:var(--ts);cursor:pointer;white-space:nowrap;transition:color .1s,background-color .1s}
+.ni:hover{background:var(--hv)}.ni.on{color:var(--tx)}
+.npill{position:absolute;left:0;right:0;top:0;height:30px;border-radius:6px;background:var(--hh);transition:transform .15s cubic-bezier(0,0,0,1)}
+.npill::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--ac)}
+.dots{display:flex;gap:6px}.dots i{width:16px;height:16px;border-radius:8px;cursor:pointer}
+.fadein{animation:fin .15s cubic-bezier(0,0,0,1)}
+@keyframes fin{from{opacity:0;transform:translateY(4px)}}
+.toast{position:absolute;left:50%;bottom:14px;transform:translate(-50%,12px);opacity:0;display:flex;gap:10px;align-items:center;background:var(--mn);border:1px solid var(--hh);border-radius:8px;padding:8px 12px;white-space:nowrap;transition:transform .15s cubic-bezier(0,0,0,1),opacity .15s;z-index:9}
+.toast.on{transform:translate(-50%,0);opacity:1}
+.toast .bt{padding:2px 8px}
+mark{background:var(--hl);color:inherit;border-radius:2px;box-shadow:0 0 0 1px var(--hl)}
+.ctr{display:grid;place-items:center;height:100%;text-align:center;padding:16px}
+.mt{color:var(--dm);font-size:12px}
+.fx{display:flex;align-items:center;gap:8px}
+.chip{font-size:12px;border:1px solid var(--ln);background:var(--fd);border-radius:999px;padding:3px 10px;cursor:pointer;color:var(--ts)}
+.chip:hover{background:var(--hh);color:var(--tx)}
+.chip.on{background:var(--hl);border-color:var(--ac);color:var(--tx)}
+.bar{height:4px;border-radius:2px;background:var(--hh);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .15s linear}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--hh);border-top-color:var(--ac);animation:spn .8s linear infinite;flex:none}
+@keyframes spn{to{transform:rotate(1turn)}}
+.flash{animation:flsh 1.2s ease-out}
+@keyframes flsh{0%,30%{background:var(--hl)}}
+.shake{animation:shk .4s cubic-bezier(.36,.07,.19,.97)}
+@keyframes shk{20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+/* 6.3 rows and skins */
+.r63{display:grid;place-items:center;padding:14px}
+.w63{width:100%;max-width:470px}
+.w63 .mt{margin:8px 2px 0}
+#s3[data-skin="1"] .w63 .cd{background:none;border:0;display:grid;gap:6px}
+#s3[data-skin="1"] .w63 .cd>.rw{background:var(--card);border:1px solid var(--ln);border-radius:10px}
+#s3[data-skin="1"] .w63 .cd>.rw+.rw{border-top:1px solid var(--ln)}
+#s3[data-skin="2"] .w63 .cd{background:linear-gradient(var(--hv),transparent 36px),var(--card);border-top-color:var(--hh);border-bottom:1px solid #00000066;border-radius:10px;padding:3px}
+#s3[data-skin="2"] .w63 .cd>.rw{border-radius:7px;transition:background-color .1s}
+#s3[data-skin="2"] .w63 .cd>.rw:hover{background:var(--hv)}
+#s3[data-skin="2"] .w63 .cd>.rw+.rw{border-top-color:transparent}
+#s3[data-skin="3"] .r63{background:radial-gradient(120% 90% at 0% 0%,#7a4a2a55,transparent 60%),radial-gradient(90% 90% at 100% 100%,#2a4a7a55,transparent 60%),var(--g)}
+#s3[data-skin="3"] .w63 .cd{background:color-mix(in srgb,var(--card) 50%,transparent);border-color:#ffffff22;border-radius:12px}
+.menu{position:absolute;z-index:5;min-width:170px;background:var(--mn);border:1px solid var(--hh);border-radius:8px;padding:4px;opacity:0;transform:translateY(-4px);pointer-events:none;transition:opacity .15s,transform .15s cubic-bezier(0,0,0,1)}
+.menu.on{opacity:1;transform:none;pointer-events:auto}
+.menu div{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.menu div:hover,.menu div.kb{background:var(--hv)}
+.menu div .ic{visibility:hidden;color:var(--ac)}.menu div.sel .ic{visibility:visible}
+.rec{outline:2px solid var(--ac);outline-offset:2px;border-radius:6px;animation:pls 1.1s ease-in-out infinite}
+@keyframes pls{50%{outline-color:transparent;outline-offset:5px}}
+kbd.dn{transform:translateY(2px);border-bottom-width:1px}
+kbd{transition:transform .08s,border-bottom-width .08s}
+.bad{color:#ff7a7a}
+.tick path{stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .15s ease-out}
+.tick.on path{stroke-dashoffset:0}
+/* 6.5 appearance */
+.mw{display:grid;grid-template-columns:28% 1fr;grid-template-rows:12px 1fr;height:64px;border-radius:6px;overflow:hidden;background:var(--mg);border:1px solid var(--ln)}
+.mw>*,.mw i{transition:background-color .15s}
+.mw .a{grid-row:1/3;background:var(--ms);padding:5px 4px;display:flex;flex-direction:column;gap:3px}
+.mw .a i{height:5px;border-radius:2px;background:color-mix(in srgb,var(--mt) 22%,transparent)}
+.mw .a i.on{background:var(--ma)}
+.mw .b{background:var(--mg)}
+.mw .c{margin:0 3px 3px 0;border-radius:3px;background:var(--mp);padding:6px;display:flex;flex-direction:column;gap:4px}
+.mw .c i{height:4px;border-radius:2px;background:color-mix(in srgb,var(--mt) 30%,transparent)}
+.mw .c i:nth-child(2){width:70%}.mw .c i:nth-child(3){width:45%}
+.tc{display:flex;flex-direction:column;gap:6px;align-items:center;cursor:pointer;padding:6px;border-radius:8px;border:1px solid transparent}
+.tc.on{border-color:var(--ac);background-color:var(--hl);outline:2px solid var(--ac);outline-offset:1px}
+.tc .mw{width:100%}
+.swt{width:22px;height:22px;border-radius:11px;cursor:pointer;outline:2px solid transparent;outline-offset:2px;transition:outline-color .1s}
+.swt.on{outline-color:var(--tx)}
+.ntp{position:relative;border-radius:8px;overflow:hidden;display:grid;place-items:center;transition:background .15s}
+.aur{background:radial-gradient(40% 60% at 20% 30%,#fe8f3466,transparent),radial-gradient(40% 60% at 80% 60%,#5b9cff55,transparent),radial-gradient(50% 50% at 50% 100%,#b48cff44,transparent),#141418;background-size:200% 200%;animation:aur 18s ease-in-out infinite alternate}
+@keyframes aur{to{background-position:100% 60%,0% 40%,60% 0%,0 0}}
+.dtg{background:radial-gradient(circle,#ffffff2a 1px,transparent 1.5px) 0 0/16px 16px,var(--g)}
+body.light .dtg{background:radial-gradient(circle,#0000002a 1px,transparent 1.5px) 0 0/16px 16px,var(--g)}
+.notch{position:absolute;top:50%;width:2px;height:12px;margin:-6px 0 0 -1px;background:var(--dm);border-radius:1px}
+.notch.pop{animation:npop .14s cubic-bezier(.2,.9,.3,1.3)}
+@keyframes npop{40%{transform:scale(1.6,1.9);background:var(--tx)}}
+/* 6.7 privacy */
+.od{display:inline-block;height:1.15em;overflow:hidden;line-height:1.15em;vertical-align:top}
+.od>span{display:block;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.od i{display:block;font-style:normal}
+.cb{display:flex;align-items:center;gap:10px;padding:6px 12px;cursor:pointer}
+.cb input{display:none}
+.cb .bx{width:16px;height:16px;flex:none;border-radius:4px;border:1.5px solid var(--dm);display:grid;place-items:center;transition:background-color .09s,border-color .09s}
+.cb input:checked+.bx{background:var(--ac);border-color:var(--ac)}
+.cb .bx svg{width:12px;height:12px}
+.cb .bx path{stroke:var(--aci);stroke-width:2.6;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .15s}
+.cb input:checked+.bx path{stroke-dashoffset:0}
+.hold{position:relative;overflow:hidden;border:0;border-radius:6px;background:var(--hh);color:var(--tx);padding:7px 16px;cursor:pointer;font-size:12.5px}
+.hold i{position:absolute;inset:0;width:0;background:#e5484d}
+.hold span{position:relative}
+@keyframes obr{from{opacity:0;transform:translateX(24px)}}
+@keyframes obl{from{opacity:0;transform:translateX(-24px)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important;animation-iteration-count:1!important}}
+</style>
+</head>
+<body>
+<div class="hd">
+  <h1>Flare Browser look, page 6 <span>the Settings tab: every moment, many ways</span></h1>
+  <p>Every card is a live scene. Click, type, drag, press keys. Say the number you like, for example "6.3F and 6.5A".</p>
+  <div class="legend">
+    <span><span class="bdg REAL">REAL</span> Slint animate or plain drawing, cheap</span>
+    <span><span class="bdg RUST">RUST</span> spring or pixels stepped in Rust, more work</span>
+    <span><span class="bdg MICA">MICA</span> real Windows 11 Mica through DWM, needs a spike</span>
+    <span><span class="bdg STILL">STILL</span> blur of a frozen page picture</span>
+    <span><span class="bdg STRETCH">STRETCH</span> hard, maybe not at all</span>
+    <span><span class="bdg OK">NEEDS OK: &gt;150 ms</span> longer than today's cap</span>
+  </div>
+  <p class="note" style="margin-top:6px">Settings is a Slint page with no web view behind it, so nothing here needs to draw over a live page. The software renderer has no blur, no box-shadow, no scale or rotate, no shaders and no rounded clip of children: REAL scenes avoid them.</p>
+</div>
+<nav class="tnav"><div id="nav"></div></nav>
+<main id="main"></main>
+<script>
+(function(){
+'use strict';
+var RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+var BT='&#96;';
+function $(s,r){return (r||document).querySelector(s)}
+function $$(s,r){return [].slice.call((r||document).querySelectorAll(s))}
+var I={
+gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+shield:'<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>',
+puzzle:'<path d="M8 4h4v1.5a2 2 0 1 0 4 0V4h4v5h-1.5a2 2 0 1 0 0 4H20v7H4v-7h1.5a2 2 0 1 0 0-4H4V4z"/>',
+info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+palette:'<circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16" cy="10" r="1"/><path d="M12 21a3 3 0 0 1 0-6h3"/>',
+key:'<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>',
+tab:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/>',
+term:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10l3 2-3 2M12 15h5"/>',
+spark:'<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+dl:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+chev:'<path d="M9 6l6 6-6 6"/>',chevd:'<path d="M6 9l6 6 6-6"/>',back:'<path d="M15 6l-6 6 6 6"/>',
+check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/>',
+moon:'<path d="M20 14a8 8 0 1 1-10-10 6.5 6.5 0 0 0 10 10z"/>',
+undo:'<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+refresh:'<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
+plus:'<path d="M12 5v14M5 12h14"/>',minus:'<path d="M5 12h14"/>',
+pin:'<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',
+warn:'<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+flame:'<path d="M12 21c-4 0-6.5-2.7-6.5-6.2 0-3.6 3-5.6 3.6-9.3 2 1.3 3 3.2 3.2 5 1-.9 1.6-2.3 1.7-3.8 2.6 2 4.5 4.9 4.5 8.1 0 3.5-2.5 6.2-6.5 6.2z"/>',
+file:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
+copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'
+};
+function ic(n,s,c){return '<svg class="ic'+(c?' '+c:'')+'" viewBox="0 0 24 24"'+(s?' style="width:'+s+'px;height:'+s+'px"':'')+' aria-hidden="true">'+(I[n]||'')+'</svg>'}
+function sw(on,cls){return '<button class="sw'+(cls?' '+cls:'')+'" role="switch" aria-checked="'+(!!on)+'"><i></i></button>'}
+function seg(o,i,cls){return '<div class="seg'+(cls?' '+cls:'')+'" role="radiogroup" style="--n:'+o.length+';--i:'+(i||0)+'"><i class="th"></i>'+o.map(function(t,j){return '<button role="radio" aria-checked="'+(j===(i||0))+'">'+t+'</button>'}).join('')+'</div>'}
+function kc(s){return '<span class="kcs">'+s.split('+').map(function(k){return '<kbd>'+(k==='`'?BT:k)+'</kbd>'}).join('')+'</span>'}
+function row(l,d,c,cls,at){return '<div class="rw'+(cls?' '+cls:'')+'"'+(at||'')+'><div class="lb"><b>'+l+'</b>'+(d?'<small>'+d+'</small>':'')+'</div>'+(c||'')+'</div>'}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function hi(t,q){if(!q)return esc(t);var i=t.toLowerCase().indexOf(q.toLowerCase());return i<0?esc(t):esc(t.slice(0,i))+'<mark>'+esc(t.slice(i,i+q.length))+'</mark>'+esc(t.slice(i+q.length))}
+function fmt(n){return Math.round(n).toLocaleString('en-US')}
+function ctrl(s){
+  if(!s)return '';
+  var k=s.split(':')[0],v=s.slice(k.length+1);
+  if(k==='seg')return seg(v.split('|'),0);
+  if(k==='sw1')return sw(1);if(k==='sw0')return sw(0);
+  if(k==='sel')return '<button class="dd">'+v+ic('chevd',12)+'</button>';
+  if(k==='kc')return kc(v);
+  if(k==='btn')return '<button class="bt">'+v+'</button>';
+  if(k==='dots')return '<span class="dots">'+['#fe8f34','#5b9cff','#3ecf8e','#e05fae','#b48cff'].map(function(c){return '<i style="background:'+c+'"></i>'}).join('')+'</span>';
+  if(k==='sl')return '<input class="rg" type="range" min="180" max="320" value="'+v+'" style="--p:40%">';
+  return '<span class="mt">'+v+'</span>';
+}
+var SECS=[
+ {n:'Appearance',i:'palette',c:'#e05fae',rows:[['Theme','Light, dark, or follow Windows','seg:System|Light|Dark'],['Accent colour','','dots'],['Sidebar width','236 px','sl:236']]},
+ {n:'Tabs and sleep',i:'tab',c:'#5b9cff',rows:[['Sleep tabs after','Sleeping tabs use almost no memory','sel:15 min'],['Keep pinned tabs awake','','sw1']]},
+ {n:'Privacy and shield',i:'shield',c:'#3ecf8e',rows:[['Block ads and trackers','1,284 blocked this week','sw1'],['Clear browsing data','History, cookies, cache','btn:Clear...']]},
+ {n:'Keys',i:'key',c:'#f6a25b',rows:[['Open and hide the terminal','','kc:Ctrl+`'],['Open the quick message bar','','kc:Ctrl+Space']]},
+ {n:'AI in the terminal',i:'spark',c:'#b48cff',rows:[['Let AI act in tabs','The agent may click and type in pages','sw0'],['Show when AI works in a page','','sw1']]},
+ {n:'About',i:'info',c:'#8d8a83',rows:[['Flare Browser 0.9.4','Up to date, checked 2 min ago','btn:Check now']]}
+];
+function rowsFor(s){return s.rows.map(function(r){return row(r[0],r[1],ctrl(r[2]))}).join('')}
+/* every setting, for the search scenes */
+var ALL=[];SECS.forEach(function(s){s.rows.forEach(function(r){ALL.push({s:s.n,l:r[0],d:r[1]||'',c:r[2],k:''})})});
+[['Appearance','Density','Compact, comfortable or roomy rows','seg:Compact|Comfy|Roomy','dense spacing size'],['Appearance','Window material','Solid, Mica or Mica Alt','sel:Mica Alt','glass transparent blur background'],['Appearance','Animations','Follows Windows Animation effects','seg:Off|Reduced|Full','motion reduce'],['Tabs and sleep','Restore tabs on start','','sw1','session open'],['Privacy and shield','Send Do Not Track','','sw0','tracking'],['Terminal','Start with','The shell a new terminal tab runs','sel:PowerShell 7','shell pwsh cmd'],['Terminal','Terminal font size','','sel:13','text'],['Quick message agent','Custom agent','A command that starts your AI tool','btn:Edit','claude codex'],['Downloads','Ask where to save','','sw0','folder files'],['Search bar background','Search bar background','Behind the centered bar','seg:Off|Dim|Blur','omni ctrl+l'],['Downloads','Show the download card','When a download starts','sw1','popup toast']].forEach(function(a){ALL.push({s:a[0],l:a[1],d:a[2],c:a[3],k:a[4]})});
+ALL.forEach(function(a){if(!a.k)a.k=''});
+ALL[0].k='dark light mode colour';ALL[3].k='memory ram';ALL[5].k='adblock ublock';ALL[6].k='cookies cache history delete';
+
+/* scene registry */
+var V=[];
+function add(id,name,badge,lex,feels,note,init,o){V.push({id:id,name:name,badge:badge,lex:lex,feels:feels,note:note,init:init,o:o||{}})}
+function Ctx(){this.ts=[];this.gen=0;this.offs=[]}
+Ctx.prototype.off=function(f){this.offs.push(f)};
+Ctx.prototype.to=function(f,ms){var t=setTimeout(f,RM&&ms<=200?Math.min(ms,30):ms);this.ts.push(t);return t};
+Ctx.prototype.iv=function(f,ms){var t=setInterval(f,ms);this.ts.push(t);return t};
+Ctx.prototype.kill=function(){this.offs.forEach(function(f){try{f()}catch(e){}});this.offs=[];this.ts.forEach(function(t){clearTimeout(t);clearInterval(t)});this.ts=[];this.gen++};
+Ctx.prototype.raf=function(f){var self=this,g=this.gen,last=performance.now();function st(t){if(g!==self.gen)return;var dt=Math.min(50,t-last);last=t;if(f(dt,t)!==false)requestAnimationFrame(st)}requestAnimationFrame(st)};
+/* a small toast inside a scene */
+function toast(sc,x,html,ms){var t=$('.toast',sc);if(!t){t=document.createElement('div');t.className='toast';sc.appendChild(t)}t.innerHTML=html;t.classList.remove('on');void t.offsetWidth;t.classList.add('on');clearTimeout(t._t);t._t=x.to(function(){t.classList.remove('on')},ms||2400);return t}
+
+/* =================== 6.1 page layouts =================== */
+add('6.1A','Single column of cards','REAL','own idea','Windows 11 Settings, calm and familiar',
+'Plain rects and text. The page scrolls; nothing animates.',function(sc){
+  sc.innerHTML='<div class="pg"><div class="scr" style="flex:1;padding:14px 0"><div style="max-width:420px;margin:0 auto"><h3 class="ph">Settings</h3>'+SECS.map(function(s){return '<h4 class="sh">'+s.n+'</h4><div class="cd">'+rowsFor(s)+'</div>'}).join('')+'</div></div></div>';
+});
+add('6.1B','Two panes, list on the left','REAL','sliding-tab-indicator','Edge and Chrome settings, but with one sliding pill',
+'One pill Rectangle slides in y over 150 ms; the pane fades in 150 ms.',function(sc){
+  sc.innerHTML='<div class="pg"><div style="position:relative;width:190px;padding:12px 8px;background:var(--sd)" class="ln"><div style="position:relative"><i class="npill"></i>'+SECS.map(function(s,i){return '<div class="ni'+(i?'':' on')+'" data-i="'+i+'">'+ic(s.i)+s.n+'</div>'}).join('')+'</div></div><div class="scr pane" style="flex:1;padding:16px 18px"></div></div>';
+  var pane=$('.pane',sc),pill=$('.npill',sc);
+  function show(i){$$('.ni',sc).forEach(function(n,j){n.classList.toggle('on',i===j)});pill.style.transform='translateY('+$$('.ni',sc)[i].offsetTop+'px)';var s=SECS[i];pane.innerHTML='<div class="fadein"><h3 class="ph">'+s.n+'</h3><div class="cd">'+rowsFor(s)+'</div></div>'}
+  $$('.ni',sc).forEach(function(n){n.onclick=function(){show(+n.dataset.i)}});show(0);
+});
+add('6.1C','Search first, then tiles','REAL','command-palette','Raycast or the macOS System Settings search: you type before you browse',
+'A big field and a tile grid; typing swaps the tiles for matching rows.',function(sc){
+  sc.innerHTML='<div class="pg" style="flex-direction:column;align-items:center;padding:18px 18px 0"><div class="fx" style="width:100%;max-width:440px;background:var(--fd);border:1px solid var(--ln);border-radius:10px;padding:9px 12px">'+ic('search')+'<input class="q" placeholder="Search '+ALL.length+' settings" style="flex:1;background:none;border:0;outline:none;color:var(--tx);font:inherit;font-size:14px"></div><div class="fx chips" style="margin:8px 0 12px;flex-wrap:wrap;justify-content:center">'+['Theme','Sleep','Shield','Keys'].map(function(c){return '<button class="chip">'+c+'</button>'}).join('')+'</div><div class="out scr" style="width:100%;max-width:440px;flex:1"></div></div>';
+  var q=$('.q',sc),out=$('.out',sc);
+  function tiles(){out.innerHTML='<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">'+SECS.map(function(s){return '<div class="cd" style="padding:10px;display:flex;flex-direction:column;gap:6px;cursor:pointer"><span style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:'+s.c+'33;color:'+s.c+'">'+ic(s.i)+'</span><b style="font-weight:500">'+s.n+'</b><span class="mt">'+s.rows.length+' settings</span></div>'}).join('')+'</div>'}
+  function run(){var v=q.value.trim().toLowerCase();if(!v)return tiles();var r=ALL.filter(function(a){return (a.l+' '+a.d+' '+a.k+' '+a.s).toLowerCase().indexOf(v)>=0});out.innerHTML=r.length?'<div class="cd fadein">'+r.map(function(a){return row(hi(a.l,v),'<span>'+a.s+'</span>',ctrl(a.c))}).join('')+'</div>':'<p class="mt" style="text-align:center">Nothing called "'+esc(v)+'".</p>'}
+  q.oninput=run;$$('.chip',sc).forEach(function(c){c.onclick=function(){q.value=c.textContent;run()}});tiles();
+});
+add('6.1D','iOS grouped list with sub-pages','REAL','own idea','iPhone Settings: coloured icon squares, a tap slides in the next page',
+'The sub-page slides in x over 150 ms. Both pages are plain layout.',function(sc){
+  function grp(a){return '<div class="cd" style="margin-bottom:12px">'+a.map(function(i){var s=SECS[i];return '<div class="rw go" data-i="'+i+'" style="cursor:pointer;min-height:38px"><span style="width:24px;height:24px;border-radius:6px;display:grid;place-items:center;background:'+s.c+';color:#fff">'+ic(s.i,14)+'</span><div class="lb"><b>'+s.n+'</b></div><span class="mt">'+(s.rows.length)+'</span>'+ic('chev',14)+'</div>'}).join('')+'</div>'}
+  sc.innerHTML='<div class="pg" style="overflow:hidden"><div class="track" style="display:flex;width:200%;height:100%;transition:transform .15s cubic-bezier(0,0,0,1)"><div class="scr" style="width:50%;padding:14px 60px"><h3 class="ph">Settings</h3>'+grp([0,1,2])+grp([3,4,5])+'</div><div class="scr sub" style="width:50%;padding:12px 60px"></div></div></div>';
+  var tr=$('.track',sc),sub=$('.sub',sc);
+  $$('.go',sc).forEach(function(r){r.onclick=function(){var s=SECS[+r.dataset.i];sub.innerHTML='<button class="bt bk" style="border:0;background:none;color:var(--ac);padding:0;display:flex;align-items:center">'+ic('back',14)+'Settings</button><h3 class="ph" style="margin-top:6px">'+s.n+'</h3><div class="cd">'+rowsFor(s)+'</div>';tr.style.transform='translateX(-50%)';$('.bk',sub).onclick=function(){tr.style.transform=''}}});
+});
+add('6.1E','Tabs across the top','REAL','sliding-tab-indicator','Firefox preferences or a game options screen',
+'The underline is one Rectangle; x and width animate together in 150 ms.',function(sc){
+  sc.innerHTML='<div class="pg" style="flex-direction:column"><div class="tbs" style="position:relative;display:flex;gap:4px;padding:10px 14px 0;border-bottom:1px solid var(--dv)">'+SECS.slice(0,5).map(function(s,i){return '<button class="tb" data-i="'+i+'" style="border:0;background:none;padding:6px 8px 9px;color:var(--ts);cursor:pointer;font-size:12.5px">'+s.n+'</button>'}).join('')+'<i class="ul" style="position:absolute;bottom:-1px;height:2px;border-radius:2px;background:var(--ac);transition:left .15s cubic-bezier(0,0,0,1),width .15s cubic-bezier(0,0,0,1)"></i></div><div class="scr body" style="flex:1;padding:14px 60px"></div></div>';
+  var ul=$('.ul',sc),body=$('.body',sc);
+  function show(i){var b=$$('.tb',sc);b.forEach(function(t,j){t.style.color=j===i?'var(--tx)':''});ul.style.left=b[i].offsetLeft+8+'px';ul.style.width=b[i].offsetWidth-16+'px';body.innerHTML='<div class="cd fadein">'+rowsFor(SECS[i])+'</div>'}
+  $$('.tb',sc).forEach(function(t){t.onclick=function(){show(+t.dataset.i)}});show(0);
+});
+add('6.1F','Icon rail that opens on hover','REAL','own idea','VS Code activity bar meets the Windows 11 nav pane',
+'The rail widens from 48 to 190 px over the content in 150 ms (width animate).',function(sc){
+  sc.innerHTML='<div class="pg"><div class="rail" style="position:absolute;z-index:3;top:0;bottom:0;left:0;width:48px;padding:10px 7px;background:var(--sd);border-right:1px solid var(--dv);overflow:hidden;transition:width .15s cubic-bezier(0,0,0,1)">'+SECS.map(function(s,i){return '<div class="ni'+(i?'':' on')+'" data-i="'+i+'" style="padding:0 9px">'+ic(s.i)+'<span>'+s.n+'</span></div>'}).join('')+'</div><div class="scr body" style="flex:1;margin-left:48px;padding:16px 40px"></div></div>';
+  var rail=$('.rail',sc),body=$('.body',sc);
+  rail.onmouseenter=function(){rail.style.width='190px'};rail.onmouseleave=function(){rail.style.width=''};
+  function show(i){$$('.ni',sc).forEach(function(n,j){n.classList.toggle('on',i===j);n.style.background=i===j?'var(--hh)':''});body.innerHTML='<div class="fadein"><h3 class="ph">'+SECS[i].n+'</h3><div class="cd">'+rowsFor(SECS[i])+'</div></div>'}
+  $$('.ni',sc).forEach(function(n){n.onclick=function(){show(+n.dataset.i)}});show(0);
+});
+add('6.1G','One long page with a sticky contents list','REAL','scroll-spy (own idea)','Stripe docs or Arc settings: scroll freely, the right list tells you where you are',
+'Scroll position picks the lit entry; the marker slides in y over 150 ms.',function(sc){
+  sc.innerHTML='<div class="pg"><div class="scr main" style="flex:1;padding:12px 24px 120px">'+SECS.map(function(s,i){return '<h4 class="sh" data-i="'+i+'" style="font-size:13px">'+s.n+'</h4><div class="cd">'+rowsFor(s)+'</div>'}).join('')+'</div><div style="position:relative;width:150px;padding:14px 10px;border-left:1px solid var(--dv)"><div class="mt" style="margin-bottom:6px">On this page</div><div style="position:relative" class="toc"><i class="mk" style="position:absolute;left:0;top:0;width:2px;height:22px;border-radius:2px;background:var(--ac);transition:transform .15s cubic-bezier(0,0,0,1)"></i>'+SECS.map(function(s,i){return '<div class="te" data-i="'+i+'" style="height:22px;line-height:22px;padding-left:10px;font-size:12px;color:var(--dm);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+s.n+'</div>'}).join('')+'</div></div></div>';
+  var m=$('.main',sc),hs=$$('.sh',sc),te=$$('.te',sc),mk=$('.mk',sc);
+  function spy(){var c=0;hs.forEach(function(h,i){if(h.offsetTop-m.scrollTop<60)c=i});te.forEach(function(t,i){t.style.color=i===c?'var(--tx)':''});mk.style.transform='translateY('+c*22+'px)'}
+  m.onscroll=spy;te.forEach(function(t){t.onclick=function(){m.scrollTo({top:hs[+t.dataset.i].offsetTop-8,behavior:RM?'auto':'smooth'})}});spy();
+});
+
+/* =================== 6.2 section headers and cards =================== */
+function two(cls){return [1,2].map(function(i){var s=SECS[i];return '<h4 class="sh">'+s.n+'</h4><div class="cd">'+rowsFor(s)+'</div>'}).join('')}
+add('6.2A','Flat, thin dividers only','REAL','own idea','Old Chrome settings, a text document, very quiet',
+'No cards at all, just 1 px lines and small caps headers.',function(sc){
+  sc.innerHTML='<div class="pg scr" style="display:block;padding:10px 60px"><style>.f62a .cd{background:none;border:0;border-radius:0}.f62a .rw{padding:8px 0}.f62a .sh{text-transform:uppercase;letter-spacing:.08em;font-size:10.5px;color:var(--dm);border-bottom:1px solid var(--dv);padding-bottom:6px}</style><div class="f62a">'+two()+'</div></div>';
+});
+add('6.2B','Raised cards, lit top edge','REAL','own idea','Windows 11 Settings cards, a bit more solid',
+'Lift faked with a lighter top border and a darker bottom border, no box-shadow.',function(sc){
+  sc.innerHTML='<div class="pg scr" style="display:block;padding:6px 60px"><style>.f62b .cd{background:linear-gradient(var(--hv),transparent 40px),var(--card);border-top-color:var(--hh);border-bottom:1px solid #00000066;border-radius:10px}.f62b .sh{font-size:13px;color:var(--tx)}</style><div class="f62b">'+two()+'</div></div>';
+});
+add('6.2C','Translucent cards on a Mica ground','MICA','glassmorphism','Windows 11 Mica Alt: the wallpaper tints the page, cards float on it',
+'The ground is real DWM Mica Alt (spike first). The cards are plain translucent fills, no blur: Settings has no live page behind it.',function(sc){
+  sc.innerHTML='<div class="pg scr" style="display:block;padding:6px 60px;background:radial-gradient(120% 90% at 10% 0%,#7a4a2a66,transparent 60%),radial-gradient(90% 90% at 100% 100%,#2a4a7a66,transparent 60%),var(--g)"><style>.f62c .cd{background:color-mix(in srgb,var(--card) 55%,transparent);border-color:#ffffff1f;border-radius:10px}body.light .f62c .cd{border-color:#ffffffaa}</style><div class="f62c">'+two()+'</div></div>';
+});
+add('6.2D','Cards with a cursor spotlight','RUST','cursor-glow-border','Linear or Vercel dashboards: a soft torch under your pointer',
+'Lexicon values: 190 px lit border, 260 px inner glow, accent at 13 %. Slint radial gradients are always centred and children cannot clip round, so the light is a Rust-placed circle or a square-cornered card.',function(sc){
+  sc.innerHTML='<div class="pg scr" style="display:block;padding:6px 60px"><style>.f62d .cd{position:relative;--x:-999px;--y:-999px;background:radial-gradient(260px circle at var(--x) var(--y),color-mix(in srgb,var(--ac) 13%,transparent),transparent 65%),var(--card)}.f62d .cd::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:radial-gradient(190px circle at var(--x) var(--y),var(--ac),transparent 70%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}</style><div class="f62d">'+two()+'</div></div>';
+  var p=$('.f62d',sc);p.onpointermove=function(e){$$('.cd',p).forEach(function(c){var r=c.getBoundingClientRect();c.style.setProperty('--x',e.clientX-r.left+'px');c.style.setProperty('--y',e.clientY-r.top+'px')})};
+  p.onpointerleave=function(){$$('.cd',p).forEach(function(c){c.style.setProperty('--x','-999px')})};
+});
+add('6.2E','Accordion sections','REAL','accordion','macOS disclosure groups: only what you open',
+'Height animates with a clip in 150 ms (lexicon used .45 s). The chevron swaps between two drawn paths, no rotation.',function(sc){
+  sc.innerHTML='<div class="pg scr" style="display:block;padding:10px 60px">'+SECS.slice(0,5).map(function(s,i){return '<div class="cd ac" style="margin-bottom:6px"><div class="rw hd2" style="cursor:pointer"><span style="color:'+s.c+'">'+ic(s.i)+'</span><div class="lb"><b>'+s.n+'</b></div><span class="cv">'+ic(i?'chev':'chevd',14)+'</span></div><div class="bd" style="overflow:hidden;height:'+(i?'0':'auto')+';transition:height .15s cubic-bezier(0,0,0,1)"><div style="border-top:1px solid var(--dv)">'+rowsFor(s)+'</div></div></div>'}).join('')+'</div>';
+  $$('.ac',sc).forEach(function(a){var bd=$('.bd',a),cv=$('.cv',a);$('.hd2',a).onclick=function(){var open=bd.offsetHeight>0;bd.style.height=bd.scrollHeight+'px';if(open){void bd.offsetHeight;bd.style.height='0px'}else{setTimeout(function(){if(bd.offsetHeight)bd.style.height='auto'},170)}cv.innerHTML=ic(open?'chev':'chevd',14)}});
+});
+add('6.2F','Folded groups that show a summary','REAL','own idea','A car settings screen: you see the values without opening anything',
+'Closed, the header shows the current values as text. Same height animate as 6.2E.',function(sc){
+  var st={sleep:'15 min',pin:true,ads:true,ai:false};
+  function sum(){return 'Sleep after '+st.sleep+', pinned '+(st.pin?'awake':'can sleep')+', shield '+(st.ads?'on':'off')+', AI in tabs '+(st.ai?'on':'off')}
+  sc.innerHTML='<div class="pg scr" style="display:block;padding:14px 60px"><div class="cd"><div class="rw h" style="cursor:pointer;min-height:52px"><div class="lb"><b>Tabs, shield and AI</b><small class="sm">'+sum()+'</small></div><span class="cv">'+ic('chev',14)+'</span></div><div class="bd" style="overflow:hidden;height:0;transition:height .15s cubic-bezier(0,0,0,1)"><div style="border-top:1px solid var(--dv)">'+row('Sleep tabs after','',seg(['5 min','15 min','1 h'],1))+row('Keep pinned tabs awake','',sw(1),'','data-k="pin"')+row('Block ads and trackers','',sw(1),'','data-k="ads"')+row('Let AI act in tabs','',sw(0),'','data-k="ai"')+'</div></div></div><p class="mt" style="margin-top:8px">Open it, change things, close it: the summary line keeps up.</p></div>';
+  var bd=$('.bd',sc),sm=$('.sm',sc);
+  $('.h',sc).onclick=function(){var o=bd.offsetHeight>0;bd.style.height=o?'0px':bd.scrollHeight+'px';$('.cv',sc).innerHTML=ic(o?'chev':'chevd',14)};
+  sc.addEventListener('swc',function(e){var r=e.target.closest('[data-k]');if(r)st[r.dataset.k]=e.detail;sm.textContent=sum()});
+  sc.addEventListener('segc',function(e){st.sleep=['5 min','15 min','1 h'][e.detail];sm.textContent=sum()});
+});
+add('6.2G','Sticky section headers','REAL','sticky-header','iOS contact list: the current section name stays at the top',
+'The header that is stuck gets a ground and a hairline. Plain layout, no motion.',function(sc){
+  sc.innerHTML='<div class="pg"><div class="scr m" style="flex:1;padding:0 60px 80px"><style>.f62g .sh{position:sticky;top:0;z-index:2;margin:0;padding:10px 2px 6px;background:var(--g);transition:border-color .1s;border-bottom:1px solid transparent}.f62g .sh.stuck{border-bottom-color:var(--dv);color:var(--tx)}.f62g .cd{margin-bottom:6px}</style><div class="f62g">'+SECS.map(function(s){return '<h4 class="sh">'+s.n+'</h4><div class="cd">'+rowsFor(s)+'</div>'}).join('')+'</div></div></div>';
+  var m=$('.m',sc);m.onscroll=function(){$$('.sh',sc).forEach(function(h){h.classList.toggle('stuck',h.getBoundingClientRect().top-m.getBoundingClientRect().top<1&&m.scrollTop>0)})};
+});
+
+/* =================== 6.3 a settings row =================== */
+function w63(sc,rows,hint){sc.innerHTML='<div class="pg r63"><div class="w63"><div class="cd">'+rows+'</div>'+(hint?'<p class="mt">'+hint+'</p>':'')+'</div></div>'}
+var TAKEN={'Ctrl+T':'opens a new tab','Ctrl+L':'opens the centered bar','Ctrl+W':'closes the tab','Ctrl+F':'finds in the page','Ctrl+J':'opens downloads','Ctrl+`':'opens the terminal'};
+add('6.3A','Label and toggle','REAL','toggle-switch','iOS and macOS switches: the knob stretches while held',
+'Knob slides in 150 ms with a small overshoot (faces.slint curve), stretches 14 to 19 px while pressed. Row two is the lexicon timing, 0.4 s, for comparison only: that one would NEEDS OK.',function(sc){
+  w63(sc,row('Block ads and trackers','',sw(1))+row('Same switch, lexicon timing 0.4 s','',sw(0,'slow')),'Press and hold a switch to see the knob stretch.');
+},{h:200});
+add('6.3B','Label, description and toggle','REAL','own idea','Android settings: the small text tells you what the switch does right now',
+'The description crossfades to match the state in 150 ms. Row two shows a long label wrapping.',function(sc){
+  var on='Pinned tabs never sleep. About 80 MB each.',off='Pinned tabs sleep like the others, after 15 min.';
+  w63(sc,row('Keep pinned tabs awake','<span class="ds" style="transition:opacity .15s">'+on+'</span>',sw(1))+row('Show when AI works in a page, with a soft glow along the edge of its tab and the page','Long labels wrap; the switch stays centred.',sw(1)));
+  var ds=$('.ds',sc);sc.addEventListener('swc',function(e){if(!e.target.closest('.rw').contains(ds))return;ds.style.opacity=0;setTimeout(function(){ds.textContent=e.detail?on:off;ds.style.opacity=1},150)});
+},{h:200});
+add('6.3C','Label and segmented control','REAL','segmented-control','iOS segmented control, with a tiny live preview',
+'Thumb slides in 150 ms (lexicon .45 s). Blur in the real bar is a STILL: a blurred picture of the page taken once per open.',function(sc){
+  w63(sc,row('Search bar background','<span class="ds">Dim: the page darkens behind the centered bar</span>',seg(['Off','Dim','Blur'],1))+'<div class="pv" style="height:70px;margin:0 12px 12px;border-radius:6px;position:relative;overflow:hidden;background:repeating-linear-gradient(90deg,#5b9cff55 0 18px,#fe8f3455 18px 36px,#3ecf8e55 36px 54px)"><i class="sh2" style="position:absolute;inset:0;transition:background-color .15s,backdrop-filter .15s"></i><span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60%;height:24px;border-radius:12px;background:var(--mn);border:1px solid var(--hh)"></span></div>');
+  var sh=$('.sh2',sc),ds=$('.ds',sc),T=['Off: the page shows as is','Dim: the page darkens behind the centered bar','Blur: a soft picture of the page (STILL)'];
+  function set(i){sh.style.background=i?'#0008':'transparent';sh.style.backdropFilter=i===2?'blur(6px)':'none';ds.textContent=T[i]}
+  sc.addEventListener('segc',function(e){set(e.detail)});set(1);
+},{h:200});
+add('6.3D','Label and dropdown','REAL','dropdown-menu','Windows 11 combo box: the menu drops 4 px and fades',
+'Menu opens in 150 ms (opacity and y). Arrow keys and Enter work. It is a Slint popup inside the page, no extra window.',function(sc){
+  var O=['5 min','15 min','30 min','1 hour','Never (uses more memory)'],cur=1,kb=1;
+  w63(sc,row('Sleep tabs after','Sleeping tabs use almost no memory','<button class="dd">'+O[cur]+ic('chevd',12)+'</button>'));
+  $('.r63',sc).style.placeItems='start center';var dd=$('.dd',sc),m=document.createElement('div');m.className='menu';$('.w63',sc).style.position='relative';$('.w63',sc).appendChild(m);
+  function draw(){m.innerHTML=O.map(function(o,i){return '<div class="'+(i===cur?'sel ':'')+(i===kb?'kb':'')+'" data-i="'+i+'">'+ic('check',14)+o+'</div>'}).join('')}
+  function open(){kb=cur;draw();m.style.right='12px';m.style.top=(dd.offsetTop+30)+'px';m.classList.add('on');dd.focus()}
+  function pick(i){cur=i;dd.innerHTML=O[i]+ic('chevd',12);m.classList.remove('on')}
+  dd.onclick=function(e){e.stopPropagation();m.classList.contains('on')?m.classList.remove('on'):open()};
+  m.onclick=function(e){var d=e.target.closest('[data-i]');if(d)pick(+d.dataset.i)};
+  dd.onkeydown=function(e){if(!m.classList.contains('on'))return;if(e.key==='ArrowDown'){kb=Math.min(O.length-1,kb+1);draw();e.preventDefault()}if(e.key==='ArrowUp'){kb=Math.max(0,kb-1);draw();e.preventDefault()}if(e.key==='Enter'){pick(kb);e.preventDefault()}if(e.key==='Escape')m.classList.remove('on')};
+  sc.addEventListener('click',function(e){if(!m.contains(e.target))m.classList.remove('on')});
+},{h:240});
+add('6.3E','Label and stepper you can scrub','REAL','scrubbable-number','Figma number fields: drag sideways on the number',
+'No animation needed; the number slides 6 px up or down as it changes (150 ms). Turns red at an end.',function(sc){
+  var v=13;
+  w63(sc,row('Terminal font size','Drag the number, or use the buttons. 8 to 24.','<span class="fx" style="gap:0;border:1px solid var(--ln);border-radius:6px;overflow:hidden"><button class="bt mi" style="border:0;border-radius:0">'+ic('minus',12)+'</button><span class="nv" style="width:40px;text-align:center;cursor:ew-resize;font-variant-numeric:tabular-nums;display:inline-block;overflow:hidden;height:24px;line-height:24px"><span class="nn" style="display:inline-block;transition:transform .15s,opacity .15s">13</span></span><button class="bt pl" style="border:0;border-radius:0">'+ic('plus',12)+'</button></span>'),'<span class="sample" style="font:13px Consolas,monospace;color:var(--ts)">PS C:\\&gt; cargo build --release</span>');
+  var nn=$('.nn',sc),nv=$('.nv',sc),sm=$('.sample',sc);
+  function set(n){n=Math.round(n);var c=Math.max(8,Math.min(24,n));nv.style.color=n!==c?'#ff7a7a':'';if(c===v)return;var d=c>v?1:-1;v=c;nn.style.transition='none';nn.style.transform='translateY('+(d*8)+'px)';nn.style.opacity=0;nn.textContent=c;void nn.offsetWidth;nn.style.transition='';nn.style.transform='';nn.style.opacity=1;sm.style.fontSize=c+'px'}
+  $('.mi',sc).onclick=function(){set(v-1)};$('.pl',sc).onclick=function(){set(v+1)};
+  nv.onpointerdown=function(e){var x0=e.clientX,v0=v;nv.setPointerCapture(e.pointerId);nv.onpointermove=function(ev){set(v0+(ev.clientX-x0)/(ev.shiftKey?2:8))};nv.onpointerup=function(){nv.onpointermove=null;nv.style.color=''}};
+},{h:200});
+add('6.3F','Label and keycap shortcut recorder','RUST','keycap-press-with-synthesized-click + error-shake','A game key-binding screen: press the keys, watch the caps sink',
+'Each cap sinks 2 px while held; in the app that is a Rust spring (350, 22). Recording pulses the ring (loops) and a taken chord shakes for 0.4 s.',function(sc,x){
+  var cur='Ctrl+Space';
+  w63(sc,row('Open the quick message bar','<span class="ds">Works while Flare is in front</span>','<span class="fx"><span class="cap">'+kc(cur)+'</span><button class="bt ch">Change</button></span>'),'Try Ctrl+F (taken), then Ctrl+Shift+K. Esc cancels. Your browser keeps Ctrl+T and Ctrl+W for itself.');
+  var cap=$('.cap',sc),ch=$('.ch',sc),ds=$('.ds',sc),rec=false;x.off(function(){if(rec)stop()});
+  function stop(){rec=false;delete document.body.dataset.rec;cap.classList.remove('rec');ch.textContent='Change';document.removeEventListener('keydown',kd,true);document.removeEventListener('keyup',ku,true)}
+  function name(e){var a=[];if(e.ctrlKey)a.push('Ctrl');if(e.altKey)a.push('Alt');if(e.shiftKey)a.push('Shift');var k=e.key;if(['Control','Alt','Shift','Meta'].indexOf(k)<0)a.push(k===' '?'Space':k.length===1?k.toUpperCase():k);return a}
+  function kd(e){e.preventDefault();e.stopPropagation();if(e.key==='Escape'){cap.innerHTML=kc(cur);ds.textContent='Kept '+cur;ds.className='ds';return stop()}
+    var a=name(e);cap.innerHTML=kc(a.join('+')||'...');$$('kbd',cap).forEach(function(k){k.classList.add('dn')});
+    if(['Control','Alt','Shift','Meta'].indexOf(e.key)>=0)return;
+    var c=a.join('+');if(a.length<2){ds.textContent='Add Ctrl or Alt';ds.className='ds bad';return}
+    if(TAKEN[c]){ds.textContent=c+' already '+TAKEN[c]+'. Try another.';ds.className='ds bad';var r=cap.closest('.rw');r.classList.remove('shake');void r.offsetWidth;r.classList.add('shake');return}
+    cur=c;x.to(function(){$$('kbd',cap).forEach(function(k){k.classList.remove('dn')})},120);ds.innerHTML='Saved '+ic('check',12);ds.className='ds';stop()}
+  function ku(){$$('kbd',cap).forEach(function(k){k.classList.remove('dn')})}
+  ch.onclick=function(){if(rec){cap.innerHTML=kc(cur);return stop()}rec=true;document.body.dataset.rec=1;cap.classList.add('rec');cap.innerHTML='<span class="mt" style="padding:0 6px">Press keys</span>';ch.textContent='Cancel';ds.textContent='Listening...';ds.className='ds';document.addEventListener('keydown',kd,true);document.addEventListener('keyup',ku,true)};
+},{h:200,long:1});
+add('6.3G','Label and slider with live value','REAL','own idea','A photo editor slider: the number rides the thumb and the preview follows',
+'The value bubble is text at the thumb x; the mini sidebar width follows live. All plain layout.',function(sc){
+  w63(sc,row('Sidebar width','<span class="vv">236 px</span>','<span style="position:relative;display:inline-block"><span class="bub" style="position:absolute;top:-22px;transform:translateX(-50%);font-size:11px;background:var(--ac);color:var(--aci);border-radius:4px;padding:1px 5px">236</span><input class="rg" type="range" min="180" max="320" value="236" style="width:150px"></span>')+'<div style="display:flex;height:70px;margin:0 12px 12px;border:1px solid var(--ln);border-radius:6px;overflow:hidden"><div class="ms" style="background:var(--sd);border-right:1px solid var(--dv);padding:6px"><i style="display:block;height:8px;border-radius:3px;background:var(--hh);margin-bottom:5px"></i><i style="display:block;height:8px;border-radius:3px;background:var(--hl);margin-bottom:5px"></i><i style="display:block;height:8px;border-radius:3px;background:var(--hh);width:70%"></i></div><div style="flex:1;background:var(--card)"></div></div>');
+  var r=$('.rg',sc),b=$('.bub',sc),ms=$('.ms',sc),vv=$('.vv',sc);
+  function up(){var p=(r.value-180)/140;r.style.setProperty('--p',p*100+'%');b.style.left=(7+p*136)+'px';b.textContent=r.value;vv.textContent=r.value+' px';ms.style.width=(r.value/3.2)+'px'}
+  r.oninput=up;up();
+},{h:200});
+add('6.3H','Label and button that asks once','REAL','stateful-button','GitHub danger zone, but inline: the button becomes the question',
+'Width animates in 150 ms (lexicon .55 s); then spinner, then a check for 2 s. The spinner is a Rust-stepped arc.',function(sc,x){
+  w63(sc,row('Reset all settings','Puts all 24 settings back. Tabs and history stay.','<span class="bx" style="display:inline-flex;justify-content:flex-end;overflow:hidden;width:110px;transition:width .15s cubic-bezier(0,0,0,1)"><button class="bt dg go" style="width:110px">Reset all...</button></span>'));
+  var bx=$('.bx',sc);
+  function idle(){bx.style.width='110px';bx.innerHTML='<button class="bt dg go" style="width:110px">Reset all...</button>';$('.go',bx).onclick=ask}
+  function ask(){bx.style.width='206px';bx.innerHTML='<span class="fx" style="gap:6px;width:206px;justify-content:flex-end"><span class="mt">Sure?</span><button class="bt no">Cancel</button><button class="bt pr yes" style="background:#e5484d;color:#fff">Reset</button></span>';$('.no',bx).onclick=idle;$('.yes',bx).onclick=busy}
+  function busy(){bx.style.width='34px';bx.innerHTML='<span style="display:grid;place-items:center;width:34px;height:26px"><span class="spin"></span></span>';x.to(function(){bx.innerHTML='<span style="display:grid;place-items:center;width:34px;height:26px;border-radius:6px;background:var(--ok);color:#0e0e10">'+ic('check',14)+'</span>';x.to(idle,2000)},900)}
+  idle();
+},{h:200});
+
+/* =================== 6.4 search =================== */
+function searchPage(sc,ph){sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 40px 0"><div class="fx" style="background:var(--fd);border:1px solid var(--ln);border-radius:8px;padding:6px 10px;position:relative">'+ic('search',14)+'<input class="q" placeholder="'+ph+'" style="flex:1;background:none;border:0;outline:none;color:var(--tx);font:inherit"><span class="cnt mt"></span></div><div class="out scr" style="flex:1;padding:8px 0 20px"></div></div>';return [$('.q',sc),$('.out',sc),$('.cnt',sc)]}
+function match(q){q=q.toLowerCase();return ALL.filter(function(a){return (a.l+' '+a.d+' '+a.k+' '+a.s).toLowerCase().indexOf(q)>=0})}
+add('6.4A','Filter as you type, with highlights and an empty state','REAL','autocomplete + empty-state','Chrome settings search, but the empty case is friendly',
+'Rows hide or show, the match gets a tint. The empty state fades in with a 6 px rise in 150 ms.',function(sc){
+  var e=searchPage(sc,'Search settings'),q=e[0],out=e[1],cnt=e[2];
+  function run(){var v=q.value.trim(),r=v?match(v):ALL;cnt.textContent=v?r.length+' of '+ALL.length:'';
+    if(!r.length){out.innerHTML='<div class="ctr fadein" style="height:auto;padding-top:20px"><div><span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:22px;background:var(--hl);color:var(--ac)">'+ic('search',20)+'</span><p style="margin:8px 0 2px;font-weight:500">No setting called "'+esc(v)+'"</p><p class="mt" style="margin:0 0 8px">Try one of these:</p><span class="fx" style="justify-content:center">'+['theme','sleep','keys','shield'].map(function(c){return '<button class="chip">'+c+'</button>'}).join('')+'</span></div></div>';$$('.chip',out).forEach(function(c){c.onclick=function(){q.value=c.textContent;run()}});return}
+    var by={};r.forEach(function(a){(by[a.s]=by[a.s]||[]).push(a)});
+    out.innerHTML=Object.keys(by).map(function(s){return '<h4 class="sh">'+hi(s,v)+'</h4><div class="cd">'+by[s].map(function(a){return row(hi(a.l,v),a.d?hi(a.d,v):'',ctrl(a.c))}).join('')+'</div>'}).join('')}
+  q.oninput=run;q.value='sleep';run();
+},{h:280});
+add('6.4B','Jump to the setting, the row flashes','REAL','own idea','macOS System Settings: pick a result and it lights up where it lives',
+'The page scrolls to the row and its ground pulses accent once (1.2 s fade).',function(sc){
+  var e=searchPage(sc,'Jump to a setting (try "width" or "memory")'),q=e[0],out=e[1];
+  out.innerHTML=SECS.map(function(s){return '<h4 class="sh">'+s.n+'</h4><div class="cd">'+s.rows.map(function(r){return row(r[0],r[1],ctrl(r[2]),'','data-l="'+r[0]+'"')}).join('')+'</div>'}).join('');
+  var m=document.createElement('div');m.className='menu';m.style.left='40px';m.style.right='40px';m.style.top='46px';sc.firstChild.appendChild(m);var res=[],kb=0;
+  function draw(){m.innerHTML=res.map(function(a,i){return '<div data-i="'+i+'" class="'+(i===kb?'kb':'')+'"><span style="flex:1">'+hi(a.l,q.value.trim())+'</span><span class="mt">'+a.s+'</span></div>'}).join('')||'<div class="mt">No match</div>';m.classList.toggle('on',!!q.value.trim())}
+  function go(a){m.classList.remove('on');q.value='';var r=$('[data-l="'+a.l+'"]',out);if(!r)return;out.scrollTo({top:r.offsetTop-out.offsetTop-30,behavior:RM?'auto':'smooth'});r.classList.remove('flash');void r.offsetWidth;r.classList.add('flash')}
+  q.oninput=function(){res=match(q.value.trim()).filter(function(a){return $('[data-l="'+a.l+'"]',out)}).slice(0,5);kb=0;draw()};
+  q.onkeydown=function(ev){if(ev.key==='ArrowDown'){kb=Math.min(res.length-1,kb+1);draw();ev.preventDefault()}if(ev.key==='ArrowUp'){kb=Math.max(0,kb-1);draw()}if(ev.key==='Enter'&&res[kb])go(res[kb])};
+  m.onclick=function(ev){var d=ev.target.closest('[data-i]');if(d)go(res[+d.dataset.i])};
+},{h:280,long:1});
+add('6.4C','Results you can change right there','REAL','own idea','Spotlight with live controls: no need to visit the page',
+'Each result shows its path and its real control; a change ticks "Saved".',function(sc,x){
+  var e=searchPage(sc,'Search, then change it here'),q=e[0],out=e[1];
+  function run(){var v=q.value.trim(),r=v?match(v):[];out.innerHTML=r.length?'<div class="cd">'+r.map(function(a){return row(hi(a.l,v),'<span>Settings '+ic('chev',10)+' '+a.s+'</span>',ctrl(a.c)+'<span class="sv mt" style="width:44px;opacity:0;transition:opacity .15s">Saved</span>')}).join('')+'</div>':'<p class="mt">Type "dark", "shield" or "terminal".</p>'}
+  out.addEventListener('swc',sv);out.addEventListener('segc',sv);
+  function sv(ev){var s=$('.sv',ev.target.closest('.rw'));if(!s)return;s.style.opacity=1;x.to(function(){s.style.opacity=0},1200)}
+  q.oninput=run;q.value='a';run();q.value='';run();
+},{h:280});
+add('6.4D','Search that understands what you mean','REAL','command-palette','Raycast or a phone assistant: say "dark" and it offers the switch',
+'A small word list maps intents to actions. The top answer is an action card; Enter runs it.',function(sc,x){
+  var A=[[/dark|night/,'Switch to the dark theme','Appearance'],[/light|bright|day/,'Switch to the light theme','Appearance'],[/memory|ram|slow/,'Sleep tabs after 5 min to save memory','Tabs and sleep'],[/clear|delete|wipe/,'Clear browsing data...','Privacy and shield'],[/big|bigger|small|text|font/,'Make the interface text bigger','Appearance'],[/ads?|block/,'Turn ad blocking off for this site','Privacy and shield']];
+  var e=searchPage(sc,'What do you want to change? Try "memory" or "bigger"'),q=e[0],out=e[1];
+  function run(){var v=q.value.trim().toLowerCase();if(!v){out.innerHTML='<p class="mt">Plain words work: dark, memory, bigger, ads, wipe.</p>';return}
+    var hit=A.filter(function(a){return a[0].test(v)})[0],r=match(v).slice(0,4);
+    out.innerHTML=(hit?'<div class="cd fadein act" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-color:var(--ac);margin-bottom:8px;cursor:pointer"><span style="color:var(--ac)">'+ic('spark')+'</span><div style="flex:1"><b style="font-weight:500">'+hit[1]+'</b><div class="mt">'+hit[2]+'</div></div>'+kc('Enter')+'</div>':'')+(r.length?'<div class="cd">'+r.map(function(a){return row(hi(a.l,v),a.s,ctrl(a.c))}).join('')+'</div>':(hit?'':'<p class="mt">No idea yet. Try other words.</p>'));
+    var ac=$('.act',out);if(ac)ac.onclick=function(){doit(hit)}}
+  function doit(h){toast(sc,x,ic('check',14)+' '+h[1].replace('...','')+' done <button class="bt">Undo</button>')}
+  q.oninput=run;q.onkeydown=function(ev){if(ev.key==='Enter'){var v=q.value.trim().toLowerCase(),h=A.filter(function(a){return a[0].test(v)})[0];if(h)doit(h)}};run();
+},{h:280});
+
+/* =================== 6.5 appearance =================== */
+var PAL={dark:{ms:'#131313',mg:'#171717',mp:'#232322',mt:'#dedacf'},light:{ms:'#eceae6',mg:'#f6f5f2',mp:'#ffffff',mt:'#1f1e1b'}};
+function tint(h,l){l=l||0;return {ms:'hsl('+h+',30%,'+(12+l*70)+'%)',mg:'hsl('+h+',28%,'+(15+l*70)+'%)',mp:'hsl('+h+',24%,'+(20+l*72)+'%)',mt:l>.5?'#1f1e1b':'hsl('+h+',30%,88%)'}}
+function mw(p,a,st){p=p||PAL.dark;return '<div class="mw" style="--ms:'+p.ms+';--mg:'+p.mg+';--mp:'+p.mp+';--mt:'+p.mt+';--ma:'+(a||'#fe8f34')+';'+(st||'')+'"><div class="a"><i class="on"></i><i></i><i></i><i></i></div><div class="b"></div><div class="c"><i></i><i></i><i></i></div></div>'}
+function setMw(el,p,a){['ms','mg','mp','mt'].forEach(function(k){el.style.setProperty('--'+k,p[k])});if(a)el.style.setProperty('--ma',a)}
+add('6.5A','Theme as four picture cards','REAL','ios-icon-appearance-switcher','iOS Home Screen appearance: Light, Dark, Auto, Tinted',
+'Colours crossfade in 150 ms (lexicon 0.2 s); the hue row opens by height. Needs the theme plumbing PR first (tokens as in-properties).',function(sc){
+  var C=[['Light',PAL.light],['Dark',PAL.dark],['System',PAL.dark],['Tinted',tint(28)]];
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 18px;gap:8px"><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">'+C.map(function(c,i){return '<div class="tc'+(i===1?' on':'')+'" data-i="'+i+'"><div style="position:relative;width:100%">'+mw(c[1])+(i===2?'<div style="position:absolute;inset:0;clip-path:polygon(0 0,100% 0,0 100%)">'+mw(PAL.light)+'</div>':'')+'</div><span>'+c[0]+'</span></div>'}).join('')+'</div><div class="hue fx" style="overflow:hidden;height:0;transition:height .15s cubic-bezier(0,0,0,1)"><span class="mt" style="width:40px">Hue</span><input class="rg h1" type="range" min="0" max="360" value="28" style="flex:1;background:linear-gradient(90deg,hsl(0,70%,55%),hsl(60,70%,55%),hsl(120,70%,55%),hsl(180,70%,55%),hsl(240,70%,55%),hsl(300,70%,55%),hsl(360,70%,55%))"><span class="mt" style="width:40px;text-align:right">Light</span><input class="rg h2" type="range" min="0" max="100" value="0" style="width:90px"></div><div class="big">'+mw(PAL.dark,null,'height:110px')+'</div></div>';
+  var big=$('.big .mw',sc),hue=$('.hue',sc),h1=$('.h1',sc),h2=$('.h2',sc),cur=1;
+  function ap(){var c=cur===3?tint(h1.value,h2.value/100):C[cur][1];setMw(big,c,cur===3?'hsl('+h1.value+',75%,60%)':'#fe8f34');hue.style.height=cur===3?'30px':'0'}
+  $$('.tc',sc).forEach(function(t){t.onclick=function(){cur=+t.dataset.i;$$('.tc',sc).forEach(function(o){o.classList.toggle('on',o===t)});ap()}});
+  h1.oninput=h2.oninput=function(){var c=tint(h1.value,h2.value/100);setMw($('[data-i="3"] .mw',sc),c);ap()};
+},{h:270});
+add('6.5B','Accent colour with a live preview','REAL','android-material-you-palette','Windows accent colours plus Material You "from your wallpaper"',
+'One accent token feeds every control. "From wallpaper" reads the Windows accent (or the main colour of the wallpaper) once.',function(sc){
+  var S=['#fe8f34','#ff6b6b','#e05fae','#b48cff','#5b9cff','#2ec4d6','#3ecf8e','#e8c547'];
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:14px 18px;gap:12px"><div class="fx" style="gap:10px;flex-wrap:wrap">'+S.map(function(c,i){return '<i class="swt'+(i?'':' on')+'" data-c="'+c+'" style="background:'+c+'"></i>'}).join('')+'<button class="chip wp" style="margin-left:6px">From wallpaper</button><input class="rg cu" type="range" min="0" max="360" value="28" title="Any hue" style="width:110px;background:linear-gradient(90deg,hsl(0,80%,60%),hsl(90,80%,60%),hsl(180,80%,60%),hsl(270,80%,60%),hsl(360,80%,60%))"></div><div class="pv cd" style="padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center"><div class="fx">'+sw(1)+'<span>Block ads</span></div><div>'+seg(['Off','Dim','Blur'],1)+'</div><div class="fx"><button class="bt pr">Save</button><a style="color:var(--ac);text-decoration:underline;cursor:pointer">Learn more</a></div><div class="bar"><i style="width:62%"></i></div><div style="grid-column:1/-1;display:flex;gap:6px"><span style="flex:1;height:26px;border-radius:6px;background:var(--hh);display:flex;align-items:center;padding:0 8px;position:relative"><i style="position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:2px;background:var(--ac)"></i>Active tab</span><input class="in" value="Focused field" style="flex:1;border-color:var(--ac)"></div></div></div>';
+  var pv=$('.pv',sc);
+  function set(c){pv.style.setProperty('--ac',c);pv.style.setProperty('--hl',c+'33');pv.style.setProperty('--ah',c);$$('.swt',sc).forEach(function(s){s.classList.toggle('on',s.dataset.c===c)})}
+  $$('.swt',sc).forEach(function(s){s.onclick=function(){set(s.dataset.c)}});
+  $('.wp',sc).onclick=function(){set('#c9785a')};
+  $('.cu',sc).oninput=function(e){var h=e.target.value,c='hsl('+h+',80%,60%)';pv.style.setProperty('--ac',c);pv.style.setProperty('--hl','hsla('+h+',80%,60%,.2)');pv.style.setProperty('--ah',c);$$('.swt',sc).forEach(function(s){s.classList.remove('on')})};
+},{h:230});
+add('6.5C','Density: compact, comfortable, roomy','REAL','own idea','Gmail density or the Windows 11 "compact view" switch',
+'Row height, gaps and text size animate in 150 ms. In Slint: one Theme length token.',function(sc){
+  var D=[[26,12,2],[32,12.5,3],[40,13.5,5]];
+  sc.innerHTML='<div class="pg" style="padding:14px 18px;gap:18px"><div style="width:180px"><div class="mt" style="margin-bottom:8px">Density</div>'+seg(['Compact','Comfy','Roomy'],1)+'<p class="mt rd" style="margin-top:10px">Rows 32 px</p></div><div class="lst" style="flex:1;background:var(--sd);border-radius:8px;padding:8px;display:flex;flex-direction:column">'+['Inbox, 3 new','Flare Browser on GitHub','Field notes: winter light','Rust 1.99 release notes','YouTube','Weather in Oslo'].map(function(t,i){return '<div style="display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:6px;transition:height .15s,margin .15s,font-size .15s;'+(i===1?'background:var(--hh)':'')+'"><i style="width:14px;height:14px;border-radius:4px;background:'+['#5b9cff','#3ecf8e','#e8722a','#b48cff','#ff4e45','#2ec4d6'][i]+'"></i>'+t+'</div>'}).join('')+'</div></div>';
+  function set(i){var d=D[i];$$('.lst>div',sc).forEach(function(r){r.style.height=d[0]+'px';r.style.marginBottom=d[2]+'px';r.style.fontSize=d[1]+'px'});$('.rd',sc).textContent='Rows '+d[0]+' px'}
+  sc.addEventListener('segc',function(e){set(e.detail)});set(1);
+},{h:230});
+add('6.5D','Text size on a notched slider','RUST','detent-tick-slider','A camera dial: it clicks into place and the notch pops',
+'Lexicon spring: response 0.2 s, damping 0.78 (a little overshoot), notch pops 140 ms. Stepped in Rust per frame. Arrow keys step.',function(sc,x){
+  var V5=[12,13,14,15,16],t=1,pos=1,vel=0,W=300,K=Math.pow(2*Math.PI/.2,2),C=4*Math.PI*.78/.2;
+  sc.innerHTML='<div class="pg" style="flex-direction:column;align-items:center;justify-content:center;gap:16px"><div class="fx" style="gap:14px"><span style="font-size:11px">A</span><div class="trk" tabindex="0" style="position:relative;width:'+W+'px;height:28px;cursor:pointer;outline:none"><i style="position:absolute;left:0;right:0;top:13px;height:2px;background:var(--hh);border-radius:1px"></i>'+V5.map(function(v,i){return '<i class="notch" style="left:'+(i/4*100)+'%"></i>'}).join('')+'<span class="thb" style="position:absolute;top:4px;width:20px;height:20px;margin-left:-10px;border-radius:10px;background:#fff;border:2px solid var(--ac)"></span></div><span style="font-size:18px">A</span></div><p class="pv" style="margin:0;max-width:420px;text-align:center;color:var(--ts)">Sidebar, menus and Settings use this size. 13 px is the default.</p><span class="mt val">13 px</span></div>';
+  var trk=$('.trk',sc),th=$('.thb',sc),pv=$('.pv',sc),vl=$('.val',sc),ns=$$('.notch',sc);
+  function go(i){i=Math.max(0,Math.min(4,i));if(i===t)return;t=i;var n=ns[i];n.classList.remove('pop');void n.offsetWidth;n.classList.add('pop');pv.style.fontSize=V5[i]+'px';vl.textContent=V5[i]+' px';if(RM)pos=t;loop()}
+  function draw(){th.style.left=(pos/4*W)+'px'}
+  var live=false;function loop(){if(live)return;live=true;x.raf(function(dt){var s=dt/1000,a=-K*(pos-t)-C*vel;vel+=a*s;pos+=vel*s;if(Math.abs(pos-t)<.001&&Math.abs(vel)<.01){pos=t;vel=0;draw();live=false;return false}draw()})}
+  trk.onpointerdown=function(e){var r=trk.getBoundingClientRect();go(Math.round((e.clientX-r.left)/W*4));trk.focus()};
+  trk.onkeydown=function(e){if(e.key==='ArrowRight')go(t+1);if(e.key==='ArrowLeft')go(t-1)};
+  draw();
+},{h:200,long:1,rp:'Reset'});
+add('6.5E','Drag the sidebar edge itself','REAL','resizable-split-pane','Arc and VS Code: grab the edge, it lights up, it snaps home',
+'The 2 px edge line lights on hover (100 ms). Snaps to 236 px within 6 px; double-click resets.',function(sc){
+  sc.innerHTML='<div class="pg" style="padding:14px 18px;flex-direction:column;gap:8px"><div class="fx"><b style="font-weight:500">Sidebar width</b><span class="mt rd">236 px</span><span class="mt" style="margin-left:auto">Drag the edge. Double-click to reset.</span></div><div class="win" style="flex:1;display:flex;border:1px solid var(--ln);border-radius:8px;overflow:hidden;position:relative"><div class="sb" style="width:118px;background:var(--sd);padding:8px 6px">'+['Inbox','GitHub','Field notes','YouTube'].map(function(t,i){return '<div style="height:22px;border-radius:5px;padding:0 6px;display:flex;align-items:center;font-size:11.5px;white-space:nowrap;overflow:hidden;'+(i===1?'background:var(--hh)':'')+'">'+t+'</div>'}).join('')+'</div><div class="eg" style="width:9px;margin:0 -4px;position:relative;z-index:2;cursor:ew-resize;display:flex;justify-content:center"><i style="width:2px;height:100%;background:transparent;transition:background-color .1s"></i></div><div style="flex:1;background:var(--card)"></div></div></div>';
+  var sb=$('.sb',sc),eg=$('.eg',sc),ln=$('.eg i',sc),rd=$('.rd',sc);
+  function set(px){px=Math.max(180,Math.min(360,px));if(Math.abs(px-236)<6)px=236;sb.style.width=px/2+'px';rd.textContent=Math.round(px)+' px'}
+  eg.onmouseenter=function(){ln.style.background='var(--ac)'};eg.onmouseleave=function(){if(!eg.dragging)ln.style.background=''};
+  eg.onpointerdown=function(e){eg.dragging=1;eg.setPointerCapture(e.pointerId);var x0=e.clientX,w0=sb.offsetWidth*2;eg.onpointermove=function(ev){set(w0+(ev.clientX-x0)*2)};eg.onpointerup=function(){eg.dragging=0;eg.onpointermove=null;ln.style.background=''}};
+  eg.ondblclick=function(){sb.style.transition='width .15s';set(236);setTimeout(function(){sb.style.transition=''},160)};
+},{h:220});
+add('6.5F','Window material chooser','MICA','glassmorphism (as Mica)','Windows 11 apps: Solid, Mica, Mica Alt, Acrylic',
+'The mock blurs a wallpaper to imitate DWM. Real: DWMWA_SYSTEMBACKDROP_TYPE 2, 4 or 3 behind the sidebar and top row only; the page stays opaque; it goes flat when the window is not in front. 1 to 2 day spike first.',function(sc){
+  var M=[['Solid',0,1],['Mica',22,.82],['Mica Alt',22,.7],['Acrylic',14,.5]],WP='radial-gradient(50% 70% at 25% 30%,#e8722a,transparent),radial-gradient(50% 70% at 80% 70%,#3b6fd8,transparent),radial-gradient(40% 50% at 70% 10%,#b44fd0,transparent),#20232c';
+  function mat(m,h){return '<div style="position:relative;height:'+h+'px;border-radius:6px;overflow:hidden"><i style="position:absolute;inset:-30px;background:'+WP+';filter:blur('+m[1]+'px)"></i><i class="tn" style="position:absolute;inset:0;background:color-mix(in srgb,var(--sd) '+(m[2]*100)+'%,transparent);transition:background-color .15s"></i><i style="position:absolute;left:30%;right:4px;top:14px;bottom:4px;border-radius:4px;background:var(--card)"></i></div>'}
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 18px;gap:8px"><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">'+M.map(function(m,i){return '<div class="tc'+(i===2?' on':'')+'" data-i="'+i+'" style="align-items:stretch">'+mat(m,56)+'<span style="text-align:center">'+m[0]+'</span></div>'}).join('')+'</div><div class="big" style="flex:1"></div><div class="fx">'+sw(0)+'<span class="mt">Show the window as not in front (Mica falls back to flat)</span></div></div>';
+  var big=$('.big',sc),cur=2,ina=false;
+  function draw(){var m=ina?['',0,1]:M[cur];big.innerHTML=mat(m,96)}
+  $$('.tc',sc).forEach(function(t){t.onclick=function(){cur=+t.dataset.i;$$('.tc',sc).forEach(function(o){o.classList.toggle('on',o===t)});draw()}});
+  sc.addEventListener('swc',function(e){ina=e.detail;draw()});draw();
+},{h:270});
+add('6.5G','New tab background chooser','RUST','aurora-background + dot-grid-shockwave','Edge and Opera new tab pages, but quiet',
+'None, dots, gradient and picture are REAL (still drawing). Aurora moves slowly (18 s loop): Rust-stepped colours, and it NEEDS OK. It never draws over a web page.',function(sc){
+  var B=[['None','background:var(--g)'],['Aurora','','aur'],['Dots','','dtg'],['Gradient','background:linear-gradient(160deg,color-mix(in srgb,var(--ac) 30%,var(--g)),var(--g) 70%)'],['Picture','background:linear-gradient(#0000,#0008),radial-gradient(80% 50% at 50% 110%,#1f3b2a,transparent),radial-gradient(60% 40% at 30% 100%,#2c5a3a,transparent),linear-gradient(#f0a868,#a85a6a 45%,#3a3050)']];
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 18px;gap:8px"><div class="fx" style="gap:6px">'+B.map(function(b,i){return '<div class="tc'+(i===1?' on':'')+' '+(b[2]||'')+'" data-i="'+i+'" style="width:84px;height:46px;justify-content:flex-end;'+b[1]+';border:1px solid var(--ln)"><span style="font-size:11px;background:var(--mn);padding:0 5px;border-radius:4px">'+b[0]+'</span></div>'}).join('')+'<div class="tc" style="width:46px;height:46px;justify-content:center;border:1px dashed var(--hh)" title="Your own picture">'+ic('plus')+'</div></div><div class="ntp aur" style="flex:1;color:#f3f0ea"><div style="text-align:center"><div style="font:300 34px/1 \'Segoe UI Variable Display\',\'Segoe UI\'">21:40</div><div class="fx" style="margin-top:10px;width:300px;background:var(--mn);border:1px solid var(--hh);border-radius:18px;padding:7px 12px;color:var(--dm)">'+ic('search',14)+'Search or type an address</div></div></div></div>';
+  var n=$('.ntp',sc);$$('.tc[data-i]',sc).forEach(function(t){t.onclick=function(){var b=B[+t.dataset.i];$$('.tc',sc).forEach(function(o){o.classList.toggle('on',o===t)});n.className='ntp '+(b[2]||'');n.style.cssText='flex:1;'+b[1]+(/1|4/.test(t.dataset.i)?';color:#f3f0ea':'')}});
+},{h:270,long:1});
+add('6.5H','Animation level: Off, Reduced, Full, Rich','REAL','own idea','iOS Reduce Motion, plus a "Rich" level for those who want it',
+'Default follows Windows "Animation effects". Full = today 150 ms. Reduced = fades only. Rich = 240 ms with overshoot and NEEDS OK.',function(sc,x){
+  var L=[['none','',0],['opacity','',150],['transform','cubic-bezier(0,0,0,1)',150],['transform','cubic-bezier(.3,1.35,.5,1)',240]],cur=2,at=0;
+  sc.innerHTML='<div class="pg" style="padding:14px 18px;gap:18px"><div style="width:230px"><div class="mt" style="margin-bottom:8px">Animations</div>'+seg(['Off','Reduced','Full','Rich'],2)+'<p class="mt dsc" style="margin-top:10px"></p><button class="bt pl">Play</button></div><div style="flex:1;position:relative;background:var(--sd);border-radius:8px;padding:8px"><i class="pl2" style="position:absolute;left:8px;right:8px;top:8px;height:28px;border-radius:6px;background:var(--hh)"></i>'+['Inbox','GitHub','Field notes','YouTube','Weather'].map(function(t){return '<div style="position:relative;height:28px;margin-bottom:2px;padding:0 10px;display:flex;align-items:center">'+t+'</div>'}).join('')+'</div></div>';
+  var p=$('.pl2',sc),D=['Nothing moves. Changes are instant.','No sliding, only soft fades.','Slides in 150 ms, the current cap.','Slides in 240 ms with a little bounce.'];
+  function play(){at=(at+1+Math.floor(Math.random()*3))%5;var l=L[cur],y=at*30;
+    if(cur===1){p.style.transition='opacity .075s';p.style.opacity=0;x.to(function(){p.style.transition='none';p.style.transform='translateY('+y+'px)';void p.offsetWidth;p.style.transition='opacity .075s';p.style.opacity=1},75);return}
+    p.style.opacity=1;p.style.transition=cur?'transform '+l[2]+'ms '+l[1]:'none';p.style.transform='translateY('+y+'px)'}
+  function set(i){cur=i;$('.dsc',sc).textContent=D[i]}
+  sc.addEventListener('segc',function(e){set(e.detail);play()});$('.pl',sc).onclick=play;set(2);
+},{h:220,long:1});
+add('6.5I','Theme switch that spreads as a circle','STRETCH','theme-toggle-reveal','Telegram and the Vercel docs: the new theme pours out of the button',
+'Needs a circle mask over the whole window, which the software renderer cannot clip. Could be faked by a Rust pixel blend of two frame pictures. 680 ms. The plain fallback is a REAL 150 ms crossfade.',function(sc){
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 18px;gap:8px"><div class="fx"><button class="bt go">'+ic('sun',14)+' Circle reveal</button><button class="bt fd">Plain crossfade (REAL)</button><span class="mt">Click again mid-way: it reverses.</span></div><div style="position:relative;flex:1"><div style="position:absolute;inset:0">'+mw(PAL.dark,null,'height:100%')+'</div><div class="lt" style="position:absolute;inset:0;clip-path:circle(0% at 96% 6%);transition:clip-path .68s cubic-bezier(.45,0,.2,1),opacity .15s">'+mw(PAL.light,'#e8761c','height:100%')+'</div></div></div>';
+  var lt=$('.lt',sc),on=false,go=$('.go',sc);
+  go.onclick=function(){on=!on;lt.style.opacity=1;lt.style.clipPath='circle('+(on?'150%':'0%')+' at 96% 6%)';go.innerHTML=ic(on?'moon':'sun',14)+' Circle reveal'};
+  $('.fd',sc).onclick=function(){on=!on;lt.style.transition='opacity .15s';lt.style.clipPath='circle(150% at 96% 6%)';lt.style.opacity=on?1:0;setTimeout(function(){lt.style.transition=''},200)};
+},{h:250,long:1});
+
+/* =================== 6.6 keys =================== */
+var KEYS=[['Tabs','New tab','Ctrl+T'],['Tabs','Close tab','Ctrl+W'],['Tabs','Reopen closed tab','Ctrl+Shift+T'],['Tabs','Next tab','Ctrl+Tab'],['Page','Find in page','Ctrl+F'],['Page','Reload','F5'],['Flare','Centered search bar','Ctrl+L'],['Flare','Terminal','Ctrl+`'],['Flare','Quick message','Ctrl+Space'],['Flare','Downloads','Ctrl+J']];
+function chord(e){var a=[];if(e.ctrlKey)a.push('Ctrl');if(e.altKey)a.push('Alt');if(e.shiftKey)a.push('Shift');var k=e.key;if(['Control','Alt','Shift','Meta'].indexOf(k)>=0)return {live:a,done:false};a.push(k===' '?'Space':k.length===1?k.toUpperCase():k);return {live:a,done:true,s:a.join('+')}}
+function recorder(onLive,onDone,onEsc){document.body.dataset.rec=1;function kd(e){e.preventDefault();e.stopPropagation();if(e.key==='Escape'){stop();onEsc();return}var c=chord(e);onLive(c.live);if(c.done)onDone(c.s)}function stop(){delete document.body.dataset.rec;document.removeEventListener('keydown',kd,true)}document.addEventListener('keydown',kd,true);return stop}
+add('6.6A','Shortcut list with keycaps','REAL','keyboard-key-hint','macOS Keyboard Shortcuts, but readable at a glance',
+'Plain keycaps (a 2 px bottom border fakes depth). "Change" fades in on hover in 100 ms.',function(sc){
+  var g={};KEYS.forEach(function(k){(g[k[0]]=g[k[0]]||[]).push(k)});
+  sc.innerHTML='<div class="pg scr" style="display:block;padding:4px 50px 12px"><style>.k6a .rw .ed{opacity:0;transition:opacity .1s}.k6a .rw:hover .ed{opacity:1}.k6a .rw{min-height:34px;padding:4px 12px}</style><div class="k6a">'+Object.keys(g).map(function(s){return '<h4 class="sh">'+s+'</h4><div class="cd">'+g[s].map(function(k){return row(k[1],'','<button class="bt ed" style="padding:1px 8px">Change</button>'+kc(k[2]))}).join('')+'</div>'}).join('')+'</div></div>';
+},{h:270});
+add('6.6B','Record a chord, then sort out a clash','REAL','keycap-press-with-synthesized-click','A game key-binding screen that offers to swap',
+'Ring pulses while it listens (loop, so it NEEDS OK). A clash shows inline: Swap them, Use anyway, Cancel. Swapped rows flash.',function(sc,x){
+  var K=KEYS.slice(5).map(function(k){return k.slice()}),stop=null;x.off(function(){if(stop)stop()});
+  function draw(){sc.innerHTML='<div class="pg scr" style="display:block;padding:12px 50px"><div class="cd">'+K.map(function(k,i){return row(k[1],'','<button class="capb" data-i="'+i+'" style="border:0;background:none;padding:2px;cursor:pointer;border-radius:6px">'+kc(k[2])+'</button>','','data-r="'+i+'"')+'<div class="cf" data-c="'+i+'"></div>'}).join('')+'</div><p class="mt" style="margin:8px 2px">Click a keycap, then press keys. Try Ctrl+J on Terminal.</p></div>';
+    $$('.capb',sc).forEach(function(b){b.onclick=function(){rec(+b.dataset.i,b)}})}
+  function fl(i){var r=$('[data-r="'+i+'"]',sc);if(r){r.classList.remove('flash');void r.offsetWidth;r.classList.add('flash')}}
+  function rec(i,b){if(stop)stop();b.classList.add('rec');b.innerHTML='<span class="mt" style="padding:0 8px">Press keys</span>';
+    stop=recorder(function(l){if(l.length)b.innerHTML=kc(l.join('+'))},function(s){var j=-1;K.forEach(function(k,n){if(k[2]===s&&n!==i)j=n});var t=KEYS.filter(function(k){return k[2]===s&&K.every(function(q){return q[1]!==k[1]})})[0];
+      if(j<0&&!t){if(s.indexOf('+')<0&&!/^F\d+$/.test(s))return;stop();stop=null;K[i][2]=s;draw();fl(i);return}
+      stop();stop=null;b.classList.remove('rec');var who=j>=0?K[j][1]:t[1],cf=$('[data-c="'+i+'"]',sc);
+      cf.innerHTML='<div class="fadein fx" style="margin:0 10px 8px;padding:8px 10px;border-radius:6px;background:#ff6b6b1a;border:1px solid #ff6b6b55;flex-wrap:wrap">'+ic('warn',14)+'<span style="flex:1">'+kc(s)+' already opens <b>'+who+'</b>.</span>'+(j>=0?'<button class="bt pr sw2">Swap them</button>':'')+'<button class="bt any">Use anyway</button><button class="bt cn">Cancel</button></div>';
+      if(j>=0)$('.sw2',cf).onclick=function(){var o=K[i][2];K[i][2]=s;K[j][2]=o;draw();fl(i);fl(j)};
+      $('.any',cf).onclick=function(){K[i][2]=s;if(j>=0)K[j][2]='None';draw();fl(i)};$('.cn',cf).onclick=draw},function(){stop=null;draw()})}
+  draw();
+},{h:270,long:1});
+add('6.6C','Search keys, see what you changed','REAL','own idea','VS Code keybindings: dots on changed rows, reset one or all',
+'Type an action or a key ("ctrl t"). Changed rows get an accent dot and "was" text. Reset flashes the row.',function(sc){
+  var K=KEYS.map(function(k){return {s:k[0],n:k[1],k:k[2],d:k[2]}});K[7].k='Alt+T';K[8].k='Ctrl+Shift+Space';
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:10px 40px 0"><div class="fx"><input class="in q" placeholder="Search by action or key" style="flex:1"><button class="bt ra"></button></div><div class="out scr" style="flex:1;padding:8px 0"></div></div>';
+  var q=$('.q',sc),out=$('.out',sc),ra=$('.ra',sc);
+  function draw(){var v=q.value.trim().toLowerCase().replace(/\s+/g,'+'),n=K.filter(function(k){return k.k!==k.d}).length;ra.textContent='Reset all ('+n+')';ra.disabled=!n;ra.style.opacity=n?1:.4;
+    var r=K.filter(function(k){return !v||(k.n+' '+k.s).toLowerCase().indexOf(q.value.trim().toLowerCase())>=0||k.k.toLowerCase().indexOf(v)>=0});
+    out.innerHTML=r.length?'<div class="cd">'+r.map(function(k){var ch=k.k!==k.d;return row((ch?'<i style="display:inline-block;width:6px;height:6px;border-radius:3px;background:var(--ac);margin-right:6px;vertical-align:middle"></i>':'')+k.n,ch?'was '+k.d:k.s,(ch?'<button class="bt rs" title="Reset" data-n="'+k.n+'" style="padding:2px 6px">'+ic('undo',13)+'</button>':'')+kc(k.k),'','data-k="'+k.n+'"')}).join('')+'</div>':'<p class="mt">No key does that yet.</p>';
+    $$('.rs',out).forEach(function(b){b.onclick=function(){K.forEach(function(k){if(k.n===b.dataset.n)k.k=k.d});draw();var e=$('[data-k="'+b.dataset.n+'"]',out);if(e)e.classList.add('flash')}})}
+  q.oninput=draw;ra.onclick=function(){K.forEach(function(k){k.k=k.d});draw()};draw();
+},{h:270,long:1});
+add('6.6D','A keyboard map','REAL','own idea','Vivaldi and Blender keymap views: see which keys are free',
+'Pick modifiers; bound keys light up. Click the scene and press real keys too (your browser keeps Ctrl+T and Ctrl+W). Plain rects and text.',function(sc){
+  var R=[['`','1','2','3','4','5','6','7','8','9','0'],['Tab','Q','W','E','R','T','Y','U','I','O','P'],['A','S','D','F','G','H','J','K','L'],['Z','X','C','V','B','N','M'],['Space']],mods={Ctrl:1,Shift:0,Alt:0};
+  sc.innerHTML='<div class="pg" tabindex="0" style="flex-direction:column;align-items:center;padding:10px;gap:8px;outline:none"><div class="fx md">'+['Ctrl','Shift','Alt'].map(function(m){return '<button class="chip'+(mods[m]?' on':'')+'" data-m="'+m+'">'+m+'</button>'}).join('')+'</div><div class="kb">'+R.map(function(r,i){return '<div style="display:flex;gap:3px;margin:0 0 3px '+[0,0,14,28,0][i]+'px;justify-content:'+(i===4?'center':'flex-start')+'">'+r.map(function(k){return '<span class="ky" data-k="'+(k==='`'?'`':k)+'" style="width:'+(k==='Space'?200:k==='Tab'?44:32)+'px;height:30px;border-radius:5px;display:grid;place-items:center;font-size:11px;border:1px solid var(--ln);border-bottom-width:2px;background:var(--fd);cursor:pointer;transition:background-color .1s,color .1s">'+(k==='`'?BT:k)+'</span>'}).join('')+'</div>'}).join('')+'</div><div class="mt inf" style="height:18px"></div></div>';
+  function cur(k){var a=[];['Ctrl','Alt','Shift'].forEach(function(m){if(mods[m])a.push(m)});a.push(k);return a.join('+')}
+  function find(k){var c=cur(k);return KEYS.filter(function(b){return b[2]===c})[0]}
+  function draw(){$$('.ky',sc).forEach(function(e){var b=find(e.dataset.k);e.style.background=b?'var(--hl)':'';e.style.borderColor=b?'var(--ac)':'';e.title=b?b[1]:'Free'})}
+  $$('.md .chip',sc).forEach(function(c){c.onclick=function(){mods[c.dataset.m]=!mods[c.dataset.m];c.classList.toggle('on');draw()}});
+  $$('.ky',sc).forEach(function(e){e.onmouseenter=e.onclick=function(){var b=find(e.dataset.k);$('.inf',sc).innerHTML=b?kc(cur(e.dataset.k))+' '+b[1]:cur(e.dataset.k).replace('`','&#96;')+' is free'}});
+  sc.firstChild.onkeydown=function(e){e.preventDefault();e.stopPropagation();mods.Ctrl=e.ctrlKey;mods.Shift=e.shiftKey;mods.Alt=e.altKey;$$('.md .chip',sc).forEach(function(c){c.classList.toggle('on',!!mods[c.dataset.m])});draw();var k=e.key===' '?'Space':e.key.length===1?e.key.toUpperCase():e.key;var el=$$('.ky',sc).filter(function(q){return q.dataset.k===k})[0];if(el){el.classList.add('dn');el.style.transform='translateY(2px)';setTimeout(function(){el.style.transform=''},120);el.onclick()}};
+  draw();
+},{h:270});
+
+/* =================== 6.7 privacy =================== */
+function odo(el,n){var s=fmt(n);if(el.dataset.len!=s.length){el.dataset.len=s.length;el.innerHTML=s.split('').map(function(c){return /\d/.test(c)?'<span class="od"><span>'+'0123456789'.split('').map(function(d){return '<i>'+d+'</i>'}).join('')+'</span></span>':'<span>'+c+'</span>'}).join('');void el.offsetWidth}
+  var ds=$$('.od>span',el),j=0;s.split('').forEach(function(c){if(/\d/.test(c))ds[j++].style.transform='translateY(-'+(+c*1.15)+'em)'})}
+add('6.7A','Shield counters that roll','RUST','odometer-number + count-up-number','A car trip computer: calm digits that roll, never flicker',
+'Each digit rolls in its own clipped cell (spring k 150, damping 24, about 350 ms). The cells are a Slint clip; the spring is Rust.',function(sc,x){
+  var v=[1284,3902,212];
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:16px 20px;gap:14px"><div class="fx"><span style="color:var(--ok)">'+ic('shield',22)+'</span><div style="flex:1"><b style="font-weight:600">The shield is on</b><div class="mt">Counts for this week, on this PC only</div></div><button class="bt pr ld">Load a busy page</button></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">'+['Ads blocked','Trackers stopped','MB not downloaded'].map(function(t){return '<div class="cd" style="padding:12px"><div class="n" style="font:600 26px/1.15 \'Segoe UI Variable Display\',\'Segoe UI\';font-variant-numeric:tabular-nums"></div><div class="mt">'+t+'</div></div>'}).join('')+'</div><div class="mt">Top blocked today: doubleclick.net 212, googletagmanager.com 140, facebook.net 96</div></div>';
+  var ns=$$('.n',sc);ns.forEach(function(e,i){odo(e,v[i])});
+  $('.ld',sc).onclick=function(){v[0]+=7+Math.floor(Math.random()*30);v[1]+=12+Math.floor(Math.random()*60);v[2]+=1+Math.floor(Math.random()*4);ns.forEach(function(e,i){odo(e,v[i])})};
+},{h:230,long:1});
+add('6.7B','Clear data, hold to confirm','RUST','hold-to-confirm-button + checkbox','A game "hold to delete save": no extra dialog, the fill explains it',
+'Hold 1 s (lexicon value), let go and it drains 3 times faster. Space and Enter hold too. The hold timer is Rust. Ticks draw in 150 ms (lexicon 350 ms).',function(sc,x){
+  var I2=[['History','18,204 pages',180],['Cookies and site data','312 sites, signs you out',140],['Cached files','486 MB',486],['Download list','42 entries, files stay',1]],F=[.02,.15,1];
+  sc.innerHTML='<div class="pg" style="align-items:center;justify-content:center;background:#0006"><div class="cd dlg" style="width:400px;background:var(--mn);padding:14px 0 12px"><div style="padding:0 14px 8px" class="fx"><b style="flex:1;font-weight:600;font-size:14px">Clear browsing data</b>'+seg(['Last hour','Today','All time'],2)+'</div>'+I2.map(function(r,i){return '<label class="cb"><input type="checkbox"'+(i<3?' checked':'')+'><span class="bx"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span style="flex:1">'+r[0]+'</span><span class="mt">'+r[1]+'</span></label>'}).join('')+'<div class="fx" style="padding:10px 14px 0"><span class="mt tot" style="flex:1"></span><button class="hold"><i></i><span>Hold to clear</span></button></div></div></div>';
+  var tot=$('.tot',sc),f=2,hb=$('.hold',sc),fill=$('.hold i',sc),p=0,held=false,run=false;
+  function sum(){var mb=0;$$('.cb input',sc).forEach(function(c,i){if(c.checked)mb+=I2[i][2]});tot.textContent='Frees about '+Math.round(mb*F[f])+' MB'}
+  sc.addEventListener('change',sum);sc.addEventListener('segc',function(e){f=e.detail;sum()});sum();
+  function loop(){if(run)return;run=true;x.raf(function(dt){p=held?Math.min(1,p+dt/1000):Math.max(0,p-dt*3/1000);fill.style.width=p*100+'%';if(p>=1&&held){held=false;run=false;done();return false}if(!held&&p<=0){run=false;return false}})}
+  function done(){$('.dlg',sc).innerHTML='<div class="ctr fadein" style="height:180px"><div><span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:22px;background:var(--ok);color:#0e0e10">'+ic('check',22)+'</span><p style="margin:10px 0 0;font-weight:500">'+tot.textContent.replace('Frees about','Cleared')+'</p><p class="mt" style="margin:2px 0 0">Open tabs were not touched.</p></div></div>'}
+  hb.onpointerdown=function(){held=true;loop()};hb.onpointerup=hb.onpointerleave=function(){held=false};
+  hb.onkeydown=function(e){if((e.key===' '||e.key==='Enter')&&!e.repeat){e.preventDefault();held=true;loop()}};hb.onkeyup=function(){held=false};
+},{h:270,long:1});
+add('6.7C','Site exceptions with undo','REAL','animated-list','Firefox exceptions, with a Gmail-style undo',
+'Rows open and close by height in 150 ms. Removing gives 5 s to undo.',function(sc,x){
+  var S=[['youtube.com','Ads allowed','#ff4e45'],['github.com','Shield off','#8d8a83'],['dnb.no','Ads allowed','#0e6b5e']],last=null;
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 40px 0"><div class="fx" style="margin-bottom:8px"><input class="in ad" placeholder="Add a site, for example nrk.no" style="flex:1"><button class="bt pr ab">Add</button></div><div class="cd lst"></div></div>';
+  var lst=$('.lst',sc);
+  function rw(s,anim){var d=document.createElement('div');d.style.cssText='overflow:hidden;transition:height .15s cubic-bezier(0,0,0,1);'+(anim?'height:0':'');d.innerHTML=row('<span class="fx"><i style="width:16px;height:16px;border-radius:4px;background:'+s[2]+';color:#fff;font:700 10px/16px Segoe UI;text-align:center;font-style:normal">'+s[0][0].toUpperCase()+'</i>'+s[0]+'</span>',s[1],'<button class="bt rm" title="Remove" style="padding:3px 6px">'+ic('x',13)+'</button>');d._s=s;
+    $('.rm',d).onclick=function(){d.style.height=d.offsetHeight+'px';void d.offsetHeight;d.style.height='0px';last={s:s,next:d.nextSibling};x.to(function(){d.remove()},160);toast(sc,x,'Removed '+s[0]+' <button class="bt un">Undo</button>',5000);$('.un',sc).onclick=function(){if(!last)return;var n=rw(last.s,1);lst.insertBefore(n,last.next&&last.next.parentNode?last.next:null);open(n);last=null;$('.toast',sc).classList.remove('on')}};return d}
+  function open(d){void d.offsetHeight;d.style.height=d.scrollHeight+'px';x.to(function(){d.style.height=''},160)}
+  S.forEach(function(s){lst.appendChild(rw(s))});
+  function addIt(){var v=$('.ad',sc).value.trim().replace(/^https?:\/\//,'').split('/')[0];if(!v)return;var d=rw([v,'Ads allowed','#5b9cff'],1);lst.insertBefore(d,lst.firstChild);open(d);$('.ad',sc).value=''}
+  $('.ab',sc).onclick=addIt;$('.ad',sc).onkeydown=function(e){if(e.key==='Enter')addIt()};
+},{h:250});
+add('6.7D','Filter lists: updating and failing','REAL','own idea','uBlock Origin\'s list page, made calm',
+'Each row shows a spinner while it fetches; one fails and keeps yesterday\'s copy, with Retry. No modal. The spinner is a Rust-stepped arc.',function(sc,x){
+  var L=[['EasyList','72,431 rules'],['EasyPrivacy','31,207 rules'],['uBlock filters','9,882 rules'],['Fanboy annoyances','41,560 rules']];
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 40px"><div class="fx" style="margin-bottom:8px"><b style="flex:1;font-weight:500">Filter lists</b><span class="mt up">Updated 3 h ago</span><button class="bt go">'+ic('refresh',13)+' Update now</button></div><div class="cd">'+L.map(function(l,i){return row(l[0],'<span class="st">'+l[1]+', updated 3 h ago</span>','<span class="sp" style="width:16px"></span>'+sw(i<3))}).join('')+'</div></div>';
+  var rows=$$('.cd>.rw',sc);
+  function fetchRow(i,fail){var r=rows[i],sp=$('.sp',r),st=$('.st',r);sp.innerHTML='<span class="spin"></span>';st.textContent='Fetching...';st.className='st';
+    x.to(function(){sp.innerHTML='';if(fail){st.innerHTML='<span class="bad">'+ic('warn',12)+' Could not fetch. Using yesterday\'s copy.</span> <button class="bt rt" style="padding:0 8px">Retry</button>';$('.rt',r).onclick=function(){fetchRow(i,false)}}else{st.textContent=L[i][1]+', updated just now';sp.innerHTML='<span style="color:var(--ok)">'+ic('check',14)+'</span>';x.to(function(){sp.innerHTML=''},1500)}},700+i*350)}
+  $('.go',sc).onclick=function(){rows.forEach(function(r,i){fetchRow(i,i===3)});x.to(function(){$('.up',sc).textContent='Updated just now'},2000)};
+},{h:250});
+
+/* =================== 6.8 extensions =================== */
+var EXT=[['Bitwarden','Password manager','#175ddc','B'],['Dark Reader','Dark pages everywhere','#3b3b3b','D'],['SponsorBlock','Skips sponsor segments','#e5484d','S'],['Raindrop.io','Bookmark manager','#2c8be8','R']];
+function extCard(e,on){return '<div class="cd ex" style="padding:10px;display:flex;flex-direction:column;gap:8px;transition:opacity .15s;opacity:'+(on?1:.55)+'"><div class="fx"><i style="width:28px;height:28px;border-radius:7px;background:'+e[2]+';color:#fff;font:700 13px/28px Segoe UI;text-align:center;font-style:normal">'+e[3]+'</i><div style="flex:1;min-width:0"><b style="font-weight:500">'+e[0]+'</b><div class="mt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+e[1]+'</div></div></div><div class="fx"><button class="bt pn" title="Show in toolbar" style="padding:3px 6px">'+ic('pin',13)+'</button><button class="bt" style="padding:3px 8px">Details</button><span style="flex:1"></span>'+sw(on)+'</div></div>'}
+add('6.8A','Extension cards with toggles','REAL','own idea','Chrome\'s extension page, tidier, with a pin button',
+'An off extension dims to 55 % in 150 ms. Pin lights accent. Plain drawing.',function(sc){
+  sc.innerHTML='<div class="pg scr" style="display:block;padding:12px 20px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'+EXT.map(function(e,i){return extCard(e,i!==1)}).join('')+'</div></div>';
+  sc.addEventListener('swc',function(e){e.target.closest('.ex').style.opacity=e.detail?1:.55});
+  $$('.pn',sc).forEach(function(b,i){if(!i)b.style.color='var(--ac)';b.onclick=function(){b.style.color=b.style.color?'':'var(--ac)'}});
+},{h:250});
+add('6.8B','Update banner, with a new permission','REAL','own idea','Android app updates that need a new permission',
+'The banner opens by height (150 ms). A plain "updated" note goes away on its own.',function(sc,x){
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 20px;gap:8px"><div class="b1" style="overflow:hidden;height:0;transition:height .15s cubic-bezier(0,0,0,1)"><div class="cd" style="padding:10px 12px;border-color:var(--ac);background:var(--hl)"><div class="fx" style="align-items:flex-start">'+ic('warn',16)+'<div style="flex:1"><b style="font-weight:500">Bitwarden 2026.12.0 wants a new permission</b><div class="mt" style="color:var(--ts)">Read and change data on all sites. It is turned off until you choose.</div></div></div><div class="fx" style="justify-content:flex-end;margin-top:8px"><button class="bt x1">Keep it off</button><button class="bt pr x2">Allow</button></div></div></div><div class="b2 mt fx" style="opacity:0;transition:opacity .15s">'+ic('check',13)+' 2 other extensions updated in the background</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'+extCard(EXT[0],0)+extCard(EXT[2],1)+'</div></div>';
+  var b1=$('.b1',sc),b2=$('.b2',sc);
+  x.to(function(){b1.style.height=b1.scrollHeight+'px';b2.style.opacity=1},300);x.to(function(){b2.style.opacity=0},5000);
+  function close(on){b1.style.height='0';if(on){var s=$('.ex .sw',sc);s.click();s.closest('.ex').style.opacity=1}}
+  $('.x1',sc).onclick=function(){close(0)};$('.x2',sc).onclick=function(){close(1)};
+},{h:250,rp:'Replay'});
+add('6.8C','Install from a link, step by step','REAL','stateful-button','Installing an app on a phone: one button tells the whole story',
+'The button narrows to a spinner and names each stage; the new card opens by height. 150 ms (lexicon .55 s). The spinner is a Rust-stepped arc.',function(sc,x){
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 20px;gap:10px"><div class="fx"><input class="in u" value="chromewebstore.google.com/detail/sponsorblock/mnjggcdmjo" style="flex:1"><span class="bx" style="display:inline-flex;justify-content:center;width:84px;transition:width .15s cubic-bezier(0,0,0,1)"><button class="bt pr go" style="width:100%">Add</button></span></div><div class="stg mt" style="height:16px"></div><div class="lst" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'+extCard(EXT[0],1)+'</div></div>';
+  var bx=$('.bx',sc),stg=$('.stg',sc),lst=$('.lst',sc),busy=false;
+  $('.go',sc).onclick=function(){if(busy)return;busy=true;bx.style.width='30px';bx.innerHTML='<span class="spin" style="margin:6px"></span>';var S=['Fetching from the Chrome Web Store...','Checking the CRX3 signature...','Unpacking...'];
+    S.forEach(function(s,i){x.to(function(){stg.textContent=s},i*600)});
+    x.to(function(){stg.innerHTML='SponsorBlock can: <b style="color:var(--tx)">read and change data on youtube.com</b> <button class="bt ok2" style="margin-left:6px">Add extension</button> <button class="bt no2">Cancel</button>';bx.style.width='84px';bx.innerHTML='<button class="bt pr go" style="width:100%;opacity:.4" disabled>Add</button>';
+      $('.ok2',sc).onclick=function(){stg.innerHTML='<span style="color:var(--ok)">'+ic('check',12)+' SponsorBlock added</span>';var d=document.createElement('div');d.className='fadein';d.innerHTML=extCard(EXT[2],1);lst.insertBefore(d,lst.firstChild)};$('.no2',sc).onclick=function(){stg.textContent='Cancelled. Nothing was installed.'}},1800);
+  };
+},{h:250});
+add('6.8D','Empty, broken and waiting states','REAL','empty-state','A friendly empty shelf and an honest error',
+'Three states you will hit: nothing installed, a bad package, an update that needs a reload. Fades in with a 4 px rise.',function(sc){
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:10px 20px;gap:8px"><div>'+seg(['Empty','Broken','Needs reload'],0)+'</div><div class="bd" style="flex:1"></div></div>';
+  var bd=$('.bd',sc),H=['<div class="ctr fadein"><div><span style="display:inline-grid;place-items:center;width:52px;height:52px;border-radius:14px;background:var(--hl);color:var(--ac)">'+ic('puzzle',26)+'</span><p style="margin:10px 0 2px;font-weight:500">No extensions yet</p><p class="mt" style="margin:0 0 10px">Chrome extensions work here. Bitwarden is a good start.</p><button class="bt pr">Open the Chrome Web Store</button></div></div>',
+  '<div class="cd fadein" style="padding:12px;border-color:#ff6b6b88"><div class="fx" style="align-items:flex-start"><span class="bad">'+ic('warn',18)+'</span><div style="flex:1"><b style="font-weight:500">Raindrop.io could not be installed</b><div class="mt">The signature check failed. The file may be damaged or changed. Nothing was installed.</div></div></div><div class="fx" style="justify-content:flex-end;margin-top:10px"><button class="bt">Remove</button><button class="bt pr">Try again</button></div></div>',
+  '<div class="cd fadein" style="padding:12px"><div class="fx"><i style="width:28px;height:28px;border-radius:7px;background:#e5484d;color:#fff;font:700 13px/28px Segoe UI;text-align:center;font-style:normal">S</i><div style="flex:1"><b style="font-weight:500">SponsorBlock updated</b><div class="mt">Reload it to finish. Its pages reload too.</div></div><button class="bt pr">Reload</button></div></div>'];
+  sc.addEventListener('segc',function(e){bd.innerHTML=H[e.detail]});bd.innerHTML=H[0];
+},{h:250});
+
+/* =================== 6.9 about =================== */
+add('6.9A','Logo that draws itself','RUST','animated-checkmark (path draw)','The macOS About box with a small flourish',
+'The flame outline draws in 600 ms, then the fill fades in 150 ms. A path that grows is Rust-stepped (Slint has no stroke-dashoffset).',function(sc){
+  sc.innerHTML='<div class="pg ctr"><div><svg viewBox="0 0 24 24" class="lg" style="width:74px;height:74px;overflow:visible"><defs><linearGradient id="fg6" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#e8561c"/><stop offset="1" stop-color="#fec34a"/></linearGradient></defs><path d="'+I.flame.match(/d="([^"]+)"/)[1]+'" pathLength="1" style="fill:url(#fg6);fill-opacity:0;stroke:var(--ac);stroke-width:.8;stroke-dasharray:1;stroke-dashoffset:1;animation:lgd .6s cubic-bezier(.65,0,.35,1) forwards,lgf .15s .6s forwards"/></svg><div style="font:600 18px/1.2 \'Segoe UI Variable Display\',\'Segoe UI\';margin-top:8px">Flare Browser</div><div class="mt">Version 0.9.4, built 2026-12-14</div><div class="mt" style="margin-top:6px">Rust, Slint and WebView2. Made for Windows 11.</div></div></div><style>@keyframes lgd{to{stroke-dashoffset:0}}@keyframes lgf{to{fill-opacity:1}}</style>';
+},{h:230,long:1,rp:'Replay'});
+add('6.9B','Every update state','REAL','progress-bar + stateful-button','Windows Update, but in one calm row',
+'Checking, up to date, available, downloading, ready, and the error. Each swap is a 150 ms fade. Run it, or pick a state. The spinner is a Rust-stepped arc.',function(sc,x){
+  var ST={chk:[ '<span class="spin"></span>','Checking for updates...',''],ok:['<span style="color:var(--ok)">'+ic('check',18)+'</span>','Flare is up to date','<span class="mt">0.9.4, checked just now</span>'],av:['<span style="color:var(--ac)">'+ic('dl',18)+'</span>','Version 0.9.5 is ready to download','<button class="bt pr dlb">Download, 38 MB</button>'],dl:['<span style="color:var(--ac)">'+ic('dl',18)+'</span>','Downloading 0.9.5...','<div style="width:150px"><div class="bar"><i class="pb"></i></div><div class="mt pt" style="margin-top:3px">0 of 38 MB</div></div>'],rs:['<span style="color:var(--ok)">'+ic('refresh',18)+'</span>','Restart to finish the update','<button class="bt">On next start</button><button class="bt pr">Restart now</button>'],er:['<span class="bad">'+ic('warn',18)+'</span>','Could not reach the update server','<button class="bt pr rt">Retry</button>']};
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:14px 20px;gap:12px"><div class="fx" style="flex-wrap:wrap">'+['chk','ok','av','dl','rs','er'].map(function(k){return '<button class="chip" data-k="'+k+'">'+{chk:'Checking',ok:'Up to date',av:'Available',dl:'Downloading',rs:'Restart',er:'Error'}[k]+'</button>'}).join('')+'<button class="bt pr run" style="margin-left:auto">Check now</button></div><div class="cd st" style="padding:14px"></div><p class="mt nt" style="margin:0">What is new in 0.9.5: the downloads card, a faster centered bar, and 14 fixes.</p></div>';
+  var st=$('.st',sc);
+  function show(k){var s=ST[k];st.innerHTML='<div class="fx fadein" style="gap:12px"><span style="width:20px;display:grid;place-items:center">'+s[0]+'</span><b style="flex:1;font-weight:500">'+s[1]+'</b>'+s[2]+'</div>';$$('.chip',sc).forEach(function(c){c.classList.toggle('on',c.dataset.k===k)});
+    if(k==='dl'){var p=0;x.raf(function(dt){p=Math.min(1,p+dt/2400);var b=$('.pb',st);if(!b)return false;b.style.width=p*100+'%';$('.pt',st).textContent=Math.round(p*38)+' of 38 MB';if(p>=1){x.to(function(){show('rs')},300);return false}})}
+    var d=$('.dlb',st);if(d)d.onclick=function(){show('dl')};var r=$('.rt',st);if(r)r.onclick=function(){show('chk');x.to(function(){show('av')},1200)}}
+  $$('.chip',sc).forEach(function(c){c.onclick=function(){x.kill();show(c.dataset.k)}});
+  $('.run',sc).onclick=function(){show('chk');x.to(function(){show('av')},1300)};show('ok');
+},{h:230});
+add('6.9C','Credits you can search','REAL','own idea','Film end credits, but sorted and searchable',
+'A list with licence chips. Slint\'s own AboutSlint badge stays (its licence asks for it).',function(sc){
+  var C=[['Slint','GPL-3.0 or Slint royalty-free','UI toolkit'],['WebView2','Microsoft licence','The web engine'],['adblock-rust 0.13.6','MPL-2.0','Ad blocking, unmodified'],['alacritty_terminal','Apache-2.0','Terminal emulator'],['ConPTY','MIT','Windows pseudo console'],['SQLite','Public domain','browser.db'],['rusqlite','MIT','SQLite for Rust'],['ureq','MIT or Apache-2.0','List and store fetches'],['winit','Apache-2.0','Windows and input'],['brave/adblock-resources','MPL-2.0','Scriptlets, pinned commit']],LC={MIT:'#3ecf8e',Apache:'#5b9cff',MPL:'#b48cff',GPL:'#f6a25b',Pub:'#8d8a83',Mic:'#2ec4d6'};
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:10px 30px 0"><div class="fx"><input class="in q" placeholder="Search 214 parts" style="flex:1"><span class="kcs" style="font-size:11px;border:1px solid var(--ln);border-radius:5px;padding:3px 8px;color:var(--ts)">Built with <b style="margin-left:3px">Slint</b></span></div><div class="out scr" style="flex:1;padding:8px 0"></div></div>';
+  var q=$('.q',sc),out=$('.out',sc);
+  function draw(){var v=q.value.trim(),r=C.filter(function(c){return !v||c.join(' ').toLowerCase().indexOf(v.toLowerCase())>=0});out.innerHTML=r.length?'<div class="cd">'+r.map(function(c){var col=LC[c[1].slice(0,3)]||LC[c[1].split('-')[0]]||'#8d8a83';return row(hi(c[0],v),c[2],'<span style="font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid '+col+'88;color:'+col+'">'+c[1]+'</span>','','style="min-height:34px"')}).join('')+'</div>':'<p class="mt">Nothing by that name.</p>'}
+  q.oninput=draw;draw();
+},{h:230});
+add('6.9D','Version line you can copy','REAL','copy-to-clipboard-feedback','GitHub copy buttons: the icon turns into a tick',
+'The copy glyph swaps to a check and "Copied" for 1.5 s. Useful in bug reports.',function(sc,x){
+  var info='Flare Browser 0.9.4 (a1b2c3d)\nWindows 11 Pro 26300\nWebView2 131.0.2903.112\nRust 1.99, Slint 1.x';
+  sc.innerHTML='<div class="pg" style="flex-direction:column;justify-content:center;padding:0 50px"><div class="cd"><div class="rw"><div class="lb"><b>Flare Browser 0.9.4</b><small>Up to date</small></div><button class="bt cp" style="display:inline-flex;gap:6px;align-items:center;width:150px;justify-content:center">'+ic('copy',13)+'Copy system info</button></div><pre style="margin:0;padding:10px 12px;border-top:1px solid var(--dv);font:12px Consolas,monospace;color:var(--ts);white-space:pre-wrap">'+esc(info)+'</pre></div></div>';
+  var b=$('.cp',sc);b.onclick=function(){try{navigator.clipboard&&navigator.clipboard.writeText(info).catch(function(){})}catch(e){}b.innerHTML='<span style="color:var(--ok);display:inline-flex">'+ic('check',13)+'</span>Copied';b.style.borderColor='var(--ok)';x.to(function(){b.innerHTML=ic('copy',13)+'Copy system info';b.style.borderColor=''},1500)};
+},{h:230});
+
+/* =================== 6.10 save feedback =================== */
+function tk(){return '<svg class="tick ic" viewBox="0 0 24 24" style="color:var(--ok)"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'}
+add('6.10A','Saves at once, a small tick says so','REAL','animated-checkmark','Notion and iOS: no Save button, a quiet tick',
+'The tick draws in 150 ms next to the control (lexicon 380 ms), "Saved" fades after 1.2 s.',function(sc,x){
+  sc.innerHTML='<div class="pg r63"><div class="w63"><div class="cd">'+[['Restore tabs on start','sw1'],['Keep pinned tabs awake','sw1'],['Search bar background','seg:Off|Dim|Blur']].map(function(r){return row(r[0],'','<span class="fx sv" style="gap:4px;opacity:0;transition:opacity .15s;color:var(--ok);font-size:11.5px">'+tk()+'Saved</span>'+ctrl(r[1]))}).join('')+'</div></div></div>';
+  function sv(e){var s=$('.sv',e.target.closest('.rw'));if(!s)return;var t=$('.tick',s);s.style.opacity=1;t.classList.remove('on');void t.getBoundingClientRect();t.classList.add('on');clearTimeout(s._t);s._t=x.to(function(){s.style.opacity=0},1200)}
+  sc.addEventListener('swc',sv);sc.addEventListener('segc',sv);
+},{h:200});
+add('6.10B','A toast at the foot','REAL','toast','Android snackbars: one line, then gone',
+'Slides up 12 px and fades in 150 ms, leaves after 2.4 s. Says what changes and when.',function(sc,x){
+  w63(sc,row('Sleep tabs after','',seg(['5 min','15 min','1 h'],1))+row('Show the download card','',sw(1)));
+  var M=['Saved. Tabs sleep after 5 min from now on.','Saved. Tabs sleep after 15 min from now on.','Saved. Tabs sleep after 1 hour from now on.'];
+  sc.addEventListener('segc',function(e){toast(sc,x,ic('check',14)+' '+M[e.detail])});sc.addEventListener('swc',function(e){toast(sc,x,ic('check',14)+' Saved. The card '+(e.detail?'shows':'stays hidden')+' on the next download.')});
+},{h:200});
+add('6.10C','A Save and Revert bar','REAL','own idea','Discord settings: "Careful, you have unsaved changes"',
+'For groups that must apply together (the terminal agent). The bar slides up 150 ms; Revert puts values back.',function(sc,x){
+  var base={a:true,b:false,c:0},cur={a:true,b:false,c:0};
+  sc.innerHTML='<div class="pg r63" style="align-items:start"><div class="w63"><div class="cd"></div></div><div class="sb2" style="position:absolute;left:16px;right:16px;bottom:12px;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;background:var(--mn);border:1px solid var(--hh);transform:translateY(70px);transition:transform .15s cubic-bezier(0,0,0,1)"><span class="cn" style="flex:1"></span><button class="bt rv">Revert</button><button class="bt pr sv">Save</button></div></div>';
+  var cd=$('.cd',sc),bar=$('.sb2',sc);
+  function draw(){cd.innerHTML=row('Let AI act in tabs','',sw(cur.a),'','data-k="a"')+row('Show when AI works in a page','',sw(cur.b),'','data-k="b"')+row('How a model is chosen','',seg(['Ask','Last used','Fixed'],cur.c));up()}
+  function up(){var n=0;for(var k in base)if(base[k]!==cur[k])n++;bar.style.transform=n?'none':'translateY(70px)';$('.cn',sc).textContent=n+' unsaved change'+(n>1?'s':'')}
+  sc.addEventListener('swc',function(e){cur[e.target.closest('[data-k]').dataset.k]=e.detail;up()});sc.addEventListener('segc',function(e){cur.c=e.detail;up()});
+  $('.rv',sc).onclick=function(){cur=JSON.parse(JSON.stringify(base));draw()};
+  $('.sv',sc).onclick=function(){base=JSON.parse(JSON.stringify(cur));up();toast(sc,x,ic('check',14)+' Agent settings saved')};draw();
+},{h:220});
+add('6.10D','Undo with a countdown ring','RUST','toast + own idea','Gmail "Undo send" with a visible clock',
+'The ring empties over 5 s; an arc that changes every frame is a Rust-drawn path. Undo puts the old value back.',function(sc,x){
+  w63(sc,row('Sidebar width','<span class="vv">300 px</span>','<button class="bt rs">Reset to default</button>'));
+  var vv=$('.vv',sc);
+  $('.rs',sc).onclick=function(){vv.textContent='236 px';var t=toast(sc,x,'<svg viewBox="0 0 20 20" style="width:18px;height:18px;transform:rotate(-90deg)"><circle cx="10" cy="10" r="8" fill="none" stroke="var(--hh)" stroke-width="2"/><circle class="rg2" cx="10" cy="10" r="8" fill="none" stroke="var(--ac)" stroke-width="2" pathLength="1" stroke-dasharray="1" stroke-dashoffset="0"/></svg>Sidebar width reset to 236 px <button class="bt un">Undo</button>',5000);var r=$('.rg2',t),p=0;
+    x.raf(function(dt){p+=dt/5000;if(!r.isConnected||p>=1)return false;r.setAttribute('stroke-dashoffset',p)});$('.un',t).onclick=function(){vv.textContent='300 px';t.classList.remove('on')}};
+},{h:200,long:1});
+add('6.10E','Restart needed, said once and clearly','REAL','own idea','VS Code "Restart to update", as a pill at the top',
+'Engine switches need a restart. A pill drops in from the top (150 ms) and the Settings tab gets a dot.',function(sc){
+  sc.innerHTML='<div class="pg" style="flex-direction:column"><div class="fx" style="height:30px;padding:0 10px;background:var(--sd);border-bottom:1px solid var(--dv)"><span class="fx" style="font-size:12px;position:relative">'+ic('gear',13)+'Settings<i class="dt" style="width:7px;height:7px;border-radius:4px;background:var(--ac);opacity:0;transition:opacity .15s"></i></span></div><div style="position:relative;flex:1;overflow:hidden" class="r63"><div class="pill fx" style="position:absolute;top:8px;left:50%;transform:translate(-50%,-50px);transition:transform .15s cubic-bezier(0,0,0,1);background:var(--mn);border:1px solid var(--ac);border-radius:999px;padding:4px 6px 4px 12px;white-space:nowrap">'+ic('refresh',13)+'<span class="pt">Restart Flare to apply 1 change</span><button class="bt pr" style="border-radius:999px;padding:2px 10px">Restart now</button></div><div class="w63" style="margin-top:30px"><div class="cd">'+row('Smooth scrolling in pages','Engine switch, applies after a restart',sw(0))+row('Use the GPU for video','Engine switch, applies after a restart',sw(1))+'</div></div></div></div>';
+  var st=[false,true],n0=[false,true];
+  sc.addEventListener('swc',function(e){var i=$$('.sw',sc).indexOf(e.target);st[i]=e.detail;var n=st.filter(function(v,j){return v!==n0[j]}).length;$('.pill',sc).style.transform=n?'translate(-50%,0)':'translate(-50%,-50px)';$('.dt',sc).style.opacity=n?1:0;$('.pt',sc).textContent='Restart Flare to apply '+n+' change'+(n>1?'s':'')});
+},{h:220});
+
+/* =================== 6.11 import =================== */
+var SRC=[['Zen','2 profiles found','#7c5cff',1],['Chrome','1 profile found','#4285f4',1],['Edge','1 profile found','#0c8fd6',1],['Firefox','Not found on this PC','#ff7139',0],['A file','bookmarks.html','#8d8a83',1]];
+var ITEMS=[['Bookmarks',412],['History',18204],['Open tabs',23],['Search engines',4]];
+add('6.11A','The whole import, step by step','REAL','own idea','Migration Assistant on a Mac, compact',
+'Pick a source, pick what to bring, watch it, done. Steps slide 12 px and fade in 150 ms. Passwords stay out: Bitwarden covers them.',function(sc,x){
+  var src=0,sel=[1,1,1,0],step=0;
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:12px 20px;gap:10px"><div class="fx dots6" style="gap:6px"></div><div class="bd" style="flex:1"></div><div class="fx" style="justify-content:flex-end"><button class="bt bk">Back</button><button class="bt pr nx">Next</button></div></div>';
+  var bd=$('.bd',sc),bk=$('.bk',sc),nx=$('.nx',sc);
+  function draw(){$('.dots6',sc).innerHTML=['Source','What','Import','Done'].map(function(s,i){return '<span class="fx" style="gap:5px;font-size:12px;color:'+(i===step?'var(--tx)':'var(--dm)')+'"><i style="width:18px;height:18px;border-radius:9px;display:grid;place-items:center;font:600 10px/1 Segoe UI;font-style:normal;background:'+(i<step?'var(--ok)':i===step?'var(--ac)':'var(--hh)')+';color:'+(i<=step?'#0e0e10':'var(--dm)')+'">'+(i<step?'&#10003;':i+1)+'</i>'+s+'</span>'+(i<3?'<i style="width:20px;height:1px;background:var(--hh)"></i>':'')}).join('');
+    bk.style.visibility=step&&step<2?'visible':'hidden';nx.style.display=step===2?'none':'';nx.textContent=step===1?'Import':step===3?'Close':'Next';
+    if(step===0){bd.innerHTML='<div class="fadein" style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">'+SRC.map(function(s,i){return '<div class="tc'+(i===src?' on':'')+'" data-i="'+i+'" style="border-color:'+(i===src?'':'var(--ln)')+';opacity:'+(s[3]?1:.45)+';cursor:'+(s[3]?'pointer':'not-allowed')+'"><i style="width:30px;height:30px;border-radius:15px;background:'+s[2]+';display:grid;place-items:center;color:#fff;font:700 13px/1 Segoe UI;font-style:normal">'+s[0][0]+'</i><b style="font-weight:500">'+s[0]+'</b><span class="mt" style="font-size:11px;text-align:center">'+s[1]+'</span></div>'}).join('')+'</div>';$$('.tc',bd).forEach(function(t){t.onclick=function(){if(SRC[+t.dataset.i][3]){src=+t.dataset.i;draw()}}})}
+    if(step===1)bd.innerHTML='<div class="cd fadein">'+ITEMS.map(function(it,i){return '<label class="cb"><input type="checkbox" data-i="'+i+'"'+(sel[i]?' checked':'')+'><span class="bx"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span style="flex:1">'+it[0]+'</span><span class="mt">'+fmt(it[1])+'</span></label>'}).join('')+'<div class="mt" style="padding:4px 12px 8px">Passwords: use Bitwarden. Flare does not store passwords.</div></div>';
+    if(step===2){bd.innerHTML='<div class="cd fadein" style="padding:10px 12px">'+ITEMS.map(function(it,i){return sel[i]?'<div style="margin-bottom:8px"><div class="fx"><span style="flex:1">'+it[0]+'</span><span class="mt c'+i+'">0</span></div><div class="bar"><i class="b'+i+'"></i></div></div>':''}).join('')+'</div>';var p=0;x.raf(function(dt){p=Math.min(1,p+dt/2200);ITEMS.forEach(function(it,i){if(!sel[i])return;var q=Math.min(1,p*(1.6-i*.2)),b=$('.b'+i,bd);if(!b)return;b.style.width=q*100+'%';$('.c'+i,bd).textContent=fmt(q*it[1])});if(p>=1){x.to(function(){step=3;draw()},250);return false}})}
+    if(step===3)bd.innerHTML='<div class="ctr fadein"><div><span style="display:inline-grid;place-items:center;width:42px;height:42px;border-radius:21px;background:var(--ok);color:#0e0e10">'+ic('check',20)+'</span><p style="margin:8px 0 2px;font-weight:500">Brought over from '+SRC[src][0]+'</p><p class="mt" style="margin:0">'+ITEMS.filter(function(it,i){return sel[i]}).map(function(it){return fmt(it[1])+' '+it[0].toLowerCase()}).join(', ')+'</p></div></div>'}
+  bd.addEventListener('change',function(e){sel[+e.target.dataset.i]=e.target.checked?1:0});
+  nx.onclick=function(){if(step===3){step=0}else step++;draw()};bk.onclick=function(){step=Math.max(0,step-1);draw()};draw();
+},{h:250,wide:1});
+add('6.11B','Import as one row','REAL','own idea','A one-line "sync now" in a phone settings app',
+'The button turns into a progress bar inside the row, then a summary line. Nothing else moves.',function(sc,x){
+  w63(sc,row('Import from another browser','<span class="ds">Bookmarks, history and open tabs</span>','<button class="dd">Zen'+ic('chevd',12)+'</button><span class="sl" style="display:inline-flex;width:80px;justify-content:flex-end"><button class="bt pr go">Import</button></span>'));
+  var sl=$('.sl',sc),ds=$('.ds',sc);
+  $('.go',sc).onclick=function(){sl.innerHTML='<div class="bar" style="width:80px"><i class="pb"></i></div>';var p=0;x.raf(function(dt){p=Math.min(1,p+dt/2000);$('.pb',sl).style.width=p*100+'%';ds.textContent='Importing... '+fmt(p*18639)+' items';if(p>=1){sl.innerHTML='<span style="color:var(--ok)">'+ic('check',16)+'</span>';ds.textContent='412 bookmarks, 18,204 pages, 23 tabs. Done just now.';return false}})};
+},{h:200});
+add('6.11C','When the import cannot go well','REAL','empty-state','Honest error screens that tell you what to do next',
+'Three real cases: nothing found, Zen is open and locks its file, and a partial import.',function(sc){
+  sc.innerHTML='<div class="pg" style="flex-direction:column;padding:10px 20px;gap:8px"><div>'+seg(['Nothing found','Zen is open','Partly done'],0)+'</div><div class="bd" style="flex:1"></div></div>';
+  var H=['<div class="ctr fadein"><div><span style="color:var(--dm)">'+ic('search',28)+'</span><p style="margin:6px 0 2px;font-weight:500">No other browser found on this PC</p><p class="mt" style="margin:0 0 8px">Have a bookmarks.html file? You can import that.</p><button class="bt">Choose a file...</button></div></div>','<div class="cd fadein" style="padding:12px"><div class="fx" style="align-items:flex-start"><span style="color:var(--ac)">'+ic('lock',18)+'</span><div style="flex:1"><b style="font-weight:500">Close Zen to bring its history</b><div class="mt">Zen keeps its history file locked while it runs. Bookmarks can come now.</div></div></div><div class="fx" style="justify-content:flex-end;margin-top:10px"><button class="bt">Bookmarks only</button><button class="bt pr">I closed it, try again</button></div></div>','<div class="cd fadein" style="padding:12px"><div class="fx"><span style="color:var(--ok)">'+ic('check',16)+'</span><span style="flex:1">412 bookmarks, 23 open tabs</span></div><div class="fx" style="margin-top:6px"><span class="bad">'+ic('warn',16)+'</span><span style="flex:1">History stopped at 9,100 of 18,204 pages</span><button class="bt pr">Finish it</button></div></div>'];
+  var bd=$('.bd',sc);sc.addEventListener('segc',function(e){bd.innerHTML=H[e.detail]});bd.innerHTML=H[0];
+},{h:200});
+add('6.11D','Done, with numbers that count up','RUST','count-up-number + shine-sweep','A game\'s end-of-level summary, but short',
+'Numbers count up over 800 ms (Rust timer), one shine sweeps the card once (600 ms). Both NEEDS OK.',function(sc,x){
+  sc.innerHTML='<div class="pg ctr"><div class="cd shn" style="position:relative;overflow:hidden;padding:16px 26px;min-width:360px"><b style="font-weight:600">Welcome home. Your Zen things are here.</b><div style="display:flex;justify-content:space-around;margin-top:12px">'+ITEMS.slice(0,3).map(function(it){return '<div><div class="n" data-v="'+it[1]+'" style="font:600 24px/1.1 \'Segoe UI Variable Display\',\'Segoe UI\';font-variant-numeric:tabular-nums">0</div><div class="mt">'+it[0]+'</div></div>'}).join('')+'</div><i class="sh3" style="position:absolute;top:0;bottom:0;left:-40%;width:30%;background:linear-gradient(100deg,transparent,#ffffff22,transparent);transition:left .6s ease-out"></i></div></div>';
+  var ns=$$('.n',sc),p=0;x.raf(function(dt){p=Math.min(1,p+dt/800);var e=1-Math.pow(1-p,3);ns.forEach(function(n){n.textContent=fmt(e*n.dataset.v)});if(p>=1){$('.sh3',sc).style.left='110%';return false}});
+},{h:200,long:1,rp:'Replay'});
+
+/* =================== 6.12 first run =================== */
+var OB=[['Welcome to Flare','A fast browser with tabs down the side, a terminal and an ad shield built in.'],['Pick a look','You can change it any time in Settings.'],['Bring your things','Bookmarks, history and open tabs from Zen or Chrome.'],['Turn on the shield','It blocks ads and trackers on every page.'],['You are set','Ctrl+L to search, Ctrl+&#96; for the terminal, Ctrl+Space for a quick message.']];
+function obBody(i){if(i===1)return '<div class="obc" style="display:grid;grid-template-columns:repeat(3,90px);gap:8px;justify-content:center;margin-top:8px">'+[['Light',PAL.light],['Dark',PAL.dark],['Tinted',tint(28)]].map(function(c,j){return '<div class="tc'+(j===1?' on':'')+'">'+mw(c[1],null,'height:50px')+'<span style="font-size:11px">'+c[0]+'</span></div>'}).join('')+'</div>';if(i===2)return '<div class="fx obc" style="justify-content:center;margin-top:10px"><button class="chip on">Zen</button><button class="chip">Chrome</button><button class="chip">Skip</button></div>';if(i===3)return '<div class="fx" style="justify-content:center;margin-top:10px">'+sw(1)+'<span>Block ads and trackers</span></div>';if(i===0)return '<div style="margin-top:8px;color:var(--ac)">'+ic('flame',40)+'</div>';return '<div style="margin-top:8px;color:var(--ok)">'+ic('check',32)+'</div>'}
+add('6.12A','A card with dots','REAL','own idea','Phone setup screens: one thing at a time',
+'Each step slides 24 px and fades (150 ms). The current dot stretches from 6 to 18 px.',function(sc){
+  var i=0;sc.innerHTML='<div class="pg ctr"><div class="cd" style="width:380px;padding:16px;background:var(--mn)"><div class="st" style="min-height:140px;text-align:center"></div><div class="fx" style="margin-top:10px"><div class="fx dts" style="gap:5px;flex:1"></div><button class="bt bk">Back</button><button class="bt pr nx">Next</button></div></div></div>';
+  var st=$('.st',sc);
+  function draw(d){st.innerHTML='<div style="animation:'+(d<0?'obl':'obr')+' .15s cubic-bezier(0,0,0,1)"><b style="font-size:16px;font-weight:600">'+OB[i][0]+'</b><p class="mt" style="margin:4px 0 0">'+OB[i][1]+'</p>'+obBody(i)+'</div>';$('.dts',sc).innerHTML=OB.map(function(o,j){return '<i style="height:6px;border-radius:3px;width:'+(j===i?18:6)+'px;background:'+(j===i?'var(--ac)':'var(--hh)')+';transition:width .15s"></i>'}).join('');$('.bk',sc).style.visibility=i?'visible':'hidden';$('.nx',sc).textContent=i===4?'Start browsing':'Next'}
+  $('.nx',sc).onclick=function(){i=(i+1)%5;draw(1)};$('.bk',sc).onclick=function(){i=Math.max(0,i-1);draw(-1)};draw(1);
+},{h:250});
+add('6.12B','Steps listed on the left','REAL','own idea','A good Windows installer: you always see how far you are',
+'Done steps get a tick; the current one has the sliding pill from 6.1B.',function(sc){
+  var i=0;sc.innerHTML='<div class="pg"><div style="width:170px;background:var(--sd);padding:14px 8px;position:relative"><div style="position:relative"><i class="npill"></i>'+OB.map(function(o,j){return '<div class="ni" data-i="'+j+'"><span class="dot2" style="width:16px;display:grid;place-items:center"></span>'+o[0].replace('Welcome to Flare','Welcome')+'</div>'}).join('')+'</div></div><div style="flex:1;padding:22px;display:flex;flex-direction:column"><div class="st" style="flex:1"></div><div class="fx" style="justify-content:flex-end"><button class="bt pr nx">Continue</button></div></div></div>';
+  function draw(){var ns=$$('.ni',sc);ns.forEach(function(n,j){n.classList.toggle('on',j===i);$('.dot2',n).innerHTML=j<i?'<span style="color:var(--ok)">'+ic('check',14)+'</span>':'<i style="width:6px;height:6px;border-radius:3px;background:'+(j===i?'var(--ac)':'var(--hh)')+'"></i>'});$('.npill',sc).style.transform='translateY('+ns[i].offsetTop+'px)';$('.st',sc).innerHTML='<div class="fadein"><b style="font-size:17px;font-weight:600">'+OB[i][0]+'</b><p class="mt">'+OB[i][1]+'</p>'+obBody(i)+'</div>';$('.nx',sc).textContent=i===4?'Start browsing':'Continue'}
+  $('.nx',sc).onclick=function(){i=(i+1)%5;draw()};$$('.ni',sc).forEach(function(n){n.onclick=function(){if(+n.dataset.i<=i){i=+n.dataset.i;draw()}}});draw();
+},{h:250});
+add('6.12C','Big and calm over an aurora','RUST','aurora-background + hero-section','Arc\'s first launch or a console setup screen',
+'A full-page step with a slow aurora behind (Rust-stepped colours, 18 s loop, NEEDS OK). Without it, the same page on a plain ground is REAL.',function(sc){
+  var i=0;sc.innerHTML='<div class="pg aur ctr" style="color:#ece9e2"><div><div class="st" style="min-height:150px"></div><button class="bt pr nx" style="padding:7px 22px;border-radius:999px">Continue</button></div></div>';
+  function draw(){$('.st',sc).innerHTML='<div class="fadein"><div style="font:600 24px/1.2 \'Segoe UI Variable Display\',\'Segoe UI\'">'+OB[i][0]+'</div><p style="margin:6px 0 0;color:#c2bfb5">'+OB[i][1]+'</p>'+obBody(i)+'</div>';$('.nx',sc).textContent=i===4?'Start browsing':'Continue'}
+  $('.nx',sc).onclick=function(){i=(i+1)%5;draw()};draw();
+},{h:250,long:1});
+add('6.12D','A "get started" checklist in Settings','REAL','checkbox + animated-checkmark','Notion\'s getting-started list: do it later, at your pace',
+'A card at the top of Settings until done or hidden. Ticks draw in 150 ms, the ring fills; Hide folds it by height in 150 ms.',function(sc){
+  var T=['Pick a look','Import from Zen or Chrome','Turn on the shield','Try Ctrl+L','Open the terminal with Ctrl+&#96;'];
+  sc.innerHTML='<div class="pg r63" style="align-items:start"><div class="w63"><div class="cd ck" style="overflow:hidden;transition:height .15s cubic-bezier(0,0,0,1)"><div class="fx" style="padding:10px 12px"><svg viewBox="0 0 36 36" style="width:30px;height:30px;transform:rotate(-90deg)"><circle cx="18" cy="18" r="15" fill="none" stroke="var(--hh)" stroke-width="3"/><circle class="rr" cx="18" cy="18" r="15" fill="none" stroke="var(--ac)" stroke-width="3" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" style="transition:stroke-dashoffset .15s"/></svg><div style="flex:1"><b style="font-weight:500">Get started</b><div class="mt cnt"></div></div><button class="bt hd3">Hide</button></div>'+T.map(function(t,i){return '<label class="cb"><input type="checkbox"'+(i<2?' checked':'')+'><span class="bx"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span>'+t+'</span></label>'}).join('')+'</div><p class="mt gone" style="display:none">Hidden. Bring it back from Settings, About.</p></div></div>';
+  function up(){var n=$$('.ck input:checked',sc).length;$('.cnt',sc).textContent=n+' of 5 done';$('.rr',sc).setAttribute('stroke-dashoffset',1-n/5)}
+  sc.addEventListener('change',up);up();
+  $('.hd3',sc).onclick=function(){var c=$('.ck',sc);c.style.height=c.offsetHeight+'px';void c.offsetHeight;c.style.height='0px';c.style.borderWidth='0';$('.gone',sc).style.display=''};
+},{h:270});
+
+
+/* =================== render =================== */
+var SECT=[['1','Page layouts','The frame for the whole Settings tab. Pick this first; every other part sits inside it.'],['2','Section headers and cards','How groups of settings are held together, from no box at all to lit cards.'],['3','A settings row, 8 flavours','The row is 90 % of Settings. Each flavour is one control. Try the skins at the top.'],['4','Searching settings','Type to find, see why it matched, jump right to the row.'],['5','Appearance','The page people play with most: theme, accent, density, size, material, motion.'],['6','Keys and shortcuts','Show keys as keycaps, record a new chord, sort out conflicts.'],['7','Privacy and shield','Counts that feel alive and a clear-data flow that is safe without nagging.'],['8','Extensions','Cards, updates, installs, and the empty and broken cases.'],['9','About and updates','The version, a little logo moment, and every update state.'],['10','Save feedback','How you know a change stuck, and how you take it back.'],['11','Import from another browser','The one-off import from Zen or Chrome, start to finish.'],['12','First run','A short welcome that sets theme, import and shield.']];
+var nav=$('#nav'),main=$('#main');
+var SN=['Layouts','Cards','Rows','Search','Appearance','Keys','Privacy','Extensions','About','Saving','Import','First run'];
+nav.innerHTML=SECT.map(function(s,i){return '<a href="#s'+s[0]+'"><b>6.'+s[0]+'</b>'+SN[i]+'</a>'}).join('')+'<button class="thb" id="thb">Light / Dark (T)</button>';
+SECT.forEach(function(s){
+  var el=document.createElement('section');el.className='s';el.id='s'+s[0];
+  el.innerHTML='<h2><b>6.'+s[0]+'</b>'+s[1]+'</h2><p class="why">'+s[2]+'</p>'+(s[0]==='3'?'<div class="skins fx" style="margin:-4px 0 12px;font-size:12px;color:var(--dm)">Row skin for all of 6.3 (S1 to S3 are REAL, S4 Glass is MICA): '+seg(['S1 Plain','S2 Tiles','S3 Lift','S4 Glass'],0,'skinseg')+'</div>':'')+'<div class="grid"></div>';
+  main.appendChild(el);var g=$('.grid',el);
+  V.filter(function(v){return v.id.match(/^6\.(\d+)/)[1]===s[0]}).forEach(function(v){
+    var a=document.createElement('article');a.className='v'+(v.o.wide?' wide':'');a.id='v'+v.id.replace('.','-');
+    a.innerHTML='<header><b class="vn">'+v.id+'</b><span class="vt">'+v.name+'</span><span class="bdg '+v.badge+'">'+v.badge+'</span>'+(v.o.long?'<span class="bdg OK">NEEDS OK: &gt;150 ms</span>':'')+'<button class="rp">'+(v.o.rp||'Reset')+'</button></header><p class="meta"><span class="lx">'+v.lex+'</span>Feels like: '+v.feels+'</p><div class="sc"'+(v.o.h?' style="height:'+v.o.h+'px"':'')+'></div><p class="note">'+v.badge+': '+v.note+'</p>';
+    g.appendChild(a);var sc=$('.sc',a),x=new Ctx();
+    function run(){x.kill();var n=sc.cloneNode(false);sc.parentNode.replaceChild(n,sc);sc=n;try{v.init(sc,x,a)}catch(e){sc.innerHTML='<p class="err">This scene failed: '+esc(e.message)+'</p>'}}
+    $('.rp',a).onclick=run;run();
+  });
+});
+/* shared delegation: switches and segmented controls */
+document.addEventListener('click',function(e){
+  var s=e.target.closest('.sw');
+  if(s&&!s.dataset.own){var on=s.getAttribute('aria-checked')!=='true';s.setAttribute('aria-checked',on);s.dispatchEvent(new CustomEvent('swc',{bubbles:true,detail:on}))}
+  var b=e.target.closest('.seg>button');
+  if(b){var g=b.parentNode,bs=$$('button',g),j=bs.indexOf(b);g.style.setProperty('--i',j);bs.forEach(function(o,k){o.setAttribute('aria-checked',k===j)});g.dispatchEvent(new CustomEvent('segc',{bubbles:true,detail:j}))}
+});
+document.addEventListener('click',function(e){var t=e.target.closest('.obc>.tc,.obc>.chip');if(t)$$('.tc,.chip',t.parentNode).forEach(function(o){o.classList.toggle('on',o===t)})});
+var sk=$('.skinseg');if(sk)sk.addEventListener('segc',function(e){$('#s3').dataset.skin=e.detail});
+function flip(){document.body.classList.toggle('light')}
+$('#thb').onclick=flip;
+document.addEventListener('keydown',function(e){if((e.key==='t'||e.key==='T')&&!e.ctrlKey&&!e.altKey&&!/INPUT|TEXTAREA/.test(e.target.tagName)&&!document.body.dataset.rec)flip()});
+})();
+</script>
+</body>
+</html>

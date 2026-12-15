@@ -1,0 +1,437 @@
+<section class="frag" id="frag-details" data-title="Small details">
+<style>
+#frag-details{--sd:#131313;--mn:#1f1f1e;--ln:#2b2a27;--hv:#ffffff10;--mu:#8f8b82;--tx:#dedacf;--ac:#fe8f34;--onac:#1a1208;--g:#171717;--hi:#3b3a36;--good:#3ecf8e;--ease:cubic-bezier(.16,1,.3,1)}
+#frag-details .demo{position:relative;width:280px;height:150px;border-radius:8px;background:var(--g);border:1px solid var(--ln);display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:10px;box-sizing:border-box;overflow:hidden;color:var(--tx);font-size:12px}
+#frag-details .demo.top{align-items:flex-start}
+#frag-details .b-REAL{background:#3ecf8e;color:#111}#frag-details .b-RUST{background:#f6a25b;color:#111}
+#frag-details .b-OK{background:transparent;color:#f6a25b;box-shadow:inset 0 0 0 1px #f6a25b99}
+#frag-details .hint{position:absolute;right:7px;bottom:5px;font-size:10px;color:var(--mu)}
+#frag-details .ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;overflow:visible;flex:none}
+#frag-details .strip{display:flex;gap:3px;padding:6px;border-radius:8px;background:var(--sd)}
+#frag-details .strip .t{width:34px;height:32px;display:grid;place-items:center;border-radius:6px;color:var(--mu);transition:background .12s,color .12s}
+#frag-details .strip .t:hover{background:var(--hv);color:var(--tx)}
+#frag-details .s-o15 .ic{stroke-width:1.5}
+#frag-details .s-duo .ic .f{fill:var(--ac);fill-opacity:.3}#frag-details .s-duo .ic .in{stroke:var(--ac)}
+#frag-details .s-flu .ic .f{fill:currentColor;fill-opacity:0;transition:fill-opacity .12s}#frag-details .s-flu .t:hover{color:var(--ac)}#frag-details .s-flu .t:hover .ic .f{fill-opacity:1}#frag-details .s-flu .t:hover .ic .in{stroke:var(--sd)}
+#frag-details .s-sf .ic{width:20px;height:20px;stroke-width:1.9}#frag-details .s-sf .ic .in{opacity:.55}#frag-details .s-sf .ic .f{fill:currentColor;fill-opacity:.14}
+#frag-details .ib{width:38px;height:36px;display:grid;place-items:center;border-radius:8px;border:1px solid var(--ln);background:var(--sd);color:var(--mu);cursor:pointer;padding:0;transition:color .12s,border-color .12s}
+#frag-details .ib:hover{color:var(--tx);border-color:var(--mu)}
+#frag-details .bn1 .ic{animation:fdBnc .32s cubic-bezier(.3,.7,.4,1)}
+@keyframes fdBnc{0%{transform:translateY(0)}35%{transform:translateY(-5px)}70%{transform:translateY(1px)}100%{transform:none}}
+#frag-details .bnd .ic path:not(:last-child){animation:fdBnd .32s cubic-bezier(.3,.7,.4,1)}
+@keyframes fdBnd{0%{transform:none}40%{transform:translateY(4px)}75%{transform:translateY(-1px)}100%{transform:none}}
+#frag-details .press{transition:transform .06s,background .1s}#frag-details .press:active{transform:translateY(1px);background:var(--hv)}
+#frag-details .sq{transition:width .09s,height .09s,margin .09s}#frag-details .sq:active{width:42px;height:32px;margin:2px -2px}
+#frag-details .tabr{display:flex;align-items:center;gap:8px;height:28px;padding:0 9px;border-radius:6px;width:200px;font-size:12px;box-sizing:border-box}
+#frag-details .tabr.front{background:var(--hv)}
+#frag-details .fav{width:16px;height:16px;border-radius:4px;flex:none;display:grid;place-items:center;font:700 9.5px/1 "Segoe UI",sans-serif;color:#fff;position:relative}
+#frag-details .tl{display:flex;flex-direction:column;gap:2px;width:220px;background:var(--sd);border-radius:8px;padding:5px;cursor:pointer}
+#frag-details .tl .tabr{width:auto}
+#frag-details .slot{width:16px;height:16px;flex:none;position:relative;display:grid;place-items:center}
+#frag-details .pgx{position:relative;height:46px;margin-top:4px;border-radius:6px;background:var(--mn);border:1px solid var(--ln);overflow:hidden}
+#frag-details .topb{position:absolute;left:0;top:0;height:2px;width:0;background:var(--ac);opacity:0}
+#frag-details .spk{position:relative;width:16px;height:16px}
+#frag-details .spk i{position:absolute;left:7.25px;top:0;width:1.6px;height:4.5px;border-radius:1px;background:var(--tx);transform-origin:.8px 8px;animation:fdFade 1s linear infinite}
+@keyframes fdFade{from{opacity:1}to{opacity:.12}}
+@keyframes fdSpin{to{transform:rotate(360deg)}}
+@keyframes fdDash{0%{stroke-dasharray:1,150;stroke-dashoffset:0}50%{stroke-dasharray:90,150;stroke-dashoffset:-35}100%{stroke-dasharray:90,150;stroke-dashoffset:-124}}
+#frag-details .arc{width:16px;height:16px;animation:fdSpin 2s linear infinite}#frag-details .arc circle{fill:none;stroke:var(--ac);stroke-width:6;stroke-linecap:round;animation:fdDash 1.5s ease-in-out infinite}
+#frag-details .ltab{position:relative;width:16px;height:16px}#frag-details .ltab b{position:absolute;inset:3px;border-radius:3px;background:#ff3d3d}#frag-details .ltab svg{position:absolute;inset:-4px;width:24px;height:24px;animation:fdSpin .9s linear infinite}
+#frag-details .ph{width:16px;height:16px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--mu);opacity:.6}
+#frag-details .bw{position:relative;display:inline-grid}
+#frag-details .dot{position:absolute;top:5px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--ac);box-shadow:0 0 0 2px var(--sd)}
+#frag-details .dot.pop{animation:fdPop .22s cubic-bezier(.3,1.6,.5,1)}
+@keyframes fdPop{0%{width:0;height:0;top:9px;right:10px}100%{width:8px;height:8px}}
+#frag-details .cnt{position:absolute;top:-6px;right:-8px;min-width:18px;height:16px;padding:0 5px;border-radius:9px;background:var(--ac);color:var(--onac);font:700 10px/16px "Segoe UI",sans-serif;text-align:center;box-shadow:0 0 0 2px var(--g);box-sizing:border-box;transition:min-width .15s,height .15s,top .15s,right .15s,line-height .15s}
+#frag-details .cnt.up{min-width:22px;height:20px;line-height:20px;top:-8px;right:-10px}
+#frag-details .xpill{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 8px;border-radius:15px;background:var(--sd);border:1px solid var(--ln);color:var(--mu)}
+#frag-details .xpill .lab{display:inline-block;max-width:0;overflow:hidden;white-space:nowrap;color:var(--tx);font-size:12px;transition:max-width .3s var(--ease),opacity .2s;opacity:0}
+#frag-details .xpill.open{border-color:#fe8f3480}#frag-details .xpill.open .lab{max-width:130px;opacity:1}
+#frag-details .xpill .k{background:var(--ac);color:var(--onac);border-radius:8px;font:700 10px/16px "Segoe UI",sans-serif;padding:0 5px}
+#frag-details .btn{background:var(--hv);border:1px solid var(--ln);border-radius:6px;padding:3px 10px;cursor:pointer;font-size:12px;color:var(--tx)}
+#frag-details .btn:hover{border-color:var(--mu)}
+#frag-details .fl{display:flex;flex-direction:column;gap:2px;width:200px;background:var(--sd);border-radius:8px;padding:5px}
+#frag-details .fl .tabr{width:auto;height:25px}
+#frag-details .ft{width:16px;height:16px;flex:none;display:grid;place-items:center;font:700 9.5px/1 "Segoe UI",sans-serif;border-radius:4px}
+#frag-details .tbar{position:relative;display:flex;gap:4px;padding:6px;border-radius:8px;background:var(--sd);margin-top:8px}
+#frag-details .tb{position:relative;width:32px;height:30px;display:grid;place-items:center;border-radius:6px;border:0;background:none;color:var(--mu);cursor:default;padding:0;transition:background .12s,color .12s}
+#frag-details .tb:hover{background:var(--hv);color:var(--tx)}
+#frag-details .tp{position:absolute;top:calc(100% + 8px);left:50%;transform:translate(-50%,2px);opacity:0;pointer-events:none;white-space:nowrap;z-index:5;font-size:12px;transition:opacity .12s,transform .12s}
+#frag-details .tp.on{opacity:1;transform:translate(-50%,0)}
+#frag-details .T-a .tp,#frag-details .T-d .tp{background:#252523;color:#dedacf;border:1px solid #dedacf1f;border-radius:8px;padding:6px 11px}
+#frag-details .T-a .tp::before{content:"";position:absolute;top:-5px;left:calc(50% - 4px);width:8px;height:8px;background:#252523;border:solid #dedacf1f;border-width:1px 0 0 1px;transform:rotate(45deg)}
+#frag-details .T-d .tp{padding:5px 6px 5px 10px;display:flex;gap:6px;align-items:center}
+#frag-details .kc{font:600 10.5px/1 "Segoe UI",sans-serif;padding:3px 5px;border-radius:4px;background:#ffffff14;border:1px solid #ffffff22;border-bottom-width:2px;color:#c2bfb5}
+#frag-details .T-f .tp{top:calc(100% + 3px);background:var(--tx);color:var(--g);border-radius:9px;padding:1px 7px;font-size:10.5px;font-weight:600;transition-duration:.06s}
+#frag-details .T-g .tb{width:auto;min-width:32px;display:flex;align-items:center;padding:0 7px;transition:background .12s,color .12s}
+#frag-details .T-g .lb{max-width:0;overflow:hidden;white-space:nowrap;font-size:12px;opacity:0;transition:max-width .15s,opacity .12s,margin .15s}
+#frag-details .T-g .tb:hover .lb,#frag-details .T-g .tb.hov .lb{max-width:90px;opacity:1;margin-left:6px}
+#frag-details .scw{position:relative;width:240px;height:130px;background:var(--sd);border-radius:8px;overflow:hidden}
+#frag-details .scl{height:100%;overflow-y:scroll;scrollbar-width:none;padding:4px 14px 4px 4px;box-sizing:border-box}#frag-details .scl::-webkit-scrollbar{display:none}
+#frag-details .scl .tabr{width:auto;height:24px}
+#frag-details .sct{position:absolute;top:4px;bottom:4px;right:3px;width:8px}
+#frag-details .sth{position:absolute;left:0;right:0;border-radius:4px;cursor:pointer}
+#frag-details .sb-thin .sth{left:auto;width:4px;right:0;background:#dedacf4d;transition:width .12s,background .12s}#frag-details .sb-thin .sct:hover .sth,#frag-details .sb-thin .sth.dr{width:8px;background:#dedacf80}
+#frag-details .sb-hide .sth{width:4px;left:auto;right:0;background:#dedacf4d;opacity:0;transition:opacity .15s}#frag-details .sb-hide.act .sth{opacity:1}
+#frag-details .sb-map .scl{padding-right:30px}#frag-details .sb-map .sct{width:22px;right:4px}#frag-details .sb-map .mm{position:absolute;inset:0;display:flex;flex-direction:column;gap:1px}#frag-details .sb-map .mm i{height:3px;border-radius:1px;opacity:.55;flex:none}#frag-details .sb-map .sth{background:#dedacf24;border:1px solid #dedacf59;border-radius:3px;left:-2px;right:-2px}
+#frag-details .fz{outline:none;border:0;background:var(--sd);color:var(--tx);border-radius:6px;height:32px;padding:0 10px;display:inline-flex;align-items:center;gap:7px;font-size:12px;position:relative;cursor:pointer}
+#frag-details .fz.ib2{width:34px;padding:0;justify-content:center}
+#frag-details .fz.fld{width:96px;cursor:text;color:var(--mu)}
+#frag-details .F-a .fz:focus-visible,#frag-details .F-a .fz.fv{outline:2px solid var(--ac);outline-offset:2px}
+#frag-details .F-b .fz:focus-visible,#frag-details .F-b .fz.fv{outline:2px solid var(--ac);outline-offset:2px;animation:fdRing .15s var(--ease)}
+@keyframes fdRing{from{outline-offset:7px;outline-color:transparent}}
+#frag-details .F-d .fz:focus-visible,#frag-details .F-d .fz.fv{box-shadow:0 0 0 2px var(--g),0 0 0 4px var(--ac),0 0 0 5px var(--g),0 0 0 6px #dedacf80}
+#frag-details .fz .cn{position:absolute;width:7px;height:7px;border:0 solid var(--ac);opacity:0;transition:all .14s var(--ease)}
+#frag-details .F-g .cn.a{top:-1px;left:-1px;border-width:2px 0 0 2px}#frag-details .F-g .cn.b{top:-1px;right:-1px;border-width:2px 2px 0 0}#frag-details .F-g .cn.c{bottom:-1px;left:-1px;border-width:0 0 2px 2px}#frag-details .F-g .cn.d{bottom:-1px;right:-1px;border-width:0 2px 2px 0}
+#frag-details .F-g .fz:focus-visible .cn,#frag-details .F-g .fz.fv .cn{opacity:1}
+#frag-details .F-g .fz:focus-visible .cn.a,#frag-details .F-g .fz.fv .cn.a{top:-4px;left:-4px}#frag-details .F-g .fz:focus-visible .cn.b,#frag-details .F-g .fz.fv .cn.b{top:-4px;right:-4px}#frag-details .F-g .fz:focus-visible .cn.c,#frag-details .F-g .fz.fv .cn.c{bottom:-4px;left:-4px}#frag-details .F-g .fz:focus-visible .cn.d,#frag-details .F-g .fz.fv .cn.d{bottom:-4px;right:-4px}
+#frag-details .dvl{width:210px;background:var(--sd);border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:2px}
+#frag-details .dvl .tabr{width:auto;height:25px}
+#frag-details .dv{height:1px;margin:5px 8px;background:var(--ln)}
+#frag-details .dv.fade{background:linear-gradient(90deg,transparent,var(--ln) 25%,var(--ln) 75%,transparent)}
+#frag-details .dv.lit{background:radial-gradient(70px 1px at var(--mx,-200px) 50%,var(--ac),transparent),var(--ln)}
+#frag-details .shc{width:96px;height:62px;border-radius:10px;background:var(--mn);display:grid;place-items:center;font-size:11px;color:var(--mu)}
+#frag-details .shc.s{width:52px;height:46px;font-size:10px}
+#frag-details .e0{box-shadow:0 0 0 1px var(--ln)}#frag-details .e1{box-shadow:0 0 0 1px var(--ln),0 2px 6px #0000004d}#frag-details .e2{box-shadow:0 0 0 1px var(--ln),0 8px 20px #00000066}#frag-details .e3{box-shadow:0 0 0 1px var(--ln),0 24px 48px #00000080,0 4px 10px #0000004d}
+#frag-details .mini{width:258px;height:128px;display:flex;border-radius:calc(var(--r) + 2px);overflow:hidden;background:var(--g);border:1px solid var(--ln);text-align:left}
+#frag-details .mini .ms{width:92px;background:var(--sd);padding:var(--pd) 4px;display:flex;flex-direction:column;gap:var(--gp)}
+#frag-details .mini .mr{display:flex;align-items:center;gap:6px;height:var(--rh);padding:0 6px;border-radius:var(--r);font-size:11px;color:var(--mu);flex:none}
+#frag-details .mini .mr.on{background:#fe8f3426;color:var(--tx);box-shadow:inset 2px 0 0 var(--ac)}
+#frag-details .mini .mr .fav{width:12px;height:12px;border-radius:calc(var(--r) / 2);font-size:7px}
+#frag-details .mini .mm2{flex:1;display:flex;flex-direction:column;min-width:0}
+#frag-details .mini .ma{margin:var(--pd) 6px;height:var(--rh);border-radius:var(--r);background:var(--sd);border:1px solid var(--ln);display:flex;align-items:center;padding:0 8px;font-size:11px;color:var(--mu);box-sizing:border-box;flex:none}
+#frag-details .mini .mpg{flex:1;margin:0 var(--pd) var(--pd) 0;border-radius:var(--r);background:#1b1b1a;border:1px solid var(--ln);padding:8px;display:flex;flex-direction:column;gap:6px;font-size:11px}
+#frag-details .mini .mb{align-self:flex-start;background:var(--ac);color:var(--onac);border-radius:var(--r);padding:3px 10px;font-weight:600}
+#frag-details .mini .tg{width:26px;height:14px;border-radius:calc(var(--r) * .9);background:var(--ac);position:relative;display:inline-block;vertical-align:middle;margin-right:5px}
+#frag-details .mini .tg::after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;border-radius:calc(var(--r) * .7);background:var(--onac)}
+@media (prefers-reduced-motion:reduce){#frag-details .demo *,#frag-details .demo *::before,#frag-details .demo *::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}}
+</style>
+<h2>Small details</h2><p class="lede">Icons, loaders, badges, tooltips and the other small marks. Hover and click the demos.</p>
+
+<div class="dec" data-decision="details.1" data-title="Icon style for the toolbar and sidebar">
+<p class="why">Icons are on screen all the time: they set the tone more than any other small part.</p>
+<div class="opts">
+<div class="opt" data-option="14.1B"><div class="demo"><div class="strip s-o15" data-strip></div></div>
+<div class="meta"><b>14.1B</b> Outline 1.5 at 18 px <span class="badge b-REAL">REAL</span> <i>feels like Edge, Fluent regular</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.1E"><div class="demo"><div class="strip s-duo" data-strip></div></div>
+<div class="meta"><b>14.1E</b> Duotone, accent wash <span class="badge b-REAL">REAL</span> <i>feels like Phosphor duotone, Arc</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.1H"><div class="demo"><div class="strip s-flu" data-strip></div><span class="hint">hover: fills in</span></div>
+<div class="meta"><b>14.1H</b> Outline, filled on hover <span class="badge b-REAL">REAL</span> <i>feels like Windows 11 Fluent icons</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.1I"><div class="demo"><div class="strip s-sf" data-strip></div></div>
+<div class="meta"><b>14.1I</b> Hierarchical, two weights <span class="badge b-REAL">REAL</span> <i>feels like SF Symbols, Safari</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+
+
+<div class="dec" data-decision="details.3" data-title="How a loading tab shows it is loading">
+<p class="why">You see it on every page load, many times a day.</p>
+<div class="opts">
+<div class="opt" data-option="14.3Q"><div class="demo"><div class="tl" data-load="q"></div><span class="hint">click to reload</span></div>
+<div class="meta"><b>14.3Q</b> Arc around the tab icon <span class="badge b-RUST">RUST</span> <span class="badge b-OK">NEEDS OK &gt;150 ms</span> <i>feels like Chrome</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.3B"><div class="demo"><div class="tl" data-load="b"></div><span class="hint">click to reload</span></div>
+<div class="meta"><b>14.3B</b> Growing arc in place of the icon <span class="badge b-RUST">RUST</span> <span class="badge b-OK">NEEDS OK &gt;150 ms</span> <i>feels like Android, Chrome tab</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.3C"><div class="demo"><div class="tl" data-load="c"></div><span class="hint">click to reload</span></div>
+<div class="meta"><b>14.3C</b> 12-spoke spinner <span class="badge b-REAL">REAL</span> <span class="badge b-OK">NEEDS OK &gt;150 ms</span> <i>feels like macOS, iOS</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.3P"><div class="demo"><div class="tl" data-load="p"></div><span class="hint">click to reload</span></div>
+<div class="meta"><b>14.3P</b> Thin bar at the top of the page <span class="badge b-REAL">REAL</span> <span class="badge b-OK">NEEDS OK &gt;150 ms</span> <i>feels like YouTube, Chrome mobile</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="details.4" data-title="How a tool button says something is new">
+<p class="why">Downloads, extensions and the shield all need to say "look here" without noise.</p>
+<div class="opts">
+<div class="opt" data-option="14.4A"><div class="demo"><span class="bw"><button type="button" class="ib" data-i="dl" aria-label="Downloads"></button><span class="dot"></span></span><button type="button" class="btn" data-act="pop">Something new</button></div>
+<div class="meta"><b>14.4A</b> Dot that pops in <span class="badge b-REAL">REAL</span> <span class="badge b-OK">NEEDS OK &gt;150 ms</span> <i>feels like the macOS dock</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.4B"><div class="demo"><span class="bw"><button type="button" class="ib" data-i="puzzle" aria-label="Extensions"></button><span class="cnt">2</span></span><button type="button" class="btn" data-act="bump">+1 update</button></div>
+<div class="meta"><b>14.4B</b> Count that bumps <span class="badge b-REAL">REAL</span> <i>feels like an iOS app badge</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.4D"><div class="demo"><span class="xpill"><span data-i="shield"></span><span class="k">12</span><span class="lab">ads blocked here</span></span><button type="button" class="btn" data-act="pill">Open a page</button></div>
+<div class="meta"><b>14.4D</b> Count opens into a label for 2 s <span class="badge b-REAL">REAL</span> <span class="badge b-OK">NEEDS OK &gt;150 ms</span> <i>feels like Dynamic Island, Brave</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="details.5" data-title="What a tab shows when the site has no icon">
+<p class="why">Many sites have no icon; a good stand-in keeps the tab list readable.</p>
+<div class="opts">
+<div class="opt" data-option="14.5A"><div class="demo"><div class="fl" data-fav="solid"></div></div>
+<div class="meta"><b>14.5A</b> Letter tile, solid <span class="badge b-REAL">REAL</span> <i>feels like Chrome, Gmail avatars</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.5B"><div class="demo"><div class="fl" data-fav="soft"></div></div>
+<div class="meta"><b>14.5B</b> Letter tile, soft tint <span class="badge b-REAL">REAL</span> <i>feels like Linear, Notion</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.5D"><div class="demo"><div class="fl" data-fav="mono"></div></div>
+<div class="meta"><b>14.5D</b> Letter tile, no colour <span class="badge b-REAL">REAL</span> <i>feels like Safari, Things</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.5G"><div class="demo"><div class="fl" data-fav="grad"></div></div>
+<div class="meta"><b>14.5G</b> Gradient tile <span class="badge b-REAL">REAL</span> <i>feels like Arc spaces, Vercel</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="details.6" data-title="Tooltip design">
+<p class="why">Every button shows one. You liked the dark one with an arrow.</p>
+<div class="opts">
+<div class="opt" data-option="14.6A"><div class="demo top T-a" data-tip="a"></div>
+<div class="meta"><b>14.6A</b> Dark with an arrow (current) <span class="badge b-REAL">REAL</span> <i>feels like your pick of 2026-12-13</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.6D"><div class="demo top T-d" data-tip="d"></div>
+<div class="meta"><b>14.6D</b> Dark, with key caps <span class="badge b-REAL">REAL</span> <i>feels like Linear, VS Code</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.6F"><div class="demo top T-f" data-tip="f"></div>
+<div class="meta"><b>14.6F</b> Tiny light bubble, name only <span class="badge b-REAL">REAL</span> <i>feels like Arc, iOS hints</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.6G"><div class="demo top T-g" data-tip="g"></div>
+<div class="meta"><b>14.6G</b> No tooltip: the name slides out <span class="badge b-REAL">REAL</span> <i>feels like the Arc toolbar</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="details.7" data-title="Scrollbar for the app's own lists">
+<p class="why">Tab list, History, Downloads, Settings. The page's own scrollbar belongs to the site.</p>
+<div class="opts">
+<div class="opt" data-option="14.7B"><div class="demo"><div data-scroll="sb-hide"></div></div>
+<div class="meta"><b>14.7B</b> Hidden until you scroll (current) <span class="badge b-REAL">REAL</span> <i>feels like macOS</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.7A"><div class="demo"><div data-scroll="sb-thin"></div></div>
+<div class="meta"><b>14.7A</b> Thin, grows on hover <span class="badge b-REAL">REAL</span> <i>feels like Windows 11</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.7E"><div class="demo"><div data-scroll="sb-map"></div></div>
+<div class="meta"><b>14.7E</b> Minimap of tab colours <span class="badge b-REAL">REAL</span> <i>feels like the VS Code minimap</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="details.8" data-title="Focus ring for keyboard use">
+<p class="why">Only seen when you use Tab, but then it must be clear on any ground.</p>
+<div class="opts">
+<div class="opt" data-option="14.8A"><div class="demo F-a" data-focus></div>
+<div class="meta"><b>14.8A</b> Plain accent ring <span class="badge b-REAL">REAL</span> <i>feels like Chrome</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.8B"><div class="demo F-b" data-focus></div>
+<div class="meta"><b>14.8B</b> Ring that closes in <span class="badge b-REAL">REAL</span> <i>feels like Raycast</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.8D"><div class="demo F-d" data-focus></div>
+<div class="meta"><b>14.8D</b> Double ring <span class="badge b-REAL">REAL</span> <i>feels like GOV.UK, high contrast</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.8G"><div class="demo F-g" data-focus></div>
+<div class="meta"><b>14.8G</b> Corner brackets <span class="badge b-REAL">REAL</span> <i>feels like a camera focus box</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="details.9" data-title="Divider lines">
+<p class="why">Between pinned and other tabs, menu groups and settings rows.</p>
+<div class="opts">
+<div class="opt" data-option="14.10A"><div class="demo"><div data-dv=""></div></div>
+<div class="meta"><b>14.10A</b> Hairline <span class="badge b-REAL">REAL</span> <i>feels like Chrome, Windows menus</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.10B"><div class="demo"><div data-dv="fade"></div></div>
+<div class="meta"><b>14.10B</b> Fades at both ends <span class="badge b-REAL">REAL</span> <i>feels like Apple sidebars</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.10C"><div class="demo"><div data-dv="lit"></div><span class="hint">move the pointer</span></div>
+<div class="meta"><b>14.10C</b> Lights up under the pointer <span class="badge b-REAL">REAL</span> <i>feels like Vercel, Linear</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="details.10" data-title="Shadows under menus, cards and dialogs">
+<p class="why">Shadows say what floats. In the app each one is a pre-made image (no live shadow).</p>
+<div class="opts">
+<div class="opt" data-option="14.11A"><div class="demo"><span class="shc s e0">0</span><span class="shc s e1">1</span><span class="shc s e2">2</span><span class="shc s e3">3</span></div>
+<div class="meta"><b>14.11A</b> Four levels by height <span class="badge b-REAL">REAL</span> <i>feels like Material, Fluent depth</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.11B"><div class="demo"><span class="shc" style="box-shadow:0 0 0 1px #2b2a27,0 30px 60px -10px #0000008c">menu</span></div>
+<div class="meta"><b>14.11B</b> Soft and wide <span class="badge b-REAL">REAL</span> <i>feels like macOS windows</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.11C"><div class="demo"><span class="shc" style="box-shadow:0 0 0 1px #2b2a27,0 1px 0 #00000080,0 2px 3px #00000059">menu</span></div>
+<div class="meta"><b>14.11C</b> Tight and crisp <span class="badge b-REAL">REAL</span> <i>feels like Windows 11, paper</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="details.11" data-title="Default corners and spacing">
+<p class="why">One radius and one spacing scale drive the whole window.</p>
+<div class="opts">
+<div class="opt" data-option="14.12B-crisp"><div class="demo"><div data-mini="2,0"></div></div>
+<div class="meta"><b>14.12B</b> Crisp: 2 px, compact <span class="badge b-REAL">REAL</span> <i>feels like Windows compact mode</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.12B-calm"><div class="demo"><div data-mini="8,1"></div></div>
+<div class="meta"><b>14.12B</b> Calm: 8 px, cozy <span class="badge b-REAL">REAL</span> <i>feels like Edge, Windows 11</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="14.12B-soft"><div class="demo"><div data-mini="14,2"></div></div>
+<div class="meta"><b>14.12B</b> Soft: 14 px, roomy <span class="badge b-REAL">REAL</span> <i>feels like Arc, Raycast</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="inc"><h3>Included, untick what you do not want</h3>
+<label><input type="checkbox" checked data-include="details.a"> Accent colour picker, 12 colours <small>(from 14.13A)</small></label>
+<label><input type="checkbox" checked data-include="details.b"> "Use Windows accent" switch <small>(from 14.13C)</small></label>
+<label><input type="checkbox" checked data-include="details.c"> Text selection in a soft accent wash <small>(from 14.9A)</small></label>
+<label><input type="checkbox" checked data-include="details.d"> Radius and spacing sliders in Settings <small>(from 14.12A)</small></label>
+<label><input type="checkbox" checked data-include="details.e"> Ping dot, only when something needs you <small>(from 14.4C)</small></label>
+<label><input type="checkbox" checked data-include="details.f"> Site counts on tab icons, like "(3) Inbox" <small>(from 14.4I)</small></label>
+<label><input type="checkbox" checked data-include="details.h"> "New" tag with a shine on new tools <small>(from 14.4G)</small></label>
+<label><input type="checkbox" checked data-include="details.i"> Shimmer on a tab icon until it loads <small>(from 14.5I)</small></label>
+<label><input type="checkbox" checked data-include="details.j"> Sound waves move on a tab that plays audio <small>(from 14.2G)</small></label>
+<label><input type="checkbox" checked data-include="details.k"> Reload turns into Stop, the star fills when saved <small>(from 14.2F)</small></label>
+<label><input type="checkbox" checked data-include="details.l"> Grey placeholder rows while History or Downloads load <small>(from 14.3N)</small></label>
+<label><input type="checkbox" checked data-include="details.m"> Step bar while an extension installs <small>(from 14.3M)</small></label>
+<label><input type="checkbox" checked data-include="details.o"> Small labels on some dividers: Pinned, Today <small>(from 14.10E)</small></label>
+<label><input type="checkbox" checked data-include="details.p"> Text fields look slightly sunk in <small>(from 14.11E)</small></label>
+<label><input type="checkbox" checked data-include="details.q"> Cards lift 2 px on hover <small>(from 14.11F)</small></label>
+<label><input type="checkbox" checked data-include="details.r"> Tab hover card with a page picture <small>(from 14.6E, RUST)</small></label>
+<label><input type="checkbox" checked data-include="details.s"> A pinned tab shakes when you try to close it <small>(from 14.15A)</small></label>
+<label><input type="checkbox" checked data-include="details.t"> Hold to confirm for big closes, like 12 tabs <small>(from 14.15E)</small></label>
+</div>
+
+<script>(function(){ try {
+var R = document.getElementById('frag-details'); if (!R) return;
+var RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function $$(s, r) { return [].slice.call((r || R).querySelectorAll(s)); }
+function $(s, r) { return (r || R).querySelector(s); }
+function restart(el, c) { el.classList.remove(c); void el.offsetWidth; el.classList.add(c); }
+var GEAR = (function () { var p = []; for (var i = 0; i < 8; i++) { var a = i / 8 * Math.PI * 2; [[a - .3, 7], [a - .17, 9.5], [a + .17, 9.5], [a + .3, 7]].forEach(function (q) { p.push((12 + q[1] * Math.cos(q[0])).toFixed(2) + ' ' + (12 + q[1] * Math.sin(q[0])).toFixed(2)); }); } return 'M' + p.join('L') + 'Z'; })();
+var IC = {
+  back: [['M15 5l-7 7 7 7', 'o']],
+  reload: [['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'o'], ['M19.5 4v4.5H15', 'o']],
+  star: [['M12 3.2l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17.2l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z', 'f']],
+  shield: [['M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z', 'f'], ['M9 12l2 2 4-4', 'in']],
+  puzzle: [['M5 8h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V19H5z', 'f']],
+  dl: [['M12 4v10.5', 'o'], ['M7.5 10.5 12 15l4.5-4.5', 'o'], ['M5 19.5h14', 'o']],
+  cog: [[GEAR, 'f'], ['M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0z', 'in']]
+};
+var NAMES = { back: 'Back', reload: 'Reload', star: 'Bookmark', shield: 'Ad block', puzzle: 'Extensions', dl: 'Downloads', cog: 'Settings' };
+function svg(k) { return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + IC[k].map(function (p) { return '<path class="' + p[1] + '" d="' + p[0] + '"/>'; }).join('') + '</svg>'; }
+var SIX = ['back', 'reload', 'star', 'shield', 'dl', 'cog'];
+var SITES = [['github.com', '#8b949e', 'GitHub'], ['youtube.com', '#ff3d3d', 'YouTube'], ['figma.com', '#a259ff', 'Figma'], ['docs.rs', '#e5a23c', 'docs.rs'], ['notion.so', '#5b8cff', 'Notion'], ['news.ycombinator.com', '#ff7a1a', 'Hacker News'], ['crates.io', '#3ecf8e', 'crates.io'], ['wikipedia.org', '#9aa0a6', 'Wikipedia']];
+function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
+
+/* icons */
+$$('[data-strip]').forEach(function (el) { el.innerHTML = SIX.map(function (k) { return '<span class="t" title="' + NAMES[k] + '">' + svg(k) + '</span>'; }).join(''); });
+$$('[data-i]').forEach(function (el) { el.innerHTML = svg(el.getAttribute('data-i')); });
+
+/* icon motion */
+var XY = { back: { x: -3, y: 0 }, reload: { x: 0, y: -2 }, star: { x: 0, y: -3 }, dl: { x: 0, y: 3 } };
+var SPR = [], raf = 0, last = 0;
+function boop(el, t) {
+  if (RM) return;
+  var s = el._s || (el._s = { c: { x: 0, y: 0 }, v: { x: 0, y: 0 }, t: { x: 0, y: 0 }, tm: 0 });
+  s.t = t; clearTimeout(s.tm); s.tm = setTimeout(function () { s.t = { x: 0, y: 0 }; go(); }, 150);
+  if (SPR.indexOf(el) < 0) SPR.push(el); go();
+}
+function go() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+function frame(now) {
+  raf = 0; var dt = Math.max(0, Math.min(.05, (now - last) / 1000)); last = now;
+  var n = Math.max(1, Math.round(dt * 120)), h = dt / n;
+  SPR = SPR.filter(function (el) {
+    var s = el._s, moving = false;
+    for (var i = 0; i < n; i++) ['x', 'y'].forEach(function (k) { s.v[k] += (-300 * (s.c[k] - s.t[k]) - 10 * s.v[k]) * h; s.c[k] += s.v[k] * h; });
+    ['x', 'y'].forEach(function (k) { if (Math.abs(s.v[k]) > .01 || Math.abs(s.c[k] - s.t[k]) > .005) moving = true; });
+    el.style.transform = 'translate(' + s.c.x.toFixed(2) + 'px,' + s.c.y.toFixed(2) + 'px)';
+    return moving || s.t.x || s.t.y;
+  });
+  if (SPR.length) raf = requestAnimationFrame(frame);
+}
+$$('[data-motion]').forEach(function (row) {
+  var m = row.getAttribute('data-motion'); row.style.display = 'flex'; row.style.gap = '8px';
+  row.innerHTML = ['back', 'reload', 'star', 'dl'].map(function (k, i) {
+    var cls = m === 'press' ? (i < 2 ? ' press' : ' sq') : '';
+    return '<button type="button" class="ib' + cls + '" data-k="' + k + '" aria-label="' + NAMES[k] + '">' + svg(k) + '</button>';
+  }).join('');
+  $$('.ib', row).forEach(function (b) {
+    var k = b.getAttribute('data-k');
+    if (m === 'nudge') { b.addEventListener('mouseenter', function () { boop($('svg', b), XY[k]); }); b.addEventListener('click', function () { boop($('svg', b), XY[k]); }); }
+    if (m === 'bounce') b.addEventListener('click', function () { if (!RM) restart(b, k === 'dl' ? 'bnd' : 'bn1'); });
+  });
+});
+
+/* tab loading */
+function loaderHTML(kind) {
+  if (kind === 'q') return '<span class="ltab"><b></b><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 1 10 10" fill="none" stroke="#fe8f34" stroke-width="2" stroke-linecap="round"/></svg></span>';
+  if (kind === 'b') return '<svg class="arc" viewBox="0 0 50 50"><circle cx="25" cy="25" r="20"/></svg>';
+  if (kind === 'c') { var s = ''; for (var i = 0; i < 12; i++) s += '<i style="transform:rotate(' + i * 30 + 'deg);animation-delay:' + ((i - 12) / 12).toFixed(3) + 's"></i>'; return '<span class="spk">' + s + '</span>'; }
+  return '<span class="ph"></span>';
+}
+$$('[data-load]').forEach(function (tl) {
+  var kind = tl.getAttribute('data-load'), tm = [];
+  tl.innerHTML = '<div class="tabr front"><span class="slot"></span><span class="ttl"></span></div><div class="tabr"><span class="fav" style="background:#8b949e">G</span>GitHub</div><div class="pgx"><i class="topb"></i></div>';
+  var slot = $('.slot', tl), ttl = $('.ttl', tl), bar = $('.topb', tl);
+  function clear() { tm.forEach(clearTimeout); tm = []; }
+  function at(f, ms) { tm.push(setTimeout(function () { try { f(); } catch (e) {} }, ms)); }
+  function done() { slot.innerHTML = '<span class="fav" style="background:#ff3d3d;opacity:0;transition:opacity .12s">Y</span>'; var f = $('.fav', slot); void f.offsetWidth; f.style.opacity = 1; ttl.textContent = 'Lo-fi radio'; }
+  function run() {
+    clear(); slot.innerHTML = loaderHTML(kind); ttl.textContent = 'Loading...';
+    if (kind === 'p') {
+      bar.style.transition = 'none'; bar.style.width = '0'; bar.style.opacity = 1; void bar.offsetWidth;
+      at(function () { bar.style.transition = 'width .4s cubic-bezier(.2,.8,.2,1)'; bar.style.width = '30%'; }, 50);
+      at(function () { bar.style.transition = 'width 1.8s cubic-bezier(.1,.6,.2,1)'; bar.style.width = '85%'; }, 500);
+      at(function () { bar.style.transition = 'width .15s,opacity .25s .15s'; bar.style.width = '100%'; bar.style.opacity = 0; }, 2400);
+    }
+    at(done, 2500);
+    if (!RM) at(run, 4800);
+  }
+  tl.addEventListener('click', run);
+  run();
+});
+
+/* badges */
+$$('[data-act]').forEach(function (b) {
+  var d = b.closest('.demo'), a = b.getAttribute('data-act'), n = 2, t = 0;
+  b.addEventListener('click', function () {
+    if (a === 'pop') restart($('.dot', d), 'pop');
+    if (a === 'bump') { var c = $('.cnt', d); n++; c.textContent = n; c.classList.add('up'); clearTimeout(t); t = setTimeout(function () { c.classList.remove('up'); }, 150); }
+    if (a === 'pill') { var x = $('.xpill', d); x.classList.add('open'); clearTimeout(t); t = setTimeout(function () { x.classList.remove('open'); }, 2000); }
+  });
+});
+
+/* favicon stand-ins */
+function tile(style, s) {
+  var h = hue(s[0]), st = '';
+  if (style === 'solid') st = 'background:hsl(' + h + ',55%,46%);color:#fff';
+  if (style === 'soft') st = 'background:hsla(' + h + ',60%,55%,.18);color:hsl(' + h + ',70%,68%)';
+  if (style === 'mono') st = 'background:#ffffff10;color:#dedacf;box-shadow:inset 0 0 0 1px #2b2a27';
+  if (style === 'grad') st = 'background:linear-gradient(135deg,hsl(' + h + ',75%,58%),hsl(' + ((h + 60) % 360) + ',70%,42%));color:#fff';
+  return '<span class="ft" style="' + st + '">' + s[2][0] + '</span>';
+}
+$$('[data-fav]').forEach(function (fl) { var st = fl.getAttribute('data-fav'); fl.innerHTML = SITES.slice(0, 5).map(function (s, i) { return '<div class="tabr' + (i === 1 ? ' front' : '') + '">' + tile(st, s) + '<span>' + s[2] + '</span></div>'; }).join(''); });
+
+/* tooltips */
+var TIPS = [['back', 'Back', 'Alt+Left'], ['reload', 'Reload', 'Ctrl+R'], ['shield', 'Ad block', '']];
+$$('[data-tip]').forEach(function (d) {
+  var kind = d.getAttribute('data-tip'), delay = kind === 'f' ? 120 : 350;
+  var bar = document.createElement('div'); bar.className = 'tbar';
+  bar.innerHTML = TIPS.map(function (t) {
+    var tip = t[1];
+    if (kind === 'd') tip = '<span>' + t[1] + '</span>' + (t[2] ? t[2].split('+').map(function (k) { return '<span class="kc">' + k + '</span>'; }).join('') : '');
+    if (kind === 'g') return '<button type="button" class="tb">' + svg(t[0]) + '<span class="lb">' + t[1] + '</span></button>';
+    return '<button type="button" class="tb">' + svg(t[0]) + '<span class="tp">' + tip + '</span></button>';
+  }).join('');
+  d.insertBefore(bar, d.firstChild);
+  $$('.tb', bar).forEach(function (b) {
+    var tp = $('.tp', b), tm = 0;
+    if (!tp) return;
+    b.addEventListener('mouseenter', function () { tm = setTimeout(function () { tp.classList.add('on'); }, delay); });
+    b.addEventListener('mouseleave', function () { clearTimeout(tm); tp.classList.remove('on'); });
+  });
+});
+
+/* scrollbars */
+$$('[data-scroll]').forEach(function (host) {
+  var cls = host.getAttribute('data-scroll'), rows = '', mm = '';
+  for (var i = 0; i < 30; i++) { var s = SITES[i % SITES.length]; rows += '<div class="tabr"><span class="fav" style="background:' + s[1] + '">' + s[2][0] + '</span>' + s[2] + ' ' + (i + 1) + '</div>'; mm += '<i style="background:' + s[1] + '"></i>'; }
+  host.innerHTML = '<div class="scw ' + cls + '"><div class="scl">' + rows + '</div><div class="sct">' + (cls === 'sb-map' ? '<div class="mm">' + mm + '</div>' : '') + '<div class="sth"></div></div></div>';
+  var w = $('.scw', host), l = $('.scl', w), tr = $('.sct', w), th = $('.sth', w), tm = 0, map = cls === 'sb-map';
+  function upd() {
+    var vh = l.clientHeight, ch = l.scrollHeight, tH = tr.clientHeight, hh;
+    if (map) { var m = $('.mm', w); hh = m.scrollHeight * vh / ch; th.style.top = (l.scrollTop / ch * m.scrollHeight) + 'px'; }
+    else { hh = Math.max(18, tH * vh / ch); th.style.top = ((tH - hh) * l.scrollTop / Math.max(1, ch - vh)) + 'px'; }
+    th.style.height = hh + 'px';
+  }
+  l.addEventListener('scroll', function () { upd(); w.classList.add('act'); clearTimeout(tm); tm = setTimeout(function () { w.classList.remove('act'); }, 1000); });
+  th.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); th.setPointerCapture(e.pointerId); th.classList.add('dr');
+    var y0 = e.clientY, s0 = l.scrollTop, ratio = map ? l.scrollHeight / $('.mm', w).scrollHeight : (l.scrollHeight - l.clientHeight) / Math.max(1, tr.clientHeight - th.offsetHeight);
+    function mv(ev) { l.scrollTop = s0 + (ev.clientY - y0) * ratio; }
+    function up() { th.classList.remove('dr'); th.removeEventListener('pointermove', mv); th.removeEventListener('pointerup', up); }
+    th.addEventListener('pointermove', mv); th.addEventListener('pointerup', up);
+  });
+  upd();
+});
+
+/* focus rings */
+var CN = '<i class="cn a"></i><i class="cn b"></i><i class="cn c"></i><i class="cn d"></i>';
+$$('[data-focus]').forEach(function (d) {
+  d.innerHTML = '<button type="button" class="fz"><span class="fav" style="background:#8b949e">G</span>GitHub' + CN + '</button><button type="button" class="fz ib2" aria-label="Reload">' + svg('reload') + CN + '</button><button type="button" class="fz fld">flare.dev' + CN + '</button><span class="hint">press Tab here</span>';
+  var f = $$('.fz', d), i = 0;
+  f[0].classList.add('fv');
+  if (RM) return;
+  setInterval(function () { if (d.contains(document.activeElement)) { f.forEach(function (x) { x.classList.remove('fv'); }); return; } f.forEach(function (x) { x.classList.remove('fv'); }); i = (i + 1) % f.length; void f[i].offsetWidth; f[i].classList.add('fv'); }, 1100);
+});
+
+/* dividers */
+$$('[data-dv]').forEach(function (h) {
+  var c = h.getAttribute('data-dv');
+  h.innerHTML = '<div class="dvl"><div class="tabr"><span class="fav" style="background:#5b8cff">M</span>Mail</div><div class="tabr"><span class="fav" style="background:#a259ff">F</span>Figma</div><div class="dv ' + c + '"></div><div class="tabr front"><span class="fav" style="background:#8b949e">G</span>GitHub</div><div class="tabr"><span class="fav" style="background:#e5a23c">D</span>docs.rs</div></div>';
+  if (c === 'lit') {
+    var d = $('.dv', h), l = $('.dvl', h);
+    l.addEventListener('mousemove', function (e) { var r = d.getBoundingClientRect(); d.style.setProperty('--mx', (e.clientX - r.left) + 'px'); });
+    l.addEventListener('mouseleave', function () { d.style.setProperty('--mx', '-200px'); });
+  }
+});
+
+/* radius and density */
+$$('[data-mini]').forEach(function (h) {
+  var p = h.getAttribute('data-mini').split(','), D = [[18, 1, 4], [21, 2, 6], [24, 4, 9]][+p[1]];
+  h.innerHTML = '<div class="mini" style="--r:' + p[0] + 'px;--rh:' + D[0] + 'px;--gp:' + D[1] + 'px;--pd:' + D[2] + 'px">' +
+    '<div class="ms">' + SITES.slice(0, 4).map(function (s, i) { return '<div class="mr' + (i === 1 ? ' on' : '') + '"><span class="fav" style="background:' + s[1] + '">' + s[2][0] + '</span>' + s[2] + '</div>'; }).join('') + '</div>' +
+    '<div class="mm2"><div class="ma">youtube.com</div><div class="mpg"><b>Appearance</b><span><span class="tg"></span>Sleep tabs</span><span class="mb">Save</span></div></div></div>';
+});
+} catch (e) { if (window.console) console.error(e); } })();</script>
+</section>

@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flare Browser look, page 19: the new tab, explained</title>
+<style>
+:root{color-scheme:dark;--bg:#0e0e10;--tx:#e8e6e1;--mu:#a8a59c;--card:#151517;--ln:#26262b;--a:#fe8f34;
+--g:#171717;--s:#131313;--m:#1f1f1e;--t:#dedacf;--t2:#c2bfb5;--d:#929089;--hv:#ffffff0f;--hv2:#ffffff1c;--fd:#ffffff0a;--fr:#ffffff1f;--pgc:#242423;--tile:#2b2b2a;--scrim:#00000066}
+body.light{color-scheme:light;--bg:#ecebe7;--tx:#1d1c1a;--mu:#5f5d57;--card:#fbfaf7;--ln:#dcdad3;--g:#f4f3ef;--s:#e8e6e0;--m:#fff;--t:#24231f;--t2:#3d3b36;--d:#6f6c65;--hv:#0000000d;--hv2:#00000017;--fd:#0000000a;--fr:#00000024;--pgc:#fff;--tile:#fff;--scrim:#ffffff55}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:52px}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.hd,main{max-width:1180px;margin:0 auto;padding-left:20px;padding-right:20px}
+.hd{padding-top:24px;padding-bottom:10px}
+.hd h1{font:650 23px/1.2 "Segoe UI",system-ui;margin:0 0 4px}
+.hd p{margin:2px 0;color:var(--mu)}
+.hrow{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:10px;font-size:12px;color:var(--mu)}
+.bdg{display:inline-flex;align-items:center;font:700 10px/1 "Segoe UI",system-ui;letter-spacing:.05em;padding:3px 6px;border-radius:4px;color:#0e0e10;white-space:nowrap}
+.bdg.REAL{background:#3ecf8e}.bdg.RUST{background:#f6a25b}.bdg.MICA{background:#6aa8ff}.bdg.STILL{background:#b48cff}.bdg.STRETCH{background:#ff6b6b}.bdg.ok{background:#f2c94c}.bdg.pl{background:#8a8780}
+.nav{position:sticky;top:0;z-index:60;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--ln)}
+.nav div{max-width:1180px;margin:0 auto;padding:6px 20px;display:flex;flex-wrap:wrap;gap:2px}
+.nav a{color:var(--mu);text-decoration:none;font-size:12px;padding:3px 8px;border-radius:999px}
+.nav a:hover{background:var(--hv);color:var(--tx)}
+.seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--hv);gap:2px}
+.seg button{border:0;background:none;color:var(--mu);font:inherit;font-size:12px;padding:3px 10px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--card);color:var(--tx)}
+main{padding-bottom:80px}
+.sec{padding-top:28px}
+.sh{border-bottom:1px solid var(--ln);padding-bottom:8px;margin-bottom:14px}
+.sh h2{margin:0 0 2px;font:650 18px/1.2 "Segoe UI"}.sh h2 b{color:var(--a)}
+.sh p{margin:0;color:var(--mu)}
+.v{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.vh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.num{font:700 15px/1 "Segoe UI";color:var(--a)}.nm{font-weight:600}
+.meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.fl{font-size:12px;color:var(--mu);font-style:italic;margin:0}
+.hon{font-size:12px;color:var(--mu);margin:0}
+.note{font-size:11.5px;color:var(--a);margin:0}
+.btn{border:1px solid var(--ln);background:var(--hv);color:var(--tx);font:inherit;font-size:12px;padding:3px 10px;border-radius:7px;cursor:pointer}
+.btn:hover{border-color:var(--a)}.btn.on{border-color:var(--a);color:var(--a)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.two{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr);gap:14px;align-items:start}
+@media(max-width:860px){.two{grid-template-columns:1fr}}
+.grid5{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.say{background:var(--m);border:1px solid var(--ln);border-radius:10px;padding:12px;min-height:150px}
+.say h3{margin:0 0 4px;font:650 15px/1.2 "Segoe UI"}
+.say p{margin:4px 0}
+.say .kv{font-size:12px;color:var(--mu)}
+.say .kv b{color:var(--tx)}
+/* window */
+.wf{position:relative;aspect-ratio:16/10;border-radius:10px;background:#0e0e10;padding:12px;overflow:hidden}
+.w{position:absolute;inset:12px;display:grid;grid-template-columns:96px minmax(0,1fr);background:var(--g);color:var(--t);border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px var(--fr);font-size:10.5px;line-height:1.2;user-select:none}
+.sb{background:var(--s);padding:34px 6px 6px;display:flex;flex-direction:column;gap:2px}
+.tab{display:flex;align-items:center;gap:5px;height:19px;padding:0 5px;border-radius:5px;color:var(--t2)}
+.tab.on{background:var(--hv2);color:var(--t)}
+.tab b{width:9px;height:9px;border-radius:3px;background:var(--c);flex:none}
+.tab span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mn{display:flex;flex-direction:column;min-width:0}
+.tr{height:34px;flex:none;display:flex;align-items:center;padding-left:6px}
+.ad{width:46%;margin:0 auto;height:20px;border-radius:999px;background:var(--fd);display:flex;align-items:center;padding:0 9px;color:var(--d);font-size:10px}
+.wc{margin-left:auto;display:flex;gap:2px;padding-right:6px;color:var(--t2);font-size:11px}
+.wc i{width:22px;height:20px;display:grid;place-items:center;font-style:normal}
+.nt{position:relative;flex:1;margin:0 6px 6px 0;border-radius:8px;overflow:hidden;background:var(--pgc);display:flex;flex-direction:column;align-items:center;padding:7% 6% 4%;gap:9px;container-type:inline-size}
+.nt .bgl{position:absolute;inset:0;z-index:0}
+.nt .scr{position:absolute;inset:0;z-index:0;background:var(--scrim)}
+.nt>*:not(.bgl):not(.scr):not(.blob){position:relative;z-index:1}
+.sbx{width:62%;height:26px;border-radius:999px;background:var(--m);box-shadow:0 0 0 1px var(--fr);display:flex;align-items:center;padding:0 12px;color:var(--d);font-size:10.5px;gap:6px}
+.tiles{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:9px;width:78%;margin-top:4px}
+.ti{background:var(--tile);border-radius:10px;height:56px;box-shadow:0 0 0 1px var(--fr);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:9px;color:var(--t2);position:relative}
+.ti u{width:20px;height:20px;border-radius:6px;background:var(--c);display:block}
+.ti.glass{background:#ffffff26;box-shadow:inset 0 0 0 1px #ffffff40;color:#fff}
+.today{width:62%;border-radius:10px;background:var(--m);box-shadow:0 0 0 1px var(--fr);padding:7px 10px;font-size:9.5px;color:var(--t2);display:flex;gap:8px;align-items:center}
+.today i{width:26px;height:26px;border-radius:6px;background:linear-gradient(135deg,#fe8f34,#6aa8ff);flex:none}
+.today b{color:var(--t);display:block}
+.off{display:none!important}
+.dot{position:absolute;z-index:5;width:22px;height:22px;border-radius:50%;border:2px solid #fff;background:var(--a);color:#111;font:700 11px/1 "Segoe UI";display:grid;place-items:center;cursor:pointer;padding:0;box-shadow:0 0 0 3px #00000055}
+.dot.on{background:#fff;color:#111;box-shadow:0 0 0 3px var(--a)}
+.dot:hover{background:#fff}
+/* settings */
+.set{background:var(--m);border:1px solid var(--ln);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:11px}
+.set h4{margin:0;font:650 13px "Segoe UI"}
+.set label.r{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px}
+.set .opts{display:flex;flex-wrap:wrap;gap:4px}
+.set .opts button{border:1px solid var(--ln);background:var(--hv);color:var(--t2);font:inherit;font-size:11.5px;padding:3px 9px;border-radius:7px;cursor:pointer}
+.set .opts button.on{border-color:var(--a);color:var(--a)}
+.sw{width:36px;height:20px;border-radius:999px;background:var(--hv2);border:0;padding:0;position:relative;cursor:pointer;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--t2);transition:left .1s}
+.sw.on{background:var(--a)}.sw.on::after{left:19px;background:#111}
+.sub{font-size:11px;color:var(--mu);margin:0}
+.mini{position:relative;height:130px;border-radius:8px;overflow:hidden;background:var(--pgc);display:flex;flex-direction:column;align-items:center;padding:12px 10px;gap:7px}
+/* big tile */
+.bigstage{display:grid;place-items:center;padding:40px 10px 24px;border-radius:10px;background:var(--pgc)}
+.bt{position:relative;width:200px;height:150px;border-radius:18px;background:var(--tile);box-shadow:0 0 0 1px var(--fr);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--t2);font-size:14px;transition:transform .12s cubic-bezier(0,0,0,1);cursor:default}
+.bt:hover{transform:translateY(-3px)}
+.bt u{width:56px;height:56px;border-radius:16px;background:linear-gradient(135deg,#6aa8ff,#b48cff);display:block}
+.bt .x{position:absolute;top:8px;right:8px;width:26px;height:26px;border-radius:50%;border:0;background:var(--hv2);color:var(--t);cursor:pointer;opacity:0;transition:opacity .1s;font:14px/1 "Segoe UI";display:grid;place-items:center}
+.bt:hover .x,.bt:focus-within .x{opacity:1}
+.bt .x:hover{background:#fb2c36cc;color:#fff}
+.gone{color:var(--mu);font-size:12px;text-align:center}
+/* bg options */
+.bgsc{position:relative;height:250px;border-radius:9px;overflow:hidden;background:var(--pgc)}
+.bgsc .nt{position:absolute;inset:0;margin:0;border-radius:0}
+.blob{position:absolute;border-radius:50%;filter:blur(26px)}
+.rng{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mu)}.rng input{accent-color:var(--a);width:140px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="hd">
+<h1>The new tab, explained <span style="color:var(--mu);font-weight:400">(page 19)</span></h1>
+<p>You picked tile style 10.3E, "Favicon on a card". This page says what that is, where it sits, and what a background would do.</p>
+<p>Nothing here is a decision yet. Just look.</p>
+<div class="hrow"><span class="seg" id="theme"><button data-t="dark" class="on">Dark</button><button data-t="light">Light</button><button data-t="sys">System</button></span>
+<span>Badges:</span><span class="bdg REAL">REAL</span><span class="bdg RUST">RUST</span><span class="bdg STILL">STILL</span><span class="bdg STRETCH">STRETCH</span><span class="bdg ok">NEEDS OK &gt;150 ms</span></div>
+</div>
+<div class="nav"><div><a href="#s1">1 Parts</a><a href="#s2">2 Settings</a><a href="#s3">3 One tile</a><a href="#s4">4 Backgrounds</a></div></div>
+<main>
+
+<section class="sec" id="s1">
+<div class="sh"><h2><b>19.1</b> What is on a new tab?</h2><p>A new tab is the page you see when you press Ctrl+T. Click a number to learn what that part is.</p></div>
+<div class="two">
+<div class="v">
+<div class="vh"><span class="num">19.1</span><span class="nm">The new tab, with numbers</span><span class="meta"><span class="bdg pl">PLANNED</span><span class="bdg REAL">REAL</span></span></div>
+<p class="fl">feels like: the start page of any browser, calm and light.</p>
+<div class="wf" id="big"></div>
+<p class="hon">Honest note: the tiles, the cards and the plain background are shapes Slint can draw today. The window here is only a drawing.</p>
+</div>
+<div class="say" id="say" aria-live="polite"><h3>Click a number</h3><p>Each number is one part of the page. Start with 1.</p></div>
+</div>
+</section>
+
+<section class="sec" id="s2">
+<div class="sh"><h2><b>19.2</b> Where the setting would live</h2><p>It would sit in Settings, in a new group called "New tab". Try the choices. The small page shows the result.</p></div>
+<div class="two">
+<div class="v">
+<div class="vh"><span class="num">19.2</span><span class="nm">New tab group in Settings</span><span class="meta"><span class="bdg pl">PLANNED</span><span class="bdg REAL">REAL</span></span></div>
+<p class="fl">feels like: three simple rows, no menus inside menus.</p>
+<div class="set">
+<h4>New tab</h4>
+<div><label class="r"><span>Background</span></label>
+<div class="opts" id="o-bg"><button data-v="plain" class="on">Plain</button><button data-v="soft">Soft gradient</button><button data-v="pic">Picture you pick</button><button data-v="theme">Follows theme</button></div>
+<p class="sub" id="bgsub">One flat colour. The quietest choice.</p></div>
+<label class="r"><span>Tiles (your most visited sites)</span><button class="sw on" id="sw-t" aria-label="Tiles on or off"></button></label>
+<div id="tilebox"><label class="r"><span>Tile style</span><span class="bdg ok">10.3E picked</span></label>
+<p class="sub">Favicon on a card.</p>
+<div class="rng" style="margin-top:6px">How many tiles <input type="range" id="cnt" min="4" max="12" step="4" value="8"> <b id="cntv" style="color:var(--tx)">8</b></div></div>
+</div>
+<p class="hon">Honest note: a picture you pick needs a file chooser and a copy kept in the profile. Planned, not built.</p>
+</div>
+<div class="v">
+<div class="vh"><span class="nm">What you get</span></div>
+<div class="mini" id="mini"></div>
+</div>
+</div>
+</section>
+
+<section class="sec" id="s3">
+<div class="sh"><h2><b>19.3</b> The tile you picked, large</h2><p>10.3E: the site icon sits on a card. Move the mouse over it.</p></div>
+<div class="v">
+<div class="vh"><span class="num">19.3</span><span class="nm">Favicon on a card (10.3E)</span><span class="meta"><span class="bdg REAL">REAL</span><span class="bdg pl">PLANNED</span></span></div>
+<p class="fl">feels like: a small app icon on a soft card that lifts when you point at it.</p>
+<div class="bigstage"><div id="btw"><div class="bt" tabindex="0"><button class="x" aria-label="Remove this tile">x</button><u></u><span>example.test</span></div></div></div>
+<p class="hon">Hover: the card lifts 3 px in 120 ms. A small x shows at the corner. The x hides this site from the tiles. It does not delete your history. Motion is 120 ms, under 150 ms. Slint can move an element by its position, so this is real.</p>
+<div><button class="btn" id="reset">Bring the tile back</button></div>
+</div>
+</section>
+
+<section class="sec" id="s4">
+<div class="sh"><h2><b>19.4</b> Five backgrounds, in place</h2><p>Same new tab, five different backgrounds behind it. Not a decision yet, just look.</p></div>
+<div class="grid5" id="bgs"></div>
+</section>
+
+</main>
+<script>
+(function(){
+var COLS=['#6aa8ff','#fe8f34','#3ecf8e','#b48cff','#ff6b6b','#f2c94c','#4cc2ff','#e58fb8','#8fd14f','#fe8f34','#6aa8ff','#b48cff'];
+var NAMES=['news','mail','maps','video','music','shop','wiki','chat','code','docs','photos','games'];
+function tiles(n,glass){var h='';for(var i=0;i<n;i++){h+='<div class="ti'+(glass?' glass':'')+'" style="--c:'+COLS[i%12]+'"><u></u>'+NAMES[i%12]+'</div>';}return h;}
+function nt(o){
+ o=o||{};
+ var bg=o.bg||'',scr=o.scr?'<div class="scr"></div>':'';
+ return '<div class="nt"'+(o.style?' style="'+o.style+'"':'')+'><div class="bgl" style="'+bg+'"></div>'+scr
+ +'<div class="sbx" data-p="1"><span>&#9906;</span> Search or type an address</div>'
+ +'<div class="tiles" data-p="2" style="--cols:'+(o.cols||4)+'">'+tiles(o.n||8,o.glass)+'</div>'
+ +(o.today?'<div class="today" data-p="4"><i></i><span><b>Today</b>A short note about your day.</span></div>':'')+'</div>';
+}
+function win(inner){
+ return '<div class="w"><div class="sb"><div class="tab" style="--c:#fe8f34"><b></b><span>Flare</span></div><div class="tab on" style="--c:#929089"><b></b><span>New tab</span></div><div class="tab" style="--c:#6aa8ff"><b></b><span>Docs</span></div></div>'
+ +'<div class="mn"><div class="tr"><div class="ad">Search or type</div><div class="wc"><i>&#8211;</i><i>&#9633;</i><i>&#215;</i></div></div>'+inner+'</div></div>';
+}
+/* 1 */
+var big=document.getElementById('big');
+big.innerHTML=win(nt({bg:'background:var(--pgc)',cols:4,n:8,today:true}))+
+ '<button class="dot" data-n="1" style="left:46%;top:21%" aria-label="Part 1, search box">1</button>'+
+ '<button class="dot" data-n="2" style="left:80%;top:42%" aria-label="Part 2, site tiles">2</button>'+
+ '<button class="dot" data-n="3" style="left:30%;top:56%" aria-label="Part 3, background">3</button>'+
+ '<button class="dot" data-n="4" style="left:78%;top:80%" aria-label="Part 4, Today card">4</button>';
+var INFO={
+1:['1. The search box','The box at the top. You type a word or an address and press Enter. It is the same as the address pill, but bigger and in the middle.','Planned. Setting: none. It is always there.'],
+2:['2. The site tiles','A grid of cards. Each card is a site you visit a lot. One click opens it. Style 10.3E puts the site icon on a card.','Planned. Setting: New tab, Tiles (on or off) and How many tiles.'],
+3:['3. The background','The colour or picture behind the tiles. Today it is plain, the same grey as other pages. This is the part you did not understand: it is only the "wallpaper" of the new tab. It does not touch other pages.','Planned. Setting: New tab, Background (Plain, Soft gradient, Picture you pick, Follows theme).'],
+4:['4. The Today card','An optional card with a short note, such as the date or a reminder. It can be left out. A new tab with only search and tiles is fine.','Planned. Setting: New tab, Today card (on or off). Not in the Settings mock yet, since it is not decided.']};
+var say=document.getElementById('say');
+function show(n){
+ var d=INFO[n];
+ say.innerHTML='<h3>'+d[0]+'</h3><p>'+d[1]+'</p><p class="kv"><b>In Flare today?</b> '+d[2]+'</p>';
+ big.querySelectorAll('.dot').forEach(function(b){b.classList.toggle('on',b.dataset.n==n);});
+}
+big.querySelectorAll('.dot').forEach(function(b){b.addEventListener('click',function(){show(b.dataset.n);});});
+/* 2 */
+var st={bg:'plain',tiles:true,cnt:8};
+var BGS={plain:['background:var(--pgc)','One flat colour. The quietest choice.'],
+ soft:['background:radial-gradient(80% 70% at 20% 0,#fe8f3440,transparent 70%),radial-gradient(70% 70% at 90% 100%,#6aa8ff30,transparent 70%),var(--pgc)','A soft glow in the accent colour. Very light.'],
+ pic:['background:linear-gradient(135deg,#2a3a5a,#5a3a4a 60%,#8a5a3a)','Your own picture, with a dark layer on top so text stays easy to read. Shown here with a stand-in picture.'],
+ theme:['background:var(--m)','Uses the same colour as the sidebar and the window. Changes with Light and Dark.']};
+function mini(){
+ var b=BGS[st.bg];
+ document.getElementById('mini').innerHTML='<div class="bgl" style="position:absolute;inset:0;'+b[0]+'"></div>'+(st.bg==='pic'?'<div class="scr" style="position:absolute;inset:0;background:#00000066"></div>':'')
+ +'<div class="sbx" style="position:relative;width:70%;height:20px;font-size:9px"><span>&#9906;</span> Search or type</div>'
+ +(st.tiles?'<div class="tiles" style="position:relative;width:86%;--cols:4;gap:5px">'+tiles(st.cnt).replace(/class="ti"/g,'class="ti" style="height:30px;font-size:7px;gap:2px"').replace(/<u><\/u>/g,'<u style="width:11px;height:11px;border-radius:3px"></u>')+'</div>':'<div class="gone" style="position:relative">Only the search box.</div>');
+ document.getElementById('bgsub').textContent=b[1];
+ document.getElementById('tilebox').classList.toggle('off',!st.tiles);
+}
+document.querySelectorAll('#o-bg button').forEach(function(b){b.addEventListener('click',function(){
+ document.querySelectorAll('#o-bg button').forEach(function(x){x.classList.toggle('on',x===b);});st.bg=b.dataset.v;mini();});});
+var swt=document.getElementById('sw-t');
+swt.addEventListener('click',function(){st.tiles=!st.tiles;swt.classList.toggle('on',st.tiles);mini();});
+var cnt=document.getElementById('cnt');
+cnt.addEventListener('input',function(){st.cnt=+cnt.value;document.getElementById('cntv').textContent=cnt.value;mini();});
+mini();
+/* 3 */
+var btw=document.getElementById('btw'),bhtml=btw.innerHTML;
+btw.addEventListener('click',function(e){if(e.target.classList.contains('x')){btw.innerHTML='<div class="gone">The tile is gone from this page.<br>Your history is not touched.</div>';}});
+document.getElementById('reset').addEventListener('click',function(){btw.innerHTML=bhtml;});
+/* 4 */
+var wrap=document.getElementById('bgs');
+var opts=[
+ ['A','Plain','feels like: a quiet desk with nothing on it.','REAL','',nt({bg:'background:var(--pgc)'})],
+ ['B','Soft gradient that follows the accent','feels like: a warm light in one corner. Change the accent and it changes.','REAL','',nt({bg:BGS.soft[0]})],
+ ['C','A soft picture with a dark layer','feels like: a photo wall, calmed down so you can still read.','REAL','',nt({bg:'background:radial-gradient(60% 80% at 25% 30%,#8ec5ff 0,transparent 60%),linear-gradient(180deg,#3a6a8a,#1c2a3a 70%,#2b2218)',scr:true})],
+ ['D','Liquid glass mood','feels like: tiles made of glass over a colour scene.','STILL STRETCH','Glass over a live blur is not possible in Flare. This shows only over a frozen picture, or as a faked glass look. Unproven.',''],
+ ['E','Time of day tint','feels like: the page warms at dusk and cools at night.','RUST','The tint steps by the hour. Slider below stands for the clock. Needs a timer and drawing in Rust.','']
+];
+var TOD=[[0,'#1a2342','Night'],[6,'#d98a5a','Dawn'],[12,'#6aa8ff','Day'],[18,'#e0703a','Dusk'],[22,'#1a2342','Night']];
+function tod(h){var c=TOD[0];for(var i=0;i<TOD.length;i++)if(h>=TOD[i][0])c=TOD[i];return c;}
+opts.forEach(function(o,i){
+ var d=document.createElement('div');d.className='v';
+ var badges=o[3].split(' ').map(function(b){return '<span class="bdg '+b+'">'+b+'</span>';}).join('');
+ var inner=o[5];
+ if(o[0]==='C'){inner=nt({bg:'background:radial-gradient(60% 80% at 25% 30%,#8ec5ff 0,transparent 60%),linear-gradient(180deg,#3a6a8a,#1c2a3a 70%,#2b2218)',scr:true});}
+ if(o[0]==='D'){inner='<div class="nt"><div class="bgl" style="background:#1a2042"></div>'
+  +'<div class="blob" style="width:150px;height:150px;left:-20px;top:-10px;background:#6a7cff;z-index:0"></div><div class="blob" style="width:140px;height:140px;right:-10px;top:60px;background:#ff6aa8;z-index:0"></div><div class="blob" style="width:120px;height:120px;left:40%;bottom:-40px;background:#fe8f34;z-index:0"></div>'
+  +'<div class="sbx" style="background:#ffffff26;box-shadow:inset 0 0 0 1px #ffffff40;color:#ffffffcc"><span>&#9906;</span> Search or type an address</div><div class="tiles" style="--cols:4">'+tiles(8,true)+'</div></div>';}
+ if(o[0]==='E'){inner='<div id="todnt">'+nt({bg:'background:var(--pgc)'})+'</div>';}
+ d.innerHTML='<div class="vh"><span class="num">19.4'+o[0]+'</span><span class="nm">'+o[1]+'</span><span class="meta">'+badges+'</span></div><p class="fl">'+o[2]+'</p><div class="bgsc" id="bgsc'+o[0]+'">'+inner+'</div>'
+ +(o[4]?'<p class="hon">'+o[4]+'</p>':'')
+ +(o[0]==='E'?'<div class="rng">Hour <input type="range" id="hr" min="0" max="23" value="19"> <b id="hrv" style="color:var(--tx)">19:00 Dusk</b></div>':'')
+ +'<p class="note">Not a decision yet, just look.</p>';
+ wrap.appendChild(d);
+});
+function todApply(){
+ var h=+document.getElementById('hr').value,t=tod(h);
+ document.getElementById('hrv').textContent=(h<10?'0':'')+h+':00 '+t[2];
+ document.querySelector('#todnt .bgl').style.cssText='background:radial-gradient(90% 80% at 50% 0,'+t[1]+'66,transparent 75%),var(--pgc)';
+}
+document.getElementById('hr').addEventListener('input',todApply);todApply();
+/* theme */
+var tb=document.querySelectorAll('#theme button'),mq=window.matchMedia('(prefers-color-scheme: light)');
+function th(m){tb.forEach(function(b){b.classList.toggle('on',b.dataset.t===m);});document.body.classList.toggle('light',m==='light'||(m==='sys'&&mq.matches));}
+tb.forEach(function(b){b.addEventListener('click',function(){th(b.dataset.t);});});
+show(3);
+})();
+</script>
+</body>
+</html>

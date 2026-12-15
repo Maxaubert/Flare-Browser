@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flare Browser look, page 9: tabs and the sidebar, life and death</title>
+<style>
+:root{color-scheme:dark;--ac:#fe8f34;--f:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--fd:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--mono:"Cascadia Mono",Consolas,monospace}
+body{--bg:#0e0e10;--card:#141414;--g:#171717;--sb:#131313;--menu:#1f1f1e;--tx:#dedacf;--mut:#8f8b82;--ln:#ffffff14;--hov:#ffffff0c;--hov2:#ffffff1a;--frt:#ffffff17;--pg:#1d1d1d;--sh:#000a;--pl:#ffffff12;--acs:#fe8f3426;--act:#ffb27a}
+body.lt{color-scheme:light;--bg:#e6e4df;--card:#f7f6f3;--g:#efeeea;--sb:#e7e5e0;--menu:#fbfbfa;--tx:#24221f;--mut:#6d6a63;--ln:#0000001a;--hov:#0000000a;--hov2:#00000014;--frt:#fff;--pg:#fff;--sh:#0003;--pl:#00000012;--acs:#fe8f342e;--act:#b4570e}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--tx);font:13px/1.4 var(--f);transition:background-color .2s}
+.hd{max-width:1180px;margin:0 auto;padding:22px 14px 8px}
+h1{font:650 22px/1.2 var(--fd);margin:0 0 4px}
+.hd p{margin:2px 0;color:var(--mut)}
+.ctl{display:flex;gap:10px 18px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--mut)}
+.tg{display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:var(--tx)}
+.tg i{width:32px;height:18px;border-radius:9px;background:var(--hov2);position:relative;transition:background-color .15s}
+.tg i::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--tx);transition:left .15s}
+.tg.on i{background:var(--ac)}.tg.on i::after{left:16px;background:#1a1a1a}
+.bdg{display:inline-flex;align-items:center;font:700 10px/1 var(--f);letter-spacing:.06em;padding:3px 6px;border-radius:4px;color:#0e0e10;white-space:nowrap}
+.bdg.REAL{background:#3ecf8e}.bdg.RUST{background:#f6a25b}.bdg.MICA{background:#6aa8ff}.bdg.STILL{background:#b48cff}.bdg.STRETCH{background:#ff6b6b}
+.tag{font-size:10px;line-height:1;border:1px solid var(--ln);border-radius:4px;padding:3px 5px;color:var(--mut);white-space:nowrap}.tag.ok{border-color:#d9a640;color:#d9a640}
+nav{position:sticky;top:0;z-index:60;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--ln)}
+nav>div{max-width:1180px;margin:0 auto;display:flex;gap:2px;overflow-x:auto;padding:6px 14px}
+nav a{color:var(--mut);text-decoration:none;padding:4px 8px;border-radius:6px;font-size:12px;white-space:nowrap}nav a b{color:var(--ac);font-weight:600}nav a:hover{background:var(--hov2);color:var(--tx)}
+main{max-width:1180px;margin:0 auto;padding:0 14px 90px}
+section{padding-top:26px;scroll-margin-top:40px}
+section h2{font:600 17px/1.2 var(--fd);margin:0 0 3px}section h2 b{color:var(--ac);margin-right:8px}
+.why{margin:0 0 12px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.vc{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;min-width:0;scroll-margin-top:44px}
+.vc.w2{grid-column:span 2}.vc.w3{grid-column:span 3}
+.vh{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.num{font:700 13px/1 var(--mono);color:var(--ac)}.vn{font-weight:600}
+.meta{font-size:11.5px;color:var(--mut)}.meta code{font:11px var(--mono);color:var(--tx);background:var(--hov2);padding:1px 4px;border-radius:3px}
+.note{font-size:11.5px;color:var(--mut);border-left:2px solid var(--ln);padding-left:7px}
+.scene{position:relative;min-height:210px;border-radius:10px;background:var(--g);padding:12px;display:flex;gap:12px;align-items:flex-start;justify-content:center;overflow:hidden;user-select:none;-webkit-user-select:none;outline:none}
+.scene[tabindex]:focus{box-shadow:inset 0 0 0 1px var(--ac)}
+.cap .scene *{transition-duration:.15s!important}
+.err{color:#ff8a7a;font-size:12px}
+.bt{display:flex;gap:6px;flex-wrap:wrap}
+.btn{font:inherit;font-size:12px;padding:4px 10px;border-radius:6px;border:1px solid var(--ln);background:var(--hov);color:var(--tx);cursor:pointer}
+.btn:hover{background:var(--hov2)}.btn.on{border-color:var(--ac);color:var(--ac)}.btn.rs{margin-left:auto;color:var(--mut)}.btn.sm{padding:2px 8px;font-size:11.5px}
+.seg{display:flex;gap:4px;flex-wrap:wrap}.seg.col{flex-direction:column;align-items:stretch}
+kbd{font:10.5px/1 var(--mono);padding:2px 4px;border-radius:4px;background:var(--hov2);border:1px solid var(--ln);border-bottom-width:2px;color:var(--tx);white-space:nowrap}
+mark{background:none;color:var(--ac);font-weight:600}
+.cap{font-size:11.5px;color:var(--mut);display:flex;flex-direction:column;gap:9px;padding-top:8px}.cap p{margin:0}.cap b{color:var(--tx);font-weight:600}
+
+/* sidebar parts */
+.sb{position:relative;width:232px;flex:none;background:var(--sb);border:1px solid var(--ln);border-radius:10px;padding:8px 6px;display:flex;flex-direction:column;color:var(--tx);overflow:hidden}
+.tl{position:relative;display:flex;flex-direction:column}
+.tr{position:relative;display:flex;align-items:center;gap:9px;height:32px;flex:none;padding:0 5px 0 9px;margin-bottom:2px;border-radius:6px;font-size:12.5px;cursor:default;background:transparent;transition:background-color .1s,opacity .3s,box-shadow .1s;outline:none;touch-action:none;z-index:1;overflow:hidden}
+.tr:hover{background:var(--hov)}.tr.on{background:var(--frt)}
+.tr:active,.tr.f-prs{background:var(--hov2)}.tr:active>*,.tr.f-prs>*{transform:translateY(1px)}.tr.f-hov{background:var(--hov)}
+.tr:focus-visible,.tr.f-foc{box-shadow:inset 0 0 0 2px var(--ac);animation:ring .3s cubic-bezier(.16,1,.3,1)}
+@keyframes ring{from{box-shadow:inset 0 0 0 8px transparent}}
+.fv{flex:none;width:16px;height:16px;border-radius:4px;background:var(--c);color:var(--fc,#fff);font:700 10px/16px var(--f);font-style:normal;text-align:center;display:inline-block}
+.tt{flex:1;min-width:0;overflow:hidden}
+.tt b,.tt small{display:block;font-weight:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tt small{display:none;font-size:11px;color:var(--mut)}
+.tr button,.ib{flex:none;width:22px;height:22px;padding:0;border:0;border-radius:5px;background:none;color:var(--mut);display:grid;place-items:center;cursor:pointer;font:inherit}
+.tr button:hover,.ib:hover{background:var(--hov2);color:var(--tx)}
+.tr .x,.tr .pn{opacity:0}.tr:hover .x,.tr.on .x,.tr:hover .pn,.tr:focus-visible .x{opacity:1}
+.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.nt,.fr{display:flex;align-items:center;gap:9px;height:32px;padding:0 9px;border-radius:6px;color:var(--mut);font-size:12.5px;cursor:pointer;flex:none}
+.nt:hover,.fr:hover{background:var(--hov);color:var(--tx)}.nt .ic,.fr .ic{width:16px;height:16px}
+.ft{margin-top:auto;border-top:1px solid var(--ln);padding-top:4px}
+.pg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:2px 0 8px;margin-bottom:6px;border-bottom:1px solid var(--ln);border-radius:8px;outline:1px dashed transparent;outline-offset:1px;transition:background-color .15s,outline-color .15s}
+.pg.drop{background:#fe8f3414;outline-color:var(--ac)}
+.pt{position:relative;height:34px;border-radius:8px;background:var(--hov);display:grid;place-items:center;cursor:default;--fc:#fff}
+.pt:hover{background:var(--hov2)}.pt.on{background:var(--frt);box-shadow:inset 0 -2px 0 var(--ac)}
+.ptt{display:none}
+.tr.lift{background:var(--frt);box-shadow:0 10px 22px var(--sh),0 0 0 1px var(--ln);margin-left:-3px;margin-right:-3px;padding-left:12px;z-index:9;overflow:visible}
+.tl.dragging .tr{transition:none}.tr.ghost{opacity:.6}
+.ins{position:absolute;left:4px;right:2px;height:2px;background:var(--ac);border-radius:2px;z-index:10;pointer-events:none;transition:top .08s}
+.ins::before{content:"";position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--ac)}
+
+/* eight row styles */
+.s-flat .tr{border-radius:0;margin-left:-6px;margin-right:-6px;padding-left:15px}.s-flat .tr.on{font-weight:600}
+.s-pill .tr{border-radius:16px}.s-pill .tr.on{background:var(--acs)}.s-pill .tr.on .tt{color:var(--act)}
+.s-card .tr.on{box-shadow:0 1px 3px var(--sh),0 0 0 1px var(--ln)}
+.s-card .tr.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--ac);animation:barIn .15s ease-out}
+@keyframes barIn{from{top:16px;bottom:16px}}
+.s-tint .tr:hover{background:color-mix(in srgb,var(--c) 14%,transparent)}.s-tint .tr.on{background:color-mix(in srgb,var(--c) 32%,var(--sb))}
+.s-glass{background:radial-gradient(130% 70% at 0% 0%,#4a2f6e,transparent 62%),radial-gradient(110% 70% at 100% 100%,#16506a,transparent 60%),#1b1a22}
+.lt .s-glass{background:radial-gradient(130% 70% at 0% 0%,#e8d6ff,transparent 62%),radial-gradient(110% 70% at 100% 100%,#c8eefa,transparent 60%),#eeeef3}
+.s-glass .tr:hover{background:#ffffff12}.s-glass .tr.on{background:#ffffff22;box-shadow:inset 0 1px 0 #ffffff2a,0 0 0 1px #ffffff14}
+.lt .s-glass .tr.on{background:#ffffffaa;box-shadow:inset 0 1px 0 #fff,0 0 0 1px #0000000f}
+.s-outline .tr:hover{background:none;box-shadow:inset 0 0 0 1px var(--ln)}.s-outline .tr.on{background:none;box-shadow:inset 0 0 0 1.5px var(--ac)}
+.s-compact .tr{height:24px;gap:7px;font-size:12px;margin-bottom:1px;border-radius:4px}.s-compact .fv{width:14px;height:14px;font-size:9px;line-height:14px}.s-compact .tr button{width:18px;height:18px}
+.s-tile .tr{height:44px;gap:10px;border-radius:10px}.s-tile .fv{width:28px;height:28px;border-radius:8px;font-size:14px;line-height:28px}.s-tile .tt small{display:block}
+
+/* fake page */
+.fp{position:relative;height:100%;width:100%;background:var(--pg);border-radius:8px;overflow:hidden;border:1px solid var(--ln)}
+.fp .h{height:28%;background:var(--c);display:flex;align-items:flex-end;padding:6px 10%;color:var(--fc,#fff);font:600 11px/1 var(--f)}
+.fp>i{display:block;height:5px;border-radius:3px;background:var(--pl);margin:8px 10%}
+.fp .bx{display:flex;gap:6px;margin:9px 10%}.fp .bx u{flex:1;height:26px;border-radius:5px;background:var(--pl)}
+.fp.sm .h{font-size:8px;padding:3px 8%}.fp.sm>i{height:3px;margin:4px 8%}.fp.sm .bx{margin:5px 8%;gap:3px}.fp.sm .bx u{height:12px}
+.mw{position:relative;display:flex;gap:6px;width:100%;height:230px;padding:6px;background:var(--g);border-radius:10px;overflow:hidden;border:1px solid var(--ln)}
+.mw .sb{height:100%;width:160px}.pa{flex:1;position:relative;min-width:0}.pa>.fp{position:absolute;inset:0}
+.empty{display:grid;place-items:center;height:100%;color:var(--mut);font-size:12px;border:1px dashed var(--ln);border-radius:8px}
+
+/* sandbox */
+.sbx{display:flex;gap:12px;width:100%;align-items:stretch}.sbx .pv{flex:1;min-width:0;height:276px}.sbx-c{width:250px;display:flex;flex-direction:column;gap:8px}.sbx-c .btn{flex:1 0 46%}
+
+/* states */
+.ld{flex:none;width:16px;height:16px;display:grid;place-items:center}
+.sp{width:16px;height:16px;animation:spin 1.4s linear infinite}.sp circle{fill:none;stroke-width:1.7}.sp .trk{stroke:var(--hov2)}
+.sp .arc{stroke:var(--ac);stroke-linecap:round;animation:dash 1.4s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes dash{0%{stroke-dasharray:1 60;stroke-dashoffset:0}50%{stroke-dasharray:26 60;stroke-dashoffset:-9}100%{stroke-dasharray:26 60;stroke-dashoffset:-37}}
+.orb{position:relative;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--hov2);animation:spin .9s linear infinite}.orb::after{content:"";position:absolute;left:6px;top:-1px;width:4px;height:4px;border-radius:50%;background:var(--ac)}
+.brt .fv{animation:brt .7s ease-in-out infinite alternate}@keyframes brt{to{opacity:.25}}
+.rg{position:relative;width:18px;height:18px;display:grid;place-items:center}.rg .fv{width:11px;height:11px;font-size:7px;line-height:11px;border-radius:3px}
+.rg svg{position:absolute;inset:0;transform:rotate(-90deg)}.rg circle{fill:none;stroke:var(--ac);stroke-width:1.8;stroke-dasharray:53.4;stroke-dashoffset:53.4;stroke-linecap:round;animation:fill 1.8s ease-out forwards}
+@keyframes fill{70%{stroke-dashoffset:12}to{stroke-dashoffset:0}}
+.shim .tt b{color:transparent;background:linear-gradient(90deg,var(--mut) 40%,var(--tx) 50%,var(--mut) 60%) 0 0/250% 100%;-webkit-background-clip:text;background-clip:text;animation:shm 2s cubic-bezier(.4,0,.6,1) infinite}
+.shim.hard .tt b{background-image:linear-gradient(90deg,var(--mut) 44%,var(--ac) 44%,var(--ac) 56%,var(--mut) 56%)}
+@keyframes shm{from{background-position:100% 0}to{background-position:0 0}}
+.hl2{position:absolute;left:6px;right:6px;bottom:1px;height:2px;border-radius:1px;background:var(--ac);transform-origin:left;transform:scaleX(0)}
+.spk{opacity:1!important}.spk .w{opacity:.28;transition:opacity .18s ease-out}.spk .w.lit{opacity:1}.spk .m{display:none}.spk.muted .w{display:none}.spk.muted .m{display:inline}.spk.muted{color:#ff8a7a!important}
+.zf{position:relative;display:inline-flex;flex:none}.moon{position:absolute;right:-6px;bottom:-5px;width:12px;height:12px;border-radius:50%;background:var(--sb);display:grid;place-items:center;color:#9db7ff;transition:opacity .2s}.moon .ic{width:9px;height:9px}
+.tr.zz{opacity:.5}.tr.zz .fv{filter:grayscale(.8)}.tr:not(.zz) .moon{opacity:0}
+.rp{position:absolute;border-radius:50%;background:color-mix(in srgb,var(--ac) 35%,transparent);pointer-events:none;z-index:-1}
+.sad{display:none;color:#ff8a7a}.crash .sad{display:grid}.crash .fv{display:none}.crash .tt{color:#ff8a7a}
+.chip{display:none!important;width:auto!important;padding:0 8px!important;gap:4px;height:22px;border-radius:11px!important;background:var(--hov2)!important;color:var(--tx)!important;font-size:11.5px!important;grid-auto-flow:column}
+.crash .chip{display:inline-grid!important}.crash .x{display:none}
+.bd{position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--ac);color:#1a1a1a;font:700 10px/16px var(--f);text-align:center;box-shadow:0 0 0 2px var(--sb)}
+.pd{position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;background:#ff4f7a;box-shadow:0 0 0 2px var(--sb)}
+.pd::after{content:"";position:absolute;inset:0;border-radius:inherit;background:inherit;animation:ping 1.5s cubic-bezier(0,0,.2,1) infinite}
+@keyframes ping{0%{transform:scale(1);opacity:.75}80%,100%{transform:scale(2.6);opacity:0}}
+.mq .tt b{text-overflow:clip}.mq .tt{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 24px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 24px),transparent)}
+.mq.run .tt b{display:inline-block;overflow:visible}.mq.run .tt{-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
+.np{background:var(--hov2);color:var(--tx);font-weight:400;font-size:14px}
+
+/* close, undo */
+.pf{position:absolute;width:5px;height:5px;border-radius:50%;pointer-events:none;z-index:20}
+.snk{position:absolute;left:6px;right:6px;bottom:6px;display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;background:var(--menu);border:1px solid var(--ln);box-shadow:0 8px 20px var(--sh);font-size:12px;transform:translateY(130%);opacity:0;transition:transform .15s cubic-bezier(.16,1,.3,1),opacity .15s;z-index:5}
+.snk.in{transform:none;opacity:1}.snk span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cd{width:18px;height:18px;flex:none;transform:rotate(-90deg)}.cd circle{fill:none;stroke:var(--ac);stroke-width:2;stroke-dasharray:50.3}
+.hl{position:absolute;left:0;right:0;top:0;height:32px;border-radius:6px;background:var(--frt);z-index:0;pointer-events:none}
+.hlw .tr.on{background:none}.hlw .tr.on:hover{background:var(--hov)}
+
+/* pin and groups */
+.flyg{position:absolute;display:flex;align-items:center;gap:9px;padding-left:9px;background:var(--frt);border-radius:6px;box-shadow:0 8px 20px var(--sh);z-index:30;overflow:hidden;pointer-events:none;font-size:12.5px;white-space:nowrap}
+.shn{overflow:hidden}.shn::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 30%,#ffffff55 50%,transparent 70%);transform:translateX(-100%);animation:shn .6s ease-out forwards}
+@keyframes shn{to{transform:translateX(100%)}}
+.pg-strip{grid-template-columns:repeat(8,1fr)}.pg-strip .pt{height:26px;border-radius:50%;background:none}.pg-strip .pt.on{background:var(--frt)}
+.pg-rows{display:flex;flex-direction:column;gap:2px}.pg-rows .pt{display:flex;justify-content:flex-start;gap:9px;padding-left:9px;height:30px;background:none;font-size:12.5px}.pg-rows .pt.on{background:var(--frt);box-shadow:none}.pg-rows .ptt{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg-rows::before{content:"Pinned";font-size:11px;color:var(--mut);padding:0 9px 2px}
+.grp{margin-bottom:4px;border-radius:8px}
+.gh{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600}
+.gh:hover{background:var(--hov)}.gd{width:10px;height:10px;border-radius:3px;background:var(--g);flex:none}
+.gc{font:600 10.5px/16px var(--f);min-width:18px;padding:0 5px;border-radius:8px;background:color-mix(in srgb,var(--g) 30%,transparent);text-align:center}
+.gfs{display:flex;margin-left:auto;opacity:0;transition:opacity .15s}.gfs .fv{width:14px;height:14px;font-size:8px;line-height:14px;margin-left:-4px;box-shadow:0 0 0 2px var(--sb)}
+.gch{margin-left:auto;transition:transform .2s;color:var(--mut)}.gfs+.gch{margin-left:6px}
+.grp.shut .gch{transform:rotate(-90deg)}.grp.shut .gfs{opacity:1}
+.gb{overflow:hidden}.grp.shut .gb{height:0}
+.c-chip .gb .tl{padding-left:6px;border-left:2px solid var(--g);margin-left:12px}
+.grp.drop{background:color-mix(in srgb,var(--g) 18%,transparent);box-shadow:inset 0 0 0 1px var(--g)}
+.tree{margin-left:16px;padding-left:4px;border-left:1px solid var(--ln)}
+.g-rail{position:relative;padding-left:7px}.g-rail::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:2px;background:var(--g);transition:bottom .2s}
+.g-rail .gh{height:22px;padding:0 4px;font-size:11px}.g-rail .gh>span:first-of-type{background:var(--g);color:#111;padding:1px 7px;border-radius:5px}
+.g-rail.shut::before{bottom:calc(100% - 22px)}
+.dgh{position:absolute;z-index:40;pointer-events:none;box-shadow:0 10px 24px var(--sh);background:var(--frt);width:200px}
+.sgl{font-size:11px;color:var(--mut);padding:6px 9px 3px}
+
+/* preview cards */
+.pvc{position:absolute;z-index:30;width:184px;padding:8px;border-radius:10px;background:var(--menu);border:1px solid var(--ln);box-shadow:0 12px 30px var(--sh);font-size:12px;display:flex;flex-direction:column;gap:3px;pointer-events:none}
+.pvc b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pvc span{color:var(--mut);font-size:11px}
+.pvc .th{height:96px;margin:-2px -2px 4px;border-radius:6px;overflow:hidden}.pvc .th .fp{border:0;border-radius:0}
+.pvc .m{display:flex;gap:6px;flex-wrap:wrap;margin-top:3px}.pvc .m em{font-style:normal;font-size:10.5px;padding:2px 6px;border-radius:8px;background:var(--hov2);color:var(--tx);display:inline-flex;gap:4px;align-items:center}
+.pvc .m .ic{width:11px;height:11px}
+.pvc.glass{background:color-mix(in srgb,var(--menu) 55%,transparent);backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6);border-color:#ffffff22}
+.pvc.tipc{width:auto;max-width:190px;padding:6px 9px}
+
+/* search */
+.sq{width:100%;font:inherit;font-size:13px;padding:8px 10px 8px 32px;border-radius:8px;border:1px solid var(--ln);background:var(--hov);color:var(--tx);outline:none}
+.sq:focus{border-color:var(--ac)}.sqw{position:relative}.sqw>.ic{position:absolute;left:10px;top:50%;margin-top:-7px;color:var(--mut)}
+.sl{max-height:170px;overflow:auto;margin-top:6px}
+.sg{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:6px 8px 3px}
+.si{display:flex;align-items:center;gap:9px;padding:5px 8px;border-radius:6px;cursor:pointer}.si.sel{background:var(--hov2)}
+.si span{flex:1;min-width:0}.si b,.si small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400}.si small{color:var(--mut);font-size:11px}
+.si em{color:var(--mut)}
+.ov{position:absolute;inset:0;z-index:40;display:flex;justify-content:center;align-items:flex-start;padding-top:22px}
+.ov .still{position:absolute;inset:0;display:flex;gap:6px;padding:6px;background:var(--g);filter:blur(6px) brightness(.55);transform:scale(1.04)}
+.pal{position:relative;width:290px;padding:8px;border-radius:12px;background:var(--menu);border:1px solid var(--ln);box-shadow:0 20px 50px var(--sh)}
+.top{display:flex;align-items:center;gap:4px;height:30px;padding:0 4px;margin-bottom:6px}.top .af{flex:1;height:24px;border-radius:6px;background:var(--hov);font-size:11px;color:var(--mut);display:flex;align-items:center;padding:0 8px}
+.dd{position:absolute;right:8px;top:40px;width:270px;padding:8px;z-index:40;border-radius:10px;background:var(--menu);border:1px solid var(--ln);box-shadow:0 14px 34px var(--sh)}
+.sbq{margin:0 0 6px;padding:5px 8px 5px 28px;font-size:12px}
+
+/* collapse, many, split */
+.side-anim{transition:width .24s cubic-bezier(.2,.8,.2,1),padding .24s,opacity .24s,border-width .24s}
+.mw .sb.gone{width:0;padding-left:0;padding-right:0;border-width:0}
+.mw .sb.rail .tt,.mw .sb.rail .x,.mw .sb.rail .nt span,.mw .sb.rail .fr span{opacity:0;transition:opacity .1s}
+.mw .sb.rail{width:46px}.sb.rail .tr.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--ac)}
+.hot{position:absolute;left:0;top:0;bottom:0;width:10px;z-index:20}.hot::after{content:"";position:absolute;left:2px;top:40%;height:20%;width:3px;border-radius:2px;background:var(--hov2)}
+.peek{position:absolute;left:6px;top:6px;bottom:6px;z-index:25;box-shadow:12px 0 32px var(--sh);transform:translateX(-110%);transition:transform .15s cubic-bezier(.16,1,.3,1)}.peek.in{transform:none}
+.dv{flex:0 0 9px;margin:0 -3px;cursor:col-resize;position:relative;z-index:5;touch-action:none}
+.dv::before{content:"";position:absolute;top:0;bottom:0;left:4px;width:1px;background:var(--ln);transition:left .15s,width .15s,background-color .15s}
+.dv:hover::before,.dv.on::before,.dv:focus-visible::before{left:3px;width:3px;background:var(--ac)}
+.snapt{position:absolute;top:2px;width:1px;height:8px;background:var(--mut);opacity:0;transition:opacity .15s;pointer-events:none}.drg .snapt{opacity:.7}
+.scw{position:relative;height:220px;overflow:auto;scrollbar-width:thin}
+.fe{-webkit-mask-image:linear-gradient(#000,#000);mask-image:linear-gradient(#000,#000)}
+.fe.t{-webkit-mask-image:linear-gradient(transparent,#000 36px);mask-image:linear-gradient(transparent,#000 36px)}
+.fe.b{-webkit-mask-image:linear-gradient(#000 calc(100% - 36px),transparent);mask-image:linear-gradient(#000 calc(100% - 36px),transparent)}
+.fe.t.b{-webkit-mask-image:linear-gradient(transparent,#000 36px,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(transparent,#000 36px,#000 calc(100% - 36px),transparent)}
+.pbw{position:relative}.pbe{position:absolute;left:0;right:0;height:56px;pointer-events:none;z-index:5;transition:opacity .2s}.pbe i{position:absolute;inset:0}
+.pbe.top{top:0;transform:scaleY(-1)}.pbe.bot{bottom:0}
+.pbe i:nth-child(1){backdrop-filter:blur(1px);-webkit-mask-image:linear-gradient(transparent 0%,#000 33%,#000 67%,transparent);mask-image:linear-gradient(transparent 0%,#000 33%,#000 67%,transparent)}
+.pbe i:nth-child(2){backdrop-filter:blur(4px);-webkit-mask-image:linear-gradient(transparent 33%,#000 67%,#000);mask-image:linear-gradient(transparent 33%,#000 67%,#000)}
+.pbe i:nth-child(3){backdrop-filter:blur(12px);-webkit-mask-image:linear-gradient(transparent 67%,#000);mask-image:linear-gradient(transparent 67%,#000)}
+.ind{position:absolute;left:50%;transform:translateX(-50%);z-index:6;display:flex;align-items:center;gap:4px;padding:3px 9px;border-radius:11px;background:var(--menu);border:1px solid var(--ln);box-shadow:0 4px 12px var(--sh);font-size:11px;cursor:pointer;transition:opacity .15s;white-space:nowrap}
+.ind.t{top:4px}.ind.b{bottom:4px}.ind.off{opacity:0;pointer-events:none}
+.vl{position:relative}.vl .tr{position:absolute;left:0;right:0}
+.mm{position:absolute;right:1px;top:8px;bottom:8px;width:5px;border-radius:3px;background:var(--hov)}.mm i{position:absolute;left:0;width:5px;height:3px;border-radius:1px}
+.bub{position:absolute;right:12px;padding:3px 8px;border-radius:6px;background:var(--ac);color:#1a1a1a;font:600 11px/1.3 var(--f);opacity:0;transition:opacity .2s;pointer-events:none;z-index:7}
+.dz{position:absolute;inset:0;display:flex;gap:6px;padding:6px;z-index:20;opacity:0;pointer-events:none;transition:opacity .12s}.dz.in{opacity:1}
+.dz>div{flex:1;border-radius:8px;border:2px dashed #ffffff55;display:grid;place-items:center;color:#fff;font-weight:600;background:#00000055;transition:background-color .1s,border-color .1s}.dz>div.hot2{background:#fe8f3455;border-color:var(--ac)}
+.pr{display:flex;align-items:center;gap:6px}.prh{display:flex;gap:2px;padding:2px;border-radius:5px;background:var(--hov2)}.prh .fv{width:14px;height:14px;font-size:8px;line-height:14px}.prh .fv.f{box-shadow:0 2px 0 var(--ac)}
+.half{position:relative;flex:1;min-width:0;height:100%;border-radius:8px}.half.f{box-shadow:0 0 0 2px var(--ac)}.half>.fp{position:absolute;inset:0}
+
+/* menus */
+.cm{position:absolute;z-index:50;min-width:190px;padding:4px;border-radius:8px;background:var(--menu);border:1px solid var(--ln);box-shadow:0 12px 30px var(--sh);font-size:12.5px;color:var(--tx)}
+.cm hr{border:0;border-top:1px solid var(--ln);margin:4px 2px}
+.mi{display:flex;align-items:center;gap:9px;height:30px;padding:0 8px;border-radius:5px;cursor:default;outline:none}
+.mi:hover,.mi:focus,.mi.op{background:var(--hov2)}.mi span{flex:1}.mi .k{font-style:normal;color:var(--mut);font-size:11px}.mi .kc{display:none;gap:2px;font-style:normal}.mi .mc{color:var(--mut)}
+.mdot{width:10px;height:10px;border-radius:3px;flex:none;margin:0 2px}
+.cm-dense{min-width:200px;border-radius:6px;padding:3px}.cm-dense .mi{height:24px;font-size:12px;border-radius:3px}.cm-dense .mi .k{display:none}.cm-dense .mi .kc{display:inline-flex}.cm-dense .mi:hover,.cm-dense .mi:focus{background:var(--ac);color:#1a1a1a}.cm-dense .mi:hover kbd{color:#1a1a1a;border-color:#0003}
+.cm-glass{border-radius:14px;padding:6px;background:color-mix(in srgb,var(--menu) 55%,transparent);backdrop-filter:blur(24px) saturate(1.7);-webkit-backdrop-filter:blur(24px) saturate(1.7);border-color:#ffffff24}.cm-glass .mi{border-radius:9px}
+.cm-icons .qi{display:flex;gap:4px;padding:2px 2px 6px;border-bottom:1px solid var(--ln);margin-bottom:4px}
+.cm-icons .qi button{flex:1;height:44px;border:0;border-radius:6px;background:var(--hov);color:var(--tx);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:inherit;font-size:10px;cursor:pointer}.cm-icons .qi button:hover{background:var(--hov2)}.cm-icons .qi .ic{width:16px;height:16px}
+.mstat{position:absolute;left:12px;bottom:10px;font-size:11.5px;color:var(--mut)}
+.rad{position:absolute;z-index:50;width:180px;height:180px;margin:-90px 0 0 -90px;pointer-events:none}
+.rad .wd{fill:var(--menu);stroke:var(--ln);transition:fill .08s}.rad .wd.h{fill:var(--ac)}.rad text{fill:var(--tx);font:600 10px var(--f);text-anchor:middle}.rad .ic{stroke:var(--tx)}
+
+/* switching, ctrl+tab, foot */
+.pa .old{z-index:2}
+.sw{position:absolute;z-index:30;left:50%;top:50%;transform:translate(-50%,-50%);padding:10px;border-radius:12px;background:var(--menu);border:1px solid var(--ln);box-shadow:0 20px 50px var(--sh)}
+.car{width:300px;overflow:hidden}.car .strip{display:flex;gap:8px;align-items:center;transition:transform .15s cubic-bezier(.16,1,.3,1)}
+.tc{flex:none;width:84px;display:flex;flex-direction:column;gap:4px;font-size:10.5px;text-align:center;border-radius:8px;padding:4px;transition:width .12s}
+.tc .th{height:52px;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--ln)}.tc .th .fp{border:0;border-radius:0}
+.tc span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tc.sel{background:var(--hov2)}.tc.sel .th{box-shadow:0 0 0 2px var(--ac)}
+.car .tc.sel{width:104px}.car .tc.sel .th{height:64px}
+.gridsw{display:grid;grid-template-columns:repeat(3,84px);gap:6px}
+.lsw{width:230px;display:flex;flex-direction:column;gap:2px}.lsw .tc{width:auto;flex-direction:row;align-items:center;text-align:left;gap:8px;padding:4px}.lsw .tc .th{width:46px;height:30px;flex:none}
+.ftb{display:flex;justify-content:space-between;border-top:1px solid var(--ln);padding-top:6px;margin-top:auto}
+.tipb{position:relative}.tipb[data-tip]:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);padding:4px 8px;border-radius:4px;background:#2a2a28;color:#eee;font-size:11px;white-space:nowrap;z-index:9;pointer-events:none}
+.tipb[data-tip]:hover::before{content:"";position:absolute;bottom:calc(100% + 3px);left:50%;margin-left:-5px;border:5px solid transparent;border-top-color:#2a2a28;border-bottom:0;z-index:9}
+.dlr{position:absolute;inset:1px;transform:rotate(-90deg)}.dlr circle{fill:none;stroke:var(--ac);stroke-width:1.6;stroke-dasharray:62.8;stroke-dashoffset:40}
+.stc{margin-top:auto;border-radius:10px;background:var(--hov);padding:8px;display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:center;font-size:11px;color:var(--mut)}
+.stc b{display:block;color:var(--tx);font:600 14px/1.1 var(--fd)}
+.dock{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);display:flex;align-items:flex-end;gap:4px;padding:5px 7px;border-radius:14px;background:var(--menu);border:1px solid var(--ln);box-shadow:0 8px 20px var(--sh);height:44px}
+.dock button{width:30px;height:30px;border:0;border-radius:9px;background:var(--hov2);color:var(--tx);display:grid;place-items:center;padding:0;cursor:pointer}
+.dock button .ic{width:55%;height:55%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}}
+</style>
+</head>
+<body>
+<header class="hd">
+<h1>Flare Browser look, page 9 <span style="color:var(--mut);font-weight:400">tabs and the sidebar, life and death</span></h1>
+<p>Every moment of a tab: how it looks, loads, sleeps, opens, closes, moves, pins, groups, peeks, splits and switches. Say a number, for example "9.3D and 9.13C".</p>
+<div class="ctl">
+<span class="bdg REAL">REAL</span> Slint animate or plain drawing
+<span class="bdg RUST">RUST</span> spring or pixels stepped in Rust
+<span class="bdg MICA">MICA</span> real DWM material, needs a spike
+<span class="bdg STILL">STILL</span> frozen page picture, once per open
+<span class="bdg STRETCH">STRETCH</span> hard: blur, shaders, GPU
+<span class="tag ok">NEEDS OK: &gt;150 ms</span> longer than the app's motion cap. Shadows under REAL items are pre-drawn images or dropped: the software renderer has no blur.
+</div>
+<div class="ctl"><span class="tg" id="tgLight"><i></i>Light</span><span class="tg" id="tgCap"><i></i>Cap tweens at 150 ms (the app rule; springs settle on their own)</span><span>Right-click rows in 9.13. Some scenes take keys after you click them (a thin orange ring shows it).</span></div>
+</header>
+<nav id="nav"><div></div></nav>
+<main></main>
+<script>
+'use strict';
+/* ===== shared helpers ===== */
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let CAP=false;
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const D=ms=>RM?0:CAP?Math.min(ms,150):ms;
+const EO='cubic-bezier(.16,1,.3,1)',EI='cubic-bezier(.4,0,.2,1)';
+function an(el,kf,ms,ease,o){return el.animate(kf,Object.assign({duration:D(ms),easing:ease||EO},o||{}))}
+function h(html){const t=document.createElement('template');t.innerHTML=html.trim();return t.content.firstElementChild}
+function every(sc,fn,ms){const t=setInterval(()=>{if(!sc.isConnected){clearInterval(t);return}if(!RM)fn()},ms);return t}
+const P={x:'M4.5 4.5l7 7M11.5 4.5l-7 7',plus:'M8 3v10M3 8h10',pin:'M6 2.5h4l-.8 3.5 2.8 2.7H4L6.8 6zM8 8.7V14',
+gear:'M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8zM8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4',
+side:'M2.5 3h11v10h-11zM6 3v10',moon:'M12.5 10A5 5 0 0 1 6 3.5a5 5 0 1 0 6.5 6.5z',search:'M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.3 10.3L14 14',
+chev:'M6 4l4 4-4 4',chevd:'M4 6l4 4 4-4',chevu:'M4 10l4-4 4 4',reload:'M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3',folder:'M2 4.5h4l1.5 1.5H14v6.5H2z',folderO:'M2 12.5V4.5h4l1.5 1.5H13v2M2 12.5l2-4.5h10.5l-2 4.5z',
+copy:'M5.5 5.5h7v8h-7zM3.5 10.5v-8h7',split:'M2.5 3h11v10h-11zM8 3v10',hist:'M8 3a5 5 0 1 1-5 5M3 3v3h3M8 5.5V8l2 1.5',dl:'M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10',
+term:'M2.5 3h11v10h-11zM5 6.5l2 1.5-2 1.5M8.5 10h2.5',shield:'M8 2l5 2v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z',undo:'M5 3L2 6l3 3M2 6h7a4 4 0 0 1 0 8H6',
+sad:'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM5.5 11c1.4-1.4 3.6-1.4 5 0M6 6.5v.5M10 6.5v.5',spk:'M2 6h2.5L8 3v10L4.5 10H2z',chip:'M4.5 4.5h7v7h-7zM6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14',
+link:'M7 9a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.8.8M9 7a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.8-.8',xs:'M3 4h10M3 8h6M3 12h6M11 9l3 3M14 9l-3 3',grp:'M2.5 4.5h4v7h-4zM9.5 4.5h4v7h-4z',
+star:'M8 2l1.8 3.7 4 .6-2.9 2.8.7 4L8 11.2 4.4 13.1l.7-4L2.2 6.3l4-.6z',back:'M10 3.5L5.5 8l4.5 4.5',fwd:'M6 3.5L10.5 8 6 12.5',user:'M8 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 14a5 5 0 0 1 10 0',dots:'M3.5 8h.5M7.75 8h.5M12 8h.5'};
+const I=(n,c)=>`<svg class="ic ${c||''}" viewBox="0 0 16 16" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const SITES=[['Flare Browser: pull request #70','github.com','#2b3137','G'],['Lofi beats to code and relax to','youtube.com','#e5002d','Y'],['std::sync::Arc - Rust','doc.rust-lang.org','#c4402a','R'],['Slint 1.9 is out','slint.dev','#2379f4','S'],
+['Inbox (3) - Gmail','mail.google.com','#ea4335','M'],['Hacker News','news.ycombinator.com','#ff6600','Y'],['Flare look - Figma','figma.com','#9b59f5','F'],['Mica (material) - Wikipedia','en.wikipedia.org','#5f6368','W'],
+['Focus mix - Spotify','open.spotify.com','#1db954','S'],['r/rust','reddit.com','#ff4500','r'],['My vault | Bitwarden','vault.bitwarden.com','#175ddc','B'],['Oslo weather - Yr','yr.no','#00a0dc','y'],
+['backdrop-filter - MDN','developer.mozilla.org','#2a2a2a','M'],['#flare-dev - Discord','discord.com','#5865f2','D'],['Plans for December - Notion','notion.so','#e9e9e7','N','#111'],['Windows 11 design principles','learn.microsoft.com','#0067b8','W']];
+const S=i=>SITES[((i%SITES.length)+SITES.length)%SITES.length];
+const fav=i=>{const s=S(i);return `<i class="fv" style="--c:${s[2]};--fc:${s[4]||'#fff'}">${s[3]}</i>`};
+function row(i,o){o=o||{};const s=S(i);return `<div class="tr ${o.c||''}" data-i="${i}" tabindex="0" style="--c:${s[2]}">${o.pre||''}${o.fv!=null?o.fv:fav(i)}<span class="tt"><b>${o.t||s[0]}</b><small>${s[1]}</small></span>${o.post||''}${o.nx?'':`<button class="x" tabindex="-1" title="Close tab" aria-label="Close tab">${I('x')}</button>`}</div>`}
+const rows=(ids,on,o)=>ids.map((i,k)=>row(i,Object.assign({},o,{c:((o&&o.c)||'')+(k===on?' on':'')}))).join('');
+const sb=(inner,cls,st)=>`<div class="sb ${cls||''}" style="${st||''}">${inner}</div>`;
+const tile=(i,on)=>`<div class="pt ${on?'on':''}" data-i="${i}" title="${S(i)[0]}">${fav(i)}<span class="ptt">${S(i)[0]}</span></div>`;
+const NT=`<div class="nt" role="button">${I('plus')}<span>New tab</span></div>`;
+const FOOT=`<div class="fr">${I('gear')}<span>Settings</span></div><div class="fr">${I('side')}<span>Collapse</span></div>`;
+const PINB=`<button class="pn" tabindex="-1" title="Pin tab" aria-label="Pin tab">${I('pin')}</button>`;
+function page(i,c){const s=S(i);return `<div class="fp ${c||''}" style="--c:${s[2]};--fc:${s[4]||'#fff'}"><div class="h">${s[1]}</div><i style="width:62%"></i><i style="width:78%"></i><i style="width:44%"></i><div class="bx"><u></u><u></u><u></u></div><i style="width:70%"></i><i style="width:52%"></i></div>`}
+const short=t=>t.length>26?t.slice(0,25)+'…':t;
+
+function spring(o){let p=o.from,v=o.v||0,last=performance.now(),stop=false;const k=o.k||260,c=o.c||26,t0=last,span=Math.max(1,Math.abs(o.to-o.from));
+ if(RM){o.on(o.to);o.done&&o.done();return()=>{}}
+ const f=t=>{if(stop)return;const dt=Math.min(.032,(t-last)/1000);last=t;for(let n=0;n<4;n++){const q=dt/4;v+=(-k*(p-o.to)-c*v)*q;p+=v*q}
+  if((Math.abs(p-o.to)<.002*span&&Math.abs(v)<.05*span)||t-t0>3000){o.on(o.to);o.done&&o.done();return}o.on(p);requestAnimationFrame(f)};
+ requestAnimationFrame(f);return()=>{stop=true}}
+function flip(els,mut,ms,ease){const m=new Map(els.map(e=>[e,e.getBoundingClientRect()]));mut();els.forEach(e=>{if(!e.isConnected)return;const a=m.get(e),b=e.getBoundingClientRect(),dx=a.left-b.left,dy=a.top-b.top;if(dx||dy)an(e,[{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],ms||200,ease)})}
+function openRow(list,html,before,ms){ms=ms||520;const r=h(html);list.insertBefore(r,before||null);const H=r.offsetHeight;
+ an(r,[{height:'0px',marginBottom:'0px',opacity:0},{height:H+'px',marginBottom:'2px',opacity:1}],ms,EO);
+ const tt=$('.tt',r);if(tt)an(tt,[{opacity:0,transform:'translateY(-8px)'},{opacity:1,transform:'none'}],Math.round(ms*.8),EO,{delay:D(60),fill:'backwards'});return r}
+function closeRow(r,kind,done){if(r._gone)return;r._gone=1;r.style.pointerEvents='none';const H=r.offsetHeight,fin=()=>{r.remove();done&&done()};
+ if(kind==='none'){fin();return}
+ if(kind==='collapse'){an(r,[{height:H+'px',opacity:1},{height:'0px',marginBottom:'0px',opacity:0}],120,EI,{fill:'forwards'}).onfinish=fin;return}
+ an(r,[{opacity:1,transform:'none'},{opacity:0,transform:'translateX(18px)'}],220,'ease-in',{fill:'forwards'});
+ an(r,[{height:H+'px',marginBottom:'2px'},{height:'0px',marginBottom:'0px'}],380,EI,{delay:D(110),fill:'both'}).onfinish=fin}
+function pickable(sc,close){sc.addEventListener('click',e=>{const r=e.target.closest('.tr');if(!r||!sc.contains(r))return;if(e.target.closest('.x')){if(close)closeRow(r,close);return}if(e.target.closest('button'))return;const z=r.closest('.sb')||sc;$$('.tr.on,.pt.on',z).forEach(o=>o.classList.remove('on'));r.classList.add('on')})}
+function setOn(r){const z=r.closest('.sb');if(z)$$('.tr.on,.pt.on',z).forEach(o=>o.classList.remove('on'));r.classList.add('on')}
+
+/* drag to reorder: live (rows make room), line (insertion line), flick (spring with release speed), pin zone, autoscroll */
+function dragList(list,o){o=o||{};
+ list.addEventListener('pointerdown',e=>{
+  const r=e.target.closest('.tr');if(!r||r.parentElement!==list||e.button!==0||e.target.closest('button'))return;
+  const id=e.pointerId,sy=e.clientY,sc=o.scroller,s0=sc?sc.scrollTop:0;let y0=e.clientY,ly=e.clientY,on=false,hist=[],over=false,line=null,raf=0;
+  const rs=()=>$$(':scope>.tr',list),dyOf=()=>ly-y0+(sc?sc.scrollTop-s0:0);
+  const slot=()=>{const c=r.offsetTop+dyOf()+r.offsetHeight/2;let k=0;rs().filter(x=>x!==r).forEach((x,j)=>{if(c>x.offsetTop+x.offsetHeight/2)k=j+1});return k};
+  const upd=()=>{
+   if(o.pin){const pr=o.pin.getBoundingClientRect();over=ly<pr.bottom+2;o.pin.classList.toggle('drop',over);if(o.morph)o.morph(r,over)}
+   if(o.mode==='line'){r.style.transform=`translateY(${dyOf()}px)`;const ot=rs().filter(x=>x!==r),k=slot(),ref=ot[k],lt=ot[ot.length-1];line.style.top=(ref?ref.offsetTop-2:lt?lt.offsetTop+lt.offsetHeight:0)+'px';line.style.opacity=over?0:1;return}
+   const mid=r.offsetTop+dyOf()+r.offsetHeight/2,n=r.nextElementSibling,p=r.previousElementSibling;
+   if(!over&&n&&n.classList.contains('tr')&&mid>n.offsetTop+n.offsetHeight/2){const b=r.offsetTop;flip([n],()=>list.insertBefore(n,r),150);y0+=r.offsetTop-b}
+   else if(!over&&p&&p.classList.contains('tr')&&mid<p.offsetTop+p.offsetHeight/2){const b=r.offsetTop;flip([p],()=>list.insertBefore(r,p),150);y0+=r.offsetTop-b}
+   r.style.transform=`translateY(${dyOf()}px)`};
+  const tick=()=>{if(!on)return;if(sc){const b=sc.getBoundingClientRect(),z=36;let s=0;if(ly<b.top+z)s=-Math.ceil((b.top+z-ly)/5);else if(ly>b.bottom-z)s=Math.ceil((ly-b.bottom+z)/5);if(s){sc.scrollTop+=s;upd()}o.edge&&o.edge(s)}raf=requestAnimationFrame(tick)};
+  const mv=ev=>{if(ev.pointerId!==id)return;ly=ev.clientY;
+   if(!on){if(Math.abs(ly-sy)<4)return;on=true;r.classList.add('lift');list.classList.add('dragging');if(o.mode==='line'){line=h('<i class="ins"></i>');list.appendChild(line);r.classList.add('ghost')}o.start&&o.start(r);raf=requestAnimationFrame(tick)}
+   hist.push([ev.timeStamp,ly]);while(hist.length>2&&ev.timeStamp-hist[0][0]>80)hist.shift();upd()};
+  const up=ev=>{if(ev.pointerId!==id)return;window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);cancelAnimationFrame(raf);list.classList.remove('dragging');if(!on)return;on=false;
+   const stop=x=>{x.stopPropagation();x.preventDefault()};window.addEventListener('click',stop,true);setTimeout(()=>window.removeEventListener('click',stop,true),0);
+   o.edge&&o.edge(0);if(o.pin)o.pin.classList.remove('drop');if(line)line.remove();r.classList.remove('lift','ghost');
+   if(over&&o.onPin){r._from=($('.fv',r)||r).getBoundingClientRect();r.style.transform='';o.morph&&o.morph(r,false);o.onPin(r);return}
+   if(o.mode==='line'){const k=slot(),ot=rs().filter(x=>x!==r);flip(rs(),()=>{r.style.transform='';list.insertBefore(r,ot[k]||(line&&line.isConnected?line:null)||null)},200);o.onDrop&&o.onDrop(r);return}
+   let cur=dyOf(),v=0;if(hist.length>1){const a=hist[0],b=hist[hist.length-1];v=(b[1]-a[1])/Math.max(8,b[0]-a[0])*1000}
+   if(o.flick){const vis=r.offsetTop+cur,proj=vis+r.offsetHeight/2+v*.12,ot=rs().filter(x=>x!==r);let k=0;ot.forEach((x,j)=>{if(proj>x.offsetTop+x.offsetHeight/2)k=j+1});
+    if(ot[k]!==r.nextElementSibling)flip(ot,()=>list.insertBefore(r,ot[k]||null),220);cur=vis-r.offsetTop;
+    spring({from:cur,to:0,v,k:300,c:20,on:q=>{r.style.transform=`translateY(${q}px)`},done:()=>{r.style.transform=''}});o.onDrop&&o.onDrop(r);return}
+   r.style.transform='';an(r,[{transform:`translateY(${cur}px)`},{transform:'none'}],150,'cubic-bezier(.2,.8,.2,1)');o.onDrop&&o.onDrop(r)};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up)})}
+
+/* registry */
+const SECS=[];let CS=null;
+const sec=(t,nav,why,cols)=>{CS={t,nav,why,cols,v:[]};SECS.push(CS)};
+const V=o=>CS.v.push(o);
+
+/* ===== 9.1 styles + sandbox ===== */
+sec('A tab row in 8 styles, and a sandbox','Styles','The row is what you look at all day. Poke the sandbox first, then compare eight looks side by side.');
+const STY=[['flat','Flat'],['pill','Pill'],['card','Card + bar'],['tint','Page tint'],['glass','Glass'],['outline','Outlined'],['compact','Compact'],['tile','Big tile']];
+V({n:'Sandbox: open, close, drag, pin',w:3,sh:300,b:['REAL','NEEDS OK: up to 490 ms'],lex:'animated-list, drag-preview',f:'a real sidebar you can mess up',
+note:'Click picks a tab. Drag a row to reorder, or up into the pinned grid to pin it. The pin icon pins too; double-click a tile to unpin. Middle-click or x closes. The buttons restyle the rows as 9.1B to 9.1I.',
+h:()=>`<div class="sbx">${sb(`<div class="pg">${tile(4)}${tile(13)}</div><div class="tl">${rows([0,1,2,3,6],0,{post:PINB})}</div>${NT}<div class="ft">${FOOT}</div>`,'s-flat','height:276px')}<div class="pv"></div><div class="sbx-c"><div class="seg">${STY.map((s,k)=>`<button class="btn ${k?'':'on'}" data-st="${s[0]}">${s[1]}</button>`).join('')}</div><p class="log meta"></p></div></div>`,
+i(sc){const sbE=$('.sb',sc),tl=$('.tl',sc),pg=$('.pg',sc),pv=$('.pv',sc),log=$('.log',sc);let nx=7;
+ const say=t=>{log.textContent=t};
+ const show=()=>{const o=$('.tr.on,.pt.on',sbE);pv.innerHTML=o?page(+o.dataset.i):'<div class="empty">No tabs left. Press New tab.</div>'};
+ const pick=r=>{setOn(r);show()};
+ const close=r=>{const was=r.classList.contains('on'),nb=r.nextElementSibling||r.previousElementSibling;say('Closed '+short(S(+r.dataset.i)[0]));closeRow(r,'slide',()=>{if(was&&nb&&nb.isConnected)pick(nb);else show()})};
+ const pin=r=>{if($$('.pt',pg).length>=8){say('The pinned grid is full (8).');return}const i=+r.dataset.i,a=r._from||$('.fv',r).getBoundingClientRect(),t=h(tile(i,r.classList.contains('on')));pg.appendChild(t);const b=t.getBoundingClientRect();
+  an(t,[{transform:`translate(${a.left-b.left-(b.width-16)/2}px,${a.top-b.top-(b.height-16)/2}px)`,opacity:.5},{transform:'none',opacity:1}],260);closeRow(r,'collapse');say('Pinned '+short(S(i)[0]))};
+ const unpin=t=>{const i=+t.dataset.i,on=t.classList.contains('on');t.remove();openRow(tl,row(i,{c:on?'on':'',post:PINB}),tl.firstElementChild,260);say('Unpinned '+short(S(i)[0]))};
+ sc.addEventListener('click',e=>{const st=e.target.closest('[data-st]');if(st){$$('[data-st]',sc).forEach(b=>b.classList.toggle('on',b===st));sbE.className='sb s-'+st.dataset.st;return}
+  if(e.target.closest('.nt')){if($$('.tr',tl).length>=7){say('The sandbox holds 7 tabs. Close one first.');return}pick(openRow(tl,row(nx++,{post:PINB}),null,300));say('Opened a new tab');return}
+  const r=e.target.closest('.tr,.pt');if(!r)return;if(e.target.closest('.x')){close(r);return}if(e.target.closest('.pn')){pin(r);return}pick(r)});
+ sc.addEventListener('dblclick',e=>{const t=e.target.closest('.pt');if(t)unpin(t)});
+ sc.addEventListener('auxclick',e=>{const r=e.target.closest('.tr');if(r&&e.button===1){e.preventDefault();close(r)}});
+ sc.addEventListener('mousedown',e=>{if(e.button===1)e.preventDefault()});
+ dragList(tl,{pin:pg,onPin:pin,onDrop:r=>say('Moved '+short(S(+r.dataset.i)[0]))});
+ show();say('Try it: drag GitHub under Figma, then drag Slint up into the pinned grid.')}});
+const STM={flat:['REAL','Chrome side panel, Edge vertical tabs','Full-width rows with square ends. The front tab is a fill and semibold text.'],
+pill:['REAL','Arc, iOS segmented','Round ends, the front tab is a soft accent fill.','sliding-tab-indicator'],
+card:['REAL','Vivaldi, Linear','The front tab is a raised card with a 3 px accent bar that grows in. The shadow is a pre-drawn image (or a 1 px line).'],
+tint:['REAL','Arc space colours, Safari tinted tabs','Hover and front take the page’s own colour. Flare already reads it for the quick glow (quick_tone.rs).','palette-tinted-backdrop'],
+glass:['MICA','Windows 11 Files, Zen','The rows are plain see-through fills. The glass under them is DWM Mica on the window, which needs a spike.','glassmorphism'],
+outline:['REAL','Firefox focus rings, Fluent','No fills at all: a hairline on hover and an accent outline on the front tab.'],
+compact:['REAL','Vivaldi compact, Outlook dense lists','24 px rows, 14 px icons: about 30 % more tabs in view.'],
+tile:['REAL','Safari sidebar, Notion pages','A 28 px icon tile and two lines (title and site). Fewer tabs, easier to scan.','ipad-pointer-lift-and-highlight']};
+STY.forEach(([k,nm])=>{const m=STM[k];V({n:nm,b:[m[0]],lex:m[3],f:m[1],note:m[2],pick:1,h:()=>sb(`<div class="tl">${rows(k==='compact'?[0,1,2,3,4,5,6,8]:k==='tile'?[0,1,2,3]:[0,1,2,3,4],1)}</div>${NT}`,'s-'+k)})});
+
+/* ===== 9.2 states ===== */
+sec('States of one row','States','A row lives through many states. Each should read in a glance and never jump in size.');
+V({n:'Hover, front, pressed, keyboard focus',b:['REAL','ring: NEEDS OK: 300 ms'],lex:'focus-ring, press-feedback',f:'Windows 11 list items',
+h:()=>sb(`<div class="tl">${rows([0,1,2,3],1)}</div>`,'','width:190px')+`<div class="cap"><p><b>Hover</b> a 5 % lift</p><p><b>Front</b> a solid fill</p><p><b>Pressed</b> darker, sinks 1 px</p><p><b>Tab key</b> a 2 px ring that shrinks in</p></div>`,
+pick:1,i(sc){return{'Show all four'(){const r=$$('.tr',sc);r[0].classList.toggle('f-hov');r[2].classList.toggle('f-prs');r[3].classList.toggle('f-foc')}}}});
+const ARC='<svg class="sp" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" class="trk"/><circle cx="8" cy="8" r="6" class="arc"/></svg>';
+V({n:'Loading: four spinners in the icon slot',b:['RUST','arc stepped per frame; pre-drawn frames would be REAL'],lex:'spinner',f:'Chrome throbber, Safari, Discord',
+h:()=>sb(`<div class="tl">${[['Growing arc',2],['Orbit dot',3],['Icon breathes',5],['Ring fills with progress',6]].map(([t,i],k)=>row(i,{t,fv:`<span class="ld" data-k="${k}"></span>`})).join('')}</div>`),
+i(sc){const go=()=>$$('.ld',sc).forEach(l=>{const k=+l.dataset.k,i=+l.closest('.tr').dataset.i;clearTimeout(l._t);
+  l.innerHTML=k===0?ARC:k===1?'<i class="orb"></i>':k===2?`<span class="brt">${fav(i)}</span>`:`<span class="rg">${fav(i)}<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5"/></svg></span>`;
+  l._t=setTimeout(()=>{l.innerHTML=fav(i);an(l.firstChild,[{transform:'scale(.4)',opacity:0},{transform:'scale(1.15)',opacity:1,offset:.6},{transform:'none'}],260,'ease-out')},RM?300:2000+k*350)});go();return{Replay:go}}});
+V({n:'Loading: the title shimmers',b:['RUST','soft band'],lex:'text-shimmer',f:'ChatGPT "thinking", iOS slide to unlock',
+note:'Slint cannot clip a gradient to letters. "Slint band" shows the REAL way: a hard-edged copy of the title moving inside a clip.',
+h:()=>sb(`<div class="tl">${row(3,{c:'on shim'})}${row(5,{c:'shim'})}${row(8)}</div>`),pick:1,
+i(sc){return{'Slint band (REAL)'(){$$('.shim',sc).forEach(r=>r.classList.toggle('hard'))},'Finish loading'(){$$('.shim',sc).forEach(r=>r.classList.remove('shim'))}}}});
+V({n:'Loading: a hairline under the row',lex:'progress-bar',f:'Edge address bar line, YouTube top bar',
+h:()=>sb(`<div class="tl">${[1,6,9].map((i,k)=>row(i,{c:k?'':'on',post:'<i class="hl2"></i>'})).join('')}</div>`),pick:1,
+i(sc){const go=()=>$$('.hl2',sc).forEach((b,k)=>{b.getAnimations().forEach(a=>a.cancel());b.animate([{transform:'scaleX(0)',opacity:1},{transform:'scaleX(.3)',offset:.2},{transform:'scaleX(.7)',offset:.6},{transform:'scaleX(.9)',offset:.85},{transform:'scaleX(1)',opacity:1,offset:.95},{transform:'scaleX(1)',opacity:0}],{duration:RM?1:1800+k*600,easing:'ease-out',fill:'forwards'})});go();return{Replay:go}}});
+const SPK=`<button class="spk" tabindex="-1" title="Mute tab" aria-label="Mute tab"><svg class="ic" viewBox="0 0 16 16"><path d="${P.spk}"/><path class="w w1" d="M10.3 6.2a2.6 2.6 0 0 1 0 3.6"/><path class="w w2" d="M12 4.4a5 5 0 0 1 0 7.2"/><path class="m" d="M10.5 6l3.5 4M14 6l-3.5 4"/></svg></button>`;
+V({n:'Playing sound: waves light up, click to mute',lex:'variable-color-fill',f:'Chrome speaker icon, iOS Wi-Fi bars',note:'The mute pop is faked by a size step in the app (no scale).',
+h:()=>sb(`<div class="tl">${row(1,{c:'on',post:SPK})}${row(8,{post:SPK})}${row(2)}</div>`),pick:1,
+i(sc){let s=0;every(sc,()=>{s=(s+1)%4;$$('.spk',sc).forEach(b=>{$('.w1',b).classList.toggle('lit',s>=1);$('.w2',b).classList.toggle('lit',s>=2)})},240);
+ sc.addEventListener('click',e=>{const b=e.target.closest('.spk');if(!b)return;const m=b.classList.toggle('muted');b.title=m?'Unmute tab':'Mute tab';an(b,[{transform:'scale(1)'},{transform:'scale(1.3)'},{transform:'scale(1)'}],200,'ease-out')})}});
+V({n:'Asleep: dimmed with a moon, wakes with a ripple',b:['REAL','NEEDS OK: >150 ms'],lex:'ripple',f:'Edge sleeping tabs, Android touch ripple',
+note:'Hover a sleeping row for 0.7 s, or click it. Slint clips children to a square box only, so on a rounded row the ripple shows at the corners.',
+h:()=>sb(`<div class="tl">${row(0,{c:'on'})}${[7,11,12].map(i=>row(i,{c:'zz',fv:`<span class="zf">${fav(i)}<i class="moon">${I('moon')}</i></span>`})).join('')}</div>`),
+i(sc){const wake=(r,e)=>{if(!r.classList.contains('zz'))return;clearTimeout(r._t);r._t=0;r.classList.remove('zz');const b=r.getBoundingClientRect(),x=e?e.clientX-b.left:20,y=e?e.clientY-b.top:b.height/2,R=Math.hypot(Math.max(x,b.width-x),Math.max(y,b.height-y));
+  const s=h('<i class="rp"></i>');Object.assign(s.style,{left:x-R+'px',top:y-R+'px',width:2*R+'px',height:2*R+'px'});r.prepend(s);
+  an(s,[{transform:'scale(0)'},{transform:'scale(1)'}],550,'cubic-bezier(.2,.7,.3,1)',{fill:'forwards'});an(s,[{opacity:1},{opacity:0}],450,'linear',{delay:D(400),fill:'both'}).onfinish=()=>s.remove()};
+ sc.addEventListener('pointerdown',e=>{const r=e.target.closest('.tr.zz');if(r)wake(r,e)});
+ sc.addEventListener('pointerover',e=>{const r=e.target.closest('.tr.zz');if(r&&!r._t)r._t=setTimeout(()=>{r._t=0;if(r.matches(':hover'))wake(r,null)},700)});
+ return{'Put them back to sleep'(){$$('.tr',sc).slice(1).forEach(r=>r.classList.add('zz'))}}}});
+V({n:'Crashed: a sad face and one Reload chip',b:['REAL','shake: NEEDS OK: >150 ms'],lex:'error-shake',f:'Chrome "Aw, Snap", Firefox tab crash',
+h:()=>sb(`<div class="tl">${row(0)}${row(13,{c:'on',fv:fav(13)+`<i class="sad">${I('sad')}</i>`,post:`<button class="chip" tabindex="-1">${I('reload')}Reload</button>`})}${row(4)}</div>`),
+i(sc){const r=$$('.tr',sc)[1];const crash=()=>{r.classList.add('crash');$('.tt b',r).textContent='Page crashed: Discord';an(r,[{transform:'none'},{transform:'translateX(-5px)'},{transform:'translateX(5px)'},{transform:'translateX(-3px)'},{transform:'translateX(3px)'},{transform:'none'}],320,'ease-out')};
+ sc.addEventListener('click',e=>{if(!e.target.closest('.chip'))return;const f=$('.fv',r);r.classList.remove('crash');f.style.display='none';f.insertAdjacentHTML('afterend','<span class="ld">'+ARC+'</span>');$('.tt b',r).textContent='Reloading…';
+  setTimeout(()=>{const l=$('.ld',r);if(l)l.remove();f.style.display='';$('.tt b',r).textContent=S(13)[0]},RM?200:1100)});
+ crash();return{'Crash it':crash}}});
+V({n:'Pinned tiles with a count badge and a ping',b:['REAL','pop: NEEDS OK: >150 ms'],lex:'badge, ping-notification-dot',f:'iOS app badges, Slack, Arc pinned',note:'The badge pop is a size step in the app (no scale).',
+h:()=>sb(`<div class="pg">${[4,13,6,8].map((i,k)=>tile(i,k===2)).join('')}</div><div class="tl">${rows([0,1],-1)}</div>`),pick:1,
+i(sc){const ts=$$('.pt',sc);let m=3,d=0;const set=(t,n)=>{let b=$('.bd',t);if(!b){b=h('<b class="bd"></b>');t.appendChild(b)}b.textContent=n>99?'99+':n;an(b,[{transform:'scale(.4)'},{transform:'scale(1.25)',offset:.5},{transform:'scale(1)'}],500,'cubic-bezier(.3,1.6,.5,1)')};
+ set(ts[0],m);return{'New mail'(){set(ts[0],++m)},'Discord mention'(){if(!d){d=1;ts[1].insertAdjacentHTML('beforeend','<i class="pd"></i>')}},'Read all'(){$$('.bd,.pd',sc).forEach(b=>{an(b,[{transform:'scale(1)'},{transform:'scale(0)'}],200,EI,{fill:'forwards'}).onfinish=()=>b.remove()});m=0;d=0}}}});
+V({n:'Long title: soft fade edge, marquee on hover',lex:'marquee',f:'Spotify long song names, car radios',
+note:'No "..." cut: the end fades out. Hover for 0.4 s and the title scrolls at 30 px per second, then back.',
+h:()=>sb(`<div class="tl">${row(0,{t:'Flare Browser: feat(downloads): a popup under the button, a toast when a download starts',c:'mq on'})}${row(2,{t:'std::sync::Arc - Atomically Reference Counted pointer, thread-safe - Rust standard library',c:'mq'})}${row(5,{c:'mq'})}</div>`),pick:1,
+i(sc){$$('.mq',sc).forEach(r=>{let a=null;r.addEventListener('mouseenter',()=>{const b=$('.tt b',r),t=$('.tt',r);r.classList.add('run');const o=b.offsetWidth-t.clientWidth+14;if(o<=14||RM){r.classList.remove('run');return}
+  a=b.animate([{transform:'none'},{transform:`translateX(${-o}px)`}],{duration:o*33,delay:400,direction:'alternate',iterations:Infinity,easing:'ease-in-out'})});
+ r.addEventListener('mouseleave',()=>{if(a)a.cancel();a=null;r.classList.remove('run')})})}});
+
+/* ===== 9.3 new tab ===== */
+sec('New tab','New tab','The moment a tab is born. It should say where it went without stealing focus from the page.');
+const NTH=()=>sb(`<div class="tl">${rows([0,1,2],0)}</div>${NT}`);
+function ntScene(sc,add){const tl=$('.tl',sc),nt=$('.nt',sc);let n=3;const go=()=>{const rs=$$('.tr',tl);if(rs.length>=6)rs[0].remove();$$('.on',tl).forEach(o=>o.classList.remove('on'));add(tl,n++,nt)};nt.addEventListener('click',go);pickable(sc,'collapse');return{'New tab':go}}
+V({n:'Opens by height, content fades down',b:['REAL','NEEDS OK: 520 ms'],lex:'animated-list',f:'macOS Mail new message, Linear',h:NTH,
+note:'Height 0 to 32 px over 520 ms (.16,1,.3,1), the text drops 8 px and fades 60 ms later. With the 150 ms cap on it still reads.',
+i:sc=>ntScene(sc,(tl,i)=>openRow(tl,row(i,{c:'on'}),null,520))});
+V({n:'Pop with a spring',b:['RUST','size stepped per frame','NEEDS OK: spring ~500 ms'],lex:'spring-shared-element (spring)',f:'iOS app icon appearing, Arc',h:NTH,
+i:sc=>ntScene(sc,(tl,i)=>{const r=h(row(i,{c:'on'}));tl.appendChild(r);const H=r.offsetHeight;spring({from:0,to:1,k:420,c:20,on:p=>{r.style.height=Math.max(0,H*Math.min(p,1.18))+'px';r.style.opacity=Math.min(1,p*2);r.style.transform=`scale(${.9+.1*p})`},done:()=>{r.style.height=r.style.opacity=r.style.transform=''}})})});
+V({n:'Slides up out of the New tab row',lex:'animated-list (variant)',f:'a card dealt from a deck',h:NTH,
+note:'The New tab row slides down and leaves the new tab behind it. Plain y and opacity, 150 ms.',
+i:sc=>ntScene(sc,(tl,i,nt)=>{const r=h(row(i,{c:'on'}));flip([nt],()=>tl.appendChild(r),150);const H=r.offsetHeight;an(r,[{transform:`translateY(${H+2}px)`,opacity:.2},{transform:'none',opacity:1}],150)})});
+V({n:'Icon springs in, title types',b:['RUST','NEEDS OK: spring ~500 ms'],lex:'symbol-bounce',f:'a notification badge landing',h:NTH,
+i:sc=>ntScene(sc,(tl,i)=>{const r=openRow(tl,row(i,{c:'on',t:' '}),null,120),f=$('.fv',r),b=$('.tt b',r),t=S(i)[1];f.style.width=f.style.height='0px';
+ spring({from:0,to:1,k:520,c:14,on:p=>{const z=Math.max(0,16*p);f.style.width=f.style.height=z+'px';f.style.lineHeight=z+'px';f.style.fontSize=Math.max(0,10*p)+'px'},done:()=>{f.style.width=f.style.height=f.style.lineHeight=f.style.fontSize=''}});
+ let k=0;const ty=setInterval(()=>{k++;b.textContent=t.slice(0,k);if(k>=t.length||RM){clearInterval(ty);b.textContent=t;setTimeout(()=>{if(r.isConnected){b.textContent=S(i)[0];an(b,[{opacity:0},{opacity:1}],150)}},500)}},28)})});
+V({n:'The New tab row becomes the tab',lex:null,f:'Arc "new tab" command, Chrome tab strip',h:NTH,
+note:'The plus turns into the page icon once the page loads. A fresh New tab row fades in under it.',
+i:sc=>ntScene(sc,(tl,i,nt)=>{const r=h(row(i,{c:'on',t:'New tab',fv:'<i class="fv np">+</i>'}));tl.appendChild(r);
+ an(nt,[{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'none'}],150,EO,{delay:D(80),fill:'backwards'});
+ setTimeout(()=>{if(!r.isConnected)return;const f=$('.fv',r);f.outerHTML=fav(i);an($('.fv',r),[{opacity:0},{opacity:1}],150);const b=$('.tt b',r);b.textContent=S(i)[0];an(b,[{opacity:0},{opacity:1}],150)},RM?100:800)})});
+
+/* ===== 9.4 close ===== */
+sec('Close','Close','A tab dying should be quick, clear about who comes to the front next, and easy to undo.');
+const CLH=()=>sb(`<div class="tl">${rows([0,1,2,3,4],1)}</div>`);
+V({n:'Slide out and fade, then the gap closes',b:['REAL','NEEDS OK: 490 ms'],lex:'animated-list',f:'Android Recents swipe',h:CLH,pick:1,close:'slide',note:'Row 220 ms ease-in, 18 px right and fade. The gap closes 110 ms later over 380 ms.'});
+V({n:'Plain collapse in 120 ms',lex:'animated-list (short)',f:'Chrome, Edge',h:CLH,pick:1,close:'collapse'});
+V({n:'Puff of page-coloured dots',b:['REAL','12 dots; NEEDS OK: 420 ms'],lex:'like-heart-burst (burst)',f:'macOS Dock poof, game loot pickup',h:CLH,
+i(sc){pickable(sc,null);sc.addEventListener('click',e=>{const x=e.target.closest('.x');if(!x)return;const r=x.closest('.tr'),R=sc.getBoundingClientRect(),b=r.getBoundingClientRect(),cx=b.left-R.left+b.width/2,cy=b.top-R.top+b.height/2,col=S(+r.dataset.i)[2];
+ for(let k=0;k<12;k++){const p=h('<i class="pf"></i>');Object.assign(p.style,{left:cx+'px',top:cy+'px',background:col});sc.appendChild(p);const a=k/12*6.283+Math.random()*.4,d=24+Math.random()*30;
+  an(p,[{transform:'translate(-50%,-50%) scale(1.4)',opacity:1},{transform:`translate(calc(-50% + ${Math.cos(a)*d*1.6}px),calc(-50% + ${Math.sin(a)*d*.6}px)) scale(.2)`,opacity:0}],420,'cubic-bezier(.2,.8,.3,1)',{fill:'forwards'}).onfinish=()=>p.remove()}
+ closeRow(r,'collapse')})}});
+V({n:'Undo bar with a countdown ring',b:['REAL','reopen: NEEDS OK: 300 ms'],lex:'toast, circular-progress-ring',f:'Gmail "Undo", Firefox closed-tab undo',
+note:'Close a tab: the bar holds Reopen for 5 s. Click the scene and press Z (stands in for Ctrl+Shift+T). The tab comes back in its old place. The bar\u2019s shadow is a pre-drawn image.',
+h:()=>sb(`<div class="tl">${rows([0,1,2,3,4],1)}</div><div class="snk"><svg class="cd" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg><span></span><button class="btn sm">Reopen</button></div>`,'','height:236px'),
+i(sc){const tl=$('.tl',sc),sk=$('.snk',sc);let last=[],tm=0;sc.tabIndex=0;pickable(sc,null);
+ const hide=()=>sk.classList.remove('in');
+ const reopen=()=>{const l=last.pop();if(!l)return;if(!last.length){hide();clearTimeout(tm)}const nx=l.next&&l.next.isConnected&&l.next.parentElement===tl?l.next:null;const r=openRow(tl,row(l.i),nx,300);setOn(r)};
+ sc.addEventListener('click',e=>{const x=e.target.closest('.x');if(x){const r=x.closest('.tr');last.push({i:+r.dataset.i,next:r.nextElementSibling});closeRow(r,'collapse');sc.focus({preventScroll:true});
+   $('span',sk).textContent='Closed '+short(S(+r.dataset.i)[0]);sk.classList.add('in');const c=$('circle',sk);c.getAnimations().forEach(a=>a.cancel());c.animate([{strokeDashoffset:0},{strokeDashoffset:50.3}],{duration:5000,fill:'forwards'});clearTimeout(tm);tm=setTimeout(()=>{hide();last=[]},5000);return}
+  if(e.target.closest('.snk .btn'))reopen()});
+ sc.addEventListener('keydown',e=>{if(e.key==='z'||e.key==='Z'){e.preventDefault();reopen()}})}});
+V({n:'Who comes to the front: below, or last used',b:['REAL','slide: NEEDS OK: 450 ms'],lex:'sliding-tab-indicator',f:'Edge (below) against Firefox (last used)',
+note:'One highlight slides to the tab that takes over. Pick a few tabs first so "last used" has a history, then close the front one.',
+h:()=>sb(`<div class="tl hlw"><i class="hl"></i>${rows([0,1,2,3,4],2)}</div>`,'','width:200px')+`<div class="seg col" style="width:110px"><button class="btn on" data-m="below">Tab below</button><button class="btn" data-m="mru">Last used</button><p class="meta mru"></p></div>`,
+i(sc){const tl=$('.tl',sc),hl=$('.hl',tl);let mode='below',mru=$$('.tr',tl).map(r=>+r.dataset.i);mru.unshift(...mru.splice(2,1));
+ const place=(r,inst)=>{if(!r){hl.style.opacity=0;return}hl.style.opacity=1;hl.style.transition=inst?'none':`top ${D(450)}ms ${EO},height ${D(600)}ms ${EO}`;hl.style.top=r.offsetTop+'px';hl.style.height=r.offsetHeight+'px'};
+ const mt=()=>{$('.mru',sc).textContent='Last used: '+mru.map(i=>S(i)[3]).join(' ')};
+ const pick=r=>{setOn(r);place(r);const i=+r.dataset.i;mru=[i,...mru.filter(x=>x!==i)];mt()};
+ sc.addEventListener('click',e=>{const m=e.target.closest('[data-m]');if(m){mode=m.dataset.m;$$('[data-m]',sc).forEach(b=>b.classList.toggle('on',b===m));return}
+  const r=e.target.closest('.tr');if(!r)return;if(!e.target.closest('.x')){pick(r);return}
+  const i=+r.dataset.i,was=r.classList.contains('on');mru=mru.filter(x=>x!==i);mt();let nx=null;
+  if(was){if(mode==='below')nx=r.nextElementSibling||r.previousElementSibling;else nx=$$('.tr',tl).find(x=>+x.dataset.i===mru[0]&&x!==r)}
+  if(nx&&!nx.classList.contains('tr'))nx=null;
+  closeRow(r,'collapse',()=>{const on=nx||$('.tr.on',tl);if(on){setOn(on);place(on)}else place(null)})});
+ place($('.tr.on',tl),true);mt()}});
+
+/* ===== 9.5 drag ===== */
+sec('Drag to reorder','Drag','Dragging should feel like picking up a card: it lifts, the others make room, it lands softly.');
+const DRH=(n)=>sb(`<div class="tl">${rows(n||[0,1,2,3,4,5],0)}</div>`);
+V({n:'Lift and live reorder',lex:'drag-preview, long-press-lift',f:'iOS Reminders, Trello',h:()=>DRH(),pick:1,note:'The carried row gets 3 px wider on each side (a fake scale) and a deeper shadow. The others slide out of its way in 150 ms. The shadow is a pre-drawn image.',
+i(sc){dragList($('.tl',sc),{})}});
+V({n:'Insertion line',b:['REAL','drop: NEEDS OK: 200 ms'],lex:'drag-indicator',f:'Windows Explorer, Figma layers',h:()=>DRH(),pick:1,note:'Nothing moves until you drop: a 2 px accent line shows the slot. Calm when many tabs are open.',
+i(sc){dragList($('.tl',sc),{mode:'line'})}});
+V({n:'Throw it: inertia on drop',b:['RUST','spring with release speed','NEEDS OK: spring ~500 ms'],lex:'inertia-flick',f:'iOS home screen icons',h:()=>DRH(),pick:1,
+note:'Fling a row and let go mid-move: the release speed carries it about 0.12 s further, then a spring (k 300, c 20) settles it in the slot.',i(sc){dragList($('.tl',sc),{flick:1})}});
+V({n:'Across the pinned divider, it turns into a tile',b:['REAL','NEEDS OK: 200 ms'],lex:'drag-preview, spring-shared-element',f:'Arc pinning, iPadOS dock',note:'Drag a row up over the pinned grid: it shrinks to a tile shape (width animate). Drop to pin. Double-click a tile to unpin.',
+h:()=>sb(`<div class="pg">${tile(4)}${tile(13)}</div><div class="tl">${rows([0,1,2,3],0)}</div>`),pick:1,
+i(sc){const pg=$('.pg',sc),tl=$('.tl',sc);let W=0;
+ dragList(tl,{pin:pg,start:r=>{W=r.offsetWidth;r.style.transition='width .15s cubic-bezier(.16,1,.3,1)'},morph:(r,o)=>{r.style.width=(o?40:W)+'px';const t=$('.tt',r);if(t)t.style.opacity=o?0:'';r.classList.toggle('mph',o)},
+  onPin:r=>{const i=+r.dataset.i,t=h(tile(i,r.classList.contains('on')));pg.appendChild(t);const a=r._from,b=t.getBoundingClientRect();an(t,[{transform:`translate(${a.left-b.left-(b.width-16)/2}px,${a.top-b.top-(b.height-16)/2}px)`},{transform:'none'}],200);closeRow(r,'none')},
+  onDrop:r=>{r.style.width='';r.style.transition='';const t=$('.tt',r);if(t)t.style.opacity=''}});
+ sc.addEventListener('dblclick',e=>{const t=e.target.closest('.pt');if(t){t.remove();openRow(tl,row(+t.dataset.i),tl.firstElementChild,200)}})}});
+V({n:'Autoscroll with a lit edge',lex:'drag-autoscroll',f:'Finder, long Trello lists',note:'Hold a row near the top or bottom edge: the list scrolls by itself, faster the closer you get, and the edge glows.',
+h:()=>sb(`<div class="scw" style="height:200px"><div class="tl">${rows([0,1,2,3,4,5,6,7,8,9,10,11,12,13],0)}</div></div><i class="eg t"></i><i class="eg b"></i>`,'','padding-top:4px;padding-bottom:4px'),pick:1,
+i(sc){const w=$('.scw',sc),t=$('.eg.t',sc),b=$('.eg.b',sc);[t,b].forEach((g,k)=>Object.assign(g.style,{position:'absolute',left:'6px',right:'6px',height:'26px',[k?'bottom':'top']:'4px',pointerEvents:'none',opacity:0,transition:'opacity .12s',background:`linear-gradient(${k?'0deg':'180deg'},#fe8f3455,transparent)`,borderRadius:'6px'}));
+ dragList($('.tl',sc),{scroller:w,edge:s=>{t.style.opacity=s<0?Math.min(1,-s/6):0;b.style.opacity=s>0?Math.min(1,s/6):0}})}});
+
+/* ===== 9.6 pin ===== */
+sec('Pin and unpin','Pin','Pinning is a promise ("keep this"). The tab should visibly travel to its new home.');
+V({n:'Flies into the pinned grid on a spring',b:['RUST','spring k 260, c 26','NEEDS OK: ~500 ms'],lex:'spring-shared-element',f:'iOS app open and close, Arc pin',
+note:'Click the pin on a row: one shape morphs from row to tile (x, y, width, height, corner) on one spring. Click a tile to send it back.',
+h:()=>sb(`<div class="pg">${tile(4)}${tile(13)}</div><div class="tl">${rows([0,1,2,3],0,{post:PINB})}</div>`),
+i(sc){const pg=$('.pg',sc),tl=$('.tl',sc);
+ const fly=(i,fr,tr,toRow,done)=>{const R=sc.getBoundingClientRect(),g=h(`<div class="flyg">${fav(i)}<span>${S(i)[0]}</span></div>`),sp=$('span',g);sc.appendChild(g);
+  spring({from:0,to:1,k:260,c:26,on:p=>{const L=(a,b)=>a+(b-a)*p,q=toRow?1-p:p;g.style.left=L(fr.left,tr.left)-R.left+'px';g.style.top=L(fr.top,tr.top)-R.top+'px';g.style.width=Math.max(18,L(fr.width,tr.width))+'px';g.style.height=Math.max(18,L(fr.height,tr.height))+'px';g.style.paddingLeft=(9+3*q)+'px';g.style.borderRadius=(6+2*q)+'px';sp.style.opacity=Math.max(0,1-q*2.5)},done:()=>{g.remove();done()}})};
+ sc.addEventListener('click',e=>{const pn=e.target.closest('.pn');if(pn){const r=pn.closest('.tr'),i=+r.dataset.i,fr=r.getBoundingClientRect(),t=h(tile(i));t.style.visibility='hidden';pg.appendChild(t);const tr=t.getBoundingClientRect();closeRow(r,'collapse');fly(i,fr,tr,false,()=>{t.style.visibility=''});return}
+  const t=e.target.closest('.pt');if(t){const i=+t.dataset.i,fr=t.getBoundingClientRect(),r=h(row(i,{post:PINB}));r.style.visibility='hidden';tl.insertBefore(r,tl.firstElementChild);const tr=r.getBoundingClientRect(),H=r.offsetHeight;t.remove();an(r,[{height:'0px'},{height:H+'px'}],150);fly(i,fr,tr,true,()=>{r.style.visibility=''});return}
+  const r=e.target.closest('.tr');if(r&&!e.target.closest('button'))setOn(r)})}});
+V({n:'Quick fade with a glint',b:['REAL','glint: NEEDS OK: 600 ms'],lex:'shine-sweep',f:'Edge favourites star, a game item picked up',note:'The row folds away in 120 ms, the tile fades in with one light sweep. Click a tile to unpin.',
+h:()=>sb(`<div class="pg">${tile(4)}</div><div class="tl">${rows([0,1,2,3],0,{post:PINB})}</div>`),
+i(sc){const pg=$('.pg',sc),tl=$('.tl',sc);sc.addEventListener('click',e=>{const pn=e.target.closest('.pn');if(pn){const r=pn.closest('.tr'),t=h(tile(+r.dataset.i));t.classList.add('shn');pg.appendChild(t);an(t,[{opacity:0},{opacity:1}],120);closeRow(r,'collapse');setTimeout(()=>t.classList.remove('shn'),700);return}
+ const t=e.target.closest('.pt');if(t){t.remove();openRow(tl,row(+t.dataset.i,{post:PINB}),tl.firstElementChild,150)}})}});
+V({n:'Three ways to show pinned tabs',lex:null,f:'Edge (strip), Arc (grid), Firefox (rows)',
+h:()=>sb(`<div class="pg">${[4,13,6,8,10].map((i,k)=>tile(i,k===1)).join('')}</div><div class="tl">${rows([0,1,2],-1)}</div>`)+`<div class="seg col"><button class="btn on" data-p="">Grid</button><button class="btn" data-p="pg-strip">Icon strip</button><button class="btn" data-p="pg-rows">Rows</button></div>`,pick:1,
+i(sc){const pg=$('.pg',sc);sc.addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(b){$$('[data-p]',sc).forEach(x=>x.classList.toggle('on',x===b));pg.className='pg '+b.dataset.p;an(pg,[{opacity:.3},{opacity:1}],150);return}const t=e.target.closest('.pt');if(t)setOn(t)})}});
+
+/* ===== 9.7 groups ===== */
+sec('Groups and folders','Groups','Groups turn 40 tabs into 5 things. Colour says which, a count says how many, a fold hides them.');
+function acc(g){const b=$('.gb',g),H=b.scrollHeight,shut=g.classList.toggle('shut');an(b,shut?[{height:H+'px'},{height:'0px'}]:[{height:'0px'},{height:H+'px'}],200,shut?EI:EO)}
+const GRP=(name,col,ids,cls,ico)=>`<div class="grp ${cls||''}" style="--g:${col}"><div class="gh">${ico||'<i class="gd"></i>'}<span>${name}</span><b class="gc">${ids.length}</b><span class="gfs">${ids.slice(0,3).map(fav).join('')}</span>${I('chevd','gch')}</div><div class="gb"><div class="tl ${/fold/.test(cls||'')?'tree':''}">${ids.map(i=>row(i)).join('')}</div></div></div>`;
+const grpScene=sc=>{pickable(sc,'collapse');sc.addEventListener('click',e=>{const g=e.target.closest('.gh');if(g)acc(g.parentElement)});
+ new MutationObserver(()=>$$('.grp',sc).forEach(g=>{const n=$$('.gb .tr',g).filter(r=>!r._gone).length;const c=$('.gc',g);if(c.textContent!==String(n))c.textContent=n})).observe(sc,{childList:true,subtree:true})};
+V({n:'Colour chips with a count, fold like an accordion',b:['REAL','fold: NEEDS OK: 200 ms'],lex:'accordion, chip',f:'Chrome tab groups, Gmail labels',note:'Click a header to fold it. A folded group shows its first three icons stacked. The chevron is two pre-drawn paths, not a rotation.',
+h:()=>sb(GRP('Work','#5aa9ff',[0,2,3],'c-chip')+GRP('Music','#3ecf8e',[1,8],'c-chip')+`<div class="tl">${row(5)}</div>`),i:grpScene});
+V({n:'Drag a tab into a group',b:['REAL','NEEDS OK: 300 ms pop'],lex:'drag-preview',f:'Chrome tab groups, Arc folders',note:'Drag a loose tab over the group: the group lights up. Drop to add it; the count pops (a size step in the app).',
+h:()=>sb(GRP('Work','#5aa9ff',[0,2],'c-chip')+`<p class="sgl">Not in a group</p><div class="tl loose">${rows([5,9,11],-1)}</div>`),
+i(sc){grpScene(sc);const g=$('.grp',sc),gl=$('.gb .tl',g);
+ sc.addEventListener('pointerdown',e=>{const r=e.target.closest('.loose .tr');if(!r||e.target.closest('button'))return;const R=sc.getBoundingClientRect(),b=r.getBoundingClientRect(),ox=e.clientX-b.left,oy=e.clientY-b.top;let gh=null,over=false;
+  const mv=ev=>{if(!gh){if(Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<4)return;gh=r.cloneNode(true);gh.classList.add('dgh');gh.style.width=b.width+'px';sc.appendChild(gh);r.style.opacity=.3}
+   gh.style.left=ev.clientX-R.left-ox+'px';gh.style.top=ev.clientY-R.top-oy+'px';const q=g.getBoundingClientRect();over=ev.clientX>q.left&&ev.clientX<q.right&&ev.clientY>q.top&&ev.clientY<q.bottom;g.classList.toggle('drop',over)};
+  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);g.classList.remove('drop');if(!gh)return;
+   const stop=x=>{x.stopPropagation()};window.addEventListener('click',stop,true);setTimeout(()=>window.removeEventListener('click',stop,true),0);
+   if(over){gh.remove();if(g.classList.contains('shut'))acc(g);closeRow(r,'collapse');openRow(gl,row(+r.dataset.i),null,200);const c=$('.gc',g);setTimeout(()=>an(c,[{transform:'scale(1)'},{transform:'scale(1.4)'},{transform:'scale(1)'}],300,'cubic-bezier(.3,1.6,.5,1)'),30)}
+   else{const nb=r.getBoundingClientRect();an(gh,[{transform:'none'},{transform:`translate(${nb.left-gh.getBoundingClientRect().left}px,${nb.top-gh.getBoundingClientRect().top}px)`}],150,EO,{fill:'forwards'}).onfinish=()=>{gh.remove();r.style.opacity=''}}};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up)})}});
+V({n:'Folder with a tree line',b:['REAL','fold: NEEDS OK: 200 ms'],lex:'accordion',f:'Arc folders, VS Code explorer',note:'A folder icon that opens and closes, rows hang from a 1 px line.',
+h:()=>sb(GRP('Flare work','#fe8f34',[0,3,6,15],'fold',I('folderO','fo'))+GRP('Reading','#b48cff',[7,12],'fold shut',I('folder','fo'))+`<div class="tl">${row(1)}</div>`),
+i(sc){grpScene(sc);sc.addEventListener('click',e=>{const g=e.target.closest('.gh');if(g){const o=$('.fo',g);if(o)o.outerHTML=I(g.parentElement.classList.contains('shut')?'folder':'folderO','fo')}})}});
+V({n:'Coloured rail down the side',b:['REAL','fold: NEEDS OK: 200 ms'],lex:null,f:'Chrome vertical tab groups, Vivaldi stacks',note:'The group is a 3 px coloured rail and a small name tag. Folded, the rail shrinks to the tag.',
+h:()=>sb(GRP('Work','#5aa9ff',[0,2,3],'g-rail')+GRP('Music','#3ecf8e',[1,8],'g-rail')+`<div class="tl">${row(5)}</div>`),i:grpScene});
+
+/* ===== 9.8 hover preview ===== */
+sec('Hover preview card','Preview','Rest the pointer on a tab for 600 ms and see what is behind it. After the first card, the next ones come at once.');
+const MWH=(ids,on,extra)=>`<div class="mw">${sb((extra||'')+`<div class="tl">${rows(ids,on)}</div>`,'','width:150px')}<div class="pa">${page(ids[on]||0)}</div></div>`;
+const INFO=[['142 MB','12 blocked'],['Playing','38 MB'],['Asleep 12 min','0 MB'],['88 MB','4 blocked'],['Loading','61 MB'],['204 MB','31 blocked']];
+function prev(sc,mk){const w=$('.mw',sc);let t=0,card=null,warm=0,cur=null,pend=null;
+ const hide=()=>{clearTimeout(t);pend=null;if(card){const c=card;card=null;an(c,[{opacity:1},{opacity:0}],100,EI,{fill:'forwards'}).onfinish=()=>c.remove();warm=Date.now()}cur=null};
+ const show=r=>{cur=r;pend=null;const R=w.getBoundingClientRect(),b=r.getBoundingClientRect(),fresh=!card;if(card)card.remove();card=h(mk(+r.dataset.i,r,$$('.tr,.pt',w).indexOf(r)));w.appendChild(card);
+  const pt=r.classList.contains('pt');card.style.left=Math.max(6,Math.min(pt?b.left-R.left:b.right-R.left+8,R.width-card.offsetWidth-6))+'px';let top=pt?b.bottom-R.top+6:b.top-R.top-4;top=Math.min(top,R.height-card.offsetHeight-6);card.style.top=Math.max(6,top)+'px';
+  if(fresh)an(card,[{opacity:0,transform:pt?'translateY(-4px)':'translateX(-6px)'},{opacity:1,transform:'none'}],150)};
+ w.addEventListener('pointerover',e=>{const r=e.target.closest('.tr,.pt');if(!r){clearTimeout(t);pend=null;return}if(r===cur||r===pend)return;clearTimeout(t);if(card||Date.now()-warm<400)show(r);else{pend=r;t=setTimeout(()=>show(r),600)}});
+ $('.sb',w).addEventListener('pointerleave',hide)}
+const pvIds=[0,1,7,3,4];
+V({n:'Text only: title, site, memory',lex:'popover',f:'Edge tab hover card',h:()=>MWH(pvIds,0),pick:1,close:null,
+i(sc){prev(sc,(i,r,k)=>`<div class="pvc"><b>${S(i)[0]}</b><span>${S(i)[1]}</span><div class="m"><em>${I('chip')}${INFO[k%6][0]}</em><em>${I('shield')}${INFO[k%6][1]}</em></div></div>`)}});
+V({n:'Big picture of the page',lex:'popover',f:'Chrome hover card with preview, Windows taskbar thumbnails',note:'The picture comes from WebView2 CapturePreview. For a sleeping tab it is the last picture taken.',h:()=>MWH(pvIds,0),pick:1,close:null,
+i(sc){prev(sc,i=>`<div class="pvc"><div class="th">${page(i,'sm')}</div><b>${S(i)[0]}</b><span>${S(i)[1]}</span></div>`)}});
+V({n:'Picture with live facts',lex:'popover, badge',f:'Edge sleeping tabs, Task Manager',note:'Small chips for what the tab is doing: sound, sleep, memory, ads blocked.',h:()=>MWH(pvIds,0),pick:1,close:null,
+i(sc){prev(sc,(i,r,k)=>`<div class="pvc"><div class="th" style="height:70px">${page(i,'sm')}</div><b>${S(i)[0]}</b><div class="m"><em>${I(k===1?'spk':k===2?'moon':'chip')}${INFO[k%6][0]}</em><em>${I('shield')}${INFO[k%6][1]}</em></div></div>`)}});
+V({n:'Glass card',b:['MICA','Acrylic on its own popup window'],lex:'glassmorphism',f:'Windows 11 flyouts, macOS',note:'A separate popup window can take DWM Acrylic, which blurs the live page under it. Needs a spike to prove it on WebView2.',h:()=>MWH(pvIds,0),pick:1,close:null,
+i(sc){prev(sc,i=>`<div class="pvc glass"><div class="th">${page(i,'sm')}</div><b>${S(i)[0]}</b><span>${S(i)[1]}</span></div>`)}});
+V({n:'Pinned tile peek',lex:'tooltip',f:'macOS Dock labels',note:'Tiles have no title, so the peek is quick and small: the name under the tile.',h:()=>MWH([0,1,2],0,`<div class="pg">${[4,13,6,8].map(i=>tile(i)).join('')}</div>`),pick:1,close:null,
+i(sc){$$('.pt',sc).forEach(t=>t.removeAttribute('title'));prev(sc,i=>`<div class="pvc tipc"><b>${S(i)[0]}</b><span>${S(i)[1]}</span></div>`)}});
+
+/* ===== 9.9 tab search ===== */
+sec('Tab search (Ctrl+Shift+A)','Search','Find a tab by typing. Open and recently closed tabs in one list, matches lit up.');
+const OPEN=[0,1,2,3,4,5,6,8,9,10,13,15],CLOSED=[7,11,14];
+const hiL=(t,q)=>{if(!q)return t;const k=t.toLowerCase().indexOf(q);return k<0?t:t.slice(0,k)+'<mark>'+t.slice(k,k+q.length)+'</mark>'+t.slice(k+q.length)};
+const SQ=`<div class="sqw">${I('search')}<input class="sq" placeholder="Search tabs" aria-label="Search tabs"></div><div class="sl"></div>`;
+function srch(root,pick){const inp=$('.sq',root),L=$('.sl',root);let sel=0,items=[];
+ const mark=()=>$$('.si',L).forEach((e,k)=>e.classList.toggle('sel',k===sel));
+ const draw=()=>{const q=inp.value.trim().toLowerCase();items=[];let s='';
+  [['Open tabs',OPEN],['Recently closed',CLOSED]].forEach(([g,ids])=>{const m=ids.filter(i=>!q||(S(i)[0]+' '+S(i)[1]).toLowerCase().includes(q));if(!m.length)return;s+=`<p class="sg">${g}</p>`;
+   m.forEach(i=>{s+=`<div class="si" data-k="${items.length}">${fav(i)}<span><b>${hiL(S(i)[0],q)}</b><small>${hiL(S(i)[1],q)}</small></span>${g[0]==='R'?'<em>'+I('undo')+'</em>':''}</div>`;items.push(i)})});
+  L.innerHTML=s||'<p class="sg">No tab matches. Enter searches the web.</p>';sel=Math.min(sel,Math.max(0,items.length-1));mark()};
+ inp.addEventListener('input',()=>{sel=0;draw()});
+ inp.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){sel=Math.min(items.length-1,sel+1);mark();e.preventDefault()}else if(e.key==='ArrowUp'){sel=Math.max(0,sel-1);mark();e.preventDefault()}else if(e.key==='Enter'&&items.length)pick(items[sel])});
+ L.addEventListener('click',e=>{const s=e.target.closest('.si');if(s)pick(items[+s.dataset.k])});
+ L.addEventListener('pointermove',e=>{const s=e.target.closest('.si');if(s&&+s.dataset.k!==sel){sel=+s.dataset.k;mark()}});draw();return inp}
+function showTab(sc,i){const pa=$('.pa',sc);if(pa)pa.innerHTML=page(i);const r=$$('.tr',sc).find(x=>+x.dataset.i===i);if(r)setOn(r)}
+V({n:'Centered palette over a dimmed picture',b:['STILL','page frozen and blurred once','NEEDS OK: 220 ms'],w:2,lex:'command-palette, backdrop',f:'Chrome tab search, VS Code Ctrl+P, Raycast',
+note:'Click the scene and press / (stands in for Ctrl+Shift+A), or use the button. Type "rust" or "fig". Arrows and Enter work; Escape closes.',
+h:()=>`<div class="mw" style="height:270px">${sb(`<div class="tl">${rows([0,1,2,3,5,6],0)}</div>`,'','width:180px')}<div class="pa">${page(0)}</div></div>`,
+i(sc){sc.tabIndex=0;let ov=null;const close=()=>{if(!ov)return;const o=ov;ov=null;an(o,[{opacity:1},{opacity:0}],120,EI,{fill:'forwards'}).onfinish=()=>o.remove();sc.focus()};
+ const open=()=>{if(ov)return;const mw=$('.mw',sc);ov=h(`<div class="ov"><div class="still">${mw.innerHTML}</div><div class="pal">${SQ}</div></div>`);mw.appendChild(ov);an($('.still',ov),[{opacity:0},{opacity:1}],150);an($('.pal',ov),[{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],220);
+  const inp=srch(ov,i=>{showTab(sc,i);close()});inp.focus();inp.addEventListener('keydown',e=>{if(e.key==='Escape')close()});$('.still',ov).addEventListener('click',close)};
+ sc.addEventListener('keydown',e=>{if(e.key==='/'&&!ov){e.preventDefault();open()}});return{'Open (Ctrl+Shift+A)':open}}});
+V({n:'Drop-down under the top row',b:['REAL','own popup window'],lex:'dropdown-menu',f:'Chrome tab search button',note:'Opens from a button at the top right, like Chrome. No dim, the page stays live beside it.',
+h:()=>`<div class="mw" style="flex-direction:column;height:270px"><div class="top"><button class="ib">${I('back')}</button><button class="ib">${I('fwd')}</button><div class="af">github.com/Maxaubert/Flare-Browser</div><button class="ib tsb" title="Search tabs">${I('chevd')}</button></div><div class="pa">${page(0)}</div></div>`,
+i(sc){let dd=null;const t=()=>{if(dd){const d=dd;dd=null;an(d,[{opacity:1},{opacity:0}],100,EI,{fill:'forwards'}).onfinish=()=>d.remove();return}dd=h(`<div class="dd">${SQ}</div>`);$('.mw',sc).appendChild(dd);an(dd,[{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'none'}],150);
+  const inp=srch(dd,i=>{showTab(sc,i);t()});inp.focus();inp.addEventListener('keydown',e=>{if(e.key==='Escape')t()})};
+ $('.tsb',sc).addEventListener('click',t);return{'Open':t}}});
+V({n:'Filter right in the sidebar',lex:'search-pill-expand, animated-list',f:'Firefox sidebar search, VS Code filter',note:'Rows that do not match fold away (120 ms); matches light up. Enter jumps to the first one.',
+h:()=>sb(`<div class="sqw">${I('search')}<input class="sq sbq" placeholder="Filter tabs"></div><div class="tl">${rows(OPEN.slice(0,7),0)}</div>`),pick:1,close:null,
+i(sc){const q=$('.sq',sc);q.addEventListener('input',()=>{const v=q.value.trim().toLowerCase();$$('.tr',sc).forEach(r=>{const i=+r.dataset.i,t=S(i)[0],ok=!v||(t+' '+S(i)[1]).toLowerCase().includes(v),b=$('.tt b',r);b.innerHTML=hiL(t,v);
+  if(ok&&r._hid){r._hid=0;r.style.display='';an(r,[{height:'0px',opacity:0},{height:'32px',opacity:1}],120)}else if(!ok&&!r._hid){r._hid=1;an(r,[{height:'32px',opacity:1},{height:'0px',marginBottom:'0px',opacity:0}],120,EI).onfinish=()=>{if(r._hid)r.style.display='none'}}})});
+ q.addEventListener('keydown',e=>{if(e.key==='Enter'){const r=$$('.tr',sc).find(x=>!x._hid);if(r)setOn(r)}if(e.key==='Escape'){q.value='';q.dispatchEvent(new Event('input'))}})}});
+
+/* ===== 9.10 collapse ===== */
+sec('Collapse and expand the sidebar','Collapse','More page, less chrome. How the sidebar gets out of the way, and how it comes back.');
+const COLH=(st)=>`<div class="mw">${sb(`<div class="tl">${rows([0,1,2,3,4],1)}</div>${NT}<div class="ft">${FOOT}</div>`,'side-anim',st||'')}<div class="pa">${page(1)}</div></div>`;
+V({n:'Slide away (shipped, 240 ms)',b:['RUST','shipped: side_slide.rs','240 ms'],lex:'drawer',f:'Flare today, Edge vertical tabs',h:()=>COLH(),pick:1,close:null,note:'What Flare does now, stepped per frame in Rust. Here as the baseline.',
+i(sc){const s=$('.sb',sc),t=()=>s.classList.toggle('gone');$$('.fr',sc)[1].addEventListener('click',t);return{'Collapse or expand':t}}});
+V({n:'Rail of icons',b:['REAL','NEEDS OK: 240 ms'],lex:'sliding-tab-indicator',f:'Edge collapsed tabs, VS Code activity bar',note:'Collapses to 46 px. Titles fade first, the icons stay; the front tab keeps an accent bar. The pinned card in 9.8E is the hover label.',h:()=>COLH(),pick:1,close:null,
+i(sc){const s=$('.sb',sc),t=()=>s.classList.toggle('rail');$$('.fr',sc)[1].addEventListener('click',t);return{'Rail or full':t}}});
+V({n:'Hover-peek over the page',b:['RUST','own window over the page'],lex:'drawer',f:'Arc hidden sidebar, Zen compact mode',note:'Hidden until the pointer touches the left edge. It slides over the page (not pushing it) and leaves 300 ms after the pointer does.',
+h:()=>`<div class="mw"><i class="hot"></i>${sb(`<div class="tl">${rows([0,1,2,3,4],1)}</div>${NT}`,'peek','width:160px')}<div class="pa">${page(1)}</div></div>`,pick:1,close:null,
+i(sc){const s=$('.peek',sc),hot=$('.hot',sc);let t=0,pinned=false;hot.addEventListener('pointerenter',()=>{clearTimeout(t);s.classList.add('in')});s.addEventListener('pointerenter',()=>clearTimeout(t));
+ s.addEventListener('pointerleave',()=>{if(!pinned)t=setTimeout(()=>s.classList.remove('in'),300)});return{'Keep it open'(b){pinned=!pinned;b.classList.toggle('on',pinned);s.classList.toggle('in',pinned)}}}});
+V({n:'Drag the width, with snap points',lex:'resizable-split-pane',f:'VS Code side bar, Windows Explorer pane',note:'Drag the lit edge. It snaps to 46 (rail), 160, 220 and 280 px when close. Double-click resets; arrow keys work on the edge.',
+h:()=>`<div class="mw"><div class="sb" style="width:160px">${`<div class="tl">${rows([0,1,2,3,4],1)}</div>${NT}`}</div><div class="dv" tabindex="0" role="separator" aria-orientation="vertical"></div><div class="pa">${page(1)}</div>${[46,160,220,280].map(x=>`<i class="snapt" style="left:${x+6}px"></i>`).join('')}</div>`,pick:1,close:null,
+i(sc){const mw=$('.mw',sc),s=$('.sb',sc),d=$('.dv',sc),SN=[46,160,220,280];
+ const set=w=>{w=Math.max(46,Math.min(300,w));const n=SN.find(x=>Math.abs(x-w)<10);if(n!=null)w=n;if(w<110&&w>46)w=w<80?46:110;s.style.width=w+'px';s.classList.toggle('rail',w<100);d.setAttribute('aria-valuenow',w)};
+ d.addEventListener('pointerdown',e=>{d.setPointerCapture(e.pointerId);d.classList.add('on');mw.classList.add('drg');const x0=e.clientX,w0=s.offsetWidth;
+  const mv=ev=>set(w0+ev.clientX-x0),up=()=>{d.classList.remove('on');mw.classList.remove('drg');d.removeEventListener('pointermove',mv);d.removeEventListener('pointerup',up)};d.addEventListener('pointermove',mv);d.addEventListener('pointerup',up)});
+ d.addEventListener('dblclick',()=>{s.style.transition='width .15s';set(160);setTimeout(()=>s.style.transition='',160)});
+ d.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();const c=s.offsetWidth,dir=e.key==='ArrowRight'?1:-1,n=dir>0?SN.find(x=>x>c+1):[...SN].reverse().find(x=>x<c-1);if(n!=null)set(n)}})}});
+
+/* ===== 9.11 many tabs ===== */
+sec('Many tabs','Many','Forty tabs is normal. Show that there is more, where the front tab is, and stay fast at two hundred.');
+const MANY=Array.from({length:30},(_,k)=>k);
+const MNH=(cls,extra)=>sb(`<div class="pbw"><div class="scw ${cls||''}"><div class="tl">${MANY.map(k=>row(k,{c:k===22?'on':''})).join('')}</div></div>${extra||''}</div>`,'','padding-top:4px;padding-bottom:4px');
+V({n:'Soft fade at the edges',lex:'progressive-blur (as a fade)',f:'iOS lists, Spotify',note:'Rows fade into the edge only on the side that has more. A gradient over the list in the sidebar colour.',h:()=>MNH('fe b'),pick:1,close:null,
+i(sc){const w=$('.scw',sc);w.addEventListener('scroll',()=>{w.classList.toggle('t',w.scrollTop>2);w.classList.toggle('b',w.scrollTop<w.scrollHeight-w.clientHeight-2)})}});
+V({n:'Progressive blur at the edges',b:['STRETCH','no blur in the software renderer'],lex:'progressive-blur',f:'iOS 26 bars, visionOS',note:'Three stacked blurs (1, 4, 12 px) masked into bands. Needs a GPU renderer for Slint.',h:()=>MNH('',`<div class="pbe top"><i></i><i></i><i></i></div><div class="pbe bot"><i></i><i></i><i></i></div>`),pick:1,close:null,
+i(sc){const w=$('.scw',sc),t=$('.pbe.top',sc),b=$('.pbe.bot',sc);const u=()=>{t.style.opacity=w.scrollTop>2?1:0;b.style.opacity=w.scrollTop<w.scrollHeight-w.clientHeight-2?1:0};w.addEventListener('scroll',u);u()}});
+V({n:'Counts above and below',lex:'badge',f:'Slack "unread above", chat apps',note:'"12 more" pills say how many tabs are out of view. Click one to scroll a page.',h:()=>MNH('',`<div class="ind t">${I('chevu')}<span></span></div><div class="ind b">${I('chevd')}<span></span></div>`),pick:1,close:null,
+i(sc){const w=$('.scw',sc),t=$('.ind.t',sc),b=$('.ind.b',sc),RH=34;const u=()=>{const a=Math.round(w.scrollTop/RH),z=Math.round((w.scrollHeight-w.clientHeight-w.scrollTop)/RH);$('span',t).textContent=a+' more';$('span',b).textContent=z+' more';t.classList.toggle('off',a<1);b.classList.toggle('off',z<1)};
+ w.addEventListener('scroll',u);t.addEventListener('click',()=>w.scrollBy({top:-w.clientHeight+30,behavior:RM?'auto':'smooth'}));b.addEventListener('click',()=>w.scrollBy({top:w.clientHeight-30,behavior:RM?'auto':'smooth'}));u()}});
+V({n:'Jump back to the front tab',lex:'scroll-reveal',f:'"Jump to present" in Discord',note:'When the front tab scrolls out of view, a pill points to it. Click it to scroll there.',h:()=>MNH('',`<div class="ind b jf"></div>`),pick:1,close:null,
+i(sc){const w=$('.scw',sc),j=$('.jf',sc);const u=()=>{const r=$('.tr.on',sc);if(!r){j.classList.add('off');return}const top=r.offsetTop-w.scrollTop,vis=top>-20&&top<w.clientHeight-10;j.classList.toggle('off',vis);j.classList.toggle('t',top<0);j.classList.toggle('b',top>=0);j.innerHTML=I(top<0?'chevu':'chevd')+fav(+r.dataset.i)+'<span>Front tab</span>'};
+ w.addEventListener('scroll',u);sc.addEventListener('click',()=>setTimeout(u));j.addEventListener('click',()=>{const r=$('.tr.on',sc);if(r)w.scrollTo({top:r.offsetTop-w.clientHeight/2+16,behavior:RM?'auto':'smooth'})});u()}});
+V({n:'200 tabs: virtual list with a mini-map',lex:'scroll-progress-bar',f:'Sublime Text mini-map, VS Code scrollbar marks',note:'Only the rows in view exist (Slint ListView does the same). The strip marks the front tab (orange), sound (green) and loading (blue). A bubble names the site while you scroll.',
+h:()=>sb(`<div class="scw vw"><div class="vl tl"></div></div><div class="mm"></div><div class="bub"></div>`,'','padding-top:4px;padding-bottom:4px'),
+i(sc){const N=200,RH=34,w=$('.vw',sc),vl=$('.vl',sc),mm=$('.mm',sc),bub=$('.bub',sc);let on=137,bt=0;vl.style.height=N*RH+'px';
+ const mark=[[on,'#fe8f34'],[12,'#3ecf8e'],[88,'#3ecf8e'],[171,'#6aa8ff'],[49,'#6aa8ff']];mm.innerHTML=mark.map(([k,c])=>`<i style="top:${k/N*100}%;background:${c}"></i>`).join('');
+ const draw=()=>{const a=Math.max(0,Math.floor(w.scrollTop/RH)-2),b=Math.min(N,a+Math.ceil(w.clientHeight/RH)+4);let s='';for(let k=a;k<b;k++)s+=row(k,{c:k===on?'on':''}).replace('style="','style="top:'+k*RH+'px;');vl.innerHTML=s};
+ w.addEventListener('scroll',()=>{draw();const k=Math.floor((w.scrollTop+w.clientHeight/2)/RH);bub.textContent=(k+1)+' · '+S(k)[1];bub.style.top=(8+w.scrollTop/(N*RH-w.clientHeight||1)*(w.clientHeight-20))+'px';bub.style.opacity=1;clearTimeout(bt);bt=setTimeout(()=>bub.style.opacity=0,700)});
+ vl.addEventListener('click',e=>{const r=e.target.closest('.tr');if(r&&!e.target.closest('button')){on=+r.dataset.i;draw()}});draw();
+ return{'Jump to front tab'(){w.scrollTo({top:on*RH-w.clientHeight/2,behavior:RM?'auto':'smooth'})}}}});
+
+/* ===== 9.12 split view ===== */
+sec('Split view','Split','Two pages side by side in one tab. Two WebView2 views with their own bounds, so it stays live.');
+V({n:'Two pages and a lit divider',w:2,lex:'resizable-split-pane',f:'Edge split screen, Vivaldi tiling, Arc split',note:'Drag the divider; it snaps to the middle. Click a side to give it focus; the paired row in the sidebar shows which side has it.',
+h:()=>`<div class="mw" style="height:260px">${sb(`<div class="tl"><div class="tr on pr" data-i="0" tabindex="0"><span class="prh">${fav(0).replace('class="fv"','class="fv f"')}${fav(2)}</span><span class="tt"><b>GitHub + Rust docs</b></span></div>${rows([1,3,5],-1)}</div>`,'','width:180px')}<div class="half f" data-s="0">${page(0)}</div><div class="dv" tabindex="0"></div><div class="half" data-s="1">${page(2)}</div></div>`,
+i(sc){const mw=$('.mw',sc),hs=$$('.half',sc),d=$('.dv',sc),pf=$$('.prh .fv',sc);
+ d.addEventListener('pointerdown',e=>{d.setPointerCapture(e.pointerId);d.classList.add('on');const R=hs[0].getBoundingClientRect(),tot=R.width+hs[1].getBoundingClientRect().width,x0=e.clientX,w0=R.width;
+  const mv=ev=>{let f=(w0+ev.clientX-x0)/tot;if(Math.abs(f-.5)<.04)f=.5;f=Math.max(.2,Math.min(.8,f));hs[0].style.flex=f;hs[1].style.flex=1-f},up=()=>{d.classList.remove('on');d.removeEventListener('pointermove',mv);d.removeEventListener('pointerup',up)};
+  d.addEventListener('pointermove',mv);d.addEventListener('pointerup',up)});
+ d.addEventListener('dblclick',()=>{hs[0].style.flex=hs[1].style.flex=''});
+ hs.forEach((x,k)=>x.addEventListener('pointerdown',()=>{hs.forEach(y=>y.classList.toggle('f',y===x));pf.forEach((f,j)=>f.classList.toggle('f',j===k))}))}});
+V({n:'Drop a tab on the page to split',b:['STILL','page frozen while you drag'],lex:'drag-indicator',f:'Windows Snap layouts, iPad Split View',note:'Drag a row onto the page: two drop zones appear over a frozen picture of it. Drop on a half to split.',
+h:()=>`<div class="mw" style="height:260px">${sb(`<div class="tl">${rows([0,1,2,3],0)}</div>`,'','width:120px')}<div class="pa" style="display:flex;gap:6px">${page(0)}</div><div class="dz"><div>Left</div><div>Right</div></div></div>`,
+i(sc){const mw=$('.mw',sc),dz=$('.dz',sc),pa=$('.pa',sc),zs=$$('.dz>div',sc);
+ const place=()=>{const R=mw.getBoundingClientRect(),P=pa.getBoundingClientRect();Object.assign(dz.style,{inset:'auto',left:P.left-R.left-6+'px',top:P.top-R.top-6+'px',width:P.width+12+'px',height:P.height+12+'px'})};
+ sc.addEventListener('pointerdown',e=>{const r=e.target.closest('.tr');if(!r||e.target.closest('button'))return;const R=mw.getBoundingClientRect();let gh=null,z=-1;place();
+  const mv=ev=>{if(!gh){if(Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<4)return;gh=h(`<div class="dgh tr" style="width:150px">${fav(+r.dataset.i)}<span class="tt"><b>${S(+r.dataset.i)[0]}</b></span></div>`);mw.appendChild(gh);dz.classList.add('in')}
+   gh.style.left=ev.clientX-R.left-20+'px';gh.style.top=ev.clientY-R.top-16+'px';z=zs.findIndex(x=>{const b=x.getBoundingClientRect();return ev.clientX>b.left&&ev.clientX<b.right&&ev.clientY>b.top&&ev.clientY<b.bottom});zs.forEach((x,k)=>x.classList.toggle('hot2',k===z))};
+  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);dz.classList.remove('in');zs.forEach(x=>x.classList.remove('hot2'));if(!gh)return;gh.remove();
+   if(z>=0){const cur=+($('.tr.on',sc)||r).dataset.i,nw=+r.dataset.i,a=z===0?[nw,cur]:[cur,nw];pa.innerHTML=a.map(i=>`<div class="half">${page(i)}</div>`).join('');an(pa,[{opacity:.4},{opacity:1}],150)}};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up)});
+ return{Unsplit(){pa.innerHTML=page(+($('.tr.on',sc)||{dataset:{i:0}}).dataset.i)}}}});
+V({n:'How a split pair looks in the sidebar',lex:null,f:'Vivaldi tab stacks, Arc split',note:'Top: one row with two icons. Middle: a bracket ties two normal rows. Bottom: a split tile.',
+h:()=>sb(`<div class="tl"><div class="tr on"><span class="prh">${fav(0)}${fav(2)}</span><span class="tt"><b>GitHub | Rust docs</b></span></div></div><p class="sgl">Bracket</p><div class="tl" style="border-left:2px solid var(--ac);border-radius:2px;margin-left:2px;padding-left:2px">${row(3,{nx:1})}${row(6,{nx:1})}</div><p class="sgl">Split tile</p><div style="display:flex;gap:2px;height:40px;border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px var(--ln)"><div style="flex:1">${page(8,'sm')}</div><div style="flex:1">${page(1,'sm')}</div></div>`)});
+
+/* ===== 9.13 context menu ===== */
+sec('Tab context menu','Menu','Right-click a tab. Five ways the same menu can look and arrive, all with a submenu.',2);
+const MI=[['plus','New tab below','Ctrl T'],['pin','Pin tab',''],['spk','Mute site',''],['moon','Sleep now',''],['-'],['grp','Move to group','',[['dot:#5aa9ff','Work'],['dot:#3ecf8e','Music'],['dot:#ff6b9a','Reading'],['-'],['plus','New group']]],['split','Split with','',[[0],[2],[5]]],['link','Copy link','Ctrl Shift C'],['-'],['x','Close tab','Ctrl W'],['xs','Close tabs below','']];
+const mIco=n=>typeof n==='number'?fav(n):n.startsWith('dot:')?`<i class="mdot" style="background:${n.slice(4)}"></i>`:I(n);
+const mItems=its=>its.map(it=>it[0]==='-'?'<hr>':`<div class="mi${it[3]?' sub':''}" role="menuitem" tabindex="-1" data-n="${typeof it[0]==='number'?S(it[0])[0]:it[1]}">${mIco(it[0])}<span>${typeof it[0]==='number'?short(S(it[0])[0]):it[1]}</span>${it[2]?`<em class="k">${it[2].replace(/ /g,'+')}</em><em class="kc">${it[2].split(' ').map(k=>'<kbd>'+k+'</kbd>').join('')}</em>`:''}${it[3]?I('chev','mc'):''}</div>`).join('');
+const MSC=()=>sb(`<div class="tl">${rows([0,1,2,3,5],0)}</div>`,'','width:190px')+'<p class="mstat">Right-click a tab.</p>';
+function ctx(sc,cls,anim,top){let m=null,sm=null,st=0;
+ const shut=()=>{clearTimeout(st);if(sm){sm.remove();sm=null}if(m){m.remove();m=null}};
+ const put=(el,x,y,R)=>{let L=x,T=y;if(L+el.offsetWidth>R.width-4)L=Math.max(4,x-el.offsetWidth);if(T+el.offsetHeight>R.height-4)T=Math.max(4,R.height-el.offsetHeight-4);el.style.left=L+'px';el.style.top=T+'px';return[L,T]};
+ const open=(x,y)=>{shut();const R=sc.getBoundingClientRect();m=h(`<div class="cm ${cls}" role="menu">${top||''}${mItems(top?MI.filter(it=>!['pin','spk','moon'].includes(it[0])):MI)}</div>`);sc.appendChild(m);const[L,T]=put(m,x,y,R);
+  m.style.transformOrigin=`${x-L}px ${y-T}px`;anim(m);const f=$('.mi',m);if(f)f.focus({preventScroll:true})};
+ const openSub=mi=>{if(sm&&sm._of===mi)return;if(sm)sm.remove();$$('.mi.op',m).forEach(x=>x.classList.remove('op'));const it=MI.find(x=>x[1]===mi.dataset.n);if(!it||!it[3])return;mi.classList.add('op');
+  const R=sc.getBoundingClientRect(),b=mi.getBoundingClientRect();sm=h(`<div class="cm ${cls}" role="menu">${mItems(it[3])}</div>`);sm._of=mi;sc.appendChild(sm);let L=b.right-R.left+2;if(L+sm.offsetWidth>R.width-4)L=b.left-R.left-sm.offsetWidth-2;sm.style.left=Math.max(4,L)+'px';put(sm,Math.max(4,L),b.top-R.top-4,R);sm.style.left=Math.max(4,L)+'px';an(sm,[{opacity:0},{opacity:1}],100)};
+ const say=t=>{$('.mstat',sc).textContent=t};
+ sc.addEventListener('contextmenu',e=>{const r=e.target.closest('.tr');if(!r)return;e.preventDefault();setOn(r);const R=sc.getBoundingClientRect();open(e.clientX-R.left,e.clientY-R.top)});
+ sc.addEventListener('pointerover',e=>{const mi=e.target.closest('.mi');if(!mi||!m)return;clearTimeout(st);if(mi.closest('.cm')===m)st=setTimeout(()=>{if(!m)return;if(mi.classList.contains('sub'))openSub(mi);else{if(sm){sm.remove();sm=null}$$('.mi.op',m).forEach(x=>x.classList.remove('op'))}},120)});
+ sc.addEventListener('click',e=>{const q=e.target.closest('.qi button');if(q){say('Picked: '+q.title);shut();return}const mi=e.target.closest('.mi');if(mi){if(mi.classList.contains('sub')){openSub(mi);return}say('Picked: '+mi.dataset.n);shut();return}if(!e.target.closest('.cm'))shut()});
+ sc.addEventListener('keydown',e=>{if(!m)return;const cur=document.activeElement,list=$$('.mi',cur&&cur.closest('.cm')||m),k=list.indexOf(cur);
+  if(e.key==='Escape'){e.preventDefault();if(sm&&sm.contains(cur)){const o=sm._of;sm.remove();sm=null;o.focus()}else shut()}
+  else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const n=list[(k+(e.key==='ArrowDown'?1:-1)+list.length)%list.length];if(n)n.focus()}
+  else if(e.key==='ArrowRight'&&cur&&cur.classList.contains('sub')){e.preventDefault();openSub(cur);const f=$('.mi',sm);if(f)f.focus()}
+  else if(e.key==='Enter'&&cur&&cur.classList.contains('mi')){e.preventDefault();cur.click()}});
+ return{'Open on GitHub row'(){const r=$('.tr',sc),R=sc.getBoundingClientRect(),b=r.getBoundingClientRect();setOn(r);open(b.left-R.left+80,b.top-R.top+20)}}}
+V({n:'Windows 11 flyout',b:['REAL','own popup window'],lex:'context-menu, windows-taskbar-flyout',f:'Windows 11 right-click menus',h:MSC,sh:330,note:'Drops 8 px and fades in 150 ms. Flips to the left at the right edge, slides up at the bottom.',
+i:sc=>ctx(sc,'',m=>an(m,[{opacity:0,transform:'translateY(-8px)'},{opacity:1,transform:'none'}],150))});
+V({n:'Dense with key caps',b:['REAL'],lex:'keyboard-key-hint',f:'macOS menus, JetBrains',h:MSC,sh:330,note:'24 px items, accent hover with dark text, shortcuts as small key caps. Opens in 80 ms with no movement.',
+i:sc=>ctx(sc,'cm-dense',m=>an(m,[{opacity:0},{opacity:1}],80,'linear'))});
+V({n:'Glass bubble from the pointer',b:['MICA','Acrylic popup; NEEDS OK: 250 ms'],lex:'glass-menu-bubble',f:'iOS 26 menus, visionOS',h:MSC,sh:330,note:'Grows from the exact pointer spot. Scale here is a mockup: in the app it would be a window growing in size, stepped in Rust.',
+i:sc=>ctx(sc,'cm-glass',m=>an(m,[{opacity:0,transform:'scale(.4)'},{opacity:1,transform:'scale(1.03)',offset:.7},{opacity:1,transform:'none'}],250,'cubic-bezier(.2,.9,.3,1)'))});
+V({n:'Quick icons on top',b:['REAL'],lex:null,f:'Windows 11 File Explorer right-click',h:MSC,sh:330,note:'The four things you do most are big buttons in a row; the rest is a short list.',
+i:sc=>ctx(sc,'cm-icons',m=>an(m,[{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'none'}],150),`<div class="qi">${[['pin','Pin'],['spk','Mute'],['moon','Sleep'],['copy','Duplicate']].map(([i,t])=>`<button title="${t}">${I(i)}${t}</button>`).join('')}</div>`)});
+V({n:'Radial menu',b:['RUST','wedges drawn per frame'],lex:'radial-menu',f:'game weapon wheels, Blender pie menus',h:MSC,sh:330,note:'Right-click and hold, point toward a wedge, let go. Or right-click, then click a wedge. Fast once learned: direction, not reading.',
+i(sc){const W=[['pin','Pin'],['spk','Mute'],['moon','Sleep'],['x','Close'],['copy','Copy'],['split','Split']];let rd=null,hv=-1,c=null,t0=0;const say=t=>{$('.mstat',sc).textContent=t};
+ const arc=(a0,a1,r0,r1)=>{const p=(a,r)=>[90+r*Math.cos(a),90+r*Math.sin(a)];const[a,b]=p(a0,r1),[c2,d]=p(a1,r1),[e,f]=p(a1,r0),[g,k]=p(a0,r0);return`M${a} ${b}A${r1} ${r1} 0 0 1 ${c2} ${d}L${e} ${f}A${r0} ${r0} 0 0 0 ${g} ${k}Z`};
+ const shut=()=>{if(rd){rd.remove();rd=null}};
+ const sel=(x,y)=>{if(!rd)return;const dx=x-c[0],dy=y-c[1];hv=Math.hypot(dx,dy)<22?-1:Math.floor(((Math.atan2(dy,dx)+Math.PI*2+Math.PI/6)%(Math.PI*2))/(Math.PI/3));$$('.wd',rd).forEach((p,k)=>p.classList.toggle('h',k===hv))};
+ sc.addEventListener('contextmenu',e=>{const r=e.target.closest('.tr');if(r||rd)e.preventDefault()});
+ sc.addEventListener('pointerdown',e=>{if(rd&&e.button===0){const R=sc.getBoundingClientRect();sel(e.clientX-R.left,e.clientY-R.top);if(hv>=0)say('Picked: '+W[hv][1]);shut();return}
+  const r=e.target.closest('.tr');if(!r||e.button!==2)return;shut();setOn(r);const R=sc.getBoundingClientRect();c=[e.clientX-R.left,e.clientY-R.top];t0=Date.now();
+  rd=h(`<svg class="rad" viewBox="0 0 180 180">${W.map((w,k)=>{const a=k*Math.PI/3-Math.PI/6;const m=a+Math.PI/6;return`<path class="wd" d="${arc(a+.03,a+Math.PI/3-.03,26,84)}"/><g transform="translate(${90+55*Math.cos(m)-7} ${90+55*Math.sin(m)-12})"><path class="ic" d="${P[w[0]]}" fill="none" transform="scale(.875)" stroke-width="1.6"/></g><text x="${90+55*Math.cos(m)}" y="${90+55*Math.sin(m)+14}">${w[1]}</text>`}).join('')}</svg>`);
+  rd.style.left=c[0]+'px';rd.style.top=c[1]+'px';sc.appendChild(rd);an(rd,[{opacity:0,transform:'scale(.7)'},{opacity:1,transform:'none'}],120)});
+ sc.addEventListener('pointermove',e=>{if(!rd)return;const R=sc.getBoundingClientRect();sel(e.clientX-R.left,e.clientY-R.top)});
+ sc.addEventListener('pointerup',e=>{if(!rd||e.button!==2)return;if(Date.now()-t0>250&&hv>=0){say('Picked: '+W[hv][1]);shut()}});
+ sc.addEventListener('keydown',e=>{if(e.key==='Escape')shut()})}});
+
+/* ===== 9.14 switching ===== */
+sec('Switching tabs','Switch','Click another tab. Should the page change at once, or show where it came from?');
+const SWH=()=>`<div class="mw">${sb(`<div class="tl">${rows([0,1,3,6,8],0)}</div>`,'','width:150px')}<div class="pa">${page(0)}</div></div>`;
+function swScene(sc,fx,hl){const pa=$('.pa',sc),tl=$('.tl',sc);let cur=$('.tr.on',tl),hlE=null,live=pa.firstElementChild;
+ if(hl){tl.classList.add('hlw');hlE=h('<i class="hl"></i>');tl.prepend(hlE);hlE.style.top=cur.offsetTop+'px'}
+ sc.addEventListener('click',e=>{const r=e.target.closest('.tr');if(!r||r===cur||e.target.closest('button'))return;const rs=$$('.tr',tl),dir=rs.indexOf(r)>rs.indexOf(cur)?1:-1;cur=r;setOn(r);
+  if(hlE){hlE.style.transition=`top ${D(450)}ms ${EO}`;hlE.style.top=r.offsetTop+'px'}
+  const old=live,nw=h(page(+r.dataset.i));live=nw;[...pa.children].forEach(x=>{if(x!==old)x.remove()});old.getAnimations().forEach(a=>a.cancel());old.classList.remove('old');fx(pa,old,nw,dir)})}
+const swap=(pa,old,nw)=>{pa.appendChild(nw);old.remove()};
+V({n:'Instant',lex:null,f:'Chrome, Firefox, every browser today',h:SWH,i:sc=>swScene(sc,swap),note:'Zero motion. The fastest way to say "you are there".'});
+V({n:'Cross-fade',b:['STILL','old page as a picture'],lex:null,f:'macOS Spaces, photo viewers',h:SWH,note:'The new page is live at once; a picture of the old one fades out on top in 120 ms.',
+i:sc=>swScene(sc,(pa,old,nw)=>{pa.prepend(nw);old.classList.add('old');an(old,[{opacity:1},{opacity:0}],120,'linear',{fill:'forwards'}).onfinish=()=>old.remove()})});
+V({n:'Slide by tab order',b:['STILL','RUST','NEEDS OK: 220 ms'],lex:'blur-scale-screen-swap (slide part)',f:'iOS Safari tab swipe, Android back',h:SWH,note:'Pick a tab lower in the list and the page comes up from below; higher and it comes down.',
+i:sc=>swScene(sc,(pa,old,nw,dir)=>{pa.appendChild(nw);an(nw,[{transform:`translateY(${dir*40}%)`,opacity:0},{transform:'none',opacity:1}],220);an(old,[{transform:'none',opacity:1},{transform:`translateY(${-dir*25}%)`,opacity:0}],220,EO,{fill:'forwards'}).onfinish=()=>old.remove()})});
+V({n:'The highlight slides, the page is instant',b:['REAL','NEEDS OK: 450 ms'],lex:'sliding-tab-indicator',f:'iPadOS sidebar, macOS Finder',h:SWH,note:'One shape travels from the old row to the new one. The eye follows it to the new tab.',i:sc=>swScene(sc,swap,1)});
+V({n:'Blur and scale swap',b:['STRETCH','blur per frame'],lex:'blur-scale-screen-swap',f:'visionOS, iOS app switcher',h:SWH,note:'The old page blurs and shrinks away, the new one settles in. Needs blur on every frame, which the software renderer cannot do.',
+i:sc=>swScene(sc,(pa,old,nw)=>{pa.prepend(nw);old.classList.add('old');an(nw,[{transform:'scale(.97)',opacity:.6},{transform:'none',opacity:1}],260);an(old,[{filter:'blur(0)',transform:'none',opacity:1},{filter:'blur(10px)',transform:'scale(1.04)',opacity:0}],260,EO,{fill:'forwards'}).onfinish=()=>old.remove()})});
+
+/* ===== 9.15 ctrl+tab ===== */
+sec('Ctrl+Tab switcher','Ctrl+Tab','Hold Ctrl, tap Tab: walk the tabs in last-used order with pictures, let go to switch.');
+function ctScene(sc,kind){const pa=$('.pa',sc),mw=$('.mw',sc);let mru=$$('.tr',sc).map(r=>+r.dataset.i),sel=0,ov=null,armed=false;sc.tabIndex=0;sc.addEventListener('pointerdown',()=>{armed=true});sc.addEventListener('focusout',e=>{if(!sc.contains(e.relatedTarget))armed=false});
+ const tc=(i,k)=>`<div class="tc${k===sel?' sel':''}" data-k="${k}"><div class="th">${page(i,'sm')}</div><span>${kind==='list'?`<b style="font-weight:400">${S(i)[0]}</b><br><small style="color:var(--mut)">${S(i)[1]}</small>`:short(S(i)[0])}</span></div>`;
+ const draw=()=>{if(!ov){ov=h(`<div class="sw ${kind==='car'?'car':''}"></div>`);mw.appendChild(ov);an(ov,[{opacity:0},{opacity:1}],120);
+   ov.innerHTML=kind==='car'?`<div class="strip">${mru.map(tc).join('')}</div>`:kind==='grid'?`<div class="gridsw">${mru.map(tc).join('')}</div>`:`<div class="lsw">${mru.map(tc).join('')}</div>`}
+  $$('.tc',ov).forEach((t,k)=>t.classList.toggle('sel',k===sel));
+  if(kind==='car')$('.strip',ov).style.transform=`translateX(${150-sel*92-52}px)`};
+ const step=d=>{if(!ov)sel=0;sel=(sel+d+mru.length)%mru.length;draw()};
+ const go=()=>{if(!ov)return;const i=mru[sel];mru=[i,...mru.filter(x=>x!==i)];sel=0;ov.remove();ov=null;pa.innerHTML=page(i);const r=$$('.tr',sc).find(x=>+x.dataset.i===i);if(r)setOn(r)};
+ sc.addEventListener('keydown',e=>{if(e.key==='Tab'){if(!armed&&!ov)return;e.preventDefault();step(e.shiftKey?-1:1)}else if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}else if(e.key==='Escape'&&ov){ov.remove();ov=null}});
+ sc.addEventListener('click',e=>{const t=e.target.closest('.tc');if(t){sel=+t.dataset.k;go();return}const r=e.target.closest('.tr');if(r&&!e.target.closest('button')){const i=+r.dataset.i;mru=[i,...mru.filter(x=>x!==i)];setOn(r);pa.innerHTML=page(i)}});
+ return{'Tab (Ctrl held)':()=>{armed=true;step(1);sc.focus({preventScroll:true})},'Shift+Tab':()=>step(-1),'Let go of Ctrl':go}}
+const CTH=()=>`<div class="mw" style="height:250px">${sb(`<div class="tl">${rows([0,1,3,6,8,10],0)}</div>`,'','width:120px')}<div class="pa">${page(0)}</div></div>`;
+const CTN='Click the scene, then Tab and Shift+Tab walk, Enter lets go. Pictures come from CapturePreview; the switcher is its own window over the page.';
+V({n:'Carousel',b:['REAL','own window'],lex:'ipad-pointer-morph-and-snap (focus)',f:'Windows Alt+Tab, macOS Cmd+Tab',h:CTH,note:CTN,i:sc=>ctScene(sc,'car')});
+V({n:'Grid',b:['REAL','own window'],lex:null,f:'Vivaldi tab cycler, Safari tab overview',h:CTH,note:CTN,i:sc=>ctScene(sc,'grid')});
+V({n:'Vertical list',b:['REAL','own window'],lex:null,f:'Firefox Ctrl+Tab list, VS Code Ctrl+Tab',h:CTH,note:CTN,i:sc=>ctScene(sc,'list')});
+
+/* ===== 9.16 foot ===== */
+sec('The sidebar foot','Foot','Settings and Collapse live here. It can also hold quick tools and live facts.');
+const FTH=foot=>sb(`<div class="tl">${rows([0,1,2],0)}</div>${NT}`+foot,'','height:250px');
+V({n:'Two rows (today)',lex:null,f:'Flare today, Edge',h:()=>FTH(`<div class="ft">${FOOT}</div>`),pick:1});
+V({n:'Icon bar with tips',lex:'tooltip, circular-progress-ring',f:'VS Code status bar, Arc foot',note:'Four icons in one row; a tip with an arrow on hover. The download ring shows progress.',
+h:()=>FTH(`<div class="ftb">${[['gear','Settings'],['hist','History  Ctrl+H'],['dl','Downloads  Ctrl+J'],['side','Collapse']].map(([i,t])=>`<button class="ib tipb" data-tip="${t}" style="width:36px;height:30px;position:relative">${I(i)}${i==='dl'?'<svg class="dlr" viewBox="0 0 22 22"><circle cx="11" cy="11" r="10"/></svg>':''}</button>`).join('')}</div>`),pick:1,
+i(sc){const c=$('.dlr circle',sc);let p=.1;every(sc,()=>{p=p>=1?0:p+.05;c.style.strokeDashoffset=62.8*(1-p)},200)}});
+V({n:'Status card with live numbers',b:['REAL','count: NEEDS OK: 600 ms'],lex:'count-up-number',f:'Opera GX limiter, Brave shields count',note:'Tabs, sleeping tabs, memory and ads blocked, counted up on show. A gear for Settings.',
+h:()=>FTH(`<div class="stc"><div><b data-n="24">0</b>tabs, <span data-n="9">0</span> asleep</div><div><b data-n="1204">0</b>ads blocked</div><button class="ib">${I('gear')}</button></div>`),pick:1,
+i(sc){const go=()=>$$('[data-n]',sc).forEach(e=>{const n=+e.dataset.n,t0=performance.now(),d=D(600)||1;const f=t=>{const p=Math.min(1,(t-t0)/d),q=1-Math.pow(1-p,3);e.textContent=Math.round(n*q).toLocaleString('en-US');if(p<1)requestAnimationFrame(f)};requestAnimationFrame(f)});go();return{Replay:go}}});
+V({n:'Floating dock that magnifies',b:['RUST','sizes stepped per frame'],lex:'dock-magnification',f:'macOS Dock',note:'Icons grow toward the pointer, up to 44 px. Fun, but it moves things under the pointer: pick with care.',
+h:()=>FTH(`<div class="dock">${[['gear','Settings'],['hist','History'],['dl','Downloads'],['shield','Ad blocking'],['term','Terminal'],['side','Collapse']].map(([i,t])=>`<button title="${t}">${I(i)}</button>`).join('')}</div>`),pick:1,
+i(sc){const d=$('.dock',sc),bs=$$('button',d);d.addEventListener('pointermove',e=>{bs.forEach(b=>{const r=b.getBoundingClientRect(),x=Math.abs(e.clientX-(r.left+r.width/2)),s=30+14*Math.exp(-(x*x)/(2*30*30));b.style.width=b.style.height=s+'px'})});d.addEventListener('pointerleave',()=>bs.forEach(b=>{b.style.width=b.style.height=''}))}});
+
+/* ===== render ===== */
+function render(){const nav=$('#nav>div'),main=$('main');let count=0;
+ SECS.forEach((s,si)=>{const n=si+1;nav.insertAdjacentHTML('beforeend',`<a href="#s${n}"><b>${n}</b> ${s.nav}</a>`);
+  const se=h(`<section id="s${n}"><h2><b>9.${n}</b>${s.t}</h2><p class="why">${s.why}</p><div class="grid"${s.cols?` style="grid-template-columns:repeat(${s.cols},minmax(0,1fr))"`:''}></div></section>`);main.appendChild(se);const g=$('.grid',se);
+  s.v.forEach((v,vi)=>{count++;const L=String.fromCharCode(65+vi),id=`9.${n}${L}`,b=v.b||['REAL'];
+   const c=h(`<article class="vc${v.w?' w'+v.w:''}" id="v${n}${L}"><div class="vh"><span class="num">${id}</span><span class="vn">${v.n}</span><span class="bdg ${b[0]}">${b[0]}</span>${b.slice(1).map(t=>`<span class="tag${/OK/.test(t)?' ok':''}">${t}</span>`).join('')}</div><div class="meta">${v.lex?'lexicon <code>'+v.lex+'</code>':'own idea'} · feels like ${v.f}</div><div class="scene"></div>${v.note?'<div class="note">'+v.note+'</div>':''}<div class="bt"></div></article>`);
+   g.appendChild(c);
+   const run=()=>{const sc=h('<div class="scene"></div>');if(v.sh)sc.style.minHeight=v.sh+'px';$('.scene',c).replaceWith(sc);let api={};
+    try{sc.innerHTML=typeof v.h==='function'?v.h():(v.h||'');if(v.pick)pickable(sc,v.close===undefined?'slide':v.close);api=(v.i&&v.i(sc,c))||{}}catch(err){console.error(id,err);sc.insertAdjacentHTML('beforeend',`<p class="err">${id} failed: ${err.message}</p>`)}
+    const bt=$('.bt',c);bt.innerHTML='';Object.keys(api).forEach(k=>{const B=h(`<button class="btn">${k}</button>`);B.onclick=()=>{try{api[k](B)}catch(err){console.error(id,err)}};bt.appendChild(B)});
+    const R=h('<button class="btn rs" title="Rebuild this scene">Reset</button>');R.onclick=run;bt.appendChild(R)};
+   run()})});
+ $('.hd p').insertAdjacentHTML('beforeend',` ${count} variants in ${SECS.length} sections.`)}
+try{render()}catch(err){console.error(err)}
+const tgl=(id,fn)=>{const t=document.getElementById(id);t.addEventListener('click',()=>fn(t.classList.toggle('on')))};
+tgl('tgLight',on=>document.body.classList.toggle('lt',on));
+tgl('tgCap',on=>{CAP=on;document.body.classList.toggle('cap',on)});
+
+</script>
+</body>
+</html>

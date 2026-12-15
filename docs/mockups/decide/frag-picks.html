@@ -1,0 +1,300 @@
+<section class="frag" id="frag-picks" data-title="Micro-interactions and Settings: your picks">
+<style>
+#frag-picks{--pk-sb:#131313;--pk-hov:#ffffff0f;--pk-hov2:#ffffff1a;--pk-ln:#ffffff17;--pk-div:#ffffff12;--pk-tx:#dedacf;--pk-soft:#c2bfb5;--pk-ic:#929089;--pk-mut:#8f8b82;--pk-ac:#fe8f34;--pk-menu:#1f1f1e;--pk-ok:#3ecf8e;--pk-ground:#171717;--pk-front:#ffffff16;--pk-page:#1b1b1a;--pk-sk:#ffffff12;--pk-sh:0 12px 32px rgba(0,0,0,.5),0 2px 8px rgba(0,0,0,.3)}
+#frag-picks .demo{position:relative;overflow:hidden;width:300px;height:196px;border-radius:10px;background:#171717;border:1px solid var(--pk-ln);color:var(--pk-tx);font:12px/1.35 "Segoe UI",system-ui,sans-serif;user-select:none;box-sizing:border-box}
+#frag-picks .badge.pk-need{background:transparent;color:#ff9b6b;box-shadow:inset 0 0 0 1px #ff9b6b88}
+#frag-picks .pk-recap{margin:6px 0 14px;font-size:12.5px;line-height:1.6;color:var(--pk-mut)}
+#frag-picks .pk-recap b{color:var(--pk-tx);font-weight:600}
+#frag-picks .pk-chg>h3{font-size:13px;font-weight:600;color:var(--pk-tx);margin:0 0 6px}
+#frag-picks .pk-chg{margin:0 0 18px}
+#frag-picks .pk-cards{display:flex;flex-wrap:wrap;gap:12px}
+#frag-picks .pk-card{background:#1f1f1e;border:1px solid var(--pk-ln);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;width:340px}
+#frag-picks .pk-box{position:relative;overflow:hidden;height:250px;border-radius:10px;background:var(--pk-sb);border:1px solid var(--pk-ln);color:var(--pk-tx);font:12px/1.35 "Segoe UI",system-ui,sans-serif;user-select:none}
+#frag-picks .pk-cmeta{font-size:12px;color:var(--pk-mut)}
+#frag-picks .pk-cmeta b{color:var(--pk-ac)}
+#frag-picks .pk-lock{display:inline-block;margin-right:4px;padding:1px 7px;border-radius:8px;background:#3ecf8e22;color:var(--pk-ok);font-size:11px;font-weight:600}
+#frag-picks .pk-ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+#frag-picks .pk-i24{flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#frag-picks .pk-fv{flex:none;width:16px;height:16px;border-radius:4px;color:#fff;font:700 10px/16px "Segoe UI",sans-serif;font-style:normal;text-align:center;display:inline-block}
+#frag-picks .pk-stat{position:absolute;left:10px;bottom:6px;margin:0;font-size:11px;color:var(--pk-mut);z-index:4;pointer-events:none}
+/* 8B downloads button, done = check in a circle */
+#frag-picks .pk-tb{position:absolute;left:0;right:0;top:0;height:42px;display:flex;align-items:center;gap:2px;padding:0 8px;background:var(--pk-ground);z-index:2;box-sizing:border-box}
+#frag-picks .pk-addr{flex:1;height:28px;border-radius:6px;background:var(--pk-hov);display:flex;align-items:center;gap:7px;padding:0 6px 0 10px;color:var(--pk-soft);font-size:12px;min-width:0;margin:0 5px}
+#frag-picks .pk-addr span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#frag-picks .pk-tbt{width:28px;height:28px;border-radius:4px;display:grid;place-items:center;color:var(--pk-ic);flex:none}
+#frag-picks .pk-pg{position:absolute;left:0;right:0;top:42px;bottom:0;background:var(--pk-page)}
+#frag-picks .pk-zl{position:absolute;left:10px;top:50px;font-size:10.5px;color:var(--pk-mut)}
+#frag-picks .pk-zm{position:absolute;left:50%;top:100px;transform:translate(-50%,-50%) scale(3)}
+#frag-picks .pk-dlb{position:relative;width:28px;height:28px;border:0;padding:0;margin:0;border-radius:4px;background:none;color:var(--pk-ic);display:grid;place-items:center;cursor:pointer;flex:none;transition:background-color 90ms}
+#frag-picks .pk-dlb:hover{background:var(--pk-hov)}
+#frag-picks .pk-ring{position:absolute;left:-1px;top:-1px;width:30px;height:30px;transform:rotate(-90deg);opacity:0;transition:opacity .2s;fill:none;stroke-width:2;pointer-events:none}
+#frag-picks .pk-rt{stroke:var(--pk-div)}
+#frag-picks .pk-rp{stroke:var(--pk-ac);stroke-linecap:round;stroke-dasharray:1 2;stroke-dashoffset:1;transition:stroke-dashoffset .7s cubic-bezier(.16,1,.3,1)}
+#frag-picks .pk-run .pk-ring,#frag-picks .pk-dn .pk-ring{opacity:1}
+#frag-picks .pk-dn .pk-rp{stroke-dashoffset:0}
+#frag-picks .pk-dn.pk-seen .pk-ring{opacity:0}
+#frag-picks .pk-gl{position:relative;display:grid;place-items:center}
+#frag-picks .pk-g1,#frag-picks .pk-g2{display:grid;place-items:center;transition:opacity .15s}
+#frag-picks .pk-g2{position:absolute;inset:0;opacity:0;color:var(--pk-ac)}
+#frag-picks .pk-dn .pk-g1{opacity:0}
+#frag-picks .pk-dn .pk-g2{opacity:1}
+#frag-picks .pk-dn.pk-seen .pk-g2{opacity:0}
+#frag-picks .pk-dn.pk-seen .pk-g1{opacity:1}
+#frag-picks .pk-g2 path{stroke-dasharray:1 2;stroke-dashoffset:1.05}
+#frag-picks .pk-dn .pk-g2 path{animation:pk-draw .38s .12s cubic-bezier(.3,.6,.2,1) forwards}
+#frag-picks .pk-dn .pk-gl{animation:pk-pop .42s .5s ease-out}
+#frag-picks .pk-ping{position:absolute;top:-4px;right:-4px;width:7px;height:7px;border-radius:50%;background:var(--pk-ac);box-shadow:0 0 0 2px var(--pk-ground);transform:scale(0);transition:transform .3s;font-style:normal;pointer-events:none}
+#frag-picks .pk-dn .pk-ping{transform:scale(1)}
+#frag-picks .pk-dn .pk-ping::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:pk-ping 1.5s cubic-bezier(0,0,.2,1) 2}
+#frag-picks .pk-dn.pk-seen .pk-ping{transform:scale(0)}
+#frag-picks .pk-zm .pk-ping{box-shadow:none}
+#frag-picks .pk-flyer{position:absolute;left:0;top:0;width:18px;height:18px;border-radius:5px;background:var(--pk-ac);color:#1a0f05;display:grid;place-items:center;z-index:20;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+@keyframes pk-draw{to{stroke-dashoffset:0}}
+@keyframes pk-pop{40%{transform:scale(1.08)}}
+@keyframes pk-ping{0%{transform:scale(1);opacity:.75}80%,100%{transform:scale(2.6);opacity:0}}
+/* 12 tab context menu, no keys */
+#frag-picks .pk-sb2{position:absolute;inset:0;padding:8px;background:var(--pk-sb)}
+#frag-picks .pk-row{position:relative;height:30px;margin-bottom:2px;border-radius:6px;display:flex;align-items:center;gap:9px;padding:0 6px 0 9px;color:var(--pk-soft);font-size:12.5px;white-space:nowrap;transition:background-color 90ms}
+#frag-picks .pk-row span{flex:1;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#frag-picks .pk-row:hover{background:var(--pk-hov)}
+#frag-picks .pk-row.pk-front{background:var(--pk-front);color:var(--pk-tx)}
+#frag-picks .pk-ctx{position:absolute;width:206px;background:var(--pk-menu);border:1px solid var(--pk-ln);border-radius:8px;box-shadow:var(--pk-sh);padding:4px;z-index:10;display:none;outline:none;box-sizing:border-box}
+#frag-picks .pk-mi{position:relative;z-index:1;height:28px;display:flex;align-items:center;padding:0 8px;border-radius:5px;color:var(--pk-soft);font-size:12.5px;cursor:default}
+#frag-picks .pk-mi.pk-hl{color:var(--pk-tx)}
+#frag-picks .pk-msep{height:1px;background:var(--pk-div);margin:4px 6px}
+#frag-picks .pk-mhl{position:absolute;left:4px;right:4px;top:0;height:28px;border-radius:5px;background:var(--pk-hov2);opacity:0}
+/* settings */
+#frag-picks .pk-skin{position:absolute;inset:0;padding:12px;display:grid;align-content:center}
+#frag-picks .pk-skin.pk-top{align-content:start}
+#frag-picks .pk-cd{background:#1c1c1b;border:1px solid var(--pk-ln);border-radius:8px}
+#frag-picks .pk-rw{display:flex;align-items:center;gap:8px;padding:0 10px;height:36px}
+#frag-picks .pk-lb{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#frag-picks .pk-cd>.pk-rw+.pk-rw{border-top:1px solid #ffffff12}
+#frag-picks .pk-sk2 .pk-cd{background:none;border:0;display:grid;gap:6px}
+#frag-picks .pk-sk2 .pk-rw{background:#1c1c1b;border:1px solid var(--pk-ln);border-radius:10px}
+#frag-picks .pk-sk2 .pk-cd>.pk-rw+.pk-rw{border-top:1px solid var(--pk-ln)}
+#frag-picks .pk-sk4{background:radial-gradient(120% 90% at 0% 0%,#7a4a2a66,transparent 60%),radial-gradient(90% 90% at 100% 100%,#2a4a7a66,transparent 60%),#171717}
+#frag-picks .pk-sk4 .pk-cd{background:#1c1c1b80;border-color:#ffffff22;border-radius:12px}
+#frag-picks .pk-dd{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;border-radius:6px;border:1px solid var(--pk-ln);background:#ffffff0a;padding:2px 6px 2px 8px}
+#frag-picks .pk-dd .pk-ic{width:11px;height:11px}
+#frag-picks .pk-sw{position:relative;width:34px;height:19px;flex:none;border-radius:10px;border:0;padding:0;background:var(--pk-hov2);cursor:pointer;transition:background-color .15s}
+#frag-picks .pk-sw i{position:absolute;left:3px;top:3px;width:13px;height:13px;border-radius:7px;background:#c2bfb5;transition:left .15s cubic-bezier(.3,1.25,.5,1),background-color .15s}
+#frag-picks .pk-sw[aria-checked=true]{background:var(--pk-ac)}
+#frag-picks .pk-sw[aria-checked=true] i{left:18px;background:#fff}
+#frag-picks .pk-sv{display:inline-flex;align-items:center;gap:3px;color:var(--pk-ok);font-size:11px;opacity:0;transition:opacity .15s}
+#frag-picks .pk-sv.on{opacity:1}
+#frag-picks .pk-tick path{stroke-dasharray:1;stroke-dashoffset:1;stroke-width:2;transition:stroke-dashoffset .15s ease-out}
+#frag-picks .pk-tick.on path{stroke-dashoffset:0}
+#frag-picks .pk-toast{position:absolute;left:50%;bottom:10px;transform:translate(-50%,12px);opacity:0;background:var(--pk-menu);border:1px solid var(--pk-hov2);border-radius:8px;padding:6px 10px;white-space:nowrap;transition:transform .15s cubic-bezier(0,0,0,1),opacity .15s;display:flex;gap:6px;align-items:center;font-size:11.5px;z-index:5}
+#frag-picks .pk-toast.on{transform:translate(-50%,0);opacity:1}
+#frag-picks .pk-bar{position:absolute;left:10px;right:10px;bottom:10px;display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;background:var(--pk-menu);border:1px solid var(--pk-hov2);transform:translateY(60px);transition:transform .15s cubic-bezier(0,0,0,1);font-size:11.5px}
+#frag-picks .pk-bar.on{transform:none}
+#frag-picks .pk-bar span{flex:1}
+#frag-picks .pk-bt{font:inherit;font-size:11.5px;border-radius:6px;border:1px solid var(--pk-ln);background:#ffffff0a;color:var(--pk-tx);padding:3px 10px;cursor:pointer}
+#frag-picks .pk-bt:hover{background:var(--pk-hov2)}
+#frag-picks .pk-bt.pr{background:var(--pk-ac);color:#1a1206;border-color:transparent}
+#frag-picks .pk-ob{position:absolute;inset:0;display:grid;place-items:center}
+#frag-picks .pk-obc{width:236px;padding:12px;border-radius:10px;background:var(--pk-menu);border:1px solid var(--pk-ln);box-sizing:border-box}
+#frag-picks .pk-st{min-height:74px;text-align:center;overflow:hidden}
+#frag-picks .pk-st b{display:block;font-size:14px;font-weight:600}
+#frag-picks .pk-st p{margin:4px 0 0;color:var(--pk-mut);font-size:11.5px}
+#frag-picks .pk-orow{display:flex;align-items:center;gap:6px;margin-top:8px}
+#frag-picks .pk-dts{flex:1;display:flex;gap:4px}
+#frag-picks .pk-dts i{display:block;height:6px;width:6px;border-radius:3px;background:var(--pk-hov2);transition:width .15s,background-color .15s}
+#frag-picks .pk-dts i.on{width:18px;background:var(--pk-ac)}
+#frag-picks .pk-obB{position:absolute;inset:0;display:flex}
+#frag-picks .pk-obl{position:relative;width:112px;background:var(--pk-sb);padding:10px 6px;box-sizing:border-box}
+#frag-picks .pk-oni{position:relative;z-index:1;display:flex;align-items:center;gap:6px;height:24px;padding:0 6px;color:var(--pk-mut);font-size:11.5px;white-space:nowrap}
+#frag-picks .pk-oni.on{color:var(--pk-tx)}
+#frag-picks .pk-oni em{width:14px;display:grid;place-items:center;font-style:normal}
+#frag-picks .pk-oni em i{width:6px;height:6px;border-radius:3px;background:var(--pk-hov2)}
+#frag-picks .pk-oni.on em i{background:var(--pk-ac)}
+#frag-picks .pk-oni em .pk-ic{color:var(--pk-ok);width:12px;height:12px}
+#frag-picks .pk-npl{position:absolute;left:6px;right:6px;top:10px;height:24px;border-radius:6px;background:var(--pk-hov2);transition:transform .15s cubic-bezier(0,0,0,1)}
+#frag-picks .pk-npl::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--pk-ac)}
+#frag-picks .pk-obr{flex:1;padding:14px;display:flex;flex-direction:column}
+#frag-picks .pk-obr .pk-st{text-align:left;flex:1}
+#frag-picks .pk-aur{position:absolute;inset:0;display:grid;place-items:center;text-align:center;background:radial-gradient(40% 60% at 20% 30%,#fe8f3466,transparent),radial-gradient(40% 60% at 80% 60%,#5b9cff55,transparent),radial-gradient(50% 50% at 50% 100%,#b48cff44,transparent),#141418;background-size:200% 200%;animation:pk-aur 18s ease-in-out infinite alternate}
+#frag-picks .pk-aur .pk-st b{font-size:19px}
+#frag-picks .pk-aur .pk-bt{border-radius:999px;padding:5px 18px;margin-top:6px}
+@keyframes pk-aur{to{background-position:100% 60%,0% 40%,60% 0%,0 0}}
+@media (prefers-reduced-motion:reduce){#frag-picks *,#frag-picks *::before,#frag-picks *::after{transition-duration:0s!important;animation-duration:0s!important;animation-delay:0s!important;animation-iteration-count:1!important}}
+</style>
+<h2>Micro-interactions and Settings: your picks, two changes, three open choices</h2>
+<p class="lede">Your picks from page 4 and the Settings page are locked. Below: the two you asked to change, then three Settings choices that are still open.</p>
+
+<p class="pk-recap"><span class="pk-lock">Locked</span>
+<b>Page 4:</b> 4.1C tab hover, magnetic glide with lean; 4.2C front tab, gummy stretch; 4.3C tabs open and close, soft insert; 4.4D tab drag, throw with inertia; 4.5D pinning, arc flight and bump; 4.7C reload to stop, sweep and turn; 4.9B star, burst; 4.10C shield counter, count-up; 4.11B downloads card, drop-in; 4.13B downloads toast, rise and stack; 4.14C Ctrl+L bar, blur-dim; 4.16B new tab, dot grid shockwave. Scene 6: the fixed versions are in the Controls section. Scene 15: skipped.<br>
+<b>Settings:</b> 6.1C search first, then tiles; 6.2E accordion sections; 6.4A filter as you type, with highlights; 6.8A extension cards with toggles.</p>
+
+<div class="pk-chg">
+<h3>Changed the way you asked</h3>
+<div class="pk-cards">
+<div class="pk-card"><div class="pk-box" data-fpk="dl"></div>
+<div class="pk-cmeta"><span class="pk-lock">Locked</span><b>4.8B</b> Fly in, ring, check in a circle <span class="badge">RUST</span> <span class="badge pk-need">NEEDS OK: fly 500 to 720 ms, ring 700 ms, check 380 ms</span><br>Change: when the download ends, the full ring stays and the check draws inside it. The dot moved outside the circle. Click the button to clear it (you looked), click again to start a new download.</div></div>
+<div class="pk-card"><div class="pk-box" data-fpk="ctx"></div>
+<div class="pk-cmeta"><span class="pk-lock">Locked</span><b>4.12</b> Tab menu without shortcut keys <span class="badge">REAL</span><br>Change: no key hints at all, just the words. Same 206 px menu, 28 px rows and one shared highlight. Right-click a tab; arrows, Enter and Esc work. You gave no letter for how it opens, so it opens with no motion here.</div></div>
+</div>
+</div>
+
+<div class="dec" data-decision="picks.skin" data-title="How a settings row looks">
+<p class="why">Every setting row, inside your 6.2E accordion.</p>
+<div class="opts">
+<div class="opt" data-option="6.3-S1"><div class="demo" data-fpk="sk1" style="width:260px;height:150px"></div>
+<div class="meta"><b>6.3 S1</b> Plain card, thin lines <span class="badge">REAL</span> <i>feels like Windows 11 Settings</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="6.3-S2"><div class="demo" data-fpk="sk2" style="width:260px;height:150px"></div>
+<div class="meta"><b>6.3 S2</b> Each row its own tile <span class="badge">REAL</span> <i>feels like iOS grouped rows</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="6.3-S4"><div class="demo" data-fpk="sk4" style="width:260px;height:150px"></div>
+<div class="meta"><b>6.3 S4</b> See-through on Mica <span class="badge">MICA</span> <i>feels like Windows 11 Mica Alt</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+
+<div class="dec" data-decision="picks.save" data-title="How a change says it is saved">
+<p class="why">Flip a switch to see it.</p>
+<div class="opts">
+<div class="opt" data-option="6.10A"><div class="demo" data-fpk="saveA" style="width:270px;height:150px"></div>
+<div class="meta"><b>6.10A</b> A small tick by the switch <span class="badge">REAL</span> <i>feels like Notion, iOS</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="6.10B"><div class="demo" data-fpk="saveB" style="width:270px;height:150px"></div>
+<div class="meta"><b>6.10B</b> A toast at the foot <span class="badge">REAL</span> <i>feels like an Android snackbar</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="6.10C"><div class="demo" data-fpk="saveC" style="width:270px;height:150px"></div>
+<div class="meta"><b>6.10C</b> A Save and Revert bar <span class="badge">REAL</span> <i>feels like Discord settings</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+
+<div class="dec" data-decision="picks.first" data-title="The welcome on first start">
+<p class="why">Click Next to walk it.</p>
+<div class="opts">
+<div class="opt" data-option="6.12A"><div class="demo" data-fpk="obA" style="width:290px;height:176px"></div>
+<div class="meta"><b>6.12A</b> One card with dots <span class="badge">REAL</span> <i>feels like phone setup</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="6.12B"><div class="demo" data-fpk="obB" style="width:290px;height:176px"></div>
+<div class="meta"><b>6.12B</b> Steps listed on the left <span class="badge">REAL</span> <i>feels like a good installer</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="6.12C"><div class="demo" data-fpk="obC" style="width:290px;height:176px"></div>
+<div class="meta"><b>6.12C</b> Big and calm over an aurora <span class="badge">RUST</span> <span class="badge pk-need">NEEDS OK: 18 s loop</span> <i>feels like Arc's first launch</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+
+<div class="inc"><h3>Included from Settings, untick what you do not want</h3>
+<label><input type="checkbox" checked data-include="picks.rowa"> Switches that stretch, help text that follows the switch, segmented controls, dropdowns <small>(from 6.3A to D)</small></label>
+<label><input type="checkbox" checked data-include="picks.rowb"> Numbers you drag to change, a key recorder, sliders that show the value, reset that asks "Sure?" in place <small>(from 6.3E to H)</small></label>
+<label><input type="checkbox" checked data-include="picks.theme"> Theme as picture cards: Light, Dark, Auto, Tinted <small>(from 6.5A)</small></label>
+<label><input type="checkbox" checked data-include="picks.accent"> Accent colour with a live preview <small>(from 6.5B)</small></label>
+<label><input type="checkbox" checked data-include="picks.density"> Density: compact, comfortable, roomy <small>(from 6.5C)</small></label>
+<label><input type="checkbox" checked data-include="picks.textsize"> Text size on a notched slider <small>(from 6.5D, RUST)</small></label>
+<label><input type="checkbox" checked data-include="picks.sbwidth"> Set the sidebar width by dragging its edge <small>(from 6.5E)</small></label>
+<label><input type="checkbox" checked data-include="picks.material"> Window material: Solid, Mica, Mica Alt, Acrylic <small>(from 6.5F, MICA)</small></label>
+<label><input type="checkbox" checked data-include="picks.ntbg"> New tab background chooser <small>(from 6.5G, RUST)</small></label>
+<label><input type="checkbox" checked data-include="picks.motion"> Animation level: Off, Reduced, Full, Rich <small>(from 6.5H)</small></label>
+<label><input type="checkbox" checked data-include="picks.spread"> A theme change spreads out as a circle <small>(from 6.5I, STRETCH)</small></label>
+<label><input type="checkbox" checked data-include="picks.keys"> Shortcuts as key caps, searchable, dots on the ones you changed <small>(from 6.6A, 6.6C)</small></label>
+<label><input type="checkbox" checked data-include="picks.keyrec"> Record a new shortcut, offer a swap when it is taken, a keyboard map <small>(from 6.6B, 6.6D)</small></label>
+<label><input type="checkbox" checked data-include="picks.shield"> Shield counters that roll, clear data by holding the button <small>(from 6.7A, 6.7B, RUST)</small></label>
+<label><input type="checkbox" checked data-include="picks.sites"> Site exceptions with undo, filter lists that show updating and failing <small>(from 6.7C, 6.7D)</small></label>
+<label><input type="checkbox" checked data-include="picks.ext"> Extension update banner for new permissions, install from a link <small>(from 6.8B, 6.8C)</small></label>
+<label><input type="checkbox" checked data-include="picks.extstate"> Empty, broken and needs-reload extension states <small>(from 6.8D)</small></label>
+<label><input type="checkbox" checked data-include="picks.logo"> About: the logo draws itself <small>(from 6.9A, RUST, NEEDS OK)</small></label>
+<label><input type="checkbox" checked data-include="picks.about"> Update states in one row, searchable credits, copy system info <small>(from 6.9B to D)</small></label>
+<label><input type="checkbox" checked data-include="picks.undo"> After a reset, Undo with a countdown ring <small>(from 6.10D, RUST)</small></label>
+<label><input type="checkbox" checked data-include="picks.restart"> A "restart to apply" pill for engine switches <small>(from 6.10E)</small></label>
+<label><input type="checkbox" checked data-include="picks.import"> Import from another browser step by step, started from one row <small>(from 6.11A, 6.11B)</small></label>
+<label><input type="checkbox" checked data-include="picks.importx"> Honest import errors, a summary that counts up <small>(from 6.11C, 6.11D)</small></label>
+<label><input type="checkbox" checked data-include="picks.checklist"> A "Get started" checklist card in Settings <small>(from 6.12D)</small></label>
+</div>
+
+<script>(function(){try{
+var R=document.getElementById('frag-picks');if(!R)return;
+var RM=false;try{RM=matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}
+function q(s,r){return (r||R).querySelector(s)}
+function qa(s,r){return Array.prototype.slice.call((r||R).querySelectorAll(s))}
+function h(s){var t=document.createElement('template');t.innerHTML=s.trim();return t.content.firstElementChild}
+function an(el,kf,ms,ease,o){var p={duration:RM?0:ms,easing:ease||'cubic-bezier(.16,1,.3,1)'};if(o)for(var k in o)p[k]=o[k];if(RM)p.delay=0;return el.animate(kf,p)}
+var P={chevd:'M4 6l4 4 4-4',check:'M4.6 8.3l2.2 2.2 4.6-4.8'};
+function I(n){return '<svg class="pk-ic" viewBox="0 0 16 16"><path d="'+P[n]+'"/></svg>'}
+var TICK='<svg class="pk-ic pk-tick" viewBox="0 0 16 16"><path pathLength="1" d="'+P.check+'"/></svg>';
+/* page-4 icons, 24 px grid */
+var P24={shield:'<path d="M12 3l7 3v5.5c0 4.4-3 7.7-7 9.5-4-1.8-7-5.1-7-9.5V6z"/>',puzzle:'<path d="M8 5h3a2 2 0 1 1 4 0h3v4a2 2 0 1 1 0 4v5h-4a2 2 0 1 0-4 0H5v-5a2 2 0 1 0 0-4V5z"/>',
+dl:'<path d="M12 4v10.5M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/>',term:'<path d="M5 7l4.5 4.5L5 16M12 17h7"/>',file:'<path d="M7 3.5h6.5L18 8v12.5H7z"/><path d="M13.5 3.5V8H18"/>'};
+function J(n,s){s=s||16;return '<svg class="pk-i24" viewBox="0 0 24 24" width="'+s+'" height="'+s+'">'+P24[n]+'</svg>'}
+/* the check is a bit smaller than 8B's so it sits inside the ring */
+var CHK='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M6.5 12.5l3.6 3.6 7.4-7.8"/></svg>';
+
+/* ---- 4.8B, done = check in a circle ---- */
+function dlb(){return '<button class="pk-dlb" type="button" aria-label="Downloads"><svg class="pk-ring" viewBox="0 0 30 30"><circle class="pk-rt" cx="15" cy="15" r="13"/><circle class="pk-rp" pathLength="1" cx="15" cy="15" r="13"/></svg><span class="pk-gl"><span class="pk-g1">'+J('dl')+'</span><span class="pk-g2">'+CHK+'</span></span><i class="pk-ping"></i></button>'}
+function dlDemo(box){
+ box.innerHTML='<div class="pk-tb"><div class="pk-addr"><i class="pk-fv pk-src" style="background:#2fae84">S</i><span>slint.dev/releases/1.18</span></div><span class="pk-tbt">'+J('shield')+'</span><span class="pk-tbt">'+J('puzzle')+'</span>'+dlb()+'<span class="pk-tbt">'+J('term')+'</span></div><div class="pk-pg"><span class="pk-zl">the same button at 3x</span><div class="pk-zm">'+dlb()+'</div></div><p class="pk-stat"></p>';
+ var bs=qa('.pk-dlb',box),small=bs[0],src=q('.pk-src',box),stat=q('.pk-stat',box),run=0,state='idle',shown=-1;
+ function all(f){bs.forEach(f)}
+ function setP(p){if(Math.abs(p-shown)<.03&&p<1)return;shown=p;all(function(b){q('.pk-rp',b).style.strokeDashoffset=String(1-p)})}
+ function rel(el){var a=el.getBoundingClientRect(),b=box.getBoundingClientRect();return {x:a.left-b.left-box.clientLeft+a.width/2,y:a.top-b.top-box.clientTop+a.height/2}}
+ function fly(cb){if(RM){cb();return}var p0=rel(src),p1=rel(small),c={x:p0.x+(p1.x-p0.x)*.35,y:Math.max(6,Math.min(p0.y,p1.y)-16)},f=h('<div class="pk-flyer">'+J('file',12)+'</div>');box.appendChild(f);
+  var dur=Math.max(500,Math.min(720,380+Math.hypot(p1.x-p0.x,p1.y-p0.y)/.9)),t0=performance.now();
+  (function step(now){if(!box.isConnected)return;var t=Math.min(1,(now-t0)/dur),u=.55*t+.45*t*t*(3-2*t),m=1-u,x=m*m*p0.x+2*m*u*c.x+u*u*p1.x,y=m*m*p0.y+2*m*u*c.y+u*u*p1.y,s=t<.12?1+.06*Math.sin(t/.12*Math.PI/2):1.06-.86*Math.pow((t-.12)/.88,1.15);
+   f.style.transform='translate('+(x-9)+'px,'+(y-9)+'px) rotate('+(-14*Math.sin(t*Math.PI))+'deg) scale('+s+')';if(t<1){requestAnimationFrame(step);return}f.remove();cb()})(t0)}
+ function start(){var my=++run;state='run';shown=-1;
+  all(function(b){b.classList.remove('pk-dn','pk-seen');var rp=q('.pk-rp',b);rp.style.transition='none';rp.style.strokeDashoffset='1';rp.getBoundingClientRect();rp.style.transition='';b.classList.add('pk-run')});
+  stat.textContent='Downloading report.pdf...';
+  fly(function(){if(my!==run)return;an(small,[{transform:'scale(1)'},{transform:'scale(1.18) rotate(8deg)'},{transform:'scale(1)'}],450,'cubic-bezier(.34,1.56,.64,1)')});
+  var t0=performance.now(),D=RM?0:2400;
+  (function f(){if(my!==run||!box.isConnected)return;var p=D?Math.min(1,(performance.now()-t0)/D):1;setP(p);if(p<1){requestAnimationFrame(f);return}
+   setTimeout(function(){if(my!==run)return;state='done';all(function(b){b.classList.remove('pk-run');b.classList.add('pk-dn')});stat.textContent='Done: a check in a full circle. Click it to clear.'},RM?0:700)})()}
+ function seen(){var my=run;state='idle';all(function(b){b.classList.add('pk-seen')});stat.textContent='Seen. Click the button to start another.';
+  setTimeout(function(){if(my!==run)return;all(function(b){b.classList.remove('pk-dn','pk-seen')})},RM?0:300)}
+ all(function(b){b.addEventListener('click',function(){if(state==='done')seen();else if(state==='idle')start()})});
+ setTimeout(start,RM?0:400)}
+
+/* ---- 4.12, tab context menu without shortcut keys ---- */
+var TABS=[['Inbox (3)','#4f8cff','M'],['Rust std::vec docs','#e0763a','R'],['Slint 1.18 release notes','#2fae84','S'],['Weather, Oslo','#3aa6dd','W'],['Miso soup recipe','#d49a2a','K'],['Tracker board','#9a6ef0','T']];
+var CTX=['New tab below','Reload','Duplicate','Pin tab','Keep awake',null,'Copy link','Close tab'];
+function ctxDemo(box){
+ box.innerHTML='<div class="pk-sb2">'+TABS.map(function(t,i){return '<div class="pk-row'+(i===1?' pk-front':'')+'"><i class="pk-fv" style="background:'+t[1]+'">'+t[2]+'</i><span>'+t[0]+'</span></div>'}).join('')+'</div>'+
+  '<div class="pk-ctx" tabindex="-1"><div class="pk-mhl"></div>'+CTX.map(function(x){return x?'<div class="pk-mi">'+x+'</div>':'<div class="pk-msep"></div>'}).join('')+'</div><p class="pk-stat">Right-click a tab.</p>';
+ var m=q('.pk-ctx',box),hl=q('.pk-mhl',m),items=qa('.pk-mi',m),rows=qa('.pk-row',box),stat=q('.pk-stat',box),idx=-1,isOpen=false;
+ function setIdx(i){idx=i;items.forEach(function(it,j){it.classList.toggle('pk-hl',j===i)});if(i<0){hl.style.opacity='0';return}hl.style.transform='translateY('+items[i].offsetTop+'px)';hl.style.opacity='1'}
+ function close(){if(!isOpen)return;isOpen=false;m.style.display='none'}
+ function pick(it){stat.textContent='Picked: '+it.textContent;close()}
+ function openAt(x,y,nf){m.style.display='block';var W=m.offsetWidth,H=m.offsetHeight,sw=box.clientWidth,sh=box.clientHeight;
+  if(x+W>sw-4)x-=W;if(y+H>sh-4)y=(y-H>=4)?y-H:Math.max(4,sh-4-H);
+  m.style.left=Math.max(4,x)+'px';m.style.top=y+'px';isOpen=true;setIdx(-1);if(!nf)try{m.focus({preventScroll:true})}catch(e){}}
+ items.forEach(function(it,j){it.addEventListener('pointermove',function(){if(idx!==j)setIdx(j)});it.addEventListener('click',function(){pick(it)})});
+ m.addEventListener('pointerleave',function(){setIdx(-1)});
+ m.addEventListener('keydown',function(e){if(e.key==='ArrowDown'){setIdx((idx+1)%items.length);e.preventDefault()}else if(e.key==='ArrowUp'){setIdx((idx-1+items.length)%items.length);e.preventDefault()}else if(e.key==='Enter'){if(idx>=0)pick(items[idx]);else close();e.preventDefault()}else if(e.key==='Escape'){close();e.preventDefault()}});
+ box.addEventListener('contextmenu',function(e){e.preventDefault();var r=e.target.closest('.pk-row');if(!r)return;rows.forEach(function(o){o.classList.remove('pk-front')});r.classList.add('pk-front');var B=box.getBoundingClientRect();openAt(e.clientX-B.left-box.clientLeft,e.clientY-B.top-box.clientTop)});
+ box.addEventListener('pointerdown',function(e){if(isOpen&&!m.contains(e.target)&&e.button===0)close()});
+ var r0=rows[2];openAt(r0.offsetLeft+150,r0.offsetTop+r0.offsetHeight/2+8,1)}
+
+/* ---- settings ---- */
+function sw(on){return '<button class="pk-sw" role="switch" aria-checked="'+(!!on)+'"><i></i></button>'}
+function srow(l,c,x){return '<div class="pk-rw"><span class="pk-lb">'+l+'</span>'+(x||'')+c+'</div>'}
+R.addEventListener('click',function(e){var s=e.target.closest('.pk-sw');if(!s)return;var on=s.getAttribute('aria-checked')!=='true';s.setAttribute('aria-checked',String(on));s.dispatchEvent(new CustomEvent('fpksw',{bubbles:true,detail:on}))});
+function skin(box,k){box.innerHTML='<div class="pk-skin pk-sk'+k+'"><div class="pk-cd">'+srow('Block ads and trackers',sw(1))+srow('Sleep tabs after','<span class="pk-dd">15 min'+I('chevd')+'</span>')+srow('Keep pinned tabs awake',sw(0))+'</div></div>'}
+function toast(box,html){var t=q('.pk-toast',box);if(!t){t=h('<div class="pk-toast"></div>');box.appendChild(t)}t.innerHTML=html;t.classList.remove('on');void t.offsetWidth;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('on')},2400)}
+function saveA(box){var SV='<span class="pk-sv">'+TICK+'Saved</span>';box.innerHTML='<div class="pk-skin"><div class="pk-cd">'+srow('Restore tabs on start',sw(1),SV)+srow('Pinned tabs stay awake',sw(1),SV)+'</div></div>';
+ box.addEventListener('fpksw',function(e){var s=q('.pk-sv',e.target.closest('.pk-rw'));if(!s)return;var t=q('.pk-tick',s);s.classList.add('on');t.classList.remove('on');void t.getBoundingClientRect();t.classList.add('on');clearTimeout(s._t);s._t=setTimeout(function(){s.classList.remove('on')},1200)})}
+function saveB(box){box.innerHTML='<div class="pk-skin pk-top"><div class="pk-cd">'+srow('Show the download card',sw(1))+srow('Block ads and trackers',sw(1))+'</div></div>';
+ box.addEventListener('fpksw',function(e){var l=q('.pk-lb',e.target.closest('.pk-rw')).textContent;toast(box,'<span style="color:var(--pk-ok);display:inline-flex">'+I('check')+'</span>Saved: '+l.toLowerCase()+' '+(e.detail?'on':'off')+'.')})}
+function saveC(box){var base=[false,true];box.innerHTML='<div class="pk-skin pk-top"><div class="pk-cd">'+srow('Let AI act in tabs',sw(0))+srow('Show when AI works',sw(1))+'</div></div><div class="pk-bar"><span></span><button class="pk-bt pk-rv">Revert</button><button class="pk-bt pr pk-ok2">Save</button></div>';
+ var bar=q('.pk-bar',box);
+ function cur(){return qa('.pk-sw',box).map(function(s){return s.getAttribute('aria-checked')==='true'})}
+ function up(){var c=cur(),n=c.filter(function(v,j){return v!==base[j]}).length;bar.classList.toggle('on',n>0);q('span',bar).textContent=n+' unsaved change'+(n>1?'s':'')}
+ box.addEventListener('fpksw',up);
+ q('.pk-rv',box).addEventListener('click',function(){qa('.pk-sw',box).forEach(function(s,j){s.setAttribute('aria-checked',String(base[j]))});up()});
+ q('.pk-ok2',box).addEventListener('click',function(){base=cur();up();setTimeout(function(){toast(box,'<span style="color:var(--pk-ok);display:inline-flex">'+I('check')+'</span>Saved')},RM?0:150)})}
+var OB=[['Welcome to Flare','Tabs down the side, a terminal and an ad shield built in.'],['Pick a look','Change it any time in Settings.'],['Bring your things','Bookmarks, history and tabs from Zen or Chrome.'],['Turn on the shield','It blocks ads and trackers on every page.'],['You are set','Ctrl+L to search. Ctrl+Space for a quick message.']];
+function stHtml(i){return '<div><b>'+OB[i][0]+'</b><p>'+OB[i][1]+'</p></div>'}
+function stIn(st,i,d){st.innerHTML=stHtml(i);an(st.firstChild,[{opacity:0,transform:'translateX('+(24*d)+'px)'},{opacity:1,transform:'none'}],150,'cubic-bezier(0,0,0,1)')}
+function obA(box){var i=0;box.innerHTML='<div class="pk-ob"><div class="pk-obc"><div class="pk-st"></div><div class="pk-orow"><div class="pk-dts">'+OB.map(function(){return '<i></i>'}).join('')+'</div><button class="pk-bt pk-bk">Back</button><button class="pk-bt pr pk-nx">Next</button></div></div></div>';
+ var st=q('.pk-st',box);function draw(d){stIn(st,i,d);qa('.pk-dts i',box).forEach(function(x,j){x.classList.toggle('on',j===i)});q('.pk-bk',box).style.visibility=i?'visible':'hidden';q('.pk-nx',box).textContent=i===4?'Start':'Next'}
+ q('.pk-nx',box).addEventListener('click',function(){i=(i+1)%5;draw(1)});q('.pk-bk',box).addEventListener('click',function(){i=Math.max(0,i-1);draw(-1)});draw(1)}
+function obB(box){var i=0;box.innerHTML='<div class="pk-obB"><div class="pk-obl"><i class="pk-npl"></i>'+OB.map(function(o,j){return '<div class="pk-oni" data-j="'+j+'"><em></em>'+o[0].replace('Welcome to Flare','Welcome').replace('Bring your things','Import').replace('Turn on the shield','Shield')+'</div>'}).join('')+'</div><div class="pk-obr"><div class="pk-st"></div><div style="text-align:right"><button class="pk-bt pr pk-nx">Continue</button></div></div></div>';
+ var st=q('.pk-st',box),pl=q('.pk-npl',box);
+ function draw(d){qa('.pk-oni',box).forEach(function(n,j){n.classList.toggle('on',j===i);q('em',n).innerHTML=j<i?I('check'):'<i></i>'});pl.style.transform='translateY('+(i*24)+'px)';stIn(st,i,d);q('.pk-nx',box).textContent=i===4?'Start':'Continue'}
+ q('.pk-nx',box).addEventListener('click',function(){i=(i+1)%5;draw(1)});
+ box.addEventListener('click',function(e){var n=e.target.closest('.pk-oni');if(n&&+n.dataset.j<i){i=+n.dataset.j;draw(-1)}});draw(1)}
+function obC(box){var i=0;box.innerHTML='<div class="pk-aur"><div><div class="pk-st"></div><button class="pk-bt pr pk-nx">Continue</button></div></div>';
+ var st=q('.pk-st',box);function draw(){stIn(st,i,1);q('.pk-nx',box).textContent=i===4?'Start browsing':'Continue'}
+ q('.pk-nx',box).addEventListener('click',function(){i=(i+1)%5;draw()});draw()}
+
+var INIT={dl:dlDemo,ctx:ctxDemo,sk1:function(b){skin(b,1)},sk2:function(b){skin(b,2)},sk4:function(b){skin(b,4)},
+ saveA:saveA,saveB:saveB,saveC:saveC,obA:obA,obB:obB,obC:obC};
+qa('[data-fpk]').forEach(function(b){var f=INIT[b.getAttribute('data-fpk')];if(!f)return;try{f(b)}catch(err){b.innerHTML='<p style="color:#ff8a7a;padding:10px">Demo failed: '+String(err&&err.message||err)+'</p>';try{console.error('frag-picks',err)}catch(e){}}});
+}catch(e){try{console.error('frag-picks',e)}catch(x){}}})();</script>
+</section>
