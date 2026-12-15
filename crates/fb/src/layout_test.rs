@@ -1215,12 +1215,11 @@ fn m3_ground(app: &crate::AppWindow, w: u32, h: u32, step: u32) {
         ink: c(t.get_text()),
         accent: c(t.get_accent()),
     };
-    let f = crate::newtab_art::setup_mesh(w, h, step, &pal).expect("a frame");
+    let mut px = vec![0u8; w as usize * h as usize * 4];
+    assert!(crate::ambient::Mesh::default().draw(w, h, u64::from(step) * 500, &pal, &mut px));
     app.set_setup_art(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
         slint::Rgba8Pixel,
-    >::clone_from_slice(
-        &f.pixels, f.width, f.height
-    )));
+    >::clone_from_slice(&px, w, h)));
     app.set_setup_has_art(true);
 }
 
@@ -2348,5 +2347,144 @@ fn t1_coloured_tab_pictures() {
             );
         }
         m1_sheet(name, &tiles);
+    }
+}
+
+/// A crop of the window as it draws now: (pixels, width, height).
+fn t2_crop(
+    app: &crate::AppWindow,
+    x: usize,
+    y: usize,
+    cw: usize,
+    ch: usize,
+    half: bool,
+) -> (Vec<u8>, usize, usize) {
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    let w = shot.width() as usize;
+    let b = shot.as_bytes();
+    let k = if half { 2 } else { 1 };
+    let (ow, oh) = (cw / k, ch / k);
+    let mut out = vec![0u8; ow * oh * 4];
+    for yy in 0..oh {
+        for xx in 0..ow {
+            for c in 0..4 {
+                let mut sum = 0u32;
+                for dy in 0..k {
+                    for dx in 0..k {
+                        sum += u32::from(b[((y + yy * k + dy) * w + x + xx * k + dx) * 4 + c]);
+                    }
+                }
+                out[(yy * ow + xx) * 4 + c] = (sum / (k * k) as u32) as u8;
+            }
+        }
+    }
+    (out, ow, oh)
+}
+
+/// Round T2: the setup's moving ground and the travelling light on the chosen theme tile. Six consecutive frames 33 ms
+/// apart (30 fps), and six a second apart (to show the drift), half size; the tile's ring at six places; the Next
+/// button leaning toward the pointer. Set `FB_LOOK_SHOT_DIR`.
+#[test]
+fn t2_ambient_pictures() {
+    use fb_theme::look::Appearance;
+    use slint::platform::WindowEvent;
+    let dir = tempfile::tempdir().unwrap();
+    for (tone, a) in [
+        ("dark", Appearance::Dark),
+        ("light", Appearance::Light),
+        ("glass", Appearance::Glass),
+    ] {
+        let app = m3_window(a, 1280, 800, dir.path());
+        app.set_setup_step(1);
+        let mut near = Vec::new();
+        let mut far = Vec::new();
+        let mut rings = Vec::new();
+        for i in 0..6u32 {
+            for (list, t) in [
+                (&mut near, 4000 + u64::from(i) * 33),
+                (&mut far, u64::from(i) * 1500),
+            ] {
+                let step = (t / 500) as u32;
+                // The same field m3_ground draws, at the exact time.
+                let t_pal = {
+                    use slint::ComponentHandle;
+                    let th = app.global::<crate::Theme>();
+                    let c = |c: slint::Color| [c.red(), c.green(), c.blue()];
+                    crate::newtab_art::Palette {
+                        ground: c(th.get_ground()),
+                        ink: c(th.get_text()),
+                        accent: c(th.get_accent()),
+                    }
+                };
+                let mut px = vec![0u8; 1280 * 800 * 4];
+                crate::ambient::Mesh::default().draw(1280, 800, t, &t_pal, &mut px);
+                app.set_setup_art(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+                    slint::Rgba8Pixel,
+                >::clone_from_slice(
+                    &px, 1280, 800
+                )));
+                app.set_setup_glow_live(true);
+                app.set_setup_glow((t % 3600) as f32 * 360.0 / 3600.0);
+                let _ = step;
+                slint::platform::update_timers_and_animations();
+                list.push(t2_crop(&app, 0, 0, 1280, 800, true));
+            }
+            // The tile ring at 60 degree steps, 6 places.
+            app.set_setup_glow_live(true);
+            app.set_setup_glow(i as f32 * 60.0 + 20.0);
+            slint::platform::update_timers_and_animations();
+            // The chosen tile is the one for this theme; crop the tile row.
+            rings.push(t2_crop(&app, 70, 222, 200, 210, false));
+        }
+        m1_sheet(&format!("t2-ground-33ms-{tone}"), &near);
+        m1_sheet(&format!("t2-ground-1500ms-{tone}"), &far);
+        m1_sheet(&format!("t2-tile-ring-{tone}"), &rings);
+        // 30 fps frames differ a little; frames a second and a half apart differ more.
+        let d = |x: &(Vec<u8>, usize, usize), y: &(Vec<u8>, usize, usize)| {
+            x.0.iter()
+                .zip(&y.0)
+                .map(|(p, q)| u64::from(p.abs_diff(*q)))
+                .sum::<u64>()
+        };
+        assert!(
+            d(&near[0], &near[1]) < d(&far[0], &far[1]),
+            "{tone}: 33 ms moves less than 1.5 s"
+        );
+        // The magnetic Next: far left of the button and far right of it.
+        app.set_setup_step(0);
+        app.global::<crate::Motion>().set_reduce(false);
+        app.set_setup_glow_live(false);
+        settle();
+        let (nx, ny) = (app.get_setup_next_x(), app.get_setup_next_y());
+        let mut leans = Vec::new();
+        let mut at_x = Vec::new();
+        for dx in [-60.0f32, 0.0, 60.0] {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(nx + dx, ny),
+            });
+            settle();
+            let c = t2_crop(
+                &app,
+                (nx + dx.min(0.0) - 120.0).max(0.0) as usize,
+                (ny - 40.0) as usize,
+                280,
+                80,
+                false,
+            );
+            // Where the button's accent fill starts, to prove it leaned.
+            let acc = app.global::<crate::Theme>().get_accent();
+            let first = (0..c.2)
+                .flat_map(|y| (0..c.1).map(move |x| (x, y)))
+                .find(|&(x, y)| {
+                    let o = (y * c.1 + x) * 4;
+                    c.0[o] == acc.red() && c.0[o + 1] == acc.green() && c.0[o + 2] == acc.blue()
+                })
+                .map(|(x, _)| x);
+            at_x.push((dx, first));
+            leans.push(c);
+        }
+        m1_sheet(&format!("t2-magnetic-next-{tone}"), &leans);
+        eprintln!("{tone}: accent fill starts at {at_x:?}");
+        app.window().dispatch_event(WindowEvent::PointerExited);
     }
 }

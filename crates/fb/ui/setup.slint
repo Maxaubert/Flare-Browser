@@ -72,39 +72,51 @@ component Pill inherits Rectangle {
     callback clicked();
     height: 48px;
     width: t.preferred-width + (root.arrow || root.back ? 70px : 52px);
-    border-radius: 24px;
-    background: root.primary ? (ta.has-hover ? Theme.accent-hi : Theme.accent) : (ta.has-hover ? Theme.hover-hi : Theme.hover);
-    border-width: root.primary ? 0px : Px.hair();
-    border-color: Theme.divider;
-    animate background { duration: Motion.d(90ms); easing: ease-out; }
+    // Magnetic (look T2): while the pointer is over the button, it leans toward it by up to 4 px, in whole pixels,
+    // and settles back when the pointer leaves. The hit area stays where the button is.
+    property <length> lean-x: ta.has-hover && !Motion.reduce ? 1px * Math.round((ta.mouse-x - root.width / 2) / (root.width / 2) * 4) : 0px;
+    property <length> lean-y: ta.has-hover && !Motion.reduce ? 1px * Math.round((ta.mouse-y - root.height / 2) / (root.height / 2) * 2) : 0px;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
-    t := Text {
-        x: root.back ? 42px : 26px;
-        width: self.preferred-width;
+    body := Rectangle {
+        x: root.lean-x;
+        y: root.lean-y;
+        width: parent.width;
         height: parent.height;
-        text: root.label;
-        font-family: Theme.font-ui;
-        font-size: 16px;
-        font-weight: 600;
-        color: root.primary ? Theme.on-accent : Theme.text;
-        vertical-alignment: center;
-    }
-    if root.arrow || root.back: Path {
-        x: root.back ? 20px : parent.width - 20px - self.width + (ta.has-hover ? 2px : 0px);
-        y: (parent.height - self.height) / 2;
-        width: 16px;
-        height: 16px;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: root.back ? "M19 12H5M11 6l-6 6 6 6" : "M5 12h14M13 6l6 6-6 6";
-        fill: transparent;
-        stroke: root.primary ? Theme.on-accent : Theme.text;
-        stroke-width: 2.2px;
-        stroke-line-cap: round;
-        stroke-line-join: round;
+        border-radius: 24px;
+        background: root.primary ? (ta.has-hover ? Theme.accent-hi : Theme.accent) : (ta.has-hover ? Theme.hover-hi : Theme.hover);
+        border-width: root.primary ? 0px : Px.hair();
+        border-color: Theme.divider;
+        animate background { duration: Motion.d(90ms); easing: ease-out; }
         animate x { duration: Motion.d(90ms); easing: ease-out; }
+        animate y { duration: Motion.d(90ms); easing: ease-out; }
+        t := Text {
+            x: root.back ? 42px : 26px;
+            width: self.preferred-width;
+            height: parent.height;
+            text: root.label;
+            font-family: Theme.font-ui;
+            font-size: 16px;
+            font-weight: 600;
+            color: root.primary ? Theme.on-accent : Theme.text;
+            vertical-alignment: center;
+        }
+        if root.arrow || root.back: Path {
+            x: root.back ? 20px : parent.width - 20px - self.width + (ta.has-hover ? 2px : 0px);
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.back ? "M19 12H5M11 6l-6 6 6 6" : "M5 12h14M13 6l6 6-6 6";
+            fill: transparent;
+            stroke: root.primary ? Theme.on-accent : Theme.text;
+            stroke-width: 2.2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            animate x { duration: Motion.d(90ms); easing: ease-out; }
+        }
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -277,7 +289,18 @@ component ThemeCard inherits Rectangle {
     in property <color> accent;
     in property <bool> on;
     in property <length> shot-h: 110px;
+    // The light that travels round the chosen tile's border (look T2): its place in degrees, and whether it moves. When
+    // it does not (animation off, battery saver, minimised) the border is the plain accent line.
+    in property <float> glow: 0;
+    in property <bool> glow-live: false;
     callback clicked();
+    // How bright the light is at `a` degrees: a head at the glow angle with a tail of 70 degrees either side.
+    pure function heat(a: float) -> float {
+        // The distance round the circle, 0..180.
+        return max(0.0, 1.0 - min(abs(a - root.glow), 360.0 - abs(a - root.glow)) / 70.0);
+    }
+    property <bool> ringed: root.on && root.glow-live;
+    property <color> dim: Theme.accent.with-alpha(0.55);
     accessible-role: button;
     accessible-label: root.on ? root.label + ", chosen" : root.label;
     accessible-action-default => { root.clicked(); }
@@ -285,11 +308,31 @@ component ThemeCard inherits Rectangle {
         y: ta.has-hover && !root.on ? -3px : 0px;
         animate y { duration: Motion.d(90ms); easing: ease-out; }
         border-radius: 14px;
-        background: root.on ? Theme.accent.with-alpha(0.10) : Theme.surface;
-        border-width: root.on ? 2px : Px.hair();
+        background: root.ringed ? transparent : root.on ? Theme.accent.with-alpha(0.10) : Theme.surface;
+        border-width: root.ringed ? 0px : root.on ? 2px : Px.hair();
         border-color: root.on ? Theme.accent : ta.has-hover ? Theme.text.with-alpha(0.35) : Theme.divider;
         animate background { duration: Motion.d(90ms); easing: ease-out; }
         animate border-color { duration: Motion.d(90ms); easing: ease-out; }
+        if root.ringed: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 14px;
+            background: @conic-gradient(
+                Theme.accent-hi.mix(root.dim, root.heat(0)) 0deg,
+                Theme.accent-hi.mix(root.dim, root.heat(max(0.0, root.glow - 70.0) + 0.01)) max(0.01, root.glow - 70.0) * 1deg,
+                Theme.accent-hi root.glow * 1deg,
+                Theme.accent-hi.mix(root.dim, root.heat(min(360.0, root.glow + 70.0) - 0.01)) min(359.99, root.glow + 70.0) * 1deg,
+                Theme.accent-hi.mix(root.dim, root.heat(360)) 360deg
+            );
+        }
+        if root.ringed: Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: 12px;
+            background: Theme.accent.mix(Theme.ground-solid, 0.10);
+        }
         Shot {
             x: 10px;
             y: 10px;
@@ -538,6 +581,9 @@ export component SetupPage inherits Rectangle {
     // The drawn ground (`setup_glue.rs`), when its first frame is made.
     in property <image> art;
     in property <bool> has-art;
+    // The light on the chosen theme tile (`setup_glue.rs`): degrees, and whether it travels.
+    in property <float> glow: 0;
+    in property <bool> glow-live: false;
     in-out property <int> step: 0;
     callback appearance-picked(int);
     callback window-look-picked(int);
@@ -883,6 +929,8 @@ export component SetupPage inherits Rectangle {
                 accent: t.accent;
                 shot-h: root.shot-h;
                 on: root.appearance == i;
+                glow: root.glow;
+                glow-live: root.glow-live;
                 clicked => { root.appearance-picked(i); }
             }
         }
