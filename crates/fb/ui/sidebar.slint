@@ -25,6 +25,10 @@ export struct TabRow {
     // The browser's own page the tab shows (2026-12-12: pages open as tabs): 0 a web page, 1 Settings, 2 History,
     // 3 Downloads. Its icon is the page's glyph.
     page: int,
+    // The page's own colour (pick 9.1E: the front row's fill takes it), and the lines under the title in the row's hover
+    // card (pick 9.8A: the site, the ads blocked; empty for a browser page).
+    tint: color,
+    detail: string,
 }
 
 // One row of the bookmarks section: a page or a folder (its pages under it when it is open).
@@ -135,6 +139,8 @@ component FootRow inherits Rectangle {
     in property <string> label;
     in property <string> tip-text;
     in property <bool> active;
+    // Not drawn and no height (the foot shows another set of buttons).
+    in property <bool> shown: true;
     callback clicked();
     callback menu(length, length, length, length);
     callback tip(string, length, length, length, length);
@@ -143,7 +149,8 @@ component FootRow inherits Rectangle {
     out property <length> box-y: card.absolute-position.y;
     out property <length> box-w: card.width;
     out property <length> box-h: card.height;
-    height: 32px;
+    height: root.shown ? 32px : 0px;
+    visible: root.shown;
     card := Rectangle {
         x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
         y: 1px;
@@ -199,12 +206,187 @@ component FootRow inherits Rectangle {
     }
 }
 
+// One item of the foot's icon bar (pick 9.16B): an icon on a button that is `size` wide, the icon `glyph` big (the dock's
+// magnifying, 9.16D, sets both from the pointer's place: the renderer cannot scale an element, but it can draw a
+// path at another size). Downloads shows its progress as a ring round the icon (`ring` 0: none, below 0: a check).
+component DockItem inherits Rectangle {
+    in property <string> path;
+    in property <string> label;
+    in property <string> tip-text;
+    in property <bool> active;
+    in property <length> glyph: 14px;
+    // Downloads under way: 1 a ring that fills to `ring-f`; 2 a download ended well, nobody looked: a check in a circle.
+    in property <int> ring-mode: 0;
+    in property <float> ring-f: 0.25;
+    callback clicked();
+    callback menu(length, length, length, length);
+    callback tip(string, length, length, length, length);
+    out property <length> pointer-x: ta.mouse-x;
+    out property <bool> over: ta.has-hover;
+    height: 30px;
+    border-radius: Theme.radius-row;
+    background: root.active ? Theme.text.with-alpha(0.09) : ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
+    animate width { duration: Motion.d(60ms); easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Path {
+        x: (parent.width - root.glyph) / 2 - self.stroke-width / 2;
+        y: (parent.height - root.glyph) / 2 - self.stroke-width / 2;
+        width: root.glyph + self.stroke-width;
+        height: root.glyph + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.path;
+        fill: transparent;
+        stroke: ta.has-hover || root.active ? Theme.text : Theme.icon;
+        stroke-width: 1.7 * root.glyph / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        animate width, height, x, y { duration: Motion.d(60ms); easing: ease-out; }
+    }
+    if root.ring-mode == 1: Rectangle {
+        x: (parent.width - (root.glyph + 8px)) / 2;
+        y: (parent.height - (root.glyph + 8px)) / 2;
+        width: root.glyph + 8px;
+        height: root.glyph + 8px;
+        border-radius: self.width / 2;
+        border-width: 1.6px;
+        border-color: Theme.wash-1f;
+    }
+    if root.ring-mode == 1: Path {
+        x: (parent.width - (root.glyph + 8px)) / 2;
+        y: (parent.height - (root.glyph + 8px)) / 2;
+        width: root.glyph + 8px;
+        height: root.glyph + 8px;
+        viewbox-width: 26;
+        viewbox-height: 26;
+        commands: "M 13 2 A 11 11 0 " + (root.ring-f > 0.5 ? "1" : "0") + " 1 " + (13 + 11 * sin(root.ring-f * 360deg)) + " " + (13 - 11 * cos(root.ring-f * 360deg));
+        fill: transparent;
+        stroke: Theme.accent;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+    }
+    if root.ring-mode == 2: Rectangle {
+        x: (parent.width - (root.glyph + 6px)) / 2;
+        y: (parent.height - (root.glyph + 6px)) / 2;
+        width: root.glyph + 6px;
+        height: root.glyph + 6px;
+        border-radius: self.width / 2;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                root.menu(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+            }
+        }
+        changed has-hover => {
+            if (self.has-hover) {
+                root.tip(root.tip-text, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+            } else {
+                root.tip("", 0px, 0px, 0px, 0px);
+            }
+        }
+    }
+}
+
+// The foot's icon bar (picks 9.16B and 9.16D): Settings, History, Downloads, Collapse in one row, each with a tip, a ring
+// on Downloads for how far the files are, and the dock's magnify: the icons near the pointer grow (up to 8 px) and push
+// their neighbours along.
+component FootDock inherits Rectangle {
+    in property <bool> settings-open;
+    in property <bool> downloads-open;
+    in property <int> dl-active;
+    in property <float> dl-fraction: -1;
+    in property <bool> dl-done;
+    callback settings();
+    callback settings-menu(length, length, length, length);
+    callback history();
+    callback downloads();
+    callback toggle();
+    callback tip(string, length, length, length, length);
+    // Settings' box in the window (the e2e's click, the menu).
+    out property <length> box-x: s.absolute-position.x;
+    out property <length> box-y: s.absolute-position.y;
+    out property <length> box-w: s.width;
+    out property <length> box-h: s.height;
+    property <length> base: 36px;
+    property <length> gap: 2px;
+    property <length> reach: 56px;
+    // The pointer along the bar as it is with nothing magnified (each item's own place plus the pointer in it).
+    property <length> p: s.over ? 8px + s.pointer-x
+        : h.over ? 8px + (root.base + root.gap) * 1 + h.pointer-x
+        : d.over ? 8px + (root.base + root.gap) * 2 + d.pointer-x
+        : c.over ? 8px + (root.base + root.gap) * 3 + c.pointer-x : -1000px;
+    pure function mag(i: int, p: length) -> float {
+        return max(0.0, 1.0 - abs((8px + (36px + 2px) * i + 18px) - p) / 56px);
+    }
+    property <float> ring-f: root.dl-fraction < 0 ? 0.25 : max(0.03, min(0.999, root.dl-fraction));
+    animate ring-f { duration: Motion.d(150ms); easing: ease-out; }
+    height: 34px;
+    s := DockItem {
+        x: 8px;
+        y: 2px;
+        width: root.base + 12px * root.mag(0, root.p);
+        glyph: 14px + 8px * root.mag(0, root.p);
+        path: Glyphs.cog;
+        label: "Settings";
+        tip-text: "Settings (Ctrl+,)";
+        active: root.settings-open;
+        clicked => { root.settings(); }
+        menu(x, y, w, h) => { root.settings-menu(x, y, w, h); }
+        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+    }
+    h := DockItem {
+        x: s.x + s.width + root.gap;
+        y: 2px;
+        width: root.base + 12px * root.mag(1, root.p);
+        glyph: 14px + 8px * root.mag(1, root.p);
+        path: Glyphs.clock;
+        label: "History";
+        tip-text: "History (Ctrl+H)";
+        clicked => { root.history(); }
+        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+    }
+    d := DockItem {
+        x: h.x + h.width + root.gap;
+        y: 2px;
+        width: root.base + 12px * root.mag(2, root.p);
+        glyph: 14px + 8px * root.mag(2, root.p);
+        path: Glyphs.download;
+        label: "Downloads";
+        tip-text: "Downloads (Ctrl+J)";
+        active: root.downloads-open;
+        ring-mode: root.dl-active > 0 ? 1 : root.dl-done ? 2 : 0;
+        ring-f: root.ring-f;
+        clicked => { root.downloads(); }
+        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+    }
+    c := DockItem {
+        x: d.x + d.width + root.gap;
+        y: 2px;
+        width: root.base + 12px * root.mag(3, root.p);
+        glyph: 14px + 8px * root.mag(3, root.p);
+        path: Glyphs.chevrons-left;
+        label: "Collapse sidebar";
+        tip-text: "Collapse sidebar";
+        clicked => { root.toggle(); }
+        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+    }
+}
+
 // One row's slot; the card moves inside it by the carry offset.
 component SideRow inherits Rectangle {
     in property <TabRow> tab;
     in property <int> index;
     in property <bool> collapsed;
     in property <bool> carrying;
+    // The new look's picks: the front row takes the page's own colour (9.1E), a hover card says more (9.8A).
+    in property <bool> tinted: false;
     callback press(length /* pointer y, window */);
     callback drag-moved(length);
     callback drag-released();
@@ -230,7 +412,7 @@ component SideRow inherits Rectangle {
         height: 30px;
         border-radius: Theme.radius-row;
         // The front tab's fill is the list's sliding marker (4.2C); a carried row draws its own while it moves.
-        background: root.tab.active && root.carrying ? Theme.text.with-alpha(0.09) : transparent;
+        background: root.tab.active && root.carrying ? (root.tinted ? root.tab.tint.with-alpha(0.2) : Theme.text.with-alpha(0.09)) : transparent;
         clip: true;
         // 4.1C: the hover light leans 2 to 3 px toward the pointer and deepens from 7 % to 17 % on a press.
         Rectangle {
@@ -273,6 +455,9 @@ component SideRow inherits Rectangle {
             changed has-hover => {
                 if (root.collapsed && self.has-hover && !self.pressed) {
                     root.tip(root.tab.title, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+                } else if (root.tinted && !root.collapsed && root.tab.detail != "" && self.has-hover && !self.pressed) {
+                    // 9.8A, the hover card: text only, the title, the site, the ads blocked.
+                    root.tip(root.tab.title + "\n" + root.tab.detail, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
                 } else if (!self.has-hover) {
                     root.tip("", 0px, 0px, 0px, 0px);
                 }
@@ -404,6 +589,10 @@ component BookmarkLine inherits Rectangle {
 
 export component Sidebar inherits Rectangle {
     in property <[TabRow]> rows;
+    // The new look's picks (a window look other than Classic): the tab rows' tint and hover card, the foot's icon bar.
+    in property <bool> tinted: false;
+    // The height of the draggable top. Zero when the window's top row runs across the window above the sidebar (17E).
+    in property <length> top-h: Theme.bar-height;
     in property <bool> collapsed;
     in property <bool> carrying;
     // The bookmarks section (hidden while the sidebar is collapsed).
@@ -429,10 +618,19 @@ export component Sidebar inherits Rectangle {
     in property <bool> settings-open;
     callback settings();
     callback settings-menu(length, length, length, length);
-    out property <length> cog-x: settings-row.box-x;
-    out property <length> cog-y: settings-row.box-y;
-    out property <length> cog-w: settings-row.box-w;
-    out property <length> cog-h: settings-row.box-h;
+    // The foot's other buttons (9.16B): History, and the Downloads list with the progress of the files.
+    in property <bool> downloads-open;
+    in property <int> dl-active;
+    in property <float> dl-fraction: -1;
+    in property <bool> dl-done;
+    callback history();
+    callback downloads();
+    // The icon bar of the new look (expanded); collapsed, the same four are a column of icons.
+    property <bool> dock-mode: root.tinted && !root.collapsed;
+    out property <length> cog-x: root.dock-mode ? dock.box-x : settings-row.box-x;
+    out property <length> cog-y: root.dock-mode ? dock.box-y : settings-row.box-y;
+    out property <length> cog-w: root.dock-mode ? dock.box-w : settings-row.box-w;
+    out property <length> cog-h: root.dock-mode ? dock.box-h : settings-row.box-h;
 
     // Under the top, the tab list (its new tab row at its end), the bookmarks' header and the bookmarks share the
     // height. The bookmarks take at most 240 px, and at most 40 % of what they share with the tab list (two rows at
@@ -475,7 +673,7 @@ export component Sidebar inherits Rectangle {
     VerticalLayout {
         // The top: the window moves by it.
         top := Rectangle {
-            height: Theme.bar-height;
+            height: root.top-h;
             WindowMoveArea {
                 width: parent.width;
                 height: parent.height;
@@ -498,7 +696,9 @@ export component Sidebar inherits Rectangle {
                     y: root.mark-top;
                     height: max(0px, root.mark-bot - root.mark-top);
                     border-radius: Theme.radius-row;
-                    background: Theme.text.with-alpha(0.09);
+                    background: root.tinted && root.mark-i >= 0 && root.mark-i < root.rows.length
+                        ? root.rows[root.mark-i].tint.with-alpha(0.2) : Theme.text.with-alpha(0.09);
+                    animate background { duration: Motion.d(150ms); easing: ease-out; }
                     visible: root.mark-i >= 0 && !root.carrying;
                 }
                 for row[i] in root.rows: SideRow {
@@ -509,6 +709,7 @@ export component Sidebar inherits Rectangle {
                     index: i;
                     collapsed: root.collapsed;
                     carrying: root.carrying;
+                    tinted: root.tinted;
                     press(y) => { root.tab-pressed(i, y); }
                     drag-moved(y) => { root.tab-moved(y); }
                     drag-released => { root.tab-released(); }
@@ -639,11 +840,13 @@ export component Sidebar inherits Rectangle {
                 }
             }
         }
-        // The foot: Settings, and under it Collapse or Expand.
+        // The foot: Settings, and under it Collapse or Expand. The new look's foot is the icon bar (9.16B) with the dock's
+        // magnify (9.16D); collapsed, its four buttons are a column.
         foot := VerticalLayout {
             padding-top: 2px;
             padding-bottom: 4px;
             settings-row := FootRow {
+                shown: !root.dock-mode;
                 collapsed: root.collapsed;
                 path: Glyphs.cog;
                 label: "Settings";
@@ -654,11 +857,46 @@ export component Sidebar inherits Rectangle {
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
             FootRow {
+                shown: root.tinted && root.collapsed;
+                collapsed: root.collapsed;
+                path: Glyphs.clock;
+                label: "History";
+                tip-text: "History (Ctrl+H)";
+                clicked => { root.history(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            FootRow {
+                shown: root.tinted && root.collapsed;
+                collapsed: root.collapsed;
+                path: Glyphs.download;
+                label: "Downloads";
+                tip-text: "Downloads (Ctrl+J)";
+                active: root.downloads-open;
+                clicked => { root.downloads(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            FootRow {
+                shown: !root.dock-mode;
                 collapsed: root.collapsed;
                 path: root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
                 label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
                 tip-text: self.label;
                 clicked => { root.toggle(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            dock := FootDock {
+                visible: root.dock-mode;
+                height: root.dock-mode ? 34px : 0px;
+                settings-open: root.settings-open;
+                downloads-open: root.downloads-open;
+                dl-active: root.dl-active;
+                dl-fraction: root.dl-fraction;
+                dl-done: root.dl-done;
+                settings => { root.settings(); }
+                settings-menu(x, y, w, h) => { root.settings-menu(x, y, w, h); }
+                history => { root.history(); }
+                downloads => { root.downloads(); }
+                toggle => { root.toggle(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
         }

@@ -60,6 +60,8 @@ mod tests {
             keep_awake: false,
             offset: 0.0,
             page: 0,
+            tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+            detail: Default::default(),
         };
         a.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
             row("First tab", false),

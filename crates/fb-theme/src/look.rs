@@ -27,6 +27,8 @@ macro_rules! palette_tokens {
         accent_hi: set_accent_hi = 0xf6a25bff, 0xf6a25bff,
         accent_ink: set_accent_ink = 0xf6a25bff, 0xa8520eff,
         close_hover: set_close_hover = 0xfb2c36cc, 0xfb2c36cc,
+        // The flat window buttons' Close (pick 15.1A, Windows 11's red).
+        close_flat: set_close_flat = 0xc42b1cff, 0xc42b1cff,
         title: set_title = 0x171717ff, 0xf5f2ebff,
         ground_solid: set_ground_solid = 0x171717ff, 0xf5f2ebff,
         side: set_side = 0x131313ff, 0xece8dfff,
@@ -213,6 +215,67 @@ impl Appearance {
     }
 }
 
+/// The window's whole arrangement (look plan P4; page 5 and page 15 of the mockups). Saved as a word in
+/// `settings.json` under `window_look`; a missing or broken value is Classic, the arrangement the browser had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WindowLook {
+    /// The arrangement before the new look: the sidebar full height, the row beside it, the page edge to edge.
+    #[default]
+    Classic,
+    /// The picks: flat window buttons (15.1A), an inset rounded page card (15.5E), the address as a centered pill
+    /// that widens on a click (15.6A), Back, Forward and Reload at the far left of a row across the window (17E).
+    Inset,
+    /// Page 5E, Quiet Pro: the same row as Inset, the page edge to edge, and 1 px lines in place of the card.
+    Quiet,
+}
+
+impl WindowLook {
+    /// In the order of the Settings control.
+    pub const ALL: [WindowLook; 3] = [WindowLook::Classic, WindowLook::Inset, WindowLook::Quiet];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            WindowLook::Classic => "classic",
+            WindowLook::Inset => "inset",
+            WindowLook::Quiet => "quiet",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.word() == w)
+    }
+
+    pub fn index(self) -> i32 {
+        Self::ALL.iter().position(|l| *l == self).unwrap_or(0) as i32
+    }
+
+    pub fn from_index(i: i32) -> Option<Self> {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+    }
+
+    /// The row spans the window with Back, Forward and Reload at its far left and the address as a centered pill
+    /// (17E, 15.6A), and the window buttons are flat (15.1A).
+    pub fn row_across(self) -> bool {
+        self != WindowLook::Classic
+    }
+
+    /// The page is a rounded card inset from the window's frame (15.5E).
+    pub fn card(self) -> bool {
+        self == WindowLook::Inset
+    }
+
+    /// The radius of the page card's corners, logical px (0: square).
+    pub fn card_radius(self) -> f64 {
+        if self.card() {
+            8.0
+        } else {
+            0.0
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,6 +311,24 @@ mod tests {
         assert_eq!(d.tip_ground, l.tip_ground);
         assert_eq!(d.tip_ink, l.tip_ink);
         assert_eq!(d.tip_edge, l.tip_edge);
+    }
+
+    #[test]
+    fn window_looks_round_trip_and_default_to_classic() {
+        assert_eq!(WindowLook::default(), WindowLook::Classic);
+        for l in WindowLook::ALL {
+            assert_eq!(WindowLook::from_word(l.word()), Some(l));
+            assert_eq!(WindowLook::from_index(l.index()), Some(l));
+        }
+        assert_eq!(WindowLook::from_word("sparkly"), None);
+        assert_eq!(WindowLook::from_index(-1), None);
+        assert!(
+            !WindowLook::Classic.row_across()
+                && WindowLook::Inset.row_across()
+                && WindowLook::Quiet.row_across()
+        );
+        assert!(WindowLook::Inset.card() && !WindowLook::Quiet.card());
+        assert!(WindowLook::Inset.card_radius() > 0.0 && WindowLook::Quiet.card_radius() == 0.0);
     }
 
     #[test]

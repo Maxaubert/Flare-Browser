@@ -52,6 +52,8 @@ mod quick_tone;
 mod quick_window;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
+#[cfg(test)]
+mod layout_test;
 mod look_demo;
 #[cfg(test)]
 mod rc_text;
@@ -76,6 +78,7 @@ mod theme_glue;
 mod tip_window;
 mod toolbar;
 mod toolbar_glue;
+mod window_look;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -600,6 +603,8 @@ struct Ctl {
     backdrop: backdrop_glue::BackdropUi,
     /// The theme choice and Windows' mode (`theme_glue`).
     theme: theme_glue::ThemeUi,
+    /// The window's arrangement (`window_look`).
+    window_look: window_look::WindowLookUi,
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
@@ -1908,6 +1913,7 @@ impl Ctl {
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
         self.show_appearance(&app);
+        self.show_window_look(&app);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -2158,7 +2164,33 @@ impl Ctl {
         } else {
             None
         };
+        // The page's own colour (9.1E) and the hover card's lines (9.8A): the title, the site, the ads blocked.
+        let host = page_look::host_of(&r.url);
+        let key = if host.is_empty() {
+            r.title.as_str()
+        } else {
+            host.as_str()
+        };
+        let (tr, tg, tb) = page_look::mark_colour(key);
+        let detail = if r.app_page.is_some() {
+            String::new()
+        } else {
+            let mut d = host.clone();
+            if r.blocked > 0 {
+                if !d.is_empty() {
+                    d.push('\n');
+                }
+                d.push_str(&format!(
+                    "{} {} blocked",
+                    r.blocked,
+                    if r.blocked == 1 { "ad" } else { "ads" }
+                ));
+            }
+            d
+        };
         TabRow {
+            tint: slint::Color::from_rgb_u8(tr, tg, tb),
+            detail: detail.into(),
             id: r.id.as_str().into(),
             title: r.title.as_str().into(),
             has_icon: icon.is_some(),
@@ -2389,6 +2421,10 @@ impl Ctl {
             "glass": look.glass,
             "system_dark": self.theme.system_dark,
             "note": app.get_appearance_note().to_string(),
+        });
+        state["settings"]["window_look"] = serde_json::json!({
+            "choice": self.window_look.look.word(),
+            "index": app.get_window_look(),
         });
         state["still_blur"] = serde_json::json!({
             "made": self.backdrop.made,
@@ -4403,6 +4439,20 @@ fn wire_settings(app: &AppWindow) {
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
     // The title bar's cog (PR 28): the settings tab opens on the section it had, or comes to the front (2026-12-12).
+    app.on_foot_history(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_history();
+            c.apply(acts);
+        })
+    });
+    app.on_foot_downloads(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_downloads();
+            c.apply(acts);
+        })
+    });
     app.on_settings_clicked(|| {
         with_ctl(|c| {
             c.hide_tip();
@@ -4420,6 +4470,7 @@ fn wire_settings(app: &AppWindow) {
     app.on_term_focus_changed(|| with_ctl(|c| c.quick_key_term_focus()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_appearance_picked(|i| with_ctl(move |c| c.set_appearance(i)));
+    app.on_window_look_picked(|i| with_ctl(move |c| c.set_window_look(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
     app.on_command_edited(|t| {
@@ -4849,6 +4900,7 @@ fn start(
         term: term_glue::TermUi::new(profile),
         backdrop: backdrop_glue::BackdropUi::new(profile),
         theme: theme_ui,
+        window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),
         toolbar: toolbar_glue::ToolbarUi::new(profile),
         ext_worker,

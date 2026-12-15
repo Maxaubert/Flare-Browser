@@ -155,6 +155,52 @@ export component WebButton inherits Rectangle {
     }
 }
 
+// Back, Forward and Reload at the window's far left (pick 17E). Forward is there only while the page can go forward
+// (and the row has the room: `fwd-fits`), Back is dimmed when it cannot go, and Reload is Stop while a page loads.
+export component NavButtons inherits Rectangle {
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <bool> loading;
+    // The row is wide enough for Forward (a narrow row drops it first, then the tools).
+    in property <bool> fwd-fits: true;
+    callback back();
+    callback forward();
+    callback reload();
+    callback stop();
+    callback tip(string, length, length, length, length);
+    out property <bool> fwd-shown: root.can-forward && root.fwd-fits;
+    // The widest the group gets (all three), and what it takes now.
+    out property <length> full-w: Px.snap(26px) * 3 + Px.snap(2px) * 2;
+    width: Px.snap(26px) * (root.fwd-shown ? 3 : 2) + Px.snap(2px) * (root.fwd-shown ? 2 : 1);
+    WebButton {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.chevron-left;
+        pose: 1;
+        label: "Back";
+        live: root.can-back;
+        activated => { root.back(); }
+        hovered(on) => { root.tip(on ? "Back (Alt+Left)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    if root.fwd-shown: WebButton {
+        x: Px.snap(26px) + Px.snap(2px);
+        y: (parent.height - self.height) / 2;
+        path: Glyphs.chevron-right;
+        pose: 2;
+        label: "Forward";
+        activated => { root.forward(); }
+        hovered(on) => { root.tip(on ? "Forward (Alt+Right)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+    WebButton {
+        x: (root.fwd-shown ? 2 : 1) * (Px.snap(26px) + Px.snap(2px));
+        y: (parent.height - self.height) / 2;
+        path: root.loading ? Glyphs.close : Glyphs.reload;
+        label: root.loading ? "Stop loading" : "Reload";
+        activated => { if (root.loading) { root.stop(); } else { root.reload(); } }
+        hovered(on) => { root.tip(on ? (root.loading ? self.label : "Reload (Ctrl+R)") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+    }
+}
+
 export component WebBar inherits Rectangle {
     in property <string> url;
     in property <bool> loading;
@@ -166,6 +212,10 @@ export component WebBar inherits Rectangle {
     in property <bool> can-star;
     in property <bool> starred;
     in-out property <string> draft;
+    // Pick 17E and 15.6A: the row holds Back, Forward and Reload itself (`NavButtons`, at the window's far left), and
+    // this is the address field alone, a pill that fills the box it is given. Its text is centered until it has the
+    // keys.
+    in property <bool> bare: false;
     out property <bool> input-has-focus: input.has-focus;
     // The field's place in the window and its width, for the suggestion list under it.
     out property <length> field-x: field.absolute-position.x;
@@ -210,13 +260,14 @@ export component WebBar inherits Rectangle {
     // A narrow row keeps the field usable (audit 2026-12-06, 31): Forward goes first, then Reload (Alt+Right and F5
     // still work), then the star. The field's least width before a button goes.
     property <length> field-min: 120px;
-    property <bool> show-fwd: root.width - Px.snap(96px) - Px.snap(8px) >= root.field-min;
-    property <bool> show-reload: root.width - Px.snap(68px) - Px.snap(8px) >= root.field-min;
+    property <bool> show-fwd: !root.bare && root.width - Px.snap(96px) - Px.snap(8px) >= root.field-min;
+    property <bool> show-reload: !root.bare && root.width - Px.snap(68px) - Px.snap(8px) >= root.field-min;
     out property <bool> folded: !root.show-fwd;
     out property <bool> reload-shown: root.show-reload;
 
     back-btn := WebButton {
         x: Px.snap(6px);
+        visible: !root.bare;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-left;
         pose: 1;
@@ -246,12 +297,15 @@ export component WebBar inherits Rectangle {
         hovered(on) => { root.tip(on ? (root.loading ? self.label : "Reload (Ctrl+R)") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     field := Rectangle {
-        x: (root.show-reload ? reload-btn.x : back-btn.x) + reload-btn.width + Px.snap(8px);
+        x: root.bare ? 0px : (root.show-reload ? reload-btn.x : back-btn.x) + reload-btn.width + Px.snap(8px);
         y: (parent.height - self.height) / 2;
-        width: max(0px, parent.width - self.x - Px.snap(8px));
+        width: root.bare ? parent.width : max(0px, parent.width - self.x - Px.snap(8px));
         height: Px.snap(26px);
         background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
-        border-radius: Theme.radius-row;
+        border-radius: root.bare ? self.height / 2 : Theme.radius-row;
+        // 7.8A and 15.6A: the pill that has the keys gets an accent ring.
+        border-width: root.bare && input.has-focus ? Px.hair() : 0px;
+        border-color: Theme.accent;
         clip: true;
         // The page's security: a closed lock for https, an open one for http, nothing for a blank page.
         mark := Path {
@@ -301,6 +355,7 @@ export component WebBar inherits Rectangle {
                 font-size: 12.5px;
                 color: Theme.text;
                 vertical-alignment: center;
+                horizontal-alignment: root.bare && !self.has-focus ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
                 single-line: true;
                 accessible-role: text-input;
                 accessible-label: "Address";
@@ -321,6 +376,7 @@ export component WebBar inherits Rectangle {
                 font-family: Theme.font-ui;
                 font-size: 12.5px;
                 color: Theme.dim2;
+                horizontal-alignment: root.bare && !input.has-focus ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
                 vertical-alignment: center;
                 overflow: elide;
             }

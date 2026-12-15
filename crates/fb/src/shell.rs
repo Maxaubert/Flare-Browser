@@ -588,6 +588,9 @@ pub struct RowView {
     pub can_sleep: bool,
     /// The browser's own page the tab shows (a page tab), for its icon; None for a web tab.
     pub app_page: Option<AppPage>,
+    /// The page's address and the ads blocked in it, for the row's hover card (pick 9.8A).
+    pub url: String,
+    pub blocked: u32,
 }
 
 /// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
@@ -1332,6 +1335,8 @@ impl Shell {
                     keep_awake: self.keep_awake.contains(&t.id),
                     can_sleep: self.can_sleep_now(&t.id),
                     app_page,
+                    url: page.map_or(String::new(), |p| p.url.clone()),
+                    blocked: page.map_or(0, |p| p.blocked),
                 }
             })
             .collect();
@@ -4100,6 +4105,11 @@ impl Shell {
         self.web.set_page_look(look);
     }
 
+    /// Rounds the corners of the pages' views to `radius` device pixels (the window look with a page card, P4).
+    pub fn set_page_corners(&mut self, radius: f64) {
+        self.web.set_page_corners(radius);
+    }
+
     /// The quick message bar's background wants the page's still (Blur or Both): only then is the bar an overlay that
     /// hides the page's view. Off and Dim draw over the live page (the bar's own window, a dim window).
     pub fn set_quick_still(&mut self, on: bool) {
@@ -5589,12 +5599,12 @@ mod tests {
         assert_eq!(s.active(), Some("t1"));
         s.toggle_downloads();
         assert_ne!(s.app_tab(AppPage::Downloads), Some(dl.as_str()));
-        // The opener closed in between: the list's own rule (the right neighbour).
+        // The opener closed in between: the tab used last before it (pick 9.4E-mru), here t3, not the right neighbour.
         let dl = s.app_tab(AppPage::Downloads).unwrap().to_string();
         s.close_tab("t1");
         s.pick(&dl);
         s.close_downloads();
-        assert_eq!(s.active(), Some("t2"));
+        assert_eq!(s.active(), Some("t3"));
         // A close of a page that is not open does nothing.
         assert!(s.close_history().is_empty());
     }
@@ -8179,9 +8189,10 @@ mod tests {
         // Only the new tab has a view: the restored front tab sleeps until it is picked.
         assert_eq!(opens(&fake), ["t3"]);
         assert!(s.is_asleep("t1"));
+        // Closing it returns to the tab used last before it (pick 9.4E-mru): the restored front tab, t1.
         s.close_tab("t3");
-        assert_eq!(s.active(), Some("t2"));
-        assert_eq!(opens(&fake), ["t3", "t2"]);
+        assert_eq!(s.active(), Some("t1"));
+        assert_eq!(opens(&fake), ["t3", "t1"]);
     }
 
     #[test]
