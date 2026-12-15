@@ -285,6 +285,7 @@ export component AppWindow inherits Window {
     in property <string> perm-chip;
     in property <int> perm-tone;
     in property <bool> perm-stop;
+    in property <bool> perm-in-use;
     callback perm-choose(int);
     callback perm-stop-clicked();
     // The ad blocker: the shield button's count and the shield page (PR 7).
@@ -859,6 +860,7 @@ export component AppWindow inherits Window {
                     perm-chip: root.perm-chip;
                     perm-tone: root.perm-tone;
                     perm-stop: root.perm-stop;
+                    perm-in-use: root.perm-in-use;
                     perm-stop-clicked => { root.perm-stop-clicked(); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     bookmarks: root.bookmarks;

@@ -1051,6 +1051,7 @@ impl Ctl {
         app.set_perm_chip(chip.text.as_str().into());
         app.set_perm_tone(chip.tone);
         app.set_perm_stop(chip.stop);
+        app.set_perm_in_use(chip.in_use);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
         if self.downloads_shown == Some(d.generation()) {
@@ -5218,6 +5219,12 @@ fn start(
     app.set_shield_notice(shield::ENGINE_NOTICE.into());
     app.set_shield_about(shield::about_line(env!("CARGO_PKG_VERSION")).into());
     shell = shell.with_shield(shield::Shield::new(switches, credits));
+    // Camera and microphone "in use" (look G4): Windows' consent store, read only while a tab holds a grant. Never
+    // under `--e2e` (a test must not depend on what this PC's camera is doing).
+    #[cfg(windows)]
+    if !args.e2e {
+        shell.set_capture_source(Box::new(fb_win::capture_use::RegistryCapture));
+    }
     // The e2e's perf baseline (`--no-request-filter`): no request filter and no page script at all.
     if args.request_filter_off() {
         log::info!("e2e: the ad blocker's request filter is not set");

@@ -652,6 +652,7 @@ export component Sidebar inherits Rectangle {
     in property <string> perm-chip;
     in property <int> perm-tone;
     in property <bool> perm-stop;
+    in property <bool> perm-in-use;
     callback perm-stop-clicked();
     // The icon bar of the new look (expanded); collapsed, the same four are a column of icons.
     property <bool> dock-mode: root.tinted && !root.collapsed;
@@ -889,6 +890,7 @@ export component Sidebar inherits Rectangle {
                 text: root.perm-chip;
                 tone: root.perm-tone;
                 stop: root.perm-stop;
+                in-use: root.perm-in-use;
                 collapsed: root.collapsed;
                 stop-clicked => { root.perm-stop-clicked(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }

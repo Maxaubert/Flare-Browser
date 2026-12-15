@@ -66,6 +66,8 @@ pub struct ChipView {
     pub text: String,
     pub tone: i32,
     pub stop: bool,
+    /// The device is open now (Windows' consent store says so): the dot gets its stepping ring.
+    pub in_use: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +92,8 @@ pub struct Permissions {
     stopped: Vec<Held>,
     ops: Vec<StoreOp>,
     answers: Vec<(u64, bool)>,
+    /// What Windows says is open now (camera, microphone). Per process, not per tab: see `fb_win::capture_use`.
+    open_now: (bool, bool),
 }
 
 /// The kind as the question's words: "use your camera".
@@ -314,11 +318,25 @@ impl Permissions {
         };
         let grants = mine(&self.grants);
         let live: Vec<PermissionKind> = grants.iter().copied().filter(|k| is_live(*k)).collect();
-        if !live.is_empty() {
+        let busy: Vec<PermissionKind> = live
+            .iter()
+            .copied()
+            .filter(|k| self.is_open_now(*k))
+            .collect();
+        if !busy.is_empty() {
             return Some(ChipView {
-                text: format!("{} on", names(&live)),
+                text: format!("{} in use", names(&busy)),
                 tone: 0,
                 stop: true,
+                in_use: true,
+            });
+        }
+        if !live.is_empty() {
+            return Some(ChipView {
+                text: format!("{} allowed", names(&live)),
+                tone: 1,
+                stop: true,
+                in_use: false,
             });
         }
         if !grants.is_empty() {
@@ -326,6 +344,7 @@ impl Permissions {
                 text: format!("{} allowed", names(&grants)),
                 tone: 1,
                 stop: false,
+                in_use: false,
             });
         }
         let blocks = mine(&self.blocks);
@@ -333,7 +352,28 @@ impl Permissions {
             text: format!("{} blocked", names(&blocks)),
             tone: 2,
             stop: false,
+            in_use: false,
         })
+    }
+
+    /// Does any tab hold a camera or microphone grant? Only then is the consent store read (once a second).
+    pub fn holds_live(&self) -> bool {
+        self.grants.iter().any(|g| is_live(g.kind))
+    }
+
+    /// Windows' answer for the camera and the microphone; true when it changed.
+    pub fn set_open_now(&mut self, camera: bool, microphone: bool) -> bool {
+        let changed = self.open_now != (camera, microphone);
+        self.open_now = (camera, microphone);
+        changed
+    }
+
+    fn is_open_now(&self, kind: PermissionKind) -> bool {
+        match kind {
+            PermissionKind::Camera => self.open_now.0,
+            PermissionKind::Microphone => self.open_now.1,
+            _ => false,
+        }
     }
 
     /// The answers to give the engine (taken).
@@ -438,7 +478,7 @@ mod tests {
         assert_eq!(p.take_answers(), [(3, false)]);
         p.request("t1", 5, Microphone, A);
         assert_eq!(p.take_answers(), [(5, false)]);
-        assert_eq!(p.chip("t1").unwrap().tone, 0);
+        assert_eq!(p.chip("t1").unwrap().tone, 1);
     }
 
     #[test]
@@ -500,8 +540,19 @@ mod tests {
         let c = p.chip("t1").unwrap();
         assert_eq!(
             (c.text.as_str(), c.tone, c.stop),
-            ("Camera and microphone on", 0, true)
+            ("Camera and microphone allowed", 1, true)
         );
+        // Windows says the camera is open: the chip says in use, with the ring.
+        assert!(p.holds_live());
+        assert!(p.set_open_now(true, false));
+        assert!(!p.set_open_now(true, false));
+        let c = p.chip("t1").unwrap();
+        assert_eq!(
+            (c.text.as_str(), c.tone, c.in_use),
+            ("Camera in use", 0, true)
+        );
+        // The device is open but this tab holds no grant for it: nothing is claimed.
+        assert!(p.set_open_now(false, false));
         assert!(p.chip("t2").is_none());
         // Stop ends the camera and microphone, and the page is denied them until it leaves.
         assert!(p.stop("t1"));
