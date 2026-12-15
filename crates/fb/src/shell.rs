@@ -81,6 +81,7 @@ use crate::extensions::{DialogView, EngineOp, ExtDone, ExtJob, Extensions, Settl
 use crate::library::{
     BookmarkAct, BookmarkRow, HistoryPage, Library, Picked, StoreOp, TabHit, match_tabs, now_ms,
 };
+use crate::permissions::{ChipView, Choice, DrawerView, PERMISSIONS_TOKEN, Permissions};
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
 /// The page a new tab opens.
@@ -624,6 +625,10 @@ pub struct ShellView {
     pub downloads_open: bool,
     /// The downloads button's mark.
     pub downloads_mark: Mark,
+    /// The permission drawer (16A): the question of the tab in front.
+    pub perm_drawer: DrawerView,
+    /// The permission chip at the sidebar's foot: what the tab in front was allowed or denied.
+    pub perm_chip: Option<ChipView>,
     /// The shield button and page.
     pub shield: ShieldView,
     /// The extensions page is open.
@@ -776,6 +781,12 @@ pub struct Shell {
     web: Box<dyn WebBackend>,
     /// The downloads and their list.
     downloads: Downloads,
+    /// Site permission questions, answers and grants (look pick 16A).
+    perms: Permissions,
+    /// The question the drawer showed last and since when (an answer is taken only after `perm_guard`, so a click
+    /// aimed at the page below cannot answer it).
+    perm_shown: std::cell::Cell<Option<(u64, Instant)>>,
+    perm_guard: Duration,
     find: FindBar,
     /// The number of the last find started: an answer for an older one is dropped.
     find_seq: u64,
@@ -910,6 +921,14 @@ impl Shell {
         Self {
             web,
             downloads: Downloads::new(downloads_folder),
+            perms: Permissions::new(),
+            perm_shown: std::cell::Cell::new(None),
+            // Unit tests answer at once; a person's click waits half a second after the drawer shows a question.
+            perm_guard: if cfg!(test) {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(500)
+            },
             find: FindBar::default(),
             find_seq: 0,
             tabs: TabModel::new(),
@@ -1385,6 +1404,15 @@ impl Shell {
             },
             downloads_open: self.downloads.is_open(),
             downloads_mark: self.downloads.mark(),
+            perm_drawer: {
+                let d = self
+                    .active()
+                    .map(|t| self.perms.drawer(t))
+                    .unwrap_or_default();
+                self.note_perm_shown(d.open);
+                d
+            },
+            perm_chip: self.active().and_then(|t| self.perms.chip(t)),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
             shield: {
                 let site = self.site_page();
@@ -1585,6 +1613,7 @@ impl Shell {
                 acts.push(self.keys_to_front());
             }
         }
+        self.perms.tab_closed(id);
         if had_view {
             self.web.close(id);
         }
@@ -2529,6 +2558,7 @@ impl Shell {
         if p.failed.is_some() && !p.ready {
             let url = p.url.clone();
             let front = self.active() == Some(id);
+            self.perms.tab_closed(id);
             self.web.close(id);
             // The new view starts awake and silent: the old one's sleep and sound go with it.
             self.audio.remove(id);
@@ -3511,7 +3541,9 @@ impl Shell {
         let held = self.hold_tab.as_deref() == Some(id)
             || self.ext_tab.as_deref() == Some(id)
             || self.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id)
-            || (menu && self.menu.as_deref() == Some(id));
+            || (menu && self.menu.as_deref() == Some(id))
+            // A question or a camera, microphone, location or clipboard grant: the page stays as it is.
+            || self.perms.holds(id);
         (!page.ready && page.failed.is_none()) || page.loading || held
     }
 
@@ -3869,6 +3901,62 @@ impl Shell {
         Vec::new()
     }
 
+    // ---- site permissions (look pick 16A) ----
+
+    /// The permission answers decided so far go to the engine.
+    fn flush_perms(&mut self) {
+        for (id, allow) in self.perms.take_answers() {
+            self.web.answer_permission(id, allow);
+        }
+    }
+
+    /// The drawer's button (0 Allow once, 1 Allow always, 2 Block) for the question of the tab in front.
+    pub fn permission_choose(&mut self, button: i32) {
+        let (Some(choice), Some(tab)) =
+            (Choice::from_index(button), self.active().map(String::from))
+        else {
+            return;
+        };
+        if let Some(id) = self.perms.front_request(&tab).map(|r| r.id) {
+            // Clickjacking guard: the drawer must have shown this very question for `perm_guard`.
+            if !self.perm_guard.is_zero() {
+                match self.perm_shown.get() {
+                    Some((shown, since)) if shown == id && since.elapsed() >= self.perm_guard => {}
+                    _ => return,
+                }
+            }
+            self.perms.choose(id, choice);
+            self.flush_perms();
+        }
+    }
+
+    /// Notes which question the drawer shows now (called as the view is built): a new question starts the clock.
+    fn note_perm_shown(&self, open: bool) {
+        let front = if open {
+            self.active()
+                .and_then(|t| self.perms.front_request(t))
+                .map(|r| r.id)
+        } else {
+            None
+        };
+        match (front, self.perm_shown.get()) {
+            (None, _) => self.perm_shown.set(None),
+            (Some(id), Some((seen, _))) if seen == id => {}
+            (Some(id), _) => self.perm_shown.set(Some((id, Instant::now()))),
+        }
+    }
+
+    /// The chip's Stop: the tab in front lets go of its camera and microphone (its page is loaded again, and denied
+    /// them until it leaves the site).
+    pub fn permission_stop(&mut self) {
+        let Some(tab) = self.active().map(String::from) else {
+            return;
+        };
+        if self.perms.stop(&tab) {
+            self.web.go(&tab, Nav::Reload);
+        }
+    }
+
     // ---- history, bookmarks and the suggestions ----
 
     /// What the store is to do now (taken, so each is sent once).
@@ -3876,6 +3964,7 @@ impl Shell {
         let now = (self.clock)();
         // The downloads' ops first: they touch their own table only, so the order between the two is free.
         let mut ops = self.downloads.take_ops();
+        ops.extend(self.perms.take_ops());
         ops.extend(self.lib.take_ops(now));
         ops
     }
@@ -3890,6 +3979,17 @@ impl Shell {
 
     /// The store's answer to the question `token`. True when what the window shows changed.
     pub fn on_store(&mut self, token: u64, answer: fb_store::Answer) -> bool {
+        if token == PERMISSIONS_TOKEN {
+            match answer {
+                fb_store::Answer::Permissions(rows) => self.perms.on_loaded(Some(rows)),
+                other => {
+                    log::warn!("the saved permissions could not be read: {other:?}");
+                    self.perms.on_loaded(None);
+                }
+            }
+            self.flush_perms();
+            return true;
+        }
         if token == DOWNLOADS_TOKEN {
             match answer {
                 fb_store::Answer::Downloads(rows) => self.downloads.on_loaded(rows),
@@ -4713,6 +4813,20 @@ impl Shell {
                 self.focus_when_ready = Some(id);
                 return vec![UiAct::FocusPage];
             }
+            WebEvent::Permission {
+                tab,
+                id,
+                kind,
+                origin,
+            } => {
+                // A request of a tab that is gone is denied, never asked.
+                if self.pages.contains_key(&tab) {
+                    self.perms.request(&tab, id, kind, &origin);
+                } else {
+                    self.web.answer_permission(id, false);
+                }
+                self.flush_perms();
+            }
             WebEvent::Download {
                 tab, id, file, url, ..
             } => {
@@ -4822,6 +4936,15 @@ impl Shell {
             | WebEvent::Gone { tab, .. } => tab.clone(),
             _ => return Vec::new(),
         };
+        // The page went to another origin, or its process ended: what was asked of it, or allowed it, ends.
+        match &e {
+            WebEvent::Url { url, .. } => self
+                .perms
+                .tab_moved(&tab, fb_web::walls::origin_of(url).as_deref()),
+            WebEvent::Gone { .. } => self.perms.tab_moved(&tab, None),
+            _ => {}
+        }
+        self.flush_perms();
         let probe_tab = self.ext_tab.as_deref() == Some(tab.as_str());
         if self.pages.contains_key(&tab) {
             match &e {
@@ -6961,6 +7084,149 @@ mod tests {
         assert_eq!(s.tabs().len(), 3);
         assert_eq!(MenuItem::of_index(3), Some(MenuItem::Close));
         assert_eq!(MenuItem::of_index(6), None);
+    }
+
+    // ---- site permissions (look pick 16A) ----
+
+    const ORIGIN: &str = "http://127.0.0.1:1";
+
+    fn ask(s: &mut Shell, tab: &str, id: u64, kind: fb_web::PermissionKind) {
+        s.on_event(WebEvent::Permission {
+            tab: tab.into(),
+            id,
+            kind,
+            origin: ORIGIN.into(),
+        });
+    }
+
+    fn answered(fake: &FakeWeb) -> Vec<(u64, bool)> {
+        fake.calls()
+            .iter()
+            .filter_map(|c| match c {
+                Call::Permission(id, allow) => Some((*id, *allow)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_click_right_after_the_drawer_shows_a_question_does_not_answer_it() {
+        use fb_web::PermissionKind::Camera;
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        s.perm_guard = Duration::from_millis(500);
+        ask(&mut s, "t3", 1, Camera);
+        // Never shown yet: no answer.
+        s.permission_choose(1);
+        assert!(answered(&fake).is_empty());
+        // Shown just now: still no answer.
+        let _ = s.view();
+        s.permission_choose(1);
+        assert!(answered(&fake).is_empty());
+        // Shown long enough: the answer goes.
+        s.perm_shown
+            .set(Some((1, Instant::now() - Duration::from_secs(1))));
+        s.permission_choose(1);
+        assert_eq!(answered(&fake), [(1, true)]);
+    }
+
+    #[test]
+    fn a_permission_question_opens_the_drawer_and_the_answer_goes_to_the_engine() {
+        use fb_web::PermissionKind::Camera;
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        ask(&mut s, "t3", 1, Camera);
+        // Nothing is allowed while the person has not picked.
+        assert!(answered(&fake).is_empty());
+        let v = s.view();
+        assert!(v.perm_drawer.open);
+        assert_eq!(v.perm_drawer.site, "http://127.0.0.1:1");
+        assert_eq!(v.perm_drawer.text, "wants to use your camera.");
+        // Allow always: the engine is told, the answer is saved, the chip says it is on.
+        s.permission_choose(1);
+        assert_eq!(answered(&fake), [(1, true)]);
+        assert!(s.take_store_ops().iter().any(|o| matches!(
+            o,
+            StoreOp::Write(fb_store::Write::PutPermission(r)) if r.allow && r.kind == "camera"
+        )));
+        let v = s.view();
+        assert!(!v.perm_drawer.open);
+        let chip = v.perm_chip.unwrap();
+        assert_eq!((chip.text.as_str(), chip.stop), ("Camera on", true));
+    }
+
+    #[test]
+    fn a_saved_answer_is_used_with_no_drawer_and_nothing_before_it_is_read() {
+        use fb_web::PermissionKind::Microphone;
+        let (mut s, fake, _) = three();
+        ask(&mut s, "t3", 1, Microphone);
+        assert!(answered(&fake).is_empty());
+        s.on_store(
+            PERMISSIONS_TOKEN,
+            fb_store::Answer::Permissions(vec![fb_store::PermissionRow {
+                origin: ORIGIN.into(),
+                kind: "microphone".into(),
+                allow: false,
+            }]),
+        );
+        assert_eq!(answered(&fake), [(1, false)]);
+        ask(&mut s, "t3", 2, Microphone);
+        assert_eq!(answered(&fake), [(1, false), (2, false)]);
+        assert!(!s.view().perm_drawer.open);
+    }
+
+    #[test]
+    fn a_question_ends_with_its_tab_and_with_a_move_to_another_site() {
+        use fb_web::PermissionKind::Location;
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        ask(&mut s, "t2", 1, Location);
+        ask(&mut s, "t3", 2, Location);
+        // Only the tab in front shows its question.
+        assert!(s.view().perm_drawer.open);
+        s.close_tab("t3");
+        // The closed tab's question is gone; the tab that came to the front shows its own.
+        assert_eq!(s.active(), Some("t2"));
+        assert!(s.view().perm_drawer.open);
+        s.permission_choose(0);
+        assert_eq!(answered(&fake), [(1, true)]);
+        ask(&mut s, "t2", 3, Location);
+        assert!(s.view().perm_drawer.open);
+        // The page went to another site: the question is denied and gone, never left under the old name.
+        s.on_event(WebEvent::Url {
+            tab: "t2".into(),
+            url: "https://elsewhere.example/".into(),
+        });
+        assert!(answered(&fake).contains(&(3, false)));
+        assert!(!s.view().perm_drawer.open);
+        // A request from a tab that is gone is denied at once.
+        ask(&mut s, "t9", 7, Location);
+        assert!(answered(&fake).contains(&(7, false)));
+    }
+
+    #[test]
+    fn stop_reloads_the_page_and_a_tab_with_a_question_or_a_grant_does_not_sleep() {
+        use fb_web::PermissionKind::{Camera, Clipboard};
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        ask(&mut s, "t2", 1, Clipboard);
+        assert!(!s.can_sleep_now("t2"));
+        s.pick("t3");
+        ask(&mut s, "t3", 2, Camera);
+        s.permission_choose(0);
+        assert_eq!(answered(&fake), [(2, true)]);
+        // Allow once is not saved.
+        assert!(
+            !s.take_store_ops()
+                .iter()
+                .any(|o| matches!(o, StoreOp::Write(fb_store::Write::PutPermission(_))))
+        );
+        s.permission_stop();
+        assert!(fake.calls().contains(&Call::Go("t3".into(), Nav::Reload)));
+        assert!(s.view().perm_chip.is_none());
+        // It is denied what it was stopped from, until it leaves.
+        ask(&mut s, "t3", 3, Camera);
+        assert!(answered(&fake).contains(&(3, false)));
     }
 
     #[test]

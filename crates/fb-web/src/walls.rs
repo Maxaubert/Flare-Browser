@@ -8,9 +8,11 @@
 //!   extension's options page) only when the app sent it to that very address (the host keeps a one-shot mark
 //!   per view), or from a page of the same extension; never when a web page, a redirect or a new window did
 //!   ([`extension_tab_allowed`]).
-//! - Permissions (camera, microphone, location, notifications and the rest): denied by default
-//!   (spec section 7). Asking in the UI comes with the permission prompt in a later PR.
+//! - Permissions: denied by default (spec section 7). Four kinds (camera, microphone, location, clipboard read)
+//!   may be asked about, for a page view's http or https origin only ([`askable`]): the window decides
+//!   (`WebEvent::Permission`, `answer_permission`). Notifications and every other kind are denied here.
 
+use crate::backend::PermissionKind;
 use crate::url::{navigation_allowed, own_blob};
 
 /// May a frame of a page navigate to `url`, coming from the page at `from`? The main frame goes to a web
@@ -65,10 +67,46 @@ pub fn extension_tab_allowed(
 }
 
 /// Whether a permission request of `kind` (the WebView2 `COREWEBVIEW2_PERMISSION_KIND` number) is
-/// allowed. Every kind is denied until the UI asks the person (spec section 7).
+/// allowed with no question. None is: a kind that may be asked about goes to the window ([`askable`]).
 pub fn permission_allowed(kind: i32) -> bool {
     let _ = kind;
     false
+}
+
+/// The kind of a request the window may be asked about, from WebView2's number. Notifications, sensors, file
+/// access and the rest are never asked: they are denied.
+pub fn permission_kind(kind: i32) -> Option<PermissionKind> {
+    match kind {
+        1 => Some(PermissionKind::Microphone),
+        2 => Some(PermissionKind::Camera),
+        3 => Some(PermissionKind::Location),
+        6 => Some(PermissionKind::Clipboard),
+        _ => None,
+    }
+}
+
+/// The origin (`scheme://host[:port]`, lower case) of an http or https address, the key a permission is saved
+/// under. Any other address (about:blank, an app page, a file, an address with a user name) has none.
+pub fn origin_of(url: &str) -> Option<String> {
+    let u = url::Url::parse(url.trim()).ok()?;
+    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some()
+    {
+        return None;
+    }
+    let host = u.host_str().filter(|h| !h.is_empty())?;
+    Some(match u.port() {
+        Some(p) => format!("{}://{}:{}", u.scheme(), host.to_ascii_lowercase(), p),
+        None => format!("{}://{}", u.scheme(), host.to_ascii_lowercase()),
+    })
+}
+
+/// Whether a request of `kind` from the address `asking`, made in a page whose address is `top`, may be asked
+/// about: a kind in the list, with the same http(s) origin as the page (a frame of another site is denied, so the
+/// question never names a site the person is not looking at). Gives the kind and the origin.
+pub fn askable(kind: i32, asking: &str, top: &str) -> Option<(PermissionKind, String)> {
+    let kind = permission_kind(kind)?;
+    let origin = origin_of(asking)?;
+    (origin_of(top).as_deref() == Some(origin.as_str())).then_some((kind, origin))
 }
 
 #[cfg(test)]
@@ -188,6 +226,39 @@ mod tests {
     #[test]
     fn a_sub_frame_is_not_held_to_the_main_frame_rule() {
         assert!(nav_allowed("about:srcdoc", "https://a.example/", false));
+    }
+
+    #[test]
+    fn only_four_kinds_of_the_pages_own_http_origin_are_asked() {
+        let (a, top) = (
+            "https://Meet.Example/room?x=1",
+            "https://meet.example/other",
+        );
+        assert_eq!(
+            askable(2, a, top),
+            Some((PermissionKind::Camera, "https://meet.example".to_string()))
+        );
+        assert_eq!(askable(1, a, top).unwrap().0, PermissionKind::Microphone);
+        assert_eq!(askable(3, a, top).unwrap().0, PermissionKind::Location);
+        assert_eq!(askable(6, a, top).unwrap().0, PermissionKind::Clipboard);
+        // Notifications, sensors, unknown kinds.
+        for k in [-1, 0, 4, 5, 7, 8, 12, 99] {
+            assert_eq!(askable(k, a, top), None, "{k}");
+        }
+        // Another origin in a frame, another scheme or port, and addresses with no http origin.
+        assert_eq!(askable(2, "https://ads.example/", top), None);
+        assert_eq!(askable(2, "http://meet.example/", top), None);
+        assert_eq!(askable(2, "https://meet.example:8443/", top), None);
+        for bad in [
+            "about:blank",
+            "fb://settings",
+            "file:///c:/a.html",
+            "",
+            "https://u:p@meet.example/",
+        ] {
+            assert_eq!(askable(2, bad, bad), None, "{bad}");
+        }
+        assert_eq!(askable(2, a, "about:blank"), None);
     }
 
     #[test]

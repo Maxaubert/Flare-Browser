@@ -144,6 +144,40 @@ pub enum Nav {
     Stop,
 }
 
+/// A permission the window may be asked to grant (`WebEvent::Permission`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PermissionKind {
+    Camera,
+    Microphone,
+    Location,
+    /// Reading the clipboard's text.
+    Clipboard,
+}
+
+impl PermissionKind {
+    /// The fixed word the kind is saved and logged under.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::Microphone => "microphone",
+            Self::Location => "location",
+            Self::Clipboard => "clipboard",
+        }
+    }
+
+    /// The kind a saved word names.
+    pub fn from_word(w: &str) -> Option<Self> {
+        [
+            Self::Camera,
+            Self::Microphone,
+            Self::Location,
+            Self::Clipboard,
+        ]
+        .into_iter()
+        .find(|k| k.word() == w)
+    }
+}
+
 /// What a web view reports.
 #[derive(Clone, PartialEq, Eq)]
 pub enum WebEvent {
@@ -199,6 +233,15 @@ pub enum WebEvent {
         file: String,
         host: String,
         url: String,
+    },
+    /// A page asked for a permission the window may grant (`PermissionKind`): nothing is allowed until
+    /// `answer_permission`. `origin` is the asking origin (`scheme://host[:port]`, http or https, the page's own).
+    /// A request of another kind, from another origin or from an app page is denied by the engine and never gets here.
+    Permission {
+        tab: String,
+        id: u64,
+        kind: PermissionKind,
+        origin: String,
     },
     /// A download the window said yes to moved on: the bytes so far, the size the server gave (None: it
     /// gave none) and its state. Sent at each change of state and now and then while bytes come. A download
@@ -506,6 +549,7 @@ impl WebEvent {
             WebEvent::Url { .. } => "Url",
             WebEvent::SameDocument { .. } => "SameDocument",
             WebEvent::Download { .. } => "Download",
+            WebEvent::Permission { .. } => "Permission",
             WebEvent::DownloadProgress { .. } => "DownloadProgress",
             WebEvent::Found { .. } => "Found",
             WebEvent::Title { .. } => "Title",
@@ -719,6 +763,10 @@ pub trait WebBackend {
     /// download UI stays hidden; `WebEvent::DownloadProgress` tells how it goes), None refuses it. Unknown ids
     /// are ignored.
     fn answer_download(&mut self, id: u64, save_to: Option<PathBuf>);
+    /// The answer a `WebEvent::Permission` asked for: true allows it (for this once: the engine saves nothing),
+    /// false denies it. Unknown ids are ignored. A request whose page closed or went to another site is denied by
+    /// the engine itself.
+    fn answer_permission(&mut self, id: u64, allow: bool);
     /// Pauses, resumes or cancels a download under way. Unknown or ended ones are ignored.
     fn download_control(&mut self, id: u64, control: DownloadControl);
     /// A find in the tab's page; answered by `WebEvent::Found` (also later, as the page changes). A tab

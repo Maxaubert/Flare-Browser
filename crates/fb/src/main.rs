@@ -36,6 +36,7 @@ mod library;
 mod look;
 mod omni_window;
 mod page_look;
+mod permissions;
 mod png_image;
 mod popup_frame;
 mod quick_agent;
@@ -1002,6 +1003,15 @@ impl Ctl {
         app.set_dl_active(i32::try_from(v.downloads_mark.active).unwrap_or(i32::MAX));
         app.set_dl_fraction(v.downloads_mark.fraction.unwrap_or(-1.0));
         app.set_dl_done(v.downloads_mark.done);
+        let chip = v.perm_chip.clone().unwrap_or_default();
+        app.set_perm_open(v.perm_drawer.open);
+        app.set_perm_site(v.perm_drawer.site.as_str().into());
+        app.set_perm_letter(v.perm_drawer.letter.as_str().into());
+        app.set_perm_text(v.perm_drawer.text.as_str().into());
+        app.set_perm_more(i32::try_from(v.perm_drawer.more).unwrap_or(i32::MAX));
+        app.set_perm_chip(chip.text.as_str().into());
+        app.set_perm_tone(chip.tone);
+        app.set_perm_stop(chip.stop);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
         if self.downloads_shown == Some(d.generation()) {
@@ -4465,6 +4475,19 @@ fn wire_settings(app: &AppWindow) {
             c.hide_tip();
             let acts = c.shell.toggle_downloads();
             c.apply(acts);
+        })
+    });
+    // The permission drawer's answers and the chip's Stop (16A); the focus stays where it was.
+    app.on_perm_choose(|i| {
+        with_ctl(move |c| {
+            c.shell.permission_choose(i);
+            c.sync();
+        })
+    });
+    app.on_perm_stop_clicked(|| {
+        with_ctl(|c| {
+            c.shell.permission_stop();
+            c.sync();
         })
     });
     app.on_settings_clicked(|| {

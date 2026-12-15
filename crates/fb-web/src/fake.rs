@@ -43,6 +43,8 @@ pub enum Call {
     CloseAll,
     /// The answer to a download: its id and the file it is saved to (None: refused).
     Download(u64, Option<std::path::PathBuf>),
+    /// `answer_permission`: the request's id and whether it was allowed.
+    Permission(u64, bool),
     /// A pause, resume or cancel of a download under way.
     DownloadControl(u64, DownloadControl),
     /// A find in the tab's page.
@@ -369,6 +371,13 @@ impl WebBackend for FakeWeb {
         }
         s.calls.push(Call::CloseAll);
         s.views.clear();
+    }
+
+    fn answer_permission(&mut self, id: u64, allow: bool) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::Permission(id, allow));
     }
 
     fn answer_download(&mut self, id: u64, save_to: Option<std::path::PathBuf>) {
