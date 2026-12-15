@@ -205,6 +205,29 @@ impl LensParams {
         }
     }
 
+    /// The same glass for a screen scale `k` (device px per logical px): every length grows with it.
+    pub fn at_scale(&self, k: f32) -> Self {
+        let k = if k.is_finite() {
+            k.clamp(0.25, 8.0)
+        } else {
+            1.0
+        };
+        LensParams {
+            radius: self.radius * k,
+            bezel: self.bezel * k,
+            relief: self.relief * k,
+            base: self.base * k,
+            max_shift: self.max_shift * k,
+            blur: self.blur * k,
+            shadow: self.shadow.map(|s| Shadow {
+                blur: s.blur * k,
+                dy: s.dy * k,
+                ..s
+            }),
+            ..*self
+        }
+    }
+
     /// The same params with every number made finite and sane (a bad value must never panic a render).
     pub fn cleaned(&self) -> Self {
         let f = |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
@@ -305,6 +328,10 @@ impl LensMap {
     pub fn coverage(&self, x: u32, y: u32) -> u8 {
         self.px[(y * self.w + x) as usize].cov
     }
+    /// How close the pixel is to the edge, 0..255 (the band the pointer's spot lights).
+    pub fn edge(&self, x: u32, y: u32) -> u8 {
+        self.px[(y * self.w + x) as usize].edge
+    }
 }
 
 /// A few lens maps, newest first, and the pointer sprite.
@@ -347,7 +374,8 @@ impl LensCache {
         Some(m)
     }
 
-    fn sprite(&mut self, r: u32) -> Arc<Vec<u8>> {
+    /// The pointer's spot: a soft disc of radius `r`, (2r+1) squared bytes.
+    pub fn sprite(&mut self, r: u32) -> Arc<Vec<u8>> {
         if let Some((k, s)) = &self.sprite
             && *k == r
         {
@@ -515,11 +543,27 @@ pub fn render(
     }
     let params = &params.cleaned();
     let map = cache.map(w, h, params)?;
-    let mut src = crop(backdrop, rect);
     let sigma = params.blur;
-    if sigma >= 0.4 {
-        blur3(&mut src, w as usize, h as usize, sigma);
-    }
+    // The blur reads past the slab's edge: the crop is taken larger (by three sigma) from the real picture, so the
+    // rim blurs real content and not a copy of its own edge pixels. The middle is cut out after the blur.
+    let margin = if sigma >= 0.4 {
+        (3.0 * sigma).ceil() as u32 + 1
+    } else {
+        0
+    };
+    let src = if margin == 0 {
+        crop(backdrop, rect)
+    } else {
+        let big = Rect {
+            x: rect.x - margin as i32,
+            y: rect.y - margin as i32,
+            w: w + 2 * margin,
+            h: h + 2 * margin,
+        };
+        let mut b = crop(backdrop, big);
+        blur3(&mut b, big.w as usize, big.h as usize, sigma);
+        cut(&b, big.w as usize, margin as usize, w as usize, h as usize)
+    };
     let pad = params.pad();
     let (ow, oh) = (w + 2 * pad, h + 2 * pad);
     let mut out = vec![0u8; (ow as usize) * (oh as usize) * 4];
@@ -610,6 +654,16 @@ pub fn render(
         pad,
         pixels: out,
     })
+}
+
+/// The `w` x `h` middle of `b` (`bw` wide), `m` in from each side.
+fn cut(b: &[u8], bw: usize, m: usize, w: usize, h: usize) -> Vec<u8> {
+    let mut v = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let s = ((y + m) * bw + m) * 4;
+        v[y * w * 4..(y + 1) * w * 4].copy_from_slice(&b[s..s + w * 4]);
+    }
+    v
 }
 
 fn crop(b: &Backdrop, r: Rect) -> Vec<u8> {

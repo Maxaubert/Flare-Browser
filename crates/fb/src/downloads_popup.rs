@@ -137,6 +137,8 @@ pub struct DlPop {
     was_esc: bool,
     pub steps: u64,
     pub opened: u64,
+    /// The glass under the card (Liquid glass only, `glass_glue.rs`).
+    pub(crate) glass: crate::glass_glue::Surface,
 }
 
 impl DlPop {
@@ -163,6 +165,7 @@ impl DlPop {
             was_esc: false,
             steps: 0,
             opened: 0,
+            glass: crate::glass_glue::Surface::new(),
         }
     }
 
@@ -203,6 +206,23 @@ fn wire(w: &DownloadsPopup) {
     w.window().on_winit_window_event(|_, ev| {
         match ev {
             WindowEvent::RedrawRequested => with_ctl(Ctl::dl_popup_redraw_asked),
+            WindowEvent::CursorMoved { position, .. } => {
+                let at = Some(Some((position.x as f32, position.y as f32)));
+                with_ctl(move |c| c.glass_pointer(crate::glass_glue::Which::Downloads, at, None));
+            }
+            WindowEvent::CursorLeft { .. } => {
+                with_ctl(|c| {
+                    c.glass_pointer(crate::glass_glue::Which::Downloads, Some(None), None)
+                });
+            }
+            WindowEvent::MouseInput { state, button, .. }
+                if *button == slint::winit_030::winit::event::MouseButton::Left =>
+            {
+                let down = *state == slint::winit_030::winit::event::ElementState::Pressed;
+                with_ctl(move |c| {
+                    c.glass_pointer(crate::glass_glue::Which::Downloads, None, Some(down));
+                });
+            }
             WindowEvent::ScaleFactorChanged { .. } => {
                 slint::Timer::single_shot(Duration::ZERO, || {
                     with_ctl(|c| {
@@ -436,12 +456,14 @@ impl Ctl {
         self.dpop.motion = Motion::Still;
         self.dpop.t = if moves { 0.0 } else { 1.0 };
         self.dpop.size = (0.0, 0.0);
+        self.dpop.glass.opened();
         self.sync_dl_popup_rows();
         if mode == Mode::Toast && self.dpop.model.row_count() == 0 {
             self.dpop.mode = Mode::Closed;
             return;
         }
         self.place_dl_popup();
+        self.dl_popup_glass_ask();
         self.show_dl_popup();
         self.present_dl_popup();
         if moves {
@@ -569,10 +591,45 @@ impl Ctl {
                 );
             }
         }
+        if self.dpop.shown {
+            self.dl_popup_glass_ask();
+        }
+    }
+
+    /// The card asks for its lens (Liquid glass only): its window's pixels, over the picture of the page behind it.
+    pub(crate) fn dl_popup_glass_ask(&mut self) {
+        let (Some(w), Some(at), Some((pw, ph))) =
+            (self.dpop.window.as_ref(), self.dpop.at, self.dpop.rgn)
+        else {
+            return;
+        };
+        let scale = w.window().scale_factor();
+        self.glass_ask(
+            crate::glass_glue::Which::Downloads,
+            at,
+            (pw.max(0) as u32, ph.max(0) as u32),
+            RADIUS,
+            scale,
+        );
+    }
+
+    /// The pointer or a press changed over the card: its picture is drawn again (the spot).
+    pub(crate) fn dl_popup_redraw_for_glass(&mut self) {
+        if !self.dpop.shown || self.dpop.redraw_due || self.dpop.motion != Motion::Still {
+            return;
+        }
+        self.dpop.redraw_due = true;
+        slint::Timer::single_shot(Duration::from_millis(1), || {
+            with_ctl(|c| {
+                if c.dpop.shown {
+                    c.present_dl_popup();
+                }
+            })
+        });
     }
 
     /// The window's snapshot, faded to the look and let down as it comes in, on the picture window.
-    fn present_dl_popup(&mut self) -> bool {
+    pub(crate) fn present_dl_popup(&mut self) -> bool {
         self.dpop.redraw_due = false;
         let (Some(app), Some(w), Some(pixels), Some(at)) = (
             self.app.upgrade(),
@@ -582,11 +639,24 @@ impl Ctl {
         ) else {
             return false;
         };
-        let Ok(shot) = w.window().take_snapshot() else {
+        let glass = self.backdrop.glass;
+        let wsize = w.window().size();
+        let Some((px, pw, ph, pad)) = crate::glass_glue::picture_for(
+            w,
+            glass,
+            &mut self.dpop.glass,
+            (wsize.width, wsize.height),
+            || {
+                let shot = w.window().take_snapshot().ok()?;
+                Some((
+                    crate::quick_window::premultiplied_bgra(shot.as_bytes()),
+                    shot.width(),
+                    shot.height(),
+                ))
+            },
+        ) else {
             return false;
         };
-        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
-        let px = crate::quick_window::premultiplied_bgra(shot.as_bytes());
         let scale = app.window().scale_factor().max(0.1);
         let k = GROW_FROM + (1.0 - GROW_FROM) * self.dpop.t;
         let (nw, nh) = (
@@ -601,8 +671,18 @@ impl Ctl {
         fade(&mut px, self.dpop.t);
         let rise = (RISE * scale * (1.0 - self.dpop.t)).round() as i32;
         // Right ends stay under the button: it grows from its right edge.
-        let x = at.0 + (pw - nw);
-        fb_win::layered::put_pixels(pixels, POINT { x, y: at.1 - rise }, nw, nh, &px).is_ok()
+        let x = at.0 + pad + (pw - nw) - 2 * pad;
+        fb_win::layered::put_pixels(
+            pixels,
+            POINT {
+                x,
+                y: at.1 - pad - rise,
+            },
+            nw,
+            nh,
+            &px,
+        )
+        .is_ok()
     }
 
     fn dl_popup_redraw_asked(&mut self) {

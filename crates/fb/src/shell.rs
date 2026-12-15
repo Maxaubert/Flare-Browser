@@ -1408,6 +1408,23 @@ impl Shell {
         }
     }
 
+    /// Asks the engine for a fresh mid-size picture of the front tab, for the glass under a floating surface (look
+    /// step K2). The view and the still's phases are not touched; nothing is asked while an overlay holds the view
+    /// hidden (that still is the picture then), for a tab with no view, or while one is under way.
+    pub fn ask_front_mid(&mut self) {
+        let Some(tab) = self.active().map(str::to_string) else {
+            return;
+        };
+        if self.air.phase != Phase::Live || !self.has_view(&tab) || self.suspended.contains(&tab) {
+            return;
+        }
+        if let Some(token) = self.thumbs.ask(&tab) {
+            let tag = self.thumb_tag(&tab);
+            self.thumbs.tag(token, tag);
+            self.web.capture_still(&tab, token);
+        }
+    }
+
     /// What a tab's page is, for a picture of it: its address and the number of its navigation. A picture is shown
     /// again only for the same tag.
     fn thumb_tag(&self, tab: &str) -> String {
