@@ -521,6 +521,10 @@ impl Ctl {
         if std::mem::take(&mut self.newtab.add_done) {
             app.set_newtab_adding(false);
         }
+        // The field belongs to the new tab page: it closes when the page goes (the page is hidden, not removed).
+        if !v.newtab {
+            app.set_newtab_adding(false);
+        }
         if !app.get_newtab_adding() {
             self.newtab.add_note.clear();
         }
@@ -582,7 +586,8 @@ impl Ctl {
                 self.site_icons_gen,
                 self.newtab.prefs_gen,
             );
-            if self.newtab.tiles_key != Some(key) {
+            // Not while an address is being typed: a new list would take the field's keys away (it is made after).
+            if self.newtab.tiles_key != Some(key) && !app.get_newtab_adding() {
                 self.newtab.tiles_key = Some(key);
                 let tile = |this: &Self, url: &str, title: &str, host: &str, kind: i32| {
                     let mark = this.site_mark(url, title, MARK_LARGE);

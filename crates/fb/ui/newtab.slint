@@ -71,6 +71,14 @@ export component NewTabPage inherits Rectangle {
     // The plus tile is taking an address; a failed one says why (in red under the field).
     in-out property <bool> adding;
     in property <string> add-note;
+    // What is typed in the plus tile. It lives here, not in the tile, so a new list of tiles (an icon arrived) does
+    // not lose it.
+    in-out property <string> draft;
+    changed adding => {
+        if (!root.adding) {
+            root.draft = "";
+        }
+    }
     callback open(string);
     // The x of a tile: its address and kind.
     callback hide(string, int);
@@ -84,7 +92,8 @@ export component NewTabPage inherits Rectangle {
     out property <length> lift: 3px;
     // The x: a circle 20 px across, at the card's top right.
     out property <length> x-size: 20px;
-    property <int> max-cols: root.tiles.length > 8 ? 6 : 4;
+    // Four in a row, up to the eight most visited and the plus tile; six when there are more.
+    property <int> max-cols: root.tiles.length > 9 ? 6 : 4;
     property <int> cols: max(1, min(root.max-cols, min(root.tiles.length, Math.floor((root.width - 32px) / (root.card-w + root.gap)))));
     property <int> rows: Math.ceil(root.tiles.length / root.cols);
     property <length> grid-w: root.cols * root.card-w + (root.cols - 1) * root.gap;
@@ -169,7 +178,7 @@ export component NewTabPage inherits Rectangle {
                     height: 22px;
                     border-radius: 6px;
                     background: Theme.field;
-                    if field.text == "": Text {
+                    if root.draft == "": Text {
                         x: 6px;
                         width: parent.width - 12px;
                         height: parent.height;
@@ -180,6 +189,7 @@ export component NewTabPage inherits Rectangle {
                         vertical-alignment: center;
                     }
                     field := TextInput {
+                        text <=> root.draft;
                         x: 6px;
                         width: parent.width - 12px;
                         height: parent.height;
@@ -189,7 +199,11 @@ export component NewTabPage inherits Rectangle {
                         vertical-alignment: center;
                         single-line: true;
                         accessible-label: "Address of the site to add";
-                        init => { self.focus(); }
+                        // A new list of tiles makes the field again: the keys and the cursor (at the end) come back with it.
+                        init => {
+                            self.focus();
+                            self.set-selection-offsets(self.text.character-count, self.text.character-count);
+                        }
                         accepted => { root.add(self.text); }
                         key-pressed(e) => {
                             if (e.text == Key.Escape) {

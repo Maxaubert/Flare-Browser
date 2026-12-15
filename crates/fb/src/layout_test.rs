@@ -396,7 +396,7 @@ fn tile_origin(app: &crate::AppWindow, i: usize, n: usize) -> (f32, f32) {
     let s = app.window().scale_factor();
     let (px, py) = (app.get_page_x() as f32 / s, app.get_page_y() as f32 / s);
     let (w, h) = (app.get_page_w() as f32 / s, app.get_page_h() as f32 / s);
-    let max_cols = if n > 8 { 6 } else { 4 };
+    let max_cols = if n > 9 { 6 } else { 4 };
     let cols = ((w - 32.0) / 120.0)
         .floor()
         .min(n as f32)
@@ -497,11 +497,22 @@ fn the_tiles_hide_open_and_add() {
     click(x2 + 50.0, y2 + 40.0);
     assert!(app.get_newtab_adding(), "the plus tile opened its field");
     assert!(log.borrow().iter().all(|e| !e.starts_with("add")));
-    for ch in "example.org".chars() {
-        let text: slint::SharedString = ch.to_string().into();
-        w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        w.dispatch_event(WindowEvent::KeyReleased { text });
-    }
+    let type_text = |s: &str| {
+        for ch in s.chars() {
+            let text: slint::SharedString = ch.to_string().into();
+            w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            w.dispatch_event(WindowEvent::KeyReleased { text });
+        }
+    };
+    type_text("exam");
+    // A new list of tiles arrives while typing (an icon came): the text typed and the keys stay.
+    app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(vec![
+        tile("a.test", 0),
+        tile("b.test", 1),
+        tile("c.test", 1),
+        tile("", 2),
+    ])));
+    type_text("ple.org");
     w.dispatch_event(WindowEvent::KeyPressed {
         text: Key::Return.into(),
     });
@@ -554,4 +565,44 @@ fn the_settings_draw_with_the_wallpaper_picker() {
     app.set_newtab_art(true);
     app.set_newtab_background(5);
     save_png("settings-newtab", &app);
+}
+
+/// The default (8 sites and the plus tile) lays out four in a row, 4 + 4 + 1, and the last tile (the plus) is where
+/// the page's own rule puts it; twelve sites and the plus tile are six in a row.
+#[test]
+fn nine_tiles_are_four_in_a_row_and_thirteen_are_six() {
+    for (n, per_row, width) in [(9usize, 4usize, 900u32), (13, 6, 1300)] {
+        let app = window(0, width, 560, false, 0, false);
+        app.global::<crate::Motion>().set_reduce(true);
+        let tile = |i: usize| crate::NewTile {
+            url: format!("https://s{i}.test/").into(),
+            label: format!("s{i}.test").into(),
+            host: format!("s{i}.test").into(),
+            has_icon: false,
+            icon: Default::default(),
+            letter: "S".into(),
+            tint: slint::Color::from_rgb_u8(40, 90, 140),
+            kind: if i + 1 == n { 2 } else { 0 },
+        };
+        app.set_newtab_open(true);
+        app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(
+            (0..n).map(tile).collect::<Vec<_>>(),
+        )));
+        let (x, y) = tile_origin(&app, n - 1, n);
+        let (x0, y0) = tile_origin(&app, 0, n);
+        assert_eq!(((x - x0) / 120.0).round() as usize, (n - 1) % per_row);
+        assert_eq!(((y - y0) / 103.0).round() as usize, (n - 1) / per_row);
+        let w = app.window();
+        let position = slint::LogicalPosition::new(x + 50.0, y + 40.0);
+        let button = slint::platform::PointerEventButton::Left;
+        use slint::platform::WindowEvent;
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert!(
+            app.get_newtab_adding(),
+            "{n} tiles: the plus tile is under the click"
+        );
+        save_png(&format!("newtab-{n}-tiles"), &app);
+    }
 }
