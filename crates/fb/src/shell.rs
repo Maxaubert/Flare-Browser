@@ -1188,6 +1188,23 @@ impl Shell {
         self.focus_when_ready = Some(id);
     }
 
+    /// The restore card's Restore (look pick window.p): the saved session comes back as at a normal start, and the
+    /// blank tabs that were open under the card go. Tabs the person made another page of stay.
+    pub fn restore_over_blank(&mut self, saved: &Session, bounds: PhysRect) {
+        let before = self.tabs.ids();
+        self.restore(saved, None, bounds);
+        for id in before {
+            let blank = self.app_page_of(&id).is_none()
+                && self
+                    .pages
+                    .get(&id)
+                    .is_none_or(|p| p.url.eq_ignore_ascii_case(START_PAGE));
+            if blank {
+                self.close_tab_quiet(&id);
+            }
+        }
+    }
+
     /// Makes the view of a sleeping tab at its saved address, at the page area; `visible` shows it. The
     /// saved title stays until the page says its own. False when the tab was not asleep.
     fn wake(&mut self, id: &str, visible: bool) -> bool {
@@ -8626,6 +8643,28 @@ mod tests {
             url: "http://127.0.0.1:1/b".into(),
         });
         assert!(g(&s) > g1);
+    }
+
+    /// The restore card's two answers (look pick window.p): the start waits on one blank tab, and Restore brings the
+    /// saved tabs in and takes the blank one out.
+    #[test]
+    fn restore_over_blank_brings_the_session_back_and_drops_the_blank_tab() {
+        let (mut s, _fake, _seen) = shell();
+        s.restore(&Session::default(), None, rect(800));
+        assert_eq!(s.tabs().len(), 1);
+        assert!(s.view().newtab, "the card is drawn over the new tab page");
+        let blank = s.active().unwrap().to_string();
+        let urls = ["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"];
+        s.restore_over_blank(&saved(&urls, 1), rect(800));
+        assert_eq!(s.tabs().len(), 2);
+        assert!(s.tabs().get(&blank).is_none());
+        let v = s.view();
+        assert_eq!(v.rows[0].title, "Title 0");
+        assert_eq!(v.active, Some(1));
+        assert!(!v.newtab);
+        // The blank tab was not worth bringing back: Ctrl+Shift+T has nothing from it.
+        assert!(s.closed().is_empty());
+        assert_eq!(s.session().tabs.len(), 2);
     }
 
     #[test]

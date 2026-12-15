@@ -54,6 +54,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Ctrl+Tab switcher (look pick 9.15): `switcher_glue.rs` + `ui/switcher.slint` draw a bar of the walk (`TabModel::walk_view`) in a
   window of their own while Ctrl is held; `thumbs.rs` keeps small page pictures (stills asked in `Shell::ask_thumb` when a tab is
   left, tokens from `THUMB_IDS`, decoded off-thread, memory only). Never shown under `--e2e`.
+- Restore card after a crash (look pick window.p): `crash.rs` (`running.marker` in the profile, written at start, removed at
+  a clean quit or log-off; not used under `--e2e`), `crash_glue.rs`, `ui/crash_card.slint`. After a bad end the start opens
+  one blank tab with the card over it and saves nothing until Restore or Start fresh (copy to `session.crashed.json`).
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size

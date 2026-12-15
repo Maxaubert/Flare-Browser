@@ -21,6 +21,8 @@ mod backdrop_glue;
 mod backdrop_prefs;
 mod card_body;
 mod card_glue;
+mod crash;
+mod crash_glue;
 mod dock;
 mod downloads;
 mod downloads_popup;
@@ -655,6 +657,10 @@ struct Ctl {
     /// `session.json`, and the session last handed to it (a save happens only when it changed).
     store: Arc<SessionStore>,
     saved: Option<Session>,
+    /// The restore card's question after a bad end (`crash_glue`): nothing is saved while it waits.
+    crash: Option<crash_glue::CrashAsk>,
+    /// The run marker (`crash`), removed at a clean quit.
+    marker: Arc<crash::Marker>,
     /// `window.json`, the window's last normal bounds, and the state last handed to the store.
     window_store: Arc<WindowStateStore>,
     normal: NormalBounds,
@@ -1944,6 +1950,7 @@ impl Ctl {
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
         self.show_newtab(&app, &v);
+        self.show_crash(&app, &v);
         self.show_appearance(&app);
         self.show_window_look(&app);
         app.set_helper_actions(self.helper.actions());
@@ -2080,6 +2087,9 @@ impl Ctl {
     /// Hands the session to its store when it changed since the last save (written on a short delay).
     fn persist(&mut self) {
         if self.ending {
+            return;
+        }
+        if self.crash_pending() {
             return;
         }
         let now = self.shell.session();
@@ -2445,6 +2455,7 @@ impl Ctl {
             "quick": app.get_quick_backdrop(),
             "note": app.get_backdrop_note().to_string(),
         });
+        state["crash"] = serde_json::json!({ "open": app.get_crash_open() });
         state["newtab"] = serde_json::json!({
             "open": app.get_newtab_open(),
             "background": app.get_newtab_background(),
@@ -3361,6 +3372,7 @@ impl Ctl {
             self.ending = true;
             self.store.flush();
             self.window_store.flush();
+            self.marker.clear();
             let saved = t0.elapsed();
             // The records written so far reach the file; its thread ends and the file is closed. A quit never
             // waits on the file for long: past the limit the thread is left to finish as the process ends.
@@ -4531,6 +4543,8 @@ fn wire_settings(app: &AppWindow) {
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
     app.on_newtab_background_picked(|i| with_ctl(move |c| c.set_newtab_background(i)));
     app.on_newtab_choose(|| with_ctl(|c| c.newtab_choose()));
+    app.on_crash_restore(|| with_ctl(|c| c.crash_restore()));
+    app.on_crash_fresh(|| with_ctl(|c| c.crash_fresh()));
     app.on_newtab_open_tile(|u| {
         let url = u.to_string();
         with_ctl(move |c| c.newtab_open_tile(&url));
@@ -4882,10 +4896,20 @@ fn start(
     ));
     // The records' own thread opens `browser.db` (the window never waits on the file).
     let db = Arc::new(Db::open(profile.join(names::DB_FILE)));
-    let session_end = watch_session_end(&store, &window_store, &db);
+    let (marker, unclean) = crash::Marker::begin(profile, e2e);
+    let marker = Arc::new(marker);
+    let session_end = watch_session_end(&store, &window_store, &db, &marker);
     let saved = store.load();
     let url = args.url.as_deref().and_then(args::given_url);
-    shell.restore(&saved, url.as_deref(), page_rect(app));
+    // After a bad end the start waits on one blank tab and the card (an address given at the start skips it).
+    let crash_ask = (url.is_none() && crash::should_ask(unclean, &saved))
+        .then(|| crash_glue::CrashAsk::new(saved.clone()));
+    if crash_ask.is_some() {
+        log::info!("the last run ended badly: the restore card is up");
+        shell.restore(&Session::default(), None, page_rect(app));
+    } else {
+        shell.restore(&saved, url.as_deref(), page_rect(app));
+    }
     log::info!(
         "{} tabs restored, {} open now",
         saved.tabs.len(),
@@ -4944,6 +4968,8 @@ fn start(
         cmd_done: 0,
         store,
         saved: None,
+        crash: crash_ask,
+        marker,
         window_store,
         normal: NormalBounds::new(),
         window_saved: None,
@@ -5041,8 +5067,10 @@ fn watch_session_end(
     store: &Arc<SessionStore>,
     window_store: &Arc<WindowStateStore>,
     db: &Arc<Db>,
+    marker: &Arc<crash::Marker>,
 ) -> Option<SessionEndWatch> {
     let (store, window_store, db) = (Arc::clone(store), Arc::clone(window_store), Arc::clone(db));
+    let marker = Arc::clone(marker);
     let watch = SessionEndWatch::start(move || {
         store.flush();
         window_store.flush();
@@ -5053,6 +5081,7 @@ fn watch_session_end(
         // event's visit is the smaller cost.
         db.flush(Duration::from_secs(2));
         settings_writer::flush_within(settings_writer::CLOSE_WITHIN);
+        marker.clear();
         log::info!("the Windows session ends: saved");
     });
     match watch {
