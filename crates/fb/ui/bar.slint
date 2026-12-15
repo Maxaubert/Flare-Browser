@@ -187,6 +187,10 @@ export component WebBar inherits Rectangle {
     callback star-clicked();
     // Nothing draws past the bar's end, under the tools (a narrow window).
     clip: true;
+    // The star's pop and burst (4.9B): 0 at rest, run up to 1 when the page becomes bookmarked.
+    property <float> burst: 0;
+    animate burst { duration: Motion.d(150ms); easing: ease-out; }
+    changed starred => { root.burst = root.starred ? 1 : 0; }
     public function focus-address() { input.focus(); input.select-all(); }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
@@ -333,11 +337,26 @@ export component WebBar inherits Rectangle {
             accessible-role: button;
             accessible-label: root.starred ? "Remove the bookmark" : "Bookmark this page";
             accessible-action-default => { root.star-clicked(); }
+            // 4.9B: a bookmark pops the star (up to a third bigger, then back) and six dots fly out of it, all inside
+            // 150 ms (the mockup's 650 and 700 ms, capped).
+            for k in 6: Rectangle {
+                property <angle> a: k * 60deg;
+                property <length> r: 5px + root.burst * 6px;
+                visible: root.starred && root.burst > 0 && root.burst < 1;
+                x: parent.width / 2 + self.r * cos(self.a) - 1.25px;
+                y: parent.height / 2 + self.r * sin(self.a) - 1.25px;
+                width: 2.5px;
+                height: 2.5px;
+                border-radius: 1.25px;
+                background: Theme.accent;
+                opacity: 1 - root.burst;
+            }
             Path {
-                x: (parent.width - 13px) / 2 - self.stroke-width / 2;
-                y: (parent.height - 13px) / 2 - self.stroke-width / 2;
-                width: 13px + self.stroke-width;
-                height: 13px + self.stroke-width;
+                property <length> g: 13px * (1 + 0.3 * sin(root.burst * 180deg));
+                x: (parent.width - self.g) / 2 - self.stroke-width / 2;
+                y: (parent.height - self.g) / 2 - self.stroke-width / 2;
+                width: self.g + self.stroke-width;
+                height: self.g + self.stroke-width;
                 viewbox-width: 24;
                 viewbox-height: 24;
                 commands: Glyphs.star;
@@ -358,10 +377,26 @@ export component WebBar inherits Rectangle {
             }
         }
         // A page that loads: a thin line along the field's foot (still, no animation).
-        if root.loading: Rectangle {
+        // 4.7C: a short bar sweeps along the field's foot while the page loads (an indeterminate loop, like the
+        // terminal's loading ring; still under reduced motion).
+        if root.loading && Motion.reduce: Rectangle {
             y: parent.height - Px.hair() * 2;
             height: Px.hair() * 2;
             background: Theme.accent.with-alpha(0.6);
+        }
+        if root.loading && !Motion.reduce: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.accent.with-alpha(0.18);
+            Rectangle {
+                property <bool> go;
+                init => { self.go = true; }
+                width: parent.width * 0.35;
+                height: parent.height;
+                x: self.go ? parent.width : -self.width;
+                background: Theme.accent;
+                animate x { duration: 1350ms; easing: ease-in-out; iteration-count: -1; }
+            }
         }
     }
 }
