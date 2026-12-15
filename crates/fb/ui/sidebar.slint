@@ -404,6 +404,8 @@ component BookmarkLine inherits Rectangle {
 
 export component Sidebar inherits Rectangle {
     in property <[TabRow]> rows;
+    // The height of the draggable top. Zero when the window's top row runs across the window above the sidebar (17E).
+    in property <length> top-h: Theme.bar-height;
     in property <bool> collapsed;
     in property <bool> carrying;
     // The bookmarks section (hidden while the sidebar is collapsed).
@@ -475,7 +477,7 @@ export component Sidebar inherits Rectangle {
     VerticalLayout {
         // The top: the window moves by it.
         top := Rectangle {
-            height: Theme.bar-height;
+            height: root.top-h;
             WindowMoveArea {
                 width: parent.width;
                 height: parent.height;

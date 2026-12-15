@@ -1,0 +1,150 @@
+        // The top row. Placed by hand, not by a layout: beside the sidebar (the Classic arrangement) or across the
+        // whole window with the sidebar under it (pick 17E).
+        top-row := Rectangle {
+            x: root.row-across ? 0px : side.width;
+            y: 0px;
+            width: root.row-across ? root.width : max(0px, root.width - side.width);
+            height: Theme.bar-height;
+            background: root.card ? Theme.side : Theme.title;
+            // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
+            // audit 2026-12-06, 31): the tools move to the sidebar's top. They come
+            // back to the row only once it holds them with every pinned button the sidebar's top showed, beside
+            // the bar with all its buttons and a 120 px field (224 px), so a wider window never shows fewer
+            // pinned buttons or folds Reload (review of PR 20, 2).
+            property <int> side-pinned: min(root.ext-buttons.length,
+                max(0, Math.floor((side.width - Px.snap(16px) - tools.base-w) / Px.snap(28px))));
+            property <bool> tools-in-side: !root.row-across && side.width >= Px.snap(166px)
+                && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px)
+                    - self.side-pinned * Px.snap(28px) < 0px;
+            property <length> row-tools-w: self.tools-in-side ? 0px : tools.width;
+            // Pick 17E and 15.6A: the address is a pill centered over the page (the window less the sidebar), as wide as
+            // the room on both sides of the middle allows, and no wider than its wish: a quiet width, and the whole room
+            // while it has the keys. Short of room for a centered pill (a small window), it takes what lies between the
+            // nav and the tools.
+            property <length> nav-end: nav.x + nav.width;
+            property <length> tools-left: self.width - buttons.width - tools.width;
+            property <length> middle: (side.width + self.width) / 2;
+            property <length> half: min(self.middle - (self.nav-end + Px.snap(8px)), self.tools-left - Px.snap(8px) - self.middle);
+            property <bool> centred: self.half * 2 >= Px.snap(140px);
+            property <length> room: self.centred ? self.half * 2 : max(0px, self.tools-left - Px.snap(8px) - (self.nav-end + Px.snap(8px)));
+            property <length> wish: bar.input-has-focus ? self.room : min(self.room, max(Px.snap(220px), min(Px.snap(460px), (self.width - side.width) * 0.4)));
+            property <length> pill-w: self.wish;
+            property <length> pill-x: self.centred ? self.middle - self.pill-w / 2 : self.nav-end + Px.snap(8px) + (self.room - self.pill-w) / 2;
+            // Forward needs a field of 120 px beside the whole nav and the tools.
+            property <bool> fwd-fits: self.width - buttons.width - tools.base-w - nav.full-w - Px.snap(20px) - Px.snap(120px) >= 0px;
+            WindowMoveArea {
+                x: 0px;
+                y: 0px;
+                width: max(0px, parent.width - buttons.width - parent.row-tools-w);
+                height: parent.height;
+            }
+            nav := NavButtons {
+                x: Px.snap(6px);
+                height: parent.height;
+                visible: root.row-across;
+                can-back: root.can-back;
+                can-forward: root.can-forward;
+                loading: root.loading;
+                fwd-fits: parent.fwd-fits;
+                back => { root.back(); }
+                forward => { root.forward(); }
+                reload => { root.reload(); }
+                stop => { root.stop(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            bar := WebBar {
+                bare: root.row-across;
+                x: root.row-across ? parent.pill-x : 0px;
+                width: root.row-across ? parent.pill-w : max(0px, min(parent.width - buttons.width - parent.row-tools-w - 8px, 1100px));
+                animate x, width { duration: Motion.d(150ms); easing: ease-out; }
+                height: parent.height;
+                url: root.url;
+                loading: root.loading;
+                can-back: root.can-back;
+                can-forward: root.can-forward;
+                security: root.security;
+                can-star: root.can-star;
+                starred: root.starred;
+                typed(t) => { root.typed(t); }
+                suggest-move(d) => { root.suggest-move(d); }
+                blurred => { root.address-blurred(); }
+                star-clicked => { root.star-clicked(); }
+                back => { root.back(); }
+                forward => { root.forward(); }
+                reload => { root.reload(); }
+                stop => { root.stop(); }
+                submit(t) => { root.submit(t); }
+                escape => { root.address-escape(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            // The tools sit at the row's right end, just left of the window buttons (PR 11).
+            // Never over the sidebar's controls: in the row, the pinned buttons that do not fit beside the bar
+            // with all its buttons and a 120 px field are left out; in the sidebar's top, those that do not fit
+            // its width.
+            tools := ToolRow {
+                x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
+                max-pinned: parent.tools-in-side
+                    ? parent.side-pinned
+                    : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px)) / Px.snap(28px));
+                height: parent.height;
+                dl-active: root.dl-active;
+                dl-fraction: root.dl-fraction;
+                dl-done: root.dl-done;
+                downloads-open: root.downloads-open;
+                downloads => { root.downloads-clicked(); }
+                terminal-open: root.term-open;
+                terminal-key: root.term-key-label;
+                ext-buttons: root.ext-buttons;
+                show-downloads: root.show-downloads;
+                show-terminal: root.show-terminal;
+                tool-menu(i, x, y, w, h) => { root.tool-menu(i, x, y, w, h); }
+                ext-action(i, x, y, w, h) => { root.ext-action(i, x, y, w, h); }
+                terminal => { root.terminal-clicked(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            buttons := HorizontalLayout {
+                x: parent.width - self.width;
+                width: root.row-across ? 138px : 118px;
+                padding-right: root.row-across ? 0px : 4px;
+                spacing: 0px;
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        flat: root.row-across;
+                        flat-h: Theme.bar-height;
+                        label: "Minimize";
+                        commands: "M6 12h12";
+                        clicked => { root.minimize-clicked(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        flat: root.row-across;
+                        flat-h: Theme.bar-height;
+                        label: "Maximize";
+                        commands: "M7.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5v-9a1.5 1.5 0 0 1 1.5-1.5z";
+                        clicked => { root.maximize-clicked(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        flat: root.row-across;
+                        flat-h: Theme.bar-height;
+                        label: "Close";
+                        danger: true;
+                        commands: "M7 7l10 10M17 7L7 17";
+                        clicked => { root.close-clicked(); }
+                    }
+                }
+            }
+            // Page 5E, Quiet Pro: a hairline along the row's foot.
+            if root.window-look == 2: Rectangle {
+                y: parent.height - Px.hair();
+                width: parent.width;
+                height: Px.hair();
+                background: Theme.divider;
+            }
+        }
