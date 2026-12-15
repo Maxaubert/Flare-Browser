@@ -205,7 +205,7 @@ component LookRow inherits Rectangle {
 }
 
 // A grid of round swatches, `per` to a row (a narrow column gets fewer), `n` of them.
-component DotGrid inherits VerticalLayout {
+export component DotGrid inherits VerticalLayout {
     in property <[color]> fills;
     in property <[string]> names;
     in property <int> chosen;

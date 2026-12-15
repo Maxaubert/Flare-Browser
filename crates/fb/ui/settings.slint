@@ -24,6 +24,7 @@ export global SettingsFind {
 // What each searchable row answers to, besides its title: the words a person may type.
 export global SettingsKeys {
     out property <string> theme: "theme appearance light dark oled black cream noctua system glass liquid look mode";
+    out property <string> setup: "run setup again first run welcome wizard start over defaults";
     out property <string> sun: "switch with the sun sunrise sunset auto day night system follow windows";
     out property <string> place: "place for the sun city oslo bergen tromso stockholm copenhagen helsinki london berlin new york los angeles tokyo sydney custom location";
     out property <string> accent: "accent colour hue swatch hex own colour buttons chosen tab";
@@ -546,7 +547,7 @@ component MiniWindow inherits Rectangle {
 }
 
 // The window look: each look as a tile with its drawing.
-component WindowLookTiles inherits Rectangle {
+export component WindowLookTiles inherits Rectangle {
     in property <int> chosen;
     in property <string> note;
     in property <bool> divider;
@@ -572,8 +573,11 @@ component WindowLookTiles inherits Rectangle {
         }
         HorizontalLayout {
             spacing: 10px;
-            for name[i] in SettingsSections.window-look-labels: Rectangle {
+            for name[i] in SettingsSections.window-look-labels: tile := Rectangle {
                 width: (parent.width - 2 * 10px) / 3;
+                // The caption wraps, and a wrapped text asks a layout for one line only: so its height is worked out
+                // here from its length and the tile's width (about 5.8 px a character, 14.5 px a line).
+                property <int> cap-lines: ceil(root.captions[i].character-count / max(1, floor((self.width - 16px) / 5.8px)));
                 border-radius: 10px;
                 background: ta.has-hover ? Theme.hover : transparent;
                 border-width: root.chosen == i ? 2px : Px.hair();
@@ -595,6 +599,7 @@ component WindowLookTiles inherits Rectangle {
                         color: root.chosen == i ? Theme.text : Theme.text-soft;
                     }
                     Text {
+                        min-height: tile.cap-lines * 14.5px;
                         text: root.captions[i];
                         font-family: Theme.font-ui;
                         font-size: 11px;
@@ -706,6 +711,8 @@ export component SettingsPage inherits Rectangle {
     in property <int> appearance: 0;
     in property <string> appearance-note;
     callback appearance-picked(int);
+    // "Run setup again" (look H4).
+    callback run-setup();
     // "Switch with the sun" (under the theme row).
     in property <bool> sun-theme;
     callback sun-theme-toggled();
@@ -760,7 +767,7 @@ export component SettingsPage inherits Rectangle {
     pure function shows(sec: int, keys: string) -> bool {
         return root.query == "" ? root.section == sec : SettingsFind.hit(keys, root.query);
     }
-    property <bool> g-theme: root.shows(0, SettingsKeys.theme) || root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place);
+    property <bool> g-theme: root.shows(0, SettingsKeys.theme) || root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place) || root.shows(0, SettingsKeys.setup);
     property <bool> g-colours: root.shows(0, SettingsKeys.accent) || root.shows(0, SettingsKeys.tint) || root.shows(0, SettingsKeys.material);
     property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.motion);
     property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-sleep);
@@ -904,6 +911,16 @@ export component SettingsPage inherits Rectangle {
                     extra: root.sun-custom;
                     chosen: root.sun-place;
                     picked(i) => { root.sun-place-picked(i); }
+                }
+                if root.shows(0, SettingsKeys.setup): Row {
+                    divider: root.shows(0, SettingsKeys.theme) || root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place);
+                    tinted: root.query != "";
+                    title: "First-run setup";
+                    line: "Pick the theme, accent colour and layout again, one step at a time.";
+                    TextButton {
+                        label: "Run setup again";
+                        clicked => { root.run-setup(); }
+                    }
                 }
             }
             if root.g-colours: GroupTitle { text: root.heading("Look", "Colours"); }

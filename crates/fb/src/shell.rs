@@ -154,6 +154,8 @@ pub enum UiAct {
     FocusExtensions,
     /// The settings page takes the keys (Escape closes it; PR 24).
     FocusSettings,
+    /// The first-run setup page takes the keys (Escape skips it).
+    FocusSetup,
     /// Opens the list row's downloaded file with its app (never under the e2e). The launch worker checks that the
     /// file is there, and marks the row gone when it is not ([`Shell::download_gone`]).
     OpenFile(i64, PathBuf),
@@ -484,6 +486,8 @@ pub enum InternalPage {
     Shield,
     Extensions,
     Settings,
+    /// The first-run setup (look H4).
+    Setup,
 }
 
 impl InternalPage {
@@ -495,6 +499,7 @@ impl InternalPage {
             InternalPage::Shield => "Shield",
             InternalPage::Extensions => "Extensions",
             InternalPage::Settings => "Settings",
+            InternalPage::Setup => "Setup",
         }
     }
 
@@ -506,6 +511,7 @@ impl InternalPage {
             InternalPage::Shield => UiAct::FocusShield,
             InternalPage::Extensions => UiAct::FocusExtensions,
             InternalPage::Settings => UiAct::FocusSettings,
+            InternalPage::Setup => UiAct::FocusSetup,
         }
     }
 }
@@ -518,6 +524,8 @@ pub enum AppPage {
     Settings,
     History,
     Downloads,
+    /// The first-run setup (look H4): its own tab, opened at the first start and by Settings > Look.
+    Setup,
 }
 
 impl AppPage {
@@ -529,6 +537,7 @@ impl AppPage {
             InternalPage::Settings | InternalPage::Extensions | InternalPage::Shield => {
                 AppPage::Settings
             }
+            InternalPage::Setup => AppPage::Setup,
         }
     }
 
@@ -538,6 +547,7 @@ impl AppPage {
             AppPage::Settings => "Settings",
             AppPage::History => "History",
             AppPage::Downloads => "Downloads",
+            AppPage::Setup => "Setup",
         }
     }
 
@@ -548,14 +558,20 @@ impl AppPage {
             AppPage::Settings => "fb:settings",
             AppPage::History => "fb:history",
             AppPage::Downloads => "fb:downloads",
+            AppPage::Setup => "fb:setup",
         }
     }
 
     /// The page a saved address names, if it is one of ours.
     pub fn from_saved(url: &str) -> Option<Self> {
-        [AppPage::Settings, AppPage::History, AppPage::Downloads]
-            .into_iter()
-            .find(|p| url.eq_ignore_ascii_case(p.saved_url()))
+        [
+            AppPage::Settings,
+            AppPage::History,
+            AppPage::Downloads,
+            AppPage::Setup,
+        ]
+        .into_iter()
+        .find(|p| url.eq_ignore_ascii_case(p.saved_url()))
     }
 
     /// The sidebar row's icon (`TabRow.page`): 1 the cog, 2 the clock, 3 the download arrow.
@@ -564,6 +580,7 @@ impl AppPage {
             AppPage::Settings => 1,
             AppPage::History => 2,
             AppPage::Downloads => 3,
+            AppPage::Setup => 4,
         }
     }
 }
@@ -638,6 +655,7 @@ pub struct ShellView {
     pub extensions_open: bool,
     /// The settings page is open (PR 24).
     pub settings_open: bool,
+    pub setup_open: bool,
     /// The toolbar button whose popup is open (its entry id).
     pub ext_popup: Option<String>,
     /// The extensions' dialog over the page: an install's prompt, or a remove's question (PR 14).
@@ -861,6 +879,8 @@ pub struct Shell {
     exts: Extensions,
     /// The settings page is open over the page area (PR 24).
     settings_open: bool,
+    /// The first-run setup page is open over the page area (look H4).
+    setup_open: bool,
     /// The settings section shown last (PR 28: Settings, Extensions or Shield), where the cog and Ctrl+, open it.
     last_section: InternalPage,
     /// The Chrome Web Store, when install by store id is on (PR 11).
@@ -1004,6 +1024,7 @@ impl Shell {
             filtering: false,
             exts: Extensions::none(),
             settings_open: false,
+            setup_open: false,
             last_section: InternalPage::Settings,
             store: None,
             hold_tab: None,
@@ -1541,6 +1562,7 @@ impl Shell {
             },
             extensions_open: self.exts.is_open(),
             settings_open: self.settings_open,
+            setup_open: self.setup_open,
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
             ext_dialog: self.exts.dialog(),
             ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
@@ -2715,6 +2737,8 @@ impl Shell {
             Some(InternalPage::Extensions)
         } else if self.settings_open {
             Some(InternalPage::Settings)
+        } else if self.setup_open {
+            Some(InternalPage::Setup)
         } else {
             None
         }
@@ -2730,6 +2754,7 @@ impl Shell {
         self.shield.set_open(false);
         self.exts.set_open(false);
         self.settings_open = false;
+        self.setup_open = false;
         was
     }
 
@@ -2745,6 +2770,7 @@ impl Shell {
             InternalPage::Shield => self.shield.set_open(true),
             InternalPage::Extensions => self.exts.set_open(true),
             InternalPage::Settings => self.settings_open = true,
+            InternalPage::Setup => self.setup_open = true,
         }
         if AppPage::of(page) == AppPage::Settings {
             self.last_section = page;
@@ -2767,6 +2793,7 @@ impl Shell {
             AppPage::History => InternalPage::History,
             AppPage::Downloads => InternalPage::Downloads,
             AppPage::Settings => self.last_section,
+            AppPage::Setup => InternalPage::Setup,
         }
     }
 
@@ -2899,6 +2926,16 @@ impl Shell {
             _ => self.last_section,
         };
         self.open_page(page)
+    }
+
+    /// The first-run setup opens in its tab (the first start, and Settings > Look's "Run setup again").
+    pub fn open_setup(&mut self) -> Vec<UiAct> {
+        self.open_page(InternalPage::Setup)
+    }
+
+    /// The setup's end (Start browsing, Skip, Escape): its tab closes and the front goes back to the tab before.
+    pub fn close_setup(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Setup)
     }
 
     /// The settings page's close: its tab closes.
@@ -11170,13 +11207,35 @@ mod tests {
 
     // ---- the internal pages as tabs (Max, 2026-12-12; PR 16 made them pages of the tab before) ----
 
-    const PAGES: [InternalPage; 5] = [
+    const PAGES: [InternalPage; 6] = [
         InternalPage::History,
         InternalPage::Downloads,
         InternalPage::Shield,
         InternalPage::Extensions,
         InternalPage::Settings,
+        InternalPage::Setup,
     ];
+
+    /// Round H4: the setup page is a page tab: opening it twice is one tab, its flag shows in the view, and its end
+    /// (Start browsing, Skip) closes the tab and goes back to the tab before.
+    #[test]
+    fn the_setup_page_opens_once_as_a_tab_and_its_end_goes_back() {
+        let (mut s, _fake, seen) = with_page(InternalPage::Setup);
+        let before = s.tabs().len();
+        assert!(s.view().setup_open);
+        assert!(!s.view().settings_open);
+        let tab = s.app_tab(AppPage::Setup).unwrap().to_string();
+        assert_eq!(s.active(), Some(tab.as_str()));
+        // Again: no second tab.
+        assert_eq!(s.open_setup(), vec![UiAct::FocusSetup]);
+        assert_eq!(s.tabs().len(), before);
+        drain(&mut s, &seen);
+        let _ = s.close_setup();
+        assert!(s.app_tab(AppPage::Setup).is_none());
+        assert!(!s.view().setup_open);
+        assert_eq!(s.tabs().len(), before - 1);
+        assert_eq!(s.app_page_of(s.active().unwrap()), None);
+    }
 
     /// A shell with one tab at a page, then the internal page `page` in its tab, in front.
     fn with_page(page: InternalPage) -> (Shell, FakeWeb, Seen) {

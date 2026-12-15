@@ -174,6 +174,13 @@ impl ThemeUi {
     }
 }
 
+impl ThemeUi {
+    /// The profile's `settings.json`.
+    pub fn settings_file(&self) -> &Path {
+        &self.settings_file
+    }
+}
+
 impl Ctl {
     /// The settings page's Appearance card: the choice at `index`, applied at once (a cross-fade) and saved.
     pub(crate) fn set_appearance(&mut self, index: i32) {
