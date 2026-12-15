@@ -4511,6 +4511,7 @@ fn wire_settings(app: &AppWindow) {
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
     app.on_sun_theme_toggled(|| with_ctl(|c| c.toggle_sun_theme()));
+    app.on_sun_place_picked(|i| with_ctl(move |c| c.set_sun_place(i)));
     // The title bar's cog (PR 28): the settings tab opens on the section it had, or comes to the front (2026-12-12).
     app.on_foot_history(|| {
         with_ctl(|c| {

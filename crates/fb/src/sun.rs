@@ -24,6 +24,19 @@ impl Default for Place {
 }
 
 impl Place {
+    /// The saved place, if the value holds a valid one (`None` for no key or numbers out of range).
+    pub fn saved(v: &serde_json::Value) -> Option<Self> {
+        let n = |k: &str, lim: f64| {
+            v.get(k)
+                .and_then(serde_json::Value::as_f64)
+                .filter(|x| x.is_finite() && x.abs() <= lim)
+        };
+        Some(Self {
+            lat: n("lat", 90.0)?,
+            lon: n("lon", 180.0)?,
+        })
+    }
+
     /// A place from saved numbers; anything that is not a number in range is the default.
     pub fn from_json(v: &serde_json::Value) -> Self {
         let n = |k: &str, lim: f64| {
@@ -36,6 +49,65 @@ impl Place {
             _ => Self::default(),
         }
     }
+}
+
+/// The places the settings page offers: name, latitude, longitude. The place after these is "Custom".
+pub const CITIES: [(&str, f64, f64); 12] = [
+    ("Oslo", 59.91, 10.75),
+    ("Bergen", 60.39, 5.32),
+    ("Tromso", 69.65, 18.96),
+    ("Stockholm", 59.33, 18.07),
+    ("Copenhagen", 55.68, 12.57),
+    ("Helsinki", 60.17, 24.94),
+    ("London", 51.51, -0.13),
+    ("Berlin", 52.52, 13.40),
+    ("New York", 40.71, -74.01),
+    ("Los Angeles", 34.05, -118.24),
+    ("Tokyo", 35.68, 139.69),
+    ("Sydney", -33.87, 151.21),
+];
+
+/// The choice index of "Custom" (after the cities).
+pub const CUSTOM: usize = CITIES.len();
+
+/// Windows time zone key names and the city a first start guesses from them (an index into `CITIES`). A guess only:
+/// the person's own choice always wins.
+const ZONES: [(&str, usize); 12] = [
+    ("W. Europe Standard Time", 0),
+    ("Romance Standard Time", 4),
+    ("Central Europe Standard Time", 7),
+    ("Central European Standard Time", 7),
+    ("FLE Standard Time", 5),
+    ("GMT Standard Time", 6),
+    ("Greenwich Standard Time", 6),
+    ("Eastern Standard Time", 8),
+    ("Pacific Standard Time", 9),
+    ("Tokyo Standard Time", 10),
+    ("AUS Eastern Standard Time", 11),
+    ("E. Australia Standard Time", 11),
+];
+
+/// The city a Windows time zone name stands for, if the table has one.
+pub fn city_for_zone(zone: &str) -> Option<usize> {
+    ZONES
+        .iter()
+        .find(|(z, _)| z.eq_ignore_ascii_case(zone))
+        .map(|&(_, i)| i)
+}
+
+/// The place of city `i`, or `None` for Custom or a number out of range.
+pub fn city_place(i: usize) -> Option<Place> {
+    CITIES.get(i).map(|&(_, lat, lon)| Place { lat, lon })
+}
+
+/// The city whose name the saved `sun_place` carries, when its numbers are that city's. Anything else is Custom.
+pub fn saved_city(v: &serde_json::Value) -> usize {
+    let place = Place::from_json(v);
+    v.get("name")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|n| CITIES.iter().position(|c| c.0 == n))
+        .filter(|&i| city_place(i) == Some(place))
+        .unwrap_or(CUSTOM)
 }
 
 /// Days since 1970-01-01 to (year, day of year 1..=366).
@@ -126,6 +198,56 @@ pub fn now_unix() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cities_are_in_range_and_unique() {
+        let mut names: Vec<_> = CITIES.iter().map(|c| c.0).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), CITIES.len());
+        for (_, lat, lon) in CITIES {
+            assert!(lat.abs() <= 90.0 && lon.abs() <= 180.0);
+        }
+        assert_eq!(city_place(CUSTOM), None);
+        assert_eq!(CITIES[0].0, "Oslo");
+    }
+
+    #[test]
+    fn a_zone_name_gives_a_city_and_an_unknown_one_none() {
+        assert_eq!(city_for_zone("W. Europe Standard Time"), Some(0));
+        assert_eq!(city_for_zone("w. europe standard time"), Some(0));
+        assert_eq!(
+            CITIES[city_for_zone("Tokyo Standard Time").unwrap()].0,
+            "Tokyo"
+        );
+        assert_eq!(city_for_zone("Mars Standard Time"), None);
+        for (_, i) in ZONES {
+            assert!(i < CITIES.len());
+        }
+    }
+
+    #[test]
+    fn a_saved_place_is_a_city_only_by_name_and_numbers() {
+        let v = serde_json::json!({"lat": 59.91, "lon": 10.75, "name": "Oslo"});
+        assert_eq!(saved_city(&v), 0);
+        // Hand-edited numbers under a city's name are Custom.
+        let v = serde_json::json!({"lat": 1.0, "lon": 10.75, "name": "Oslo"});
+        assert_eq!(saved_city(&v), CUSTOM);
+        assert_eq!(
+            saved_city(&serde_json::json!({"lat": 59.91, "lon": 10.75})),
+            CUSTOM
+        );
+        assert_eq!(saved_city(&serde_json::Value::Null), CUSTOM);
+        assert_eq!(Place::saved(&serde_json::Value::Null), None);
+        assert_eq!(
+            Place::saved(&serde_json::json!({"lat": 1000, "lon": 5})),
+            None
+        );
+        assert_eq!(
+            Place::saved(&serde_json::json!({"lat": 60, "lon": 10})),
+            Some(Place::default())
+        );
+    }
+
     use super::*;
 
     const OSLO: Place = Place {

@@ -45,6 +45,7 @@ pub mod system_theme;
 pub mod test_proc;
 #[cfg(target_arch = "x86_64")]
 pub mod thread_stack;
+pub mod time_zone;
 pub mod tip_look;
 pub mod window_app_id;
 pub mod window_edge;
