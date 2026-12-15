@@ -104,6 +104,12 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   Background (Plain, Soft, Picture, Theme) is `settings.json` `new_tab` (`newtab_prefs.rs`, only a word). The picture is a copy
   (`newtab_picture.rs`: capped read, PNG/JPEG by signature, pixel cap, shrunk, kept as `<profile>\newtab\wallpaper.png`) chosen
   with `fb_win::file_dialog` on a thread; `newtab_glue.rs` is the window's side. Under `--e2e` the dialog never opens.
+  More (f2): eight backgrounds (Plain, Soft, Picture, Theme, Aurora, Stars, Waves, Dots); the four drawn ones are Rust pixels
+  (`newtab_art.rs`: pure `render(kind, w, h, step, palette)`, a thread makes the frame at the exact device size, a step every 500 ms
+  only while the page shows, a drawn one is chosen, Static is off, `Motion.reduce` is off and not `--e2e`; one still frame
+  otherwise). The settings' swatch grid and mini window (`WallpaperPicker`) show `Wallpaper` layers with thumbs made on a thread.
+  `new_tab` also holds `still`, `tiles` (4, 8, 12), `hidden` hosts (cap 100) and `added` sites (cap 12, `normalize_url`): read with
+  checks. A tile's x hides a host (an added site is removed); one TouchArea per tile reads the x from the click's place.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare). `look.rs` is the chrome `Palette` (dark today): every colour in `ui/*.slint` is a `Theme` token, set only through `crates/fb/src/look.rs` (`apply_theme`, `join` for popup windows); no literal colours in `.slint`.
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).

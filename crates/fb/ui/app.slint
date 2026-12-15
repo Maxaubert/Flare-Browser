@@ -18,7 +18,7 @@ import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { FaceLook } from "faces.slint";
 import { PermissionDrawer } from "permission.slint";
-import { NewTabPage, NewTile } from "newtab.slint";
+import { NewTabPage, NewTile, NewThumb } from "newtab.slint";
 import { CrashCard } from "crash_card.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
@@ -234,9 +234,23 @@ export component AppWindow inherits Window {
     in property <string> newtab-line;
     in property <bool> newtab-line-error;
     in property <bool> newtab-busy;
+    in property <[NewThumb]> newtab-thumbs;
+    in property <NewThumb> newtab-preview;
+    in property <bool> newtab-art;
+    in property <int> newtab-motion;
+    in property <int> newtab-count;
+    in property <int> newtab-hidden;
+    // The plus tile takes an address (the window clears it once the site is added); a failed one says why.
+    in-out property <bool> newtab-adding;
+    in property <string> newtab-add-note;
     callback newtab-open-tile(string);
+    callback newtab-hide-tile(string, int);
+    callback newtab-add-tile(string);
     callback newtab-background-picked(int);
     callback newtab-choose();
+    callback newtab-motion-picked(int);
+    callback newtab-count-picked(int);
+    callback newtab-unhide();
     in property <[HistRow]> history-rows;
     in property <bool> history-loaded;
     // The store could not answer ("": it did): the history page's search and the bookmarks say so (audit 2026-12-07,
@@ -914,7 +928,11 @@ export component AppWindow inherits Window {
                             has-picture: root.newtab-has-picture;
                             picture: root.newtab-picture;
                             tiles: root.newtab-tiles;
+                            adding <=> root.newtab-adding;
+                            add-note: root.newtab-add-note;
                             open(u) => { root.newtab-open-tile(u); }
+                            hide(u, k) => { root.newtab-hide-tile(u, k); }
+                            add(a) => { root.newtab-add-tile(a); }
                         }
                         if root.crash-open && root.newtab-open: CrashCard {
                             area-w: parent.width;
@@ -1064,8 +1082,17 @@ export component AppWindow inherits Window {
                             newtab-line: root.newtab-line;
                             newtab-line-error: root.newtab-line-error;
                             newtab-busy: root.newtab-busy;
+                            newtab-thumbs: root.newtab-thumbs;
+                            newtab-preview: root.newtab-preview;
+                            newtab-art: root.newtab-art;
+                            newtab-motion: root.newtab-motion;
+                            newtab-count: root.newtab-count;
+                            newtab-hidden: root.newtab-hidden;
                             newtab-background-picked(i) => { root.newtab-background-picked(i); }
                             newtab-choose => { root.newtab-choose(); }
+                            newtab-motion-picked(i) => { root.newtab-motion-picked(i); }
+                            newtab-count-picked(i) => { root.newtab-count-picked(i); }
+                            newtab-unhide => { root.newtab-unhide(); }
                             helper-actions: root.helper-actions;
                             helper-actions-toggled => { root.helper-actions-toggled(); }
                             helper-glow: root.helper-glow;

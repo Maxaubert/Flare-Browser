@@ -313,7 +313,7 @@ fn the_permission_drawer_and_chip_draw() {
     save_png("permission-drawer", &app);
 }
 
-/// Look picks 10.3E and 10.7A: the new tab page draws its four backgrounds and the tiles in the page area.
+/// Look picks 10.3E and 10.7A: the new tab page draws its eight backgrounds and the tiles in the page area.
 #[test]
 fn the_new_tab_page_draws_each_background_and_its_tiles() {
     let tile = |host: &str, letter: &str, r: u8| crate::NewTile {
@@ -324,6 +324,7 @@ fn the_new_tab_page_draws_each_background_and_its_tiles() {
         icon: Default::default(),
         letter: letter.into(),
         tint: slint::Color::from_rgb_u8(r, 90, 140),
+        kind: 0,
     };
     let tiles: Vec<crate::NewTile> = [
         ("example.test", "E", 40),
@@ -348,20 +349,39 @@ fn the_new_tab_page_draws_each_background_and_its_tiles() {
         };
     }
     let mut seen: Vec<Vec<u8>> = Vec::new();
-    for look in 0..4 {
+    let pal = crate::newtab_art::Palette {
+        ground: [23, 23, 23],
+        ink: [222, 218, 207],
+        accent: [254, 143, 52],
+    };
+    for look in 0..8 {
         let app = window(0, 900, 560, false, 2, false);
         app.set_newtab_open(true);
         app.set_newtab_background(look);
         app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles.clone())));
-        app.set_newtab_picture(slint::Image::from_rgba8(buf.clone()));
+        // The picture's own (2) or a drawn frame (4 to 7), at the page area's size.
+        let img = match crate::newtab_prefs::Background::from_index(look).and_then(|b| b.art()) {
+            Some(kind) => {
+                let (w, h) = (app.get_page_w() as u32, app.get_page_h() as u32);
+                let f = crate::newtab_art::render(kind, w, h, crate::newtab_art::STILL_STEP, &pal)
+                    .expect("a frame");
+                slint::Image::from_rgba8(
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        &f.pixels, f.width, f.height,
+                    ),
+                )
+            }
+            None => slint::Image::from_rgba8(buf.clone()),
+        };
+        app.set_newtab_picture(img);
         app.set_newtab_has_picture(true);
         save_png(&format!("newtab-{look}"), &app);
         let shot = app.window().take_snapshot().expect("a snapshot");
         seen.push(shot.as_bytes().to_vec());
     }
     // Each background looks its own.
-    for a in 0..4 {
-        for b in (a + 1)..4 {
+    for a in 0..8 {
+        for b in (a + 1)..8 {
             assert_ne!(seen[a], seen[b], "backgrounds {a} and {b} look alike");
         }
     }
@@ -369,4 +389,220 @@ fn the_new_tab_page_draws_each_background_and_its_tiles() {
     let app = window(0, 900, 560, false, 2, false);
     app.set_newtab_open(true);
     save_png("newtab-empty", &app);
+}
+
+/// Where tile `i` of `n` sits in the window (logical pixels): the page area's origin and the page's own layout rule.
+fn tile_origin(app: &crate::AppWindow, i: usize, n: usize) -> (f32, f32) {
+    let s = app.window().scale_factor();
+    let (px, py) = (app.get_page_x() as f32 / s, app.get_page_y() as f32 / s);
+    let (w, h) = (app.get_page_w() as f32 / s, app.get_page_h() as f32 / s);
+    let max_cols = if n > 9 { 6 } else { 4 };
+    let cols = ((w - 32.0) / 120.0)
+        .floor()
+        .min(n as f32)
+        .min(max_cols as f32)
+        .max(1.0) as usize;
+    let rows = n.div_ceil(cols);
+    let grid_w = cols as f32 * 104.0 + (cols as f32 - 1.0) * 16.0;
+    let grid_h = rows as f32 * 87.0 + (rows as f32 - 1.0) * 16.0;
+    let gx = ((w - grid_w) / 2.0).round();
+    let gy = (((h - grid_h) / 2.0 - 24.0).max(24.0)).round();
+    (
+        px + gx + (i % cols) as f32 * 120.0,
+        py + gy + (i / cols) as f32 * 103.0,
+    )
+}
+
+/// The x of a tile hides it, a click elsewhere on the tile opens it, the plus tile takes an address, Escape closes
+/// the field. (Headless: the window's own pointer and key events.)
+#[test]
+fn the_tiles_hide_open_and_add() {
+    use slint::platform::{Key, WindowEvent};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let app = window(0, 900, 560, false, 0, false);
+    app.global::<crate::Motion>().set_reduce(true);
+    let tile = |host: &str, kind: i32| crate::NewTile {
+        url: if kind == 2 {
+            "".into()
+        } else {
+            format!("https://{host}/").into()
+        },
+        label: host.into(),
+        host: host.into(),
+        has_icon: false,
+        icon: Default::default(),
+        letter: "X".into(),
+        tint: slint::Color::from_rgb_u8(40, 90, 140),
+        kind,
+    };
+    let tiles = vec![tile("a.test", 0), tile("b.test", 1), tile("", 2)];
+    app.set_newtab_open(true);
+    app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles)));
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let l = log.clone();
+    app.on_newtab_open_tile(move |u| l.borrow_mut().push(format!("open {u}")));
+    let l = log.clone();
+    app.on_newtab_hide_tile(move |u, k| l.borrow_mut().push(format!("hide {u} {k}")));
+    let l = log.clone();
+    app.on_newtab_add_tile(move |a| l.borrow_mut().push(format!("add {a}")));
+    let w = app.window();
+    let at = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+    let click = |x: f32, y: f32| {
+        let position = at(x, y);
+        let button = slint::platform::PointerEventButton::Left;
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    // The x, at the card's top right: the first tile hides.
+    let (x0, y0) = tile_origin(&app, 0, 3);
+    click(x0 + 104.0 - 16.0, y0 + 3.0 + 16.0);
+    // The tile's body: it opens.
+    click(x0 + 40.0, y0 + 50.0);
+    // An added site's x: kind 1.
+    let (x1, y1) = tile_origin(&app, 1, 3);
+    click(x1 + 104.0 - 16.0, y1 + 3.0 + 16.0);
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            "hide https://a.test/ 0".to_string(),
+            "open https://a.test/".to_string(),
+            "hide https://b.test/ 1".to_string(),
+        ]
+    );
+    // The x is drawn only while the pointer is on the tile.
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(5.0, 5.0),
+    });
+    let away = app
+        .window()
+        .take_snapshot()
+        .expect("a snapshot")
+        .as_bytes()
+        .to_vec();
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0 + 40.0, y0 + 50.0),
+    });
+    let over = app
+        .window()
+        .take_snapshot()
+        .expect("a snapshot")
+        .as_bytes()
+        .to_vec();
+    assert_ne!(away, over, "the x (and the lift) show under the pointer");
+    save_png("newtab-tile-hover", &app);
+    // The plus tile: a click opens its field (the property is the window's), Enter sends what was typed.
+    let (x2, y2) = tile_origin(&app, 2, 3);
+    click(x2 + 50.0, y2 + 40.0);
+    assert!(app.get_newtab_adding(), "the plus tile opened its field");
+    assert!(log.borrow().iter().all(|e| !e.starts_with("add")));
+    let type_text = |s: &str| {
+        for ch in s.chars() {
+            let text: slint::SharedString = ch.to_string().into();
+            w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            w.dispatch_event(WindowEvent::KeyReleased { text });
+        }
+    };
+    type_text("exam");
+    // A new list of tiles arrives while typing (an icon came): the text typed and the keys stay.
+    app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(vec![
+        tile("a.test", 0),
+        tile("b.test", 1),
+        tile("c.test", 1),
+        tile("", 2),
+    ])));
+    type_text("ple.org");
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Return.into(),
+    });
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Return.into(),
+    });
+    assert_eq!(
+        log.borrow().last().map(String::as_str),
+        Some("add example.org")
+    );
+    save_png("newtab-adding", &app);
+    // Escape closes the field.
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Escape.into(),
+    });
+    assert!(!app.get_newtab_adding(), "Escape closed the field");
+}
+
+/// The settings' wallpaper picker draws with its pictures (smoke: it must not break the settings page).
+#[test]
+fn the_settings_draw_with_the_wallpaper_picker() {
+    let app = window(0, 900, 640, false, 0, false);
+    app.global::<crate::Motion>().set_reduce(true);
+    app.set_settings_open(true);
+    let one = |c: u8| crate::NewThumb {
+        has: true,
+        img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
+            8 + c as u32,
+            6,
+        )),
+    };
+    let none = crate::NewThumb {
+        has: false,
+        img: Default::default(),
+    };
+    app.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(vec![
+        none.clone(),
+        none.clone(),
+        none.clone(),
+        none,
+        one(1),
+        one(2),
+        one(3),
+        one(4),
+    ])));
+    app.set_newtab_preview(one(5));
+    app.set_newtab_art(true);
+    app.set_newtab_background(5);
+    save_png("settings-newtab", &app);
+}
+
+/// The default (8 sites and the plus tile) lays out four in a row, 4 + 4 + 1, and the last tile (the plus) is where
+/// the page's own rule puts it; twelve sites and the plus tile are six in a row.
+#[test]
+fn nine_tiles_are_four_in_a_row_and_thirteen_are_six() {
+    for (n, per_row, width) in [(9usize, 4usize, 900u32), (13, 6, 1300)] {
+        let app = window(0, width, 560, false, 0, false);
+        app.global::<crate::Motion>().set_reduce(true);
+        let tile = |i: usize| crate::NewTile {
+            url: format!("https://s{i}.test/").into(),
+            label: format!("s{i}.test").into(),
+            host: format!("s{i}.test").into(),
+            has_icon: false,
+            icon: Default::default(),
+            letter: "S".into(),
+            tint: slint::Color::from_rgb_u8(40, 90, 140),
+            kind: if i + 1 == n { 2 } else { 0 },
+        };
+        app.set_newtab_open(true);
+        app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(
+            (0..n).map(tile).collect::<Vec<_>>(),
+        )));
+        let (x, y) = tile_origin(&app, n - 1, n);
+        let (x0, y0) = tile_origin(&app, 0, n);
+        assert_eq!(((x - x0) / 120.0).round() as usize, (n - 1) % per_row);
+        assert_eq!(((y - y0) / 103.0).round() as usize, (n - 1) / per_row);
+        let w = app.window();
+        let position = slint::LogicalPosition::new(x + 50.0, y + 40.0);
+        let button = slint::platform::PointerEventButton::Left;
+        use slint::platform::WindowEvent;
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert!(
+            app.get_newtab_adding(),
+            "{n} tiles: the plus tile is under the click"
+        );
+        save_png(&format!("newtab-{n}-tiles"), &app);
+    }
 }

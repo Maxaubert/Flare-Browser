@@ -79,11 +79,53 @@ mod tests {
             ("settings", ""),
             ("settings-find", "ai"),
             ("settings-none", "zzz"),
+            ("settings-newtab", "new tab"),
         ] {
             let s = crate::SettingsDemo::new().expect("settings window");
             s.global::<crate::SettingsFind>()
                 .on_hit(|t, q| crate::settings_find::hit(&t, &q));
             s.set_find(find.into());
+            if name == "settings-newtab" {
+                // The wallpaper picker with the pictures the app makes, Aurora chosen.
+                let pal = crate::newtab_art::Palette {
+                    ground: [23, 23, 23],
+                    ink: [222, 218, 207],
+                    accent: [254, 143, 52],
+                };
+                let thumb = |k: Option<crate::newtab_art::Kind>, w: u32, h: u32| match k {
+                    Some(k) => {
+                        let f = crate::newtab_art::render(k, w, h, 16, &pal).expect("a frame");
+                        crate::NewThumb {
+                            has: true,
+                            img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+                                slint::Rgba8Pixel,
+                            >::clone_from_slice(
+                                &f.pixels, f.width, f.height
+                            )),
+                        }
+                    }
+                    None => crate::NewThumb {
+                        has: false,
+                        img: Default::default(),
+                    },
+                };
+                use crate::newtab_art::Kind::*;
+                let list = vec![
+                    thumb(None, 1, 1),
+                    thumb(None, 1, 1),
+                    thumb(None, 1, 1),
+                    thumb(None, 1, 1),
+                    thumb(Some(Aurora), 176, 52),
+                    thumb(Some(Stars), 176, 52),
+                    thumb(Some(Waves), 176, 52),
+                    thumb(Some(Dots), 176, 52),
+                ];
+                s.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(list)));
+                s.set_newtab_preview(thumb(Some(Aurora), 192, 130));
+                s.set_newtab_art(true);
+                s.set_newtab_background(4);
+                s.set_newtab_hidden(2);
+            }
             size(s.window(), 760, 640);
             s.show().expect("shown");
             assert!(save(name, s.window()) > 1000);
