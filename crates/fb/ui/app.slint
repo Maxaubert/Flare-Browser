@@ -30,7 +30,7 @@ export { CardWindow, CardRow, CardCell, CardOption, CardBlock } from "card.slint
 export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
-export { SettingsFind } from "settings.slint";
+export { SettingsFind, SettingsSections } from "settings.slint";
 export { Appear, ThemeSwatch } from "appearance.slint";
 export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
@@ -306,13 +306,12 @@ export component AppWindow inherits Window {
     in property <bool> settings-open;
     in property <bool> helper-actions: true;
     in property <bool> helper-glow: true;
-    // The settings page's sections (PR 28): the extensions and shield pages are two of them, so it shows while any of
-    // the three is open. `settings-sub` is the settings page's own section (0 General, 1 Terminal, 2 Toolbar since
-    // PR 30); in the list Toolbar is the fifth (4), after the two pages.
+    // The settings page's sections (PR 28; ten since look round H3, named in `settings_nav.rs`): Extensions and Privacy
+    // and Shield are the pages that had their own buttons, so the frame shows while any of the three is open.
+    // `settings-sub` is the settings page's own section (the list's number).
     in-out property <int> settings-sub: 0;
     out property <bool> settings-any: root.settings-open || root.shield-open || root.extensions-open;
-    out property <int> settings-current: root.shield-open ? 3 : root.extensions-open ? 2
-        : root.settings-sub == 2 ? 4 : root.settings-sub;
+    out property <int> settings-current: root.shield-open ? 5 : root.extensions-open ? 6 : root.settings-sub;
     // The section list along the top when the page area is narrow, else a column at its left.
     out property <bool> settings-across: page.width < SettingsSections.across-below
         || page.height < SettingsSections.column-min-h;
@@ -371,7 +370,7 @@ export component AppWindow inherits Window {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
-    // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the sidebar's
+    // A section picked in the list (`settings_nav.rs`), and the sidebar's
     // Settings row.
     callback settings-section(int);
     callback settings-clicked();
@@ -379,6 +378,11 @@ export component AppWindow inherits Window {
     callback foot-history();
     callback foot-downloads();
     // The terminal key's Change button (window coordinates), for the e2e.
+    in-out property <length> settings-scroll-y <=> settings.scroll-y;
+    in-out property <string> settings-query <=> settings.query;
+    in-out property <bool> settings-place-open <=> settings.place-open;
+    in-out property <bool> settings-agent-open <=> settings.agent-open;
+    out property <length> settings-content-h: settings.content-h;
     out property <length> key-change-x: settings.change-x;
     out property <length> key-change-y: settings.change-y;
     out property <length> key-change-w: settings.change-w;

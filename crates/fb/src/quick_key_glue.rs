@@ -274,7 +274,7 @@ impl Ctl {
     /// Shows the key on the settings page (and in the Backgrounds card's line). The wait and the line go when the
     /// page or its Terminal section goes, as the terminal key's do.
     pub(crate) fn show_quick_key(&mut self, app: &AppWindow, settings_open: bool) {
-        if !(settings_open && app.get_settings_sub() == 1) {
+        if !crate::settings_nav::keys_shown(settings_open, app.get_settings_sub()) {
             self.quick_keys.recording = false;
             self.quick_keys.key_note = None;
         } else if let Some(note) = self.quick_keys.refused_note.take() {

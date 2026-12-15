@@ -4,6 +4,7 @@
 // palettes), the rest from `Theme`.
 import { Theme, Px, Motion } from "theme.slint";
 import { Segmented, Slider, FloatField } from "controls.slint";
+import { TextButton } from "page.slint";
 
 // One theme's preview: the ground, the sidebar, the ink and the accent it draws with.
 export struct ThemeSwatch {
@@ -172,169 +173,158 @@ component ThemeTile inherits Rectangle {
     }
 }
 
-export component AppearancePicker inherits Rectangle {
+// The rows of the Look section (look round H3). Each is a plain layout (no fixed places for text), so a longer line
+// wraps and a narrow column gives fewer columns, never an overlap. They share a frame: a hairline on top when
+// `divider`, a faint tint when a search matches (`tinted`), and the head (title and one line) above the control.
+component LookRow inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    in property <bool> divider;
+    in property <bool> tinted;
+    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
+    if root.divider: Rectangle {
+        x: 16px;
+        y: 0px;
+        width: parent.width - 16px;
+        height: Px.hair();
+        background: Theme.divider;
+    }
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        SectionHead {
+            title: root.title;
+            line: root.line;
+            line-error: root.line-error;
+        }
+        @children
+    }
+}
+
+// A grid of round swatches, `per` to a row (a narrow column gets fewer), `n` of them.
+component DotGrid inherits VerticalLayout {
+    in property <[color]> fills;
+    in property <[string]> names;
+    in property <int> chosen;
+    in property <bool> first-empty;
+    callback picked(int);
+    property <int> per: max(1, min(root.fills.length, floor((root.width + 6px) / 34px)));
+    property <int> rows: ceil(root.fills.length / root.per);
+    spacing: 6px;
+    for r in root.rows: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        for c in root.per: Rectangle {
+            property <int> k: r * root.per + c;
+            width: 28px;
+            height: 28px;
+            if self.k < root.fills.length: Dot {
+                fill: root.fills[parent.k];
+                empty: root.first-empty && parent.k == 0;
+                label: root.names[parent.k];
+                on: root.chosen == parent.k;
+                clicked => { root.picked(parent.k); }
+            }
+        }
+    }
+}
+
+// The theme: a grid of small previews, four to a row, two on a narrow column.
+export component ThemeTiles inherits LookRow {
     // The theme in force (an index into the grid) and a failed save, in red.
     in property <int> chosen;
     in property <string> note;
     callback picked(int);
-    // Columns by width: four, or two on a narrow page.
-    property <int> cols: root.width >= 400px ? 4 : 2;
-    property <length> gap: 8px;
-    property <length> pad-x: 16px;
-    property <length> tile-w: (root.width - 2 * root.pad-x - (root.cols - 1) * root.gap) / root.cols;
+    title: "Theme";
+    line: root.note != "" ? root.note : Appear.theme-line;
+    line-error: root.note != "";
+    property <int> cols: root.width >= 480px ? 4 : 2;
     property <int> rows: Appear.themes.length > 0 ? ceil(Appear.themes.length / root.cols) : 1;
-    property <length> grid-h: root.rows * 82px + (root.rows - 1) * root.gap;
-    property <length> head-h: 48px;
-    property <length> line-h: 1px;
-    // Row heights, top to bottom.
-    property <length> theme-h: 14px + root.head-h + 6px + root.grid-h + 14px;
-    property <length> accent-h: 14px + root.head-h + 8px + 28px + 8px + 42px + 14px;
-    property <length> tint-h: 14px + root.head-h + 8px + 28px + 4px + 40px + 14px;
-    property <length> mat-h: 14px + root.head-h + 8px + 40px + 14px;
-    min-height: root.theme-h + root.accent-h + root.tint-h + root.mat-h;
-    preferred-height: root.theme-h + root.accent-h + root.tint-h + root.mat-h;
-
-    // ---- Theme ----
-    SectionHead {
-        x: root.pad-x;
-        y: 14px;
-        width: parent.width - 2 * root.pad-x;
-        title: "Theme";
-        line: root.note != "" ? root.note : Appear.theme-line;
-        line-error: root.note != "";
-    }
-    for t[i] in Appear.themes: ThemeTile {
-        x: root.pad-x + mod(i, root.cols) * (root.tile-w + root.gap);
-        y: 14px + root.head-h + 6px + floor(i / root.cols) * (82px + root.gap);
-        width: root.tile-w;
-        s: t;
-        on: root.chosen == i;
-        clicked => { root.picked(i); }
-    }
-
-    // ---- Accent colour ----
-    Rectangle {
-        y: root.theme-h;
-        height: root.accent-h;
-        width: parent.width;
-        Rectangle {
-            x: root.pad-x;
-            y: 0px;
-            width: parent.width - root.pad-x;
-            height: Px.hair();
-            background: Theme.divider;
-        }
-        SectionHead {
-            x: root.pad-x;
-            y: 14px;
-            width: parent.width - 2 * root.pad-x;
-            title: "Accent colour";
-            line: Appear.accent-note != "" ? Appear.accent-note : "The colour of the chosen tab, buttons and switches. The text on it turns dark or light by itself.";
-            line-error: Appear.accent-note != "";
-        }
-        for c[i] in Appear.accents: Dot {
-            x: root.pad-x + i * 34px;
-            y: 14px + root.head-h + 8px;
-            fill: c;
-            label: Appear.accent-names[i];
-            on: Appear.accent-pick == i;
-            clicked => { Appear.accent-picked(i); }
-        }
-        if Appear.accent-set: Rectangle {
-            x: root.pad-x + 10 * 34px + 8px;
-            y: 14px + root.head-h + 8px;
-            width: 92px;
-            height: 28px;
-            border-radius: 14px;
-            background: rs.has-hover ? Theme.hover-hi : Theme.hover;
-            accessible-role: button;
-            accessible-label: "Use the theme's own accent";
-            accessible-action-default => { Appear.accent-reset(); }
-            Text {
-                text: "Theme's own";
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: Theme.text-soft;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            rs := TouchArea {
-                clicked => { Appear.accent-reset(); }
+    VerticalLayout {
+        spacing: 8px;
+        for r in root.rows: HorizontalLayout {
+            spacing: 8px;
+            for c in root.cols: Rectangle {
+                property <int> k: r * root.cols + c;
+                height: 82px;
+                if self.k < Appear.themes.length: ThemeTile {
+                    width: parent.width;
+                    s: Appear.themes[parent.k];
+                    on: root.chosen == parent.k;
+                    clicked => { root.picked(parent.k); }
+                }
             }
         }
+    }
+}
+
+// The accent colour: ten swatches, the theme's own, and a field for a typed colour.
+export component AccentRow inherits LookRow {
+    title: "Accent colour";
+    line: Appear.accent-note != "" ? Appear.accent-note : "The colour of the chosen tab, buttons and switches. The text on it turns dark or light by itself.";
+    line-error: Appear.accent-note != "";
+    DotGrid {
+        fills: Appear.accents;
+        names: Appear.accent-names;
+        chosen: Appear.accent-pick;
+        picked(i) => { Appear.accent-picked(i); }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
         FloatField {
-            x: root.pad-x;
-            y: 14px + root.head-h + 8px + 28px + 8px;
-            width: min(240px, parent.width - 2 * root.pad-x);
+            width: 220px;
             placeholder: "Own colour, like #3d8bfd";
             text <=> Appear.accent-hex;
             edited(t) => { Appear.accent-hex-edited(t); }
             accepted(t) => { Appear.accent-hex-edited(t); }
         }
+        if Appear.accent-set: VerticalLayout {
+            alignment: center;
+            TextButton {
+                kind: 2;
+                label: "Use the theme's own";
+                clicked => { Appear.accent-reset(); }
+            }
+        }
     }
+}
 
-    // ---- Background tint ----
-    Rectangle {
-        y: root.theme-h + root.accent-h;
-        height: root.tint-h;
-        width: parent.width;
-        Rectangle {
-            x: root.pad-x;
-            y: 0px;
-            width: parent.width - root.pad-x;
-            height: Px.hair();
-            background: Theme.divider;
-        }
-        SectionHead {
-            x: root.pad-x;
-            y: 14px;
-            width: parent.width - 2 * root.pad-x;
-            title: "Background colour";
-            line: "Leans the ground and the sidebar toward a hue. The page area follows it.";
-        }
-        for c[i] in Appear.tints: Dot {
-            x: root.pad-x + i * 34px;
-            y: 14px + root.head-h + 8px;
-            fill: c;
-            empty: i == 0;
-            label: Appear.tint-names[i];
-            on: Appear.tint == i;
-            clicked => { Appear.tint-picked(i); }
-        }
+// The background colour: a hue to lean the ground toward (None first) and how strongly.
+export component TintRow inherits LookRow {
+    title: "Background colour";
+    line: "Leans the ground and the sidebar toward a hue. The page area follows it.";
+    DotGrid {
+        fills: Appear.tints;
+        names: Appear.tint-names;
+        chosen: Appear.tint;
+        first-empty: true;
+        picked(i) => { Appear.tint-picked(i); }
+    }
+    HorizontalLayout {
+        alignment: start;
         Slider {
-            x: root.pad-x - 20px;
-            y: 14px + root.head-h + 8px + 28px + 4px;
-            width: min(300px, parent.width - 2 * root.pad-x) + 40px;
+            width: 300px;
             label: "Background colour strength";
             enabled: Appear.tint != 0;
             value: Appear.tint-strength;
             edited(v) => { Appear.tint-strength-edited(v); }
         }
     }
+}
 
-    // ---- Window material ----
-    Rectangle {
-        y: root.theme-h + root.accent-h + root.tint-h;
-        height: root.mat-h;
-        width: parent.width;
-        Rectangle {
-            x: root.pad-x;
-            y: 0px;
-            width: parent.width - root.pad-x;
-            height: Px.hair();
-            background: Theme.divider;
-        }
-        SectionHead {
-            x: root.pad-x;
-            y: 14px;
-            width: parent.width - 2 * root.pad-x;
-            title: "Window material";
-            line: Appear.material-note != "" ? Appear.material-note : "Solid is a plain ground. Glass tint makes the sidebar and top row faint tints of the ink.";
-        }
+// The window material: Solid, Mica (experimental) or Glass tint.
+export component MaterialRow inherits LookRow {
+    title: "Window material";
+    line: Appear.material-note != "" ? Appear.material-note : "Solid is a plain ground. Glass tint makes the sidebar and top row faint tints of the ink. Mica shows your wallpaper through the window (Windows 11).";
+    line-error: Appear.material-note != "";
+    HorizontalLayout {
+        alignment: start;
         Segmented {
-            x: root.pad-x;
-            y: 14px + root.head-h + 8px;
-            width: min(420px, parent.width - 2 * root.pad-x);
+            width: 400px;
             labels: Appear.material-labels;
             chosen: Appear.material;
             picked(i) => { Appear.material-picked(i); }

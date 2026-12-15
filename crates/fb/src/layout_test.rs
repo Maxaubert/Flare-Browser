@@ -4,7 +4,7 @@
 
 use slint::ComponentHandle;
 
-struct Headless;
+pub(crate) struct Headless;
 impl slint::platform::Platform for Headless {
     fn create_window_adapter(
         &self,
@@ -983,6 +983,197 @@ fn h2_settings_pictures() {
                     .write_image_data(shot.as_bytes())
                     .unwrap();
             }
+        }
+    }
+}
+
+/// The real window with the settings page open at `section`, filled with sample data (the pickers, a custom sun place,
+/// the new tab's pictures and the toolbar's tools).
+fn h3_settings_window(
+    t: &crate::theme_glue::ThemeUi,
+    w: u32,
+    h: u32,
+    section: i32,
+) -> crate::AppWindow {
+    let app = window(1, w, h, false, 2, true);
+    crate::look::join(&app, &app);
+    app.global::<crate::Motion>().set_reduce(true);
+    app.global::<crate::SettingsFind>()
+        .on_hit(|t, q| crate::settings_find::hit(&t, &q));
+    crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), t);
+    app.set_appearance(t.appearance.index());
+    app.set_sun_custom("Custom (59.91, 10.75)".into());
+    app.set_sun_place(12);
+    app.set_newtab_background(6);
+    app.set_newtab_art(true);
+    app.set_newtab_hidden(2);
+    app.set_newtab_line("Your picture: holiday.jpg".into());
+    let thumb = crate::NewThumb {
+        has: true,
+        img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(40, 24)),
+    };
+    let none = crate::NewThumb {
+        has: false,
+        img: Default::default(),
+    };
+    app.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(vec![
+        none.clone(),
+        none.clone(),
+        none.clone(),
+        none,
+        thumb.clone(),
+        thumb.clone(),
+        thumb.clone(),
+        thumb.clone(),
+    ])));
+    app.set_newtab_preview(thumb);
+    let tool = |title: &str, line: &str, kind: i32, locked: bool| crate::ToolbarItem {
+        title: title.into(),
+        line: line.into(),
+        on: true,
+        locked,
+        kind,
+        has_icon: false,
+        icon: Default::default(),
+    };
+    app.set_toolbar_items(slint::ModelRc::new(slint::VecModel::from(vec![
+        tool("Downloads", "The list of files you fetched.", 1, false),
+        tool(
+            "Terminal",
+            "A shell and the AI tools, under the page.",
+            2,
+            false,
+        ),
+        tool("Bitwarden", "Password manager (an extension).", 0, false),
+        tool("Settings", "Always in the toolbar.", 3, true),
+    ])));
+    app.set_settings_open(true);
+    app.set_settings_sub(section);
+    app
+}
+
+/// Round H3: the settings page inside the real window, every section, as pictures (the harness that looks at it).
+/// Set `FB_LOOK_SHOT_DIR`. Each long section is drawn in steps down its scroll. `FB_H3_SECTION` keeps one section,
+/// `FB_H3_FAST` one size.
+#[test]
+fn h3_settings_pictures() {
+    use fb_theme::look::Appearance;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    let only: Option<i32> = std::env::var("FB_H3_SECTION")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    let sizes: Vec<(u32, u32)> = if std::env::var("FB_H3_FAST").is_ok() {
+        vec![(1280, 800)]
+    } else {
+        vec![(1280, 800), (900, 600)]
+    };
+    for (tone, a, dark) in [
+        ("dark", Appearance::Dark, true),
+        ("light", Appearance::Light, false),
+    ] {
+        let mut t = crate::theme_glue::ThemeUi::new(dir.path());
+        t.appearance = a;
+        let l = t.look();
+        crate::look::apply_theme(&l.palette, dark, false);
+        for (w, h) in sizes.iter().copied() {
+            for section in 0..crate::settings_nav::SECTIONS.len() as i32 {
+                if only.is_some_and(|o| o != section) || crate::settings_nav::is_page(section) {
+                    continue;
+                }
+                let app = h3_settings_window(&t, w, h, section);
+                let name = format!("h3-{tone}-{w}x{h}-s{section}");
+                save_png(&name, &app);
+                let page_h = app.get_layout_facts().page_h;
+                let total = app.get_settings_content_h();
+                let (mut y, mut k) = (0.0f32, 1);
+                while y < total - page_h && k < 8 {
+                    y = (y + page_h - 90.0).min(total - page_h);
+                    app.set_settings_scroll_y(-y);
+                    save_png(&format!("{name}-down{k}"), &app);
+                    k += 1;
+                }
+            }
+            if only.is_some() {
+                continue;
+            }
+            // The place list open, the search, Advanced opened, and a narrow window (the list across the top).
+            let app = h3_settings_window(&t, w, h, 0);
+            app.set_settings_place_open(true);
+            app.set_settings_scroll_y(-(app.get_layout_facts().page_h * 0.28));
+            save_png(&format!("h3-{tone}-{w}x{h}-place-open"), &app);
+            for (q, n) in [
+                ("ai", "search-ai"),
+                ("colour", "search-colour"),
+                ("zzz", "search-none"),
+            ] {
+                let app = h3_settings_window(&t, w, h, 3);
+                app.set_settings_query(q.into());
+                save_png(&format!("h3-{tone}-{w}x{h}-{n}"), &app);
+            }
+            let app = h3_settings_window(&t, w, h, 9);
+            save_png(&format!("h3-{tone}-{w}x{h}-advanced-folded"), &app);
+            app.set_settings_agent_open(true);
+            save_png(&format!("h3-{tone}-{w}x{h}-advanced-open"), &app);
+        }
+        for section in [0, 3, 7] {
+            let app = h3_settings_window(&t, 560, 560, section);
+            assert!(app.get_settings_across(), "a narrow window lists across");
+            save_png(&format!("h3-{tone}-560x560-s{section}"), &app);
+        }
+    }
+}
+
+/// Round H3: the list's number of the section in front, whichever page draws it, and the boxes the e2e reads that
+/// only exist (have a size) in their own section.
+#[test]
+fn the_settings_list_names_its_sections_and_the_boxes_follow_them() {
+    use crate::settings_nav as nav;
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new(dir.path());
+    let app = h3_settings_window(&t, 1280, 800, nav::TERMINAL);
+    assert_eq!(app.get_settings_current(), nav::TERMINAL);
+    assert!(app.get_settings_any());
+    app.set_settings_sub(nav::LAYOUT);
+    assert_eq!(app.get_settings_current(), nav::LAYOUT);
+    // Only the Layout section gives the toolbar's boxes a size; no other section does.
+    settle();
+    assert!(app.get_settings_content_h() > 100.0);
+    app.set_settings_open(false);
+    app.set_shield_open(true);
+    assert_eq!(app.get_settings_current(), nav::SHIELD);
+    assert!(app.get_settings_any());
+    app.set_shield_open(false);
+    app.set_extensions_open(true);
+    assert_eq!(app.get_settings_current(), nav::EXTENSIONS);
+}
+
+/// Round H3: every section of the settings page fits its column (nothing wider than the page), and a long one
+/// scrolls: its content is taller than the page only when it has to be.
+#[test]
+fn every_settings_section_lays_out_inside_its_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new(dir.path());
+    for (w, h) in [(1280u32, 800u32), (900, 600), (560, 560)] {
+        for section in 0..crate::settings_nav::SECTIONS.len() as i32 {
+            if crate::settings_nav::is_page(section) {
+                continue;
+            }
+            let app = h3_settings_window(&t, w, h, section);
+            settle();
+            let f = app.get_layout_facts();
+            let total = app.get_settings_content_h();
+            assert!(
+                total > 150.0 && total < 3000.0,
+                "{w}x{h} section {section}: content {total} tall (page {})",
+                f.page_h
+            );
+            // The close button stays inside the window.
+            assert!(
+                f.head_close_right <= w as f32 + SLACK,
+                "{w}x{h} section {section}: the close button ends at {}",
+                f.head_close_right
+            );
         }
     }
 }

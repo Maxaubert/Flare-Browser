@@ -376,11 +376,16 @@ export component WallpaperPicker inherits Rectangle {
     callback picked(int);
     out property <[string]> names: ["Plain", "Soft", "Picture", "Theme", "Aurora", "Stars", "Waves", "Dots"];
     property <length> gap: 8px;
-    property <length> sw-w: (root.width - 3 * root.gap) / 4;
-    property <length> sw-h: 46px;
-    property <length> mini-w: min(root.width, 264px);
+    // A wide column puts the mini window at the left and the swatches (four to a row) beside it, so the picker stays
+    // short; a narrow one stacks them.
+    property <bool> side: root.width >= 520px;
+    property <length> mini-w: root.side ? 200px : min(root.width, 220px);
     property <length> mini-h: root.mini-w * 0.58;
-    height: root.mini-h + 14px + 2 * root.sw-h + root.gap;
+    property <length> sw-x: root.side ? root.mini-w + 16px : 0px;
+    property <length> sw-y: root.side ? 0px : root.mini-h + 12px;
+    property <length> sw-w: min(96px, (root.width - root.sw-x - 3 * root.gap) / 4);
+    property <length> sw-h: root.side ? (root.mini-h - root.gap) / 2 : 40px;
+    height: root.side ? root.mini-h : root.mini-h + 12px + 2 * root.sw-h + root.gap;
     // The mini window.
     Rectangle {
         x: 0px;
@@ -466,8 +471,8 @@ export component WallpaperPicker inherits Rectangle {
     }
     // The swatches: two rows of four.
     for name[i] in root.names: Rectangle {
-        x: Math.mod(i, 4) * (root.sw-w + root.gap);
-        y: root.mini-h + 14px + Math.floor(i / 4) * (root.sw-h + root.gap);
+        x: root.sw-x + Math.mod(i, 4) * (root.sw-w + root.gap);
+        y: root.sw-y + Math.floor(i / 4) * (root.sw-h + root.gap);
         width: root.sw-w;
         height: root.sw-h;
         accessible-role: radio-button;

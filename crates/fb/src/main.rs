@@ -70,6 +70,7 @@ mod look_demo;
 mod rc_text;
 mod settings_file;
 mod settings_find;
+mod settings_nav;
 mod settings_writer;
 mod shell;
 mod shield;
@@ -1088,12 +1089,15 @@ impl Ctl {
     /// of PR 28, 10: "X opens and hides the terminal." stayed for the whole session). The command field is filled
     /// only while it is not being typed in (the saved text is trimmed, which would eat a space as it is typed).
     fn show_term_prefs(&mut self, app: &AppWindow, settings_open: bool) {
-        if !(settings_open && app.get_settings_sub() == 1) {
+        let sub = app.get_settings_sub();
+        if !settings_nav::keys_shown(settings_open, sub) {
             self.term.recording = false;
             self.term.key_note = None;
-            self.term.start_note = None;
         } else if let Some(note) = self.term.refused_note.take() {
             self.term.key_note = Some((note, true));
+        }
+        if !settings_nav::start_shown(settings_open, sub) {
+            self.term.start_note = None;
         }
         let p = &self.term.prefs;
         app.set_term_key_label(p.key_label().into());
@@ -1764,16 +1768,16 @@ impl Ctl {
         );
     }
 
-    /// A section of the settings page's list (PR 28): 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar
-    /// (PR 30). General, Terminal and Toolbar are the settings page's own; Extensions and Ad blocking are the pages
-    /// that had their own buttons, shown in the same frame.
+    /// A section of the settings page's list (PR 28, renumbered in look round H3: `settings_nav`). Privacy and Shield
+    /// and Extensions are the pages that had their own buttons, shown in the same frame; the rest are the settings
+    /// page's own.
     pub(crate) fn settings_section(&mut self, i: i32) {
         let page = match i {
-            2 => shell::InternalPage::Extensions,
-            3 => shell::InternalPage::Shield,
+            settings_nav::EXTENSIONS => shell::InternalPage::Extensions,
+            settings_nav::SHIELD => shell::InternalPage::Shield,
             _ => {
                 if let Some(app) = self.app.upgrade() {
-                    app.set_settings_sub(if i == 4 { 2 } else { i.clamp(0, 1) });
+                    app.set_settings_sub(settings_nav::own_section(i));
                 }
                 shell::InternalPage::Settings
             }
