@@ -30,7 +30,9 @@ mod downloads_popup;
 mod e2e;
 mod ext_worker;
 mod extensions;
+mod glass_glue;
 mod glass_lens;
+mod glass_surface;
 mod glow;
 mod glow_window;
 mod helper;
@@ -5569,6 +5571,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 // The quick bar's window, made ahead.
                 c.quick_win_tick();
                 c.omni_window_tick();
+                c.glass_tick();
                 c.dl_popup_tick();
                 c.crash_win_tick();
                 c.switcher_tick();

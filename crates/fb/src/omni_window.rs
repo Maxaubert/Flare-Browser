@@ -160,6 +160,8 @@ pub struct OmniWin {
     /// An open came before the window had its handle (a key in the first second): it begins once it has.
     pending: bool,
     last_seen: Option<(f32, String)>,
+    /// The glass under the bar (Liquid glass only, `glass_glue.rs`).
+    pub(crate) glass: crate::glass_glue::Surface,
 }
 
 impl OmniWin {
@@ -188,6 +190,7 @@ impl OmniWin {
             pixels: None,
             pending: false,
             last_seen: None,
+            glass: crate::glass_glue::Surface::new(),
         }
     }
 
@@ -274,6 +277,21 @@ fn wire(w: &OmniWindow) {
     w.window().on_winit_window_event(|_, ev| {
         match ev {
             WindowEvent::RedrawRequested => with_ctl(Ctl::omni_redraw_asked),
+            WindowEvent::CursorMoved { position, .. } => {
+                let at = Some(Some((position.x as f32, position.y as f32)));
+                with_ctl(move |c| c.glass_pointer(crate::glass_glue::Which::Omni, at, None));
+            }
+            WindowEvent::CursorLeft { .. } => {
+                with_ctl(|c| c.glass_pointer(crate::glass_glue::Which::Omni, Some(None), None));
+            }
+            WindowEvent::MouseInput { state, button, .. }
+                if *button == slint::winit_030::winit::event::MouseButton::Left =>
+            {
+                let down = *state == slint::winit_030::winit::event::ElementState::Pressed;
+                with_ctl(move |c| {
+                    c.glass_pointer(crate::glass_glue::Which::Omni, None, Some(down))
+                });
+            }
             WindowEvent::ScaleFactorChanged { .. } => {
                 // After Slint took the new scale (this runs again at the loop's next turn).
                 slint::Timer::single_shot(Duration::ZERO, || {
@@ -404,6 +422,7 @@ impl Ctl {
         }
         self.owin.opened_at = Some(Instant::now());
         self.owin.open_ms = None;
+        self.owin.glass.opened();
         crate::look::join(w, &app);
         w.set_open(true);
         let url = app.get_url();
@@ -428,6 +447,7 @@ impl Ctl {
         self.owin.motion = Motion::Still;
         self.owin.t = if moves { 0.0 } else { 1.0 };
         self.place_omni_window();
+        self.omni_glass_ask();
         self.show_omni_window();
         // The first frame (made once, out of sight at alpha 0) is drawn before the clock starts, so a slow first
         // frame on a big screen does not eat the entrance.
@@ -536,6 +556,41 @@ impl Ctl {
             let rect = self.page_on_screen(&app);
             fb_win::dim_window::show(d, Some((rect, h)));
         }
+        if self.owin.shown {
+            self.omni_glass_ask();
+        }
+    }
+
+    /// The bar asks for its lens (Liquid glass only): its window's pixels, over the picture of the page behind it.
+    pub(crate) fn omni_glass_ask(&mut self) {
+        let (Some(w), Some(at), Some((pw, ph))) =
+            (self.owin.window.as_ref(), self.owin.at, self.owin.rgn)
+        else {
+            return;
+        };
+        let scale = w.window().scale_factor();
+        self.glass_ask(
+            crate::glass_glue::Which::Omni,
+            at,
+            (pw.max(0) as u32, ph.max(0) as u32),
+            RADIUS,
+            scale,
+        );
+    }
+
+    /// The pointer or a press changed over the bar: its picture is drawn again (the spot), at most each 16 ms.
+    pub(crate) fn omni_redraw_for_glass(&mut self) {
+        if !self.owin.shown || self.owin.redraw_due || self.owin.motion != Motion::Still {
+            return;
+        }
+        self.owin.redraw_due = true;
+        slint::Timer::single_shot(Duration::from_millis(1), || {
+            with_ctl(|c| {
+                if c.owin.shown {
+                    c.present_omni();
+                }
+            })
+        });
     }
 
     /// Sets how far in the bar is and puts its picture on the screen (with the dim's alpha).
@@ -560,11 +615,24 @@ impl Ctl {
         ) else {
             return false;
         };
-        let Ok(shot) = w.window().take_snapshot() else {
+        let glass = self.backdrop.glass;
+        let wsize = w.window().size();
+        let Some((px, pw, ph, pad)) = crate::glass_glue::picture_for(
+            w,
+            glass,
+            &mut self.owin.glass,
+            (wsize.width, wsize.height),
+            || {
+                let shot = w.window().take_snapshot().ok()?;
+                Some((
+                    crate::quick_window::premultiplied_bgra(shot.as_bytes()),
+                    shot.width(),
+                    shot.height(),
+                ))
+            },
+        ) else {
             return false;
         };
-        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
-        let px = crate::quick_window::premultiplied_bgra(shot.as_bytes());
         let scale = app.window().scale_factor().max(0.1);
         // The entrance: from 96 % of its width and 10 px higher, fading in (the look the bar had in the main window).
         let k = GROW_FROM + (1.0 - GROW_FROM) * self.owin.t;
@@ -579,8 +647,18 @@ impl Ctl {
         };
         fade(&mut px, self.owin.t);
         let rise = (RISE * scale * (1.0 - self.owin.t)).round() as i32;
-        let x = at.0 + (pw - nw) / 2;
-        fb_win::layered::put_pixels(pixels, POINT { x, y: at.1 - rise }, nw, nh, &px).is_ok()
+        let x = at.0 - pad + (pw - nw) / 2;
+        fb_win::layered::put_pixels(
+            pixels,
+            POINT {
+                x,
+                y: at.1 - pad - rise,
+            },
+            nw,
+            nh,
+            &px,
+        )
+        .is_ok()
     }
 
     /// The window asked to be drawn (its caret, its text, a new list): its picture goes on the screen at the next turn.
