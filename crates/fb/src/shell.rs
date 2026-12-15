@@ -845,6 +845,10 @@ pub struct Shell {
     lib: Library,
     /// The time now, in ms since the Unix epoch (a test sets its own).
     clock: fn() -> i64,
+    /// Where "camera or microphone in use" comes from (look G4); nothing until `main` sets the registry one.
+    capture: Box<dyn fb_win::capture_use::CaptureSource>,
+    /// When the consent store was read last (once a second, and only while a tab holds a grant).
+    capture_at: Option<Instant>,
     /// The bookmark the menu is open for.
     bookmark_menu: Option<i64>,
     /// The toolbar tool whose right-click menu is open (PR 30).
@@ -992,6 +996,8 @@ impl Shell {
                 l
             },
             clock: now_ms,
+            capture: Box::new(fb_win::capture_use::NoCapture),
+            capture_at: None,
             bookmark_menu: None,
             tool_menu: None,
             shield: Shield::default(),
@@ -3712,6 +3718,9 @@ impl Shell {
         self.thumbs.drain(&ids, self.tabs.mru());
         self.refresh_front_thumb(now);
         let mut changed = self.sleep_tick(now);
+        if self.capture_tick(now) {
+            changed = true;
+        }
         if self.newtab_sync() {
             changed = true;
         }
@@ -4219,6 +4228,32 @@ impl Shell {
             (Some(id), Some((seen, _))) if seen == id => {}
             (Some(id), _) => self.perm_shown.set(Some((id, Instant::now()))),
         }
+    }
+
+    /// Sets where "in use" comes from (the registry one in normal runs).
+    pub fn set_capture_source(&mut self, source: Box<dyn fb_win::capture_use::CaptureSource>) {
+        self.capture = source;
+        self.capture_at = None;
+    }
+
+    /// Reads Windows' answer once a second, only while a tab holds a camera or microphone grant; with none held
+    /// nothing is read and the sign is off. True when the chip changed.
+    fn capture_tick(&mut self, now: Instant) -> bool {
+        use fb_win::capture_use::Device;
+        if !self.perms.holds_live() {
+            self.capture_at = None;
+            return self.perms.set_open_now(false, false);
+        }
+        if self
+            .capture_at
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1))
+        {
+            return false;
+        }
+        self.capture_at = Some(now);
+        let camera = self.capture.in_use(Device::Camera);
+        let mic = self.capture.in_use(Device::Microphone);
+        self.perms.set_open_now(camera, mic)
     }
 
     /// The chip's Stop: the tab in front lets go of its camera and microphone (its page is loaded again, and denied
@@ -6190,6 +6225,14 @@ mod tests {
     }
 
     /// A shell with three tabs open, the third in front.
+    /// A consent store that says the camera is open.
+    struct OpenNow;
+    impl fb_win::capture_use::CaptureSource for OpenNow {
+        fn in_use(&self, d: fb_win::capture_use::Device) -> bool {
+            d == fb_win::capture_use::Device::Camera
+        }
+    }
+
     fn three() -> (Shell, FakeWeb, Seen) {
         let (mut s, fake, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
@@ -7628,7 +7671,12 @@ mod tests {
         let v = s.view();
         assert!(!v.perm_drawer.open);
         let chip = v.perm_chip.unwrap();
-        assert_eq!((chip.text.as_str(), chip.stop), ("Camera on", true));
+        assert_eq!((chip.text.as_str(), chip.stop), ("Camera allowed", true));
+        // The consent store says the camera is open (the poll's answer): in use.
+        s.set_capture_source(Box::new(OpenNow));
+        s.tick(Instant::now() + Duration::from_secs(2));
+        let chip = s.view().perm_chip.unwrap();
+        assert_eq!((chip.text.as_str(), chip.in_use), ("Camera in use", true));
     }
 
     #[test]

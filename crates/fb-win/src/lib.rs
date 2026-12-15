@@ -7,6 +7,7 @@
 #[cfg(windows)]
 pub mod advanced_color;
 pub mod atomic;
+pub mod capture_use;
 pub mod child_order;
 pub mod clipboard;
 pub mod debounce;

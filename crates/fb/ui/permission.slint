@@ -113,12 +113,20 @@ export component PermissionChip inherits Rectangle {
     // 0 in use, 1 allowed, 2 blocked.
     in property <int> tone;
     in property <bool> stop;
+    // The device is open now (Windows says so): a ring around the dot steps at 2 fps; none under reduced motion.
+    in property <bool> in-use;
+    property <bool> ring-wide;
     in property <bool> collapsed;
     callback stop-clicked();
     callback tip(string, length, length, length, length);
     height: root.text != "" ? 34px : 0px;
     visible: root.text != "";
     property <color> dot: root.tone == 0 ? #ff5a4f : root.tone == 1 ? Theme.ok : Theme.dim2;
+    Timer {
+        interval: 500ms;
+        running: root.in-use && !Motion.reduce;
+        triggered => { root.ring-wide = !root.ring-wide; }
+    }
     card := Rectangle {
         x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
         y: 2px;
@@ -133,6 +141,17 @@ export component PermissionChip inherits Rectangle {
             height: 8px;
             border-radius: 4px;
             background: root.dot;
+        }
+        // The ring: two sizes, swapped every 500 ms (a step, not a tween); a still ring under reduced motion.
+        if root.in-use: Rectangle {
+            property <length> size: (root.ring-wide && !Motion.reduce) ? 16px : 12px;
+            x: root.collapsed ? (parent.width - self.size) / 2 : 12px - self.size / 2 + 2px;
+            y: (parent.height - self.size) / 2;
+            width: self.size;
+            height: self.size;
+            border-radius: self.size / 2;
+            border-width: 1.5px;
+            border-color: root.dot;
         }
         if !root.collapsed: Text {
             x: 26px;
