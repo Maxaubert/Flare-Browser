@@ -13,6 +13,7 @@ import { SwitchRow } from "shield.slint";
 import { Segmented, FloatField } from "controls.slint";
 import { WallpaperPicker, NewThumb } from "newtab.slint";
 import { Accordion } from "accordion.slint";
+import { AppearancePicker } from "appearance.slint";
 
 // The settings search (pick 6.4A): whether every word of the query is in a text (a case-blind substring match). Rust
 // answers it (`settings_find.rs`): Slint's strings have no "contains".
@@ -22,7 +23,7 @@ export global SettingsFind {
 
 // What each searchable row answers to, besides its title: the words a person may type.
 export global SettingsKeys {
-    out property <string> theme: "theme appearance light dark system glass look colour switch with the sun sunrise sunset auto day night";
+    out property <string> theme: "theme appearance light dark oled black cream noctua system glass liquid look colour accent colour background colour tint hue swatch hex mica material window material switch with the sun sunrise sunset auto day night";
     out property <string> tab-slide: "tab switch effect slide fade animation another tab page";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill inset flat row";
     out property <string> ai-actions: "let ai act in tabs browse click type fill forms";
@@ -51,7 +52,7 @@ export global SettingsSections {
     out property <[string]> newtab-count-labels: ["4", "8", "12"];
     // The theme choice (look plan P2), in `fb_theme::look::Appearance::index` order.
     out property <[string]> sun-places: ["Oslo", "Bergen", "Tromso", "Stockholm", "Copenhagen", "Helsinki", "London", "Berlin", "New York", "Los Angeles", "Tokyo", "Sydney"];
-    out property <[string]> appearance-labels: ["Light", "Dark", "System", "Liquid glass"];
+    out property <[string]> appearance-labels: ["Dark", "OLED", "Light", "Cream", "Noctua", "Liquid glass", "System"];
     // The window's arrangement (look plan P4), in `fb_theme::look::WindowLook::index` order.
     out property <[string]> window-look-labels: ["Classic", "Inset", "Quiet Pro"];
     // The list's width as a column, and the row's height along the top.
@@ -396,8 +397,8 @@ export component SettingsPage inherits Rectangle {
     callback quick-key-reset();
     // A failed save of the start choice, said under "Start with" in red ("" when none).
     in property <string> start-note;
-    // The Appearance card (General): 0 Light, 1 Dark, 2 System, 3 Liquid glass; a failed save, in red under it.
-    in property <int> appearance: 1;
+    // The Appearance card (General): the theme's place in `Appearance::ALL` (Dark, OLED, Light, Cream, Noctua, Liquid glass, System); a failed save, in red under it.
+    in property <int> appearance: 0;
     in property <string> appearance-note;
     callback appearance-picked(int);
     // "Switch with the sun" (under the theme row).
@@ -562,15 +563,10 @@ export component SettingsPage inherits Rectangle {
                         border-width: Px.hair();
                         border-color: Theme.divider;
                         VerticalLayout {
-                            if root.shows-row(SettingsKeys.theme): ChoiceRow {
-                                labels: SettingsSections.appearance-labels;
-                                title: "Theme";
-                                line: root.appearance-note != "" ? root.appearance-note
-                                    : root.appearance == 2 ? "Follows Windows: light or dark, as its app mode is."
-                                    : root.appearance == 3 ? "Dark with see-through tints and bright edges. Floating bars show the page blurred. No live blur."
-                                    : "The look of the window and its menus. A page follows it when the site supports it.";
-                                line-error: root.appearance-note != "";
+                            if root.shows-row(SettingsKeys.theme): AppearancePicker {
+                                width: parent.width;
                                 chosen: root.appearance;
+                                note: root.appearance-note;
                                 picked(i) => { root.appearance-picked(i); }
                             }
                             if root.shows-row(SettingsKeys.theme): SwitchRow {
@@ -589,16 +585,16 @@ export component SettingsPage inherits Rectangle {
                                 line: "Where sunrise and sunset are worked out. Custom keeps the numbers in settings.json.";
                                 VerticalLayout {
                                     spacing: 4px;
+                                    // A grid of cities: every row is a layout row of fixed height (a bare Rectangle
+                                    // in a layout has no height of its own, which stacked the rows on each other).
                                     for r in 4: HorizontalLayout {
                                         spacing: 4px;
-                                        for c in 4: Rectangle {
+                                        for c in 4: Choice {
                                             property <int> k: r * 4 + c;
-                                            if k < 13: Choice {
-                                                width: parent.width;
-                                                label: k == 12 ? root.sun-custom : SettingsSections.sun-places[k];
-                                                on: root.sun-place == k;
-                                                clicked => { root.sun-place-picked(k); }
-                                            }
+                                            visible: k < 13;
+                                            label: k == 12 ? root.sun-custom : k < 12 ? SettingsSections.sun-places[k] : "";
+                                            on: root.sun-place == k;
+                                            clicked => { root.sun-place-picked(k); }
                                         }
                                     }
                                 }

@@ -1,0 +1,343 @@
+// The Appearance picker of the settings page (look plan H2): the theme as a grid of small previews, the accent colour
+// (ten swatches and a hex field), the background tint (six swatches and a strength slider) and the window material.
+// Its state is the `Appear` global, set by `theme_glue.rs`; every colour of a preview or swatch comes from Rust (the
+// palettes), the rest from `Theme`.
+import { Theme, Px, Motion } from "theme.slint";
+import { Segmented, Slider, FloatField } from "controls.slint";
+
+// One theme's preview: the ground, the sidebar, the ink and the accent it draws with.
+export struct ThemeSwatch {
+    label: string,
+    ground: color,
+    side: color,
+    text: color,
+    accent: color,
+}
+
+export global Appear {
+    in property <[ThemeSwatch]> themes;
+    // The ten accent swatches, which of them is in force (-1: the theme's own accent or a typed colour), and the typed
+    // colour's text and its error.
+    in property <[color]> accents;
+    in property <[string]> accent-names;
+    in property <int> accent-pick: -1;
+    in property <bool> accent-set;
+    in-out property <string> accent-hex;
+    in property <string> accent-note;
+    // The background tints (None first) with their colours, the one in force and its strength (0 to 1).
+    in property <[color]> tints;
+    in property <[string]> tint-names;
+    in property <int> tint: 0;
+    in property <float> tint-strength: 0.5;
+    in property <[string]> material-labels: ["Solid", "Mica (experimental)", "Glass tint"];
+    in property <int> material: 0;
+    in property <string> material-note;
+    in property <string> theme-line;
+    callback accent-picked(int);
+    callback accent-reset();
+    callback accent-hex-edited(string);
+    callback tint-picked(int);
+    callback tint-strength-edited(float);
+    callback material-picked(int);
+}
+
+component SectionHead inherits VerticalLayout {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    spacing: 2px;
+    alignment: start;
+    Text {
+        text: root.title;
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.text;
+        overflow: elide;
+    }
+    if root.line != "": Text {
+        text: root.line;
+        font-family: Theme.font-ui;
+        font-size: 12px;
+        color: root.line-error ? Theme.danger : Theme.dim;
+        wrap: word-wrap;
+    }
+}
+
+// A round colour swatch; `ring` marks the one in force.
+component Dot inherits Rectangle {
+    in property <color> fill;
+    in property <bool> on;
+    in property <string> label;
+    // A "none" swatch: drawn empty with a slash.
+    in property <bool> empty;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    background: root.empty ? transparent : root.fill;
+    border-width: root.on ? 2px : Px.hair();
+    border-color: root.on ? Theme.text : Theme.divider;
+    accessible-role: button;
+    accessible-label: root.on ? root.label + ", chosen" : root.label;
+    accessible-action-default => { root.clicked(); }
+    if root.empty: Rectangle {
+        x: 6px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 12px;
+        height: 2px;
+        background: Theme.dim;
+    }
+    if ta.has-hover && !root.on: Rectangle {
+        border-radius: 14px;
+        background: Theme.hover;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component ThemeTile inherits Rectangle {
+    in property <ThemeSwatch> s;
+    in property <bool> on;
+    callback clicked();
+    height: 82px;
+    border-radius: 10px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    border-width: root.on ? 2px : Px.hair();
+    border-color: root.on ? Theme.accent : Theme.divider;
+    animate border-color { duration: Motion.d(90ms); easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.on ? root.s.label + ", chosen" : root.s.label;
+    accessible-action-default => { root.clicked(); }
+    // The mini window.
+    Rectangle {
+        x: 7px;
+        y: 7px;
+        width: parent.width - 14px;
+        height: 46px;
+        border-radius: 6px;
+        background: root.s.ground;
+        clip: true;
+        border-width: Px.hair();
+        border-color: root.s.text.with-alpha(0.22);
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * 0.3;
+            height: parent.height;
+            background: root.s.side;
+        }
+        Rectangle {
+            x: parent.width * 0.3 + 6px;
+            y: 8px;
+            width: parent.width * 0.4;
+            height: 4px;
+            border-radius: 2px;
+            background: root.s.text.with-alpha(0.6);
+        }
+        Rectangle {
+            x: parent.width * 0.3 + 6px;
+            y: 17px;
+            width: parent.width * 0.25;
+            height: 4px;
+            border-radius: 2px;
+            background: root.s.text.with-alpha(0.3);
+        }
+        Rectangle {
+            x: parent.width - 20px;
+            y: parent.height - 18px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.s.accent;
+        }
+    }
+    Text {
+        x: 6px;
+        y: 56px;
+        width: parent.width - 12px;
+        height: 22px;
+        text: root.s.label;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        font-weight: root.on ? 600 : 400;
+        color: root.on ? Theme.text : Theme.text-soft;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppearancePicker inherits Rectangle {
+    // The theme in force (an index into the grid) and a failed save, in red.
+    in property <int> chosen;
+    in property <string> note;
+    callback picked(int);
+    // Columns by width: four, or two on a narrow page.
+    property <int> cols: root.width >= 400px ? 4 : 2;
+    property <length> gap: 8px;
+    property <length> pad-x: 16px;
+    property <length> tile-w: (root.width - 2 * root.pad-x - (root.cols - 1) * root.gap) / root.cols;
+    property <int> rows: Appear.themes.length > 0 ? ceil(Appear.themes.length / root.cols) : 1;
+    property <length> grid-h: root.rows * 82px + (root.rows - 1) * root.gap;
+    property <length> head-h: 48px;
+    property <length> line-h: 1px;
+    // Row heights, top to bottom.
+    property <length> theme-h: 14px + root.head-h + 6px + root.grid-h + 14px;
+    property <length> accent-h: 14px + root.head-h + 8px + 28px + 8px + 42px + 14px;
+    property <length> tint-h: 14px + root.head-h + 8px + 28px + 4px + 40px + 14px;
+    property <length> mat-h: 14px + root.head-h + 8px + 40px + 14px;
+    min-height: root.theme-h + root.accent-h + root.tint-h + root.mat-h;
+    preferred-height: root.theme-h + root.accent-h + root.tint-h + root.mat-h;
+
+    // ---- Theme ----
+    SectionHead {
+        x: root.pad-x;
+        y: 14px;
+        width: parent.width - 2 * root.pad-x;
+        title: "Theme";
+        line: root.note != "" ? root.note : Appear.theme-line;
+        line-error: root.note != "";
+    }
+    for t[i] in Appear.themes: ThemeTile {
+        x: root.pad-x + mod(i, root.cols) * (root.tile-w + root.gap);
+        y: 14px + root.head-h + 6px + floor(i / root.cols) * (82px + root.gap);
+        width: root.tile-w;
+        s: t;
+        on: root.chosen == i;
+        clicked => { root.picked(i); }
+    }
+
+    // ---- Accent colour ----
+    Rectangle {
+        y: root.theme-h;
+        height: root.accent-h;
+        width: parent.width;
+        Rectangle {
+            x: root.pad-x;
+            y: 0px;
+            width: parent.width - root.pad-x;
+            height: Px.hair();
+            background: Theme.divider;
+        }
+        SectionHead {
+            x: root.pad-x;
+            y: 14px;
+            width: parent.width - 2 * root.pad-x;
+            title: "Accent colour";
+            line: Appear.accent-note != "" ? Appear.accent-note : "The colour of the chosen tab, buttons and switches. The text on it turns dark or light by itself.";
+            line-error: Appear.accent-note != "";
+        }
+        for c[i] in Appear.accents: Dot {
+            x: root.pad-x + i * 34px;
+            y: 14px + root.head-h + 8px;
+            fill: c;
+            label: Appear.accent-names[i];
+            on: Appear.accent-pick == i;
+            clicked => { Appear.accent-picked(i); }
+        }
+        if Appear.accent-set: Rectangle {
+            x: root.pad-x + 10 * 34px + 8px;
+            y: 14px + root.head-h + 8px;
+            width: 92px;
+            height: 28px;
+            border-radius: 14px;
+            background: rs.has-hover ? Theme.hover-hi : Theme.hover;
+            accessible-role: button;
+            accessible-label: "Use the theme's own accent";
+            accessible-action-default => { Appear.accent-reset(); }
+            Text {
+                text: "Theme's own";
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.text-soft;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            rs := TouchArea {
+                clicked => { Appear.accent-reset(); }
+            }
+        }
+        FloatField {
+            x: root.pad-x;
+            y: 14px + root.head-h + 8px + 28px + 8px;
+            width: min(240px, parent.width - 2 * root.pad-x);
+            placeholder: "Own colour, like #3d8bfd";
+            text <=> Appear.accent-hex;
+            edited(t) => { Appear.accent-hex-edited(t); }
+            accepted(t) => { Appear.accent-hex-edited(t); }
+        }
+    }
+
+    // ---- Background tint ----
+    Rectangle {
+        y: root.theme-h + root.accent-h;
+        height: root.tint-h;
+        width: parent.width;
+        Rectangle {
+            x: root.pad-x;
+            y: 0px;
+            width: parent.width - root.pad-x;
+            height: Px.hair();
+            background: Theme.divider;
+        }
+        SectionHead {
+            x: root.pad-x;
+            y: 14px;
+            width: parent.width - 2 * root.pad-x;
+            title: "Background colour";
+            line: "Leans the ground and the sidebar toward a hue. The page area follows it.";
+        }
+        for c[i] in Appear.tints: Dot {
+            x: root.pad-x + i * 34px;
+            y: 14px + root.head-h + 8px;
+            fill: c;
+            empty: i == 0;
+            label: Appear.tint-names[i];
+            on: Appear.tint == i;
+            clicked => { Appear.tint-picked(i); }
+        }
+        Slider {
+            x: root.pad-x - 20px;
+            y: 14px + root.head-h + 8px + 28px + 4px;
+            width: min(300px, parent.width - 2 * root.pad-x) + 40px;
+            label: "Background colour strength";
+            enabled: Appear.tint != 0;
+            value: Appear.tint-strength;
+            edited(v) => { Appear.tint-strength-edited(v); }
+        }
+    }
+
+    // ---- Window material ----
+    Rectangle {
+        y: root.theme-h + root.accent-h + root.tint-h;
+        height: root.mat-h;
+        width: parent.width;
+        Rectangle {
+            x: root.pad-x;
+            y: 0px;
+            width: parent.width - root.pad-x;
+            height: Px.hair();
+            background: Theme.divider;
+        }
+        SectionHead {
+            x: root.pad-x;
+            y: 14px;
+            width: parent.width - 2 * root.pad-x;
+            title: "Window material";
+            line: Appear.material-note != "" ? Appear.material-note : "Solid is a plain ground. Glass tint makes the sidebar and top row faint tints of the ink.";
+        }
+        Segmented {
+            x: root.pad-x;
+            y: 14px + root.head-h + 8px;
+            width: min(420px, parent.width - 2 * root.pad-x);
+            labels: Appear.material-labels;
+            chosen: Appear.material;
+            picked(i) => { Appear.material-picked(i); }
+        }
+    }
+}

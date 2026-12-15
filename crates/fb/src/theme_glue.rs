@@ -1,13 +1,17 @@
-//! The theme choice (look plan P2, picks 1.1A, 1.1D, 1.2C, 1.3B): Light, Dark, System or Liquid glass.
+//! The theme choice (look plan P2, picks 1.1A, 1.1D, 1.2C, 1.3B; H2 added OLED, Cream, Noctua and the pickers):
+//! Dark, OLED, Light, Cream, Noctua, Liquid glass or System, and on top of it the person's accent colour, background
+//! tint and window material (`fb_theme::custom`).
 //!
-//! Kept in `settings.json` under `appearance` as a word (`"light"`, `"dark"`, `"system"`, `"glass"`); a missing or
-//! broken value is Dark. System follows Windows' app mode: read at the start (`fb_win::system_theme`), then each
+//! Kept in `settings.json` under `appearance` as a word (`"light"`, `"dark"`, `"system"`, `"glass"`, `"oled"`,
+//! `"cream"`, `"noctua"`); a missing or broken value is Dark. The pickers keep `accent` (`"#rrggbb"`), `tint`
+//! (a word), `tint_strength` (0 to 1) and `material` (`"solid"`, `"mica"`, `"glass"`). System follows Windows' app mode: read at the start (`fb_win::system_theme`), then each
 //! `ThemeChanged` event of the main window. Every change goes through `look::apply_theme` (all windows and the DWM
 //! frames) and `WebBackend::set_page_look` (the scheme pages are told and the engine's background colour).
 //! Liquid glass (P7) is the dark side with `Palette::glass()`, and its bars take the blurred still (`backdrop_glue`).
 
 use std::path::{Path, PathBuf};
 
+use fb_theme::custom::{self, Custom, Material, Tint};
 use fb_theme::look::{Appearance, Look};
 use fb_web::{ColorScheme, PageLook};
 use serde_json::{Value, json};
@@ -21,6 +25,39 @@ pub const SETTINGS_KEY: &str = "appearance";
 /// The `settings.json` keys of "Switch with the sun" (the switch) and its place (`{"lat": 60, "lon": 10}`).
 pub const SUN_KEY: &str = "sun_theme";
 pub const SUN_PLACE_KEY: &str = "sun_place";
+
+/// The `settings.json` keys of the pickers.
+pub const ACCENT_KEY: &str = "accent";
+pub const TINT_KEY: &str = "tint";
+pub const TINT_STRENGTH_KEY: &str = "tint_strength";
+pub const MATERIAL_KEY: &str = "material";
+
+/// How long after the last move of the strength slider the choice is saved.
+const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// The pickers' choices as `settings.json` holds them; a missing or broken value is "no choice".
+pub fn custom_from(saved: &crate::settings_file::Settings) -> Custom {
+    let mut c = Custom::new();
+    c.accent = saved.get(ACCENT_KEY).as_str().and_then(custom::parse_hex);
+    if let Some(t) = saved.get(TINT_KEY).as_str().and_then(Tint::from_word) {
+        c.tint = t;
+    }
+    if let Some(v) = saved.get(TINT_STRENGTH_KEY).as_f64() {
+        c.strength = (v as f32).clamp(0.0, 1.0);
+    }
+    if let Some(m) = saved
+        .get(MATERIAL_KEY)
+        .as_str()
+        .and_then(Material::from_word)
+    {
+        c.material = m;
+    }
+    c
+}
+
+/// What Settings says under "Window material" while Mica is chosen. Mica is the window's backdrop, which shows only
+/// where the window draws see-through pixels; the software renderer here draws every pixel opaque.
+pub const MICA_NOTE: &str = "Mica is asked of Windows, but this window draws every pixel itself, so it looks Solid for now.";
 
 /// The value `settings.json`'s key holds; anything missing or broken is the default (Dark).
 pub fn from_json(v: &Value) -> Appearance {
@@ -68,6 +105,13 @@ pub struct ThemeUi {
     pub place_pick: usize,
     /// The sun is down now (looked at each minute, see `Ctl::sun_tick`).
     pub sun_dark: bool,
+    /// The accent, tint and material the person picked.
+    pub custom: Custom,
+    /// The accent field's text (what is typed, or the swatch's hex) and what is wrong with it.
+    pub accent_text: String,
+    pub accent_note: String,
+    /// Saves the tint's strength a moment after the slider stops.
+    save_timer: slint::Timer,
     settings_file: PathBuf,
     /// A failed save, said under the card in red.
     pub note: Option<String>,
@@ -96,8 +140,13 @@ impl ThemeUi {
         let saved = crate::settings_file::read(&settings_file);
         let (place, place_pick) =
             initial_place(&saved.get(SUN_PLACE_KEY), fb_win::time_zone::name());
+        let custom = custom_from(&saved);
         Self {
             appearance: read(&settings_file),
+            accent_text: custom.accent.map(custom::to_hex).unwrap_or_default(),
+            accent_note: String::new(),
+            custom,
+            save_timer: slint::Timer::default(),
             system_dark: fb_win::system_theme::apps_use_dark().unwrap_or(true),
             sun: saved.get(SUN_KEY).as_bool().unwrap_or(false),
             place,
@@ -119,7 +168,9 @@ impl ThemeUi {
 
     /// The palette and side the choice comes to now.
     pub fn look(&self) -> Look {
-        self.appearance.resolve(self.follows_dark())
+        let mut l = self.appearance.resolve(self.follows_dark());
+        l.palette = custom::apply(l.palette, l.dark, &self.custom);
+        l
     }
 }
 
@@ -143,6 +194,120 @@ impl Ctl {
                 },
             );
         }
+        self.sync();
+    }
+
+    /// Puts the pickers' choices in force (`fade`: a cross-fade, else a jump) and saves `key` (later).
+    fn custom_changed(&mut self, fade: bool, key: &'static str, value: Value) {
+        self.apply_look(fade);
+        let file = self.theme.settings_file.clone();
+        settings_writer::later(
+            "the colours",
+            move || crate::settings_file::update(&file, key, value),
+            |c, e| {
+                c.theme.note = Some(format!("Not saved: {e}"));
+                c.sync();
+            },
+        );
+    }
+
+    /// The accent swatch `i`.
+    pub(crate) fn set_accent_swatch(&mut self, i: i32) {
+        let Some((_, c)) = usize::try_from(i).ok().and_then(|i| custom::ACCENTS.get(i)) else {
+            return;
+        };
+        self.set_accent(Some(*c));
+    }
+
+    /// An accent colour (None: the theme's own), applied, shown in the field and saved.
+    pub(crate) fn set_accent(&mut self, c: Option<custom::Rgb>) {
+        self.theme.note = None;
+        self.theme.accent_note.clear();
+        self.theme.accent_text = c.map(custom::to_hex).unwrap_or_default();
+        if self.theme.custom.accent != c {
+            self.theme.custom.accent = c;
+            self.custom_changed(
+                true,
+                ACCENT_KEY,
+                c.map_or(Value::Null, |c| json!(custom::to_hex(c))),
+            );
+        }
+        self.sync();
+    }
+
+    /// The accent field's text changed: a complete colour is applied at once; one that is plainly wrong says so.
+    pub(crate) fn accent_text_edited(&mut self, text: &str) {
+        let t = text.trim();
+        self.theme.accent_text = t.to_string();
+        let digits = t.trim_start_matches('#').chars().count();
+        match custom::parse_hex(t) {
+            Some(c) if digits == 6 || digits == 3 => {
+                self.theme.accent_note.clear();
+                if self.theme.custom.accent != Some(c) {
+                    self.theme.custom.accent = Some(c);
+                    self.custom_changed(false, ACCENT_KEY, json!(custom::to_hex(c)));
+                }
+            }
+            _ if digits >= 6 || t.contains(|ch: char| !(ch == '#' || ch.is_ascii_hexdigit())) => {
+                self.theme.accent_note = "Not a colour. Write it like #3d8bfd.".into();
+            }
+            _ => self.theme.accent_note.clear(),
+        }
+        self.sync();
+    }
+
+    /// The tint swatch `i` (0 is none).
+    pub(crate) fn set_tint(&mut self, i: i32) {
+        let Some(t) = Tint::from_index(i) else { return };
+        if self.theme.custom.tint != t {
+            self.theme.custom.tint = t;
+            self.custom_changed(true, TINT_KEY, json!(t.word()));
+        }
+        self.sync();
+    }
+
+    /// The strength slider moved: in force at once, saved a moment after it stops.
+    pub(crate) fn set_tint_strength(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        if (self.theme.custom.strength - v).abs() < 0.004 {
+            return;
+        }
+        self.theme.custom.strength = v;
+        self.apply_look(false);
+        self.theme
+            .save_timer
+            .start(slint::TimerMode::SingleShot, SAVE_AFTER, || {
+                crate::with_ctl(|c| {
+                    let file = c.theme.settings_file.clone();
+                    let v = f64::from(c.theme.custom.strength);
+                    settings_writer::later(
+                        "the tint strength",
+                        move || crate::settings_file::update(&file, TINT_STRENGTH_KEY, json!(v)),
+                        |c, e| {
+                            c.theme.note = Some(format!("Not saved: {e}"));
+                            c.sync();
+                        },
+                    );
+                });
+            });
+    }
+
+    /// The window material choice. Mica is asked of Windows; see [`MICA_NOTE`].
+    pub(crate) fn set_material(&mut self, i: i32) {
+        let Some(m) = Material::from_index(i) else {
+            return;
+        };
+        let was = self.theme.custom.material;
+        if was == m {
+            return;
+        }
+        self.theme.custom.material = m;
+        if (was == Material::Mica) != (m == Material::Mica)
+            && let Some(h) = self.app.upgrade().and_then(|a| crate::hwnd_of(&a))
+        {
+            fb_win::dwm::set_mica(h, m == Material::Mica);
+        }
+        self.custom_changed(true, MATERIAL_KEY, json!(m.word()));
         self.sync();
     }
 
@@ -243,7 +408,7 @@ impl Ctl {
         self.shell.set_page_look(page_look(&l));
     }
 
-    /// Shows the Appearance card's choice.
+    /// Shows the Appearance card's choice and the pickers.
     pub(crate) fn show_appearance(&self, app: &AppWindow) {
         app.set_appearance(self.theme.appearance.index());
         app.set_sun_theme(self.theme.sun);
@@ -256,6 +421,95 @@ impl Ctl {
             .into(),
         );
         app.set_appearance_note(self.theme.note.clone().unwrap_or_default().into());
+        show_pickers(&app.global::<crate::Appear>(), &self.theme);
+    }
+}
+
+/// The `Appear` global's inputs from the theme state.
+pub fn show_pickers(g: &crate::Appear<'_>, t: &ThemeUi) {
+    use slint::{Model, ModelRc, VecModel};
+    let colour = |c: [u8; 4]| slint::Color::from_argb_u8(c[3], c[0], c[1], c[2]);
+    let rgb = |c: custom::Rgb| slint::Color::from_rgb_u8(c[0], c[1], c[2]);
+    if g.get_themes().row_count() != Appearance::ALL.len() {
+        let list: Vec<crate::ThemeSwatch> = Appearance::ALL
+            .iter()
+            .map(|a| {
+                let p = a.resolve(t.system_dark).palette;
+                crate::ThemeSwatch {
+                    label: a.label().into(),
+                    ground: colour(p.ground),
+                    side: colour(p.side),
+                    text: colour(p.text),
+                    accent: colour(p.accent),
+                }
+            })
+            .collect();
+        g.set_themes(ModelRc::new(VecModel::from(list)));
+        g.set_accents(ModelRc::new(VecModel::from(
+            custom::ACCENTS
+                .iter()
+                .map(|(_, c)| rgb(*c))
+                .collect::<Vec<_>>(),
+        )));
+        g.set_accent_names(ModelRc::new(VecModel::from(
+            custom::ACCENTS
+                .iter()
+                .map(|(n, _)| slint::SharedString::from(*n))
+                .collect::<Vec<_>>(),
+        )));
+        g.set_tints(ModelRc::new(VecModel::from(
+            Tint::ALL
+                .iter()
+                .map(|k| rgb(k.colour()))
+                .collect::<Vec<_>>(),
+        )));
+        g.set_tint_names(ModelRc::new(VecModel::from(
+            Tint::ALL
+                .iter()
+                .map(|k| slint::SharedString::from(k.label()))
+                .collect::<Vec<_>>(),
+        )));
+        g.set_material_labels(ModelRc::new(VecModel::from(
+            Material::ALL
+                .iter()
+                .map(|m| slint::SharedString::from(m.label()))
+                .collect::<Vec<_>>(),
+        )));
+    }
+    let c = t.custom;
+    g.set_accent_pick(
+        c.accent
+            .and_then(|a| custom::ACCENTS.iter().position(|(_, s)| *s == a))
+            .map_or(-1, |i| i as i32),
+    );
+    g.set_accent_set(c.accent.is_some());
+    if g.get_accent_hex().as_str() != t.accent_text {
+        g.set_accent_hex(t.accent_text.as_str().into());
+    }
+    g.set_accent_note(t.accent_note.as_str().into());
+    g.set_tint(c.tint.index());
+    g.set_tint_strength(c.strength);
+    g.set_material(c.material.index());
+    g.set_material_note(if c.material == Material::Mica {
+        MICA_NOTE.into()
+    } else {
+        "".into()
+    });
+    g.set_theme_line(theme_line(t.appearance).into());
+}
+
+/// The line under the theme picker for the theme in force.
+fn theme_line(a: Appearance) -> &'static str {
+    match a {
+        Appearance::Dark => "The default: warm dark greys and orange.",
+        Appearance::Oled => "Pure black, for OLED screens. Cards stay near black.",
+        Appearance::Light => "Warm paper and dark ink.",
+        Appearance::Cream => "Cream paper, brown ink and a deeper orange.",
+        Appearance::Noctua => "Warm browns and beige, like the Noctua fans.",
+        Appearance::Glass => {
+            "Dark with see-through tints and bright edges. Floating bars show the page blurred. No live blur."
+        }
+        Appearance::System => "Follows Windows: light or dark, as its app mode is.",
     }
 }
 
@@ -352,5 +606,52 @@ mod tests {
         assert_eq!((p, i), (sun::Place::default(), sun::CUSTOM));
         let (p, i) = initial_place(&serde_json::Value::Null, None);
         assert_eq!((p, i), (sun::Place::default(), sun::CUSTOM));
+    }
+
+    #[test]
+    fn old_saved_words_keep_their_meaning_and_new_ones_read() {
+        for (w, a) in [
+            ("dark", Appearance::Dark),
+            ("light", Appearance::Light),
+            ("system", Appearance::System),
+            ("glass", Appearance::Glass),
+            ("oled", Appearance::Oled),
+            ("cream", Appearance::Cream),
+            ("noctua", Appearance::Noctua),
+        ] {
+            assert_eq!(from_json(&json!(w)), a, "{w}");
+        }
+    }
+
+    #[test]
+    fn the_pickers_are_read_saved_and_reach_the_palette_and_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(fb_win::names::SETTINGS_FILE);
+        // Nothing saved: no change to the theme.
+        let t = ThemeUi::new(dir.path());
+        assert_eq!(t.look().palette, Appearance::Dark.resolve(true).palette);
+        crate::settings_file::update(&file, ACCENT_KEY, json!("#3d8bfd")).unwrap();
+        crate::settings_file::update(&file, TINT_KEY, json!("green")).unwrap();
+        crate::settings_file::update(&file, TINT_STRENGTH_KEY, json!(2.0)).unwrap();
+        crate::settings_file::update(&file, MATERIAL_KEY, json!("glass")).unwrap();
+        let mut t = ThemeUi::new(dir.path());
+        t.appearance = Appearance::Oled;
+        t.system_dark = true;
+        assert_eq!(t.custom.accent, Some([0x3d, 0x8b, 0xfd]));
+        assert_eq!(t.custom.tint, Tint::Green);
+        assert_eq!(t.custom.strength, 1.0, "a strength over 1 is 1");
+        let l = t.look();
+        assert_eq!(&l.palette.accent[..3], &[0x3d, 0x8b, 0xfd]);
+        // The engine's page background is the tinted ground, not the theme's black.
+        let pl = page_look(&l);
+        assert_eq!(pl.scheme, ColorScheme::Dark);
+        assert_ne!(pl.background, [0, 0, 0]);
+        assert_eq!(pl.background[..], l.palette.ground_solid[..3]);
+        // A broken value is "no choice".
+        crate::settings_file::update(&file, ACCENT_KEY, json!("orange")).unwrap();
+        crate::settings_file::update(&file, TINT_KEY, json!(7)).unwrap();
+        let t = ThemeUi::new(dir.path());
+        assert_eq!(t.custom.accent, None);
+        assert_eq!(t.custom.tint, Tint::None);
     }
 }

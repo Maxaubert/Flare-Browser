@@ -88,6 +88,7 @@ mod term_mouse;
 mod term_prefs;
 mod term_ready;
 mod theme_glue;
+mod theme_perf;
 mod thumbs;
 mod tip_window;
 mod toolbar;
@@ -4867,6 +4868,19 @@ fn wire_settings(app: &AppWindow) {
     app.on_term_focus_changed(|| with_ctl(|c| c.quick_key_term_focus()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_appearance_picked(|i| with_ctl(move |c| c.set_appearance(i)));
+    {
+        // The pickers under the theme (look plan H2).
+        let g = app.global::<Appear>();
+        g.on_accent_picked(|i| with_ctl(move |c| c.set_accent_swatch(i)));
+        g.on_accent_reset(|| with_ctl(|c| c.set_accent(None)));
+        g.on_accent_hex_edited(|t| {
+            let t = t.to_string();
+            with_ctl(move |c| c.accent_text_edited(&t));
+        });
+        g.on_tint_picked(|i| with_ctl(move |c| c.set_tint(i)));
+        g.on_tint_strength_edited(|v| with_ctl(move |c| c.set_tint_strength(v)));
+        g.on_material_picked(|i| with_ctl(move |c| c.set_material(i)));
+    }
     app.on_window_look_picked(|i| with_ctl(move |c| c.set_window_look(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));

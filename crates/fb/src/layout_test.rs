@@ -856,3 +856,133 @@ fn h1_window_pictures() {
         }
     }
 }
+
+/// Round H2: the window in each theme, with an accent and a tint, and the settings page with the pickers, as pictures.
+/// Set `FB_LOOK_SHOT_DIR`. The page area is empty here (no engine), so only the chrome is shown.
+#[test]
+fn h2_theme_pictures() {
+    use fb_theme::custom::{self, Custom, Tint};
+    use fb_theme::look::Appearance;
+    let themes = [
+        Appearance::Dark,
+        Appearance::Oled,
+        Appearance::Light,
+        Appearance::Cream,
+        Appearance::Noctua,
+        Appearance::Glass,
+    ];
+    let show = |name: &str, l: &fb_theme::look::Look, w: u32, h: u32| {
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        let app = window(1, w, h, false, 2, true);
+        crate::look::join(&app, &app);
+        app.set_url("https://example.com/notes".into());
+        app.set_security(1);
+        app.set_can_star(true);
+        save_png(&format!("h2-{name}-{w}x{h}"), &app);
+    };
+    for a in themes {
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            show(a.word(), &a.resolve(true), w, h);
+        }
+    }
+    // An accent and a tint on top of a theme.
+    let with = |a: Appearance, c: Custom| {
+        let mut l = a.resolve(true);
+        l.palette = custom::apply(l.palette, l.dark, &c);
+        l
+    };
+    let green = Custom {
+        accent: Some([0x3d, 0x8b, 0xfd]),
+        tint: Tint::Green,
+        strength: 0.8,
+        ..Custom::new()
+    };
+    show(
+        "dark-blue-accent-green-tint",
+        &with(Appearance::Dark, green),
+        1280,
+        800,
+    );
+    let rose = Custom {
+        accent: Some([0xe8, 0x5c, 0xa8]),
+        tint: Tint::Rose,
+        strength: 0.8,
+        ..Custom::new()
+    };
+    show(
+        "light-pink-accent-rose-tint",
+        &with(Appearance::Light, rose),
+        1280,
+        800,
+    );
+    let purple = Custom {
+        tint: Tint::Purple,
+        strength: 1.0,
+        material: custom::Material::GlassTint,
+        ..Custom::new()
+    };
+    show(
+        "oled-purple-tint-glass-tint",
+        &with(Appearance::Oled, purple),
+        1280,
+        800,
+    );
+    let yellow = Custom {
+        accent: Some([0xe8, 0xc5, 0x2c]),
+        ..Custom::new()
+    };
+    show(
+        "noctua-yellow-accent",
+        &with(Appearance::Noctua, yellow),
+        1280,
+        800,
+    );
+    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+}
+
+/// Round H2: the settings page with the theme tiles and the pickers, in dark and light, at 900x600 and 760x640.
+#[test]
+fn h2_settings_pictures() {
+    use fb_theme::look::Appearance;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    for (tone, a, dark) in [
+        ("dark", Appearance::Dark, true),
+        ("light", Appearance::Light, false),
+        ("cream", Appearance::Cream, false),
+    ] {
+        let mut t = crate::theme_glue::ThemeUi::new(dir.path());
+        t.appearance = a;
+        t.custom.accent = Some([0x3d, 0x8b, 0xfd]);
+        t.custom.tint = fb_theme::custom::Tint::Cool;
+        t.accent_text = "#3d8bfd".into();
+        let l = t.look();
+        crate::look::apply_theme(&l.palette, dark, false);
+        for (w, h) in [(900u32, 600u32), (760, 640), (900, 1250)] {
+            let s = crate::SettingsDemo::new().expect("settings");
+            crate::look::join(&s, &crate::AppWindow::new().unwrap());
+            crate::theme_glue::show_pickers(
+                &slint::ComponentHandle::global::<crate::Appear>(&s),
+                &t,
+            );
+            s.set_appearance(a.index());
+            s.window().set_size(slint::PhysicalSize::new(w, h));
+            s.show().expect("shown");
+            settle();
+            let shot = s.window().take_snapshot().expect("a snapshot");
+            assert!(shot.as_bytes().chunks(4).filter(|p| p[3] != 0).count() > 10_000);
+            if let Ok(d) = std::env::var("FB_LOOK_SHOT_DIR") {
+                let path = std::path::Path::new(&d).join(format!("h2-settings-{tone}-{w}x{h}.png"));
+                let file = std::fs::File::create(path).expect("png file");
+                let mut enc =
+                    png::Encoder::new(std::io::BufWriter::new(file), shot.width(), shot.height());
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.write_header()
+                    .unwrap()
+                    .write_image_data(shot.as_bytes())
+                    .unwrap();
+            }
+        }
+    }
+}
