@@ -5,7 +5,7 @@
 /// One colour as red, green, blue, alpha.
 pub type Rgba = [u8; 4];
 
-const fn rgba(v: u32) -> Rgba {
+pub(crate) const fn rgba(v: u32) -> Rgba {
     [(v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
 
@@ -130,6 +130,21 @@ macro_rules! define_palette {
                 glass_overrides(Self::dark())
             }
 
+            /// OLED: [`oled_overrides`] on the dark palette.
+            pub const fn oled() -> Self {
+                crate::palettes::oled_overrides(Self::dark())
+            }
+
+            /// Cream: [`cream_overrides`] on the light palette.
+            pub const fn cream() -> Self {
+                crate::palettes::cream_overrides(Self::light())
+            }
+
+            /// Noctua: [`noctua_overrides`] on the dark palette.
+            pub const fn noctua() -> Self {
+                crate::palettes::noctua_overrides(Self::dark())
+            }
+
             /// This palette moved `t` (0 to 1) of the way to `other`, token by token (the theme change's cross-fade).
             pub fn mix(&self, other: &Palette, t: f32) -> Palette {
                 Self { $($name: mix_rgba(self.$name, other.$name, t),)* }
@@ -192,7 +207,8 @@ impl Default for Palette {
     }
 }
 
-/// The person's choice in Settings (look plan P2, pick 1.2C): four values, saved as a word in `settings.json`.
+/// The person's choice in Settings (look plan P2, pick 1.2C; H2 added OLED, Cream and Noctua): the theme, saved as a
+/// word in `settings.json`. The old words (`light`, `dark`, `system`, `glass`) keep their meaning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Appearance {
     Light,
@@ -202,6 +218,12 @@ pub enum Appearance {
     System,
     /// The liquid glass look (page 18): the dark side with the glass palette. Never the default.
     Glass,
+    /// Pure black ground and sidebar, very dark greys (dark side).
+    Oled,
+    /// Warm paper: a cream ground, brown ink, an orange accent (light side).
+    Cream,
+    /// The Noctua fan's colours: warm browns and beige on a darker brown ground (dark side).
+    Noctua,
 }
 
 /// What an [`Appearance`] comes to once Windows' mode is known.
@@ -215,12 +237,15 @@ pub struct Look {
 }
 
 impl Appearance {
-    /// In the order of the Settings control (Light, Dark, System, Liquid glass).
-    pub const ALL: [Appearance; 4] = [
-        Appearance::Light,
+    /// In the order of the Settings picker (Dark first, the default; System last).
+    pub const ALL: [Appearance; 7] = [
         Appearance::Dark,
-        Appearance::System,
+        Appearance::Oled,
+        Appearance::Light,
+        Appearance::Cream,
+        Appearance::Noctua,
         Appearance::Glass,
+        Appearance::System,
     ];
 
     pub fn word(self) -> &'static str {
@@ -229,6 +254,22 @@ impl Appearance {
             Appearance::Dark => "dark",
             Appearance::System => "system",
             Appearance::Glass => "glass",
+            Appearance::Oled => "oled",
+            Appearance::Cream => "cream",
+            Appearance::Noctua => "noctua",
+        }
+    }
+
+    /// The name the Settings picker shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Appearance::Light => "Light",
+            Appearance::Dark => "Dark",
+            Appearance::System => "System",
+            Appearance::Glass => "Liquid glass",
+            Appearance::Oled => "OLED",
+            Appearance::Cream => "Cream",
+            Appearance::Noctua => "Noctua",
         }
     }
 
@@ -236,9 +277,9 @@ impl Appearance {
         Self::ALL.into_iter().find(|a| a.word() == w)
     }
 
-    /// The place in [`Self::ALL`] (the control's index).
+    /// The place in [`Self::ALL`] (the picker's index).
     pub fn index(self) -> i32 {
-        Self::ALL.iter().position(|a| *a == self).unwrap_or(1) as i32
+        Self::ALL.iter().position(|a| *a == self).unwrap_or(0) as i32
     }
 
     pub fn from_index(i: i32) -> Option<Self> {
@@ -250,13 +291,16 @@ impl Appearance {
     /// The palette and side to draw, given whether Windows is in dark mode.
     pub fn resolve(self, system_dark: bool) -> Look {
         let dark = match self {
-            Appearance::Light => false,
-            Appearance::Dark | Appearance::Glass => true,
+            Appearance::Light | Appearance::Cream => false,
+            Appearance::Dark | Appearance::Glass | Appearance::Oled | Appearance::Noctua => true,
             Appearance::System => system_dark,
         };
         Look {
             palette: match self {
                 Appearance::Glass => Palette::glass(),
+                Appearance::Oled => Palette::oled(),
+                Appearance::Cream => Palette::cream(),
+                Appearance::Noctua => Palette::noctua(),
                 _ if dark => Palette::dark(),
                 _ => Palette::light(),
             },
@@ -390,7 +434,7 @@ mod tests {
             assert_eq!(Appearance::from_index(a.index()), Some(a));
         }
         assert_eq!(Appearance::from_word("blue"), None);
-        assert_eq!(Appearance::from_index(4), None);
+        assert_eq!(Appearance::from_index(7), None);
         assert_eq!(Appearance::from_index(-1), None);
         assert_eq!(Appearance::default(), Appearance::Dark);
     }

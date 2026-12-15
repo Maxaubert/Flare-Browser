@@ -58,20 +58,22 @@ export component ControlsDemo inherits Window {
 
 export component SettingsDemo inherits Window {
     in property <string> find;
+    in property <int> appearance;
     // The wallpaper picker's inputs (the New tab group).
     in property <int> newtab-background;
     in property <[NewThumb]> newtab-thumbs;
     in property <NewThumb> newtab-preview;
     in property <bool> newtab-art;
     in property <int> newtab-hidden;
-    width: 760px;
-    height: 640px;
+    preferred-width: 760px;
+    preferred-height: 640px;
     background: Theme.ground;
     page := SettingsPage {
         width: parent.width;
         height: parent.height;
         section: 0;
         query: root.find;
+        appearance: root.appearance;
         newtab-background: root.newtab-background;
         newtab-thumbs: root.newtab-thumbs;
         newtab-preview: root.newtab-preview;

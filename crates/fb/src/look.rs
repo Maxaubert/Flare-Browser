@@ -2,7 +2,7 @@
 //! window and each popup window get their colours from the same `Palette` through `apply_theme`.
 
 use std::cell::RefCell;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use fb_theme::look::Palette;
 use slint::{ComponentHandle, Global};
@@ -27,7 +27,8 @@ where
     fb_theme::palette_tokens!(set);
 }
 
-type Apply = Box<dyn Fn(&Palette) -> bool>;
+/// Applies a palette to one window; the flag is true for the palette a change ends on, false for a step of a fade.
+type Apply = Box<dyn Fn(&Palette, bool) -> bool>;
 
 struct Windows {
     /// The palette in force (the target while a fade runs).
@@ -55,16 +56,29 @@ thread_local! {
 /// How long the theme change's cross-fade runs. Pick 1.3B has it 450 ms; the 150 ms cap (`Motion.d`) clamps it.
 pub const FADE: Duration = Duration::from_millis(150);
 
+/// The cross-fade is three palettes, not one per frame: every palette repaints the whole window (every colour
+/// changes), so a step per 16 ms frame cost up to nine full repaints (H2 measured it in `theme_perf.rs`).
+pub const STEPS: u32 = 3;
+
 thread_local! {
+    /// How many palettes were given to the windows (a fade step counts one): the cost test counts them.
+    static PUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static FADE_TIMER: slint::Timer = slint::Timer::default();
 }
 
+/// The number of palettes given to the windows so far (for the cost test).
+#[cfg(test)]
+pub(crate) fn pushes() -> u32 {
+    PUSHES.with(std::cell::Cell::get)
+}
+
 /// Gives every window `p` (a window that went is dropped), and records it as what they show.
-fn push(p: &Palette) {
+fn push(p: &Palette, last: bool) {
+    PUSHES.with(|n| n.set(n.get() + 1));
     WINDOWS.with(|ws| {
         let mut ws = ws.borrow_mut();
         ws.shown = p.clone();
-        ws.list.retain(|(_, f)| f(p));
+        ws.list.retain(|(_, f)| f(p, last));
     });
 }
 
@@ -83,30 +97,27 @@ pub fn apply_theme(p: &Palette, dark: bool, fade: bool) {
     });
     FADE_TIMER.with(slint::Timer::stop);
     if !fade || from == *p {
-        push(p);
+        push(p, true);
         return;
     }
-    let (to, t0) = (p.clone(), Instant::now());
-    let first = from.mix(p, 0.15);
+    // Ease out, like the lexicon's curve (.2, 0, 0, 1), sampled at STEPS places.
+    let at = |k: u32| 1.0 - (1.0 - k as f32 / STEPS as f32).powi(3);
+    let (to, step) = (p.clone(), std::cell::Cell::new(1u32));
+    let first = from.mix(p, at(1));
     FADE_TIMER.with(|timer| {
-        timer.start(
-            slint::TimerMode::Repeated,
-            Duration::from_millis(16),
-            move || {
-                let t = (t0.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.0);
-                // Ease out, like the lexicon's curve (.2, 0, 0, 1).
-                let eased = 1.0 - (1.0 - t).powi(3);
-                if t >= 1.0 {
-                    FADE_TIMER.with(slint::Timer::stop);
-                    push(&to);
-                } else {
-                    push(&from.mix(&to, eased));
-                }
-            },
-        );
+        timer.start(slint::TimerMode::Repeated, FADE / STEPS, move || {
+            let k = step.get() + 1;
+            step.set(k);
+            if k >= STEPS {
+                FADE_TIMER.with(slint::Timer::stop);
+                push(&to, true);
+            } else {
+                push(&from.mix(&to, at(k)), false);
+            }
+        });
     });
     // The first step now, so the change shows in the frame it was asked in.
-    push(&first);
+    push(&first, false);
 }
 
 /// Puts the native window `hwnd` on the DWM frame of the current look, and keeps it there on later changes. A handle
@@ -146,9 +157,12 @@ fn applier<C: ComponentHandle + 'static>(weak: slint::Weak<C>) -> Apply
 where
     for<'a> Theme<'a>: Global<'a, C>,
 {
-    Box::new(move |p| match weak.upgrade() {
+    Box::new(move |p, last| match weak.upgrade() {
         Some(w) => {
-            set_all(&w, p);
+            // A window nobody sees takes the palette a change ends on, not its steps (no repaint to pay for).
+            if last || w.window().is_visible() {
+                set_all(&w, p);
+            }
             true
         }
         None => false,

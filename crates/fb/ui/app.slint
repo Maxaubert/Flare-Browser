@@ -31,6 +31,7 @@ export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
 export { SettingsFind } from "settings.slint";
+export { Appear, ThemeSwatch } from "appearance.slint";
 export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
 // Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
@@ -351,7 +352,7 @@ export component AppWindow inherits Window {
     callback custom-edited(string, string);
     callback custom-how-picked(int);
     // The Appearance card (General): see SettingsPage.
-    in property <int> appearance: 1;
+    in property <int> appearance: 0;
     in property <string> appearance-note;
     callback appearance-picked(int);
     in property <bool> sun-theme;
