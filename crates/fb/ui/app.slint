@@ -4,7 +4,7 @@
 // page's still while a menu or another overlay is open (a tooltip shows in a window of its own, PR 23). The title bar's window buttons and move area are copied
 // from Flare's `app.slint`.
 import { Theme, Px, Motion } from "theme.slint";
-import { Sidebar, TabRow, BookmarkItem } from "sidebar.slint";
+import { Sidebar, TabRow, GhostRow, BookmarkItem } from "sidebar.slint";
 import { WebBar, NavButtons, ToolRow, ExtButtonItem } from "bar.slint";
 import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
@@ -20,7 +20,7 @@ import { FaceLook } from "faces.slint";
 import { PermissionDrawer } from "permission.slint";
 import { NewTabPage, NewTile, NewThumb } from "newtab.slint";
 
-export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
+export { TabRow, GhostRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { OmniWindow } from "omni.slint";
 export { DownloadsPopup } from "downloads_popup.slint";
@@ -180,6 +180,9 @@ export component AppWindow inherits Window {
     in property <string> window-title: "Flare Browser";
     // The sidebar.
     in property <[TabRow]> rows;
+    // Tab row motion (look G1): ghost rows and the list's tail.
+    in property <[GhostRow]> tab-ghosts;
+    in property <length> tab-tail: 0px;
     in property <bool> collapsed;
     // The window's arrangement (look plan P4): 0 Classic, 1 Flare (the picks), 2 Quiet Pro.
     in property <int> window-look: 0;
@@ -826,6 +829,8 @@ export component AppWindow inherits Window {
                     // Whole device pixels at every step, as Flare's sliding panel keeps to.
                     width: Px.snap(root.side-w-now);
                     rows: root.rows;
+                    ghosts: root.tab-ghosts;
+                    tab-tail: root.tab-tail;
                     // The rail's layout only at rest: while it slides it keeps the full layout, clipped (PR 11).
                     collapsed: root.collapsed && !root.side-sliding;
                     top-h: root.row-across ? 0px : Theme.bar-height;

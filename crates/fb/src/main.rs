@@ -59,6 +59,7 @@ mod quick_stamps;
 mod quick_tone;
 mod quick_window;
 mod sun;
+mod tab_motion;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
 #[cfg(test)]
@@ -596,6 +597,13 @@ struct Ctl {
     os_keys: Vec<serde_json::Value>,
     /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
     rows: Rc<slint::VecModel<TabRow>>,
+    /// Tab row motion (look G1): the state, the ghost rows' model, the rows as the last sync gave them (a frame
+    /// steps on those), each row's last data by id (a closed tab's ghost is drawn from it) and the frame timer.
+    tab_motion: tab_motion::TabMotion,
+    tab_ghosts: Rc<slint::VecModel<GhostRow>>,
+    tab_ins: Vec<tab_motion::RowIn>,
+    tab_cache: HashMap<String, TabRow>,
+    tab_timer: slint::Timer,
     /// Each tab's decoded icon, by the icon's count.
     icons: HashMap<String, (u64, u32, Option<slint::Image>)>,
     /// The last icon seen for each site (by host) this session, for the history page and the bookmarks (PR 12;
@@ -1774,7 +1782,8 @@ impl Ctl {
         self.sync_click_guard(&app);
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
-        let rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
+        let mut rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
+        self.sync_tab_motion(&app, &v, &mut rows);
         if rows.len() == self.rows.row_count() {
             for (i, r) in rows.into_iter().enumerate() {
                 if self.rows.row_data(i).as_ref() != Some(&r) {
@@ -1970,6 +1979,138 @@ impl Ctl {
         self.write_state();
         // A Ctrl+Tab press shows the switcher bar at once, not on the next 50 ms tick.
         self.switcher_tick();
+    }
+
+    // ---- tab row motion (look G1) ----
+
+    /// The shell's rows reach the motion: it hands back each row's offset, unborn and bump, and the ghost rows.
+    /// Off (plain rows, no ghosts) under `--e2e` and when the window's motions are reduced.
+    fn sync_tab_motion(&mut self, app: &AppWindow, v: &ShellView, rows: &mut [TabRow]) {
+        let carried = self.shell.carry_id().map(str::to_string);
+        self.tab_ins = v
+            .rows
+            .iter()
+            .map(|r| tab_motion::RowIn {
+                id: r.id.clone(),
+                pinned: r.pinned,
+                offset: f64::from(r.offset),
+                carried: carried.as_deref() == Some(r.id.as_str()),
+            })
+            .collect();
+        for r in rows.iter() {
+            self.tab_cache.insert(r.id.to_string(), r.clone());
+        }
+        let enabled = !self.e2e && !app.global::<Motion>().get_reduce();
+        let now = self.slide_now();
+        self.tab_motion.update(&self.tab_ins, now, enabled);
+        let keep: std::collections::HashSet<String> = self
+            .tab_ins
+            .iter()
+            .map(|r| r.id.clone())
+            .chain(self.tab_motion.closed_ids().into_iter().map(str::to_string))
+            .collect();
+        self.tab_cache.retain(|id, _| keep.contains(id));
+        let out = self.tab_motion.rows();
+        if out.len() == rows.len() {
+            for (r, o) in rows.iter_mut().zip(out) {
+                r.offset = o.offset as f32;
+                r.unborn = o.unborn as f32;
+                r.bump = o.bump as f32;
+            }
+        }
+        self.show_tab_ghosts(app);
+        if self.tab_motion.running() {
+            ask_frame(app);
+            self.start_tab_timer();
+        } else {
+            self.tab_timer.stop();
+        }
+    }
+
+    fn show_tab_ghosts(&self, app: &AppWindow) {
+        let ghosts: Vec<GhostRow> = self
+            .tab_motion
+            .ghosts()
+            .iter()
+            .filter_map(|g| {
+                let mut tab = self.tab_cache.get(&g.id)?.clone();
+                tab.offset = 0.0;
+                tab.unborn = 0.0;
+                tab.bump = 0.0;
+                Some(GhostRow {
+                    tab,
+                    x: g.x as f32,
+                    y: g.y as f32,
+                    f: g.f as f32,
+                })
+            })
+            .collect();
+        if ghosts.is_empty() && self.tab_ghosts.row_count() == 0 {
+            // Nothing before, nothing now.
+        } else {
+            self.tab_ghosts.set_vec(ghosts);
+        }
+        app.set_tab_tail(self.tab_motion.tail() as f32);
+    }
+
+    /// A frame begins (or the 16 ms step ticks): the rows' motion takes its place. True while more is owed.
+    fn on_tab_frame(&mut self) -> bool {
+        if !self.tab_motion.running() {
+            self.tab_timer.stop();
+            return false;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        let now = self.slide_now();
+        self.tab_motion.frame(&self.tab_ins, now);
+        let out = self.tab_motion.rows();
+        if out.len() == self.rows.row_count() {
+            for (i, o) in out.iter().enumerate() {
+                if let Some(mut r) = self.rows.row_data(i) {
+                    let (off, un, bu) = (o.offset as f32, o.unborn as f32, o.bump as f32);
+                    if r.offset != off || r.unborn != un || r.bump != bu {
+                        r.offset = off;
+                        r.unborn = un;
+                        r.bump = bu;
+                        self.rows.set_row_data(i, r);
+                    }
+                }
+            }
+        }
+        self.show_tab_ghosts(&app);
+        let more = self.tab_motion.running();
+        if !more {
+            self.tab_timer.stop();
+            let keep: std::collections::HashSet<&str> =
+                self.tab_ins.iter().map(|r| r.id.as_str()).collect();
+            self.tab_cache.retain(|id, _| keep.contains(id.as_str()));
+        }
+        more
+    }
+
+    /// The 16 ms step beside the frames, as the slide has: a window that is not drawn still steps.
+    fn start_tab_timer(&mut self) {
+        if self.tab_timer.running() {
+            return;
+        }
+        self.tab_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(SLIDE_STEP_MS),
+            || {
+                if step_tabs() {
+                    CTL.with(|c| {
+                        if let Some(app) = c
+                            .borrow()
+                            .as_ref()
+                            .and_then(|c| c.try_borrow().ok().and_then(|c| c.app.upgrade()))
+                        {
+                            ask_frame(&app);
+                        }
+                    });
+                }
+            },
+        );
     }
 
     // ---- the sidebar's slide (PR 11, Flare's audit V3) ----
@@ -2252,6 +2393,8 @@ impl Ctl {
             keep_awake: r.keep_awake,
             offset: r.offset,
             page: r.app_page.map_or(0, shell::AppPage::number),
+            unborn: 0.0,
+            bump: 0.0,
         }
     }
 
@@ -3706,6 +3849,16 @@ fn step_slide(tick: bool) -> bool {
     })
 }
 
+/// A frame begins (or the timer ticks): the tab rows' motion takes its place. True while it owes more frames.
+fn step_tabs() -> bool {
+    CTL.with(|c| {
+        c.borrow()
+            .as_ref()
+            .and_then(|c| c.try_borrow_mut().ok().map(|mut c| c.on_tab_frame()))
+            .unwrap_or(false)
+    })
+}
+
 /// Wall clock, ms since 1970 (the e2e's recorder uses the same clock).
 fn wall_ms() -> u64 {
     std::time::SystemTime::now()
@@ -3970,7 +4123,8 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
         match ev {
             WindowEvent::RedrawRequested => {
                 still_cover::frame_began();
-                if step_slide(false) {
+                let slid = step_slide(false);
+                if step_tabs() || slid {
                     w.with_winit_window(|ww| ww.request_redraw());
                 }
             }
@@ -4103,6 +4257,8 @@ fn wire_tabs(app: &AppWindow) {
     });
     app.on_tab_moved(|y| {
         with_ctl(move |c| {
+            let now = c.slide_now();
+            c.tab_motion.note_pointer(now, f64::from(y));
             c.shell.drag_move(f64::from(y));
             c.sync();
         })
@@ -4945,6 +5101,8 @@ fn start(
     );
     let rows = Rc::new(slint::VecModel::<TabRow>::default());
     app.set_rows(slint::ModelRc::from(Rc::clone(&rows)));
+    let tab_ghosts = Rc::new(slint::VecModel::<GhostRow>::default());
+    app.set_tab_ghosts(slint::ModelRc::from(Rc::clone(&tab_ghosts)));
     let download_model = Rc::new(slint::VecModel::<DownloadItem>::default());
     app.set_download_rows(slint::ModelRc::from(Rc::clone(&download_model)));
     let ext_model = Rc::new(slint::VecModel::<ExtRowItem>::default());
@@ -5029,6 +5187,11 @@ fn start(
         ext_worker,
         ext_shown: None,
         ext_icons: HashMap::new(),
+        tab_motion: tab_motion::TabMotion::default(),
+        tab_ghosts,
+        tab_ins: Vec::new(),
+        tab_cache: HashMap::new(),
+        tab_timer: slint::Timer::default(),
         slide: side_slide::SideSlide::default(),
         slide_t0: Instant::now(),
         slide_timer: slint::Timer::default(),

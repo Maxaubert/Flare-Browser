@@ -30,6 +30,19 @@ export struct TabRow {
     // card (pick 9.8A: the site, the ads blocked; empty for a browser page).
     tint: color,
     detail: string,
+    // Tab row motion (look G1, set from Rust per frame): 1 a row not there yet (opening; a pinned row still in
+    // flight), 0 shown; and the pin's bump, 0 to 1 and back (a stepped size, no scale).
+    unborn: float,
+    bump: float,
+}
+
+// A row that is not in the list: a closed tab keeping its slot while it shrinks (`f` its height, 1 to 0), or a pinned
+// tab in flight along its arc (`x`, `y`: where it is in the list).
+export struct GhostRow {
+    tab: TabRow,
+    x: length,
+    y: length,
+    f: float,
 }
 
 // One row of the bookmarks section: a page or a folder (its pages under it when it is open).
@@ -388,6 +401,9 @@ component SideRow inherits Rectangle {
     in property <bool> carrying;
     // The new look's picks: the front row takes the page's own colour (9.1E), a hover card says more (9.8A).
     in property <bool> tinted: false;
+    // A ghost (G1) takes no pointer; `shrink` is its height factor.
+    in property <bool> inert: false;
+    in property <float> shrink: 1.0;
     callback press(length /* pointer y, window */);
     callback drag-moved(length);
     callback drag-released();
@@ -407,10 +423,12 @@ component SideRow inherits Rectangle {
     height: 30px;
 
     card := Rectangle {
-        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
-        y: root.tab.offset;
-        width: root.collapsed ? 32px : parent.width - 12px;
-        height: 30px;
+        // The bump (G1, 4.5D) grows the card by 2 px each side and back, a stepped size.
+        x: (root.collapsed ? (parent.width - 32px) / 2 : 6px) - 2px * root.tab.bump;
+        y: root.tab.offset - 1px * root.tab.bump;
+        width: (root.collapsed ? 32px : parent.width - 12px) + 4px * root.tab.bump;
+        height: 30px * root.shrink + 2px * root.tab.bump;
+        opacity: (1.0 - root.tab.unborn) * root.shrink;
         border-radius: Theme.radius-row;
         // The front tab's fill is the list's sliding marker (4.2C); a carried row draws its own while it moves.
         background: root.tab.active && root.carrying ? (root.tinted ? root.tab.tint.with-alpha(0.2) : Theme.text.with-alpha(0.09)) : transparent;
@@ -426,6 +444,7 @@ component SideRow inherits Rectangle {
         }
 
         ta := TouchArea {
+            enabled: !root.inert;
             mouse-cursor: root.carrying ? MouseCursor.grabbing : MouseCursor.default;
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
@@ -590,6 +609,9 @@ component BookmarkLine inherits Rectangle {
 
 export component Sidebar inherits Rectangle {
     in property <[TabRow]> rows;
+    // Tab row motion (G1): the rows that are not in the list now, and how far the list's end is from its slots.
+    in property <[GhostRow]> ghosts;
+    in property <length> tab-tail: 0px;
     // The new look's picks (a window look other than Classic): the tab rows' tint and hover card, the foot's icon bar.
     in property <bool> tinted: false;
     // The height of the draggable top. Zero when the window's top row runs across the window above the sidebar (17E).
@@ -692,7 +714,7 @@ export component Sidebar inherits Rectangle {
                 y: 0px;
                 width: parent.width;
                 height: max(0px, root.shared-h - root.bm-h);
-                content-height: max(self.height, root.rows.length * 32px + 32px + 4px);
+                content-height: max(self.height, root.rows.length * 32px + root.tab-tail + 32px + 4px);
                 interactive: !root.carrying;
                 // 4.2C, the front tab's marker: it slides to the new front row, its leading edge in 90 ms and its
                 // tail in 150 ms (the mockup's 160 and 260 ms, capped), so it stretches on the way.
@@ -724,11 +746,23 @@ export component Sidebar inherits Rectangle {
                     tab-menu(x, y) => { root.tab-menu(i, x, y); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 }
+                // G1: a closed tab keeps its slot and shrinks; a pinned tab flies along its arc.
+                for g in root.ghosts: SideRow {
+                    x: g.x;
+                    y: g.y;
+                    width: parent.width;
+                    tab: g.tab;
+                    index: -1;
+                    collapsed: root.collapsed;
+                    tinted: root.tinted;
+                    inert: true;
+                    shrink: g.f;
+                }
                 // The new tab row, right under the last tab (Max, 2026-12-11: "below the last tab, not at the bottom of the
                 // sidebar"): it scrolls with the tabs. Labelled when expanded (no tooltip), a plus with a tooltip when
                 // collapsed.
                 new-row := Rectangle {
-                    y: root.rows.length * 32px;
+                    y: root.rows.length * 32px + root.tab-tail;
                     width: parent.width;
                     height: 32px;
                     Rectangle {

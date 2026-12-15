@@ -2034,6 +2034,11 @@ impl Shell {
                     .any(|(t, id)| t.id != *id))
     }
 
+    /// The id of the tab being carried (a live carry), for the rows' motion.
+    pub fn carry_id(&self) -> Option<&str> {
+        self.drag.carry().filter(|c| c.live).map(|c| c.id.as_str())
+    }
+
     /// A tab is being carried.
     pub fn dragging(&self) -> bool {
         self.drag.carry().is_some_and(|c| c.live)

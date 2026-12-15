@@ -93,6 +93,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
+- Tab row motion (look G1): `crates/fb/src/tab_motion.rs` is pure (time is an argument): a closing row is a ghost that keeps its
+  slot and shrinks, an opening row's slot grows, neighbours slide aside, a release settles with the pointer's speed, a pin flies
+  as a ghost along an arc and bumps. `Ctl::sync_tab_motion` feeds it and sets `TabRow.offset/unborn/bump`, `ghosts`, `tab-tail`;
+  frames from the `RedrawRequested` hook plus a 16 ms timer. Off under `--e2e` and `Motion.reduce` (plain rows).
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan for `shell.rs`, `main.rs`, `url.rs`:
