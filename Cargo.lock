@@ -1418,6 +1418,8 @@ dependencies = [
  "slint",
  "slint-build",
  "tempfile",
+ "ureq",
+ "url",
  "windows-sys 0.61.2",
  "zune-jpeg",
 ]

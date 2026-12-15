@@ -61,6 +61,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Setup (look M3): `ui/setup.slint` is a full-window overlay (no sidebar, no top row) with ONE theme picker (step 2); its ground is
   `newtab_art::setup_mesh`, drawn at 2 fps by `setup_glue.rs` (still under reduce motion, never under `--e2e`). Keys: Enter, Esc, arrows,
   Backspace. `Motion.slow` is for the pictures' tests only. Pictures: `m3_setup_pictures`, `m3_setup_transition_sheet` (`FB_LOOK_SHOT_DIR`).
+- New tab editor and widgets (look N2, [docs/newtab-widgets.md](docs/newtab-widgets.md)): sandboxed iframes with no network of their own; `widget.fetch` goes through `ntp_fetch.rs` (https, public addresses only, checked at connect time). `tools/ntp/security.mjs` is the hostile widget check (by hand, headless Edge); `tools/ntp/test.mjs` runs under nextest.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size
@@ -93,7 +94,19 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   list tab. `Downloads::mark().done` is the button's check mark (a download ended well, nobody looked since); the card
   open or the list open clears it (`note_seen`). A click elsewhere is found by polling the mouse (not under `--e2e`). e2e
   `downloads-popup`; `FB_E2E_SHOT_DIR` saves the card's pictures.
+- New tab page as a web page (look N1): `crates/fb/ntp/*` (HTML, CSS, JS, WebGL wallpapers) is embedded in the exe
+  (`ntp_page.rs`), written to `<profile>\ntp\` and served at `https://newtab.fbapp.invalid/` by a WebView2 virtual host
+  mapping (`WebBackend::map_site`). A blank tab opens it in its own view; the shell renames its address to `about:blank`
+  (`Shell::alias_ntp`), so the address bar, history and session see a blank page. Slint's page is the fallback (load fails,
+  or no `report_ready` 2 s after load). Bridge: DocBridge in an isolated world on the exact page URL, DOM-element bus
+  (`#fb-tx`/`#fb-rx`), closed message list in `ntp_page::parse`, handled in `ntp_glue.rs`. Pure scripts have node tests
+  (`tools/ntp`, run by `crates/fb/tests/ntp_js.rs`). `--e2e` keeps the Slint page unless `--e2e-web-ntp`. Widgets, security model and the checks: [docs/newtab-widgets.md](docs/newtab-widgets.md).
 - The centered bar opens on the recent pages and bookmarks (`Library::recent`, a `Read::History` with no text; e2e
+- New tab QA (look N4): pictures `docs/newtab-gallery.html`; headless tools in `tools/ntp` (`serve.mjs` stand-in, `headless.mjs` shots,
+  `perf.mjs` frame rate and idle CPU, `security.mjs` hostile widget; run by hand, never touch the real window). Every rAF loop and
+  interval on the page must stop when the tab is hidden (`perf.mjs` checks 0); the page's own frame probe runs only on `?perf=1`.
+- Settings > New tab on the web page: Customize (opens a tab in edit mode), Reset the page, Clear price history, Clear shopping list
+  (`ntp_glue.rs` `ntp_settings_*`; pure parts on `WStore`). Any-public readers (price, feeds) use `ntp_fetch::check_url_in`: keep it strict.
   `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).

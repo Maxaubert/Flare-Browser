@@ -31,7 +31,6 @@ pub mod names;
 pub mod page_key;
 pub mod paths;
 pub mod popup_look;
-#[cfg(windows)]
 pub mod power;
 pub mod private_file;
 #[cfg(windows)]
@@ -40,6 +39,7 @@ pub mod resize_edges;
 pub mod session_end;
 pub mod shell_open;
 pub mod single_instance;
+pub mod sys_stats;
 #[cfg(windows)]
 pub mod system_caret;
 pub mod system_theme;

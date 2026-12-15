@@ -304,6 +304,13 @@ export component AppWindow inherits Window {
     callback newtab-motion-picked(int);
     callback newtab-count-picked(int);
     callback newtab-unhide();
+    in property <bool> newtab-web;
+    in property <int> newtab-widgets;
+    in property <string> newtab-note;
+    callback newtab-customize();
+    callback newtab-reset();
+    callback newtab-forget-prices();
+    callback newtab-hide-shop();
     in property <[HistRow]> history-rows;
     in property <bool> history-loaded;
     // The store could not answer ("": it did): the history page's search and the bookmarks say so (audit 2026-12-07,
@@ -1211,6 +1218,13 @@ export component AppWindow inherits Window {
                             newtab-motion-picked(i) => { root.newtab-motion-picked(i); }
                             newtab-count-picked(i) => { root.newtab-count-picked(i); }
                             newtab-unhide => { root.newtab-unhide(); }
+                            newtab-web: root.newtab-web;
+                            newtab-widgets: root.newtab-widgets;
+                            newtab-note: root.newtab-note;
+                            newtab-customize => { root.newtab-customize(); }
+                            newtab-reset => { root.newtab-reset(); }
+                            newtab-forget-prices => { root.newtab-forget-prices(); }
+                            newtab-hide-shop => { root.newtab-hide-shop(); }
                             helper-actions: root.helper-actions;
                             helper-actions-toggled => { root.helper-actions-toggled(); }
                             helper-glow: root.helper-glow;

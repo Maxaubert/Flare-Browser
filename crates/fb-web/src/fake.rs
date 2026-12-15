@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use crate::backend::{
@@ -65,6 +66,8 @@ pub enum Call {
     Cdp(String, u64, String, String),
     /// An answer to the bridge's script: tab, context and the script.
     BridgeReply(String, i64, String),
+    /// The app's own site was mapped (host, folder) or unmapped.
+    MapSite(String, Option<std::path::PathBuf>),
     /// A view was asked for in a slot that is not a tab's page (an overlay).
     OpenView {
         slot: Slot,
@@ -436,6 +439,13 @@ impl WebBackend for FakeWeb {
 
     fn set_page_bridge(&mut self, bridge: Option<PageBridge>) {
         self.state.borrow_mut().bridge = bridge;
+    }
+
+    fn map_site(&mut self, host: &str, folder: Option<&Path>) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::MapSite(host.into(), folder.map(Path::to_path_buf)));
     }
 
     fn bridge_reply(&mut self, tab: &str, context: i64, js: &str) {
