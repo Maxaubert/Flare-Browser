@@ -444,9 +444,45 @@
     });
     return pendingRecs[wid];
   }
+  /* Network jobs go through a small queue: at most 4 run at once (the app allows 4), the rest wait their turn. A
+   * "too many requests" answer is tried once more after a short wait, so a page full of widgets does not start with errors. */
+  var netBusy = 0, netWait = [];
+  function queued(job) {
+    return new Promise(function (resolve, reject) {
+      function run(again) {
+        netBusy++;
+        job().then(function (r) {
+          netBusy--; next();
+          if (again && r && r.ok === false && /too many/i.test(String(r.note || ''))) { setTimeout(function () { enqueue(false); }, 2500 + Math.random() * 1500); return; }
+          resolve(r);
+        }, function (e) { netBusy--; next(); reject(e); });
+      }
+      function enqueue(again) { if (netBusy < 4) run(again); else netWait.push(function () { run(again); }); }
+      enqueue(true);
+    });
+  }
+  function next() { while (netBusy < 4 && netWait.length) netWait.shift()(); }
+
+  /* A notice from a widget (a price fell): a glass card at the foot of the page, 8 seconds, at most 3. */
+  var toastBox = null;
+  function showToast(name, text) {
+    if (!toastBox) { toastBox = el('div', 'toasts'); toastBox.setAttribute('role', 'status'); toastBox.setAttribute('aria-live', 'polite'); document.body.appendChild(toastBox); }
+    while (toastBox.children.length >= 3) toastBox.removeChild(toastBox.firstChild);
+    var t = el('div', 'toast glass'); t.appendChild(el('b', null, String(name).slice(0, 40))); t.appendChild(el('span', null, String(text).slice(0, 140)));
+    var x = el('button', 'tx', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', 'Dismiss'); x.addEventListener('click', function () { gone(); }); t.appendChild(x);
+    toastBox.appendChild(t);
+    function gone() { if (!t.parentNode) return; t.classList.add('out'); setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 300); }
+    setTimeout(gone, 8000);
+  }
   function instDeps(it, c) {
     return {
-      fetch: function (wid, url) { return send({ t: 'widget_fetch', wid: wid, url: url }, 15000).then(function (r) { if (r && r.ok) return { status: r.status, ctype: String(r.ctype || ''), text: String(r.text || '') }; throw new Error((r && r.note) || 'the request failed'); }); },
+      fetch: function (wid, url, body) { var m = { t: 'widget_fetch', wid: wid, url: url }; if (body) m.body = body; return queued(function () { return send(m, 15000); }).then(function (r) { if (r && r.ok) return { status: r.status, ctype: String(r.ctype || ''), text: String(r.text || '') }; throw new Error((r && r.note) || 'the request failed'); }); },
+      image: function (wid, url) { return queued(function () { return send({ t: 'widget_image', wid: wid, url: url }, 20000); }).then(function (r) { if (r && r.ok && typeof r.dataUrl === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(r.dataUrl)) return r.dataUrl; throw new Error((r && r.note) || 'the picture failed'); }); },
+      placeSearch: function (wid, q) { return send({ t: 'widget_place', wid: wid, q: q }, 15000).then(function (r) { if (r && r.ok) return r.places || []; throw new Error((r && r.note) || 'the search failed'); }); },
+      data: function (wid, what) { return send({ t: 'wdata', wid: wid, what: what }).then(function (r) { if (r && r.ok) { var o = Object.assign({}, r); delete o.id; delete o.ok; return o; } throw new Error((r && r.note) || 'no data'); }); },
+      priceRead: function (wid, p) { var m = { t: 'price_read', wid: wid, url: p.url, force: !!p.force }; if (p.selector) m.selector = p.selector; return queued(function () { return send(m, 30000); }).then(function (r) { if (r && r.ok) { var o = Object.assign({}, r); delete o.id; delete o.ok; return o; } var e = new Error((r && r.note) || 'the price could not be read'); throw e; }); },
+      feedRead: function (wid, url) { return queued(function () { return send({ t: 'feed_read', wid: wid, url: url }, 20000); }).then(function (r) { if (r && r.ok) return { title: String(r.title || ''), items: Array.isArray(r.items) ? r.items : [] }; throw new Error((r && r.note) || 'the feed could not be read'); }); },
+      toast: function (name, text) { showToast(name, text); },
       storageLoad: function (wid) { return send({ t: 'wstore_get', wid: wid }).then(function (r) { return r && r.ok ? r.data : {}; }); },
       storageSet: function (wid, k, v) { send({ t: 'wstore_set', wid: wid, key: k, value: v }); },
       storageDel: function (wid, k) { send({ t: 'wstore_del', wid: wid, key: k }); },

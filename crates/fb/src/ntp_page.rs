@@ -27,7 +27,7 @@ pub const MEDIA_DIR: &str = "media";
 pub const PREFS_FILE: &str = "newtab-page.json";
 
 /// The files of the page, as they are in the exe.
-pub const ASSETS: [(&str, &str); 10] = [
+pub const ASSETS: [(&str, &str); 14] = [
     ("index.html", include_str!("../ntp/index.html")),
     ("ntp.css", include_str!("../ntp/ntp.css")),
     ("core.js", include_str!("../ntp/core.js")),
@@ -38,6 +38,10 @@ pub const ASSETS: [(&str, &str); 10] = [
     ("widgets.js", include_str!("../ntp/widgets.js")),
     ("builtin.js", include_str!("../ntp/builtin.js")),
     ("studio.js", include_str!("../ntp/studio.js")),
+    ("bw_time.js", include_str!("../ntp/bw_time.js")),
+    ("bw_web.js", include_str!("../ntp/bw_web.js")),
+    ("bw_local.js", include_str!("../ntp/bw_local.js")),
+    ("bw_shop.js", include_str!("../ntp/bw_shop.js")),
 ];
 
 /// `url` is the page: the address itself, with at most a query or a fragment (never another path).
@@ -139,11 +143,62 @@ pub enum Req {
         wid: String,
         key: String,
     },
-    /// A widget's request for an address, answered by the host fetch (`ntp_fetch`).
+    /// A widget's request for an address, answered by the host fetch (`ntp_fetch`). A body makes it a JSON post.
     WidgetFetch {
         wid: String,
         url: String,
+        body: Option<String>,
     },
+    /// A picture from an approved host, answered as a `data:` address (a signature check, 1 MB at most).
+    WidgetImage {
+        wid: String,
+        url: String,
+    },
+    /// A city search for a widget with the `location` permission.
+    WidgetPlace {
+        wid: String,
+        q: String,
+    },
+    /// A read-only look at one kind of the browser's own data (look N3). The kind and the permission it needs are fixed.
+    WData {
+        wid: String,
+        what: Data,
+    },
+    /// Price Watch: read the price of a product page the person chose (look N3).
+    PriceRead {
+        wid: String,
+        url: String,
+        selector: Option<String>,
+        force: bool,
+    },
+    /// The news feed widget: read one feed the person chose (look N3).
+    FeedRead {
+        wid: String,
+        url: String,
+    },
+}
+
+/// The kinds of browser data a widget may look at, each behind its own permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Data {
+    TopSites,
+    Bookmarks,
+    Downloads,
+    ShopSearches,
+    System,
+}
+
+impl Data {
+    /// The permission the widget must have been given.
+    pub fn perm(self) -> &'static str {
+        match self {
+            Data::TopSites => "top_sites",
+            Data::Bookmarks => "bookmarks",
+            Data::Downloads => "downloads",
+            Data::ShopSearches => "shop_history",
+            Data::System => "system_stats",
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -283,6 +338,51 @@ pub fn parse(payload: &str) -> Result<Msg, Bad> {
             key: text_of(&v, "key", 64)?,
         },
         "widget_fetch" => Req::WidgetFetch {
+            wid: wid_of(&v, "wid")?,
+            url: text_of(&v, "url", crate::ntp_fetch::URL_MAX)?,
+            body: match obj.get("body") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(b)) if !b.is_empty() && b.len() <= 4000 => {
+                    // a post carries JSON and nothing else
+                    if serde_json::from_str::<Value>(b).is_err() {
+                        return Err(Bad::Shape);
+                    }
+                    Some(b.clone())
+                }
+                Some(_) => return Err(Bad::Shape),
+            },
+        },
+        "widget_image" => Req::WidgetImage {
+            wid: wid_of(&v, "wid")?,
+            url: text_of(&v, "url", crate::ntp_fetch::URL_MAX)?,
+        },
+        "widget_place" => Req::WidgetPlace {
+            wid: wid_of(&v, "wid")?,
+            q: text_of(&v, "q", 60)?,
+        },
+        "wdata" => Req::WData {
+            wid: wid_of(&v, "wid")?,
+            what: match obj.get("what").and_then(Value::as_str) {
+                Some("top_sites") => Data::TopSites,
+                Some("bookmarks") => Data::Bookmarks,
+                Some("downloads") => Data::Downloads,
+                Some("shop_searches") => Data::ShopSearches,
+                Some("system") => Data::System,
+                _ => return Err(Bad::Shape),
+            },
+        },
+        "price_read" => Req::PriceRead {
+            wid: wid_of(&v, "wid")?,
+            url: text_of(&v, "url", crate::ntp_fetch::URL_MAX)?,
+            selector: match obj.get("selector") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(t)) if t.is_empty() => None,
+                Some(Value::String(t)) if t.len() <= 120 && no_controls(t) => Some(t.clone()),
+                Some(_) => return Err(Bad::Shape),
+            },
+            force: obj.get("force").and_then(Value::as_bool).unwrap_or(false),
+        },
+        "feed_read" => Req::FeedRead {
             wid: wid_of(&v, "wid")?,
             url: text_of(&v, "url", crate::ntp_fetch::URL_MAX)?,
         },
@@ -1034,8 +1134,78 @@ mod tests {
                 .req,
             Req::WidgetFetch {
                 wid: "my-w".into(),
-                url: "https://a.com/x".into()
+                url: "https://a.com/x".into(),
+                body: None
             }
+        );
+        // a post body is JSON of at most 4000 characters
+        let Req::WidgetFetch { body, .. } = msg(
+            json!({"id":9,"t":"widget_fetch","wid":"my-w","url":"https://a.com/x","body":"{\"a\":1}"}),
+        )
+        .unwrap()
+        .req
+        else {
+            panic!("a fetch")
+        };
+        assert_eq!(body.as_deref(), Some("{\"a\":1}"));
+        for bad in [
+            json!("not json"),
+            json!(5),
+            json!("x".repeat(4001)),
+            json!({"a":1}),
+        ] {
+            assert_eq!(
+                msg(
+                    json!({"id":9,"t":"widget_fetch","wid":"my-w","url":"https://a.com/x","body":bad})
+                ),
+                Err(Bad::Shape)
+            );
+        }
+        // the data kinds and their permissions are a closed list
+        for (what, perm) in [
+            ("top_sites", "top_sites"),
+            ("bookmarks", "bookmarks"),
+            ("downloads", "downloads"),
+            ("shop_searches", "shop_history"),
+            ("system", "system_stats"),
+        ] {
+            let Req::WData { what: d, .. } =
+                msg(json!({"id":20,"t":"wdata","wid":"my-w","what":what}))
+                    .unwrap()
+                    .req
+            else {
+                panic!("data")
+            };
+            assert_eq!(d.perm(), perm);
+        }
+        for what in ["history", "passwords", "cookies", "", "all"] {
+            assert_eq!(
+                msg(json!({"id":21,"t":"wdata","wid":"my-w","what":what})),
+                Err(Bad::Shape),
+                "{what}"
+            );
+        }
+        let Req::PriceRead {
+            selector, force, ..
+        } = msg(json!({"id":22,"t":"price_read","wid":"my-w","url":"https://a.com/p","selector":"span.price","force":true}))
+            .unwrap()
+            .req
+        else {
+            panic!("price")
+        };
+        assert_eq!((selector.as_deref(), force), (Some("span.price"), true));
+        assert_eq!(
+            msg(
+                json!({"id":23,"t":"price_read","wid":"my-w","url":"https://a.com/p","selector":"x".repeat(121)})
+            ),
+            Err(Bad::Shape)
+        );
+        assert!(
+            msg(json!({"id":24,"t":"feed_read","wid":"my-w","url":"https://a.com/rss"})).is_ok()
+        );
+        assert_eq!(
+            msg(json!({"id":25,"t":"feed_read","wid":"my-w"})),
+            Err(Bad::Shape)
         );
         assert_eq!(
             msg(json!({"id":10,"t":"widget_fetch","wid":"my-w","url":"https://a.com/\nx"})),
@@ -1088,7 +1258,7 @@ mod tests {
 
     #[test]
     fn the_files_are_in_the_exe_and_written_once() {
-        assert_eq!(ASSETS.len(), 10);
+        assert_eq!(ASSETS.len(), 14);
         for (name, text) in ASSETS {
             assert!(!text.is_empty(), "{name}");
             assert!(!text.contains('\u{2014}'), "{name}");

@@ -170,7 +170,7 @@
   function Wd(wid, x, y, w, h, opts) { return { kind: 'widget', wid: wid, x: x, y: y, w: w, h: h, opts: opts || {} }; }
   var PRESETS = {
     minimal: { name: 'Minimal', note: 'The clock, the search and your sites.', items: [B('hero', 0, 0, 12, 6), B('tiles', 0, 6, 12, 4)] },
-    dashboard: { name: 'Dashboard', note: 'Weather, notes and news under the clock.', items: [B('hero', 0, 0, 12, 6), B('tiles', 0, 6, 12, 4), Wd('weather', 0, 10, 4, 5), Wd('notes', 4, 10, 4, 5), Wd('hackernews', 8, 10, 4, 5), Wd('sunmoon', 0, 15, 4, 3), Wd('currency', 4, 15, 4, 3), Wd('quote', 8, 15, 4, 3)] },
+    dashboard: { name: 'Dashboard', note: 'Weather, notes and news under the clock.', items: [B('hero', 0, 0, 12, 6), B('tiles', 0, 6, 12, 4), Wd('weather', 0, 10, 4, 8), Wd('notes', 4, 10, 4, 8), Wd('hackernews', 8, 10, 4, 8), Wd('sunmoon', 0, 18, 4, 3), Wd('currency', 4, 18, 4, 5), Wd('quote', 8, 18, 4, 3)] },
     focus: { name: 'Focus', note: 'A to-do list and nothing else loud.', items: [B('hero', 0, 0, 12, 6), Wd('todo', 3, 6, 6, 6), Wd('countdown', 3, 12, 6, 3)] },
     zen: { name: 'Zen', note: 'The clock and one quiet line.', items: [B('hero', 0, 0, 12, 7), Wd('quote', 3, 7, 6, 3)] }
   };

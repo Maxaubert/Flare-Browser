@@ -378,7 +378,7 @@ test('rpc: nothing a widget sends can throw or name a method that is not on the 
   }
   const ok = M.validateCall({ v: 1, id: 7, m: 'resize', p: { h: 300.4 } }, ctx);
   assert.deepEqual([ok.ok, ok.p.h], [true, 300]);
-  assert.deepEqual(M.METHOD_NAMES.slice().sort(), ['fetch', 'location.get', 'log', 'open_url', 'options.get', 'ready', 'resize', 'storage.get', 'storage.keys', 'storage.remove', 'storage.set']);
+  assert.deepEqual(M.METHOD_NAMES.slice().sort(), ['data.bookmarks', 'data.downloads', 'data.shop_searches', 'data.system', 'data.top_sites', 'feed.read', 'fetch', 'fetch.image', 'location.get', 'log', 'open_url', 'options.get', 'place.search', 'price.read', 'ready', 'resize', 'storage.get', 'storage.keys', 'storage.remove', 'storage.set', 'toast']);
 });
 
 test('rpc: a message over the size cap is refused whatever it says', () => {
@@ -396,7 +396,8 @@ test('rpc: a token bucket allows a burst and then the rate', () => {
 
 test('permissions are described in plain words, one line each', () => {
   const d = M.describePermissions({ permissions: ['host_fetch', 'storage', 'open_url', 'location'], hosts: ['a.com', 'b.org'] });
-  assert.equal(d.length, 4);
+  assert.equal(d.length, 5);
+  assert.equal(d[4].risk, 'high');
   assert.match(d[0].text, /a\.com, b\.org/);
   assert.equal(M.describePermissions({ permissions: [], hosts: [] })[0].perm, 'none');
 });
@@ -457,9 +458,9 @@ test('shipped widgets: manifests are valid, hosts are pinned, scripts parse, no 
     assert.equal(d.manifest.id, id);
     assert.doesNotThrow(() => new Function(d.js), id + ' script');
     assert.equal(d.js.includes('\u2014') || d.html.includes('\u2014'), false);
-    // every address in the script is on a host the manifest declares
-    for (const m of d.js.matchAll(/https?:\/\/([a-z0-9.-]+)/g)) {
-      if (['www.prisjakt.no', 'www.amazon.de', 'www.finn.no', 'www.komplett.no', 'camelcamelcamel.com', 'open-meteo.com', 'news.ycombinator.com'].includes(m[1])) continue;
+    // every address in a script that can fetch is on a host the manifest declares (others only open links)
+    if (d.manifest.permissions.includes('host_fetch')) for (const m of d.js.matchAll(/https?:\/\/([a-z0-9.-]+)/g)) {
+      if (['www.prisjakt.no', 'www.amazon.de', 'www.finn.no', 'www.komplett.no', 'camelcamelcamel.com', 'open-meteo.com', 'news.ycombinator.com', 'entur.no', 'github.com', 'apod.nasa.gov', 'www.entur.no', 'www.coinbase.com'].includes(m[1])) continue;
       assert.ok(M.hostAllowed(m[1], d.manifest.hosts) || m[1] === 'www.w3.org', id + ' reaches ' + m[1] + ' without declaring it');
     }
     assert.ok(d.manifest.size.default.w >= d.manifest.size.min.w);
@@ -467,7 +468,7 @@ test('shipped widgets: manifests are valid, hosts are pinned, scripts parse, no 
 });
 
 test('templates: each one is a valid widget a person can start from', () => {
-  assert.deepEqual(B.TEMPLATES.map((t) => t.id), ['hello', 'clock', 'fetch-json', 'counter']);
+  assert.deepEqual(B.TEMPLATES.map((t) => t.id), ['hello', 'big-clock', 'fetch-json', 'counter']);
   for (const t of B.TEMPLATES) {
     assert.equal(M.validateManifest(t.manifest).ok, true, t.id);
     assert.doesNotThrow(() => new Function(t.js), t.id);

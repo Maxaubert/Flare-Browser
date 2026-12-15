@@ -28,7 +28,7 @@ pub const LAYOUT_MAX: u64 = 64 * 1024;
 pub const SOURCE_MAX: usize = 100_000;
 pub const MANIFEST_MAX: usize = 8_000;
 pub const WIDGETS_FILE_MAX: u64 = 2 * 1024 * 1024;
-pub const WIDGETS_MAX: usize = 32;
+pub const WIDGETS_MAX: usize = 64;
 /// What one widget may store, in bytes (keys and values), and how many keys.
 pub const STORE_QUOTA: usize = 256 * 1024;
 pub const STORE_KEYS: usize = 200;
@@ -40,7 +40,19 @@ pub const WIDGET_ITEMS_MAX: usize = 12;
 pub const GRID_COLS: u64 = 12;
 pub const GRID_ROWS_MAX: u64 = 400;
 
-const PERMS: [&str; 4] = ["storage", "open_url", "host_fetch", "location"];
+const PERMS: [&str; 11] = [
+    "storage",
+    "open_url",
+    "host_fetch",
+    "location",
+    "top_sites",
+    "bookmarks",
+    "downloads",
+    "shop_history",
+    "system_stats",
+    "price_watch",
+    "feeds",
+];
 const OPTION_TYPES: [&str; 5] = ["text", "number", "toggle", "select", "color"];
 const KINDS: [&str; 3] = ["hero", "tiles", "widget"];
 
@@ -211,13 +223,13 @@ pub fn default_layout() -> Value {
 }
 
 /// Reads a JSON file with a size cap; missing, over the cap or damaged gives `None`.
-fn read_json(file: &Path, max: u64) -> Option<Value> {
+pub(crate) fn read_json(file: &Path, max: u64) -> Option<Value> {
     let f = std::fs::File::open(file).ok()?;
     let bytes = fb_guard::read_capped(f, max).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
-fn write_atomic(file: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomic(file: &Path, text: &str) -> std::io::Result<()> {
     let tmp = file.with_extension("json.tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, file)
@@ -435,13 +447,13 @@ pub fn clean_record(v: &Value) -> Result<Record, String> {
     } else {
         (String::new(), String::new())
     };
-    let m_perms = strings_in(manifest.get("permissions"), |_| true, 8);
+    let m_perms = strings_in(manifest.get("permissions"), |_| true, 16);
     let m_hosts = strings_in(manifest.get("hosts"), |_| true, 8);
     let ap = v.get("approved");
     let perms = strings_in(
         ap.and_then(|a| a.get("perms")),
         |p| m_perms.iter().any(|m| m == p),
-        8,
+        16,
     );
     let hosts = strings_in(
         ap.and_then(|a| a.get("hosts")),
@@ -498,7 +510,7 @@ impl Widgets {
             return Ok(());
         }
         if self.list.len() >= WIDGETS_MAX {
-            return Err("there are 32 widgets already: remove one first".into());
+            return Err("there are 64 widgets already: remove one first".into());
         }
         self.list.push(rec);
         Ok(())

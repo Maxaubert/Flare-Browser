@@ -4623,6 +4623,11 @@ impl Shell {
         &self.lib
     }
 
+    /// A Shopping searches widget looks at the history: the store is asked for the newest visits.
+    pub fn ntp_ask_shop(&mut self) {
+        self.lib.ask_shop();
+    }
+
     /// The address the star is for: the page in front's, when it is an `http` or `https` page.
     fn star_url(&self) -> Option<String> {
         let p = self.page();

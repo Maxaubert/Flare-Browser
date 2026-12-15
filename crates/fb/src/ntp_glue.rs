@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use slint::ComponentHandle;
 
 use crate::ntp_fetch::{self, Cache, Fetched, Rates, Refused};
-use crate::ntp_page::{self, Limiter, Media, Msg, Open, PageState, Pref, Req, TileOp};
+use crate::ntp_page::{self, Data, Limiter, Media, Msg, Open, PageState, Pref, Req, TileOp};
+use crate::ntp_read::{self, PriceGate};
 use crate::ntp_widgets::{self, WStore, Widgets};
 use crate::{Ctl, Motion, newtab_prefs, page_look, settings_writer, with_ctl};
 
@@ -61,10 +62,23 @@ pub struct NtpGlue {
     fetching: u32,
     /// Fetches asked for under `--e2e` (counted, never run).
     pub fetch_requests: u64,
+    /// The System widget's look at the PC (the last answer is reused inside a second).
+    sys: fb_win::sys_stats::Sampler,
+    sys_last: Option<(Instant, fb_win::sys_stats::Stats)>,
+    /// When each product page was last read, and which shops asked us to stop (saved).
+    price_gate: PriceGate,
 }
 
 /// Host fetches at once.
 const FETCH_AT_ONCE: u32 = 4;
+/// The product pages' rhythm, in the profile.
+const PRICE_FILE: &str = "new_tab_price.json";
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
 
 impl NtpGlue {
     pub fn new(profile: &std::path::Path, e2e: bool) -> Self {
@@ -92,6 +106,13 @@ impl NtpGlue {
             cache: Cache::default(),
             fetching: 0,
             fetch_requests: 0,
+            sys: fb_win::sys_stats::Sampler::default(),
+            sys_last: None,
+            price_gate: PriceGate::from_json(
+                &ntp_widgets::read_json(&profile.join(PRICE_FILE), 256 * 1024)
+                    .unwrap_or(Value::Null),
+                now_secs(),
+            ),
         }
     }
 
@@ -384,7 +405,30 @@ impl Ctl {
                 }
                 self.ntp_answer_result(tab, id, Ok(()));
             }
-            Req::WidgetFetch { wid, url } => self.ntp_widget_fetch(tab, id, &wid, &url),
+            Req::WidgetFetch { wid, url, body } => {
+                self.ntp_widget_fetch(tab, id, &wid, &url, body.as_deref())
+            }
+            Req::WidgetImage { wid, url } => self.ntp_widget_image(tab, id, &wid, &url),
+            Req::WidgetPlace { wid, q } => {
+                if self
+                    .ntp
+                    .widgets
+                    .get(&wid)
+                    .is_some_and(|r| r.can("location"))
+                {
+                    self.ntp_place_search(tab, id, &q);
+                } else {
+                    self.ntp_refuse(tab, id, "That widget may not search places.");
+                }
+            }
+            Req::WData { wid, what } => self.ntp_data(tab, id, &wid, what),
+            Req::PriceRead {
+                wid,
+                url,
+                selector,
+                force,
+            } => self.ntp_price_read(tab, id, &wid, &url, selector, force),
+            Req::FeedRead { wid, url } => self.ntp_feed_read(tab, id, &wid, &url),
             Req::PlaceSearch(q) => self.ntp_place_search(tab, id, &q),
             Req::SetPref(pref) => self.ntp_set_pref(tab, id, pref),
         }
@@ -528,14 +572,370 @@ impl Ctl {
     /// A widget's fetch: only for a widget with the approved `host_fetch` permission and an approved host, rate
     /// limited, cached for a minute, run on a thread (the page is answered when it ends). Nothing about the person
     /// is in the request: the address the widget chose, a polite User-Agent, no cookies.
-    fn ntp_widget_fetch(&mut self, tab: &str, id: u64, wid: &str, url: &str) {
+    fn ntp_widget_fetch(&mut self, tab: &str, id: u64, wid: &str, url: &str, body: Option<&str>) {
         let Some(rec) = self.ntp.widgets.get(wid).filter(|r| r.can("host_fetch")) else {
-            let v = ntp_page::answer(id, false, json!({ "note": "That widget may not fetch." }));
-            self.ntp_send(tab, &v);
+            self.ntp_refuse(tab, id, "That widget may not fetch.");
             return;
         };
         let hosts = rec.hosts.clone();
-        self.ntp_run_fetch(tab, id, wid, url, hosts, Self::fetch_answer);
+        match body {
+            None => self.ntp_run_fetch(tab, id, wid, url, hosts, Self::fetch_answer),
+            Some(b) => {
+                // A post is never cached and counts like any other request.
+                let target = match ntp_fetch::check_url(url, &hosts) {
+                    Ok(t) => t.url,
+                    Err(r) => return self.ntp_refuse(tab, id, &r.words()),
+                };
+                let b = b.to_string();
+                self.ntp_job(tab, id, wid, move || {
+                    let ask = ntp_fetch::Ask {
+                        body: Some(&b),
+                        ..ntp_fetch::Ask::default()
+                    };
+                    Self::fetch_answer(id, ntp_fetch::fetch_ask(&target, &hosts, &ask))
+                });
+            }
+        }
+    }
+
+    fn ntp_refuse(&mut self, tab: &str, id: u64, note: &str) {
+        let v = ntp_page::answer(id, false, json!({ "note": note }));
+        self.ntp_send(tab, &v);
+    }
+
+    /// Runs `work` on a thread (a network read) and sends its answer. Rate limited and at most four at once; under
+    /// `--e2e` nothing runs.
+    fn ntp_job(
+        &mut self,
+        tab: &str,
+        id: u64,
+        wid: &str,
+        work: impl FnOnce() -> Value + Send + 'static,
+    ) {
+        self.ntp_job_then(tab, id, wid, work, |_, _| {});
+    }
+
+    fn ntp_job_then(
+        &mut self,
+        tab: &str,
+        id: u64,
+        wid: &str,
+        work: impl FnOnce() -> Value + Send + 'static,
+        after: impl FnOnce(&mut Self, &Value) + Send + 'static,
+    ) {
+        if self.ntp.e2e {
+            self.ntp.fetch_requests += 1;
+            return self.ntp_refuse(tab, id, "No network under test.");
+        }
+        let now = Instant::now();
+        if self.ntp.fetching >= FETCH_AT_ONCE || !self.ntp.rates.allow(wid, now) {
+            return self.ntp_refuse(tab, id, &Refused::RateLimited.words());
+        }
+        self.ntp.fetching += 1;
+        let tab_s = tab.to_string();
+        let started = std::thread::Builder::new()
+            .name("fb-ntp-read".into())
+            .spawn({
+                let tab_s = tab_s.clone();
+                move || {
+                    let v = work();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctl(move |c| {
+                            c.ntp.fetching = c.ntp.fetching.saturating_sub(1);
+                            after(c, &v);
+                            c.ntp_send(&tab_s, &v);
+                        });
+                    });
+                }
+            });
+        if started.is_err() {
+            self.ntp.fetching -= 1;
+            self.ntp_refuse(tab, id, "The request failed: no thread.");
+        }
+    }
+
+    /// A picture for a widget: an approved host, a signature check, 1 MB at most, handed back as a `data:` address.
+    fn ntp_widget_image(&mut self, tab: &str, id: u64, wid: &str, url: &str) {
+        let Some(rec) = self.ntp.widgets.get(wid).filter(|r| r.can("host_fetch")) else {
+            return self.ntp_refuse(tab, id, "That widget may not fetch.");
+        };
+        let hosts = rec.hosts.clone();
+        let target = match ntp_fetch::check_url(url, &hosts) {
+            Ok(t) => t.url,
+            Err(r) => return self.ntp_refuse(tab, id, &r.words()),
+        };
+        self.ntp_job(tab, id, wid, move || {
+            use base64::Engine as _;
+            let ask = ntp_fetch::Ask {
+                accept: Some("image/jpeg, image/png, image/webp"),
+                ..ntp_fetch::Ask::default()
+            };
+            match ntp_fetch::fetch_raw(&target, ntp_fetch::Scope::Hosts(&hosts), &ask) {
+                Err(e) => ntp_page::answer(id, false, json!({ "note": e.words() })),
+                Ok(r) if !(200..300).contains(&r.status) => ntp_page::answer(
+                    id,
+                    false,
+                    json!({ "note": Refused::Status(r.status).words() }),
+                ),
+                Ok(r) => {
+                    let mime = if r.body.starts_with(&[0x89, b'P', b'N', b'G']) {
+                        "image/png"
+                    } else if r.body.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                        "image/jpeg"
+                    } else if r.body.len() > 12
+                        && &r.body[..4] == b"RIFF"
+                        && &r.body[8..12] == b"WEBP"
+                    {
+                        "image/webp"
+                    } else {
+                        return ntp_page::answer(
+                            id,
+                            false,
+                            json!({ "note": "That is not a picture." }),
+                        );
+                    };
+                    let data = base64::engine::general_purpose::STANDARD.encode(&r.body);
+                    ntp_page::answer(
+                        id,
+                        true,
+                        json!({ "dataUrl": format!("data:{mime};base64,{data}") }),
+                    )
+                }
+            }
+        });
+    }
+
+    /// One kind of the browser's own data for a widget that was given its permission. Read only; capped.
+    fn ntp_data(&mut self, tab: &str, id: u64, wid: &str, what: Data) {
+        if !self
+            .ntp
+            .widgets
+            .get(wid)
+            .is_some_and(|r| r.can(what.perm()))
+        {
+            return self.ntp_refuse(tab, id, "That widget may not look at this.");
+        }
+        let body = match what {
+            Data::TopSites => {
+                let tiles: Vec<Value> = self
+                    .ntp_tiles()
+                    .into_iter()
+                    .take(12)
+                    .map(|mut t| {
+                        // a big icon is left out: the widget draws a letter instead
+                        if t["icon"].as_str().is_some_and(|i| i.len() > 14_000) {
+                            t["icon"] = json!("");
+                        }
+                        t
+                    })
+                    .collect();
+                json!({ "tiles": tiles })
+            }
+            Data::Bookmarks => {
+                let mut items = Vec::new();
+                if let Some(b) = self.shell.library().bookmarks() {
+                    for m in b.children(None).into_iter().take(120) {
+                        let mut o = json!({ "title": ntp_text(&m.title, 120), "url": m.url, "folder": m.folder });
+                        if m.folder {
+                            let kids: Vec<Value> = b
+                                .children(Some(m.id))
+                                .into_iter()
+                                .filter(|k| !k.folder)
+                                .take(60)
+                                .map(|k| json!({ "title": ntp_text(&k.title, 120), "url": k.url }))
+                                .collect();
+                            o["children"] = Value::Array(kids);
+                        }
+                        items.push(o);
+                    }
+                }
+                let items = Value::Array(items)
+                    .as_array()
+                    .map(|l| {
+                        l.iter()
+                            .filter(|i| {
+                                i["folder"].as_bool() == Some(true)
+                                    || i["url"].as_str().is_some_and(crate::shell::recordable)
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                json!({ "items": items })
+            }
+            Data::Downloads => {
+                let items: Vec<Value> = self
+                    .shell
+                    .downloads()
+                    .items()
+                    .iter()
+                    .take(12)
+                    .map(|i| {
+                        let size = i.total.unwrap_or(i.received);
+                        json!({
+                            "name": ntp_text(&i.file(), 120),
+                            "state": i.status.word().split(':').next().unwrap_or("").to_string(),
+                            "fraction": i.fraction(),
+                            "size": crate::downloads::size_text(size),
+                            "ended": i.ended,
+                            "host": page_look::host_of(&i.url),
+                        })
+                    })
+                    .collect();
+                json!({ "items": items })
+            }
+            Data::ShopSearches => {
+                self.shell.ntp_ask_shop();
+                let (rows, loaded) = self.shell.library().shop_rows();
+                let list: Vec<Value> = ntp_read::shop_searches(rows, 30)
+                    .into_iter()
+                    .map(|s| json!({ "term": s.term, "shop": s.shop, "host": s.host, "open": s.open, "at": s.at }))
+                    .collect();
+                json!({ "searches": list, "loaded": loaded })
+            }
+            Data::System => {
+                let now = Instant::now();
+                let stats = match self.ntp.sys_last {
+                    Some((t, s)) if now.duration_since(t) < Duration::from_millis(900) => s,
+                    _ => {
+                        let s = self.ntp.sys.look();
+                        self.ntp.sys_last = Some((now, s));
+                        s
+                    }
+                };
+                json!({
+                    "cpu": stats.cpu,
+                    "memUsed": stats.mem_used,
+                    "memTotal": stats.mem_total,
+                    "diskFree": stats.disk_free,
+                    "diskTotal": stats.disk_total,
+                    "battery": stats.battery,
+                    "plugged": stats.plugged,
+                    "uptime": stats.uptime,
+                })
+            }
+        };
+        let v = ntp_page::answer(id, true, body);
+        self.ntp_send(tab, &v);
+    }
+
+    /// Price Watch: one product page the person chose. Public https only (the same address rules as every fetch),
+    /// FINN refused, `robots.txt` asked first and kept to, once in six hours for one address, a day's rest for a shop
+    /// that said 403 or 429, no cookies and no login, a 1 MB page at most. Only the price, its currency and a title
+    /// come back.
+    fn ntp_price_read(
+        &mut self,
+        tab: &str,
+        id: u64,
+        wid: &str,
+        url: &str,
+        selector: Option<String>,
+        force: bool,
+    ) {
+        if !self
+            .ntp
+            .widgets
+            .get(wid)
+            .is_some_and(|r| r.can("price_watch"))
+        {
+            return self.ntp_refuse(tab, id, "That widget may not read prices.");
+        }
+        let target = match ntp_fetch::check_url_in(url, ntp_fetch::Scope::AnyPublic) {
+            Ok(t) => t,
+            Err(r) => return self.ntp_refuse(tab, id, &r.words()),
+        };
+        let host = target.host.clone();
+        if host == "finn.no" || host.ends_with(".finn.no") {
+            return self.ntp_refuse(
+                tab,
+                id,
+                "FINN does not allow automatic reading of its pages, so Flare does not do it.",
+            );
+        }
+        if let Some(s) = selector.as_deref()
+            && ntp_read::parse_selector(s).is_none()
+        {
+            return self.ntp_refuse(
+                tab,
+                id,
+                "That selector is not one Flare reads (a tag, .class, #id, [attr=value]).",
+            );
+        }
+        let now = now_secs();
+        if let Err(w) = self.ntp.price_gate.check(&target.url, &host, force, now) {
+            let v = ntp_page::answer(
+                id,
+                true,
+                json!({ "throttled": true, "blocked": w.blocked, "waitSecs": w.secs }),
+            );
+            return self.ntp_send(tab, &v);
+        }
+        let warn = if host.contains("amazon.") {
+            "amazon"
+        } else if host.contains("prisjakt.") {
+            "prisjakt"
+        } else {
+            ""
+        };
+        let page = target.url.clone();
+        self.ntp_job_then(
+            tab,
+            id,
+            wid,
+            move || price_work(id, &page, &host_of_target(&page), selector.as_deref(), warn),
+            move |c, v| {
+                let t = now_secs();
+                if v.get("blocked").and_then(Value::as_bool) == Some(true) {
+                    c.ntp.price_gate.blocked(&host_of_target(&target.url), t);
+                } else if v.get("ok").and_then(Value::as_bool) == Some(true) {
+                    c.ntp.price_gate.done(&target.url, t);
+                }
+                let gate = c.ntp.price_gate.to_json().to_string();
+                let file = c.ntp.profile.join(PRICE_FILE);
+                settings_writer::later(
+                    "the price watch rhythm",
+                    move || ntp_widgets::write_atomic(&file, &gate).map_err(|e| e.to_string()),
+                    |_c, _e| {},
+                );
+            },
+        );
+    }
+
+    /// The news feed widget: one feed address the person chose.
+    fn ntp_feed_read(&mut self, tab: &str, id: u64, wid: &str, url: &str) {
+        if !self.ntp.widgets.get(wid).is_some_and(|r| r.can("feeds")) {
+            return self.ntp_refuse(tab, id, "That widget may not read feeds.");
+        }
+        let target = match ntp_fetch::check_url_in(url, ntp_fetch::Scope::AnyPublic) {
+            Ok(t) => t.url,
+            Err(r) => return self.ntp_refuse(tab, id, &r.words()),
+        };
+        self.ntp_job(tab, id, wid, move || {
+            let ask = ntp_fetch::Ask {
+                accept: Some("application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5"),
+                ..ntp_fetch::Ask::default()
+            };
+            match ntp_fetch::fetch_raw(&target, ntp_fetch::Scope::AnyPublic, &ask) {
+                Err(e) => ntp_page::answer(id, false, json!({ "note": e.words() })),
+                Ok(r) if !(200..300).contains(&r.status) => ntp_page::answer(
+                    id,
+                    false,
+                    json!({ "note": Refused::Status(r.status).words() }),
+                ),
+                Ok(r) => {
+                    let text = String::from_utf8_lossy(&r.body);
+                    let (title, items) = ntp_read::parse_feed(&text, 30);
+                    if items.is_empty() {
+                        return ntp_page::answer(id, false, json!({ "note": "No stories found in that feed." }));
+                    }
+                    let items: Vec<Value> = items
+                        .into_iter()
+                        .map(|i| json!({ "title": i.title, "link": i.link, "date": i.date }))
+                        .collect();
+                    ntp_page::answer(id, true, json!({ "title": title, "items": items }))
+                }
+            }
+        });
     }
 
     /// The shared part: checks, rate, cache, thread. `deliver` shapes the answer from the fetch result.
@@ -795,5 +1195,97 @@ impl Ctl {
         if self.ntp.tiles_key != Some(self.ntp_key()) {
             self.ntp_push_tiles("");
         }
+    }
+}
+
+/// A text from the browser's own records, as a widget gets it: no control characters, cut to `max` characters.
+fn ntp_text(s: &str, max: usize) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn host_of_target(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default()
+}
+
+/// The page read for Price Watch (on a thread): `robots.txt` first, then the page, then the price in it.
+fn price_work(id: u64, page: &str, host: &str, selector: Option<&str>, warn: &str) -> Value {
+    use ntp_fetch::{Ask, Scope, fetch_raw};
+    let fail = |note: &str| ntp_page::answer(id, false, json!({ "note": note }));
+    let path = url::Url::parse(page).ok().map_or_else(String::new, |u| {
+        let mut p = u.path().to_string();
+        if let Some(q) = u.query() {
+            p.push('?');
+            p.push_str(q);
+        }
+        p
+    });
+    let robots_url = format!("https://{host}/robots.txt");
+    let robots_ask = Ask {
+        accept: Some("text/plain"),
+        cap: Some(300_000),
+        ..Ask::default()
+    };
+    match fetch_raw(&robots_url, Scope::AnyPublic, &robots_ask) {
+        Ok(r) if (200..300).contains(&r.status) => {
+            let text = String::from_utf8_lossy(&r.body);
+            if !ntp_read::robots_allows(&text, "FlareBrowser", &path) {
+                return fail(
+                    "That shop's robots.txt asks programs not to read this page, so Flare does not.",
+                );
+            }
+        }
+        // a missing file allows (RFC 9309); a server error means the shop cannot say: leave it alone
+        Ok(r) if r.status >= 500 => {
+            return fail("That shop did not answer for robots.txt: try later.");
+        }
+        Ok(_) => {}
+        // a robots file over the cap is a refusal to be read whole: do not guess
+        Err(ntp_fetch::Refused::TooBig) => {
+            return fail("That shop's robots.txt is too big to read.");
+        }
+        Err(e) => return fail(&e.words()),
+    }
+    let ask = Ask {
+        accept: Some("text/html, application/xhtml+xml"),
+        ..Ask::default()
+    };
+    let r = match fetch_raw(page, Scope::AnyPublic, &ask) {
+        Ok(r) => r,
+        Err(ntp_fetch::Refused::TooBig) => {
+            return fail("That page is too big to read (over 1 MB).");
+        }
+        Err(e) => return fail(&e.words()),
+    };
+    if matches!(r.status, 403 | 429) {
+        let mut v =
+            fail("The shop refused (it may block programs). Flare will leave it alone for a day.");
+        v["blocked"] = json!(true);
+        return v;
+    }
+    if !(200..300).contains(&r.status) {
+        return fail(&Refused::Status(r.status).words());
+    }
+    let html = String::from_utf8_lossy(&r.body);
+    match ntp_read::find_price(&html, selector) {
+        Some(p) => ntp_page::answer(
+            id,
+            true,
+            json!({
+                "price": p.amount,
+                "currency": p.currency,
+                "title": p.title,
+                "source": p.source,
+                "warn": warn,
+            }),
+        ),
+        None => fail("No price found on that page. Try a selector for the price (Options)."),
     }
 }

@@ -46,7 +46,8 @@
     box.appendChild(hd);
   }
 
-  function needsApproval(m) { return (m.permissions || []).some(function (p) { return p === 'host_fetch' || p === 'location'; }); }
+  var ASK = ['host_fetch', 'location', 'top_sites', 'bookmarks', 'downloads', 'shop_history', 'system_stats', 'price_watch', 'feeds'];
+  function needsApproval(m) { return (m.permissions || []).some(function (p) { return ASK.indexOf(p) >= 0; }); }
   function permList(m) {
     var box = el('div', 'perms');
     M.describePermissions(m).forEach(function (p) {
@@ -54,12 +55,20 @@
     });
     return box;
   }
+  /* honest tags: what leaves this PC and where it goes, and what the widget may look at */
   function tags(m) {
-    var t = el('div', 'tags');
+    var t = el('div', 'tags'), p = m.permissions || [], has = function (x) { return p.indexOf(x) >= 0; };
     if ((m.hosts || []).length) t.appendChild(el('span', 'tag net', 'Network: ' + m.hosts.join(', ')));
-    if ((m.permissions || []).indexOf('location') >= 0) t.appendChild(el('span', 'tag', 'Place'));
-    if ((m.permissions || []).indexOf('storage') >= 0) t.appendChild(el('span', 'tag', 'Saves data'));
-    if (!(m.hosts || []).length && (m.permissions || []).indexOf('location') < 0) t.appendChild(el('span', 'tag', 'Offline'));
+    if (has('feeds')) t.appendChild(el('span', 'tag net', 'Network: the feeds you add'));
+    if (has('price_watch')) t.appendChild(el('span', 'tag net', 'Network: the shop pages you add'));
+    if (has('location')) t.appendChild(el('span', 'tag', 'Place'));
+    if (has('top_sites')) t.appendChild(el('span', 'tag', 'Reads your most visited'));
+    if (has('bookmarks')) t.appendChild(el('span', 'tag', 'Reads bookmarks'));
+    if (has('downloads')) t.appendChild(el('span', 'tag', 'Reads downloads'));
+    if (has('shop_history')) t.appendChild(el('span', 'tag', 'Reads shop searches in history'));
+    if (has('system_stats')) t.appendChild(el('span', 'tag', 'Reads CPU, memory, battery'));
+    if (has('storage')) t.appendChild(el('span', 'tag', 'Saves data'));
+    if (!(m.hosts || []).length && !has('feeds') && !has('price_watch')) t.appendChild(el('span', 'tag ok', 'No network'));
     return t;
   }
   function builtinRec(def) {

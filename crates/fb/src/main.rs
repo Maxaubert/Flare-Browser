@@ -44,6 +44,7 @@ mod newtab_prefs;
 mod ntp_fetch;
 mod ntp_glue;
 mod ntp_page;
+mod ntp_read;
 mod ntp_widgets;
 mod omni_window;
 mod page_look;
