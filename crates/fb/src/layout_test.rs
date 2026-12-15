@@ -1586,3 +1586,101 @@ fn h5_every_theme_pictures() {
     }
     crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
 }
+
+/// Round H6: Back, Forward and Reload (and Stop) at rest, under the pointer and pressed, cropped and scaled up 6 times,
+/// side by side in one strip per button. Set `FB_LOOK_SHOT_DIR`. Reload's turn is checked by its frame index.
+#[test]
+fn h6_nav_pictures() {
+    use slint::platform::PointerEventButton;
+    use slint::platform::WindowEvent;
+    let pal = fb_theme::look::Palette::dark();
+    crate::look::apply_theme(&pal, true, false);
+    let app = window(1, 1280, 800, false, 2, true);
+    crate::look::join(&app, &app);
+    app.set_url("https://example.com/notes".into());
+    app.set_can_forward(true);
+    let step = |ms: u64| {
+        for _ in 0..(ms / 20) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            slint::platform::update_timers_and_animations();
+        }
+    };
+    // A crop of the nav group (x 4..92, y 2..34), 6 times larger, as RGBA.
+    let crop = |app: &crate::AppWindow| -> (Vec<u8>, usize, usize) {
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        let (sw, bytes) = (shot.width() as usize, shot.as_bytes().to_vec());
+        let (x0, y0, w, h, k) = (4usize, 2usize, 88usize, 32usize, 6usize);
+        let mut out = vec![0u8; w * k * h * k * 4];
+        for y in 0..h * k {
+            for x in 0..w * k {
+                let s = ((y0 + y / k) * sw + x0 + x / k) * 4;
+                let d = (y * w * k + x) * 4;
+                out[d..d + 4].copy_from_slice(&bytes[s..s + 4]);
+            }
+        }
+        (out, w * k, h * k)
+    };
+    let save_strip = |name: &str, tiles: Vec<(Vec<u8>, usize, usize)>| {
+        let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") else {
+            return;
+        };
+        let (tw, th) = (tiles[0].1, tiles[0].2);
+        let mut out = vec![0u8; tw * tiles.len() * th * 4];
+        for (i, (px, _, _)) in tiles.iter().enumerate() {
+            for y in 0..th {
+                let d = (y * tw * tiles.len() + i * tw) * 4;
+                out[d..d + tw * 4].copy_from_slice(&px[y * tw * 4..(y + 1) * tw * 4]);
+            }
+        }
+        let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+        let mut enc = png::Encoder::new(
+            std::io::BufWriter::new(std::fs::File::create(path).expect("png file")),
+            (tw * tiles.len()) as u32,
+            th as u32,
+        );
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("png header")
+            .write_image_data(&out)
+            .expect("png data");
+    };
+    let at = |x: f32| slint::LogicalPosition::new(x, 18.0);
+    let away = slint::LogicalPosition::new(600.0, 400.0);
+    for (name, x) in [("back", 19.0f32), ("forward", 47.0), ("reload", 75.0)] {
+        let mut tiles = Vec::new();
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: away });
+        step(400);
+        tiles.push(crop(&app));
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: at(x) });
+        step(60);
+        if name == "reload" {
+            tiles.push(crop(&app));
+        }
+        step(300);
+        tiles.push(crop(&app));
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position: at(x),
+            button: PointerEventButton::Left,
+        });
+        step(60);
+        tiles.push(crop(&app));
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position: at(x),
+            button: PointerEventButton::Left,
+        });
+        save_strip(&format!("h6-{name}-rest-hover-press"), tiles);
+    }
+    // Stop (the loading state): rest and hover.
+    app.set_loading(true);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: away });
+    step(400);
+    let rest = crop(&app);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at(75.0) });
+    step(400);
+    save_strip("h6-stop-rest-hover", vec![rest, crop(&app)]);
+}

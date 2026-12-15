@@ -65,7 +65,8 @@ component ExtButton inherits Rectangle {
 
 // One of the bar's buttons: a 26 px square with a 13 px glyph, dimmed when it cannot act. Pick 4.6C-fixed: the
 // glyph takes a pose for 150 ms when the pointer comes on (`pose`: 1 leans left, 2 right, 4 swells, 5 dips; 0 and the
-// Reload's 3 keep still, as the renderer cannot turn a path) and gives (86 %) while held, springing back past its
+// Reload turns instead: `spin` holds its glyph drawn at 8 angles, 0 to 30 degrees, and `frame` steps through them
+// in 150 ms, as the renderer cannot turn a path; 0 keeps still) and gives (86 %) while held, springing back past its
 // size. A held press shows for at least 110 ms.
 export component WebButton inherits Rectangle {
     in property <string> path;
@@ -74,6 +75,12 @@ export component WebButton inherits Rectangle {
     // The accent's colour (a notification the button carries).
     in property <bool> lit;
     in property <int> pose: 0;
+    // The glyph's side and stroke (the mockup's nav arrows are 16 px with a 1.8 stroke on its 24 viewbox).
+    in property <length> size: 13px;
+    in property <float> weight: 2.0;
+    // Pre-drawn frames of the glyph turning (`path` is used when this is empty or `spins` is off).
+    in property <[string]> spin;
+    in property <bool> spins: true;
     callback activated();
     // The pointer came onto the button or left it (for its tooltip).
     callback hovered(bool);
@@ -83,6 +90,21 @@ export component WebButton inherits Rectangle {
     // The pose is held for 150 ms after the pointer came on; a press is held for 110 ms at least.
     property <bool> boop;
     property <bool> squash: ta.pressed || hold.running;
+    // The turn: the frame goes up while `boop` holds, down when it ends; each step is 150 ms / 8, at once when motion is reduced.
+    property <int> frame: 0;
+    property <int> frame-to: root.boop && root.spins && root.spin.length > 0 ? root.spin.length - 1 : 0;
+    changed frame-to => {
+        if (Motion.reduce) { root.frame = root.frame-to; } else { spin-timer.running = true; }
+    }
+    spin-timer := Timer {
+        interval: 19ms;
+        running: false;
+        triggered => {
+            if (root.frame < root.frame-to) { root.frame += 1; }
+            else if (root.frame > root.frame-to) { root.frame -= 1; }
+            else { self.running = false; }
+        }
+    }
     changed over => {
         root.hovered(root.over);
         if (root.over && root.live) {
@@ -114,7 +136,7 @@ export component WebButton inherits Rectangle {
         triggered => { self.running = false; }
     }
     property <float> k: root.squash ? 0.86 : (root.boop && root.pose == 4 ? 1.12 : 1.0);
-    property <length> g: 13px * root.k;
+    property <length> g: root.size * root.k;
     property <length> dx: root.boop ? (root.pose == 1 ? -3px : root.pose == 2 ? 3px : 0px) : 0px;
     property <length> dy: root.boop && root.pose == 5 ? 3px : 0px;
     width: Px.snap(26px);
@@ -132,10 +154,10 @@ export component WebButton inherits Rectangle {
         height: root.g + self.stroke-width;
         viewbox-width: 24;
         viewbox-height: 24;
-        commands: root.path;
+        commands: root.spins && root.spin.length > 0 ? root.spin[root.frame] : root.path;
         fill: transparent;
         stroke: root.lit ? Theme.accent : root.live && ta.has-hover ? Theme.text : Theme.icon;
-        stroke-width: 2.0 * 13px / 24;
+        stroke-width: root.weight * root.size / 24;
         stroke-line-cap: round;
         stroke-line-join: round;
         animate x, y, width, height {
@@ -176,6 +198,8 @@ export component NavButtons inherits Rectangle {
         x: 0px;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-left;
+        size: 16px;
+        weight: 1.8;
         pose: 1;
         label: "Back";
         live: root.can-back;
@@ -186,6 +210,8 @@ export component NavButtons inherits Rectangle {
         x: Px.snap(26px) + Px.snap(2px);
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-right;
+        size: 16px;
+        weight: 1.8;
         pose: 2;
         label: "Forward";
         activated => { root.forward(); }
@@ -194,7 +220,11 @@ export component NavButtons inherits Rectangle {
     WebButton {
         x: (root.fwd-shown ? 2 : 1) * (Px.snap(26px) + Px.snap(2px));
         y: (parent.height - self.height) / 2;
-        path: root.loading ? Glyphs.close : Glyphs.reload;
+        path: root.loading ? Glyphs.stop : Glyphs.reload;
+        spin: Glyphs.reload-spin;
+        spins: !root.loading;
+        size: 16px;
+        weight: 1.8;
         label: root.loading ? "Stop loading" : "Reload";
         activated => { if (root.loading) { root.stop(); } else { root.reload(); } }
         hovered(on) => { root.tip(on ? (root.loading ? self.label : "Reload (Ctrl+R)") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
@@ -270,6 +300,8 @@ export component WebBar inherits Rectangle {
         visible: !root.bare;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-left;
+        size: 16px;
+        weight: 1.8;
         pose: 1;
         label: "Back";
         live: root.can-back;
@@ -281,6 +313,8 @@ export component WebBar inherits Rectangle {
         visible: root.show-fwd;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-right;
+        size: 16px;
+        weight: 1.8;
         pose: 2;
         label: "Forward";
         live: root.can-forward;
@@ -291,7 +325,11 @@ export component WebBar inherits Rectangle {
         x: (root.show-fwd ? fwd-btn.x : back-btn.x) + self.width + Px.snap(2px);
         visible: root.show-reload;
         y: (parent.height - self.height) / 2;
-        path: root.loading ? Glyphs.close : Glyphs.reload;
+        path: root.loading ? Glyphs.stop : Glyphs.reload;
+        spin: Glyphs.reload-spin;
+        spins: !root.loading;
+        size: 16px;
+        weight: 1.8;
         label: root.loading ? "Stop loading" : "Reload";
         activated => { if (root.loading) { root.stop(); } else { root.reload(); } }
         hovered(on) => { root.tip(on ? (root.loading ? self.label : "Reload (Ctrl+R)") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }

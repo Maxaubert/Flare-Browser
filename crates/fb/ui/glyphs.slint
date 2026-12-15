@@ -3,10 +3,15 @@
 
 export global Glyphs {
     out property <string> close: "M6 6l12 12M18 6L6 18";
+    // The mockup's Stop (look-4-micro) and the nav arrows and Reload, drawn on its 24 viewbox (1.8 stroke at 16 px).
+    out property <string> stop: "M7 7l10 10M17 7L7 17";
     out property <string> plus-sidebar: "M12 5v14m7-7H5";
-    out property <string> chevron-left: "M15 6l-6 6 6 6";
-    out property <string> reload: "M19 12a7 7 0 1 1-2.05-4.95M19 5v4.5h-4.5";
-    out property <string> chevron-right: "M9 6l6 6-6 6";
+    out property <string> chevron-left: "M15 18l-6-6 6-6";
+    out property <string> reload: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2";
+    // Reload's hover turn (4.6C-fixed: 30 degrees): the renderer cannot rotate a path, so these are 8 frames of the glyph
+    // with the angle baked in (0 to 30 degrees, steps of 30/7), switched by `WebButton`.
+    out property <[string]> reload-spin: ["M19.5 12A7.5 7.5 0 1 1 17.3 6.7M19.5 4.5L19.5 8.7L15.3 8.7", "M19.48 12.56A7.5 7.5 0 1 1 17.68 7.11M20.04 5.08L19.73 9.27L15.54 8.96", "M19.42 13.12A7.5 7.5 0 1 1 18.03 7.55M20.53 5.7L19.91 9.85L15.75 9.23", "M19.31 13.67A7.5 7.5 0 1 1 18.35 8.01M20.98 6.36L20.05 10.45L15.95 9.52", "M19.17 14.21A7.5 7.5 0 1 1 18.63 8.5M21.38 7.04L20.14 11.06L16.13 9.82", "M18.98 14.74A7.5 7.5 0 1 1 18.87 9M21.72 7.76L20.19 11.67L16.28 10.13", "M18.76 15.25A7.5 7.5 0 1 1 19.07 9.52M22.01 8.5L20.19 12.28L16.41 10.46", "M18.5 15.75A7.5 7.5 0 1 1 19.24 10.06M22.25 9.25L20.15 12.89L16.51 10.79"];
+    out property <string> chevron-right: "M9 18l6-6-6-6";
     out property <string> pin: "M15 3l6 6-3 1-4 4 .5 4.5L10 14l-6 6-1-1 6-6-4.5-4.5L9 8l4-4z";
     out property <string> menu-close: "M7 7l10 10M17 7L7 17";
     out property <string> badge-lock: "M5.5 11h13v9.5h-13zM8 11V8a4 4 0 0 1 8 0v3";
