@@ -51,6 +51,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Look P3 (2026-12-15): the new controls are in `ui/controls.slint` (toggle, button face, slider, segmented, floating-label field), the settings accordion in `ui/accordion.slint`, its search match in `settings_find.rs`; `look_demo.rs` draws them headless (`FB_LOOK_SHOT_DIR` keeps PNGs).
 - Look P4 (2026-12-15, [docs/window-look.md](docs/window-look.md)): the setting `window_look` (Classic, Inset, Quiet Pro; `window_look.rs`, `fb_theme::look::WindowLook`) lays the window out (row across the window, pill, inset card, flat buttons); `layout_test.rs` checks the layout facts headless; the foot icon bar and row tint/card come with any look but Classic.
 - Site permissions (look pick 16A, [docs/permissions.md](docs/permissions.md)): `WebEvent::Permission` and `answer_permission` on `WebBackend`, the saved answers in `browser.db`, `crates/fb/src/permissions.rs`, `ui/permission.slint`.
+- Ctrl+Tab switcher (look pick 9.15): `switcher_glue.rs` + `ui/switcher.slint` draw a bar of the walk (`TabModel::walk_view`) in a
+  window of their own while Ctrl is held; `thumbs.rs` keeps small page pictures (stills asked in `Shell::ask_thumb` when a tab is
+  left, tokens from `THUMB_IDS`, decoded off-thread, memory only). Never shown under `--e2e`.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size
