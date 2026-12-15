@@ -245,6 +245,7 @@ export component AppWindow inherits Window {
     in property <string> newtab-add-note;
     callback newtab-open-tile(string);
     callback newtab-hide-tile(string, int);
+    callback newtab-reorder-tile(int, int);
     callback newtab-add-tile(string);
     callback newtab-background-picked(int);
     callback newtab-choose();
@@ -939,6 +940,7 @@ export component AppWindow inherits Window {
                             add-note: root.newtab-add-note;
                             open(u) => { root.newtab-open-tile(u); }
                             hide(u, k) => { root.newtab-hide-tile(u, k); }
+                            reorder(a, b) => { root.newtab-reorder-tile(a, b); }
                             add(a) => { root.newtab-add-tile(a); }
                         }
                         history := HistoryPage {

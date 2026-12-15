@@ -84,6 +84,9 @@ export component NewTabPage inherits Rectangle {
     callback hide(string, int);
     // An address typed in the plus tile (the window answers by clearing `adding`, or by `add-note`).
     callback add(string);
+    // A tile was dragged from one place to another (the places, counted from the first tile): the window saves the
+    // order. The tiles only step aside here; the list is not changed until the window answers.
+    callback reorder(int, int);
     // The card: 104 x 84, 16 px apart, at most four in a row (six when there are many); it lifts 3 px under the
     // pointer (pick 10.3E).
     out property <length> card-w: 104px;
@@ -100,6 +103,70 @@ export component NewTabPage inherits Rectangle {
     property <length> grid-h: root.rows * (root.card-h + root.lift) + (root.rows - 1) * root.gap;
     property <length> grid-x: Px.snap((root.width - root.grid-w) / 2);
     property <length> grid-y: Px.snap(max(24px, (root.height - root.grid-h) / 2 - 24px));
+    // Dragging a tile (look G3): a press on a tile and a move past `drag-start` lifts it. It follows the pointer;
+    // the tiles between its place and the place it is over step one slot aside (`slot-of`); a release lets it settle
+    // into that place (100 ms), then `reorder` is sent. The plus tile has no drag and always stays last.
+    out property <length> drag-start: 6px;
+    property <int> drag-from: -1;
+    property <bool> drag-live: false;
+    property <bool> settling: false;
+    property <length> drag-dx;
+    property <length> drag-dy;
+    // A drag never opens the site: set when the drag lifts, cleared by the next press.
+    property <bool> suppress-click: false;
+    property <int> movable: (root.tiles.length > 0 && root.tiles[root.tiles.length - 1].kind == 2) ? root.tiles.length - 1 : root.tiles.length;
+    // The place under the dragged tile's middle.
+    property <int> drag-to: root.drag-from < 0 ? -1 : Math.clamp(
+        Math.clamp(Math.floor((root.slot-y(root.drag-from) + root.drag-dy + root.card-h / 2 - root.grid-y + root.gap / 2) / (root.card-h + root.lift + root.gap)), 0, root.rows - 1) * root.cols
+        + Math.clamp(Math.floor((root.slot-x(root.drag-from) + root.drag-dx + root.card-w / 2 - root.grid-x + root.gap / 2) / (root.card-w + root.gap)), 0, root.cols - 1),
+        0, max(0, root.movable - 1));
+    pure function slot-x(s: int) -> length {
+        return root.grid-x + Math.mod(s, root.cols) * (root.card-w + root.gap);
+    }
+    pure function slot-y(s: int) -> length {
+        return root.grid-y + Math.floor(s / root.cols) * (root.card-h + root.lift + root.gap);
+    }
+    // The place tile `i` takes while a drag is on.
+    pure function slot-of(i: int) -> int {
+        if (!root.drag-live) { return i; }
+        if (i == root.drag-from) { return root.drag-to; }
+        if (root.drag-from < root.drag-to && i > root.drag-from && i <= root.drag-to) { return i - 1; }
+        if (root.drag-from > root.drag-to && i >= root.drag-to && i < root.drag-from) { return i + 1; }
+        return i;
+    }
+    function drag-end() {
+        root.drag-live = false;
+        root.settling = false;
+        root.drag-from = -1;
+        root.drag-dx = 0px;
+        root.drag-dy = 0px;
+    }
+    function drag-drop() {
+        if (!root.drag-live) {
+            root.drag-from = -1;
+            return;
+        }
+        if (Motion.d(100ms) == 0ms) {
+            root.drag-finish();
+        } else {
+            root.settling = true;
+            settle.running = true;
+        }
+    }
+    function drag-finish() {
+        settle.running = false;
+        if (root.drag-to != root.drag-from) {
+            root.reorder(root.drag-from, root.drag-to);
+        }
+        root.drag-end();
+    }
+    settle := Timer {
+        running: false;
+        interval: Motion.d(100ms);
+        triggered => { root.drag-finish(); }
+    }
+    // A new list of tiles ends a drag (the places would not mean the same).
+    changed tiles => { root.drag-end(); settle.running = false; }
     property <bool> over-image: root.look >= 4 || (root.look == 2 && root.has-picture);
     clip: true;
     Wallpaper {
@@ -121,10 +188,11 @@ export component NewTabPage inherits Rectangle {
     }
     for tile[i] in root.tiles: cell := Rectangle {
         // The box stays where it is, so the pointer does not flicker at the card's edge while it lifts.
-        x: root.grid-x + Math.mod(i, root.cols) * (root.card-w + root.gap);
-        y: root.grid-y + Math.floor(i / root.cols) * (root.card-h + root.lift + root.gap);
+        x: root.slot-x(i);
+        y: root.slot-y(i);
         width: root.card-w;
         height: root.card-h + root.lift;
+        z: (root.drag-live && i == root.drag-from) ? 10 : 0;
         accessible-role: button;
         accessible-label: tile.kind == 2 ? "Add a site" : tile.label;
         accessible-action-default => {
@@ -133,6 +201,16 @@ export component NewTabPage inherits Rectangle {
         // One touch area for the whole tile: a click in the x's corner hides it (its place is read from the click),
         // anywhere else opens it. (Two nested areas would take the hover from each other.)
         property <bool> in-x: tile.kind != 2 && ta.mouse-x > root.card-w - root.x-size - 6px && ta.mouse-y < root.x-size + 6px + root.lift;
+        // What moves while a tile is dragged or steps aside: the hit area (the cell) stays where it was, so the pointer
+        // keeps its grip on the tile it lifted.
+        mover := Rectangle {
+        property <bool> carried: root.drag-live && i == root.drag-from;
+        x: self.carried ? (root.settling ? root.slot-x(root.drag-to) - root.slot-x(i) : root.drag-dx) : root.slot-x(root.slot-of(i)) - root.slot-x(i);
+        y: self.carried ? (root.settling ? root.slot-y(root.drag-to) - root.slot-y(i) : root.drag-dy) : root.slot-y(root.slot-of(i)) - root.slot-y(i);
+        width: parent.width;
+        height: parent.height;
+        animate x { duration: (self.carried && !root.settling) ? 0ms : Motion.d(100ms); easing: ease-out; }
+        animate y { duration: (self.carried && !root.settling) ? 0ms : Motion.d(100ms); easing: ease-out; }
         card := Rectangle {
             y: (ta.has-hover || self.editing) ? 0px : root.lift;
             property <bool> editing: tile.kind == 2 && root.adding;
@@ -226,7 +304,7 @@ export component NewTabPage inherits Rectangle {
                 wrap: word-wrap;
             }
             // The x: shown while the pointer is on the tile (a site is hidden, not deleted from the history).
-            if ta.has-hover && tile.kind != 2: Rectangle {
+            if ta.has-hover && tile.kind != 2 && root.drag-from < 0: Rectangle {
                 x: parent.width - root.x-size - 6px;
                 y: 6px;
                 width: root.x-size;
@@ -243,10 +321,37 @@ export component NewTabPage inherits Rectangle {
                 }
             }
         }
+        }
         ta := TouchArea {
             mouse-cursor: pointer;
             enabled: !(tile.kind == 2 && root.adding);
+            pointer-event(e) => {
+                if (e.button != PointerEventButton.left || tile.kind == 2 || root.settling) { return; }
+                if (e.kind == PointerEventKind.down) {
+                    root.drag-end();
+                    root.suppress-click = false;
+                    root.drag-from = i;
+                } else if (e.kind == PointerEventKind.up && root.drag-from == i) {
+                    root.drag-drop();
+                } else if (e.kind == PointerEventKind.cancel && root.drag-from == i) {
+                    root.drag-end();
+                }
+            }
+            moved => {
+                if (root.drag-from != i || root.settling) { return; }
+                if (!root.drag-live) {
+                    if (abs(self.mouse-x - self.pressed-x) > root.drag-start || abs(self.mouse-y - self.pressed-y) > root.drag-start) {
+                        root.drag-live = true;
+                        root.suppress-click = true;
+                    } else {
+                        return;
+                    }
+                }
+                root.drag-dx = self.mouse-x - self.pressed-x;
+                root.drag-dy = self.mouse-y - self.pressed-y;
+            }
             clicked => {
+                if (root.suppress-click) { return; }
                 if (tile.kind == 2) {
                     root.adding = true;
                 } else if (cell.in-x) {

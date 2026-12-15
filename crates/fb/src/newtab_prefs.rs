@@ -91,6 +91,8 @@ impl Background {
 /// or a long text is cut on read.
 pub const HIDDEN_MAX: usize = 100;
 pub const ADDED_MAX: usize = 12;
+/// How many hosts the saved tile order keeps (the file is cut to this on read).
+pub const ORDER_MAX: usize = 24;
 const HOST_MAX: usize = 253;
 /// The choices of "how many tiles", and the default.
 pub const COUNTS: [usize; 3] = [4, 8, 12];
@@ -108,6 +110,8 @@ pub struct NewTabPrefs {
     pub hidden: Vec<String>,
     /// Addresses the person added with the plus tile (`http` or `https`).
     pub added: Vec<String>,
+    /// Hosts of the tiles the person moved, in the order they want them: those tiles come first, then the rest.
+    pub order: Vec<String>,
 }
 
 impl Default for NewTabPrefs {
@@ -118,6 +122,7 @@ impl Default for NewTabPrefs {
             count: COUNT_DEFAULT,
             hidden: Vec::new(),
             added: Vec::new(),
+            order: Vec::new(),
         }
     }
 }
@@ -141,6 +146,7 @@ impl NewTabPrefs {
             "tiles": self.count,
             "hidden": self.hidden,
             "added": self.added,
+            "order": self.order,
         })
     }
 
@@ -173,6 +179,17 @@ impl NewTabPrefs {
                 added.push(u);
             }
         }
+        let mut order: Vec<String> = Vec::new();
+        for h in v["order"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            if order.len() == ORDER_MAX {
+                break;
+            }
+            if let Some(h) = h.as_str().and_then(clean_host)
+                && !order.contains(&h)
+            {
+                order.push(h);
+            }
+        }
         Self {
             background: v["background"]
                 .as_str()
@@ -186,6 +203,7 @@ impl NewTabPrefs {
                 .unwrap_or(COUNT_DEFAULT),
             hidden,
             added,
+            order,
         }
     }
 
@@ -230,12 +248,57 @@ impl NewTabPrefs {
         Ok(url)
     }
 
+    /// A tile moved from place `from` to place `to` among the `shown` ones (their hosts, in the order shown, with no
+    /// plus tile). The saved order becomes the shown order after the move, then the saved hosts that are not shown now
+    /// (so a hidden site keeps its place), cut to `ORDER_MAX`. True when the saved order changed.
+    pub fn reorder(&mut self, shown: &[String], from: usize, to: usize) -> bool {
+        if from == to || from >= shown.len() || to >= shown.len() {
+            return false;
+        }
+        let mut list: Vec<Option<String>> = shown.iter().map(|h| clean_host(h)).collect();
+        let moved = list.remove(from);
+        list.insert(to, moved);
+        let mut order: Vec<String> = Vec::new();
+        for h in list.into_iter().flatten() {
+            if !order.contains(&h) {
+                order.push(h);
+            }
+        }
+        for h in &self.order {
+            if !order.contains(h) {
+                order.push(h.clone());
+            }
+        }
+        order.truncate(ORDER_MAX);
+        if order == self.order {
+            return false;
+        }
+        self.order = order;
+        true
+    }
+
     /// Removes an added address. True when it was there.
     pub fn unadd(&mut self, url: &str) -> bool {
         let n = self.added.len();
         self.added.retain(|u| u != url);
         self.added.len() != n
     }
+}
+
+/// The tiles in the person's saved order: those whose host is in `order` first, in that order, then the others as
+/// they were (the most visited first). A host is compared as `clean_host` keeps it; the order is stable.
+pub fn apply_order<T>(items: Vec<T>, order: &[String], host: impl Fn(&T) -> String) -> Vec<T> {
+    if order.is_empty() {
+        return items;
+    }
+    let rank = |t: &T| clean_host(&host(t)).and_then(|h| order.iter().position(|o| *o == h));
+    let mut keyed: Vec<(usize, usize, T)> = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| (rank(&t).unwrap_or(usize::MAX), i, t))
+        .collect();
+    keyed.sort_by_key(|(r, i, _)| (*r, *i));
+    keyed.into_iter().map(|(_, _, t)| t).collect()
 }
 
 /// The choice as `settings.json` at `file` holds it.
@@ -360,5 +423,79 @@ mod tests {
         assert_eq!(read(&file), p);
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("appearance"), "{text}");
+    }
+
+    fn hosts(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn saved_hosts_come_first_in_their_order_and_the_rest_stay() {
+        let items = hosts(&["a.test", "b.test", "c.test", "d.test"]);
+        let key = |s: &String| s.clone();
+        // No order: nothing changes.
+        assert_eq!(apply_order(items.clone(), &[], key), items);
+        // Two saved: they lead, in the saved order; the others keep theirs.
+        let got = apply_order(items.clone(), &hosts(&["c.test", "a.test"]), key);
+        assert_eq!(got, hosts(&["c.test", "a.test", "b.test", "d.test"]));
+        // A saved host that is not there is skipped; `www.` and case do not matter.
+        let got = apply_order(
+            items.clone(),
+            &hosts(&["gone.test", "d.test"]),
+            |s: &String| format!("WWW.{s}"),
+        );
+        assert_eq!(
+            got,
+            items
+                .iter()
+                .rev()
+                .take(1)
+                .chain(items.iter().take(3))
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn moving_a_tile_saves_the_new_order_and_keeps_the_unseen() {
+        let mut p = NewTabPrefs::default();
+        let shown = hosts(&["a.test", "b.test", "c.test"]);
+        assert!(!p.reorder(&shown, 1, 1), "no move, no change");
+        assert!(!p.reorder(&shown, 0, 3), "out of range");
+        assert!(!p.reorder(&shown, 5, 0), "out of range");
+        assert!(p.reorder(&shown, 0, 2));
+        assert_eq!(p.order, hosts(&["b.test", "c.test", "a.test"]));
+        // Another move among a different set: the unseen saved host stays after the shown ones.
+        let shown = hosts(&["x.test", "a.test"]);
+        assert!(p.reorder(&shown, 1, 0));
+        assert_eq!(p.order, hosts(&["a.test", "x.test", "b.test", "c.test"]));
+        // A cap.
+        let many: Vec<String> = (0..40).map(|i| format!("h{i}.test")).collect();
+        let mut q = NewTabPrefs::default();
+        assert!(q.reorder(&many, 39, 0));
+        assert_eq!(q.order.len(), ORDER_MAX);
+        assert_eq!(q.order[0], "h39.test");
+    }
+
+    #[test]
+    fn the_saved_order_round_trips_and_a_bad_one_is_cleaned() {
+        let p = NewTabPrefs {
+            order: hosts(&["a.test", "b.test"]),
+            ..NewTabPrefs::default()
+        };
+        assert_eq!(NewTabPrefs::from_json(&p.to_json()).order, p.order);
+        let long: Vec<String> = (0..60).map(|i| format!("h{i}.test")).collect();
+        let v = json!({"order": long});
+        assert_eq!(NewTabPrefs::from_json(&v).order.len(), ORDER_MAX);
+        let v = json!({"order": ["A.test", "www.a.test", "bad host", 7, null, "b.test"]});
+        assert_eq!(
+            NewTabPrefs::from_json(&v).order,
+            hosts(&["a.test", "b.test"])
+        );
+        assert!(
+            NewTabPrefs::from_json(&json!({"order": "x"}))
+                .order
+                .is_empty()
+        );
     }
 }

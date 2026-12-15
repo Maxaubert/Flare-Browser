@@ -263,6 +263,29 @@ impl Ctl {
         }
     }
 
+    /// A tile was dragged from place `from` to place `to` (counted over the tiles on show, the plus tile last): the
+    /// order is saved, and the tiles are made again in it.
+    pub(crate) fn newtab_reorder_tile(&mut self, from: i32, to: i32) {
+        let (Some(app), Ok(from), Ok(to)) = (
+            self.app.upgrade(),
+            usize::try_from(from),
+            usize::try_from(to),
+        ) else {
+            return;
+        };
+        use slint::Model;
+        let shown: Vec<String> = app
+            .get_newtab_tiles()
+            .iter()
+            .filter(|t| t.kind != 2)
+            .map(|t| t.host.to_string())
+            .collect();
+        if self.newtab.prefs.reorder(&shown, from, to) {
+            self.newtab_save();
+            self.sync();
+        }
+    }
+
     /// An address typed in the plus tile: added when it is an `http` or `https` address, else the field says why.
     pub(crate) fn newtab_add_tile(&mut self, text: &str) {
         match self.newtab.prefs.add(text) {
@@ -618,6 +641,9 @@ impl Ctl {
                 for t in self.shell.library().tiles(room, &skip) {
                     tiles.push(tile(self, &t.url, &t.title, &t.host, 0));
                 }
+                // The places the person gave some of them (dragged): those first, then the rest as they were.
+                let tiles = newtab_prefs::apply_order(tiles, &prefs.order, |t| t.host.to_string());
+                let mut tiles = tiles;
                 if prefs.added.len() < newtab_prefs::ADDED_MAX {
                     tiles.push(NewTile {
                         label: "Add site".into(),

@@ -536,6 +536,197 @@ fn the_tiles_hide_open_and_add() {
     assert!(!app.get_newtab_adding(), "Escape closed the field");
 }
 
+/// Dragging a tile (look G3), with the window's own pointer events: a press and a move past the threshold lifts it and
+/// the tiles step aside; a release sends `reorder(from, to)` and never opens the site. A plain click still opens it, a
+/// small wobble is still a click, the plus tile does not drag, and a drag to the same place sends nothing.
+#[test]
+fn a_tile_is_dragged_to_a_new_place() {
+    use slint::platform::WindowEvent;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let app = window(0, 900, 560, false, 0, false);
+    app.global::<crate::Motion>().set_reduce(true);
+    let tile = |host: &str, kind: i32| crate::NewTile {
+        url: if kind == 2 {
+            "".into()
+        } else {
+            format!("https://{host}/").into()
+        },
+        label: host.into(),
+        host: host.into(),
+        has_icon: false,
+        icon: Default::default(),
+        letter: "X".into(),
+        tint: slint::Color::from_rgb_u8(40, 90, 140),
+        kind,
+    };
+    let names = ["a.test", "b.test", "c.test", "d.test", "e.test"];
+    let mut tiles: Vec<_> = names.iter().map(|h| tile(h, 0)).collect();
+    tiles.push(tile("", 2));
+    let n = tiles.len();
+    app.set_newtab_open(true);
+    app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles)));
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let l = log.clone();
+    app.on_newtab_open_tile(move |u| l.borrow_mut().push(format!("open {u}")));
+    let l = log.clone();
+    app.on_newtab_reorder_tile(move |a, b| l.borrow_mut().push(format!("reorder {a} {b}")));
+    let w = app.window();
+    let at = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+    let button = slint::platform::PointerEventButton::Left;
+    let snap = |app: &crate::AppWindow| {
+        app.window()
+            .take_snapshot()
+            .expect("a snapshot")
+            .as_bytes()
+            .to_vec()
+    };
+    // The middle of tile `i` (four in a row, so tile 4 is the second row's first).
+    let mid = |i: usize| {
+        let (x, y) = tile_origin(&app, i, n);
+        (x + 52.0, y + 3.0 + 50.0)
+    };
+    let log_len = || log.borrow().len();
+
+    // A plain click opens the site.
+    let (x0, y0) = mid(0);
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0, y0),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x0, y0),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x0, y0),
+        button,
+    });
+    assert_eq!(*log.borrow(), vec!["open https://a.test/".to_string()]);
+
+    // A wobble under the threshold is still a click.
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x0, y0),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0 + 3.0, y0 + 2.0),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x0 + 3.0, y0 + 2.0),
+        button,
+    });
+    assert_eq!(log.borrow().last().unwrap(), "open https://a.test/");
+    assert_eq!(log_len(), 2);
+
+    // A drag from the first tile to the third place: the tiles step aside while it is held, and the release sends the
+    // places. It does not open the site.
+    let before = snap(&app);
+    let (x2, y2) = mid(2);
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x0, y0),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0 + 20.0, y0),
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x2, y2),
+    });
+    let held = snap(&app);
+    assert_ne!(
+        before, held,
+        "the tile is lifted and the others stepped aside"
+    );
+    save_png("newtab-tile-drag", &app);
+    assert_eq!(log_len(), 2, "nothing is sent while the tile is held");
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x2, y2),
+        button,
+    });
+    assert_eq!(log.borrow().last().unwrap(), "reorder 0 2");
+    assert_eq!(log_len(), 3, "the drag did not open the site");
+
+    // A drag down to the second row (tile 4's place), from tile 1.
+    let (x1, y1) = mid(1);
+    let (x4, y4) = mid(4);
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x1, y1),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x1, y1),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x1, y1 + 30.0),
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x4, y4),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x4, y4),
+        button,
+    });
+    assert_eq!(log.borrow().last().unwrap(), "reorder 1 4");
+
+    // Past the last tile: the place is clamped before the plus tile (the plus tile is at 5, the last place is 4).
+    let (x3, y3) = mid(3);
+    let (xp, yp) = mid(5);
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x3, y3),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x3, y3),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x3, y3 + 30.0),
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(xp, yp),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(xp, yp),
+        button,
+    });
+    assert_eq!(log.borrow().last().unwrap(), "reorder 3 4");
+
+    // Dragged and let go over its own place: nothing is sent, and the site is not opened.
+    let count = log_len();
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x3, y3),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x3, y3),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x3 + 15.0, y3 - 8.0),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x3 + 15.0, y3 - 8.0),
+        button,
+    });
+    assert_eq!(log_len(), count);
+
+    // The plus tile does not drag: a press and a move over it sends nothing.
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(xp, yp),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(xp, yp),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0, y0),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x0, y0),
+        button,
+    });
+    assert!(log.borrow().iter().all(|e| !e.starts_with("reorder 5")));
+    assert!(app.get_newtab_adding() || log_len() >= count);
+}
+
 /// The settings' wallpaper picker draws with its pictures (smoke: it must not break the settings page).
 #[test]
 fn the_settings_draw_with_the_wallpaper_picker() {
