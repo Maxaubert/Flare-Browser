@@ -2164,7 +2164,29 @@ impl Ctl {
         } else {
             None
         };
+        // The page's own colour (9.1E) and the hover card's lines (9.8A): the title, the site, the ads blocked.
+        let host = page_look::host_of(&r.url);
+        let key = if host.is_empty() { r.title.as_str() } else { host.as_str() };
+        let (tr, tg, tb) = page_look::mark_colour(key);
+        let detail = if r.app_page.is_some() {
+            String::new()
+        } else {
+            let mut d = host.clone();
+            if r.blocked > 0 {
+                if !d.is_empty() {
+                    d.push('\n');
+                }
+                d.push_str(&format!(
+                    "{} {} blocked",
+                    r.blocked,
+                    if r.blocked == 1 { "ad" } else { "ads" }
+                ));
+            }
+            d
+        };
         TabRow {
+            tint: slint::Color::from_rgb_u8(tr, tg, tb),
+            detail: detail.into(),
             id: r.id.as_str().into(),
             title: r.title.as_str().into(),
             has_icon: icon.is_some(),
@@ -4413,6 +4435,20 @@ fn wire_settings(app: &AppWindow) {
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
     // The title bar's cog (PR 28): the settings tab opens on the section it had, or comes to the front (2026-12-12).
+    app.on_foot_history(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_history();
+            c.apply(acts);
+        })
+    });
+    app.on_foot_downloads(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_downloads();
+            c.apply(acts);
+        })
+    });
     app.on_settings_clicked(|| {
         with_ctl(|c| {
             c.hide_tip();

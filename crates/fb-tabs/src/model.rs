@@ -83,11 +83,24 @@ impl TabModel {
         id
     }
 
-    /// Closes a tab. None when it is unknown.
+    /// Closes a tab. None when it is unknown. Closing the tab in front hands over to the tab used last before it
+    /// (pick 9.4E-mru, as Firefox does); with none used before (a restore that has not settled), the right
+    /// neighbour, else the left (`tabs::close_tab`).
     pub fn close(&mut self, id: &str) -> Option<Closed> {
         self.index_of(id)?;
         let before = self.state.active_id.clone();
+        let used_last = (before.as_deref() == Some(id))
+            .then(|| {
+                self.mru
+                    .iter()
+                    .find(|t| t.as_str() != id && self.index_of(t).is_some())
+                    .cloned()
+            })
+            .flatten();
         self.state = tabs::close_tab(&self.state, id);
+        if let Some(next) = used_last {
+            self.state = tabs::pick_tab(&self.state, &next);
+        }
         self.after_change();
         Some(Closed {
             front: self.state.active_id.clone(),
@@ -239,6 +252,24 @@ mod tests {
         assert_eq!(last.front, None);
         assert!(m.is_empty());
         assert!(m.mru().is_empty());
+    }
+
+    #[test]
+    fn closing_the_front_tab_returns_to_the_tab_used_last() {
+        let (mut m, [a, b, c]) = three();
+        // Used: c, b, a. Go to a, then to c: closing c returns to a, not to c's neighbour b.
+        m.pick(&a);
+        m.pick(&c);
+        let closed = m.close(&c).unwrap();
+        assert_eq!(closed.front.as_deref(), Some(a.as_str()));
+        assert!(closed.front_changed);
+        // A tab behind the front one closes: the front stays.
+        let (mut m, [a, b2, _]) = three();
+        m.pick(&a);
+        let other = m.close(&b2).unwrap();
+        assert!(!other.front_changed);
+        assert_eq!(m.active(), Some(a.as_str()));
+        let _ = b;
     }
 
     #[test]

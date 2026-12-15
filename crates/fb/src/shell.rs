@@ -588,6 +588,9 @@ pub struct RowView {
     pub can_sleep: bool,
     /// The browser's own page the tab shows (a page tab), for its icon; None for a web tab.
     pub app_page: Option<AppPage>,
+    /// The page's address and the ads blocked in it, for the row's hover card (pick 9.8A).
+    pub url: String,
+    pub blocked: u32,
 }
 
 /// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
@@ -1332,6 +1335,8 @@ impl Shell {
                     keep_awake: self.keep_awake.contains(&t.id),
                     can_sleep: self.can_sleep_now(&t.id),
                     app_page,
+                    url: page.map_or(String::new(), |p| p.url.clone()),
+                    blocked: page.map_or(0, |p| p.blocked),
                 }
             })
             .collect();

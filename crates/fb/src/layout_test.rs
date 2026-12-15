@@ -35,6 +35,8 @@ fn window(look: i32, w: u32, h: u32, collapsed: bool, pinned: usize, can_forward
         keep_awake: false,
         offset: 0.0,
         page: 0,
+        tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+        detail: Default::default(),
     };
     app.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
         row("One", true),
@@ -178,4 +180,41 @@ fn the_looks_draw() {
                 .expect("png data");
         }
     }
+}
+
+fn save_png(name: &str, app: &crate::AppWindow) {
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    let (w, h) = (shot.width(), shot.height());
+    let lit = shot.as_bytes().chunks(4).filter(|p| p[3] != 0).count();
+    assert!(lit > 10_000, "{name} drew {lit} pixels");
+    if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
+        let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+        let file = std::fs::File::create(path).expect("png file");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("png header")
+            .write_image_data(shot.as_bytes())
+            .expect("png data");
+    }
+}
+
+/// The foot's icon bar: with the pointer on the History button, the icons near it grow and push the others along.
+#[test]
+fn the_foot_dock_magnifies_under_the_pointer() {
+    use slint::platform::WindowEvent;
+    let app = window(1, 900, 560, false, 2, false);
+    app.set_dl_active(1);
+    app.set_dl_fraction(0.4);
+    save_png("foot-dock-rest", &app);
+    let (x0, y) = (app.get_layout_facts().side_right, 560.0 - 20.0);
+    let _ = x0;
+    // The History button's centre at rest: 8 + 36 + 2 + 18.
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(64.0, y),
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    slint::platform::update_timers_and_animations();
+    save_png("foot-dock-hover", &app);
 }
