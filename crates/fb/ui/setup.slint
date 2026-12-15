@@ -299,7 +299,9 @@ component ThemeCard inherits Rectangle {
         // The distance round the circle, 0..180.
         return max(0.0, 1.0 - min(abs(a - root.glow), 360.0 - abs(a - root.glow)) / 70.0);
     }
-    property <bool> ringed: root.on && root.glow-live;
+    // The turning light round the chosen card was a conic gradient, which the software renderer draws as a plain
+    // rectangle (square corners round a rounded card): the chosen card keeps its 2 px accent border instead.
+    property <bool> ringed: false;
     property <color> dim: Theme.accent.with-alpha(0.55);
     accessible-role: button;
     accessible-label: root.on ? root.label + ", chosen" : root.label;
@@ -313,26 +315,6 @@ component ThemeCard inherits Rectangle {
         border-color: root.on ? Theme.accent : ta.has-hover ? Theme.text.with-alpha(0.35) : Theme.divider;
         animate background { duration: Motion.d(90ms); easing: ease-out; }
         animate border-color { duration: Motion.d(90ms); easing: ease-out; }
-        if root.ringed: Rectangle {
-            width: parent.width;
-            height: parent.height;
-            border-radius: 14px;
-            background: @conic-gradient(
-                Theme.accent-hi.mix(root.dim, root.heat(0)) 0deg,
-                Theme.accent-hi.mix(root.dim, root.heat(max(0.0, root.glow - 70.0) + 0.01)) max(0.01, root.glow - 70.0) * 1deg,
-                Theme.accent-hi root.glow * 1deg,
-                Theme.accent-hi.mix(root.dim, root.heat(min(360.0, root.glow + 70.0) - 0.01)) min(359.99, root.glow + 70.0) * 1deg,
-                Theme.accent-hi.mix(root.dim, root.heat(360)) 360deg
-            );
-        }
-        if root.ringed: Rectangle {
-            x: 2px;
-            y: 2px;
-            width: parent.width - 4px;
-            height: parent.height - 4px;
-            border-radius: 12px;
-            background: Theme.accent.mix(Theme.ground-solid, 0.10);
-        }
         Shot {
             x: 10px;
             y: 10px;
@@ -615,7 +597,11 @@ export component SetupPage inherits Rectangle {
     background: Theme.ground-solid;
     // Showing it again resets it to its first step (Settings > Look > Run setup again).
     changed visible => {
-        if (self.visible) { root.step = 0; }
+        // It also takes the keys (Enter, Esc, the arrows) when it shows, as the first start gives no one else the job.
+        if (self.visible) {
+            root.step = 0;
+            keys.focus();
+        }
     }
 
     // The keys: Enter next (Start browsing on the last step), Esc skip, Backspace back, the arrows pick on steps 2 to 4.

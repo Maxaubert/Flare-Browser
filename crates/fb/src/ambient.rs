@@ -20,8 +20,8 @@ const CELL: u32 = 8;
 const SPEED: f32 = 1.5;
 /// The still frame's time (ms): the ground a still screen shows.
 pub const STILL_T_MS: u64 = 8_000;
-/// Frame gap at the normal pace (ms): 30 fps.
-pub const FAST_MS: u64 = 33;
+/// Frame gap at the normal pace (ms): about 35 fps once the timer is late by a few ms (measured 28 fps at 33).
+pub const FAST_MS: u64 = 25;
 /// Frame gap at the slow pace (ms): 15 fps.
 pub const SLOW_MS: u64 = 66;
 /// A frame that took longer than this (ms, request to picture on screen) counts as slow.

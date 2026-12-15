@@ -2651,7 +2651,8 @@ impl Ctl {
                 .upgrade()
                 .is_some_and(|app| app.get_window_look() != 0);
         let (front, wash, wash_hover) = if coloured {
-            let base = if r.app_page.is_some() {
+            // A page with no site (an app page, the new tab, a blank) has no colour of its own to wash with.
+            let base = if r.app_page.is_some() || host.is_empty() {
                 tab_colour::Base::Neutral
             } else {
                 self.tint_cache

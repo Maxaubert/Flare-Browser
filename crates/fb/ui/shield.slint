@@ -118,9 +118,11 @@ export component ShieldPage inherits Rectangle {
         list.content-y = min(0px, list.height - list.content-height);
     }
 
-    // The badge's logo for a dark ground (the theme is dark).
+    // The badge's version line is drawn in the palette's ink: dark ink on a light ground, light on a dark one.
+    property <bool> dark-ground: Theme.ground-solid.to-hsv().value < 0.5;
+    changed dark-ground => { Palette.color-scheme = self.dark-ground ? ColorScheme.dark : ColorScheme.light; }
     init => {
-        Palette.color-scheme = ColorScheme.dark;
+        Palette.color-scheme = root.dark-ground ? ColorScheme.dark : ColorScheme.light;
     }
 
     list := Flickable {
