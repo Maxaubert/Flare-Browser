@@ -23,6 +23,7 @@ export global SettingsFind {
 // What each searchable row answers to, besides its title: the words a person may type.
 export global SettingsKeys {
     out property <string> theme: "theme appearance light dark system glass look colour switch with the sun sunrise sunset auto day night";
+    out property <string> tab-slide: "tab switch effect slide fade animation another tab page";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill inset flat row";
     out property <string> ai-actions: "let ai act in tabs browse click type fill forms";
     out property <string> ai-glow: "show when ai works in a page glow pointer";
@@ -402,6 +403,9 @@ export component SettingsPage inherits Rectangle {
     // "Switch with the sun" (under the theme row).
     in property <bool> sun-theme;
     callback sun-theme-toggled();
+    // "Tab switch effect" (look 9.14C).
+    in property <bool> tab-slide: true;
+    callback tab-slide-toggled();
     in property <int> sun-place;
     in property <string> sun-custom;
     callback sun-place-picked(int);
@@ -452,7 +456,7 @@ export component SettingsPage inherits Rectangle {
     pure function shows-group(keys: [string]) -> bool {
         return root.query == "" || SettingsFind.hit(keys[0], root.query) || SettingsFind.hit(keys[1], root.query);
     }
-    property <bool> any-match: root.shows-row(SettingsKeys.theme) || root.shows-row(SettingsKeys.window-look) || root.shows-row(SettingsKeys.ai-actions)
+    property <bool> any-match: root.shows-row(SettingsKeys.theme) || root.shows-row(SettingsKeys.window-look) || root.shows-row(SettingsKeys.tab-slide) || root.shows-row(SettingsKeys.ai-actions)
         || root.shows-row(SettingsKeys.ai-glow) || root.shows-row(SettingsKeys.bg-search) || root.shows-row(SettingsKeys.bg-quick)
         || root.shows-row(SettingsKeys.nt-bg) || root.shows-row(SettingsKeys.nt-pic) || root.shows-row(SettingsKeys.nt-motion)
         || root.shows-row(SettingsKeys.nt-count) || root.shows-row(SettingsKeys.nt-hidden);
@@ -549,7 +553,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 // Pick 6.2E: each group is a section that folds. Pick 6.3-S1: its rows sit in one plain card with
                 // thin lines between them.
-                if root.shows-group([SettingsKeys.theme, SettingsKeys.window-look]): Accordion {
+                if root.shows-group([SettingsKeys.theme, SettingsKeys.window-look]) || root.shows-row(SettingsKeys.tab-slide): Accordion {
                     title: "Appearance";
                     forced: root.query != "";
                     Rectangle {
@@ -609,6 +613,16 @@ export component SettingsPage inherits Rectangle {
                                 line-error: root.window-look-note != "";
                                 chosen: root.window-look;
                                 picked(i) => { root.window-look-picked(i); }
+                            }
+                            if root.shows-row(SettingsKeys.tab-slide): SwitchRow {
+                                divider: true;
+                                tinted: root.query != "";
+                                title: "Tab switch effect";
+                                line: root.tab-slide
+                                    ? "The page you leave slides away and fades when you switch tab. Only when its picture is fresh; otherwise the switch is instant."
+                                    : "Switching tab changes the page at once.";
+                                checked: root.tab-slide;
+                                toggled => { root.tab-slide-toggled(); }
                             }
                         }
                     }

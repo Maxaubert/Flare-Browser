@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use crate::png_image::{self, Rgba};
 
@@ -20,6 +21,13 @@ pub const THUMB_MAX: u32 = 320;
 pub const KEEP_MAX: usize = 48;
 /// The most stills under way at once.
 const ASKS_MAX: usize = 4;
+/// The longer side of a mid-size picture (the tab switch's slide, 9.14C): big enough to lie under the page for a
+/// moment, small enough to keep a few (1280 x 800 is 4 MB).
+pub const MID_MAX: u32 = 1280;
+/// The most mid-size pictures kept (the tabs seen last).
+pub const MID_KEEP: usize = 3;
+/// The oldest a mid-size picture may be and still be shown: a little over [`REFRESH`].
+pub const MID_AGE: Duration = Duration::from_secs(10);
 
 /// How often the front tab's picture is taken again while it stays in front, so a good one is kept for the moment it
 /// is left (a picture taken just before a view hides may come out blank).
@@ -39,13 +47,18 @@ pub fn is_blank(img: &Rgba) -> bool {
         .all(|p| p.iter().zip(first.iter()).all(|(a, b)| a.abs_diff(*b) <= 2))
 }
 
-type Done = (String, u64, Option<Rgba>);
+/// A tab's answer: the tab, the token, the small picture, the mid-size one and the tag asked with.
+type Done = (String, u64, Option<Rgba>, Option<Rgba>, String);
 
 pub struct Thumbs {
     /// Tab id to its picture and a count that changes each time the picture does.
     kept: BTreeMap<String, (u64, Rgba)>,
     /// Stills asked for and not yet answered: token to tab.
     asked: BTreeMap<u64, String>,
+    /// What the page was when each ask was made (its address and navigation), by token.
+    tags: BTreeMap<u64, String>,
+    /// A few bigger pictures: the tab to when it was taken, the tag it was taken under and the picture.
+    mids: BTreeMap<String, (Instant, String, Rgba)>,
     next: u64,
     gen_counter: u64,
     last_refresh: Option<std::time::Instant>,
@@ -65,6 +78,8 @@ impl Thumbs {
         Self {
             kept: BTreeMap::new(),
             asked: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            mids: BTreeMap::new(),
             next: THUMB_IDS,
             gen_counter: 0,
             last_refresh: None,
@@ -91,6 +106,22 @@ impl Thumbs {
         Some(self.next)
     }
 
+    /// Notes what the page was when the ask `token` was made: the mid-size picture is shown only while the page is
+    /// still that (same address and navigation).
+    pub fn tag(&mut self, token: u64, tag: String) {
+        if self.asked.contains_key(&token) {
+            self.tags.insert(token, tag);
+        }
+    }
+
+    /// The mid-size picture of `tab` when it was taken under `tag`, no longer ago than [`MID_AGE`] at `now`.
+    pub fn mid(&self, tab: &str, tag: &str, now: Instant) -> Option<&Rgba> {
+        self.mids
+            .get(tab)
+            .filter(|(at, t, _)| t == tag && now.saturating_duration_since(*at) <= MID_AGE)
+            .map(|(_, _, img)| img)
+    }
+
     /// True (once per [`REFRESH`]) when the front tab's picture is due again.
     pub fn refresh_due(&mut self, now: std::time::Instant) -> bool {
         if self
@@ -108,15 +139,21 @@ impl Thumbs {
         let Some(tab) = self.asked.remove(&token) else {
             return;
         };
+        let tag = self.tags.remove(&token).unwrap_or_default();
         let Some(png) = png else {
             return;
         };
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let img = png_image::decode_png(&png, png_image::STILL_MAX_PIXELS)
-                .map(|i| png_image::shrink(i, THUMB_MAX))
-                .filter(|i| !is_blank(i));
-            let _ = tx.send((tab, token, img));
+            let full =
+                png_image::decode_png(&png, png_image::STILL_MAX_PIXELS).filter(|i| !is_blank(i));
+            // The mid-size one only for a page that has a tag (the shell tags its asks).
+            let mid = full
+                .as_ref()
+                .filter(|_| !tag.is_empty())
+                .map(|i| png_image::shrink(i.clone(), MID_MAX));
+            let img = full.map(|i| png_image::shrink(i, THUMB_MAX));
+            let _ = tx.send((tab, token, img, mid, tag));
         });
     }
 
@@ -124,11 +161,14 @@ impl Thumbs {
     /// tabs earliest in `used` (most recent first) first. True when something changed.
     pub fn drain(&mut self, ids: &[String], used: &[String]) -> bool {
         let mut changed = false;
-        while let Ok((tab, _, img)) = self.rx.try_recv() {
+        while let Ok((tab, _, img, mid, tag)) = self.rx.try_recv() {
             if let Some(img) = img
                 && ids.contains(&tab)
             {
                 self.gen_counter += 1;
+                if let Some(mid) = mid {
+                    self.mids.insert(tab.clone(), (Instant::now(), tag, mid));
+                }
                 self.kept.insert(tab, (self.gen_counter, img));
                 changed = true;
             }
@@ -136,6 +176,19 @@ impl Thumbs {
         let before = self.kept.len();
         self.kept.retain(|t, _| ids.contains(t));
         self.asked.retain(|_, t| ids.contains(t));
+        self.tags.retain(|k, _| self.asked.contains_key(k));
+        self.mids.retain(|t, _| ids.contains(t));
+        while self.mids.len() > MID_KEEP {
+            let oldest = self
+                .mids
+                .iter()
+                .min_by_key(|(_, (at, _, _))| *at)
+                .map(|(t, _)| t.clone());
+            match oldest {
+                Some(t) => self.mids.remove(&t),
+                None => break,
+            };
+        }
         if self.kept.len() > KEEP_MAX {
             let rank = |t: &String| used.iter().position(|u| u == t).unwrap_or(usize::MAX);
             let mut order: Vec<String> = self.kept.keys().cloned().collect();
@@ -249,6 +302,48 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         t.drain(&all, &all);
         assert_eq!(t.get("a").unwrap().0, g);
+    }
+
+    #[test]
+    fn a_mid_size_picture_is_kept_for_its_tag_and_a_short_while() {
+        let mut t = Thumbs::new();
+        let all = ids(&["a", "b", "c", "d"]);
+        for tab in ["a", "b", "c", "d"] {
+            let token = t.ask(tab).unwrap();
+            t.tag(token, format!("{tab}#1"));
+            t.arrived(token, Some(png(2000, 1000)));
+            let end = Instant::now() + Duration::from_secs(5);
+            while t.get(tab).is_none() && Instant::now() < end {
+                t.drain(&all, &all);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let now = Instant::now();
+        // Only the three taken last stay; the picture is cut to MID_MAX on its longer side.
+        assert!(t.mid("a", "a#1", now).is_none());
+        let img = t.mid("d", "d#1", now).expect("kept");
+        assert_eq!((img.width, img.height), (MID_MAX, MID_MAX / 2));
+        // Another navigation, or too long ago: not shown.
+        assert!(t.mid("d", "d#2", now).is_none());
+        assert!(
+            t.mid("d", "d#1", now + MID_AGE + Duration::from_secs(1))
+                .is_none()
+        );
+        // A tab that closed loses it.
+        t.drain(&ids(&["a", "b", "c"]), &ids(&["a", "b", "c"]));
+        assert!(t.mid("d", "d#1", now).is_none());
+    }
+
+    #[test]
+    fn an_ask_without_a_tag_keeps_no_mid_size_picture() {
+        let mut t = Thumbs::new();
+        let all = ids(&["a"]);
+        let token = t.ask("a").unwrap();
+        t.arrived(token, Some(png(64, 64)));
+        wait(&mut t, &all, &all);
+        assert!(t.get("a").is_some());
+        assert!(t.mid("a", "", Instant::now()).is_none());
     }
 
     #[test]

@@ -60,6 +60,7 @@ mod quick_tone;
 mod quick_window;
 mod sun;
 mod tab_motion;
+mod tab_slide;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
 #[cfg(test)]
@@ -604,6 +605,14 @@ struct Ctl {
     tab_ins: Vec<tab_motion::RowIn>,
     tab_cache: HashMap<String, TabRow>,
     tab_timer: slint::Timer,
+    /// The tab switch's slide (look G2, 9.14C): the old tab's picture over the page area, its 16 ms step, the
+    /// setting ("Tab switch effect", on by default) with its file, and why the last switch slid or did not (for
+    /// the e2e's state).
+    tab_slide: Option<tab_slide::Running>,
+    tab_slide_timer: slint::Timer,
+    tab_effect: bool,
+    tab_effect_file: std::path::PathBuf,
+    tab_slide_last: String,
     /// Each tab's decoded icon, by the icon's count.
     icons: HashMap<String, (u64, u32, Option<slint::Image>)>,
     /// The last icon seen for each site (by host) this session, for the history page and the bookmarks (PR 12;
@@ -1811,10 +1820,22 @@ impl Ctl {
             self.tip_timer.stop();
             self.close_tip_window();
             app.set_tip_shown(false);
+            // Another switch ends a slide under way (its picture is of a tab no longer the one left).
+            self.end_tab_slide("switch");
         } else if !app.get_address_focused() && app.get_draft().as_str() != v.address {
             // The field shows the page's address now (PR 16): the field's own `changed url` runs only at its next
             // frame, so after Back or Forward it showed the address before until something else drew.
             app.invoke_show_address();
+        }
+        if let Some((from, to)) = self.shell.take_switch() {
+            self.try_tab_slide(&app, &v, &from, &to);
+        }
+        if self.tab_slide.is_some()
+            && (self.cover.is_some()
+                || self.shell.phase() != fb_web::url::Phase::Live
+                || self.shell.omni() != shell::Omni::Closed)
+        {
+            self.end_tab_slide("overlay");
         }
         // The toolbar field without the keys shows the page, untouched: an Enter on an internal page's name after it
         // is the name again (the centered bar keeps what is typed in it while it is open).
@@ -1830,6 +1851,7 @@ impl Ctl {
             Security::Plain | Security::Broken => 2,
         });
         app.set_window_title(v.window_title.as_str().into());
+        app.set_tab_slide(self.tab_effect);
         app.set_menu_open(v.menu.is_some());
         if let Some(i) = v.menu {
             app.set_menu_pinned(v.rows.get(i).is_some_and(|r| r.pinned));
@@ -1979,6 +2001,130 @@ impl Ctl {
         self.write_state();
         // A Ctrl+Tab press shows the switcher bar at once, not on the next 50 ms tick.
         self.switcher_tick();
+    }
+
+    // ---- the tab switch's slide (look G2, 9.14C) ----
+
+    /// The front tab changed from `from` to `to` with both pages live: the old tab's picture is laid over the page
+    /// area when every guard in [`tab_slide::skip`] says it may, else the switch stays instant.
+    fn try_tab_slide(&mut self, app: &AppWindow, v: &ShellView, from: &str, to: &str) {
+        let r = page_rect(app);
+        let idx = |id: &str| v.rows.iter().position(|row| row.id == id);
+        let dir = tab_slide::direction(idx(from), idx(to));
+        let pic = self
+            .shell
+            .mid_picture(from, Instant::now())
+            .map(|m| (m.width, m.height, m.pixels.clone()));
+        let guards = tab_slide::Guards {
+            enabled: self.tab_effect,
+            e2e: self.e2e,
+            reduced: app.global::<Motion>().get_reduce(),
+            picture: pic.is_some(),
+            shape_ok: pic
+                .as_ref()
+                .is_some_and(|p| tab_slide::shape_fits((p.0, p.1), (r.w, r.h))),
+            placed: dir.is_some(),
+            busy: self.cover.is_some()
+                || self.tab_slide.is_some()
+                || self.slide.running()
+                || self.shell.walking()
+                || self.shell.phase() != fb_web::url::Phase::Live
+                || self.shell.omni() != shell::Omni::Closed
+                || r.w <= 0
+                || r.h <= 0,
+        };
+        if let Some(why) = tab_slide::skip(&guards) {
+            self.tab_slide_last = format!("skip: {why}");
+            return;
+        }
+        let (Some(dir), Some((w, h, px))) = (dir, pic) else {
+            return;
+        };
+        let Some(still) = still_cover::StillPixels::from_rgba(w, h, px) else {
+            self.tab_slide_last = "skip: no-picture".into();
+            return;
+        };
+        match tab_slide::Running::start(
+            self.hwnd,
+            (r.x, r.y, r.w, r.h),
+            (from, to),
+            dir,
+            &still,
+            self.slide_now(),
+        ) {
+            Ok(run) => {
+                self.tab_slide = Some(run);
+                self.tab_slide_last = "running".into();
+                self.start_tab_slide_timer();
+            }
+            Err(why) => self.tab_slide_last = format!("skip: {why}"),
+        }
+    }
+
+    /// Ends the slide under way (its window goes) and notes why.
+    fn end_tab_slide(&mut self, why: &str) {
+        if let Some(run) = self.tab_slide.take() {
+            run.close();
+            self.tab_slide_last = format!("ended: {why}");
+        }
+        self.tab_slide_timer.stop();
+    }
+
+    /// The 16 ms tick of the slide: its picture takes its place, or it ends.
+    fn on_tab_slide_frame(&mut self) {
+        let Some(mut run) = self.tab_slide.take() else {
+            self.tab_slide_timer.stop();
+            return;
+        };
+        let moved = self.app.upgrade().is_none_or(|app| {
+            let r = page_rect(&app);
+            (r.x, r.y, r.w, r.h) != run.area
+        });
+        let gone = self.shell.active() != Some(run.to.as_str());
+        let why = if moved {
+            Some("moved")
+        } else if gone {
+            Some("tab")
+        } else {
+            let seen = still_cover::view_shows(self.hwnd, run.area);
+            run.step(self.slide_now(), seen)
+        };
+        match why {
+            None => self.tab_slide = Some(run),
+            Some(why) => {
+                run.close();
+                self.tab_slide_last = format!("ended: {why}");
+                self.tab_slide_timer.stop();
+            }
+        }
+    }
+
+    fn start_tab_slide_timer(&mut self) {
+        self.tab_slide_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(SLIDE_STEP_MS),
+            || with_ctl(Ctl::on_tab_slide_frame),
+        );
+    }
+
+    /// The settings page's "Tab switch effect" switch: flipped, in force at once and saved.
+    pub(crate) fn toggle_tab_effect(&mut self) {
+        let on = !self.tab_effect;
+        self.tab_effect = on;
+        if !on {
+            self.end_tab_slide("off");
+        }
+        let file = self.tab_effect_file.clone();
+        settings_writer::later(
+            "the tab switch effect",
+            move || settings_file::update(&file, tab_slide::SETTINGS_KEY, serde_json::json!(on)),
+            move |c, _| {
+                // Not saved: the switch goes back to what the file holds.
+                c.tab_effect = !on;
+                c.sync();
+            },
+        );
+        self.sync();
     }
 
     // ---- tab row motion (look G1) ----
@@ -2632,6 +2778,11 @@ impl Ctl {
             "sun": self.theme.sun,
             "sun_dark": self.theme.sun_dark,
             "note": app.get_appearance_note().to_string(),
+        });
+        state["settings"]["tab_switch_effect"] = serde_json::json!({
+            "on": self.tab_effect,
+            "running": self.tab_slide.is_some(),
+            "last": self.tab_slide_last,
         });
         state["settings"]["window_look"] = serde_json::json!({
             "choice": self.window_look.look.word(),
@@ -4139,6 +4290,7 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                         c.end_cover("moved");
                         c.write_state();
                     }
+                    c.end_tab_slide("moved");
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
@@ -4667,6 +4819,7 @@ fn wire_settings(app: &AppWindow) {
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
     app.on_sun_theme_toggled(|| with_ctl(|c| c.toggle_sun_theme()));
+    app.on_tab_slide_toggled(|| with_ctl(|c| c.toggle_tab_effect()));
     app.on_sun_place_picked(|i| with_ctl(move |c| c.set_sun_place(i)));
     // The title bar's cog (PR 28): the settings tab opens on the section it had, or comes to the front (2026-12-12).
     app.on_foot_history(|| {
@@ -5192,6 +5345,13 @@ fn start(
         tab_ins: Vec::new(),
         tab_cache: HashMap::new(),
         tab_timer: slint::Timer::default(),
+        tab_slide: None,
+        tab_slide_timer: slint::Timer::default(),
+        tab_effect: tab_slide::enabled_from(
+            &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_slide::SETTINGS_KEY),
+        ),
+        tab_effect_file: profile.join(names::SETTINGS_FILE),
+        tab_slide_last: String::new(),
         slide: side_slide::SideSlide::default(),
         slide_t0: Instant::now(),
         slide_timer: slint::Timer::default(),

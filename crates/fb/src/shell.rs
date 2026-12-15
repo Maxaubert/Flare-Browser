@@ -784,6 +784,9 @@ pub struct Shell {
     web: Box<dyn WebBackend>,
     /// Pictures of the tabs for the Ctrl+Tab switcher (pick 9.15).
     thumbs: crate::thumbs::Thumbs,
+    /// A switch of the front tab that the window may show as a slide (look 9.14C): from, to. Set when the new tab's
+    /// view was shown at once on a live page; taken by the window ([`Shell::take_switch`]).
+    switch: Option<(String, String)>,
     /// The tab the walk started from was left (and its picture asked for); the tabs a walk only passes through
     /// are not (their view had no time to draw).
     walk_left: bool,
@@ -1005,6 +1008,7 @@ impl Shell {
             popup_focus_due: false,
             sleeper: Sleeper::new(SleepConfig::default()),
             thumbs: crate::thumbs::Thumbs::new(),
+            switch: None,
             walk_left: false,
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
@@ -1371,8 +1375,19 @@ impl Shell {
             return;
         }
         if let Some(token) = self.thumbs.ask(tab) {
+            let tag = self.thumb_tag(tab);
+            self.thumbs.tag(token, tag);
             self.web.capture_still(tab, token);
         }
+    }
+
+    /// What a tab's page is, for a picture of it: its address and the number of its navigation. A picture is shown
+    /// again only for the same tag.
+    fn thumb_tag(&self, tab: &str) -> String {
+        self.pages
+            .get(tab)
+            .map(|p| format!("{}#{}", p.committed, p.nav))
+            .unwrap_or_default()
     }
 
     /// While a tab stays in front its picture is taken again now and then, so a good one is kept for when it is
@@ -1388,8 +1403,22 @@ impl Shell {
             return;
         }
         if let Some(token) = self.thumbs.ask(&tab) {
+            let tag = self.thumb_tag(&tab);
+            self.thumbs.tag(token, tag);
             self.web.capture_still(&tab, token);
         }
+    }
+
+    /// The switch to the front tab that may be shown as a slide, once (look 9.14C): the tab left and the tab now in
+    /// front. Only a switch between two live pages with views, the new one loaded and not loading.
+    pub fn take_switch(&mut self) -> Option<(String, String)> {
+        self.switch.take()
+    }
+
+    /// The mid-size picture of the tab `id` as it was when its page had the address and navigation it has now, and
+    /// not older than [`crate::thumbs::MID_AGE`].
+    pub fn mid_picture(&self, id: &str, now: Instant) -> Option<&crate::png_image::Rgba> {
+        self.thumbs.mid(id, &self.thumb_tag(id), now)
     }
 
     /// The Ctrl walk as the switcher shows it: the used list at the first press and the place the walk is at.
@@ -1744,6 +1773,7 @@ impl Shell {
     /// The tab in front changed from `before`: the old view hides, the new one is placed and shown (or
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
+        self.switch = None;
         // A page is drawn in the window now, or a view still waits for the window to draw over one.
         // A tab that showed the new tab page leaves it behind too: its pixels stay under a view shown at once.
         let from_newtab = self.newtab_hidden.take().is_some();
@@ -1832,6 +1862,7 @@ impl Shell {
                     });
                 } else {
                     self.set_shown(&now, true);
+                    self.note_switch(before, &now);
                 }
             }
         }
@@ -1840,6 +1871,30 @@ impl Shell {
         self.find.error = None;
         if self.find.open && !self.find.query.is_empty() && !woke {
             self.start_find(&now);
+        }
+    }
+
+    /// A switch from `before` to `now` whose new view was just shown: noted for the window's slide when both pages
+    /// are live web pages with views, the new one loaded and quiet, and no Ctrl walk is under way.
+    fn note_switch(&mut self, before: Option<&str>, now: &str) {
+        self.switch = None;
+        let Some(b) = before else {
+            return;
+        };
+        let quiet = self
+            .pages
+            .get(now)
+            .is_some_and(|p| p.ready && p.loaded > 0 && !p.loading && p.failed.is_none());
+        if quiet
+            && b != now
+            && self.has_view(b)
+            && self.has_view(now)
+            && !self.suspended.contains(b)
+            && !self.newtab_covers(now)
+            && self.app_page_of(b).is_none()
+            && !self.tabs.walking()
+        {
+            self.switch = Some((b.to_string(), now.to_string()));
         }
     }
 
@@ -6325,6 +6380,46 @@ mod tests {
         let (mut empty, _f, _seen) = shell();
         assert!(empty.open_quick().is_empty());
         assert_eq!(empty.quick(), Omni::Closed);
+    }
+
+    // ---- the tab switch's slide (look G2, 9.14C) ----
+
+    /// Every page has loaded once (the fake engine says nothing of loads).
+    fn loaded_all(s: &mut Shell) {
+        for p in s.pages.values_mut() {
+            p.ready = true;
+            p.loaded = 1;
+            p.loading = false;
+        }
+    }
+
+    #[test]
+    fn a_switch_between_two_loaded_live_tabs_is_noted_once_for_the_slide() {
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        assert!(s.take_switch().is_none());
+        s.pick("t2");
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some(("t3".to_string(), "t2".to_string())));
+        // Taken once.
+        assert!(s.take_switch().is_none());
+        // Picking the tab already in front is no switch.
+        s.pick("t2");
+        assert!(s.take_switch().is_none());
+    }
+
+    #[test]
+    fn no_switch_is_noted_into_a_tab_that_is_still_loading() {
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        // A tab still loading its page: instant.
+        s.pages.get_mut("t2").expect("page").loading = true;
+        s.pick("t2");
+        assert!(s.take_switch().is_none());
+        s.pages.get_mut("t2").expect("page").loading = false;
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert!(s.take_switch().is_some());
     }
 
     // ---- the still drawn before the view hides (PR 15) ----

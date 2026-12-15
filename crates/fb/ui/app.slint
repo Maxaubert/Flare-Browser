@@ -354,6 +354,8 @@ export component AppWindow inherits Window {
     callback appearance-picked(int);
     in property <bool> sun-theme;
     callback sun-theme-toggled();
+    in property <bool> tab-slide: true;
+    callback tab-slide-toggled();
     in property <int> sun-place;
     in property <string> sun-custom;
     callback sun-place-picked(int);
@@ -1068,6 +1070,8 @@ export component AppWindow inherits Window {
                             appearance-picked(i) => { root.appearance-picked(i); }
                             sun-theme: root.sun-theme;
                             sun-theme-toggled => { root.sun-theme-toggled(); }
+                            tab-slide: root.tab-slide;
+                            tab-slide-toggled => { root.tab-slide-toggled(); }
                             sun-place: root.sun-place;
                             sun-custom: root.sun-custom;
                             sun-place-picked(i) => { root.sun-place-picked(i); }
