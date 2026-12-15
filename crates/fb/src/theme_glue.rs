@@ -413,6 +413,12 @@ impl Ctl {
         // Glass bars show the blurred still whatever their saved row says.
         self.backdrop.glass = l.glass;
         self.shell.set_page_look(page_look(&l));
+        // Coloured tabs: the washes are made for the theme's text, so a new theme makes them again.
+        let ground = crate::tab_colour::Ground::of(&l.palette, l.dark);
+        if ground != self.tint_ground {
+            self.tint_ground = ground;
+            self.sync();
+        }
     }
 
     /// Shows the Appearance card's choice and the pickers.

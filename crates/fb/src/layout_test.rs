@@ -44,6 +44,9 @@ fn window(
         page: 0,
         tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
         detail: Default::default(),
+        coloured: false,
+        wash: Default::default(),
+        wash_hover: Default::default(),
         unborn: 0.0,
         bump: 0.0,
     };
@@ -1817,6 +1820,9 @@ fn m1_rows(active: usize, pinned: usize, offsets: &[f32]) -> slint::ModelRc<crat
             page: 0,
             tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
             detail: Default::default(),
+            coloured: false,
+            wash: Default::default(),
+            wash_hover: Default::default(),
             unborn: 0.0,
             bump: 0.0,
         })
@@ -2074,6 +2080,9 @@ fn m1_glide_pictures() {
                     page: 0,
                     tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
                     detail: Default::default(),
+                    coloured: false,
+                    wash: Default::default(),
+                    wash_hover: Default::default(),
                     unborn: 0.0,
                     bump: 0.0,
                 });
@@ -2118,6 +2127,9 @@ fn m1_glide_pictures() {
                         page: 0,
                         tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
                         detail: Default::default(),
+                        coloured: false,
+                        wash: Default::default(),
+                        wash_hover: Default::default(),
                         unborn: if i == 3 { 1.0 - k as f32 / 2.0 } else { 0.0 },
                         bump: 0.0,
                     }
@@ -2137,4 +2149,204 @@ fn m1_glide_pictures() {
         m1_sheet(&format!("m1-marker-insert-{tone}"), &shifted);
     }
     crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+}
+
+// ---- Round T1: coloured tabs ----
+
+/// A 16 px icon of the sample sites, as their favicons look: (title, host, picture).
+fn t1_icon(kind: &str) -> Option<crate::png_image::Rgba> {
+    let (bg, fg): ([u8; 4], Option<[u8; 4]>) = match kind {
+        "youtube" => ([229, 45, 39, 255], Some([255, 255, 255, 255])),
+        "github" => ([24, 23, 28, 255], Some([245, 245, 245, 255])),
+        "blue" => ([36, 112, 235, 255], Some([255, 255, 255, 255])),
+        "green" => ([29, 185, 84, 255], Some([10, 40, 20, 255])),
+        "yellow" => ([250, 200, 30, 255], Some([60, 40, 0, 255])),
+        "white" => ([250, 250, 250, 255], Some([200, 200, 205, 255])),
+        "black" => ([14, 14, 16, 255], None),
+        "orange" => ([255, 102, 0, 255], Some([255, 255, 255, 255])),
+        "purple" => ([128, 80, 240, 255], Some([255, 255, 255, 255])),
+        "pink" => ([236, 72, 153, 255], Some([255, 255, 255, 255])),
+        "teal" => ([20, 170, 170, 255], Some([255, 255, 255, 255])),
+        _ => return None,
+    };
+    let n = 16u32;
+    let mut pixels = Vec::new();
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = (x as i32 - 8, y as i32 - 8);
+            let round = dx * dx + dy * dy <= 8 * 8 + 4;
+            let mark = dx.abs() <= 2 && dy.abs() <= 3;
+            let px = if !round {
+                [0, 0, 0, 0]
+            } else if mark && let Some(f) = fg {
+                f
+            } else {
+                bg
+            };
+            pixels.extend(px);
+        }
+    }
+    Some(crate::png_image::Rgba {
+        width: n,
+        height: n,
+        pixels,
+    })
+}
+
+/// Twelve rows of sample sites, built the way the window builds them (the icon's colour, the cache, the wash).
+fn t1_rows(
+    pal: &fb_theme::look::Palette,
+    dark: bool,
+    k: crate::tab_colour::Intensity,
+    on: bool,
+    front: usize,
+) -> slint::ModelRc<crate::TabRow> {
+    use crate::tab_colour::{Base, Found, Ground, dominant, hashed, wash};
+    let sites = [
+        ("YouTube", "youtube.com", "youtube"),
+        ("GitHub", "github.com", "github"),
+        ("Slint docs", "slint.dev", "blue"),
+        ("Spotify", "spotify.com", "green"),
+        ("Yellow pages", "gul.example", "yellow"),
+        ("White icon", "white.example", "white"),
+        ("Black icon", "black.example", "black"),
+        ("No icon yet", "plain.example", "none"),
+        ("Hacker News", "news.ycombinator.com", "orange"),
+        ("Figma", "figma.com", "purple"),
+        ("Dribbble", "dribbble.com", "pink"),
+        ("Weather", "yr.no", "teal"),
+    ];
+    let g = Ground::of(pal, dark);
+    let rows: Vec<crate::TabRow> = sites
+        .iter()
+        .enumerate()
+        .map(|(i, (title, host, kind))| {
+            let icon = t1_icon(kind);
+            let base = match icon.as_ref().map(dominant) {
+                Some(Found::Colour(c)) => Base::Colour(c),
+                Some(Found::Neutral) => Base::Neutral,
+                _ => hashed(host),
+            };
+            let w = wash(base, &g, k);
+            let c = |p: [u8; 4]| slint::Color::from_argb_u8(p[3], p[0], p[1], p[2]);
+            let image = icon.map(|im| {
+                slint::Image::from_rgba8(
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        &im.pixels, im.width, im.height,
+                    ),
+                )
+            });
+            crate::TabRow {
+                id: format!("t{i}").into(),
+                title: (*title).into(),
+                has_icon: image.is_some(),
+                icon: image.unwrap_or_default(),
+                active: i == front,
+                pinned: false,
+                loading: false,
+                sleep: 0,
+                keep_awake: false,
+                offset: 0.0,
+                page: 0,
+                tint: if on {
+                    c(w.front)
+                } else {
+                    slint::Color::default()
+                },
+                detail: (*host).into(),
+                coloured: on,
+                wash: c(w.rest),
+                wash_hover: c(w.hover),
+                unborn: 0.0,
+                bump: 0.0,
+            }
+        })
+        .collect();
+    slint::ModelRc::new(slint::VecModel::from(rows))
+}
+
+/// The sidebar's list, 12 rows, as RGBA at 2x (nearest), for the sheet.
+fn t1_crop(app: &crate::AppWindow) -> (Vec<u8>, usize, usize) {
+    let f = app.get_layout_facts();
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    let sw = shot.width() as usize;
+    let (w, y0, h) = (f.side_right as usize, f.tab_list_y as usize, 12 * 32 + 8);
+    let bytes = shot.as_bytes();
+    let mut out = vec![0u8; w * 2 * h * 2 * 4];
+    for y in 0..h * 2 {
+        for x in 0..w * 2 {
+            let s = ((y0 + y / 2) * sw + x / 2) * 4;
+            let d = (y * w * 2 + x) * 4;
+            out[d..d + 4].copy_from_slice(&bytes[s..s + 4]);
+        }
+    }
+    (out, w * 2, h * 2)
+}
+
+/// Sample sites in all six themes, at three strengths, expanded and collapsed, resting and hovered. Set
+/// `FB_LOOK_SHOT_DIR`: one sheet per case, the six themes side by side (Dark, OLED, Light, Cream, Noctua, Glass).
+#[test]
+fn t1_coloured_tab_pictures() {
+    use crate::tab_colour::Intensity;
+    use fb_theme::look::Palette;
+    use slint::platform::WindowEvent;
+    let themes = [
+        ("dark", Palette::dark(), true),
+        ("oled", Palette::oled(), true),
+        ("light", Palette::light(), false),
+        ("cream", Palette::cream(), false),
+        ("noctua", Palette::noctua(), true),
+        ("glass", Palette::glass(), true),
+    ];
+    // (sheet name, strength, coloured, collapsed, hover row)
+    let cases: [(&str, Intensity, bool, bool, Option<usize>); 7] = [
+        ("t1-normal-expanded", Intensity::Normal, true, false, None),
+        ("t1-normal-collapsed", Intensity::Normal, true, true, None),
+        ("t1-normal-hover", Intensity::Normal, true, false, Some(3)),
+        ("t1-subtle-expanded", Intensity::Subtle, true, false, None),
+        ("t1-strong-expanded", Intensity::Strong, true, false, None),
+        ("t1-strong-collapsed", Intensity::Strong, true, true, None),
+        ("t1-off-expanded", Intensity::Normal, false, false, None),
+    ];
+    for (name, k, on, collapsed, hover) in cases {
+        let mut tiles = Vec::new();
+        for (_, pal, dark) in &themes {
+            crate::look::apply_theme(pal, *dark, false);
+            let app = window(1, 1280, 800, collapsed, 0, true);
+            crate::look::join(&app, &app);
+            app.set_rows(t1_rows(pal, *dark, k, on, 2));
+            settle();
+            if let Some(h) = hover {
+                let f = app.get_layout_facts();
+                app.window().dispatch_event(WindowEvent::PointerMoved {
+                    position: slint::LogicalPosition::new(
+                        if collapsed { 20.0 } else { 100.0 },
+                        f.tab_list_y + 32.0 * h as f32 + 15.0,
+                    ),
+                });
+                settle();
+            }
+            // A snapshot starts the marker's slide (its animation begins when it is first drawn): draw, wait, draw.
+            let _ = app.window().take_snapshot();
+            settle();
+            tiles.push(t1_crop(&app));
+        }
+        // The washes show: the list is not one flat colour.
+        let t = &tiles[0];
+        let distinct = (0..12)
+            .filter_map(|i| {
+                let (x, y) = (if collapsed { 20 } else { 100 } * 2, (i * 32 + 10) * 2);
+                t.0.get((y * t.1 + x) * 4..(y * t.1 + x) * 4 + 3)
+                    .map(<[u8]>::to_vec)
+            })
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        if on {
+            assert!(
+                distinct >= 6,
+                "{name}: rows show their own colours ({distinct})"
+            );
+        }
+        m1_sheet(name, &tiles);
+    }
 }
