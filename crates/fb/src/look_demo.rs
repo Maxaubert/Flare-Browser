@@ -62,6 +62,8 @@ mod tests {
             page: 0,
             tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
             detail: Default::default(),
+            unborn: 0.0,
+            bump: 0.0,
         };
         a.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
             row("First tab", false),
