@@ -118,6 +118,7 @@ pub mod vk {
     pub const D: u32 = 0x44;
     pub const F: u32 = 0x46;
     pub const H: u32 = 0x48;
+    pub const O: u32 = 0x4f;
     pub const J: u32 = 0x4A;
     pub const L: u32 = 0x4C;
     pub const R: u32 = 0x52;
@@ -255,6 +256,8 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
         vk::D if a && !c && !s => Chord::Address,
         vk::D if c && !s && !a => Chord::Bookmark,
         vk::H if c && !s && !a => Chord::History,
+        // Ctrl+Shift+O: the bookmarks, which live at the top of the history page (look K4).
+        vk::O if c && s && !a => Chord::History,
         vk::F if c && !s && !a => Chord::Find,
         vk::J if c && !s && !a => Chord::Downloads,
         vk::OEM_COMMA if c && !s && !a => Chord::Settings,
@@ -698,6 +701,12 @@ mod tests {
     fn the_bookmark_and_history_keys() {
         assert_eq!(chord_of(&ctrl(vk::D)), Some(Chord::Bookmark));
         assert_eq!(chord_of(&ctrl(vk::H)), Some(Chord::History));
+        // Ctrl+Shift+O opens the same page: the bookmarks are at its top.
+        assert_eq!(
+            chord_of(&Key::new(vk::O, true, true, false)),
+            Some(Chord::History)
+        );
+        assert_eq!(chord_of(&ctrl(vk::O)), None);
         // Alt+D stays the address field's.
         assert_eq!(
             chord_of(&Key::new(vk::D, false, false, true)),

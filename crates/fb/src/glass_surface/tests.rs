@@ -113,6 +113,7 @@ fn key(w: u32, h: u32, pressed: bool) -> Key {
         scale: 1f32.to_bits(),
         src: 1,
         pressed,
+        style: 0,
     }
 }
 

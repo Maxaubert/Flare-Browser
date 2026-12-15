@@ -24,7 +24,9 @@ pub const BLUR_WAIT: Duration = Duration::from_millis(900);
 /// The backgrounds' settings and the blurred still.
 pub struct BackdropUi {
     pub prefs: BackdropPrefs,
-    settings_file: PathBuf,
+    pub(crate) settings_file: PathBuf,
+    /// The Liquid glass style and strength (`glass_style.rs`).
+    pub glass_prefs: crate::glass_style::GlassPrefs,
     /// A failed save, said under the card in red.
     pub note: Option<String>,
     /// The blurred still: the still's count and its picture (None: it could not be made; the sharp one shows).
@@ -42,7 +44,10 @@ pub struct BackdropUi {
 impl BackdropUi {
     pub fn new(profile: &std::path::Path) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
+        let glass_prefs = crate::glass_style::read(&settings_file);
+        crate::glass_style::set(glass_prefs);
         Self {
+            glass_prefs,
             prefs: backdrop_prefs::read(&settings_file),
             settings_file,
             note: None,
@@ -127,6 +132,8 @@ impl Ctl {
         app.set_search_backdrop(self.backdrop.search().index());
         app.set_quick_backdrop(self.backdrop.quick().index());
         app.set_backdrop_note(self.backdrop.note.clone().unwrap_or_default().into());
+        app.set_glass_style(self.backdrop.glass_prefs.style.index());
+        app.set_glass_strength(self.backdrop.glass_prefs.strength as f32);
     }
 
     /// The still shown now should be blurred: a bar set to Blur or Both is open (or fading): the centered address bar

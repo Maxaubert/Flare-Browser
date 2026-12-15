@@ -582,7 +582,7 @@ mod tests {
         assert_eq!(dark.background, [0x17, 0x17, 0x17]);
         let light = page_look(&Appearance::System.resolve(false));
         assert_eq!(light.scheme, ColorScheme::Light);
-        assert_eq!(light.background, [0xf5, 0xf2, 0xeb]);
+        assert_eq!(light.background, [0xf4, 0xf5, 0xf6]);
         let glass = page_look(&Appearance::Glass.resolve(false));
         assert_eq!(glass.scheme, ColorScheme::Dark);
         // The engine's ground is opaque, glass or not.

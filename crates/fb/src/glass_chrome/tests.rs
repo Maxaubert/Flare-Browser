@@ -386,3 +386,52 @@ fn k3_chrome_warp_on_a_sharp_grid() {
     };
     assert!((120..700).step_by(40).all(|y| col_at(y) == mid));
 }
+
+/// Look K4: the same sharp grid under the sidebar's corner in every style and at three strengths, zoomed. `FB_K3_SHOTS`.
+#[test]
+fn k4_sharp_grid_styles_and_strengths() {
+    use crate::glass_style::{self, GlassPrefs, Style};
+    let (w, h) = (1280u32, 800u32);
+    let mut g = wallpaper(0, w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let o = ((y * w + x) * 4) as usize;
+            if x % 20 < 3 || y % 20 < 3 {
+                g.pixels[o..o + 3].copy_from_slice(&[240, 200, 90]);
+            }
+        }
+    }
+    let mut cache = LensCache::new();
+    let mut shifts = Vec::new();
+    for (style, strength) in [
+        (Style::Clear, 50u32),
+        (Style::Clear, 100),
+        (Style::Clear, 130),
+        (Style::Frosted, 100),
+        (Style::Edge, 100),
+    ] {
+        glass_style::set(GlassPrefs { style, strength });
+        let done = compose(
+            &g,
+            &boxes(w, h, 224.0, 1.0),
+            1.0,
+            flat_tint(),
+            &[],
+            &mut cache,
+        );
+        let name = format!("k4-grid-{}-{strength}", style.word());
+        save(&name, &zoom(&done.px, w, 0, 30, 130, 100, 6));
+        // How far the line at x = 20 (14 px inside the slab) moved.
+        let col = (10..40u32)
+            .max_by_key(|&x| u32::from(done.px[((400 * w + x) * 4) as usize]))
+            .unwrap();
+        shifts.push((name, col));
+    }
+    glass_style::set(GlassPrefs::default());
+    println!("K4-GRID line at x=20 found at {shifts:?}");
+    let by = |n: &str| shifts.iter().find(|s| s.0 == n).unwrap().1;
+    assert!(
+        by("k4-grid-clear-130").abs_diff(20) >= by("k4-grid-clear-50").abs_diff(20),
+        "a stronger glass bends the rim line at least as far"
+    );
+}

@@ -36,6 +36,7 @@ mod glass_glue;
 mod glass_ground;
 mod glass_lens;
 mod glass_sprites;
+mod glass_style;
 mod glass_surface;
 mod glow;
 mod glow_window;
@@ -4918,6 +4919,8 @@ fn wire_settings(app: &AppWindow) {
     app.on_window_look_picked(|i| with_ctl(move |c| c.set_window_look(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
+    app.on_glass_style_picked(|i| with_ctl(move |c| c.set_glass_style(i)));
+    app.on_glass_strength_edited(|v| with_ctl(move |c| c.set_glass_strength(v)));
     app.on_newtab_background_picked(|i| with_ctl(move |c| c.set_newtab_background(i)));
     app.on_newtab_choose(|| with_ctl(|c| c.newtab_choose()));
     app.on_newtab_motion_picked(|i| with_ctl(move |c| c.set_newtab_motion(i)));

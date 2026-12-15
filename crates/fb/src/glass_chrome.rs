@@ -109,6 +109,7 @@ pub fn params(kind: Kind, radius: f32, scale: f32) -> LensParams {
             });
         }
     }
+    crate::glass_style::apply(&mut p);
     p.at_scale(scale)
 }
 

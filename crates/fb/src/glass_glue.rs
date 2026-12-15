@@ -210,6 +210,7 @@ impl Ctl {
             scale: scale.to_bits(),
             src,
             pressed,
+            style: crate::glass_style::bits(),
         };
         {
             let plate = &mut self.glass_of(which).plate;

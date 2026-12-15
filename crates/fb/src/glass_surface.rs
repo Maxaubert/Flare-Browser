@@ -55,6 +55,7 @@ pub fn surface_params(radius: f32, scale: f32) -> LensParams {
     p.glow = 0.24;
     p.shade = 0.30;
     p.spot = 0.38;
+    crate::glass_style::apply(&mut p);
     p.at_scale(scale)
 }
 
@@ -151,6 +152,8 @@ pub struct Key {
     /// Which picture (its count and kind), so a new still gives a new lens.
     pub src: u64,
     pub pressed: bool,
+    /// The glass style and strength ([`crate::glass_style::bits`]), so a change makes the lens again.
+    pub style: u32,
 }
 
 struct Done {

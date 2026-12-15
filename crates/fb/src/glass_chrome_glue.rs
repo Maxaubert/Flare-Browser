@@ -46,6 +46,7 @@ pub struct Key {
     scale: u32,
     place: Place,
     wall: u64,
+    style: u32,
     slabs: Vec<(Kind, i32, i32, u32, u32, u32)>,
 }
 
@@ -95,7 +96,7 @@ pub struct ChromeUi {
     /// The wallpaper is never read (the e2e and the tests).
     pub no_wallpaper: bool,
     /// What the control lenses were made for (scale, accent, ground, washes).
-    sprites: Option<[u32; 5]>,
+    sprites: Option<[u32; 6]>,
 }
 
 impl ChromeUi {
@@ -206,6 +207,7 @@ impl Ctl {
             u32::from_le_bytes(pal.ground),
             u32::from_le_bytes(pal.wash_1f),
             u32::from_le_bytes(pal.wash_0f),
+            crate::glass_style::bits(),
         ];
         if self.chrome.sprites != Some(sk) {
             self.chrome.sprites = Some(sk);
@@ -264,6 +266,7 @@ impl Ctl {
             scale: scale.to_bits(),
             place,
             wall: wall_gen,
+            style: crate::glass_style::bits(),
             slabs: slabs
                 .iter()
                 .map(|s| (s.kind, s.x, s.y, s.w, s.h, s.radius.to_bits()))

@@ -300,6 +300,7 @@ fn lens_for(
         scale: scale.to_bits(),
         src: 7,
         pressed,
+        style: 0,
     };
     let t0 = Instant::now();
     let crop = crop_backdrop(

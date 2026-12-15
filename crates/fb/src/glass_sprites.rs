@@ -52,6 +52,7 @@ fn lens(scale: f32, radius: f32, pal: &Palette) -> LensParams {
         f32::from(pal.on_strong[1]) / 255.0,
         f32::from(pal.on_strong[2]) / 255.0,
     ];
+    crate::glass_style::apply(&mut p);
     p.pressed().at_scale(scale)
 }
 
