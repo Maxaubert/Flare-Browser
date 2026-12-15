@@ -783,6 +783,10 @@ pub struct Shell {
     downloads: Downloads,
     /// Site permission questions, answers and grants (look pick 16A).
     perms: Permissions,
+    /// The question the drawer showed last and since when (an answer is taken only after `perm_guard`, so a click
+    /// aimed at the page below cannot answer it).
+    perm_shown: std::cell::Cell<Option<(u64, Instant)>>,
+    perm_guard: Duration,
     find: FindBar,
     /// The number of the last find started: an answer for an older one is dropped.
     find_seq: u64,
@@ -918,6 +922,13 @@ impl Shell {
             web,
             downloads: Downloads::new(downloads_folder),
             perms: Permissions::new(),
+            perm_shown: std::cell::Cell::new(None),
+            // Unit tests answer at once; a person's click waits half a second after the drawer shows a question.
+            perm_guard: if cfg!(test) {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(500)
+            },
             find: FindBar::default(),
             find_seq: 0,
             tabs: TabModel::new(),
@@ -1393,10 +1404,14 @@ impl Shell {
             },
             downloads_open: self.downloads.is_open(),
             downloads_mark: self.downloads.mark(),
-            perm_drawer: self
-                .active()
-                .map(|t| self.perms.drawer(t))
-                .unwrap_or_default(),
+            perm_drawer: {
+                let d = self
+                    .active()
+                    .map(|t| self.perms.drawer(t))
+                    .unwrap_or_default();
+                self.note_perm_shown(d.open);
+                d
+            },
             perm_chip: self.active().and_then(|t| self.perms.chip(t)),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
             shield: {
@@ -3903,8 +3918,31 @@ impl Shell {
             return;
         };
         if let Some(id) = self.perms.front_request(&tab).map(|r| r.id) {
+            // Clickjacking guard: the drawer must have shown this very question for `perm_guard`.
+            if !self.perm_guard.is_zero() {
+                match self.perm_shown.get() {
+                    Some((shown, since)) if shown == id && since.elapsed() >= self.perm_guard => {}
+                    _ => return,
+                }
+            }
             self.perms.choose(id, choice);
             self.flush_perms();
+        }
+    }
+
+    /// Notes which question the drawer shows now (called as the view is built): a new question starts the clock.
+    fn note_perm_shown(&self, open: bool) {
+        let front = if open {
+            self.active()
+                .and_then(|t| self.perms.front_request(t))
+                .map(|r| r.id)
+        } else {
+            None
+        };
+        match (front, self.perm_shown.get()) {
+            (None, _) => self.perm_shown.set(None),
+            (Some(id), Some((seen, _))) if seen == id => {}
+            (Some(id), _) => self.perm_shown.set(Some((id, Instant::now()))),
         }
     }
 
@@ -7069,6 +7107,27 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_click_right_after_the_drawer_shows_a_question_does_not_answer_it() {
+        use fb_web::PermissionKind::Camera;
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        s.perm_guard = Duration::from_millis(500);
+        ask(&mut s, "t3", 1, Camera);
+        // Never shown yet: no answer.
+        s.permission_choose(1);
+        assert!(answered(&fake).is_empty());
+        // Shown just now: still no answer.
+        let _ = s.view();
+        s.permission_choose(1);
+        assert!(answered(&fake).is_empty());
+        // Shown long enough: the answer goes.
+        s.perm_shown
+            .set(Some((1, Instant::now() - Duration::from_secs(1))));
+        s.permission_choose(1);
+        assert_eq!(answered(&fake), [(1, true)]);
     }
 
     #[test]
