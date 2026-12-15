@@ -17,12 +17,11 @@ pub type Rgb = (u8, u8, u8);
 
 /// The `settings.json` key of the two choices.
 pub const SETTINGS_KEY: &str = "tab_colours";
-/// The cache's file in the profile.
-pub const FILE: &str = "tab-colours.json";
-/// The most hosts kept, in memory and in the file.
+/// The name of a file an older build kept in the profile (a list of visited hosts). Nothing writes or reads it any
+/// more; [`remove_leftover`] deletes it.
+const LEFTOVER_FILE: &str = "tab-colours.json";
+/// The most hosts kept, in memory only.
 pub const CACHE_MAX: usize = 400;
-/// The largest cache file read.
-pub const FILE_MAX: u64 = 64 * 1024;
 /// The longest host kept.
 const HOST_MAX: usize = 120;
 
@@ -189,13 +188,12 @@ pub fn hashed(key: &str) -> Base {
 
 // ---- The cache ----
 
-/// The colours by host, at most [`CACHE_MAX`], the one used or set longest ago let go first.
+/// The colours by host, at most [`CACHE_MAX`], the one used or set longest ago let go first. Memory only, like
+/// `site_icons`: a list of visited hosts is never written to the profile.
 #[derive(Default)]
 pub struct Cache {
     map: HashMap<String, (Base, u64)>,
     clock: u64,
-    /// Changed since it was last written.
-    dirty: bool,
 }
 
 impl Cache {
@@ -220,7 +218,6 @@ impl Cache {
                 return false;
             }
             e.0 = base;
-            self.dirty = true;
             return true;
         }
         if self.map.len() >= CACHE_MAX
@@ -233,81 +230,15 @@ impl Cache {
             self.map.remove(&old);
         }
         self.map.insert(host.to_string(), (base, self.clock));
-        self.dirty = true;
         true
     }
+}
 
-    /// True once after a change: the file is to be written.
-    pub fn take_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.dirty)
-    }
-
-    /// The file's text: `[["host","#rrggbb"], ["host","n"]]`, the oldest first.
-    pub fn encode(&self) -> String {
-        let mut all: Vec<(&String, &(Base, u64))> = self.map.iter().collect();
-        all.sort_by_key(|(_, e)| e.1);
-        let rows: Vec<Value> = all
-            .into_iter()
-            .map(|(h, (b, _))| {
-                let c = match b {
-                    Base::Colour((r, g, bl)) => format!("#{r:02x}{g:02x}{bl:02x}"),
-                    Base::Neutral => "n".to_string(),
-                };
-                json!([h, c])
-            })
-            .collect();
-        Value::Array(rows).to_string()
-    }
-
-    /// A cache from the file's text. Every field is checked: a row that is not a short host with `n` or `#rrggbb` is
-    /// dropped, the rest kept (the last [`CACHE_MAX`]); text that is not the shape gives an empty cache.
-    pub fn decode(text: &str) -> Self {
-        let mut c = Self::default();
-        let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(text) else {
-            return c;
-        };
-        let skip = rows.len().saturating_sub(CACHE_MAX);
-        for row in rows.into_iter().skip(skip) {
-            let (Some(host), Some(col)) = (
-                row.get(0).and_then(Value::as_str),
-                row.get(1).and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            let ok_host = !host.is_empty()
-                && host.len() <= HOST_MAX
-                && host.chars().all(|ch| {
-                    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':' | '_' | '[' | ']')
-                });
-            if !ok_host {
-                continue;
-            }
-            let base = if col == "n" {
-                Base::Neutral
-            } else if let Some(hex) = col.strip_prefix('#')
-                && hex.len() == 6
-                && hex.chars().all(|ch| ch.is_ascii_hexdigit())
-                && let Ok(v) = u32::from_str_radix(hex, 16)
-            {
-                Base::Colour(((v >> 16) as u8, (v >> 8) as u8, v as u8))
-            } else {
-                continue;
-            };
-            c.put(host, base);
-        }
-        c.dirty = false;
-        c
-    }
-
-    /// Reads the file (a missing, large or broken one gives an empty cache).
-    pub fn read(file: &std::path::Path) -> Self {
-        let Ok(f) = std::fs::File::open(file) else {
-            return Self::default();
-        };
-        match fb_guard::read_capped_string(f, FILE_MAX) {
-            Ok(text) => Self::decode(&text),
-            Err(_) => Self::default(),
-        }
+/// Deletes the host list an older build wrote to the profile, if it is there (called once at start).
+pub fn remove_leftover(profile: &std::path::Path) {
+    let file = profile.join(LEFTOVER_FILE);
+    if file.is_file() {
+        let _ = std::fs::remove_file(file); // sync-ok: once at start, a tiny file
     }
 }
 
@@ -556,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_keeps_the_newest_and_reads_back_only_what_is_valid() {
+    fn the_cache_keeps_the_newest_and_lets_the_oldest_go() {
         let mut c = Cache::default();
         assert!(c.put("a.example", Base::Colour((1, 2, 3))));
         assert!(!c.put("a.example", Base::Colour((1, 2, 3))));
@@ -569,22 +500,26 @@ mod tests {
         assert_eq!(c.len(), CACHE_MAX);
         assert!(c.get("a.example").is_none(), "the oldest went first");
         assert!(c.get(&format!("h{}.example", CACHE_MAX + 9)).is_some());
-        let back = Cache::decode(&c.encode());
-        assert_eq!(back.len(), CACHE_MAX);
-        assert_eq!(
-            back.get("h20.example"),
-            Some(Base::Colour((20, 9, 9))),
-            "the colour survives the file"
-        );
-        // Wrong shapes and fields.
-        assert_eq!(Cache::decode("not json").len(), 0);
-        assert_eq!(Cache::decode("{\"a\":1}").len(), 0);
-        let bad = r##"[["ok.example","#a1b2c3"],["bad host","#a1b2c3"],["c.example","#a1b2c"],["d.example","red"],
-            ["e.example","#zzzzzz"],[1,2],["f.example",3],["g.example","n"],["h.example","#+12345"]]"##;
-        let c = Cache::decode(bad);
-        assert_eq!(c.len(), 2);
-        assert_eq!(c.get("ok.example"), Some(Base::Colour((0xa1, 0xb2, 0xc3))));
-        assert_eq!(c.get("g.example"), Some(Base::Neutral));
+    }
+
+    #[test]
+    fn the_app_never_writes_the_visited_hosts_to_disk_and_removes_an_old_file() {
+        // Privacy: the cache is memory only. No file is made by using it, and a leftover one is deleted.
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = Cache::default();
+        c.put("private.example", Base::Colour((9, 9, 9)));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        let old = dir.path().join("tab-colours.json");
+        std::fs::write(&old, r##"[["private.example","#090909"]]"##).unwrap();
+        remove_leftover(dir.path());
+        assert!(!old.exists());
+        remove_leftover(dir.path()); // nothing there: no error
+        // The source writes nothing: no file API in this module's code or the glue that holds the cache.
+        let me = include_str!("tab_colour.rs");
+        let code = me.split("mod tests {").next().unwrap();
+        assert!(!code.contains("write_atomic") && !code.contains("fs::write"));
+        let main = include_str!("main.rs");
+        assert!(!main.contains("tint_cache_file") && !main.contains("tint_cache.encode"));
     }
 
     #[test]

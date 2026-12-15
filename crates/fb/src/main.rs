@@ -632,14 +632,13 @@ struct Ctl {
     /// nothing is kept on disk), and its count of changes (a change only when a site's icon is new or another).
     site_icons: site_icons::SiteIcons<MarkIcons>,
     site_icons_gen: u64,
-    /// Coloured tabs (look T1): the two choices, each site's colour (also in `tab-colours.json`), the colours the
+    /// Coloured tabs (look T1): the two choices, each site's colour (memory only, never on disk), the colours the
     /// theme's text reads on, and the icon bytes' hash each host's colour was last made from this session.
     tint_prefs: tab_colour::Prefs,
     tint_cache: tab_colour::Cache,
     tint_ground: tab_colour::Ground,
     tint_seen: HashMap<String, u64>,
     tint_file: std::path::PathBuf,
-    tint_cache_file: std::path::PathBuf,
     /// The pages' lists, each kept as one model, so a row's own state (a hover, a press, a bar's or a switch's
     /// motion) lives through an update: changed rows are set in place ([`set_rows`]).
     download_model: Rc<slint::VecModel<DownloadItem>>,
@@ -2553,14 +2552,6 @@ impl Ctl {
         };
         self.tint_seen.insert(host.clone(), hash);
         self.tint_cache.put(&host, base);
-        if self.tint_cache.take_dirty() {
-            let (file, text) = (self.tint_cache_file.clone(), self.tint_cache.encode());
-            settings_writer::later(
-                "the tab colours",
-                move || fb_win::atomic::write_atomic(&file, &text).map_err(|e| e.to_string()),
-                |_, _| {},
-            );
-        }
     }
 
     /// The settings page's "Coloured tabs" switch: flipped, in force at once and saved.
@@ -5431,6 +5422,7 @@ fn start(
     let (marker, unclean) = crash::Marker::begin(profile, e2e);
     let marker = Arc::new(marker);
     let session_end = watch_session_end(&store, &window_store, &db, &marker);
+    tab_colour::remove_leftover(profile);
     let saved = store.load();
     let url = args.url.as_deref().and_then(args::given_url);
     // After a bad end the start waits on one blank tab and the card (an address given at the start skips it).
@@ -5486,11 +5478,10 @@ fn start(
         tint_prefs: tab_colour::Prefs::from_value(
             &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_colour::SETTINGS_KEY),
         ),
-        tint_cache: tab_colour::Cache::read(&profile.join(tab_colour::FILE)),
+        tint_cache: tab_colour::Cache::default(),
         tint_ground,
         tint_seen: HashMap::new(),
         tint_file: profile.join(names::SETTINGS_FILE),
-        tint_cache_file: profile.join(tab_colour::FILE),
         download_model,
         ext_model,
         ext_button_model,
