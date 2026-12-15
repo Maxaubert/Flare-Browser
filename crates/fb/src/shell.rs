@@ -4094,6 +4094,12 @@ impl Shell {
         self.quick
     }
 
+    /// Tells the engine the colour scheme pages see and the colour its views show before a page has painted (the
+    /// theme, look plan P2).
+    pub fn set_page_look(&mut self, look: fb_web::PageLook) {
+        self.web.set_page_look(look);
+    }
+
     /// The quick message bar's background wants the page's still (Blur or Both): only then is the bar an overlay that
     /// hides the page's view. Off and Dim draw over the live page (the bar's own window, a dim window).
     pub fn set_quick_still(&mut self, on: bool) {
@@ -5136,6 +5142,18 @@ mod tests {
         let keep = Arc::clone(&seen);
         let fake = FakeWeb::new(Arc::new(move |e| keep.lock().unwrap().push(e)));
         (Shell::new(Box::new(fake.clone()), folder), fake, seen)
+    }
+
+    /// The theme reaches the engine through the shell (look plan P2).
+    #[test]
+    fn the_theme_is_handed_to_the_engine() {
+        let (mut s, fake, _seen) = shell();
+        let look = fb_web::PageLook {
+            scheme: fb_web::ColorScheme::Light,
+            background: [0xf5, 0xf2, 0xeb],
+        };
+        s.set_page_look(look);
+        assert!(fake.calls().contains(&fb_web::fake::Call::PageLook(look)));
     }
 
     fn rect(w: i32) -> PhysRect {

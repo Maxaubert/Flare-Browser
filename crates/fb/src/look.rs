@@ -2,6 +2,7 @@
 //! window and each popup window get their colours from the same `Palette` through `apply_theme`.
 
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 use fb_theme::look::Palette;
 use slint::{ComponentHandle, Global};
@@ -19,7 +20,7 @@ where
 {
     let t = w.global::<Theme>();
     macro_rules! set {
-        ($($name:ident: $setter:ident = $dark:expr,)*) => {
+        ($($name:ident: $setter:ident = $dark:expr, $light:expr,)*) => {
             $(t.$setter(colour(p.$name));)*
         };
     }
@@ -29,22 +30,94 @@ where
 type Apply = Box<dyn Fn(&Palette) -> bool>;
 
 struct Windows {
+    /// The palette in force (the target while a fade runs).
     palette: Palette,
+    /// The palette the windows were given last (a step of a fade, else `palette`).
+    shown: Palette,
+    /// The windows' frames and the page engine take the dark side.
+    dark: bool,
     /// One entry per live window: its identity and a function that applies a palette to it.
     list: Vec<(usize, Apply)>,
+    /// The native handles whose DWM frame follows `dark` (the main window, the card, the terminal's window).
+    frames: Vec<isize>,
 }
 
 thread_local! {
-    static WINDOWS: RefCell<Windows> = RefCell::new(Windows { palette: Palette::dark(), list: Vec::new() });
+    static WINDOWS: RefCell<Windows> = RefCell::new(Windows {
+        palette: Palette::dark(),
+        shown: Palette::dark(),
+        dark: true,
+        list: Vec::new(),
+        frames: Vec::new(),
+    });
 }
 
-/// Sets the palette on every window that took part so far, and on each one that joins later. This is the only
-/// way a palette reaches a window.
-pub fn apply_theme(p: &Palette) {
+/// How long the theme change's cross-fade runs. Pick 1.3B has it 450 ms; the 150 ms cap (`Motion.d`) clamps it.
+pub const FADE: Duration = Duration::from_millis(150);
+
+thread_local! {
+    static FADE_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// Gives every window `p` (a window that went is dropped), and records it as what they show.
+fn push(p: &Palette) {
     WINDOWS.with(|ws| {
         let mut ws = ws.borrow_mut();
-        ws.palette = p.clone();
+        ws.shown = p.clone();
         ws.list.retain(|(_, f)| f(p));
+    });
+}
+
+/// Sets the palette on every window that took part so far, and on each one that joins later, and turns the DWM
+/// frames light or dark with it. This is the only way a palette reaches a window. `fade`: cross-fade the colours
+/// over [`FADE`] (pick 1.3B) instead of jumping; Slint cannot animate a global's colours, so each step is a mix of
+/// the old and new palette set in turn.
+pub fn apply_theme(p: &Palette, dark: bool, fade: bool) {
+    let from = WINDOWS.with(|ws| {
+        let mut ws = ws.borrow_mut();
+        ws.palette = p.clone();
+        ws.dark = dark;
+        ws.frames
+            .retain(|h| fb_win::dwm::set_immersive_dark(*h, dark));
+        ws.shown.clone()
+    });
+    FADE_TIMER.with(slint::Timer::stop);
+    if !fade || from == *p {
+        push(p);
+        return;
+    }
+    let (to, t0) = (p.clone(), Instant::now());
+    let first = from.mix(p, 0.15);
+    FADE_TIMER.with(|timer| {
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(16),
+            move || {
+                let t = (t0.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.0);
+                // Ease out, like the lexicon's curve (.2, 0, 0, 1).
+                let eased = 1.0 - (1.0 - t).powi(3);
+                if t >= 1.0 {
+                    FADE_TIMER.with(slint::Timer::stop);
+                    push(&to);
+                } else {
+                    push(&from.mix(&to, eased));
+                }
+            },
+        );
+    });
+    // The first step now, so the change shows in the frame it was asked in.
+    push(&first);
+}
+
+/// Puts the native window `hwnd` on the DWM frame of the current look, and keeps it there on later changes. A handle
+/// that stops working (its window closed) is dropped at the next change.
+pub fn follow_frame(hwnd: isize) {
+    WINDOWS.with(|ws| {
+        let mut ws = ws.borrow_mut();
+        fb_win::dwm::set_immersive_dark(hwnd, ws.dark);
+        if !ws.frames.contains(&hwnd) {
+            ws.frames.push(hwnd);
+        }
     });
 }
 
@@ -65,37 +138,31 @@ where
         if ws.list.iter().any(|(i, _)| *i == id) {
             return;
         }
-        ws.list.push((
-            id,
-            Box::new(move |p| match weak.upgrade() {
-                Some(w) => {
-                    set_all(&w, p);
-                    true
-                }
-                None => false,
-            }),
-        ));
+        ws.list.push((id, applier(weak)));
     });
 }
 
-/// The main window: its first palette. Run once, before the window shows.
-pub fn start(app: &crate::AppWindow) {
+fn applier<C: ComponentHandle + 'static>(weak: slint::Weak<C>) -> Apply
+where
+    for<'a> Theme<'a>: Global<'a, C>,
+{
+    Box::new(move |p| match weak.upgrade() {
+        Some(w) => {
+            set_all(&w, p);
+            true
+        }
+        None => false,
+    })
+}
+
+/// The main window: it joins the registry with the look the settings give. Run once, before the window shows.
+pub fn start(app: &crate::AppWindow, look: &fb_theme::look::Look) {
     WINDOWS.with(|ws| {
         let mut ws = ws.borrow_mut();
         let id = app.window() as *const slint::Window as usize;
-        let weak = app.as_weak();
-        ws.list.push((
-            id,
-            Box::new(move |p| match weak.upgrade() {
-                Some(w) => {
-                    set_all(&w, p);
-                    true
-                }
-                None => false,
-            }),
-        ));
+        ws.list.push((id, applier(app.as_weak())));
     });
-    apply_theme(&Palette::dark());
+    apply_theme(&look.palette, look.dark, false);
 }
 
 #[cfg(test)]

@@ -635,6 +635,34 @@ pub struct ControllerProbe {
     pub memory_low: bool,
 }
 
+/// The colour scheme pages are told the person prefers (`prefers-color-scheme`). The app turns "System" into one of
+/// these before it asks (look plan P2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ColorScheme {
+    Light,
+    #[default]
+    Dark,
+}
+
+/// How the engine looks to pages: the scheme they are told, and the colour a view shows before its page has painted
+/// (and behind a page with no background of its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageLook {
+    pub scheme: ColorScheme,
+    /// Red, green, blue. Always opaque: the engine takes no other alpha on Windows.
+    pub background: [u8; 3],
+}
+
+impl Default for PageLook {
+    /// The dark look, the ground of `fb_theme::look::Palette::dark()`.
+    fn default() -> Self {
+        Self {
+            scheme: ColorScheme::Dark,
+            background: [0x17, 0x17, 0x17],
+        }
+    }
+}
+
 /// One web view per slot: the page of each tab that has one, and an overlay view above a tab's page
 /// (see [`Slot`]). The methods that take a tab act on its page.
 pub trait WebBackend {
@@ -675,6 +703,9 @@ pub trait WebBackend {
     /// Low (`MemoryUsageTargetLevel`, spec section 10.1). Hiding a page (an overlay over the front one) does not
     /// change it. A new view starts behind when it opens hidden.
     fn set_background(&mut self, tab: &str, background: bool);
+    /// Sets the preferred colour scheme pages are told and the default background colour of every view, now and for
+    /// the views made later (look plan P2). The profile has one scheme, so it is the same for all views.
+    fn set_page_look(&mut self, look: PageLook);
     /// Closes and frees the tab's page view. The browser environment goes with the last view.
     fn close(&mut self, tab: &str) {
         self.close_view(&Slot::page(tab));
@@ -1024,6 +1055,22 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn the_fake_records_the_page_look() {
+        let (sink, _seen) = collecting();
+        let mut fake = FakeWeb::new(sink);
+        assert_eq!(PageLook::default().scheme, ColorScheme::Dark);
+        let light = PageLook {
+            scheme: ColorScheme::Light,
+            background: [0xf5, 0xf2, 0xeb],
+        };
+        fake.set_page_look(light);
+        fake.set_page_look(PageLook::default());
+        let calls = fake.calls();
+        assert_eq!(calls[0], Call::PageLook(light));
+        assert_eq!(calls[1], Call::PageLook(PageLook::default()));
     }
 
     #[test]

@@ -38,6 +38,7 @@ pub mod shell_open;
 pub mod single_instance;
 #[cfg(windows)]
 pub mod system_caret;
+pub mod system_theme;
 /// Process helpers for tests (the `test-util` feature).
 #[cfg(all(windows, any(test, feature = "test-util")))]
 pub mod test_proc;

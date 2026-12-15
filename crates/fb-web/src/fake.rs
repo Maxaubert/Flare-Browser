@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::backend::{
     ControllerProbe, DownloadControl, ExtChange, FindAsk, KeyFilter, LoadedExtension, Nav,
-    PageBridge, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
+    PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent,
 };
 use crate::url::PhysRect;
 
@@ -37,6 +37,8 @@ pub enum Call {
     Resume(String),
     /// `set_background` of the tab's page.
     Background(String, bool),
+    /// `set_page_look`: the scheme and the background.
+    PageLook(PageLook),
     /// `close_all` (the window is ending).
     CloseAll,
     /// The answer to a download: its id and the file it is saved to (None: refused).
@@ -125,6 +127,8 @@ pub struct FakeState {
     pub ext_silent: bool,
     /// When set, `suspend` is never answered (a test answers with `say`).
     pub suspend_silent: bool,
+    /// The last `set_page_look` (None: never asked), as the host keeps it for views made later.
+    pub look: Option<PageLook>,
 }
 
 #[derive(Clone)]
@@ -330,6 +334,12 @@ impl WebBackend for FakeWeb {
     fn resume(&mut self, tab: &str) {
         self.state.borrow_mut().calls.push(Call::Resume(tab.into()));
         self.wake(&Slot::page(tab));
+    }
+
+    fn set_page_look(&mut self, look: PageLook) {
+        let mut s = self.state.borrow_mut();
+        s.calls.push(Call::PageLook(look));
+        s.look = Some(look);
     }
 
     fn set_background(&mut self, tab: &str, background: bool) {

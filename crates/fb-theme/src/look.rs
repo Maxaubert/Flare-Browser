@@ -9,82 +9,97 @@ const fn rgba(v: u32) -> Rgba {
     [(v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
 
-/// Calls `$m!` with `name: setter = 0xRRGGBBAA,` for every token, once. The app builds its Slint setters from it.
+/// Calls `$m!` with `name: setter = 0xDARK, 0xLIGHT,` (each 0xRRGGBBAA) for every token, once. The app builds its Slint setters from it.
 #[macro_export]
 macro_rules! palette_tokens {
     ($m:ident) => {
         $m! {
-        ground: set_ground = 0x171717ff,
-        text: set_text = 0xdedacfff,
-        text_soft: set_text_soft = 0xc2bfb5ff,
-        icon: set_icon = 0x929089ff,
-        dim: set_dim = 0x929089ff,
-        dim2: set_dim2 = 0x716f6aff,
-        hover: set_hover = 0xffffff0f,
-        hover_hi: set_hover_hi = 0xffffff1c,
-        divider: set_divider = 0xffffff12,
-        accent: set_accent = 0xfe8f34ff,
-        accent_hi: set_accent_hi = 0xf6a25bff,
-        close_hover: set_close_hover = 0xfb2c36cc,
-        title: set_title = 0x171717ff,
-        ground_solid: set_ground_solid = 0x171717ff,
-        side: set_side = 0x131313ff,
-        side_flat: set_side_flat = 0x1f1f1eff,
-        field: set_field = 0xffffff0a,
-        on_accent: set_on_accent = 0x1d1306ff,
-        knob: set_knob = 0xf2efe6ff,
-        danger: set_danger = 0xf0a39aff,
-        surface: set_surface = 0xffffff08,
-        row_hover: set_row_hover = 0xffffff0a,
-        line: set_line = 0xffffff0f,
-        selection: set_selection = 0xfe8f3459,
-        on_strong: set_on_strong = 0xffffffff,
-        scrim_base: set_scrim_base = 0x000000ff,
-        scrim: set_scrim = 0x00000059,
-        shadow_soft: set_shadow_soft = 0x00000059,
-        shadow_tip: set_shadow_tip = 0x00000073,
-        shadow_card: set_shadow_card = 0x00000080,
-        shadow_menu: set_shadow_menu = 0x0000008c,
-        shadow_pop: set_shadow_pop = 0x00000099,
-        shadow_omni: set_shadow_omni = 0x000000b0,
-        wash_06: set_wash_06 = 0xffffff06,
-        wash_08: set_wash_08 = 0xffffff08,
-        wash_0a: set_wash_0a = 0xffffff0a,
-        wash_0d: set_wash_0d = 0xffffff0d,
-        wash_0f: set_wash_0f = 0xffffff0f,
-        wash_10: set_wash_10 = 0xffffff10,
-        wash_12: set_wash_12 = 0xffffff12,
-        wash_14: set_wash_14 = 0xffffff14,
-        wash_1f: set_wash_1f = 0xffffff1f,
-        wash_2e: set_wash_2e = 0xffffff2e,
-        violet: set_violet = 0x7a5cffff,
-        violet_hi: set_violet_hi = 0x8f73ffff,
-        violet_wash: set_violet_wash = 0x7a6cff1c,
-        violet_wash_hi: set_violet_wash_hi = 0x7a6cff1f,
-        violet_sel: set_violet_sel = 0x7a6cff66,
-        violet_edge: set_violet_edge = 0x7a6cff80,
-        violet_edge_mid: set_violet_edge_mid = 0x7a6cff8c,
-        violet_edge_hi: set_violet_edge_hi = 0x7a6cff99,
-        link: set_link = 0xb9a8ffff,
-        link_wash: set_link_wash = 0xb9a8ff66,
-        caret: set_caret = 0xa98bffff,
-        violet_ink: set_violet_ink = 0xc9a0ffff,
-        card_ground: set_card_ground = 0x1c1c1bff,
-        card_ground_alt: set_card_ground_alt = 0x1c1c1cff,
-        card_raised: set_card_raised = 0x2a2a29ff,
-        popup_ground: set_popup_ground = 0x1b1b1af0,
-        edge_text: set_edge_text = 0xdedacf1a,
-        chip_tint: set_chip_tint = 0x3b3f46ff,
-        face_edge: set_face_edge = 0x6f5ae0ff,
-        face_ground: set_face_ground = 0x14161cff,
-        face_popup: set_face_popup = 0x1b1b1fff,
-        face_ink: set_face_ink = 0xf3f1ecff,
+        ground: set_ground = 0x171717ff, 0xf5f2ebff,
+        text: set_text = 0xdedacfff, 0x24211bff,
+        text_soft: set_text_soft = 0xc2bfb5ff, 0x4b473fff,
+        icon: set_icon = 0x929089ff, 0x6c675dff,
+        dim: set_dim = 0x929089ff, 0x6c675dff,
+        dim2: set_dim2 = 0x716f6aff, 0x837e73ff,
+        hover: set_hover = 0xffffff0f, 0x0000000c,
+        hover_hi: set_hover_hi = 0xffffff1c, 0x00000016,
+        divider: set_divider = 0xffffff12, 0x00000014,
+        accent: set_accent = 0xfe8f34ff, 0xfe8f34ff,
+        accent_hi: set_accent_hi = 0xf6a25bff, 0xf6a25bff,
+        close_hover: set_close_hover = 0xfb2c36cc, 0xfb2c36cc,
+        title: set_title = 0x171717ff, 0xf5f2ebff,
+        ground_solid: set_ground_solid = 0x171717ff, 0xf5f2ebff,
+        side: set_side = 0x131313ff, 0xece8dfff,
+        side_flat: set_side_flat = 0x1f1f1eff, 0xfffdf9ff,
+        field: set_field = 0xffffff0a, 0xffffffd9,
+        on_accent: set_on_accent = 0x1d1306ff, 0x2a1503ff,
+        knob: set_knob = 0xf2efe6ff, 0xffffffff,
+        danger: set_danger = 0xf0a39aff, 0xb4281cff,
+        surface: set_surface = 0xffffff08, 0x00000008,
+        row_hover: set_row_hover = 0xffffff0a, 0x0000000a,
+        line: set_line = 0xffffff0f, 0x0000000f,
+        selection: set_selection = 0xfe8f3459, 0xfe8f3440,
+        on_strong: set_on_strong = 0xffffffff, 0xffffffff,
+        scrim_base: set_scrim_base = 0x000000ff, 0x000000ff,
+        scrim: set_scrim = 0x00000059, 0x00000040,
+        shadow_soft: set_shadow_soft = 0x00000059, 0x0000002e,
+        shadow_tip: set_shadow_tip = 0x00000073, 0x00000073,
+        shadow_card: set_shadow_card = 0x00000080, 0x00000040,
+        shadow_menu: set_shadow_menu = 0x0000008c, 0x00000047,
+        shadow_pop: set_shadow_pop = 0x00000099, 0x0000004d,
+        shadow_omni: set_shadow_omni = 0x000000b0, 0x00000059,
+        wash_06: set_wash_06 = 0xffffff06, 0x00000006,
+        wash_08: set_wash_08 = 0xffffff08, 0x00000008,
+        wash_0a: set_wash_0a = 0xffffff0a, 0x0000000a,
+        wash_0d: set_wash_0d = 0xffffff0d, 0x0000000d,
+        wash_0f: set_wash_0f = 0xffffff0f, 0x0000000f,
+        wash_10: set_wash_10 = 0xffffff10, 0x00000010,
+        wash_12: set_wash_12 = 0xffffff12, 0x00000012,
+        wash_14: set_wash_14 = 0xffffff14, 0x00000014,
+        wash_1f: set_wash_1f = 0xffffff1f, 0x0000001f,
+        wash_2e: set_wash_2e = 0xffffff2e, 0x0000002e,
+        violet: set_violet = 0x7a5cffff, 0x7a5cffff,
+        violet_hi: set_violet_hi = 0x8f73ffff, 0x8f73ffff,
+        violet_wash: set_violet_wash = 0x7a6cff1c, 0x7a6cff1c,
+        violet_wash_hi: set_violet_wash_hi = 0x7a6cff1f, 0x7a6cff1f,
+        violet_sel: set_violet_sel = 0x7a6cff66, 0x7a6cff66,
+        violet_edge: set_violet_edge = 0x7a6cff80, 0x7a6cff80,
+        violet_edge_mid: set_violet_edge_mid = 0x7a6cff8c, 0x7a6cff8c,
+        violet_edge_hi: set_violet_edge_hi = 0x7a6cff99, 0x7a6cff99,
+        link: set_link = 0xb9a8ffff, 0x5b3fd6ff,
+        link_wash: set_link_wash = 0xb9a8ff66, 0x5b3fd633,
+        caret: set_caret = 0xa98bffff, 0x6a4be0ff,
+        violet_ink: set_violet_ink = 0xc9a0ffff, 0x7a3fd0ff,
+        card_ground: set_card_ground = 0x1c1c1bff, 0xfffdf9ff,
+        card_ground_alt: set_card_ground_alt = 0x1c1c1cff, 0xfffdf9ff,
+        card_raised: set_card_raised = 0x2a2a29ff, 0xf0ece3ff,
+        popup_ground: set_popup_ground = 0x1b1b1af0, 0xfffdf9f0,
+        edge_text: set_edge_text = 0xdedacf1a, 0x24211b1a,
+        chip_tint: set_chip_tint = 0x3b3f46ff, 0xd9dde3ff,
+        face_edge: set_face_edge = 0x6f5ae0ff, 0x6f5ae0ff,
+        face_ground: set_face_ground = 0x14161cff, 0xf3f1ffff,
+        face_popup: set_face_popup = 0x1b1b1fff, 0xffffffff,
+        face_ink: set_face_ink = 0xf3f1ecff, 0x1c1b22ff,
+        tip_ground: set_tip_ground = 0x272625ff, 0x272625ff,
+        tip_ink: set_tip_ink = 0xdedacfff, 0xdedacfff,
+        tip_dim: set_tip_dim = 0x929089ff, 0x929089ff,
+        tip_edge: set_tip_edge = 0xdedacf1f, 0xdedacf1f,
         }
     };
 }
 
+fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    let one = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    [
+        one(a[0], b[0]),
+        one(a[1], b[1]),
+        one(a[2], b[2]),
+        one(a[3], b[3]),
+    ]
+}
+
 macro_rules! define_palette {
-    ($($name:ident: $setter:ident = $dark:expr,)*) => {
+    ($($name:ident: $setter:ident = $dark:expr, $light:expr,)*) => {
         /// All colour tokens of one look.
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub struct Palette {
@@ -95,6 +110,16 @@ macro_rules! define_palette {
             /// The dark palette: the colours Flare Browser has always drawn.
             pub const fn dark() -> Self {
                 Self { $($name: rgba($dark),)* }
+            }
+
+            /// The light palette (look plan P2, mockup 1.1D "paper"): warm paper, dark ink, the same accent.
+            pub const fn light() -> Self {
+                Self { $($name: rgba($light),)* }
+            }
+
+            /// This palette moved `t` (0 to 1) of the way to `other`, token by token (the theme change's cross-fade).
+            pub fn mix(&self, other: &Palette, t: f32) -> Palette {
+                Self { $($name: mix_rgba(self.$name, other.$name, t),)* }
             }
 
             /// Every token as (Slint name with hyphens, colour), in list order.
@@ -113,9 +138,142 @@ impl Default for Palette {
     }
 }
 
+/// The person's choice in Settings (look plan P2, pick 1.2C): four values, saved as a word in `settings.json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Appearance {
+    Light,
+    #[default]
+    Dark,
+    /// Follows Windows' "app mode".
+    System,
+    /// The liquid glass look (page 18). Until P7 lands it stores the choice and draws the dark palette.
+    Glass,
+}
+
+/// What an [`Appearance`] comes to once Windows' mode is known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub palette: Palette,
+    /// Frames, scrollbars and pages take the dark side.
+    pub dark: bool,
+    /// The glass look is chosen (the dark palette stands in for it until P7).
+    pub glass: bool,
+}
+
+impl Appearance {
+    /// In the order of the Settings control (Light, Dark, System, Liquid glass).
+    pub const ALL: [Appearance; 4] = [
+        Appearance::Light,
+        Appearance::Dark,
+        Appearance::System,
+        Appearance::Glass,
+    ];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+            Appearance::System => "system",
+            Appearance::Glass => "glass",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.word() == w)
+    }
+
+    /// The place in [`Self::ALL`] (the control's index).
+    pub fn index(self) -> i32 {
+        Self::ALL.iter().position(|a| *a == self).unwrap_or(1) as i32
+    }
+
+    pub fn from_index(i: i32) -> Option<Self> {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+    }
+
+    /// The palette and side to draw, given whether Windows is in dark mode.
+    pub fn resolve(self, system_dark: bool) -> Look {
+        let dark = match self {
+            Appearance::Light => false,
+            Appearance::Dark | Appearance::Glass => true,
+            Appearance::System => system_dark,
+        };
+        Look {
+            palette: if dark {
+                Palette::dark()
+            } else {
+                Palette::light()
+            },
+            dark,
+            glass: self == Appearance::Glass,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_is_paper_and_differs_from_dark() {
+        let l = Palette::light();
+        assert_eq!(l.ground, [0xf5, 0xf2, 0xeb, 0xff]);
+        assert_eq!(l.text, [0x24, 0x21, 0x1b, 0xff]);
+        assert_eq!(l.side, [0xec, 0xe8, 0xdf, 0xff]);
+        assert_eq!(l.accent, Palette::dark().accent);
+        assert_ne!(l, Palette::dark());
+        // Light ink on a light ground would be unreadable: the text is darker than the ground.
+        let lum = |c: Rgba| c[0] as u32 + c[1] as u32 + c[2] as u32;
+        assert!(lum(l.text) < lum(l.ground) / 2);
+        assert!(lum(Palette::dark().text) > lum(Palette::dark().ground) * 2);
+    }
+
+    /// Tooltips stay dark in both looks (pick 1.4A).
+    #[test]
+    fn mix_runs_from_one_palette_to_the_other() {
+        let (d, l) = (Palette::dark(), Palette::light());
+        assert_eq!(d.mix(&l, 0.0), d);
+        assert_eq!(d.mix(&l, 1.0), l);
+        assert_eq!(d.mix(&l, 2.0), l);
+        let mid = d.mix(&l, 0.5);
+        assert!(mid.ground[0] > d.ground[0] && mid.ground[0] < l.ground[0]);
+    }
+
+    #[test]
+    fn the_tooltip_is_the_same_in_both() {
+        let (d, l) = (Palette::dark(), Palette::light());
+        assert_eq!(d.tip_ground, l.tip_ground);
+        assert_eq!(d.tip_ink, l.tip_ink);
+        assert_eq!(d.tip_edge, l.tip_edge);
+    }
+
+    #[test]
+    fn appearance_words_round_trip() {
+        for a in Appearance::ALL {
+            assert_eq!(Appearance::from_word(a.word()), Some(a));
+            assert_eq!(Appearance::from_index(a.index()), Some(a));
+        }
+        assert_eq!(Appearance::from_word("blue"), None);
+        assert_eq!(Appearance::from_index(4), None);
+        assert_eq!(Appearance::from_index(-1), None);
+        assert_eq!(Appearance::default(), Appearance::Dark);
+    }
+
+    #[test]
+    fn resolve_follows_the_choice_and_windows() {
+        assert!(!Appearance::Light.resolve(true).dark);
+        assert!(Appearance::Dark.resolve(false).dark);
+        assert!(Appearance::System.resolve(true).dark);
+        assert!(!Appearance::System.resolve(false).dark);
+        assert_eq!(Appearance::System.resolve(false).palette, Palette::light());
+        // Glass: the dark palette until P7, whatever Windows says.
+        let g = Appearance::Glass.resolve(false);
+        assert!(g.glass && g.dark);
+        assert_eq!(g.palette, Palette::dark());
+        assert!(!Appearance::Dark.resolve(true).glass);
+    }
 
     #[test]
     fn dark_has_the_values_of_before() {
