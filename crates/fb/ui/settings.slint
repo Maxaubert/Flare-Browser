@@ -10,6 +10,7 @@ import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
 import { PageHead, Section, Ink, PageColumn, Icon, TextButton, Field } from "page.slint";
 import { SwitchRow } from "shield.slint";
+import { Segmented, FloatField } from "controls.slint";
 
 // The sections, in the list's order: 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking.
 export global SettingsSections {
@@ -260,14 +261,11 @@ component ChoiceRow inherits Rectangle {
         line: root.line;
         line-error: root.line-error;
         divider: root.divider;
-        HorizontalLayout {
-            spacing: 4px;
-            for label[i] in root.labels: Choice {
-                horizontal-stretch: 1;
-                label: label;
-                on: root.chosen == i;
-                clicked => { root.picked(i); }
-            }
+        // Pick 3.4D: one pill with a marker that slides to the chosen label.
+        Segmented {
+            labels: root.labels;
+            chosen: root.chosen;
+            picked(i) => { root.picked(i); }
         }
     }
 }
@@ -613,14 +611,10 @@ export component SettingsPage inherits Rectangle {
                                 spacing: 10px;
                                 // The tools' names are the one place the page names an AI (PR 30): the choice must
                                 // say which tool starts. The order is `term_prefs::StartWith::index`.
-                                if !root.narrow: HorizontalLayout {
-                                    spacing: 4px;
-                                    for label[i] in SettingsSections.start-labels: Choice {
-                                        horizontal-stretch: 1;
-                                        label: label;
-                                        on: root.term-start == i;
-                                        clicked => { root.start-picked(i); }
-                                    }
+                                if !root.narrow: Segmented {
+                                    labels: SettingsSections.start-labels;
+                                    chosen: root.term-start;
+                                    picked(i) => { root.start-picked(i); }
                                 }
                                 if root.narrow: VerticalLayout {
                                     spacing: 4px;
@@ -670,17 +664,15 @@ export component SettingsPage inherits Rectangle {
                                 line-error: root.custom-note != "";
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Field {
+                                    FloatField {
                                         horizontal-stretch: 1;
-                                        glyph: Glyphs.terminal;
                                         placeholder: "Name, for example Aider";
                                         text <=> root.custom-name;
                                         edited(t) => { root.custom-edited("name", t); }
                                         escape => { root.close(); }
                                     }
-                                    Field {
+                                    FloatField {
                                         width: 92px;
-                                        glyph: Glyphs.terminal;
                                         placeholder: "Letter";
                                         text <=> root.custom-letter;
                                         edited(t) => { root.custom-edited("letter", t); }
@@ -708,8 +700,7 @@ export component SettingsPage inherits Rectangle {
                                         }
                                     }
                                 }
-                                Field {
-                                    glyph: Glyphs.terminal;
+                                FloatField {
                                     placeholder: "Command to start it, as you would type it";
                                     text <=> root.custom-command;
                                     edited(t) => { root.custom-edited("command", t); }
@@ -750,14 +741,10 @@ export component SettingsPage inherits Rectangle {
                                 line: root.custom-how == 0
                                     ? "The agent restarts with the model as a start flag. {model} stands for its name."
                                     : "The line is typed into the running agent before your message. {model} stands for its name.";
-                                HorizontalLayout {
-                                    spacing: 4px;
-                                    for label[i] in ["Start flag", "Command in the session"]: Choice {
-                                        horizontal-stretch: 1;
-                                        label: label;
-                                        on: root.custom-how == i;
-                                        clicked => { root.custom-how-picked(i); }
-                                    }
+                                Segmented {
+                                    labels: ["Start flag", "Command in the session"];
+                                    chosen: root.custom-how;
+                                    picked(i) => { root.custom-how-picked(i); }
                                 }
                                 Field {
                                     glyph: Glyphs.terminal;
