@@ -80,13 +80,15 @@ html[data-clock-size="l"] .clock { font-size: clamp(80px, 14vh, 150px); }
 .tile .ic { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; overflow: hidden; flex: none; background: color-mix(in srgb, var(--tint, var(--t-accent)) 30%, rgba(255,255,255,.06)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
 .tile .ic img { width: 28px; height: 28px; image-rendering: auto; display: block; }
 .tile .ic b { font: 600 19px var(--font-display); color: color-mix(in srgb, var(--tint, var(--t-accent)) 55%, #fff); text-transform: uppercase; }
+html[data-dark="0"] .tile .ic { background: color-mix(in srgb, var(--tint, var(--t-accent)) 22%, rgba(255,255,255,.7)); box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
+html[data-dark="0"] .tile .ic b { color: color-mix(in srgb, var(--tint, var(--t-accent)) 62%, #1c1a16); }
 .tile .nm { width: 100%; font-size: 12px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile.add { background: color-mix(in srgb, var(--card) 55%, transparent); border-style: dashed; box-shadow: none; }
 .tile.add .ic { background: transparent; box-shadow: inset 0 0 0 1px var(--card-line); }
 .tile.add .ic b { font-size: 24px; font-weight: 300; color: var(--ink-soft); }
 .tile.add input { width: 100%; height: 30px; border-radius: 9px; border: 1px solid var(--card-line); background: var(--t-field); padding: 0 8px; font-size: 12px; outline: 0; color: var(--ink); }
 .tile.add input:focus { border-color: var(--t-accent); }
-.tile .x { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; border-radius: 11px; border: 1px solid var(--card-line); background: var(--t-side); color: var(--ink); display: grid; place-items: center; cursor: pointer; font-size: 13px; line-height: 1; padding: 0; opacity: 0; transform: scale(.4); pointer-events: none; transition: opacity .2s, transform .5s var(--spring), background .15s; }
+.tile .x { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; border-radius: 11px; border: 1px solid rgba(255,255,255,.28); background: rgba(24,22,20,.86); color: #fff; display: grid; place-items: center; cursor: pointer; font-size: 13px; line-height: 1; padding: 0; opacity: 0; transform: scale(.4); pointer-events: none; transition: opacity .2s, transform .5s var(--spring), background .15s; }
 .tile .x:hover { background: var(--t-danger); color: #1a0806; }
 html.editing .tile .x { opacity: 1; transform: none; pointer-events: auto; }
 html.editing .tile:not(.add) { cursor: grab; animation: none; }
@@ -275,6 +277,9 @@ html.panel #etools { left: calc(50% - 200px); }
 .gcard .tags { margin-top: auto; display: flex; gap: 5px; flex-wrap: wrap; }
 .gcard .tag { font-size: 10.5px; padding: 2px 7px; border-radius: 8px; background: var(--t-field); color: var(--t-text-soft); }
 .gcard .tag.net { color: #8ab4ff; }
+html[data-dark="0"] .gcard .tag.net { color: #1f5fbf; background: rgba(31,95,191,.12); }
+html[data-dark="0"] .gcard .tag.ok { color: #1b7a47; background: rgba(27,122,71,.12); }
+html[data-dark="0"] .sheetbox { background: color-mix(in srgb, var(--t-side) 94%, transparent); }
 .gcard .tag.ok { color: #7fd6a4; }
 .gcard .added { position: absolute; top: 12px; right: 12px; font-size: 11px; color: var(--t-accent-ink); }
 .gcard.mk { border-style: dashed; background: transparent; align-items: flex-start; }

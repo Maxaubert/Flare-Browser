@@ -533,6 +533,10 @@ impl Widgets {
 
 // ------------------------------------------------------------------------------------------------- storage
 
+/// The shipped Price watch and Recent shopping searches widgets (their ids in `bw_shop.js`).
+pub const PRICE_WIDGET: &str = "pricewatch";
+pub const SHOP_WIDGET: &str = "shopping";
+
 /// A storage key: letters, digits and `_ . : -`, up to 64.
 pub fn store_key_ok(k: &str) -> bool {
     (1..=64).contains(&k.len())
@@ -608,6 +612,49 @@ impl WStore {
 
     pub fn drop_widget(&mut self, wid: &str) {
         self.map.remove(wid);
+    }
+
+    /// Privacy (Settings): every watched product keeps its place but forgets its price history, down to the latest
+    /// point. Gives the number of points forgotten.
+    pub fn forget_price_history(&mut self) -> usize {
+        let Some(text) = self.map.get(PRICE_WIDGET).and_then(|m| m.get("items")) else {
+            return 0;
+        };
+        let Ok(Value::Array(mut items)) = serde_json::from_str::<Value>(text) else {
+            return 0;
+        };
+        let mut gone = 0;
+        for it in &mut items {
+            if let Some(Value::Array(h)) = it.get_mut("hist")
+                && h.len() > 1
+            {
+                gone += h.len() - 1;
+                let last = h.pop();
+                h.clear();
+                h.extend(last);
+            }
+        }
+        if gone > 0
+            && let Some(m) = self.map.get_mut(PRICE_WIDGET)
+        {
+            m.insert("items".into(), Value::Array(items).to_string());
+        }
+        gone
+    }
+
+    /// Privacy (Settings): the shopping searches list hides everything before `now_ms` (the list's own Clear). The
+    /// history itself is never touched.
+    pub fn hide_shop_searches(&mut self, now_ms: i64) {
+        let m = self.map.entry(SHOP_WIDGET.to_string()).or_default();
+        let off = m
+            .get("state")
+            .and_then(|t| serde_json::from_str::<Value>(t).ok())
+            .and_then(|v| v.get("off").and_then(Value::as_bool))
+            .unwrap_or(false);
+        m.insert(
+            "state".into(),
+            json!({ "cut": now_ms.max(0), "off": off }).to_string(),
+        );
     }
 
     pub fn save(&self, profile: &Path) -> std::io::Result<()> {
@@ -790,6 +837,45 @@ mod tests {
             let res = w.put(r);
             assert_eq!(res.is_ok(), i < WIDGETS_MAX);
         }
+    }
+
+    #[test]
+    fn settings_privacy_forgets_prices_and_hides_searches() {
+        let mut s = WStore::default();
+        assert_eq!(s.forget_price_history(), 0);
+        let items = json!([
+            { "id": "a", "url": "https://x.example/p", "hist": [[1, 100], [2, 90], [3, 80]], "cur": 80 },
+            { "id": "b", "url": "https://y.example/p", "hist": [[1, 5]] },
+            { "id": "c", "url": "https://z.example/p" }
+        ]);
+        s.set(PRICE_WIDGET, "items", &items.to_string()).unwrap();
+        assert_eq!(s.forget_price_history(), 2);
+        let back: Value =
+            serde_json::from_str(s.all(PRICE_WIDGET)["items"].as_str().unwrap()).unwrap();
+        assert_eq!(back[0]["hist"], json!([[3, 80]]));
+        assert_eq!(back[0]["cur"], 80);
+        assert_eq!(back.as_array().unwrap().len(), 3);
+        assert_eq!(s.forget_price_history(), 0);
+        // damaged storage is left alone
+        s.set(PRICE_WIDGET, "items", "{not json").unwrap();
+        assert_eq!(s.forget_price_history(), 0);
+        // the shop list: the cut moves, the switch stays
+        s.set(
+            SHOP_WIDGET,
+            "state",
+            &json!({ "cut": 5, "off": true }).to_string(),
+        )
+        .unwrap();
+        s.hide_shop_searches(1234);
+        let st: Value =
+            serde_json::from_str(s.all(SHOP_WIDGET)["state"].as_str().unwrap()).unwrap();
+        assert_eq!(st, json!({ "cut": 1234, "off": true }));
+        let mut fresh = WStore::default();
+        fresh.hide_shop_searches(-9);
+        assert_eq!(
+            fresh.all(SHOP_WIDGET)["state"],
+            json!({ "cut": 0, "off": false }).to_string()
+        );
     }
 
     #[test]

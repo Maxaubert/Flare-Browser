@@ -291,13 +291,23 @@ pub enum Scope<'a> {
 
 /// A name that is not a public internet name at all (checked before any lookup; the lookup is checked again).
 fn internal_name(host: &str) -> bool {
+    // `localhost.` (a trailing dot) is the same name
+    let host = host.trim_end_matches('.');
     !host.contains('.')
-        || host.ends_with(".local")
-        || host.ends_with(".localhost")
-        || host.ends_with(".internal")
-        || host.ends_with(".lan")
-        || host.ends_with(".home")
-        || host.ends_with(".invalid")
+        || [
+            ".local",
+            ".localhost",
+            ".internal",
+            ".lan",
+            ".home",
+            ".invalid",
+            ".corp",
+            ".intranet",
+            ".private",
+            ".localdomain",
+        ]
+        .iter()
+        .any(|t| host.ends_with(t))
         || host == "localhost"
 }
 
@@ -710,6 +720,59 @@ mod tests {
         assert!(next_hop(here, "https://169.254.169.254/latest/meta-data", &ok).is_err());
         assert!(next_hop(here, "//evil.net/x", &ok).is_err());
         assert!(next_hop(here, "file:///x", &ok).is_err());
+    }
+
+    #[test]
+    fn the_any_public_readers_refuse_every_way_to_name_this_pc_or_the_lan() {
+        // look N4: the price and feed readers take any public https address, so the shape rules carry the weight.
+        for bad in [
+            "https://127.0.0.1/",
+            "https://127.1/",
+            "https://0x7f.0.0.1/",
+            "https://0177.0.0.1/",
+            "https://2130706433/",
+            "https://[::1]/",
+            "https://[::ffff:127.0.0.1]/",
+            "https://[::ffff:7f00:1]/",
+            "https://10.0.0.5/",
+            "https://192.168.1.1/",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[fe80::1]/",
+            "https://[fd00::1]/",
+            "https://localhost/",
+            "https://localhost./",
+            "https://printer.local/",
+            "https://router.lan/",
+            "https://intranet/",
+            "https://a.localhost/",
+            "https://user:pw@example.com/",
+            "https://example.com:444/",
+            "http://example.com/",
+            "ftp://example.com/",
+            "file:///c:/windows/win.ini",
+            "javascript:alert(1)",
+            "https://",
+            "https:///x",
+        ] {
+            assert!(
+                check_url_in(bad, Scope::AnyPublic).is_err(),
+                "the reader accepted {bad}"
+            );
+        }
+        assert!(check_url_in("https://www.komplett.no/product/1", Scope::AnyPublic).is_ok());
+        // a redirect from a public page to any of these is refused at the hop
+        for loc in [
+            "https://127.0.0.1/",
+            "http://example.com/x",
+            "//10.1.1.1/",
+            "https://[::1]/",
+        ] {
+            assert!(
+                next_hop_in("https://example.com/a", loc, Scope::AnyPublic).is_err(),
+                "a redirect to {loc} was followed"
+            );
+        }
+        assert!(next_hop_in("https://example.com/a", "/b", Scope::AnyPublic).is_ok());
     }
 
     #[test]

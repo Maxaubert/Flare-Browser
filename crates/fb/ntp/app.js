@@ -1050,6 +1050,7 @@
     applyTheme(); applyWall(); renderClock(); renderTiles();
     ensureAll(S.layout.items).then(renderGrid);
     root.classList.toggle('perf', S.ui.perf || params.get('perf') === '1');
+    perfArm();
     if (S.panel) buildPanel(true);
   }
   pushes.push(function (m) {
@@ -1064,6 +1065,7 @@
     send({ t: 'get_state' }, 400).then(function (m) {
       if (m && m.ok) {
         S.live = true; applyAll(m);
+        if (m.edit === true) setTimeout(function () { if (!S.editing) setEditing(true); }, 450);
         send({ t: 'report_ready', ms: Math.round(performance.now() - started) });
         send({ t: 'most_visited' }).then(function (r) { if (r && r.ok) { S.tiles = C.cleanTiles(r.tiles); if (typeof r.hidden === 'number') S.hidden = r.hidden | 0; renderTiles(); } });
       } else if (tries < 12) { boot(tries + 1); }
@@ -1074,17 +1076,24 @@
   boot(0);
 
   /* ----------------------------------------------------------------- measuring -------------------------------- */
-  var probe = { frames: 0, t0: performance.now(), deltas: [], last: 0 };
-  (function loop(now) {
+  /* The page's own frame probe runs only while it is asked for (the perf overlay or a test): an idle rAF loop would keep
+     the compositor drawing 60 frames a second for a still page. */
+  var probe = { frames: 0, t0: performance.now(), deltas: [], last: 0, on: false };
+  function probeLoop(now) {
+    if (!probe.on || document.hidden) { probe.on = false; probe.last = 0; return; }
     if (probe.last) { probe.deltas.push(now - probe.last); if (probe.deltas.length > 300) probe.deltas.shift(); }
     probe.last = now; probe.frames++;
-    requestAnimationFrame(loop);
-  })(performance.now());
-  function pageFps() { var d = probe.deltas; if (!d.length) return 0; var s = 0; for (var i = 0; i < d.length; i++) s += d[i]; return 1000 / (s / d.length); }
-  setInterval(function () {
-    if (!root.classList.contains('perf')) return;
+    requestAnimationFrame(probeLoop);
+  }
+  function probeOn() { if (!probe.on) { probe.on = true; probe.last = 0; requestAnimationFrame(probeLoop); } }
+  function pageFps() { probeOn(); var d = probe.deltas; if (!d.length) return 0; var s = 0; for (var i = 0; i < d.length; i++) s += d[i]; return 1000 / (s / d.length); }
+  var perfTimer = 0;
+  function perfArm() { var want = root.classList.contains('perf'); if (want && !perfTimer) perfTimer = setInterval(perfTick, 500); else if (!want && perfTimer) { clearInterval(perfTimer); perfTimer = 0; } }
+  function perfTick() {
+    if (document.hidden) return;
+    probeOn();
     var r = engine.report();
     $('perf').textContent = 'page ' + pageFps().toFixed(0) + ' fps | wall ' + S.wall.kind + ' ' + r.fps + ' fps ' + (r.p95ms || 0) + ' ms p95 | ' + r.backend + (r.paused ? ' | paused: ' + r.paused : '');
-  }, 500);
-  window.__ntp = { S: S, engine: engine, W: W, C: C, setWall: function (w) { S.wall = W.cleanWall(w); applyWall(); }, setEditing: setEditing, pageFps: pageFps, resetProbe: function () { probe.deltas = []; engine.stats.deltas = []; }, report: function () { return { page: +pageFps().toFixed(1), wall: engine.report(), kind: S.wall.kind }; } };
+  }
+  window.__ntp = { S: S, engine: engine, W: W, C: C, setWall: function (w) { S.wall = W.cleanWall(w); applyWall(); }, setEditing: setEditing, pageFps: pageFps, resetProbe: function () { probeOn(); probe.deltas = []; engine.stats.deltas = []; }, report: function () { return { page: +pageFps().toFixed(1), wall: engine.report(), kind: S.wall.kind }; } };
 })();

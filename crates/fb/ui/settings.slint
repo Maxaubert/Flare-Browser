@@ -39,6 +39,9 @@ export global SettingsKeys {
     out property <string> nt-pic: "new tab picture wallpaper choose file image photo";
     out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus";
     out property <string> nt-hidden: "new tab hidden sites show again bring back tiles";
+    out property <string> nt-edit: "new tab customize edit mode widgets layout wallpaper video weather";
+    out property <string> nt-reset: "new tab reset widgets layout start over default";
+    out property <string> nt-privacy: "new tab privacy clear price history prices shopping searches amazon prisjakt";
     out property <string> bg-search: "search bar background centered address ctrl+l dim blur";
     out property <string> bg-quick: "quick message bar background dim blur";
     out property <string> downloads: "downloads folder files where saved ctrl+j";
@@ -753,6 +756,15 @@ export component SettingsPage inherits Rectangle {
     callback newtab-motion-picked(int);
     callback newtab-count-picked(int);
     callback newtab-unhide();
+    // The web new tab page (look N4): its widgets, the line under its buttons, and its own actions.
+    in property <bool> newtab-web;
+    in property <int> newtab-widgets;
+    in property <string> newtab-note;
+    callback newtab-customize();
+    callback newtab-reset();
+    callback newtab-forget-prices();
+    callback newtab-hide-shop();
+    property <bool> reset-armed;
     // The Toolbar section (PR 30): every tool with its box, and a box flipped (its row).
     in property <[ToolbarItem]> toolbar-items;
     callback toolbar-toggled(int);
@@ -771,7 +783,7 @@ export component SettingsPage inherits Rectangle {
     property <bool> g-colours: root.shows(0, SettingsKeys.accent) || root.shows(0, SettingsKeys.tint) || root.shows(0, SettingsKeys.material);
     property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.motion);
     property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-sleep);
-    property <bool> g-newtab: root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic) || root.shows(3, SettingsKeys.nt-count) || root.shows(3, SettingsKeys.nt-hidden);
+    property <bool> g-newtab: root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic) || root.shows(3, SettingsKeys.nt-count) || root.shows(3, SettingsKeys.nt-hidden) || (root.newtab-web && (root.shows(3, SettingsKeys.nt-edit) || root.shows(3, SettingsKeys.nt-reset) || root.shows(3, SettingsKeys.nt-privacy)));
     property <bool> g-bars: root.shows(4, SettingsKeys.bg-search) || root.shows(4, SettingsKeys.bg-quick);
     property <bool> g-ai: root.shows(7, SettingsKeys.ai-actions) || root.shows(7, SettingsKeys.ai-glow);
     // The boxes the e2e reads are made always and shown (or kept at no height) by these.
@@ -1071,7 +1083,7 @@ export component SettingsPage inherits Rectangle {
             // ---- New tab ----
             if root.g-newtab: GroupTitle { text: root.heading("New tab", "New tab page"); }
             if root.g-newtab: Card {
-                if root.shows(3, SettingsKeys.nt-bg): StackRow {
+                if !root.newtab-web && root.shows(3, SettingsKeys.nt-bg): StackRow {
                     tinted: root.query != "";
                     title: "Background";
                     line: root.newtab-background == 0 ? "One flat colour, the page's own."
@@ -1089,7 +1101,7 @@ export component SettingsPage inherits Rectangle {
                         picked(i) => { root.newtab-background-picked(i); }
                     }
                 }
-                if root.shows(3, SettingsKeys.nt-pic): Row {
+                if !root.newtab-web && root.shows(3, SettingsKeys.nt-pic): Row {
                     divider: root.shows(3, SettingsKeys.nt-bg);
                     tinted: root.query != "";
                     title: "Picture";
@@ -1100,8 +1112,18 @@ export component SettingsPage inherits Rectangle {
                         clicked => { root.newtab-choose(); }
                     }
                 }
+                if root.newtab-web && root.shows(3, SettingsKeys.nt-edit): Row {
+                    tinted: root.query != "";
+                    title: "Customize the new tab";
+                    line: "Wallpaper (pictures, video, moving backgrounds), widgets, layouts and your name. It opens a new tab in edit mode.";
+                    TextButton {
+                        kind: 0;
+                        label: "Customize...";
+                        clicked => { root.newtab-customize(); }
+                    }
+                }
                 if root.shows(3, SettingsKeys.nt-count): Row {
-                    divider: root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic);
+                    divider: root.newtab-web ? root.shows(3, SettingsKeys.nt-edit) : (root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic));
                     tinted: root.query != "";
                     title: "How many tiles";
                     line: "Your most visited sites, and the ones you add with the plus tile.";
@@ -1122,6 +1144,42 @@ export component SettingsPage inherits Rectangle {
                     if root.newtab-hidden > 0: TextButton {
                         label: "Show hidden sites";
                         clicked => { root.newtab-unhide(); }
+                    }
+                }
+                if root.newtab-web && root.shows(3, SettingsKeys.nt-reset): Row {
+                    divider: true;
+                    tinted: root.query != "";
+                    title: "Widgets";
+                    line: root.newtab-widgets == 0 ? "None on the page. Add them in edit mode."
+                        : root.newtab-widgets == 1 ? "1 widget on the page. Reset puts the page back to its start layout and forgets what widgets stored."
+                        : root.newtab-widgets + " widgets on the page. Reset puts the page back to its start layout and forgets what widgets stored.";
+                    TextButton {
+                        danger: root.reset-armed;
+                        label: root.reset-armed ? "Click again to reset" : "Reset the page...";
+                        clicked => {
+                            if (root.reset-armed) { root.reset-armed = false; root.newtab-reset(); }
+                            else { root.reset-armed = true; }
+                        }
+                    }
+                }
+                if root.newtab-web && root.shows(3, SettingsKeys.nt-privacy): Row {
+                    divider: true;
+                    tinted: root.query != "";
+                    title: "Price history";
+                    line: "Price watch keeps up to 90 prices per product in this profile. Clearing keeps the products and the latest price.";
+                    TextButton {
+                        label: "Clear price history";
+                        clicked => { root.reset-armed = false; root.newtab-forget-prices(); }
+                    }
+                }
+                if root.newtab-web && root.shows(3, SettingsKeys.nt-privacy): Row {
+                    divider: true;
+                    tinted: root.query != "";
+                    title: "Shopping searches list";
+                    line: root.newtab-note != "" ? root.newtab-note : "The widget lists searches found in your history. Clearing empties the list; your history is not touched.";
+                    TextButton {
+                        label: "Clear the list";
+                        clicked => { root.reset-armed = false; root.newtab-hide-shop(); }
                     }
                 }
             }

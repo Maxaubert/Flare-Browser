@@ -532,6 +532,9 @@ impl Ctl {
         let (line, error) = self.newtab.line();
         let prefs = self.newtab.prefs.clone();
         app.set_newtab_open(v.newtab);
+        app.set_newtab_web(self.shell.web_ntp_active());
+        app.set_newtab_widgets(self.ntp_settings_widget_count());
+        app.set_newtab_note(self.ntp.note.clone().into());
         app.set_newtab_background(prefs.background.index());
         app.set_newtab_line(line.into());
         app.set_newtab_line_error(error);
