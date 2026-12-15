@@ -408,7 +408,7 @@ impl Ctl {
         w.set_open(true);
         let url = app.get_url();
         w.invoke_show(url);
-        self.owin.dims = self.backdrop.prefs.search.index() != 0;
+        self.owin.dims = self.backdrop.search().index() != 0;
         self.owin.rows.clear();
         self.sync_omni_rows();
         if self.owin.hwnd.is_none() {

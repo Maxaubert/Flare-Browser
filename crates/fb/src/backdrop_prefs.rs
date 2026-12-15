@@ -54,6 +54,15 @@ impl Backdrop {
         Self::ALL.into_iter().find(|b| b.index() == i)
     }
 
+    /// What a bar draws under the Liquid glass look (look plan P7): a glass bar always shows the blurred still, so
+    /// Off and Dim become Blur; Blur and Both stay. The saved choice is not changed.
+    pub fn for_glass(self, glass: bool) -> Self {
+        match self {
+            Backdrop::Off | Backdrop::Dim if glass => Backdrop::Blur,
+            b => b,
+        }
+    }
+
     /// The still is shown blurred.
     pub fn blurs(self) -> bool {
         matches!(self, Backdrop::Blur | Backdrop::Both)
@@ -183,5 +192,16 @@ mod tests {
             read(&dir.path().join("none.json")),
             BackdropPrefs::default()
         );
+    }
+
+    #[test]
+    fn glass_turns_off_and_dim_into_blur_and_keeps_the_rest() {
+        assert_eq!(Backdrop::Off.for_glass(true), Backdrop::Blur);
+        assert_eq!(Backdrop::Dim.for_glass(true), Backdrop::Blur);
+        assert_eq!(Backdrop::Blur.for_glass(true), Backdrop::Blur);
+        assert_eq!(Backdrop::Both.for_glass(true), Backdrop::Both);
+        for b in Backdrop::ALL {
+            assert_eq!(b.for_glass(false), b);
+        }
     }
 }

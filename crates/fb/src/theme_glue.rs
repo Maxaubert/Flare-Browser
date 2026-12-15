@@ -4,7 +4,7 @@
 //! broken value is Dark. System follows Windows' app mode: read at the start (`fb_win::system_theme`), then each
 //! `ThemeChanged` event of the main window. Every change goes through `look::apply_theme` (all windows and the DWM
 //! frames) and `WebBackend::set_page_look` (the scheme pages are told and the engine's background colour).
-//! Liquid glass only stores the choice and draws the dark palette until P7 fills it in.
+//! Liquid glass (P7) is the dark side with `Palette::glass()`, and its bars take the blurred still (`backdrop_glue`).
 
 use std::path::{Path, PathBuf};
 
@@ -124,6 +124,8 @@ impl Ctl {
             .upgrade()
             .is_none_or(|a| a.global::<crate::Motion>().get_reduce());
         crate::look::apply_theme(&l.palette, l.dark, fade && !jump);
+        // Glass bars show the blurred still whatever their saved row says.
+        self.backdrop.glass = l.glass;
         self.shell.set_page_look(page_look(&l));
     }
 
@@ -168,9 +170,9 @@ mod tests {
         let light = page_look(&Appearance::System.resolve(false));
         assert_eq!(light.scheme, ColorScheme::Light);
         assert_eq!(light.background, [0xf5, 0xf2, 0xeb]);
-        assert_eq!(
-            page_look(&Appearance::Glass.resolve(false)).scheme,
-            ColorScheme::Dark
-        );
+        let glass = page_look(&Appearance::Glass.resolve(false));
+        assert_eq!(glass.scheme, ColorScheme::Dark);
+        // The engine's ground is opaque, glass or not.
+        assert_eq!(glass.background, [0x16, 0x18, 0x1f]);
     }
 }

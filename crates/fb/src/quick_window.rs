@@ -1042,7 +1042,7 @@ impl Ctl {
             self.qwin.last_take = None;
             self.qwin.away = false;
             self.qwin.presents_open = 0;
-            self.qwin.dims = self.backdrop.prefs.quick.dims();
+            self.qwin.dims = self.backdrop.quick().dims();
             // The glow's page colour: the last one read on this tab, read again after the first frame.
             self.quick_tone_open();
             // The main window's own focus leaves its controls (the address field, find, a page of ours): the bar's
