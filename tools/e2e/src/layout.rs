@@ -992,7 +992,7 @@ pub fn fit(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("the settings page", WAIT, |s| s["settings"]["any"] == true)?;
     let (_, page_bottom) = page_end(&s);
     let (it, step) = (&s["settings"]["nav_item"], &s["settings"]["nav_step"]);
-    let last = f(&it[1]) + f(&step[1]) * 4.0 + f(&it[3]);
+    let last = f(&it[1]) + f(&step[1]) * 9.0 + f(&it[3]);
     check(
         s["settings"]["across"] == true && last <= page_bottom + SLACK,
         &format!(

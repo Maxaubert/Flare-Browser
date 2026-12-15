@@ -66,11 +66,11 @@ impl Ctl {
         match self.shell.tool_menu_pick(item) {
             Some((tool, MenuAct::Unpin)) => self.set_tool_pinned(&tool, false),
             Some((_, MenuAct::ToolbarSettings)) => {
-                self.settings_section(4);
+                self.settings_section(crate::settings_nav::LAYOUT);
                 return;
             }
             Some((_, MenuAct::Manage)) => {
-                self.settings_section(2);
+                self.settings_section(crate::settings_nav::EXTENSIONS);
                 return;
             }
             None => {}

@@ -119,7 +119,7 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("the Downloads button's menu", WAIT, |s| menu(s).len() == 2)?;
     pick(&mut run, &s, 1)?;
     let s = run.wait_for("the Toolbar section", WAIT, |s| {
-        s["internal_page"] == "Settings" && s["settings"]["section"] == 4 && menu(s).is_empty()
+        s["internal_page"] == "Settings" && s["settings"]["section"] == 1 && menu(s).is_empty()
     })?;
     let rows: Vec<(String, bool, bool)> = pins(&s)["rows"]
         .as_array()

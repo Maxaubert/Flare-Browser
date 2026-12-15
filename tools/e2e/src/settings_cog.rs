@@ -25,6 +25,13 @@
 //! Shots of each surface are written to `--shots` (or the run's profile) for a look by eye.
 
 use std::path::Path;
+
+/// The settings list's entries (`crates/fb/src/settings_nav.rs`; look round H3 made it ten): Search and Downloads,
+/// Privacy and Shield, Extensions and Keyboard, where the terminal's and the quick bar's keys are.
+const SEARCH: usize = 4;
+const SHIELD: usize = 5;
+const EXTENSIONS: usize = 6;
+const KEYBOARD: usize = 8;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -112,11 +119,11 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     shot(&mut run, &dir, "settings-general")?;
-    section(&mut run, 1, "Settings")?;
+    section(&mut run, KEYBOARD, "Settings")?;
     shot(&mut run, &dir, "settings-terminal")?;
-    section(&mut run, 2, "Extensions")?;
+    section(&mut run, EXTENSIONS, "Extensions")?;
     shot(&mut run, &dir, "settings-extensions")?;
-    let s = section(&mut run, 3, "Shield")?;
+    let s = section(&mut run, SHIELD, "Shield")?;
     check(
         s["adblock"]["open"] == true,
         "the Ad blocking section is the shield page, with its count",
@@ -147,20 +154,20 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
         WAIT,
         |s| {
             s["internal_page"] == "Shield"
-                && settings(s)["section"] == 3
+                && settings(s)["section"] == SHIELD as i64
                 && settings(s)["any"] == true
                 && s["active_index"] == 1
                 && s["tabs"].as_array().map_or(0, Vec::len) == 2
         },
     )?;
-    section(&mut run, 1, "Settings")?;
+    section(&mut run, KEYBOARD, "Settings")?;
     run.cmd(json!({"do": "pick", "index": 0}))?;
     run.wait_for("the page's tab", WAIT, |s| s["internal_page"].is_null())?;
     click(&mut run, at)?;
     run.wait_for(
         "the settings tab on its last section (Terminal)",
         WAIT,
-        |s| s["internal_page"] == "Settings" && settings(s)["section"] == 1,
+        |s| s["internal_page"] == "Settings" && settings(s)["section"] == KEYBOARD as i64,
     )?;
     // Ctrl+W closes the settings tab: the page's tab is in front again.
     run.key("ctrl+w")?;
@@ -171,7 +178,10 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
     })?;
     // The deep links: the shield's and the extensions' own ways in open the settings tab at their sections; its
     // close closes the tab.
-    for (cmd, label, i) in [("shield", "Shield", 3), ("extensions", "Extensions", 2)] {
+    for (cmd, label, i) in [
+        ("shield", "Shield", SHIELD as i64),
+        ("extensions", "Extensions", EXTENSIONS as i64),
+    ] {
         run.cmd(json!({"do": cmd}))?;
         run.wait_for(
             &format!("the {label} section by its own command"),
@@ -200,7 +210,7 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
     run.key("ctrl+comma")?;
     let s = run.wait_for("the settings page in a narrow window", WAIT, |s| {
         s["internal_page"] == "Extensions"
-            && settings(s)["section"] == 2
+            && settings(s)["section"] == EXTENSIONS as i64
             && settings(s)["across"] == true
     })?;
     check(
@@ -209,9 +219,9 @@ pub fn cog_page(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     shot(&mut run, &dir, "settings-narrow")?;
-    section(&mut run, 1, "Settings")?;
+    section(&mut run, KEYBOARD, "Settings")?;
     shot(&mut run, &dir, "settings-narrow-terminal")?;
-    section(&mut run, 3, "Shield")?;
+    section(&mut run, SHIELD, "Shield")?;
     shot(&mut run, &dir, "settings-narrow-adblock")?;
     println!("  shots in {}", dir.display());
     run.quit()
@@ -223,7 +233,7 @@ fn terminal_section(run: &mut Run) -> Result<Value, String> {
     run.wait_for("the settings page", WAIT, |s| {
         s["internal_page"] == "Settings"
     })?;
-    section(run, 1, "Settings")
+    section(run, KEYBOARD, "Settings")
 }
 
 /// A chord through the main window while the settings page waits for keys; the state once the page answered.
@@ -502,8 +512,8 @@ pub fn quick_key_row(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the wait cancelled", WAIT, |s| {
         settings(s)["recording"] == false
     })?;
-    // The General section's Backgrounds line names the key.
-    section(&mut run, 0, "Settings")?;
+    // The Search and Downloads section's Backgrounds line names the key.
+    section(&mut run, SEARCH, "Settings")?;
     shot(&mut run, &dir, "settings-quick-key-backgrounds")?;
     // Closed: Ctrl+Space is no chord now; Ctrl+Shift+K opens the bar.
     // Ctrl+W closes the settings tab (2026-12-12: Ctrl+, keeps it).
