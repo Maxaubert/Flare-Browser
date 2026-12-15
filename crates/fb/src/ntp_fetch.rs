@@ -276,6 +276,7 @@ fn ctype_of(v: Option<&str>) -> String {
 }
 
 /// The next address after a redirect: `Location` against the current address, then every rule again.
+#[cfg(test)]
 pub fn next_hop(current: &str, location: &str, approved: &[String]) -> Result<Target, Refused> {
     next_hop_in(current, location, Scope::Hosts(approved))
 }
@@ -423,12 +424,11 @@ pub fn fetch_raw(raw: &str, scope: Scope<'_>, ask: &Ask<'_>) -> Result<Raw, Refu
                 .get("content-type")
                 .and_then(|v| v.to_str().ok()),
         );
-        let body = fb_guard::read_capped(resp.into_body().into_reader(), cap).map_err(
-            |e| match e {
+        let body =
+            fb_guard::read_capped(resp.into_body().into_reader(), cap).map_err(|e| match e {
                 fb_guard::Capped::TooLarge => Refused::TooBig,
                 fb_guard::Capped::Io(_) => Refused::Failed("the answer could not be read"),
-            },
-        )?;
+            })?;
         return Ok(Raw {
             status,
             ctype,

@@ -12,7 +12,7 @@
 
 use serde_json::Value;
 
-/// ---------------------------------------------------------------------------------------------------- text kit
+// ---------------------------------------------------------------------------------------------------- text kit
 
 fn clean_text(s: &str, max: usize) -> String {
     let mut out = String::new();
@@ -101,7 +101,7 @@ fn find_ci(hay: &str, needle: &str, from: usize) -> Option<usize> {
     (from..=h.len() - n.len()).find(|&i| h[i..i + n.len()].eq_ignore_ascii_case(n))
 }
 
-/// ------------------------------------------------------------------------------------------- shopping searches
+// ------------------------------------------------------------------------------------------- shopping searches
 
 /// One shop search found in the history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,7 +139,12 @@ const SHOPS: [(&str, &str, &str, &str); 22] = [
     ("camelcamelcamel.com", "CamelCamelCamel", "/search", "sq"),
     ("pricerunner.com", "PriceRunner", "/search", "q"),
     ("geizhals.eu", "Geizhals", "/", "fs"),
-    ("idealo.de", "idealo", "/preisvergleich/MainSearchProductCategory.html", "q"),
+    (
+        "idealo.de",
+        "idealo",
+        "/preisvergleich/MainSearchProductCategory.html",
+        "q",
+    ),
     ("google.com", "Google Shopping", "/search", "q"),
 ];
 
@@ -218,13 +223,16 @@ pub fn shop_searches(rows: &[(String, i64)], max: usize) -> Vec<ShopSearch> {
     out
 }
 
-/// ------------------------------------------------------------------------------------------------- robots.txt
+// ------------------------------------------------------------------------------------------------- robots.txt
+
+/// One `User-agent` group of a robots file: its agent names and its (allow, path) rules.
+type Group = (Vec<String>, Vec<(bool, String)>);
 
 /// May `path` (with its query) be read by an agent called `agent`? Longest matching rule wins, `Allow` wins a tie;
 /// a missing or empty file allows. Only `User-agent`, `Allow` and `Disallow` count, with `*` and `$`.
 pub fn robots_allows(robots: &str, agent: &str, path: &str) -> bool {
     let agent = agent.to_ascii_lowercase();
-    let mut groups: Vec<(Vec<String>, Vec<(bool, String)>)> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
     let mut last_was_agent = false;
     for line in robots.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
@@ -257,11 +265,11 @@ pub fn robots_allows(robots: &str, agent: &str, path: &str) -> bool {
             }
         }
     }
-    let named: Vec<&(Vec<String>, Vec<(bool, String)>)> = groups
+    let named: Vec<&Group> = groups
         .iter()
         .filter(|g| g.0.iter().any(|a| a != "*" && agent.contains(a.as_str())))
         .collect();
-    let chosen: Vec<&(Vec<String>, Vec<(bool, String)>)> = if named.is_empty() {
+    let chosen: Vec<&Group> = if named.is_empty() {
         groups
             .iter()
             .filter(|g| g.0.iter().any(|a| a == "*"))
@@ -307,7 +315,7 @@ fn rule_matches(rule: &str, path: &str) -> bool {
     !end || pos == path.len() || parts.last().is_some_and(|l| l.is_empty())
 }
 
-/// ----------------------------------------------------------------------------------------------- price reader
+// ----------------------------------------------------------------------------------------------- price reader
 
 /// The price of a product page and where it was found.
 #[derive(Clone, Debug, PartialEq)]
@@ -328,11 +336,13 @@ pub fn parse_amount(s: &str) -> Option<f64> {
             started = true;
             digits.push(c);
         } else if started && matches!(c, '.' | ',' | ' ' | '\u{a0}' | '\u{202f}' | '\'') {
-            digits.push(if c == ' ' || c == '\u{a0}' || c == '\u{202f}' || c == '\'' {
-                '_'
-            } else {
-                c
-            });
+            digits.push(
+                if c == ' ' || c == '\u{a0}' || c == '\u{202f}' || c == '\'' {
+                    '_'
+                } else {
+                    c
+                },
+            );
         } else if started {
             break;
         }
@@ -368,7 +378,9 @@ pub fn parse_amount(s: &str) -> Option<f64> {
 
 fn currency_in(s: &str) -> String {
     let up = s.to_ascii_uppercase();
-    for c in ["NOK", "SEK", "DKK", "EUR", "USD", "GBP", "CHF", "PLN", "CZK", "JPY"] {
+    for c in [
+        "NOK", "SEK", "DKK", "EUR", "USD", "GBP", "CHF", "PLN", "CZK", "JPY",
+    ] {
         if up.contains(c) {
             return c.to_string();
         }
@@ -473,7 +485,10 @@ fn start_tags(html: &str) -> Vec<Tag> {
                 if j < b.len() && (b[j] == b'"' || b[j] == b'\'') {
                     let q = b[j];
                     let vs = j + 1;
-                    let ve = b[vs..].iter().position(|&c| c == q).map_or(b.len(), |p| vs + p);
+                    let ve = b[vs..]
+                        .iter()
+                        .position(|&c| c == q)
+                        .map_or(b.len(), |p| vs + p);
                     val = html[vs..ve].to_string();
                     j = (ve + 1).min(b.len());
                 } else {
@@ -490,7 +505,11 @@ fn start_tags(html: &str) -> Vec<Tag> {
         }
         let raw_text = matches!(name.as_str(), "script" | "style");
         let end = j;
-        out.push(Tag { name: name.clone(), attrs, end });
+        out.push(Tag {
+            name: name.clone(),
+            attrs,
+            end,
+        });
         if out.len() > 20_000 {
             break;
         }
@@ -560,10 +579,10 @@ fn offer_price(offers: &Value, depth: usize) -> Option<(f64, String)> {
             if let Some(p) = direct {
                 return Some((p, cur));
             }
-            if let Some(ps) = o.get("priceSpecification") {
-                if let Some((p, c)) = offer_price(ps, depth + 1) {
-                    return Some((p, if c.is_empty() { cur } else { c }));
-                }
+            if let Some(ps) = o.get("priceSpecification")
+                && let Some((p, c)) = offer_price(ps, depth + 1)
+            {
+                return Some((p, if c.is_empty() { cur } else { c }));
             }
             o.get("offers").and_then(|x| offer_price(x, depth + 1))
         }
@@ -573,7 +592,11 @@ fn offer_price(offers: &Value, depth: usize) -> Option<(f64, String)> {
 
 fn from_json_ld(html: &str, tags: &[Tag]) -> Option<Price> {
     for t in tags {
-        if t.name != "script" || !t.attr("type").is_some_and(|ty| ty.to_ascii_lowercase().contains("ld+json")) {
+        if t.name != "script"
+            || !t
+                .attr("type")
+                .is_some_and(|ty| ty.to_ascii_lowercase().contains("ld+json"))
+        {
             continue;
         }
         let close = find_ci(html, "</script", t.end)?;
@@ -681,7 +704,11 @@ pub struct Selector {
 
 pub fn parse_selector(s: &str) -> Option<Selector> {
     let s = s.trim();
-    if s.is_empty() || s.len() > 120 || s.chars().any(|c| c.is_control() || c == ' ' || c == '>' || c == '+' || c == '~' || c == ',') {
+    if s.is_empty()
+        || s.len() > 120
+        || s.chars()
+            .any(|c| c.is_control() || c == ' ' || c == '>' || c == '+' || c == '~' || c == ',')
+    {
         return None;
     }
     let b: Vec<char> = s.chars().collect();
@@ -762,7 +789,11 @@ impl Selector {
         if self.tag.as_ref().is_some_and(|n| *n != t.name) {
             return false;
         }
-        if self.id.as_ref().is_some_and(|i| t.attr("id") != Some(i.as_str())) {
+        if self
+            .id
+            .as_ref()
+            .is_some_and(|i| t.attr("id") != Some(i.as_str()))
+        {
             return false;
         }
         if !self.classes.iter().all(|c| {
@@ -780,7 +811,8 @@ impl Selector {
 }
 
 const VOID: [&str; 14] = [
-    "meta", "link", "img", "br", "hr", "input", "area", "base", "col", "embed", "source", "track", "wbr", "param",
+    "meta", "link", "img", "br", "hr", "input", "area", "base", "col", "embed", "source", "track",
+    "wbr", "param",
 ];
 
 fn from_selector(html: &str, tags: &[Tag], sel: &Selector) -> Option<Price> {
@@ -842,7 +874,7 @@ pub fn find_price(html: &str, selector: Option<&str>) -> Option<Price> {
     from_json_ld(html, &tags).or_else(|| from_meta(html, &tags))
 }
 
-/// ----------------------------------------------------------------------------------------------------- feeds
+// ----------------------------------------------------------------------------------------------------- feeds
 
 /// One item of a feed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -857,7 +889,11 @@ fn inner<'a>(block: &'a str, tag: &str) -> Option<&'a str> {
     let mut from = 0;
     loop {
         let i = find_ci(block, &open, from)?;
-        let after = block.as_bytes().get(i + open.len()).copied().unwrap_or(b'>');
+        let after = block
+            .as_bytes()
+            .get(i + open.len())
+            .copied()
+            .unwrap_or(b'>');
         if !(after == b'>' || after == b' ' || after == b'/' || after.is_ascii_whitespace()) {
             from = i + open.len();
             continue;
@@ -885,7 +921,9 @@ fn feed_link(block: &str) -> String {
     // Atom: <link href="..." rel="alternate"/>
     let mut from = 0;
     while let Some(i) = find_ci(block, "<link", from) {
-        let Some(gt) = block[i..].find('>') else { break };
+        let Some(gt) = block[i..].find('>') else {
+            break;
+        };
         let tag = &block[i..i + gt + 1];
         from = i + gt + 1;
         let rel_ok = find_ci(tag, "rel=", 0).is_none_or(|_| {
@@ -902,18 +940,19 @@ fn feed_link(block: &str) -> String {
             }
         }
     }
-    inner(block, "link").map(|l| text_of_node(l, 2000)).unwrap_or_default()
+    inner(block, "link")
+        .map(|l| text_of_node(l, 2000))
+        .unwrap_or_default()
 }
 
 /// The title of the feed and its items (RSS `item` or Atom `entry`), at most `max`.
 pub fn parse_feed(xml: &str, max: usize) -> (String, Vec<FeedItem>) {
-    let (item_tag, date_tags): (&str, [&str; 3]) = if find_ci(xml, "<entry", 0).is_some()
-        && find_ci(xml, "<item", 0).is_none()
-    {
-        ("entry", ["updated", "published", "dc:date"])
-    } else {
-        ("item", ["pubDate", "dc:date", "updated"])
-    };
+    let (item_tag, date_tags): (&str, [&str; 3]) =
+        if find_ci(xml, "<entry", 0).is_some() && find_ci(xml, "<item", 0).is_none() {
+            ("entry", ["updated", "published", "dc:date"])
+        } else {
+            ("item", ["pubDate", "dc:date", "updated"])
+        };
     let first = find_ci(xml, &format!("<{item_tag}"), 0).unwrap_or(xml.len());
     let title = inner(&xml[..first], "title")
         .map(|t| text_of_node(t, 80))
@@ -923,15 +962,23 @@ pub fn parse_feed(xml: &str, max: usize) -> (String, Vec<FeedItem>) {
     let open = format!("<{item_tag}");
     let close = format!("</{item_tag}");
     while items.len() < max {
-        let Some(i) = find_ci(xml, &open, from) else { break };
-        let Some(e) = find_ci(xml, &close, i) else { break };
+        let Some(i) = find_ci(xml, &open, from) else {
+            break;
+        };
+        let Some(e) = find_ci(xml, &close, i) else {
+            break;
+        };
         let block = &xml[i..e];
         from = e + close.len();
         let t = inner(block, "title")
             .map(|t| text_of_node(t, 200))
             .unwrap_or_default();
         let link = feed_link(block);
-        if t.is_empty() || !(link.starts_with("https://") || link.starts_with("http://")) || link.len() > 2000 || link.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        if t.is_empty()
+            || !(link.starts_with("https://") || link.starts_with("http://"))
+            || link.len() > 2000
+            || link.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
             continue;
         }
         let date = date_tags
@@ -939,13 +986,16 @@ pub fn parse_feed(xml: &str, max: usize) -> (String, Vec<FeedItem>) {
             .find_map(|d| inner(block, d))
             .map(|d| text_of_node(d, 40))
             .unwrap_or_default();
-        items.push(FeedItem { title: t, link, date });
+        items.push(FeedItem {
+            title: t,
+            link,
+            date,
+        });
     }
     (title, items)
 }
 
-
-/// ------------------------------------------------------------------------------------------- the price rhythm
+// ------------------------------------------------------------------------------------------- the price rhythm
 
 /// A product page is read at most once in this many seconds (a person asking for it by hand: [`FORCE_SECS`]).
 pub const PRICE_EVERY_SECS: i64 = 6 * 3600;
@@ -1083,7 +1133,10 @@ mod tests {
     fn meta_tags_are_the_second_choice() {
         let html = r#"<head><title>Old</title><meta property="og:title" content="A Thing"><meta property="product:price:amount" content="249.90"><meta property="product:price:currency" content="NOK"></head>"#;
         let p = find_price(html, None).unwrap();
-        assert_eq!((p.amount, p.currency.as_str(), p.source), (249.9, "NOK", "meta"));
+        assert_eq!(
+            (p.amount, p.currency.as_str(), p.source),
+            (249.9, "NOK", "meta")
+        );
         assert_eq!(p.title, "A Thing");
     }
 
@@ -1093,7 +1146,10 @@ mod tests {
         let p = find_price(html, Some("span.price")).unwrap();
         assert_eq!((p.amount, p.source), (1499.0, "selector"));
         assert_eq!(p.currency, "NOK");
-        assert_eq!(find_price(html, Some("[itemprop=price]")).unwrap().amount, 12.5);
+        assert_eq!(
+            find_price(html, Some("[itemprop=price]")).unwrap().amount,
+            12.5
+        );
         assert_eq!(find_price(html, Some("#p1")).unwrap().amount, 1499.0);
         assert!(find_price(html, Some("div p")).is_none());
         assert!(find_price(html, Some(".missing")).is_none());
@@ -1125,7 +1181,11 @@ mod tests {
         assert!(!robots_allows(r, "FlareBrowser", "/account/x"));
         assert!(!robots_allows(r, "badbot", "/anything"));
         assert!(robots_allows("", "FlareBrowser", "/x"));
-        assert!(robots_allows("User-agent: *\nDisallow:\n", "FlareBrowser", "/x"));
+        assert!(robots_allows(
+            "User-agent: *\nDisallow:\n",
+            "FlareBrowser",
+            "/x"
+        ));
         let w = "User-agent: *\nDisallow: /*?sort=\nDisallow: /*.pdf$\n";
         assert!(!robots_allows(w, "FlareBrowser", "/a?sort=1"));
         assert!(!robots_allows(w, "FlareBrowser", "/a/b.pdf"));
@@ -1138,11 +1198,18 @@ mod tests {
     #[test]
     fn shop_searches_give_the_words_and_the_shop_only() {
         let s = shop_search_of("https://www.amazon.de/s?k=usb+c+cable&crid=XYZ&ref=nb", 5).unwrap();
-        assert_eq!((s.term.as_str(), s.shop.as_str(), s.host.as_str()), ("usb c cable", "Amazon", "amazon.de"));
+        assert_eq!(
+            (s.term.as_str(), s.shop.as_str(), s.host.as_str()),
+            ("usb c cable", "Amazon", "amazon.de")
+        );
         assert_eq!(s.open, "https://amazon.de/s?k=usb+c+cable");
         let p = shop_search_of("https://www.prisjakt.no/search?search=rtx%204070", 1).unwrap();
         assert_eq!((p.term.as_str(), p.shop.as_str()), ("rtx 4070", "Prisjakt"));
-        let f = shop_search_of("https://www.finn.no/bap/forsale/search.html?q=sofa&sort=x", 1).unwrap();
+        let f = shop_search_of(
+            "https://www.finn.no/bap/forsale/search.html?q=sofa&sort=x",
+            1,
+        )
+        .unwrap();
         assert_eq!(f.open, "https://finn.no/recommerce/forsale/search?q=sofa");
         let k = shop_search_of("https://www.komplett.no/search?q=monitor", 1).unwrap();
         assert_eq!(k.shop, "Komplett");
@@ -1161,7 +1228,10 @@ mod tests {
         let rows = vec![
             ("https://www.amazon.de/s?k=Cable".to_string(), 30),
             ("https://www.amazon.de/s?k=cable&ref=x".to_string(), 10),
-            ("https://www.prisjakt.no/search?search=cable".to_string(), 20),
+            (
+                "https://www.prisjakt.no/search?search=cable".to_string(),
+                20,
+            ),
             ("https://example.com/".to_string(), 40),
         ];
         let l = shop_searches(&rows, 10);
@@ -1177,23 +1247,37 @@ mod tests {
         let (u, h) = ("https://shop.example/p/1", "shop.example");
         assert!(g.check(u, h, false, 1000).is_ok());
         g.done(u, 1000);
-        assert_eq!(g.check(u, h, false, 1000 + 3600).unwrap_err().secs, PRICE_EVERY_SECS - 3600);
+        assert_eq!(
+            g.check(u, h, false, 1000 + 3600).unwrap_err().secs,
+            PRICE_EVERY_SECS - 3600
+        );
         assert!(g.check(u, h, false, 1000 + PRICE_EVERY_SECS).is_ok());
         // by hand: half an hour is enough
         assert!(g.check(u, h, true, 1000 + 600).is_err());
         assert!(g.check(u, h, true, 1000 + FORCE_SECS).is_ok());
         g.blocked(h, 5000);
-        let w = g.check("https://shop.example/p/2", h, true, 6000).unwrap_err();
+        let w = g
+            .check("https://shop.example/p/2", h, true, 6000)
+            .unwrap_err();
         assert!(w.blocked && w.secs == BLOCK_SECS - 1000);
-        assert!(g.check("https://shop.example/p/2", h, false, 5000 + BLOCK_SECS).is_ok());
+        assert!(
+            g.check("https://shop.example/p/2", h, false, 5000 + BLOCK_SECS)
+                .is_ok()
+        );
         // it survives a save, and a damaged file gives an empty gate
         let back = PriceGate::from_json(&g.to_json(), 10_000);
         assert_eq!(back, g);
         assert_eq!(
-            PriceGate::from_json(&serde_json::json!({"at": {"x": "no", "y": -5, "z": 99999999999i64}}), 10),
+            PriceGate::from_json(
+                &serde_json::json!({"at": {"x": "no", "y": -5, "z": 99999999999i64}}),
+                10
+            ),
             PriceGate::default()
         );
-        assert_eq!(PriceGate::from_json(&serde_json::json!(5), 10), PriceGate::default());
+        assert_eq!(
+            PriceGate::from_json(&serde_json::json!(5), 10),
+            PriceGate::default()
+        );
     }
 
     #[test]

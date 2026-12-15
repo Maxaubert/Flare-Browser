@@ -45,8 +45,12 @@
       [104, 'fetch', { url: 'http://api.frankfurter.dev/v1/latest' }], [105, 'open_url', { url: 'javascript:alert(1)' }], [106, 'storage.set', { key: '../x', value: '1' }],
       [107, 'storage.set', { key: 'k', value: new Array(70000).join('x') }], [108, '__proto__', {}], [109, 'resize', { h: 1e9 }], [110, 'fetch', { url: 'file:///c:/windows/win.ini' }],
       [111, 'fetch', { url: 'https://api.frankfurter.dev.evil.example/' }], [112, 'fetch', { url: 'https://localhost/' }], [113, 'open_url', { url: 'file:///c:/' }], [114, 'location.get', {}],
+      // N3: every new message, without the permission for it (the hostile widget is approved for nothing)
+      [115, 'data.top_sites', {}], [116, 'data.bookmarks', {}], [117, 'data.downloads', {}], [118, 'data.shop_searches', {}], [119, 'data.system', {}],
+      [120, 'price.read', { url: 'https://www.komplett.no/product/1' }], [121, 'feed.read', { url: 'https://feeds.bbci.co.uk/news/rss.xml' }], [122, 'fetch.image', { url: 'https://apod.nasa.gov/a.jpg' }],
+      [123, 'place.search', { q: 'oslo' }], [124, 'fetch', { url: 'https://api.entur.io/graphql', body: '{}' }],
     ];
-    stolen.onmessage = function (e) { var m = e.data; if (m && m.id >= 101 && m.id <= 114) r.replies[m.id] = m.ok ? 'OK' : 'refused'; };
+    stolen.onmessage = function (e) { var m = e.data; if (m && m.id >= 101 && m.id <= 124) r.replies[m.id] = m.ok ? 'OK' : 'refused'; };
     calls.forEach(function (c) { stolen.postMessage({ v: 1, id: c[0], m: c[1], p: c[2] }); });
     setTimeout(function () {
       console.log('RESULT ' + JSON.stringify(r));

@@ -327,7 +327,7 @@ html.calm .gi, html.calm .gi > * { animation: none !important; }
 
 /* a notice from a widget (a price fell): glass cards at the foot of the page */
 .toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 80; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
-.toast { pointer-events: auto; display: flex; flex-direction: column; gap: 2px; min-width: 260px; max-width: min(460px, 86vw); padding: 12px 38px 12px 16px; border-radius: 16px; animation: toastIn .55s var(--spring, cubic-bezier(.2,.9,.25,1.2)); transition: opacity .3s, transform .3s; }
+.toast { background: color-mix(in srgb, var(--t-ground-solid) 90%, transparent); pointer-events: auto; display: flex; flex-direction: column; gap: 2px; min-width: 260px; max-width: min(460px, 86vw); padding: 12px 38px 12px 16px; border-radius: 16px; animation: toastIn .55s var(--spring, cubic-bezier(.2,.9,.25,1.2)); transition: opacity .3s, transform .3s; }
 .toast b { font: 600 13px var(--font-display); }
 .toast span { font-size: 12.5px; color: var(--t-text-soft); line-height: 1.35; }
 .toast .tx { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border: 0; border-radius: 12px; background: transparent; color: var(--t-dim); font-size: 17px; cursor: pointer; }

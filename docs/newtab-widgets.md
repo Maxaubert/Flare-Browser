@@ -101,11 +101,67 @@ that the widget cannot read the parent, use storage, open windows, use the netwo
 through, and that the page forwards none of them. Run it by hand: `node tools/ntp/security.mjs`. The same rules have
 Node unit tests (`tools/ntp/test.mjs`, run by `cargo nextest` through `crates/fb/tests/ntp_js.rs`) and Rust tests.
 
-## Shipped widgets
+## Shipped widgets (look N3)
 
-Weather (Open-Meteo, the place from Appearance), Notes, To do, Quote, Hacker News, Exchange rates (Frankfurter), Sun and
-moon (computed), Shop search (opens a search on a shop the person picks; no scraping, no account), Countdown, World clock.
-Templates in the editor: Hello, Clock, Fetch JSON, Counter.
+Each is a manifest plus a page and a script on the SDK, in `crates/fb/ntp/bw_time.js`, `bw_web.js`, `bw_local.js`,
+`bw_shop.js` (and the older ones in `builtin.js`). The gallery tags say what each one needs.
+
+| Widget | Network (host) | Reads |
+| --- | --- | --- |
+| Clock (analog and digital, zones) | none | none |
+| Calendar, Focus timer (Pomodoro and timer), Countdown, World clock, Sun and moon | none | none (sun and moon: the chosen place) |
+| Weather (7 days, hourly, animated scene; city search) | api.open-meteo.com, geocoding-api.open-meteo.com | the chosen place |
+| Location (place, local time, sun arc; opt-in "use my approximate location") | api.open-meteo.com; ipwho.is only after the person taps the button and confirms | the chosen place |
+| Search (engine picker), Quick links (folders), Notes, To-do, Shop search | none | none (own storage) |
+| Most visited | none | `top_sites` |
+| Bookmarks | none | `bookmarks` |
+| Downloads | none | `downloads` |
+| This PC (CPU, memory, disk, battery, uptime; every 2 s while visible) | none | `system_stats` |
+| Hacker News | hn.algolia.com | none |
+| News (RSS and Atom) | the feeds the person adds, public https only | `feeds` |
+| GitHub repo | api.github.com | none |
+| Exchange rates | api.frankfurter.dev | none |
+| Crypto | api.coinbase.com | none |
+| Electricity price (NO1 to NO5) | www.hvakosterstrommen.no | none |
+| Departures (Entur) | api.entur.io (the app adds the `ET-Client-Name` header) | none |
+| Picture of the day | api.nasa.gov, apod.nasa.gov (DEMO_KEY is rate limited and sometimes 503: the card shows an offline state and keeps the last picture) | none |
+| Price watch | the product pages the person adds, public https only | `price_watch` |
+| Recent shopping searches | none | `shop_history` |
+
+Templates in the editor: Hello, Big clock, Fetch JSON, Counter.
+
+### New permissions
+
+`top_sites`, `bookmarks`, `downloads`, `shop_history`, `system_stats`, `price_watch`, `feeds` (plus the older `host_fetch`,
+`storage`, `open_url`, `location`). A widget that has `host_fetch` and also a personal-data permission gets a red warning
+in the approval text. The shipped widgets are approved at add time with exactly the hosts in their manifest.
+
+### New bridge messages (page to app, closed list, strict schema)
+
+`widget_fetch` (now with an optional JSON `body` of at most 4000 characters: a POST, only to an approved host),
+`widget_image` (png, jpeg or webp only, sniffed, at most 4 MB, returned as a data address), `widget_place` (city search,
+needs `location`), `wdata` (`top_sites`, `bookmarks`, `downloads`, `shop_searches`, `system`: read only, capped, each needs
+its permission), `price_read`, `feed_read`. The page asks the app for each; the app checks the permission against its own
+record, never against the page's claim.
+
+### Price watch rules (host side, `ntp_glue.rs` and `ntp_read.rs`)
+
+The app fetches each product page at most every 6 hours (30 minutes when the person presses Check now), with a polite
+user agent, through the guarded fetch (https only, no private or loopback address at connect time, no cookies, 1 MB cap,
+10 s timeout). It reads `robots.txt` first and stops if it disallows the path. A 403 or 429 blocks that address for 24
+hours. The gate is saved in `new_tab_price.json`. FINN is refused (its terms forbid it). Amazon and Prisjakt are read only
+where robots.txt allows, and the card warns that they often refuse. The price comes from JSON-LD `Product` offers, then
+`og:price` and `product:price` meta tags, then an optional CSS selector (tag, class, id and attribute only). Only the parsed
+price, currency and title reach the widget. The history (at most 90 points) stays in the widget's own storage. A price
+that reaches the target, or falls 5 percent, shows a toast on the new tab. The widget says it reads public pages only.
+
+### Recent shopping searches
+
+The app asks the history database for the latest 600 visits (the same read the address bar uses) and `ntp_read.rs` picks out
+search pages of Amazon, Prisjakt, FINN, Komplett, Elkjop, Proshop, Power, Kjell, NetOnNet, Webhallen, eBay, AliExpress,
+CamelCamelCamel, PriceRunner, Geizhals, idealo and Google Shopping. Only the search words, the shop name, the host and a
+rebuilt https address go to the page. There is no network. The widget has a switch (off reads nothing) and a Clear button
+(it hides what is listed now with a time cut-off; it never deletes history).
 
 ## Examples
 
@@ -126,6 +182,8 @@ widget.every(600000, async () => {
 
 ## Not built
 
-Prisjakt or Amazon account import, FINN or Prisjakt scraping and any logged-in scraping (no public API; scraping would break
-terms and needs the person's cookies). Precise or IP location (a chosen place only). A generic proxy or eval bridge.
-A widget store. Widget network from inside the frame.
+Prisjakt or Amazon account import, FINN scraping and any logged-in scraping (no public API; scraping would break terms and
+needs the person's cookies). Precise location (a chosen place, or the opt-in approximate one, only). A generic proxy or
+eval bridge. A widget store. Widget network from inside the frame. From the research list, not built in N3: Wikipedia on this
+day, air quality and pollen, MET weather warnings, stocks (no stable free source), Keepa charts, earthquakes, tides and
+marine, now playing, link tiles for CamelCamelCamel and FINN (the Quick links widget can hold them).

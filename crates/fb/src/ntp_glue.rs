@@ -410,7 +410,12 @@ impl Ctl {
             }
             Req::WidgetImage { wid, url } => self.ntp_widget_image(tab, id, &wid, &url),
             Req::WidgetPlace { wid, q } => {
-                if self.ntp.widgets.get(&wid).is_some_and(|r| r.can("location")) {
+                if self
+                    .ntp
+                    .widgets
+                    .get(&wid)
+                    .is_some_and(|r| r.can("location"))
+                {
                     self.ntp_place_search(tab, id, &q);
                 } else {
                     self.ntp_refuse(tab, id, "That widget may not search places.");
@@ -677,13 +682,24 @@ impl Ctl {
                         "image/png"
                     } else if r.body.starts_with(&[0xFF, 0xD8, 0xFF]) {
                         "image/jpeg"
-                    } else if r.body.len() > 12 && &r.body[..4] == b"RIFF" && &r.body[8..12] == b"WEBP" {
+                    } else if r.body.len() > 12
+                        && &r.body[..4] == b"RIFF"
+                        && &r.body[8..12] == b"WEBP"
+                    {
                         "image/webp"
                     } else {
-                        return ntp_page::answer(id, false, json!({ "note": "That is not a picture." }));
+                        return ntp_page::answer(
+                            id,
+                            false,
+                            json!({ "note": "That is not a picture." }),
+                        );
                     };
                     let data = base64::engine::general_purpose::STANDARD.encode(&r.body);
-                    ntp_page::answer(id, true, json!({ "dataUrl": format!("data:{mime};base64,{data}") }))
+                    ntp_page::answer(
+                        id,
+                        true,
+                        json!({ "dataUrl": format!("data:{mime};base64,{data}") }),
+                    )
                 }
             }
         });
@@ -691,7 +707,12 @@ impl Ctl {
 
     /// One kind of the browser's own data for a widget that was given its permission. Read only; capped.
     fn ntp_data(&mut self, tab: &str, id: u64, wid: &str, what: Data) {
-        if !self.ntp.widgets.get(wid).is_some_and(|r| r.can(what.perm())) {
+        if !self
+            .ntp
+            .widgets
+            .get(wid)
+            .is_some_and(|r| r.can(what.perm()))
+        {
             return self.ntp_refuse(tab, id, "That widget may not look at this.");
         }
         let body = match what {
@@ -811,7 +832,12 @@ impl Ctl {
         selector: Option<String>,
         force: bool,
     ) {
-        if !self.ntp.widgets.get(wid).is_some_and(|r| r.can("price_watch")) {
+        if !self
+            .ntp
+            .widgets
+            .get(wid)
+            .is_some_and(|r| r.can("price_watch"))
+        {
             return self.ntp_refuse(tab, id, "That widget may not read prices.");
         }
         let target = match ntp_fetch::check_url_in(url, ntp_fetch::Scope::AnyPublic) {
@@ -829,7 +855,11 @@ impl Ctl {
         if let Some(s) = selector.as_deref()
             && ntp_read::parse_selector(s).is_none()
         {
-            return self.ntp_refuse(tab, id, "That selector is not one Flare reads (a tag, .class, #id, [attr=value]).");
+            return self.ntp_refuse(
+                tab,
+                id,
+                "That selector is not one Flare reads (a tag, .class, #id, [attr=value]).",
+            );
         }
         let now = now_secs();
         if let Err(w) = self.ntp.price_gate.check(&target.url, &host, force, now) {
@@ -1207,14 +1237,20 @@ fn price_work(id: u64, page: &str, host: &str, selector: Option<&str>, warn: &st
         Ok(r) if (200..300).contains(&r.status) => {
             let text = String::from_utf8_lossy(&r.body);
             if !ntp_read::robots_allows(&text, "FlareBrowser", &path) {
-                return fail("That shop's robots.txt asks programs not to read this page, so Flare does not.");
+                return fail(
+                    "That shop's robots.txt asks programs not to read this page, so Flare does not.",
+                );
             }
         }
         // a missing file allows (RFC 9309); a server error means the shop cannot say: leave it alone
-        Ok(r) if r.status >= 500 => return fail("That shop did not answer for robots.txt: try later."),
+        Ok(r) if r.status >= 500 => {
+            return fail("That shop did not answer for robots.txt: try later.");
+        }
         Ok(_) => {}
         // a robots file over the cap is a refusal to be read whole: do not guess
-        Err(ntp_fetch::Refused::TooBig) => return fail("That shop's robots.txt is too big to read."),
+        Err(ntp_fetch::Refused::TooBig) => {
+            return fail("That shop's robots.txt is too big to read.");
+        }
         Err(e) => return fail(&e.words()),
     }
     let ask = Ask {
@@ -1223,11 +1259,14 @@ fn price_work(id: u64, page: &str, host: &str, selector: Option<&str>, warn: &st
     };
     let r = match fetch_raw(page, Scope::AnyPublic, &ask) {
         Ok(r) => r,
-        Err(ntp_fetch::Refused::TooBig) => return fail("That page is too big to read (over 1 MB)."),
+        Err(ntp_fetch::Refused::TooBig) => {
+            return fail("That page is too big to read (over 1 MB).");
+        }
         Err(e) => return fail(&e.words()),
     };
     if matches!(r.status, 403 | 429) {
-        let mut v = fail("The shop refused (it may block programs). Flare will leave it alone for a day.");
+        let mut v =
+            fail("The shop refused (it may block programs). Flare will leave it alone for a day.");
         v["blocked"] = json!(true);
         return v;
     }

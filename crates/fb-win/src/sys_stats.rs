@@ -82,7 +82,8 @@ impl Sampler {
         let (mut free, mut total, mut free_all) = (0u64, 0u64, 0u64);
         let root: Vec<u16> = "C:\\\0".encode_utf16().collect();
         // SAFETY: a NUL ended path and three out numbers.
-        if unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut total, &mut free_all) } != 0 {
+        if unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut total, &mut free_all) } != 0
+        {
             s.disk_free = free;
             s.disk_total = total;
         }

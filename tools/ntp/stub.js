@@ -44,6 +44,16 @@
   var widgets = lsGet('stub-widgets', {});
   var wsrc = lsGet('stub-wsrc', {});
   var wstore = lsGet('stub-wstore', {});
+  // ?seed=price: three watched products with a history (the app's first check then moves them), so the card can be pictured
+  if (q.get('seed') === 'price') {
+    var DAYMS = 86400000, now0 = Date.now();
+    function hist(a, b, n) { var o = []; for (var i = 0; i < n; i++) o.push([now0 - (n - i) * DAYMS * 2, Math.round(a + (b - a) * (i / (n - 1)) + Math.sin(i * 1.7) * (a - b) * 0.08)]); return o; }
+    wstore.pricewatch = { items: JSON.stringify([
+      { id: 'p1', url: 'https://www.komplett.no/product/1234567', title: 'Logitech MX Master 3S wireless mouse', cur: 1090, ccy: 'NOK', added: { p: 1290, t: now0 - 40 * DAYMS }, hist: hist(1290, 1090, 14), target: 1100, sel: '', last: now0 - 7 * 3600000, err: '', warn: '', below: false },
+      { id: 'p2', url: 'https://www.amazon.de/dp/B0C1234567', title: 'Anker 737 Power Bank 24000mAh', cur: 119.99, ccy: 'EUR', added: { p: 109.99, t: now0 - 12 * DAYMS }, hist: hist(109.99, 119.99, 8), target: 90, sel: '', last: now0 - 7 * 3600000, err: '', warn: 'amazon', below: false },
+      { id: 'p3', url: 'https://www.prisjakt.no/product.php?p=555', title: 'LG UltraGear 27GP850 27 inch monitor', cur: 3190, ccy: 'NOK', added: { p: 3190, t: now0 - 3 * DAYMS }, hist: [[now0 - 3 * DAYMS, 3190]], target: 0, sel: '', last: now0 - 7 * 3600000, err: 'The shop asked us to stop. Trying again tomorrow.', warn: 'prisjakt', below: false }
+    ]) };
+  }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':00'; }
   function weather() {
@@ -125,7 +135,7 @@
     if (PRICES[key] && now - PRICES[key] < (m.force ? 30 * 60000 : 6 * 3600000)) return { ok: true, throttled: true, blocked: false, waitSecs: 3600 };
     PRICES[key] = now;
     var h = 0; for (var i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-    var price = 400 + (h % 4600) - ((h % 4600) % 10) + 9, warn = /amazon\./.test(u.hostname) ? 'amazon' : /prisjakt\./.test(u.hostname) ? 'prisjakt' : '';
+    var price = /1234567$/.test(u.pathname) ? (/amazon/.test(u.hostname) ? 99.99 : 899) : 400 + (h % 4600) - ((h % 4600) % 10) + 9, warn = /amazon\./.test(u.hostname) ? 'amazon' : /prisjakt\./.test(u.hostname) ? 'prisjakt' : '';
     return { ok: true, price: price, currency: /amazon\.de/.test(u.hostname) ? 'EUR' : 'NOK', title: 'Sample product from ' + u.hostname.replace(/^www\./, '') + ' ' + (h % 90 + 10), source: 'json-ld', warn: warn };
   }
   function feedAnswer(m) {

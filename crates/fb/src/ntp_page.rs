@@ -1148,9 +1148,16 @@ mod tests {
             panic!("a fetch")
         };
         assert_eq!(body.as_deref(), Some("{\"a\":1}"));
-        for bad in [json!("not json"), json!(5), json!("x".repeat(4001)), json!({"a":1})] {
+        for bad in [
+            json!("not json"),
+            json!(5),
+            json!("x".repeat(4001)),
+            json!({"a":1}),
+        ] {
             assert_eq!(
-                msg(json!({"id":9,"t":"widget_fetch","wid":"my-w","url":"https://a.com/x","body":bad})),
+                msg(
+                    json!({"id":9,"t":"widget_fetch","wid":"my-w","url":"https://a.com/x","body":bad})
+                ),
                 Err(Bad::Shape)
             );
         }
@@ -1188,10 +1195,14 @@ mod tests {
         };
         assert_eq!((selector.as_deref(), force), (Some("span.price"), true));
         assert_eq!(
-            msg(json!({"id":23,"t":"price_read","wid":"my-w","url":"https://a.com/p","selector":"x".repeat(121)})),
+            msg(
+                json!({"id":23,"t":"price_read","wid":"my-w","url":"https://a.com/p","selector":"x".repeat(121)})
+            ),
             Err(Bad::Shape)
         );
-        assert!(msg(json!({"id":24,"t":"feed_read","wid":"my-w","url":"https://a.com/rss"})).is_ok());
+        assert!(
+            msg(json!({"id":24,"t":"feed_read","wid":"my-w","url":"https://a.com/rss"})).is_ok()
+        );
         assert_eq!(
             msg(json!({"id":25,"t":"feed_read","wid":"my-w"})),
             Err(Bad::Shape)
