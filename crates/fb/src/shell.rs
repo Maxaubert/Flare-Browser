@@ -1903,16 +1903,18 @@ impl Shell {
     }
 
     /// A switch from `before` to `now` whose new view was just shown: noted for the window's slide when both pages
-    /// are live web pages with views, the new one loaded and quiet, and no Ctrl walk is under way.
+    /// are live web pages with views, the new one up (not failed), and no Ctrl walk is under way.
     fn note_switch(&mut self, before: Option<&str>, now: &str) {
         self.switch = None;
         let Some(b) = before else {
             return;
         };
+        // A page still loading moves too: the cover goes over whatever its view shows (the old rule waited for a
+        // quiet page, which most pages in use are not).
         let quiet = self
             .pages
             .get(now)
-            .is_some_and(|p| p.ready && p.loaded > 0 && !p.loading && p.failed.is_none());
+            .is_some_and(|p| p.ready && p.failed.is_none());
         if quiet
             && b != now
             && self.has_view(b)
@@ -5471,6 +5473,11 @@ impl Shell {
                     if probe_tab && url != START_PAGE {
                         self.maybe_open_popup();
                     }
+                    // A front page that finished loading gets its picture taken once it has painted (the tab
+                    // switch's slide wants a fresh one of the page left).
+                    if self.active() == Some(tab.as_str()) {
+                        self.thumbs.poke(Instant::now());
+                    }
                     // A front page that loaded (anew, or a woken one) is searched for the open bar's text.
                     if self.find.open
                         && !self.find.query.is_empty()
@@ -6489,17 +6496,77 @@ mod tests {
     }
 
     #[test]
-    fn no_switch_is_noted_into_a_tab_that_is_still_loading() {
+    fn a_switch_is_noted_into_a_tab_still_loading_but_not_into_a_failed_one() {
         let (mut s, _fake, seen) = three();
         loaded_all(&mut s);
-        // A tab still loading its page: instant.
+        // A tab still loading its page moves too (it used to be instant: most pages in use are loading).
         s.pages.get_mut("t2").expect("page").loading = true;
         s.pick("t2");
-        assert!(s.take_switch().is_none());
-        s.pages.get_mut("t2").expect("page").loading = false;
-        s.pick("t1");
         drain(&mut s, &seen);
         assert!(s.take_switch().is_some());
+        // A page that failed shows its error at once.
+        s.pages.get_mut("t1").expect("page").failed = Some("gone".into());
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert!(s.take_switch().is_none());
+    }
+
+    #[test]
+    fn an_ordinary_switch_has_no_picture_of_the_page_left_so_the_stand_in_must_carry_it() {
+        // Why Max never saw the slide: the picture of the tab left is made only while the tab is in front (every
+        // few seconds) or as it is left (it arrives after the switch). Two tabs that were just opened and are
+        // switched between at once have none: the old rule then made the switch instant.
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        s.pick("t2");
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some(("t3".to_string(), "t2".to_string())));
+        assert!(
+            s.mid_picture("t3", Instant::now()).is_none(),
+            "no picture yet: the slide must not depend on one"
+        );
+    }
+
+    #[test]
+    fn a_page_that_finished_loading_gets_its_picture_taken_soon_in_front_of_the_interval() {
+        let (mut s, fake, _seen) = three();
+        let front = s.active().expect("front").to_string();
+        let t0 = Instant::now();
+        // The first tick takes one (the interval had not started); the next, a second later, does not.
+        s.tick(t0);
+        let n = |f: &FakeWeb| {
+            f.calls()
+                .iter()
+                .filter(|c| matches!(c, Call::Capture(..)))
+                .count()
+        };
+        let first = n(&fake);
+        s.tick(t0 + Duration::from_secs(1));
+        assert_eq!(n(&fake), first);
+        // A load that ends pokes it: a tick a settle later asks again (the first ask must be answered or it waits).
+        assert!(first > 0, "the first tick took one");
+        // Its answer comes (nothing in it), so a new ask may go.
+        let token = fake
+            .calls()
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Call::Capture(t, token) if *t == front => Some(*token),
+                _ => None,
+            })
+            .expect("a capture of the front tab");
+        s.on_event(WebEvent::Still {
+            tab: front.clone(),
+            token,
+            png: None,
+        });
+        let asked = n(&fake);
+        s.on_event(loaded_in(&front, "https://example.com/"));
+        s.tick(t0 + Duration::from_secs(1) + crate::thumbs::SETTLE + Duration::from_millis(10));
+        assert!(
+            n(&fake) > asked,
+            "a load end took a picture inside the interval"
+        );
     }
 
     // ---- the still drawn before the view hides (PR 15) ----
