@@ -86,9 +86,89 @@
       keys: function () { return send('storage.keys').then(function (r) { return r.keys; }); }
     };
     W.fetch = function (url, opts) {
-      return send('fetch', { url: url }).then(function (r) {
+      var p = { url: url };
+      if (opts && opts.body !== undefined) p.body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
+      return send('fetch', p).then(function (r) {
         return { ok: true, status: r.status, contentType: r.ctype, text: r.text, json: function () { return JSON.parse(r.text); } };
       });
+    };
+    /* A picture from an approved host, as a data: address you can put in an <img>. */
+    W.fetchImage = function (url) { return send('fetch.image', { url: url }).then(function (r) { return r.dataUrl; }); };
+    W.searchPlace = function (q) { return send('place.search', { q: q }).then(function (r) { return r.places || []; }); };
+    W.data = {
+      topSites: function () { return send('data.top_sites').then(function (r) { return r.tiles || []; }); },
+      bookmarks: function () { return send('data.bookmarks').then(function (r) { return r.items || []; }); },
+      downloads: function () { return send('data.downloads').then(function (r) { return r.items || []; }); },
+      shopSearches: function () { return send('data.shop_searches'); },
+      system: function () { return send('data.system'); }
+    };
+    W.price = { read: function (url, o) { return send('price.read', { url: url, selector: o && o.selector, force: !!(o && o.force) }); } };
+    W.feed = { read: function (url) { return send('feed.read', { url: url }); } };
+    W.toast = function (text) { return send('toast', { text: String(text).slice(0, 140) }); };
+    /* Runs loader; on success keeps the answer, on failure gives the last kept one (stale: true). Needs storage. */
+    W.cached = function (key, loader) {
+      var k = 'cache.' + key;
+      return Promise.resolve().then(loader).then(function (data) {
+        var at = Date.now();
+        W.storage.set(k, { t: at, d: data }).catch(function () { /* no storage: no cache */ });
+        return { data: data, stale: false, at: at };
+      }, function (err) {
+        return W.storage.get(k, null).then(function (c) {
+          if (c && c.d !== undefined) return { data: c.d, stale: true, at: c.t, error: err };
+          throw err;
+        }, function () { throw err; });
+      });
+    };
+    /* Small helpers every shipped widget uses: loading, empty, error and offline states, a sparkline, times. */
+    var ICONS = {
+      cloud: '<path d="M7 18a4 4 0 01-.4-8A5.5 5.5 0 0117 8.5 4.6 4.6 0 0117 18z"/>',
+      warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+      off: '<path d="M3 3l18 18M8.5 8.6A7 7 0 005 13.5M2 9a15 15 0 015-3.5M12 19.5h.01M9 16.2a4.5 4.5 0 016 0"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+      link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0011 18.7l1-1"/>',
+      search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
+      star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+      down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+      tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/>'
+    };
+    W.ui = {
+      icon: function (name, size) { return '<svg class="w-ic" width="' + (size || 22) + '" height="' + (size || 22) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.cloud) + '</svg>'; },
+      /* kind: empty | error | offline | loading */
+      state: function (el, kind, title, hint, action) {
+        el.innerHTML = '';
+        var box = document.createElement('div'); box.className = 'w-state w-fade ' + kind;
+        if (kind === 'loading') {
+          box.innerHTML = '<div class="w-skel" style="width:46%"></div><div class="w-skel" style="width:78%"></div><div class="w-skel" style="width:62%"></div>';
+        } else {
+          var ic = document.createElement('div'); ic.className = 'w-state-ic'; ic.innerHTML = W.ui.icon(kind === 'error' ? 'warn' : kind === 'offline' ? 'off' : 'cloud', 26);
+          var t = document.createElement('b'); t.textContent = title || '';
+          var h = document.createElement('span'); h.textContent = hint || '';
+          box.appendChild(ic); box.appendChild(t); if (hint) box.appendChild(h);
+          if (action) { var b = document.createElement('button'); b.className = 'w-btn ghost'; b.textContent = action.label; b.addEventListener('click', action.run); box.appendChild(b); }
+        }
+        el.appendChild(box);
+      },
+      ago: function (ms) {
+        var s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+        if (s < 60) return 'just now';
+        if (s < 3600) return Math.round(s / 60) + ' min ago';
+        if (s < 86400) return Math.round(s / 3600) + ' h ago';
+        return Math.round(s / 86400) + ' d ago';
+      },
+      /* A line for the foot of a widget showing old data: "Offline - showing data from 14:05" */
+      stale: function (at) { return 'Offline: showing data from ' + new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); },
+      /* values -> svg path text for a sparkline in a w x h box; returns {line, area, last:{x,y}} */
+      spark: function (vals, w, h, pad) {
+        pad = pad == null ? 3 : pad;
+        if (!vals || vals.length < 2) return null;
+        var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), span = hi - lo || 1;
+        var pts = vals.map(function (v, i) { return [pad + i / (vals.length - 1) * (w - 2 * pad), pad + (1 - (v - lo) / span) * (h - 2 * pad)]; });
+        var line = pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join('');
+        return { line: line, area: line + 'L' + pts[pts.length - 1][0].toFixed(1) + ' ' + h + 'L' + pts[0][0].toFixed(1) + ' ' + h + 'Z', last: { x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] } };
+      },
+      host: function (u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } },
+      el: function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
     };
     W.openUrl = function (url) { return send('open_url', { url: url }); };
     W.resize = function (px) { return send('resize', { h: px }); };
@@ -113,6 +193,7 @@
     'body{padding:16px;height:100vh;user-select:none}',
     'a{color:var(--t-accent-ink,#f6a25b);text-decoration:none;cursor:pointer}a:hover{text-decoration:underline}',
     'button{font:inherit;color:inherit}',
+    'body{--t-dim:color-mix(in srgb,var(--t-text,#dedacf) 74%,var(--t-ground-solid,#171717))}::placeholder{color:var(--t-dim);opacity:.85}',
     'input,textarea,select{font:inherit;color:var(--t-text,#dedacf);background:var(--t-field,rgba(255,255,255,.06));border:1px solid var(--t-line,rgba(255,255,255,.1));border-radius:10px;padding:7px 10px;outline:0;user-select:text}',
     'input:focus,textarea:focus,select:focus{border-color:var(--t-accent,#fe8f34)}',
     'button.w-btn,.w-btn{height:32px;padding:0 14px;border-radius:16px;border:0;background:var(--t-accent,#fe8f34);color:var(--t-on-accent,#1d1306);font-weight:600;cursor:pointer;transition:transform .5s var(--spring)}',
@@ -126,7 +207,14 @@
     '.w-list{list-style:none;margin:0;padding:0}.w-list li{padding:7px 0;border-top:1px solid var(--t-divider,rgba(255,255,255,.07))}.w-list li:first-child{border-top:0}',
     '.w-scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--t-hover-hi,rgba(255,255,255,.2)) transparent}',
     '.w-ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-    '.w-fade{animation:wf .6s var(--spring) both}@keyframes wf{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}'
+    '.w-fade{animation:wf .6s var(--spring) both}@keyframes wf{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}',
+    '.w-state{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:10px}.w-state b{font:600 15px var(--font-display)}.w-state span{font-size:12px;color:var(--t-dim,#929089);max-width:30ch}.w-state-ic{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;color:var(--t-accent-ink,#f6a25b);background:var(--t-hover,rgba(255,255,255,.08));margin-bottom:4px}.w-state.error .w-state-ic{color:var(--t-danger,#f0a39a)}',
+    '.w-state.loading{align-items:stretch;justify-content:flex-start;gap:10px;padding:2px 0}',
+    '.w-skel{height:14px;border-radius:7px;background:linear-gradient(100deg,var(--t-hover,rgba(255,255,255,.07)) 30%,var(--t-hover-hi,rgba(255,255,255,.16)) 50%,var(--t-hover,rgba(255,255,255,.07)) 70%) 0 0/300% 100%;animation:wsk 1.4s linear infinite}@keyframes wsk{to{background-position:-300% 0}}',
+    '.w-ic{flex:none}.w-foot{font-size:11px;color:var(--t-dim,#929089);margin-top:auto;padding-top:6px;display:flex;justify-content:space-between;gap:8px}.w-foot a{color:inherit;opacity:.85}',
+    '.w-pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:10px;font-size:11px;font-weight:600;background:var(--t-hover,rgba(255,255,255,.08))}',
+    '.w-up{color:#ff8a7a}.w-down{color:#5fd39a}',
+    '@media (prefers-reduced-motion:reduce){.w-fade,.w-skel{animation:none!important}}'
   ].join('\n');
 
   function kebab(s) { return s.replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); }); }
@@ -172,6 +260,11 @@
     this.bucket = new M.Bucket(60, 120);
     this.fetchBucket = new M.Bucket(0.5, 6);
     this.openBucket = new M.Bucket(0.3, 2);
+    this.dataBucket = new M.Bucket(1, 6);
+    this.priceBucket = new M.Bucket(0.2, 4);
+    this.feedBucket = new M.Bucket(0.3, 4);
+    this.placeBucket = new M.Bucket(0.5, 3);
+    this.toastBucket = new M.Bucket(0.1, 2);
     this.store = null;
     this.dead = false;
     this.size = { w: 0, h: 0 };
@@ -240,8 +333,32 @@
       case 'storage.remove': this.ensureStore().then(function (c) { delete c[p.key]; self.deps.storageDel(self.wid, p.key); self.reply(id, true, {}); }); break;
       case 'fetch':
         if (!this.fetchBucket.take(performance.now())) { this.reply(id, false, null, 'too many requests: wait a little'); break; }
-        this.deps.fetch(this.wid, p.url).then(function (r) { self.reply(id, true, { status: r.status, ctype: r.ctype, text: r.text }); }, function (e) { self.reply(id, false, null, e && e.message ? e.message : 'the request failed'); });
+        this.deps.fetch(this.wid, p.url, p.body).then(function (r) { self.reply(id, true, { status: r.status, ctype: r.ctype, text: r.text }); }, function (e) { self.reply(id, false, null, e && e.message ? e.message : 'the request failed'); });
         break;
+      case 'fetch.image':
+        if (!this.fetchBucket.take(performance.now())) { this.reply(id, false, null, 'too many requests: wait a little'); break; }
+        this.deps.image(this.wid, p.url).then(function (r) { self.reply(id, true, { dataUrl: r }); }, function (e) { self.reply(id, false, null, e && e.message ? e.message : 'the picture failed'); });
+        break;
+      case 'place.search':
+        if (!this.placeBucket.take(performance.now())) { this.reply(id, false, null, 'too many searches: wait a little'); break; }
+        this.deps.placeSearch(this.wid, p.q).then(function (r) { self.reply(id, true, { places: r }); }, function (e) { self.reply(id, false, null, e && e.message ? e.message : 'the search failed'); });
+        break;
+      case 'data.top_sites': case 'data.bookmarks': case 'data.downloads': case 'data.shop_searches': case 'data.system':
+        if (!this.dataBucket.take(performance.now())) { this.reply(id, false, null, 'too many requests: wait a little'); break; }
+        this.deps.data(this.wid, v.m.slice(5)).then(function (r) { self.reply(id, true, r); }, function (e) { self.reply(id, false, null, e && e.message ? e.message : 'no data'); });
+        break;
+      case 'price.read':
+        if (!this.priceBucket.take(performance.now())) { this.reply(id, false, null, 'too many price reads: wait a little'); break; }
+        this.deps.priceRead(this.wid, p).then(function (r) { self.reply(id, true, r); }, function (e) { self.reply(id, false, null, e && e.message ? e.message : 'the price could not be read'); });
+        break;
+      case 'feed.read':
+        if (!this.feedBucket.take(performance.now())) { this.reply(id, false, null, 'too many feed reads: wait a little'); break; }
+        this.deps.feedRead(this.wid, p.url).then(function (r) { self.reply(id, true, r); }, function (e) { self.reply(id, false, null, e && e.message ? e.message : 'the feed could not be read'); });
+        break;
+      case 'toast':
+        if (!this.toastBucket.take(performance.now())) { this.reply(id, false, null, 'too many notices'); break; }
+        if (this.deps.toast) this.deps.toast(this.rec.manifest.name, p.text);
+        this.reply(id, true, {}); break;
       default: this.reply(id, false, null, 'unknown method');
     }
   };

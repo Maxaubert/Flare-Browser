@@ -27,7 +27,7 @@ pub const MEDIA_DIR: &str = "media";
 pub const PREFS_FILE: &str = "newtab-page.json";
 
 /// The files of the page, as they are in the exe.
-pub const ASSETS: [(&str, &str); 10] = [
+pub const ASSETS: [(&str, &str); 14] = [
     ("index.html", include_str!("../ntp/index.html")),
     ("ntp.css", include_str!("../ntp/ntp.css")),
     ("core.js", include_str!("../ntp/core.js")),
@@ -38,6 +38,10 @@ pub const ASSETS: [(&str, &str); 10] = [
     ("widgets.js", include_str!("../ntp/widgets.js")),
     ("builtin.js", include_str!("../ntp/builtin.js")),
     ("studio.js", include_str!("../ntp/studio.js")),
+    ("bw_time.js", include_str!("../ntp/bw_time.js")),
+    ("bw_web.js", include_str!("../ntp/bw_web.js")),
+    ("bw_local.js", include_str!("../ntp/bw_local.js")),
+    ("bw_shop.js", include_str!("../ntp/bw_shop.js")),
 ];
 
 /// `url` is the page: the address itself, with at most a query or a fragment (never another path).
@@ -1243,7 +1247,7 @@ mod tests {
 
     #[test]
     fn the_files_are_in_the_exe_and_written_once() {
-        assert_eq!(ASSETS.len(), 10);
+        assert_eq!(ASSETS.len(), 14);
         for (name, text) in ASSETS {
             assert!(!text.is_empty(), "{name}");
             assert!(!text.contains('\u{2014}'), "{name}");

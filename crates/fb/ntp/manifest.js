@@ -3,7 +3,9 @@
 (function (root) {
   'use strict';
 
-  var PERMS = ['storage', 'open_url', 'host_fetch', 'location'];
+  var PERMS = ['storage', 'open_url', 'host_fetch', 'location', 'top_sites', 'bookmarks', 'downloads', 'shop_history', 'system_stats', 'price_watch', 'feeds'];
+  /* The permissions that let a widget see something of the person's own browsing. With host_fetch they are a high risk. */
+  var PERSONAL = ['location', 'top_sites', 'bookmarks', 'downloads', 'shop_history'];
   var OPTION_TYPES = ['text', 'number', 'toggle', 'select', 'color'];
   var ID_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
   var KEY_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -103,10 +105,19 @@
   function describePermissions(m) {
     var out = [];
     var p = m.permissions || [];
-    if (p.indexOf('host_fetch') >= 0) out.push({ perm: 'host_fetch', text: 'Read data from ' + (m.hosts || []).join(', ') + ' (through the browser, which keeps your cookies and address out of it).', risk: 'net' });
-    if (p.indexOf('storage') >= 0) out.push({ perm: 'storage', text: 'Keep up to 256 KB of its own data on this PC.', risk: 'low' });
-    if (p.indexOf('open_url') >= 0) out.push({ perm: 'open_url', text: 'Open web addresses in a new tab when you click.', risk: 'low' });
-    if (p.indexOf('location') >= 0) out.push({ perm: 'location', text: 'Read the place you chose for the weather (a city name and rough position).', risk: 'med' });
+    function has(x) { return p.indexOf(x) >= 0; }
+    if (has('host_fetch')) out.push({ perm: 'host_fetch', text: 'Read data from ' + (m.hosts || []).join(', ') + ' (through the browser, which keeps your cookies and address out of it).', risk: 'net' });
+    if (has('storage')) out.push({ perm: 'storage', text: 'Keep up to 256 KB of its own data on this PC.', risk: 'low' });
+    if (has('open_url')) out.push({ perm: 'open_url', text: 'Open web addresses in a new tab when you click.', risk: 'low' });
+    if (has('location')) out.push({ perm: 'location', text: 'Read the place you chose for the weather (a city name and rough position), and search city names.', risk: 'med' });
+    if (has('top_sites')) out.push({ perm: 'top_sites', text: 'See the sites you visit most (names and addresses).', risk: 'med' });
+    if (has('bookmarks')) out.push({ perm: 'bookmarks', text: 'See your bookmarks (names and addresses).', risk: 'med' });
+    if (has('downloads')) out.push({ perm: 'downloads', text: 'See your latest downloads (file names, sizes and the site they came from, never the folder).', risk: 'med' });
+    if (has('shop_history')) out.push({ perm: 'shop_history', text: 'Look through your history for searches you made in shops, and see only the search words and the shop.', risk: 'med' });
+    if (has('system_stats')) out.push({ perm: 'system_stats', text: 'Read processor load, memory, disk space, battery and uptime of this PC.', risk: 'low' });
+    if (has('price_watch')) out.push({ perm: 'price_watch', text: 'Read the public pages of products you add, at most every 6 hours each, to find their price. No login, no cookies.', risk: 'net' });
+    if (has('feeds')) out.push({ perm: 'feeds', text: 'Read the news feeds you add (any public https address you type in).', risk: 'net' });
+    if (has('host_fetch') && PERSONAL.some(has)) out.push({ perm: 'combo', text: 'Warning: it can see personal browsing data and can also send data to the sites above.', risk: 'high' });
     if (!out.length) out.push({ perm: 'none', text: 'Nothing: it cannot reach the network, your files or your history.', risk: 'none' });
     return out;
   }
@@ -148,8 +159,36 @@
       var h = httpsHost(p.url);
       if (!h) return null;
       if (!hostAllowed(h, ctx.hosts)) return null;
-      return { url: p.url };
+      var out = { url: p.url };
+      if (p.body !== undefined && p.body !== null) {
+        if (typeof p.body !== 'string' || !p.body.length || p.body.length > 4000) return null;
+        try { JSON.parse(p.body); } catch (e) { return null; }
+        out.body = p.body;
+      }
+      return out;
     } },
+    'fetch.image': { need: 'host_fetch', check: function (p, ctx) {
+      var h = httpsHost(p.url);
+      return h && hostAllowed(h, ctx.hosts) ? { url: p.url } : null;
+    } },
+    'place.search': { need: 'location', check: function (p) { return typeof p.q === 'string' && p.q.trim().length >= 2 && p.q.length <= 60 && !CTRL.test(p.q) ? { q: p.q.trim() } : null; } },
+    'data.top_sites': { need: 'top_sites', check: function () { return {}; } },
+    'data.bookmarks': { need: 'bookmarks', check: function () { return {}; } },
+    'data.downloads': { need: 'downloads', check: function () { return {}; } },
+    'data.shop_searches': { need: 'shop_history', check: function () { return {}; } },
+    'data.system': { need: 'system_stats', check: function () { return {}; } },
+    'price.read': { need: 'price_watch', check: function (p) {
+      var h = httpsHost(p.url);
+      if (!h) return null;
+      var out = { url: p.url, force: p.force === true };
+      if (p.selector !== undefined && p.selector !== null && p.selector !== '') {
+        if (typeof p.selector !== 'string' || p.selector.length > 120 || CTRL.test(p.selector)) return null;
+        out.selector = p.selector;
+      }
+      return out;
+    } },
+    'feed.read': { need: 'feeds', check: function (p) { return httpsHost(p.url) ? { url: p.url } : null; } },
+    'toast': { need: null, check: function (p) { return typeof p.text === 'string' && p.text.length >= 1 && p.text.length <= 140 && !CTRL.test(p.text) ? { text: p.text } : null; } },
     'open_url': { need: 'open_url', check: function (p) { return /^https?:\/\/[^\s]{1,1990}$/i.test(p.url) ? { url: p.url } : null; } },
     'resize': { need: null, check: function (p) { return typeof p.h === 'number' && isFinite(p.h) && p.h >= 20 && p.h <= 3000 ? { h: Math.round(p.h) } : null; } },
     'log': { need: null, check: function (p) { return ['log', 'info', 'warn', 'error'].indexOf(p.level) >= 0 && typeof p.text === 'string' ? { level: p.level, text: p.text.slice(0, 2000) } : null; } }
@@ -229,7 +268,7 @@
   };
 
   var api = {
-    PERMS: PERMS, OPTION_TYPES: OPTION_TYPES, METHOD_NAMES: METHOD_NAMES, MESSAGE_MAX: MESSAGE_MAX,
+    PERMS: PERMS, PERSONAL: PERSONAL, OPTION_TYPES: OPTION_TYPES, METHOD_NAMES: METHOD_NAMES, MESSAGE_MAX: MESSAGE_MAX,
     hostPatternOk: hostPatternOk, hostAllowed: hostAllowed, httpsHost: httpsHost, validateManifest: validateManifest, describePermissions: describePermissions,
     parseWidgetFile: parseWidgetFile, optionDefaults: optionDefaults, mergeOptions: mergeOptions, validateCall: validateCall, Bucket: Bucket, KEY_RE: KEY_RE, ID_RE: ID_RE
   };
