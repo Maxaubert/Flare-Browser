@@ -4878,6 +4878,7 @@ fn wire_settings(app: &AppWindow) {
         let url = u.to_string();
         with_ctl(move |c| c.newtab_hide_tile(&url, k));
     });
+    app.on_newtab_reorder_tile(|a, b| with_ctl(move |c| c.newtab_reorder_tile(a, b)));
     app.on_newtab_add_tile(|a| {
         let text = a.to_string();
         with_ctl(move |c| c.newtab_add_tile(&text));
