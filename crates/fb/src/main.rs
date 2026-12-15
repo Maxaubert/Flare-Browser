@@ -33,6 +33,7 @@ mod helper;
 mod helper_cli;
 mod helper_host;
 mod library;
+mod look;
 mod omni_window;
 mod page_look;
 mod png_image;
@@ -3691,6 +3692,7 @@ fn run(
     // Windows' "Animation effects" off: every motion in the window is 0 ms (never under --e2e, which waits on the
     // motions it checks).
     app.global::<Motion>().set_reduce(!e2e && animations_off());
+    look::start(&app);
     let placed = place_window(&app, profile, e2e);
     wire_winit_events(&app, placed.clone().filter(|w| !w.maximised), e2e);
     app.show()

@@ -143,7 +143,7 @@ component TitleButton inherits Rectangle {
         viewbox-height: 24;
         commands: root.commands;
         fill: transparent;
-        stroke: ta.has-hover ? (root.danger ? #ffffff : Theme.text) : Theme.icon;
+        stroke: ta.has-hover ? (root.danger ? Theme.on-strong : Theme.text) : Theme.icon;
         stroke-width: root.stroke-units * root.icon-size / 24;
         stroke-line-cap: round;
         stroke-line-join: round;

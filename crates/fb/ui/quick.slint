@@ -378,13 +378,13 @@ export component QuickBar inherits Rectangle {
                     width: 18px;
                     height: 18px;
                     border-radius: 5px;
-                    background: #c2bfb5;
+                    background: Theme.text-soft;
                     Text {
                         text: root.agent-letter;
                         font-family: Theme.font-ui;
                         font-size: 11px;
                         font-weight: 700;
-                        color: #171717;
+                        color: Theme.ground;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -480,7 +480,7 @@ export component QuickBar inherits Rectangle {
                         font-family: Theme.font-ui;
                         font-size: 15px;
                         color: Theme.text;
-                        selection-background-color: #7a6cff66;
+                        selection-background-color: Theme.violet-sel;
                         single-line: false;
                         wrap: word-wrap;
                         accessible-role: text-input;
@@ -516,9 +516,9 @@ export component QuickBar inherits Rectangle {
                 width: root.chip-w;
                 height: 28px;
                 border-radius: 14px;
-                background: root.model-changed ? #7a6cff1f : root.menu == 2 || chip-ta.has-hover ? Theme.hover-hi : #ffffff0a;
+                background: root.model-changed ? Theme.violet-wash-hi : root.menu == 2 || chip-ta.has-hover ? Theme.hover-hi : Theme.wash-0a;
                 border-width: 1px;
-                border-color: root.model-changed ? #7a6cff99 : #ffffff12;
+                border-color: root.model-changed ? Theme.violet-edge-hi : Theme.wash-12;
                 accessible-role: button;
                 accessible-label: "Model: " + root.model-name + " (Ctrl+M)";
                 accessible-action-default => { root.open-menu(2, false); }
@@ -579,7 +579,7 @@ export component QuickBar inherits Rectangle {
                     viewbox-height: 24;
                     commands: "M12 19V5M6 11l6-6 6 6";
                     fill: transparent;
-                    stroke: send.on ? #ffffff : Theme.dim;
+                    stroke: send.on ? Theme.on-strong : Theme.dim;
                     stroke-width: 2.2 * 16px / 24;
                     stroke-line-cap: round;
                     stroke-line-join: round;
@@ -611,10 +611,10 @@ export component QuickBar inherits Rectangle {
         border-radius: 6px;
         background: Theme.side-flat;
         border-width: 1px;
-        border-color: #ffffff12;
+        border-color: Theme.wash-12;
         drop-shadow-blur: 18px;
         drop-shadow-offset-y: 6px;
-        drop-shadow-color: #00000080;
+        drop-shadow-color: Theme.shadow-card;
         opacity: 0;
         states [
             on when agent-ta.has-hover && root.menu == 0 && root.open && !root.sent: {
@@ -644,7 +644,7 @@ export component QuickBar inherits Rectangle {
                 height: 16px;
                 width: key-cap.preferred-width + 8px;
                 border-radius: 4px;
-                background: #ffffff12;
+                background: Theme.wash-12;
                 key-cap := Text {
                     text: "Alt+A";
                     font-family: Theme.font-mono;
@@ -668,10 +668,10 @@ export component QuickBar inherits Rectangle {
         border-radius: 10px;
         background: Theme.side-flat;
         border-width: 1px;
-        border-color: #dedacf1a;
+        border-color: Theme.edge-text;
         drop-shadow-blur: 30px;
         drop-shadow-offset-y: 12px;
-        drop-shadow-color: #00000099;
+        drop-shadow-color: Theme.shadow-pop;
         accessible-role: list;
         accessible-label: root.menu == 1 ? "Agent" : "Model";
         // Clicks on the menu stay on it.
@@ -689,7 +689,7 @@ export component QuickBar inherits Rectangle {
                 border-radius: 6px;
                 background: i == root.hi ? Theme.hover-hi : row-ta.has-hover ? Theme.hover : transparent;
                 border-width: root.kb && i == root.hi ? 1px : 0px;
-                border-color: #7a6cff8c;
+                border-color: Theme.violet-edge-mid;
                 accessible-role: list-item;
                 accessible-label: row.name;
                 accessible-checked: row.on;
@@ -738,12 +738,12 @@ export component QuickBar inherits Rectangle {
         width: min(note-row.preferred-width, root.width - 8px);
         height: 22px;
         border-radius: 11px;
-        background: #1b1b1af0;
+        background: Theme.popup-ground;
         border-width: 1px;
-        border-color: #ffffff10;
+        border-color: Theme.wash-10;
         drop-shadow-blur: 18px;
         drop-shadow-offset-y: 6px;
-        drop-shadow-color: #00000059;
+        drop-shadow-color: Theme.shadow-soft;
         // Clicks on the line stay on it.
         TouchArea { }
         note-row := HorizontalLayout {
@@ -807,7 +807,7 @@ export component QuickBar inherits Rectangle {
         font-family: Theme.font-ui;
         font-size: 12.5px;
         font-weight: 600;
-        color: #b9a8ff;
+        color: Theme.link;
         horizontal-alignment: center;
         opacity: root.said < 0.25 ? root.said / 0.25 : root.said < 0.75 ? 1 : (1 - root.said) / 0.25;
     }

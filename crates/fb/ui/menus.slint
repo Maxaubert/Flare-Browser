@@ -73,7 +73,7 @@ export component TabMenu inherits Rectangle {
         border-color: Theme.divider;
         drop-shadow-offset-y: 6px;
         drop-shadow-blur: 18px;
-        drop-shadow-color: #0000008c;
+        drop-shadow-color: Theme.shadow-menu;
         // A press on the panel itself (between rows) keeps the menu open.
         TouchArea { }
         lay := VerticalLayout {
@@ -162,7 +162,7 @@ export component ListMenu inherits Rectangle {
         border-color: Theme.divider;
         drop-shadow-offset-y: 6px;
         drop-shadow-blur: 18px;
-        drop-shadow-color: #0000008c;
+        drop-shadow-color: Theme.shadow-menu;
         TouchArea { }
         rows := Flickable {
             x: 0px;

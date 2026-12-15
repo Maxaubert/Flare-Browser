@@ -171,29 +171,6 @@ impl DlPop {
     }
 }
 
-fn copy_theme(app: &crate::AppWindow, w: &DownloadsPopup) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
-}
-
 fn wire(w: &DownloadsPopup) {
     let control = |control: fb_web::DownloadControl| {
         move |id: slint::SharedString| {
@@ -349,7 +326,7 @@ impl Ctl {
         wire(&w);
         w.set_rows(slint::ModelRc::from(self.dpop.model.clone()));
         if let Some(app) = self.app.upgrade() {
-            copy_theme(&app, &w);
+            crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the downloads popup could not be made ahead: {e}");
@@ -449,7 +426,7 @@ impl Ctl {
         }
         let moves = !app.global::<crate::Motion>().get_reduce();
         if let Some(w) = self.dpop.window.as_ref() {
-            copy_theme(&app, w);
+            crate::look::join(w, &app);
         }
         self.dpop.timer.stop();
         self.dpop.mode = mode;
