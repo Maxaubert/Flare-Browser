@@ -1,0 +1,35 @@
+# Window look (look plan P4)
+
+Date: 2026-12-15. Setting `window_look` in `settings.json` (Settings, General, Appearance, "Window look"). A missing or
+broken value is `classic`. Code: `crates/fb-theme/src/look.rs` (`WindowLook`), `crates/fb/src/window_look.rs`,
+`ui/app.slint` (`window-look`).
+
+| Value | What it is |
+|---|---|
+| Classic | The arrangement before P4: sidebar full height, the row beside it, the page edge to edge. Default. |
+| Inset | The picks: flat window buttons 15.1A, inset rounded page card 15.5E, centered address pill that widens on focus 15.6A, nav at the far left of a row across the window 17E. |
+| Quiet Pro | Page 5E: the Inset row, the page edge to edge, hairlines (row foot, sidebar edge). |
+
+Any look but Classic also gets: the front tab row tinted with the page's colour (9.1E), the hover card with site and ads
+blocked (9.8A, a tooltip with three lines), and the sidebar foot as an icon bar (9.16B: Settings, History, Downloads with
+a progress ring, Collapse) whose icons grow near the pointer (9.16D; a `Path` drawn at another size, no element scale).
+Collapsed, the four are a column of icons. 9.4E-mru (closing the front tab returns to the tab used last) is for every look.
+
+## How it works
+
+- The top row is placed by hand (`top-row` in `app.slint`), not by a layout: beside the sidebar (Classic) or across
+  the window with the sidebar under it (17E). A spacer in each column keeps its room.
+- The pill is centered over the page when the room on both sides of the page's middle allows 240 px; else it fills the
+  gap between the nav and the tools. Small window: Forward folds first, then pinned tools (`fwd-fits`, `max-pinned`).
+  Forward shows only while the page can go forward.
+- The page card is the `page` rectangle less 6 px at the right and bottom, radius 8 px. The page's view is a child
+  window with no clip of its own: `WebBackend::set_page_corners` gives every page view a window region (the way the
+  toolbar popup's view has one). The host finds a page view's own window like an overlay's: the new child window after
+  the controller was made, the one with the view's box. Only asked while a card look is on. A docked terminal makes
+  the page square again (its boxes are Rust's).
+- `layout_test.rs` is the unit form of `layout-small`'s top row and sidebar checks, for each look at four sizes.
+
+## Not built (see the PR)
+
+5A Calm Mica, 5B Liquid Glass (P7), 5C Warm Paper, 5D Night Studio's beam, 15.5A to 15.5D window borders, 15.7D floating
+card, 9.14C tab-switch slide, memory in the hover card. The real page corners were not seen on screen (headless only).

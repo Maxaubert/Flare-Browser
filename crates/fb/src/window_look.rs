@@ -1,4 +1,4 @@
-//! The window's arrangement (look plan P4): Classic, Flare (the picks: flat window buttons, an inset rounded page
+//! The window's arrangement (look plan P4): Classic, Inset,: flat window buttons, an inset rounded page
 //! card, the address as a centered pill, Back, Forward and Reload at the far left of a row across the window) or Quiet
 //! Pro (the same row, the page edge to edge, 1 px lines).
 //!
@@ -115,6 +115,6 @@ mod tests {
         assert_eq!(from_json(&json!("pink")), WindowLook::Classic);
         assert_eq!(from_json(&json!(2)), WindowLook::Classic);
         assert_eq!(from_json(&Value::Null), WindowLook::Classic);
-        assert_eq!(from_json(&json!("flare")), WindowLook::Flare);
+        assert_eq!(from_json(&json!("inset")), WindowLook::Inset);
     }
 }

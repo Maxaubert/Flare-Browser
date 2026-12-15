@@ -52,9 +52,9 @@ mod quick_tone;
 mod quick_window;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
-mod look_demo;
 #[cfg(test)]
 mod layout_test;
+mod look_demo;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
@@ -75,10 +75,10 @@ mod term_mouse;
 mod term_prefs;
 mod term_ready;
 mod theme_glue;
-mod window_look;
 mod tip_window;
 mod toolbar;
 mod toolbar_glue;
+mod window_look;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -2166,7 +2166,11 @@ impl Ctl {
         };
         // The page's own colour (9.1E) and the hover card's lines (9.8A): the title, the site, the ads blocked.
         let host = page_look::host_of(&r.url);
-        let key = if host.is_empty() { r.title.as_str() } else { host.as_str() };
+        let key = if host.is_empty() {
+            r.title.as_str()
+        } else {
+            host.as_str()
+        };
         let (tr, tg, tb) = page_look::mark_colour(key);
         let detail = if r.app_page.is_some() {
             String::new()

@@ -5599,12 +5599,12 @@ mod tests {
         assert_eq!(s.active(), Some("t1"));
         s.toggle_downloads();
         assert_ne!(s.app_tab(AppPage::Downloads), Some(dl.as_str()));
-        // The opener closed in between: the list's own rule (the right neighbour).
+        // The opener closed in between: the tab used last before it (pick 9.4E-mru), here t3, not the right neighbour.
         let dl = s.app_tab(AppPage::Downloads).unwrap().to_string();
         s.close_tab("t1");
         s.pick(&dl);
         s.close_downloads();
-        assert_eq!(s.active(), Some("t2"));
+        assert_eq!(s.active(), Some("t3"));
         // A close of a page that is not open does nothing.
         assert!(s.close_history().is_empty());
     }
@@ -8189,9 +8189,10 @@ mod tests {
         // Only the new tab has a view: the restored front tab sleeps until it is picked.
         assert_eq!(opens(&fake), ["t3"]);
         assert!(s.is_asleep("t1"));
+        // Closing it returns to the tab used last before it (pick 9.4E-mru): the restored front tab, t1.
         s.close_tab("t3");
-        assert_eq!(s.active(), Some("t2"));
-        assert_eq!(opens(&fake), ["t3", "t2"]);
+        assert_eq!(s.active(), Some("t1"));
+        assert_eq!(opens(&fake), ["t3", "t1"]);
     }
 
     #[test]

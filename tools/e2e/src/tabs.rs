@@ -146,7 +146,7 @@ pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("Ctrl+2 to t2", WAIT, |s| {
         active(s) == "t2" && views_follow_front(s)
     })?;
-    // The close button of the second row (t2, in front): its right neighbour takes the front.
+    // The close button of the second row (t2, in front): the tab used last before it (t3, also its right neighbour) takes the front.
     run.cmd(json!({"do": "close", "index": 1}))?;
     let s = run.wait_for("t2 closed", WAIT, |s| {
         ids(s) == ["t1", "t3"] && active(s) == "t3" && views_follow_front(s)

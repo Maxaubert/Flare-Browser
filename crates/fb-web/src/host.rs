@@ -1758,7 +1758,11 @@ impl WebHost {
                 visible,
                 background: slot.is_page() && !visible,
                 zoom: 1.0,
-                corners: if slot.is_page() { self.page_corners } else { 0.0 },
+                corners: if slot.is_page() {
+                    self.page_corners
+                } else {
+                    0.0
+                },
                 region: None,
                 window: None,
                 before: Vec::new(),

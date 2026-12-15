@@ -16,7 +16,14 @@ impl slint::platform::Platform for Headless {
 
 const SLACK: f32 = 1.5;
 
-fn window(look: i32, w: u32, h: u32, collapsed: bool, pinned: usize, can_forward: bool) -> crate::AppWindow {
+fn window(
+    look: i32,
+    w: u32,
+    h: u32,
+    collapsed: bool,
+    pinned: usize,
+    can_forward: bool,
+) -> crate::AppWindow {
     let _ = slint::platform::set_platform(Box::new(Headless));
     let app = crate::AppWindow::new().expect("the window");
     app.set_window_look(look);
@@ -86,7 +93,10 @@ fn check_top_row(app: &crate::AppWindow, name: &str) {
         field_w >= 0.0 && field_x + field_w <= end + SLACK,
         "{name}: the field ({field_x}, {field_w} wide) ends left of the tools or the window buttons ({end})"
     );
-    assert!(field_w >= 110.0, "{name}: the address field is {field_w} wide, at least 110");
+    assert!(
+        field_w >= 110.0,
+        "{name}: the address field is {field_w} wide, at least 110"
+    );
 }
 
 /// The e2e's `check_sidebar`: the tab list keeps at least half of what it shares with the bookmarks.
@@ -103,7 +113,12 @@ fn check_sidebar(app: &crate::AppWindow, name: &str, h: f32) {
 /// The page area is inside the window and not empty.
 fn check_page(app: &crate::AppWindow, name: &str, w: f32, h: f32) {
     let f = app.get_layout_facts();
-    assert!(f.page_w > 100.0 && f.page_h > 100.0, "{name}: the page is {} x {}", f.page_w, f.page_h);
+    assert!(
+        f.page_w > 100.0 && f.page_h > 100.0,
+        "{name}: the page is {} x {}",
+        f.page_w,
+        f.page_h
+    );
     assert!(
         f.page_x + f.page_w <= w + SLACK && f.page_y + f.page_h <= h + SLACK,
         "{name}: the page ({}, {}, {} x {}) is inside the window",
@@ -112,7 +127,11 @@ fn check_page(app: &crate::AppWindow, name: &str, w: f32, h: f32) {
         f.page_w,
         f.page_h
     );
-    assert!(f.page_y >= 35.0, "{name}: the page starts under the row ({})", f.page_y);
+    assert!(
+        f.page_y >= 35.0,
+        "{name}: the page starts under the row ({})",
+        f.page_y
+    );
 }
 
 #[test]
@@ -121,14 +140,26 @@ fn every_look_lays_out_at_every_size() {
         for (lw, lh) in [(560u32, 400u32), (560, 720), (900, 400), (900, 640)] {
             for collapsed in [false, true] {
                 for (pinned, fwd) in [(3, false), (3, true), (0, true)] {
-                    let name = format!("look {look} {lw}x{lh} collapsed {collapsed} pinned {pinned} fwd {fwd}");
+                    let name = format!(
+                        "look {look} {lw}x{lh} collapsed {collapsed} pinned {pinned} fwd {fwd}"
+                    );
                     let app = window(look, lw, lh, collapsed, pinned, fwd);
                     if std::env::var("FB_LAYOUT_PRINT").is_ok() {
                         let f = app.get_layout_facts();
                         println!(
                             "{name}: side {} field {}+{} tools {}..{} in_side {} buttons {} page {},{} {}x{} list {}",
-                            f.side_right, f.field_x, f.field_w, f.tools_x, f.tools_right, f.tools_in_side, f.buttons_x,
-                            f.page_x, f.page_y, f.page_w, f.page_h, f.tab_list_h
+                            f.side_right,
+                            f.field_x,
+                            f.field_w,
+                            f.tools_x,
+                            f.tools_right,
+                            f.tools_in_side,
+                            f.buttons_x,
+                            f.page_x,
+                            f.page_y,
+                            f.page_w,
+                            f.page_h,
+                            f.tab_list_h
                         );
                     }
                     check_top_row(&app, &name);

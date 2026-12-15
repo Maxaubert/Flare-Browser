@@ -224,19 +224,19 @@ pub enum WindowLook {
     Classic,
     /// The picks: flat window buttons (15.1A), an inset rounded page card (15.5E), the address as a centered pill
     /// that widens on a click (15.6A), Back, Forward and Reload at the far left of a row across the window (17E).
-    Flare,
-    /// Page 5E, Quiet Pro: the same row as Flare, the page edge to edge, and 1 px lines in place of the card.
+    Inset,
+    /// Page 5E, Quiet Pro: the same row as Inset, the page edge to edge, and 1 px lines in place of the card.
     Quiet,
 }
 
 impl WindowLook {
     /// In the order of the Settings control.
-    pub const ALL: [WindowLook; 3] = [WindowLook::Classic, WindowLook::Flare, WindowLook::Quiet];
+    pub const ALL: [WindowLook; 3] = [WindowLook::Classic, WindowLook::Inset, WindowLook::Quiet];
 
     pub fn word(self) -> &'static str {
         match self {
             WindowLook::Classic => "classic",
-            WindowLook::Flare => "flare",
+            WindowLook::Inset => "inset",
             WindowLook::Quiet => "quiet",
         }
     }
@@ -263,12 +263,16 @@ impl WindowLook {
 
     /// The page is a rounded card inset from the window's frame (15.5E).
     pub fn card(self) -> bool {
-        self == WindowLook::Flare
+        self == WindowLook::Inset
     }
 
     /// The radius of the page card's corners, logical px (0: square).
     pub fn card_radius(self) -> f64 {
-        if self.card() { 8.0 } else { 0.0 }
+        if self.card() {
+            8.0
+        } else {
+            0.0
+        }
     }
 }
 
@@ -318,9 +322,13 @@ mod tests {
         }
         assert_eq!(WindowLook::from_word("sparkly"), None);
         assert_eq!(WindowLook::from_index(-1), None);
-        assert!(!WindowLook::Classic.row_across() && WindowLook::Flare.row_across() && WindowLook::Quiet.row_across());
-        assert!(WindowLook::Flare.card() && !WindowLook::Quiet.card());
-        assert!(WindowLook::Flare.card_radius() > 0.0 && WindowLook::Quiet.card_radius() == 0.0);
+        assert!(
+            !WindowLook::Classic.row_across()
+                && WindowLook::Inset.row_across()
+                && WindowLook::Quiet.row_across()
+        );
+        assert!(WindowLook::Inset.card() && !WindowLook::Quiet.card());
+        assert!(WindowLook::Inset.card_radius() > 0.0 && WindowLook::Quiet.card_radius() == 0.0);
     }
 
     #[test]
