@@ -1,0 +1,384 @@
+<section class="frag" id="frag-search" data-title="Search and address bar">
+<style>
+@keyframes fs-fl{from{background:rgba(254,143,52,.5)}to{background:rgba(254,143,52,0)}}
+#frag-search{--fl:cubic-bezier(0,0,0,1);.fs-d{position:relative;width:270px;height:164px;overflow:hidden;border-radius:8px;background:#121211;font:11px/1.3 "Segoe UI",system-ui,sans-serif;color:var(--text);user-select:none}
+.fs-d svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.fs-rp{position:absolute;right:5px;bottom:5px;z-index:9;border:0;border-radius:5px;background:#33322f;color:var(--dim);font:inherit;font-size:10px;padding:3px 7px;cursor:pointer}
+.fs-rp:hover{color:var(--text)}
+.fs-w{position:absolute;inset:0;background:#1c1b1a}
+.fs-tb{height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;background:#242322;border-bottom:1px solid var(--line);color:var(--dim)}
+.fs-ad{flex:1;height:20px;border-radius:6px;background:#2f2e2c;display:flex;align-items:center;gap:5px;padding:0 7px;color:#cfcbc0;white-space:nowrap;overflow:hidden;position:relative;cursor:text}
+.fs-ld{position:absolute;left:0;bottom:0;height:2px;background:var(--accent);width:0;opacity:0}
+.fs-pg{padding:9px 12px}
+.fs-pg i{display:block;height:6px;border-radius:3px;background:#2c2b29;margin:7px 0;width:80%}
+.fs-pg i.s{width:55%}
+.fs-pg .fs-hero{height:44px;width:100%;border-radius:6px;background:linear-gradient(120deg,#3b6ea8,#a0517a 60%,#d9893a)}
+.fs-ov{position:absolute;inset:0;z-index:3}
+.fs-bd{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.fs-om{position:absolute;left:0;right:0;top:22px;margin:auto;width:86%;background:#2b2a28;border-radius:9px;border:1px solid #fff1;overflow:hidden;z-index:2}
+.fs-solo .fs-om{top:8px;width:92%}
+.fs-omf{height:28px;display:flex;align-items:center;gap:6px;padding:0 9px;color:var(--dim);position:relative}
+.fs-ls{padding:3px 4px 5px;border-top:1px solid var(--line);position:relative}
+.fs-r{display:flex;align-items:center;gap:6px;height:21px;padding:0 6px;border-radius:5px;white-space:nowrap;overflow:hidden;position:relative;z-index:1}
+.fs-r:hover,.fs-r.on{background:rgba(255,255,255,.07)}
+.fs-fv{width:13px;height:13px;border-radius:3px;font-size:8px;font-weight:700;color:#fff;display:inline-grid;place-items:center;flex:none}
+.fs-t{overflow:hidden;text-overflow:ellipsis;flex:none;max-width:55%}
+.fs-u{color:var(--dim);overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.fs-k{color:var(--dim);font-size:9.5px;flex:none}
+.fs-m{background:none;color:var(--accent);font-weight:600;border-radius:2px}
+.fs-fl .fs-m{animation:fs-fl .15s ease-out}
+.fs-in{background:none;border:0;outline:0;color:var(--text);font:inherit;flex:1;min-width:0;padding:0;caret-color:var(--accent)}
+.fs-in::placeholder{color:var(--dim)}
+.fs-cap{font-size:9px;border:1px solid rgba(255,255,255,.14);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--dim);flex:none}
+.fs-airy .fs-r{height:34px}
+.fs-airy .fs-tx{display:flex;flex-direction:column;min-width:0;flex:1}
+.fs-airy .fs-u{flex:none}
+.fs-airy .fs-t{max-width:none}
+.fs-thumb{width:34px;height:22px;border-radius:4px;background:linear-gradient(135deg,#30485f,#5f3046);border:1px solid #fff2;flex:none}
+.fs-chip .fs-r{height:25px}
+.fs-kc{width:18px;height:18px;border-radius:6px;display:inline-grid;place-items:center;font-size:9px;font-weight:700;flex:none}
+.fs-card{margin:3px 2px 4px;padding:6px 9px;border-radius:7px;background:#34332f;display:flex;align-items:baseline;gap:8px}
+.fs-card b{font-size:18px;font-weight:600;color:var(--text)}
+.fs-hl{position:absolute;left:4px;right:4px;top:3px;height:21px;border-radius:5px;background:rgba(254,143,52,.16);z-index:0}
+.fs-slA .fs-hl{transition:top .12s cubic-bezier(.2,0,0,1)}
+.fs-sel .fs-r:hover,.fs-sel .fs-r.on{background:none}
+.fs-slB .fs-r{transition:background .15s}
+.fs-slB .fs-r.on{background:rgba(254,143,52,.16);transition:none}
+.fs-slB .fs-r::before{content:"";position:absolute;left:0;top:50%;width:3px;height:0;border-radius:2px;background:var(--accent);transform:translateY(-50%);transition:height .15s}
+.fs-slB .fs-r.on::before{height:60%}
+.fs-chips{display:flex;gap:3px;padding:4px 8px 5px;position:relative;border-top:1px solid var(--line)}
+.fs-chips button{position:relative;z-index:1;border:0;background:none;color:var(--dim);font:inherit;font-size:10px;padding:3px 8px;border-radius:10px;cursor:pointer}
+.fs-chips button.on{color:#1a1209}
+.fs-pill{position:absolute;top:4px;height:19px;border-radius:10px;background:var(--accent);transition:left .15s var(--fl),width .15s var(--fl)}
+.fs-eng{width:16px;height:16px;border-radius:4px;display:inline-grid;place-items:center;font-size:9px;font-weight:700;color:#fff;flex:none;cursor:pointer;overflow:hidden}
+.fs-menu{position:absolute;left:6px;top:30px;background:#33322f;border:1px solid #fff2;border-radius:7px;padding:3px;z-index:5}
+.fs-menu div{display:flex;gap:6px;align-items:center;padding:3px 8px 3px 4px;border-radius:4px;cursor:pointer}
+.fs-menu div:hover{background:#fff1}
+.fs-oneoff{display:flex;gap:5px;align-items:center;padding:4px 9px 6px;border-top:1px solid var(--line);color:var(--dim);font-size:10px}
+.fs-oneoff .fs-eng{transition:transform .12s;opacity:.75}
+.fs-oneoff .fs-eng:hover{transform:translateY(-1px);opacity:1}
+.fs-oneoff .fs-eng.on{opacity:1;outline:1.5px solid var(--accent);outline-offset:1px}
+.fs-tbar{position:absolute;left:8px;right:8px;top:40px;height:30px;display:flex;align-items:center;gap:6px;padding:0 6px;background:#242322;border-radius:8px;color:var(--dim)}
+.fs-fld{flex:1;height:22px;border-radius:6px;background:#2f2e2c;display:flex;align-items:center;gap:5px;padding:0 7px;position:relative;min-width:0}
+.fs-ring{position:absolute;inset:-4px;border:1.5px solid var(--accent);border-radius:9px;opacity:0;pointer-events:none}
+.fs-tools{display:flex;gap:6px;overflow:hidden;max-width:60px;transition:max-width .15s var(--fl)}
+.fs-wide .fs-tools{max-width:0}
+.fs-wide .fs-fld{outline:1px solid var(--accent);outline-offset:-1px}
+.fs-wash{position:absolute;top:4px;height:14px;background:var(--accent);border-radius:2px;opacity:0;pointer-events:none}
+.fs-ringf .fs-fld.f{background:#35302a}
+.fs-lkc{display:inline-flex;align-items:center;gap:3px;padding:1px 5px;margin-left:-4px;border-radius:5px;background:rgba(255,255,255,.07);cursor:pointer;color:#8fd18f}
+.fs-panel{position:absolute;left:10px;top:33px;width:190px;background:#2e2d2a;border:1px solid #fff2;border-radius:9px;padding:8px 10px;z-index:4}
+.fs-panel p{margin:0 0 5px;color:var(--dim)}
+.fs-panel b{color:var(--text)}
+.fs-tg{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+.fs-tg i{width:22px;height:12px;border-radius:6px;background:var(--accent);position:relative}
+.fs-tg i::after{content:"";position:absolute;right:2px;top:2px;width:8px;height:8px;border-radius:50%;background:#1a1209}
+.fs-ghost{position:absolute;background:#2e2d2a;border:1px solid #fff2;z-index:5;pointer-events:none}
+.fs-find{display:flex;align-items:center;gap:5px;height:28px;padding:0 8px;background:#242322;border-bottom:1px solid var(--line);color:var(--dim)}
+.fs-ff{flex:1;height:20px;border-radius:5px;background:#2f2e2c;display:flex;align-items:center;gap:5px;padding:0 6px;color:var(--text)}
+.fs-cnt{margin-left:auto;color:var(--dim);display:inline-flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums}
+.fs-num{display:inline-flex;height:14px;line-height:14px;overflow:hidden;position:relative;color:var(--text);min-width:7px}
+.fs-dig{display:inline-block;height:14px;overflow:hidden;width:6.5px}
+.fs-strip{display:flex;flex-direction:column;transition:transform .15s cubic-bezier(.2,0,0,1)}
+.fs-strip span{height:14px}
+.fs-nb{width:18px;height:18px;border-radius:4px;display:inline-grid;place-items:center;cursor:pointer}
+.fs-nb:hover{background:#fff1;color:var(--text)}
+.fs-txt{background:#f4f1ea;color:#2a2925;padding:8px 11px;font-size:11px;line-height:1.6;height:100%}
+.fs-lt{background:#f4f1ea}
+.fs-txt .fs-x{background:#ffe066;border-radius:2px}
+.fs-txt .fs-x.cur{background:#ff9632}
+.fs-gh{font-size:9px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;padding:4px 6px 1px}
+.fs-pal .fs-r{height:19px}
+.fs-split{display:flex;border-top:1px solid var(--line);height:108px}
+.fs-split .fs-ls{border:0;flex:1.15;min-width:0}
+.fs-prev{flex:1;border-left:1px solid var(--line);padding:8px;color:var(--dim);font-size:10px}
+.fs-prev b{display:block;color:var(--text);font-size:11px;margin-bottom:4px}
+.fs-blur{position:absolute;inset:0;filter:blur(5px);opacity:0}
+.fs-vig{background:radial-gradient(ellipse 70% 55% at 50% 30%,rgba(0,0,0,0) 30%,rgba(0,0,0,.7))}
+@media (prefers-reduced-motion:reduce){& *{transition:none!important;animation:none!important}}}
+</style>
+<h2>Search and address bar</h2>
+<p class="lede">Ctrl+L bar, address field, find, commands. Click a demo or Replay.</p>
+
+
+
+<div class="dec" data-decision="search.match" data-title="How the typed match shows in the rows">
+<p class="why">Shows why a row is there. Type in the demos.</p>
+<div class="opts">
+<div class="opt" data-option="7.2B"><div class="demo fs-d" data-d="match:sub"></div><div class="meta"><b>7.2B</b> The match turns accent and flashes per key <span class="badge">REAL</span> <i>feels like Chrome's bold match, with a spark</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.2C"><div class="demo fs-d" data-d="match:fuzzy"></div><div class="meta"><b>7.2C</b> Fuzzy: each matched letter marked <span class="badge">REAL</span> <i>feels like VS Code quick open</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="search.rows" data-title="The look of a suggestion row">
+<p class="why">The list is most of what you see in the bar.</p>
+<div class="opts">
+<div class="opt" data-option="7.3A"><div class="demo fs-d" data-d="rows:dense"></div><div class="meta"><b>7.3A</b> Dense, one line per row <span class="badge">REAL</span> <i>feels like Firefox, Vivaldi</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.3B"><div class="demo fs-d" data-d="rows:airy"></div><div class="meta"><b>7.3B</b> Airy, two lines, tab picture <span class="badge">RUST</span> <i>feels like Arc, Safari</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.3C"><div class="demo fs-d" data-d="rows:chip"></div><div class="meta"><b>7.3C</b> Tinted chip per kind <span class="badge">REAL</span> <i>feels like Raycast, iOS Settings</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.3E"><div class="demo fs-d" data-d="rows:card"></div><div class="meta"><b>7.3E</b> Answers as a big card on top <span class="badge">REAL</span> <i>feels like Spotlight, Edge answers</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="search.select" data-title="How the highlight moves with the arrow keys">
+<p class="why">Felt on every arrow press. Hover the rows too.</p>
+<div class="opts">
+<div class="opt" data-option="7.4A"><div class="demo fs-d" data-d="sel:A"></div><div class="meta"><b>7.4A</b> One highlight slides <span class="badge">REAL</span> <i>feels like iPadOS pointer, Arc sidebar</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.4B"><div class="demo fs-d" data-d="sel:B"></div><div class="meta"><b>7.4B</b> Rows fade, accent bar grows <span class="badge">REAL</span> <i>feels like Windows 11 nav lists</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.4C"><div class="demo fs-d" data-d="sel:C"></div><div class="meta"><b>7.4C</b> Magnetic, leans to the pointer <span class="badge">RUST</span> <i>feels like tvOS focus</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="search.engine" data-title="Where you switch the search engine">
+<p class="why">One place owns this. Click a chip (or Tab), the icon, or the foot row. "g + Space" works with any.</p>
+<div class="opts">
+<div class="opt" data-option="7.5A"><div class="demo fs-d" data-d="eng:chips"></div><div class="meta"><b>7.5A</b> Engine chips under the field, Tab cycles <span class="badge">REAL</span> <i>feels like Edge search scopes</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.5D"><div class="demo fs-d" data-d="eng:picker"></div><div class="meta"><b>7.5D</b> The field's icon is a picker <span class="badge">REAL</span> <i>feels like Vivaldi</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.5E"><div class="demo fs-d" data-d="eng:oneoff"></div><div class="meta"><b>7.5E</b> "This time, search with" foot row <span class="badge">REAL</span> <i>feels like Firefox one-off buttons</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="search.enter" data-title="What you see when you press Enter">
+<p class="why">The hand-off from the bar to the page.</p>
+<div class="opts">
+<div class="opt" data-option="7.6A"><div class="demo fs-d" data-d="enter:collapse"></div><div class="meta"><b>7.6A</b> Bar shrinks back into the field <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Android, in reverse</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.6B"><div class="demo fs-d" data-d="enter:fade"></div><div class="meta"><b>7.6B</b> Bar fades, load line trickles <span class="badge">REAL</span> <i>feels like Chrome, GitHub load bars</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.6D"><div class="demo fs-d" data-d="enter:swap"></div><div class="meta"><b>7.6D</b> Old address rolls up, new rolls in <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like an airport board</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="search.focus" data-title="How the toolbar address field shows focus">
+<p class="why">Click the field in each demo.</p>
+<div class="opts">
+<div class="opt" data-option="7.2A"><div class="demo fs-d" data-d="focus:ring"></div><div class="meta"><b>7.2A</b> Accent ring settles onto the field <span class="badge">REAL</span> <i>feels like the macOS focus ring</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.8A"><div class="demo fs-d" data-d="focus:wide"></div><div class="meta"><b>7.8A</b> Field widens over the tool buttons <span class="badge">REAL</span> <i>feels like Safari compact tabs</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.8B"><div class="demo fs-d" data-d="focus:pulse"></div><div class="meta"><b>7.8B</b> Select all, one bright pulse <span class="badge">REAL</span> <i>feels like a game confirm flash</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="search.lock" data-title="How the site panel opens from the lock">
+<p class="why">Site info and permissions. Click the lock.</p>
+<div class="opts">
+<div class="opt" data-option="7.8D"><div class="demo fs-d" data-d="lock:morph"></div><div class="meta"><b>7.8D</b> Lock chip grows into the panel <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Arc site controls</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.8D-plain"><div class="demo fs-d" data-d="lock:plain"></div><div class="meta"><b>Plain</b> Panel drops 4 px and fades in <span class="badge">REAL</span> <i>feels like Chrome page info</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="search.findcount" data-title="How the find count changes (3 of 12)">
+<p class="why">Every Enter in Ctrl+F. Click the arrows; 9 to 10 is the edge case.</p>
+<div class="opts">
+<div class="opt" data-option="7.10B"><div class="demo fs-d" data-d="find:odo"></div><div class="meta"><b>7.10B</b> Digits roll like an odometer <span class="badge">REAL</span> <i>feels like a car odometer</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.10C"><div class="demo fs-d" data-d="find:swap"></div><div class="meta"><b>7.10C</b> Number slides with the direction <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like iOS steppers</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.10-plain"><div class="demo fs-d" data-d="find:plain"></div><div class="meta"><b>Plain</b> The number just changes <span class="badge">REAL</span> <i>feels like Chrome, Edge</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="search.palette" data-title="Command palette layout (Ctrl+Shift+P)">
+<p class="why">How the list of commands is laid out. Hover a row.</p>
+<div class="opts">
+<div class="opt" data-option="7.12A"><div class="demo fs-d" data-d="pal:A"></div><div class="meta"><b>7.12A</b> Groups with keycaps <span class="badge">REAL</span> <i>feels like VS Code, Raycast</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="7.12C"><div class="demo fs-d" data-d="pal:C"></div><div class="meta"><b>7.12C</b> List plus a preview pane <span class="badge">REAL</span> <i>feels like Raycast, Alfred</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+
+
+<div class="inc"><h3>Included, untick what you do not want</h3>
+<label><input type="checkbox" checked data-include="search.a"> Calculator row (12*24+7 = 295) <small>(from 7.3)</small></label>
+<label><input type="checkbox" checked data-include="search.b"> Unit conversion row <small>(from 7.3)</small></label>
+<label><input type="checkbox" checked data-include="search.c"> Weather row (web source: privacy choice) <small>(from 7.3)</small></label>
+<label><input type="checkbox" checked data-include="search.d"> Time row <small>(from 7.3)</small></label>
+<label><input type="checkbox" checked data-include="search.e"> AI row ("? question") <small>(from 7.3)</small></label>
+<label><input type="checkbox" checked data-include="search.f"> "Switch to tab" rows <small>(from 7.3)</small></label>
+<label><input type="checkbox" checked data-include="search.g"> Keycap hints on the selected row <small>(from 7.3D)</small></label>
+<label><input type="checkbox" checked data-include="search.h"> Grey inline completion, Tab accepts <small>(from 7.2D)</small></label>
+<label><input type="checkbox" checked data-include="search.i"> Typing dots while web suggestions load <small>(from 7.2E)</small></label>
+<label><input type="checkbox" checked data-include="search.j"> Soft fade at long list ends <small>(from 7.4D)</small></label>
+<label><input type="checkbox" checked data-include="search.k"> "g" + Space searches Google <small>(from 7.5C)</small></label>
+<label><input type="checkbox" checked data-include="search.l0"> Nothing found: still a search row and a "go to" guess <small>(from 7.7A)</small></label>
+<label><input type="checkbox" checked data-include="search.l"> "Did you mean" a site you know <small>(from 7.7C)</small></label>
+<label><input type="checkbox" checked data-include="search.m"> First run: four tips in the bar <small>(from 7.7D)</small></label>
+<label><input type="checkbox" checked data-include="search.n"> Offline banner, web rows paused <small>(from 7.7E)</small></label>
+<label><input type="checkbox" checked data-include="search.o"> URL in parts: domain bold, https hidden <small>(from 7.8C)</small></label>
+<label><input type="checkbox" checked data-include="search.p"> Paste and go card <small>(from 7.8E)</small></label>
+<label><input type="checkbox" checked data-include="search.q"> Copy address: icon turns to a check <small>(from 7.8F)</small></label>
+<label><input type="checkbox" checked data-include="search.r"> Security and page-kind states <small>(from 7.8G)</small></label>
+<label><input type="checkbox" checked data-include="search.s"> Swipe a past search away <small>(from 7.9A)</small></label>
+<label><input type="checkbox" checked data-include="search.t"> Pinned searches as chips <small>(from 7.9B)</small></label>
+<label><input type="checkbox" checked data-include="search.u"> Clear all, Undo with a 5 s ring <small>(from 7.9C)</small></label>
+<label><input type="checkbox" checked data-include="search.v"> Find row slides open (200 ms, needs OK &gt;150 ms) <small>(from 7.10A)</small></label>
+<label><input type="checkbox" checked data-include="search.w"> Find, no match: shake and red edge (Rust, 400 ms) <small>(from 7.10D)</small></label>
+<label><input type="checkbox" checked data-include="search.x"> Drag a link onto the field (Rust) <small>(from 7.11A)</small></label>
+<label><input type="checkbox" checked data-include="search.y"> Drag text: search preview (Rust) <small>(from 7.11B)</small></label>
+<label><input type="checkbox" checked data-include="search.z"> Type "&gt;" in the bar to run commands <small>(from 7.12B)</small></label>
+</div>
+
+<script>(()=>{try{
+var R=document.getElementById('frag-search');if(!R)return;
+var RM=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+var EO='cubic-bezier(.16,1,.3,1)',FL='cubic-bezier(0,0,0,1)';
+function an(el,kf,o){if(!el||!el.animate)return null;o=Object.assign({easing:FL,fill:'backwards'},o);if(RM){o.duration=1;o.delay=0;}return el.animate(kf,o);}
+function stop(el){if(el&&el.getAnimations)el.getAnimations({subtree:true}).forEach((a)=>{a.cancel();});}
+function ins(e,h){e.insertAdjacentHTML('beforeend',h);}function on(e,t,f){e.addEventListener(t,f);}
+function E(h){var t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstElementChild;}
+function $(s,r){return r.querySelector(s);}function $$(s,r){return Array.prototype.slice.call(r.querySelectorAll(s));}
+function esc(s){return String(s).replace(/[&<>"]/g,(c)=>{return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function Tm(){var a=[];return{set:(f,d)=>{a.push(setTimeout(f,RM?Math.min(d,20):d));},int:(f,d)=>{var i=setInterval(f,d);a.push(i);return i;},clear:()=>{a.forEach((x)=>{clearTimeout(x);clearInterval(x);});a.length=0;}};}
+var P={search:'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-4.2-4.2',lock:'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z',lockO:'M7 11V8a5 5 0 0 1 9.6-2M5 11h14v9H5z',up:'M6 15l6-6 6 6',down:'M6 9l6 6 6-6',x:'M6 6l12 12M18 6L6 18',back:'M15 5l-7 7 7 7',rel:'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2',star:'M12 4l2.5 5.5 5.5.5-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z',dots:'M5 12h.01M12 12h.01M19 12h.01'};
+function ic(n){return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+P[n]+'"/></svg>';}
+var D=[{t:'GitHub: Flare-Browser',u:'github.com/Maxaubert/Flare-Browser',c:'#6e7681',l:'G',k:'tab'},{t:'Slint docs: Animations',u:'slint.dev/docs/animations',c:'#2379f4',l:'S',k:'bm'},{t:'Hacker News',u:'news.ycombinator.com',c:'#e8590c',l:'Y',k:'hist'},{t:'Rust async book',u:'rust-lang.github.io/async-book',c:'#ce422b',l:'R',k:'hist'},{t:'Wikipedia: Aurora',u:'en.wikipedia.org/wiki/Aurora',c:'#777',l:'W',k:'hist'},{t:'Slint on GitHub',u:'github.com/slint-ui/slint',c:'#2379f4',l:'S',k:'bm'},{t:'Northern lights tonight',u:'Search Google',c:'#4285f4',l:'G',k:'sug'}];
+var KN={tab:['Switch to tab','#5aa9ff'],bm:['Bookmark','#f5c542'],hist:['History','#9a9890'],sug:['Search','#4285f4'],calc:['Answer','#5fd08a']};
+function fav(r){return '<span class="fs-fv" style="background:'+r.c+'">'+r.l+'</span>';}
+function row(r,h){return '<div class="fs-r">'+fav(r)+'<span class="fs-t">'+(h?h(r.t):esc(r.t))+'</span><span class="fs-u">'+(h?h(r.u):esc(r.u))+'</span></div>';}
+function bar(inner,list,cls){return '<div class="fs-om '+(cls||'')+'"><div class="fs-omf">'+inner+'</div>'+(list==null?'':'<div class="fs-ls">'+list+'</div>')+'</div>';}
+function win(addr,page){return E('<div class="fs-w"><div class="fs-tb">'+ic('back')+ic('rel')+'<div class="fs-ad">'+ic('lock')+'<span class="fs-at">'+esc(addr||'github.com/Maxaubert/Flare-Browser')+'</span><i class="fs-ld"></i></div>'+ic('star')+'</div><div class="fs-pg">'+(page||'<i class="fs-hero"></i><i></i><i class="s"></i><i></i>')+'</div></div>');}
+function replay(el,f,label){var b=E('<button class="fs-rp">'+(label||'Replay')+'</button>');on(b,'click',(e)=>{e.stopPropagation();f();});el.appendChild(b);}
+function rel(r,o){return {left:(r.left-o.left)+'px',top:(r.top-o.top)+'px',width:r.width+'px',height:r.height+'px'};}
+function trickle(ld,T){T.clear();ld.style.transition='none';ld.style.width='0%';ld.style.opacity=1;void ld.offsetWidth;ld.style.transition='width .3s ease-out,opacity .3s';ld.style.width='15%';var w=15;
+T.int(()=>{w+=(90-w)*.12;ld.style.width=w+'%';},120);T.set(()=>{T.clear();ld.style.width='100%';T.set(()=>{ld.style.opacity=0;},320);},1500);}
+
+var B={};
+B.open=(el,st)=>{var w=win();el.appendChild(w);
+var ov=E('<div class="fs-ov" hidden><div class="fs-bd"></div>'+bar(ic('search')+'<span>Search or type an address</span>',D.slice(0,4).map((r)=>{return row(r);}).join(''))+'</div>');w.appendChild(ov);
+var om=$('.fs-om',ov),L=$('.fs-ls',ov),bd=$('.fs-bd',ov),ad=$('.fs-ad',w),F=$('.fs-omf',ov);
+function drop(d,dur,stg){var h=L.offsetHeight;an(L,[{height:'0px',paddingTop:'0px',paddingBottom:'0px',opacity:.3},{height:h+'px',paddingTop:'3px',paddingBottom:'5px',opacity:1}],{duration:dur,delay:d,easing:EO});
+$$('.fs-r',L).forEach((r,i)=>{an(r,[{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'none'}],{duration:120,delay:d+30+i*(stg||22),easing:EO});});}
+function run(){ov.hidden=false;stop(ov);an(bd,[{opacity:0},{opacity:1}],{duration:150,easing:'linear'});
+if(st==='unfold'){an(om,[{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'none'}],{duration:150});drop(130,150);}
+else if(st==='field'){var o=ov.getBoundingClientRect(),g=E('<div class="fs-ghost"></div>');ov.appendChild(g);
+var a=rel(ad.getBoundingClientRect(),o),b=rel(F.getBoundingClientRect(),o);a.borderRadius='6px';b.borderRadius='9px';
+an(g,[a,b],{duration:260,easing:'cubic-bezier(.2,0,0,1)',fill:'forwards'});setTimeout(()=>{g.remove();},RM?5:280);
+an(om,[{opacity:0},{opacity:0,offset:.85},{opacity:1}],{duration:280,easing:'linear'});drop(270,150);}
+else{an(om,[{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{duration:380,easing:EO});
+$$('.fs-r',L).forEach((r,i)=>{an(r,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:260,delay:60+i*25,easing:EO});});}}
+on(ov,'click',()=>{ov.hidden=true;});on(ad,'click',run);
+replay(el,run);};
+
+function fz(s,q){var sl=s.toLowerCase(),ql=q.toLowerCase().replace(/\s/g,''),j=0,idx=[];for(var i=0;i<sl.length&&j<ql.length;i++){if(sl[i]===ql[j]){idx.push(i);j++;}}return j===ql.length&&ql.length?idx:null;}
+B.match=(el,mode)=>{el.classList.add('fs-solo');var fuzzy=mode==='fuzzy',T=Tm();
+ins(el,bar(ic('search')+'<input class="fs-in" spellcheck="false" placeholder="'+(fuzzy?'Try: slnan, ghfl':'Try: slint, git')+'">',''));
+var inp=$('.fs-in',el),L=$('.fs-ls',el);
+function hs(q){return (s)=>{var i=s.toLowerCase().indexOf(q.toLowerCase());if(!q||i<0)return esc(s);return esc(s.slice(0,i))+'<mark class="fs-m">'+esc(s.slice(i,i+q.length))+'</mark>'+esc(s.slice(i+q.length));};}
+function hf(q){return (s)=>{var ix=fz(s,q);if(!ix)return esc(s);var o='',set={};ix.forEach((i)=>{set[i]=1;});for(var i=0;i<s.length;i++)o+=set[i]?'<mark class="fs-m">'+esc(s[i])+'</mark>':esc(s[i]);return o;};}
+function render(){var q=inp.value.trim(),it;
+if(!q)it=D.slice(0,5);else if(fuzzy)it=D.map((d)=>{var a=fz(d.t,q),b=fz(d.u,q),x=a||b;return x?{d:d,s:x[x.length-1]-x[0]+(a?0:3)}:null;}).filter(Boolean).sort((a,b)=>{return a.s-b.s;}).map((x)=>{return x.d;});
+else it=D.filter((d)=>{return (d.t+' '+d.u).toLowerCase().indexOf(q.toLowerCase())>=0;});
+it=it.slice(0,5);L.classList.toggle('fs-fl',!fuzzy);L.innerHTML=it.length?it.map((r)=>{return row(r,fuzzy?hf(q):hs(q));}).join(''):'<div class="fs-r"><span class="fs-u">No match</span></div>';}
+on(inp,'input',render);render();
+function play(){T.clear();inp.value='';render();var w=fuzzy?'slnan':'slint',i=0;T.int(()=>{i++;inp.value=w.slice(0,i);render();if(i>=w.length)T.clear();},RM?5:160);}
+replay(el,play,'Play');};
+
+var RW=[D[0],D[1],{t:'= 295',u:'12 * 24 + 7',c:'#2f8a57',l:'=',k:'calc'},{t:'slint renderer',u:'Search Google',c:'#4285f4',l:'G',k:'sug'},D[5]];
+B.rows=(el,d)=>{el.classList.add('fs-solo');var o='';
+if(d==='card'){o='<div class="fs-card"><b>= 295</b><span class="fs-u">12 * 24 + 7, Enter copies</span></div>';RW.filter((r)=>{return r.k!=='calc';}).forEach((r)=>{o+='<div class="fs-r">'+fav(r)+'<span class="fs-t">'+esc(r.t)+'</span><span class="fs-u">'+esc(r.u)+'</span></div>';});}
+else RW.forEach((r)=>{var K=KN[r.k];
+if(d==='dense')o+='<div class="fs-r">'+fav(r)+'<span class="fs-t">'+esc(r.t)+'</span><span class="fs-u">'+esc(r.u)+'</span><span class="fs-k">'+K[0]+'</span></div>';
+else if(d==='airy')o+='<div class="fs-r">'+(r.k==='tab'?'<span class="fs-thumb"></span>':fav(r))+'<span class="fs-tx"><span class="fs-t">'+esc(r.t)+'</span><span class="fs-u">'+(r.k==='tab'?'Switch to tab':esc(r.u))+'</span></span></div>';
+else o+='<div class="fs-r"><span class="fs-kc" style="background:'+K[1]+'2e;color:'+K[1]+'">'+r.l+'</span><span class="fs-t">'+esc(r.t)+'</span><span class="fs-u">'+esc(r.u)+'</span></div>';});
+ins(el,bar(ic('search')+'<span style="color:var(--text)">sl</span>',o,'fs-'+d));};
+
+B.sel=(el,m)=>{el.classList.add('fs-solo');ins(el,bar(ic('search')+'<span>Arrow keys move the highlight</span>',(m==='B'?'':'<i class="fs-hl"></i>')+D.slice(0,5).map((r)=>{return row(r);}).join(''),'fs-sel fs-sl'+m));
+var L=$('.fs-ls',el),rows=$$('.fs-r',L),hl=$('.fs-hl',L),sel=0,T=Tm(),my=null,pos=0,vel=0,raf=0,last=0;
+function tgt(){var r=rows[sel],t=r.offsetTop;if(my!==null)t+=(my-(r.offsetTop+r.offsetHeight/2))*.35;return t;}
+function step(now){var dt=Math.min(.033,(now-last)/1000);last=now;var t=tgt();vel+=((t-pos)*420-vel*30)*dt;pos+=vel*dt;hl.style.top=pos+'px';
+if(Math.abs(t-pos)<.3&&Math.abs(vel)<3){pos=t;hl.style.top=t+'px';raf=0;return;}raf=requestAnimationFrame(step);}
+function set(i){sel=Math.max(0,Math.min(rows.length-1,i));rows.forEach((r,j)=>{r.classList.toggle('on',j===sel);});
+if(m==='A')hl.style.top=rows[sel].offsetTop+'px';
+if(m==='C'){if(RM){hl.style.top=tgt()+'px';return;}if(!raf){last=performance.now();raf=requestAnimationFrame(step);}}}
+rows.forEach((r,i)=>{on(r,'mouseenter',()=>{set(i);});});
+on(L,'mousemove',(e)=>{if(m!=='C')return;my=e.clientY-L.getBoundingClientRect().top;set(sel);});
+on(L,'mouseleave',()=>{my=null;set(sel);});
+if(hl){pos=rows[0].offsetTop;hl.style.top=pos+'px';}set(0);
+function play(){T.clear();my=null;var i=0,n=rows.length;set(0);T.int(()=>{i++;set(i<n?i:2*n-2-i);if(i>=2*n-2)T.clear();},170);}
+replay(el,play);};
+
+var EN=[{n:'Google',c:'#4285f4',l:'G'},{n:'DuckDuckGo',c:'#de5833',l:'D'},{n:'Bing',c:'#0c8484',l:'b'},{n:'Wikipedia',c:'#636466',l:'W'}];
+function eng(e,cls){return '<span class="fs-eng '+(cls||'')+'" style="background:'+e.c+'" title="'+e.n+'">'+e.l+'</span>';}
+B.eng=(el,m)=>{el.classList.add('fs-solo');var cur=0,once=-1;
+var lead=m==='picker'?'<span class="fs-ei">'+eng(EN[0])+'</span>':ic('search');
+ins(el,bar(lead+'<input class="fs-in" spellcheck="false" value="slint blur">','',m==='chips'?'fs-e-chips':''));
+var om=$('.fs-om',el),L=$('.fs-ls',el),inp=$('.fs-in',el);
+function rows(){var e=EN[once>=0?once:cur];L.innerHTML=['slint blur','slint blur 2026'].map((t)=>{return '<div class="fs-r">'+eng(e)+'<span class="fs-t">'+esc(t)+'</span><span class="fs-u">Search '+e.n+'</span></div>';}).join('');}
+if(m==='chips'){var ch=E('<div class="fs-chips"><i class="fs-pill"></i>'+EN.map((e,i)=>{return '<button data-i="'+i+'">'+e.n+'</button>';}).join('')+'</div>');om.insertBefore(ch,L);
+var pill=$('.fs-pill',ch),bs=$$('button',ch);
+function pick(i){cur=(i+EN.length)%EN.length;var b=bs[cur];pill.style.left=b.offsetLeft+'px';pill.style.width=b.offsetWidth+'px';bs.forEach((x,j)=>{x.classList.toggle('on',j===cur);});rows();}
+bs.forEach((b,i)=>{on(b,'click',()=>{pick(i);});});
+on(inp,'keydown',(e)=>{if(e.key==='Tab'){e.preventDefault();pick(cur+(e.shiftKey?-1:1));}});
+pick(0);}
+else if(m==='picker'){var ei=$('.fs-ei',om),menu=null;
+function close(){if(menu){menu.remove();menu=null;}}
+on(ei,'click',(e)=>{e.stopPropagation();if(menu){close();return;}
+menu=E('<div class="fs-menu">'+EN.map((x,i)=>{return '<div data-i="'+i+'">'+eng(x)+x.n+'</div>';}).join('')+'</div>');el.appendChild(menu);
+an(menu,[{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'none'}],{duration:150});
+$$('div',menu).forEach((d)=>{on(d,'click',(ev)=>{ev.stopPropagation();cur=+d.dataset.i;close();
+var old=ei.firstChild;ei.innerHTML=eng(EN[cur]);var nw=ei.firstChild;an(nw,[{width:'0px',height:'0px'},{width:'16px',height:'16px'}],{duration:150});void old;rows();});});});
+on(el,'click',close);}
+else{var f=E('<div class="fs-oneoff"><span>This time, search with:</span>'+EN.map((e,i)=>{return eng(e,i===0?'on':'');}).join('')+'</div>');om.appendChild(f);
+$$('.fs-eng',f).forEach((b,i)=>{on(b,'click',()=>{once=i;$$('.fs-eng',f).forEach((x,j)=>{x.classList.toggle('on',j===i);});rows();});});}
+rows();};
+
+B.enter=(el,k)=>{var w=win('github.com/Maxaubert/Flare-Browser');el.appendChild(w);var T=Tm(),T2=Tm();
+var ad=$('.fs-ad',w),at=$('.fs-at',w),ld=$('.fs-ld',w);
+var ov=E('<div class="fs-ov"><div class="fs-bd"></div>'+bar(ic('search')+'<span style="color:var(--text)">en.wikipedia.org/wiki/Aurora</span>','<div class="fs-r on">'+fav(D[4])+'<span class="fs-t">Wikipedia: Aurora</span><span class="fs-u">en.wikipedia.org/wiki/Aurora</span></div>'+row(D[2]))+'</div>');w.appendChild(ov);
+var om=$('.fs-om',ov),L=$('.fs-ls',ov),bd=$('.fs-bd',ov),F=$('.fs-omf',ov),NEW='en.wikipedia.org/wiki/Aurora';
+function reset(){T.clear();T2.clear();stop(w);ov.hidden=false;ov.style.opacity='';om.style.visibility='';at.textContent='github.com/Maxaubert/Flare-Browser';ld.style.transition='none';ld.style.opacity=0;ld.style.width='0';}
+function go(){reset();
+if(k==='fade'){an(ov,[{opacity:1},{opacity:0}],{duration:120,fill:'forwards'});T.set(()=>{ov.hidden=true;at.textContent=NEW;trickle(ld,T2);},120);}
+else if(k==='collapse'){var h=L.offsetHeight;an(L,[{height:h+'px',opacity:1},{height:'0px',paddingTop:'0px',paddingBottom:'0px',opacity:0}],{duration:100,fill:'forwards'});
+T.set(()=>{var o=ov.getBoundingClientRect(),g=E('<div class="fs-ghost" style="display:flex;align-items:center;padding:0 8px;color:var(--text);overflow:hidden;white-space:nowrap">'+esc(NEW)+'</div>');ov.appendChild(g);om.style.visibility='hidden';
+var a=rel(F.getBoundingClientRect(),o),b=rel(ad.getBoundingClientRect(),o);a.borderRadius='9px';b.borderRadius='6px';
+an(g,[a,b],{duration:200,easing:'cubic-bezier(.2,0,0,1)',fill:'forwards'});an(bd,[{opacity:1},{opacity:0}],{duration:200,fill:'forwards'});
+T.set(()=>{g.remove();ov.hidden=true;at.textContent=NEW;trickle(ld,T2);},200);},100);}
+else{an(ov,[{opacity:1},{opacity:0}],{duration:120,fill:'forwards'});T.set(()=>{ov.hidden=true;
+var old=E('<span class="fs-at" style="position:absolute;left:24px">'+esc(at.textContent)+'</span>');ad.appendChild(old);at.textContent=NEW;
+an(old,[{transform:'none',opacity:1},{transform:'translateY(-14px)',opacity:0}],{duration:200,fill:'forwards'});
+an(at,[{transform:'translateY(14px)',opacity:0},{transform:'none',opacity:1}],{duration:340,easing:'cubic-bezier(.3,1.25,.5,1)'});
+T.set(()=>{old.remove();},220);trickle(ld,T2);},120);}}
+replay(el,go,'Enter');on(el,'click',()=>{if(!ov.hidden)go();});};
+
+B.focus=(el,m)=>{ins(el,'<div class="fs-tbar">'+ic('back')+ic('rel')+'<div class="fs-fld">'+ic('lock')+'<input class="fs-in" spellcheck="false" value="github.com/Maxaubert/Flare-Browser">'+(m==='ring'?'<i class="fs-ring"></i>':'')+(m==='pulse'?'<i class="fs-wash"></i>':'')+'</div><span class="fs-tools">'+ic('star')+ic('dots')+ic('down')+'</span></div>');
+var tb=$('.fs-tbar',el),fld=$('.fs-fld',el),inp=$('.fs-in',el),T=Tm();
+if(m==='ring'){el.classList.add('fs-ringf');var ring=$('.fs-ring',el);
+on(inp,'focus',()=>{fld.classList.add('f');an(ring,[{inset:'-8px',opacity:0},{inset:'-4px',opacity:1}],{duration:150,fill:'forwards'});});
+on(inp,'blur',()=>{fld.classList.remove('f');stop(ring);});}
+if(m==='wide'){on(inp,'focus',()=>{tb.classList.add('fs-wide');});on(inp,'blur',()=>{tb.classList.remove('fs-wide');});}
+if(m==='pulse'){var wash=$('.fs-wash',el),cv=document.createElement('canvas').getContext('2d');
+on(inp,'focus',()=>{inp.select();cv.font=getComputedStyle(inp).font;var wd=Math.min(cv.measureText(inp.value).width,inp.clientWidth);wash.style.left=inp.offsetLeft+'px';wash.style.width=wd+'px';an(wash,[{opacity:.55},{opacity:0}],{duration:150,easing:'ease-out'});});}
+if(m!=='pulse')on(inp,'focus',()=>{inp.select();});
+replay(el,()=>{T.clear();inp.blur();T.set(()=>{inp.focus({preventScroll:true});},180);});};
+
+B.lock=(el,m)=>{var w=win();el.appendChild(w);var ad=$('.fs-ad',w),svg=ad.querySelector('svg');
+var chip=E('<span class="fs-lkc">'+ic('lock')+'</span>');ad.replaceChild(chip,svg);var panel=null;
+function close(){if(panel){panel.remove();panel=null;chip.innerHTML=ic('lock');}}
+function open(){close();chip.innerHTML=ic('lockO');panel=E('<div class="fs-panel"><p><b>github.com</b></p><p>Connection is secure</p><div class="fs-tg">Camera<i></i></div><div class="fs-tg">Pop-ups<i></i></div></div>');w.appendChild(panel);
+if(m==='plain'){an(panel,[{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'none'}],{duration:150});return;}
+var o=w.getBoundingClientRect(),g=E('<div class="fs-ghost"></div>');w.appendChild(g);var a=rel(chip.getBoundingClientRect(),o),b=rel(panel.getBoundingClientRect(),o);a.borderRadius='5px';b.borderRadius='9px';
+an(g,[a,b],{duration:220,easing:'cubic-bezier(.2,0,0,1)',fill:'forwards'});an(panel,[{opacity:0},{opacity:0,offset:.75},{opacity:1}],{duration:280,easing:'linear'});setTimeout(()=>{g.remove();},RM?5:230);}
+on(chip,'click',(e)=>{e.stopPropagation();if(panel)close();else open();});on(w,'click',close);
+replay(el,open);};
+
+var TX='Vertical <x>tabs</x> keep every <x>tab</x> title readable. Pinned <x>tabs</x> sit on top; a sleeping <x>tab</x> wakes when picked. Drag a <x>tab</x> to move it.';
+function txt(cls){return '<div class="fs-txt '+(cls||'')+'">'+TX.replace(/<x>/g,'<span class="fs-x">').replace(/<\/x>/g,'</span>')+'</div>';}
+B.find=(el,m)=>{ins(el,'<div class="fs-w fs-lt"><div class="fs-find"><div class="fs-ff">'+ic('search')+'<span>tab</span><span class="fs-cnt"><span class="fs-num"></span> of 12</span></div><span class="fs-nb fs-pv">'+ic('up')+'</span><span class="fs-nb fs-nx">'+ic('down')+'</span>'+ic('x')+'</div>'+txt()+'</div>');
+var num=$('.fs-num',el),xs=$$('.fs-x',el),n=7,T=Tm();
+function marks(){xs.forEach((x,i)=>{x.classList.toggle('cur',i===(n-1)%xs.length);});}
+function odo(v){var s=String(v);if(num.children.length!==s.length){num.innerHTML=s.split('').map(()=>{var c='';for(var d=0;d<10;d++)c+='<span>'+d+'</span>';return '<span class="fs-dig"><span class="fs-strip" style="transition:none">'+c+'</span></span>';}).join('');}
+$$('.fs-strip',num).forEach((st,i)=>{st.style.transform='translateY('+(-14*+s[i])+'px)';void st.offsetWidth;st.style.transition='';});}
+function show(v,dir){if(m==='odo')odo(v);else if(m==='plain'||!dir)num.innerHTML='<span>'+v+'</span>';
+else{var old=num.firstChild,nw=E('<span>'+v+'</span>');if(old){old.style.position='absolute';an(old,[{transform:'none',opacity:1},{transform:'translateY('+(dir>0?-14:14)+'px)',opacity:0}],{duration:200,fill:'forwards'});setTimeout(()=>{if(old.parentNode)old.remove();},RM?5:210);}
+num.appendChild(nw);an(nw,[{transform:'translateY('+(dir>0?14:-14)+'px)',opacity:0},{transform:'none',opacity:1}],{duration:340,easing:'cubic-bezier(.3,1.25,.5,1)'});}
+marks();}
+function stepN(d){n=((n-1+d+12)%12)+1;show(n,d);}
+$('.fs-nx',el).addEventListener('click',()=>{stepN(1);});$('.fs-pv',el).addEventListener('click',()=>{stepN(-1);});
+show(n,0);replay(el,()=>{T.clear();n=7;show(n,0);var k=0;T.int(()=>{k++;stepN(k<6?1:-1);if(k>=8)T.clear();},450);},'Step');};
+
+var CM=[['Tabs','New tab','Ctrl+T','An empty tab under the last one.'],['Tabs','Reopen closed tab','Ctrl+Shift+T','The last closed tab comes back.'],['Page','Find in page','Ctrl+F','The find row above the page.'],['Page','Reload','F5','Loads the page again.'],['Tools','Terminal','Ctrl+`','The terminal dock.'],['Settings','Block ads','','On for every site.']];
+B.pal=(el,m)=>{el.classList.add('fs-solo');var g='',o='';
+CM.forEach((c,i)=>{if(m==='A'&&c[0]!==g){g=c[0];o+='<div class="fs-gh">'+g+'</div>';}o+='<div class="fs-r" data-i="'+i+'"><span class="fs-t" style="max-width:none;flex:1">'+c[1]+'</span>'+(m==='A'&&c[2]?'<span class="fs-cap">'+c[2]+'</span>':'')+'</div>';});
+if(m==='A'){ins(el,bar(ic('search')+'<span>&gt; Run a command</span>',o,'fs-pal'));}
+else{ins(el,'<div class="fs-om fs-pal"><div class="fs-omf">'+ic('search')+'<span>&gt; Run a command</span></div><div class="fs-split"><div class="fs-ls">'+o+'</div><div class="fs-prev"></div></div></div>');
+var pv=$('.fs-prev',el);var show=(i)=>{var c=CM[i];pv.innerHTML='<b>'+c[1]+'</b>'+c[3]+(c[2]?'<br><br><span class="fs-cap">'+c[2]+'</span>':'<div class="fs-tg">On<i></i></div>');an(pv,[{opacity:0},{opacity:1}],{duration:100});};
+$$('.fs-r',el).forEach((r)=>{on(r,'mouseenter',()=>{$$('.fs-r',el).forEach((x)=>{x.classList.remove('on');});r.classList.add('on');show(+r.dataset.i);});});
+$$('.fs-r',el)[0].classList.add('on');show(0);}};
+
+B.bd=(el,k)=>{var w=win();el.appendChild(w);var pg=$('.fs-pg',w),bl=null;
+if(k==='both'){bl=pg.cloneNode(true);bl.className='fs-pg fs-blur';bl.style.top='29px';w.appendChild(bl);}
+var ov=E('<div class="fs-ov"><div class="fs-bd'+(k==='vig'?' fs-vig':'')+'"'+(k==='off'?' style="background:none"':k==='both'?' style="background:rgba(0,0,0,.35)"':k==='dim'?' style="background:rgba(0,0,0,.55)"':'')+'></div>'+bar(ic('search')+'<span>Search or type an address</span>',D.slice(0,3).map((r)=>{return row(r);}).join(''))+'</div>');w.appendChild(ov);
+var bd=$('.fs-bd',ov);
+function run(){stop(w);an(bd,[{opacity:0},{opacity:1}],{duration:150,easing:'linear'});if(bl){bl.style.opacity=1;an(bl,[{opacity:0},{opacity:1}],{duration:150,delay:60,easing:'linear'});}}
+if(bl)bl.style.opacity=1;replay(el,run);};
+
+$$('[data-d]',R).forEach((el)=>{try{var p=el.dataset.d.split(':');if(B[p[0]])B[p[0]](el,p[1]);}catch(e){}});
+}catch(e){}})();</script>
+</section>

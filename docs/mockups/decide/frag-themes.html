@@ -1,0 +1,419 @@
+<section class="frag" id="frag-themes" data-title="Colours and materials">
+<style>
+#frag-themes .ft-d{position:relative;width:280px;height:170px;overflow:hidden;border-radius:10px;isolation:isolate;background:#111;font:10px/1.3 "Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+#frag-themes :where(.ft-d button){font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+#frag-themes .ft-d svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+#frag-themes .ft-d svg.ft-fill{fill:currentColor;stroke:none}
+#frag-themes .ft-w{position:absolute;inset:0;display:grid;grid-template-columns:84px minmax(0,1fr);grid-template-rows:24px minmax(0,1fr);background:var(--g);color:var(--tx);overflow:hidden}
+#frag-themes .ft-w,#frag-themes .ft-w *,#frag-themes .ft-ctl,#frag-themes .ft-ctl *{transition-property:background-color,color,border-color,opacity;transition-duration:var(--td,150ms);transition-timing-function:var(--te,ease)}
+#frag-themes .ft-sd{grid-row:1/3;background:var(--sd);padding:6px 4px;display:flex;flex-direction:column;gap:2px;min-width:0;position:relative;z-index:1}
+#frag-themes .ft-tab{position:relative;display:flex;align-items:center;gap:5px;height:18px;padding:0 5px;border-radius:5px;color:var(--ts);white-space:nowrap;overflow:hidden;cursor:pointer;flex:none}
+#frag-themes .ft-tab:hover{background:var(--hv)}
+#frag-themes .ft-tab.on{background:var(--tab);color:var(--tx)}
+#frag-themes .ft-tab.on::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:2px;border-radius:2px;background:var(--ac)}
+#frag-themes .ft-fav{width:8px;height:8px;border-radius:2.5px;flex:none;background:hsl(var(--h),70%,55%)}
+#frag-themes .ft-new{color:var(--dm);height:18px;padding:0 5px;display:flex;align-items:center;flex:none}
+#frag-themes .ft-top{display:flex;align-items:center;gap:3px;padding:0 4px;min-width:0;position:relative;z-index:1}
+#frag-themes .ft-ib{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;color:var(--ic);flex:none;cursor:pointer}
+#frag-themes .ft-ib:hover{background:var(--hv);color:var(--tx)}
+#frag-themes .ft-fld{flex:1;min-width:0;height:16px;border-radius:5px;background:var(--fd);border:1px solid var(--dv);color:var(--ts);padding:0 6px;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font-size:9px}
+#frag-themes .ft-pg{position:relative;z-index:1;background:var(--pg);padding:8px;display:flex;flex-direction:column;gap:5px;min-height:0;transition-duration:var(--pd,150ms)}
+#frag-themes .ft-pg b{display:block;height:26px;border-radius:5px;background:var(--pga);transition-duration:var(--pd,150ms)}
+#frag-themes .ft-pg i{display:block;height:4px;border-radius:2px;background:var(--pgt);opacity:.35;width:80%;transition-duration:var(--pd,150ms)}
+#frag-themes .ft-go{position:absolute;right:7px;bottom:7px;padding:3px 8px!important;border-radius:999px;background:var(--ac)!important;color:var(--on)!important;font-weight:600;font-size:9.5px}
+#frag-themes .ft-ov{pointer-events:none;z-index:2}
+#frag-themes .ft-ln{position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;z-index:5}
+/* switch controls */
+#frag-themes .ft-ctl{position:absolute;left:0;right:0;top:0;height:48px;background:var(--g);color:var(--tx);display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 10px;border-bottom:1px solid var(--dv)}
+#frag-themes .ft-lab{font-weight:600;font-size:10.5px;white-space:nowrap}
+#frag-themes .ft-lab small{display:block;font-weight:400;color:var(--ts);font-size:9px}
+#frag-themes .ft-wb{position:absolute;left:0;right:0;bottom:0;top:48px}
+#frag-themes .ft-seg{position:relative;display:grid;grid-template-columns:repeat(3,1fr);padding:2px;border-radius:8px;background:var(--fd);box-shadow:inset 0 0 0 1px var(--dv);width:168px}
+#frag-themes .ft-seg button{position:relative;z-index:1;height:24px;display:flex;align-items:center;justify-content:center;gap:4px;color:var(--ic);font-weight:600}
+#frag-themes .ft-seg button[aria-checked=true]{color:var(--tx)}
+#frag-themes .ft-seg>i{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/3);border-radius:6px;background:var(--tab);box-shadow:inset 0 0 0 1px var(--dv);transform:translateX(calc(var(--i,1)*100%));transition:transform .45s cubic-bezier(.16,1,.3,1),background-color .15s}
+#frag-themes .ft-row{display:flex;align-items:center;gap:6px}
+#frag-themes .ft-fw{font-size:9px!important;color:var(--ts)!important;background:var(--hv)!important;border:1px solid var(--dv)!important;border-radius:999px;padding:3px 8px!important}
+#frag-themes .ft-fw.on{color:var(--act)!important;border-color:var(--ac)!important}
+#frag-themes .ft-sm{position:relative;width:28px;height:28px;border-radius:50%;background:var(--hv)!important;color:var(--act)!important;box-shadow:0 0 0 1px var(--dv)}
+#frag-themes .ft-sm svg{position:absolute;left:7px;top:7px;width:14px;height:14px;transition:transform .15s ease-out,opacity .15s}
+#frag-themes [data-dark="1"] .ft-sm .ft-mo{opacity:0;transform:translateY(8px)}
+#frag-themes [data-dark="0"] .ft-sm .ft-su{opacity:0;transform:translateY(-8px)}
+#frag-themes .ft-ip{position:relative;display:flex;gap:2px;padding:2px;border-radius:999px;background:var(--fd);box-shadow:inset 0 0 0 1px var(--dv)}
+#frag-themes .ft-ip button{position:relative;z-index:1;width:28px;height:22px;border-radius:999px;display:grid;place-items:center;color:var(--ic)}
+#frag-themes .ft-ip button[aria-checked=true]{color:var(--on)}
+#frag-themes .ft-ip>i{position:absolute;top:2px;left:2px;width:28px;height:22px;border-radius:999px;background:var(--ac);transform:translateX(calc(var(--i,2)*30px));transition:transform .26s cubic-bezier(.3,1.25,.5,1),background-color .15s}
+#frag-themes .ft-tl{display:flex;gap:6px}
+#frag-themes .ft-tl button{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--ts);font-size:9px}
+#frag-themes .ft-tl button[aria-checked=true]{color:var(--tx);font-weight:600}
+#frag-themes .ft-pv{display:block;width:44px;height:24px;border-radius:6px;box-shadow:0 0 0 1px var(--dv);transition:box-shadow .15s}
+#frag-themes .ft-tl button[aria-checked=true] .ft-pv{box-shadow:0 0 0 2px var(--ac)}
+/* tooltips */
+#frag-themes .ft-strip{position:absolute;left:0;right:0;top:0;height:85px;background:var(--g);color:var(--tx)}
+#frag-themes .ft-strip+.ft-strip{top:85px;border-top:1px solid #0000002a}
+#frag-themes .ft-bar{display:flex;justify-content:center;gap:10px;padding:8px 10px}
+#frag-themes .ft-b2{position:relative;width:24px;height:24px;border-radius:5px;display:grid;place-items:center;color:var(--ic)}
+#frag-themes .ft-b2 svg{width:13px;height:13px}
+#frag-themes .ft-b2.on{background:var(--hv);color:var(--tx)}
+#frag-themes .ft-tt{position:absolute;top:31px;left:50%;transform:translateX(-50%);white-space:nowrap;padding:4px 8px;border-radius:6px;background:var(--tb);color:var(--tt);box-shadow:0 0 0 1px var(--tbd),0 6px 16px -4px #0007;display:flex;gap:6px;align-items:center;font-size:10px;opacity:0;pointer-events:none;transition:opacity .12s;z-index:3}
+#frag-themes .ft-b2.on .ft-tt{opacity:1}
+#frag-themes .ft-tt kbd{font:600 8.5px "Segoe UI",sans-serif;padding:2px 4px;border-radius:3px;background:color-mix(in srgb,var(--tt) 14%,transparent);color:var(--tt)}
+#frag-themes .ft-mode{position:absolute;right:8px;bottom:6px;color:var(--dm);font-size:9px;text-transform:uppercase;letter-spacing:.08em}
+/* materials */
+#frag-themes .ft-desk{--wall:radial-gradient(55% 75% at 18% 28%,#1d7a7c,rgba(29,122,124,0) 70%),radial-gradient(50% 65% at 82% 72%,#6a2fa0,rgba(106,47,160,0) 70%),radial-gradient(35% 45% at 62% 18%,rgba(255,138,92,.7),rgba(255,138,92,0) 70%),#0a0c18;background:var(--wall);cursor:default}
+#frag-themes .ft-note{position:absolute;left:150px;top:30px;width:110px;height:80px;background:#ffd84a;color:#3a3000;border-radius:5px;padding:6px 8px;font-size:9.5px;line-height:1.35}
+#frag-themes .ft-hint{position:absolute;left:8px;bottom:2px;color:#ffffffb0;font-size:9px;pointer-events:none}
+#frag-themes .ft-mw{inset:auto;width:228px;height:134px;border-radius:8px;box-shadow:0 0 0 1px #ffffff1c,0 12px 30px -8px #000c}
+#frag-themes .ft-mat{position:absolute;inset:0;z-index:0;overflow:hidden;border-radius:inherit;pointer-events:none}
+#frag-themes .ft-mat i{position:absolute;display:block}
+#frag-themes .ft-src{width:340px;height:230px;background:var(--wall);background-size:280px 170px;background-position:30px 30px;background-repeat:no-repeat;background-color:#0a0c18;filter:blur(16px) saturate(.85) brightness(.6);opacity:0}
+#frag-themes .ft-tint,#frag-themes .ft-gr{position:absolute;inset:0}
+#frag-themes .ft-gr{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='2.5 0 0 0 -.75 2.5 0 0 0 -.75 2.5 0 0 0 -.75 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");opacity:0;pointer-events:none;border-radius:inherit}
+#frag-themes .ft-mw:not(.ft-m-solid){background:transparent}
+#frag-themes .ft-mw:not(.ft-m-solid) .ft-sd{background:transparent}
+#frag-themes .ft-mw:not(.ft-m-solid) .ft-pg{margin:0 5px 5px 0;border-radius:6px;box-shadow:0 0 0 1px var(--dv)}
+#frag-themes .ft-m-solid .ft-mat{display:none}
+#frag-themes .ft-m-mica .ft-src{opacity:1}
+#frag-themes .ft-m-mica .ft-tint{background:rgba(18,18,18,.35)}
+#frag-themes .ft-m-acr .ft-mat{-webkit-backdrop-filter:blur(12px) saturate(1.3);backdrop-filter:blur(12px) saturate(1.3)}
+#frag-themes .ft-m-acr .ft-tint{background:rgba(32,32,32,.5)}
+#frag-themes .ft-m-acr .ft-gr,#frag-themes .ft-m-gls .ft-gr{opacity:.05}
+#frag-themes .ft-m-gls .ft-mat{background:radial-gradient(90% 60% at 0% 0%,rgba(254,143,52,.1),rgba(254,143,52,0) 60%),radial-gradient(70% 70% at 100% 100%,rgba(120,140,255,.06),rgba(120,140,255,0) 60%),linear-gradient(165deg,#23211e,#161616 48%,#121315)}
+#frag-themes .ft-m-gls::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px rgba(255,255,255,.05)}
+#frag-themes .ft-in.ft-m-mica .ft-src{opacity:0}
+#frag-themes .ft-in.ft-m-mica .ft-tint,#frag-themes .ft-in.ft-m-acr .ft-tint{background:#202020}
+#frag-themes .ft-in.ft-m-acr .ft-mat{-webkit-backdrop-filter:none;backdrop-filter:none}
+/* floating surfaces */
+#frag-themes .ft-scr{position:absolute;left:0;right:0;top:0;height:340px;background:radial-gradient(40% 30% at 78% 10%,rgba(61,220,151,.6),rgba(61,220,151,0) 70%),radial-gradient(30% 20% at 20% 38%,rgba(255,210,61,.45),rgba(255,210,61,0) 70%),linear-gradient(180deg,transparent 0 72px,rgba(40,40,50,.4) 72px 75px,transparent 75px 82px,rgba(40,40,50,.4) 82px 85px,transparent 85px 92px,rgba(40,40,50,.4) 92px 95px,transparent 95px),linear-gradient(180deg,#16194f 0,#6c2a86 20%,#ff7a45 40%,#fbfaf7 40%,#fbfaf7 62%,#ff5e3a 62%,#3550ff 80%,#111214 80%);background-repeat:repeat-y;background-size:100% 170px,100% 170px,60% 170px,100% 170px;background-position:0 0,0 0,14px 0,0 0;animation:ftScroll 9s linear infinite}
+@keyframes ftScroll{to{transform:translateY(-170px)}}
+#frag-themes .ft-s{position:absolute;color:#dedacf;overflow:hidden}
+#frag-themes .ft-cap{left:24px;right:24px;top:14px;height:28px;border-radius:14px;display:flex;align-items:center;gap:7px;padding:0 10px;font-size:10.5px}
+#frag-themes .ft-cap span{flex:1}
+#frag-themes .ft-cap span::after{content:"";display:inline-block;width:1px;height:11px;margin-left:1px;vertical-align:-2px;background:currentColor;animation:ftBlink 1s steps(1) infinite}
+@keyframes ftBlink{50%{opacity:0}}
+#frag-themes .ft-s kbd{font:600 8.5px "Segoe UI",sans-serif;padding:2px 4px;border-radius:3px;background:rgba(255,255,255,.1)}
+#frag-themes .ft-mn{right:14px;bottom:12px;width:118px;padding:3px;border-radius:8px}
+#frag-themes .ft-mn div{height:20px;display:flex;align-items:center;padding:0 7px;border-radius:5px;position:relative;z-index:1}
+#frag-themes .ft-mn div:hover{background:rgba(255,255,255,.1)}
+#frag-themes .ft-mn hr{border:0;height:1px;margin:3px 5px;background:rgba(255,255,255,.12)}
+#frag-themes .ft-fA .ft-s{background:#1f1f1e;box-shadow:0 0 0 1px rgba(255,255,255,.07),0 12px 30px rgba(0,0,0,.45)}
+#frag-themes .ft-fB .ft-s{background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.015) 45%,rgba(255,255,255,0)),rgba(31,31,30,.94);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 0 1px rgba(255,255,255,.08),0 16px 36px rgba(0,0,0,.45)}
+#frag-themes .ft-fB .ft-gr{opacity:.045}
+#frag-themes .ft-fC .ft-s{color:#f4f2ec;background:linear-gradient(rgba(255,255,255,.13),rgba(255,255,255,.13)),rgba(16,16,16,.38);-webkit-backdrop-filter:blur(14px) saturate(1.7);backdrop-filter:blur(14px) saturate(1.7);box-shadow:0 0 0 1px rgba(255,255,255,.34),inset 0 1px 0 rgba(255,255,255,.45),0 20px 40px rgba(0,0,0,.35)}
+#frag-themes .ft-fD .ft-s{color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6);background:radial-gradient(120px circle at var(--x,30%) var(--y,0%),rgba(255,255,255,.22),rgba(255,255,255,0) 70%),rgba(255,255,255,.04);-webkit-backdrop-filter:blur(2px) saturate(1.9) brightness(1.08);backdrop-filter:blur(2px) saturate(1.9) brightness(1.08);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.75),inset 0 -1px 0 rgba(255,255,255,.3),inset 0 0 0 1px rgba(255,255,255,.22),inset 0 0 14px rgba(255,255,255,.18),0 14px 30px rgba(0,0,0,.35)}
+/* edges */
+#frag-themes .ft-eg{display:grid;place-items:center}
+#frag-themes .ft-eg::before{content:"";position:absolute;inset:0;background:radial-gradient(55% 75% at 18% 28%,#1d7a7c,rgba(29,122,124,0) 70%),radial-gradient(50% 65% at 82% 72%,#6a2fa0,rgba(106,47,160,0) 70%),#0a0c18;opacity:.38}
+#frag-themes .ft-pn{position:relative;width:212px;border-radius:12px;padding:8px;background:#1f1f1e;color:#dedacf;isolation:isolate}
+#frag-themes .ft-pn h4{margin:0 0 4px 3px;font:600 10.5px "Segoe UI",sans-serif}
+#frag-themes .ft-dr{display:flex;gap:7px;align-items:center;padding:5px 3px}
+#frag-themes .ft-fi{width:22px;height:22px;border-radius:6px;background:rgba(255,255,255,.07);display:grid;place-items:center;color:#929089;flex:none}
+#frag-themes .ft-fi.ok{color:#7ee2a8}
+#frag-themes .ft-dr small{display:block;color:#8d8b84;font-size:9px}
+#frag-themes .ft-pr{height:3px;border-radius:2px;background:rgba(255,255,255,.09);margin:3px 0 2px;width:150px}
+#frag-themes .ft-pr i{display:block;height:100%;width:64%;border-radius:2px;background:#fe8f34}
+#frag-themes .ft-eA .ft-pn{box-shadow:0 0 0 1px rgba(255,255,255,.05)}
+#frag-themes .ft-eA .ft-pn::before{content:"";position:absolute;left:14px;right:14px;top:0;height:1px;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.3),rgba(255,255,255,0));opacity:.85;transition:left .25s,right .25s,opacity .25s}
+#frag-themes .ft-eA:hover .ft-pn::before{left:4px;right:4px;opacity:1}
+#frag-themes .ft-eB .ft-pn{border:1px solid transparent;background:linear-gradient(#1f1f1e,#1f1f1e) padding-box,linear-gradient(140deg,rgba(254,143,52,.95),rgba(254,143,52,.18) 34%,rgba(255,255,255,.05) 62%,rgba(255,255,255,.2)) border-box}
+#frag-themes .ft-eB:hover .ft-pn{background:linear-gradient(#1f1f1e,#1f1f1e) padding-box,linear-gradient(140deg,#fe8f34,rgba(254,143,52,.35) 45%,rgba(255,255,255,.08) 70%,rgba(255,255,255,.3)) border-box}
+#frag-themes .ft-eC .ft-pn{background:radial-gradient(120% 70% at 50% 0%,rgba(255,255,255,.085),rgba(255,255,255,0) 60%),linear-gradient(180deg,rgba(0,0,0,0) 70%,rgba(0,0,0,.2)),#1f1f1e;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06),inset 0 1px 0 rgba(255,255,255,.12)}
+#frag-themes .ft-eC .ft-pn::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(80% 55% at 50% 112%,rgba(254,143,52,.2),rgba(254,143,52,0) 70%);opacity:0;transition:opacity .3s}
+#frag-themes .ft-eC:hover .ft-pn::after{opacity:1}
+#frag-themes .ft-ring{position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);background:radial-gradient(150px circle at var(--x,-400px) var(--y,-400px),#fe8f34,rgba(254,143,52,0) 70%),linear-gradient(rgba(255,255,255,.07),rgba(255,255,255,.07))}
+#frag-themes .ft-glow{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;background:radial-gradient(200px circle at var(--x,-400px) var(--y,-400px),rgba(254,143,52,.13),rgba(254,143,52,0) 65%)}
+@media (prefers-reduced-motion:reduce){
+#frag-themes .ft-scr,#frag-themes .ft-cap span::after{animation:none}
+#frag-themes .ft-seg>i,#frag-themes .ft-ip>i,#frag-themes .ft-sm svg{transition-duration:.01s}
+}
+</style>
+<h2>Colours and materials</h2>
+<p class="lede">The colours of the window, the theme switch, and what the chrome and popups are made of. Every demo is live: click and hover.</p>
+
+<div class="dec" data-decision="themes.dark" data-title="Default dark colours">
+ <p class="why">The ground of the sidebar, top row and menus, every day. Click tabs.</p>
+ <div class="opts">
+  <div class="opt" data-option="1.1A"><div class="demo ft-d" data-pal="ember"></div>
+   <div class="meta"><b>1.1A</b> Ember, today's warm charcoal with orange <span class="badge">REAL</span> <i>feels like warm, known, calm</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.1B"><div class="demo ft-d" data-pal="graphite"></div>
+   <div class="meta"><b>1.1B</b> Graphite, cool grey with blue <span class="badge">REAL</span> <i>feels like crisp, cool, a pro tool</i> <button class="pick" type="button">Pick</button></div></div>
+ </div>
+</div>
+
+<div class="dec" data-decision="themes.light" data-title="Light colours">
+ <p class="why">What you see in light mode, or when Windows is light and you follow it.</p>
+ <div class="opts">
+  <div class="opt" data-option="1.1D"><div class="demo ft-d" data-pal="paper"></div>
+   <div class="meta"><b>1.1D</b> Paper, warm cream with orange <span class="badge">REAL</span> <i>feels like a sunny desk, soft, quiet</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.1E"><div class="demo ft-d" data-pal="frost"></div>
+   <div class="meta"><b>1.1E</b> Frost, cool white with teal <span class="badge">REAL</span> <i>feels like clean, airy, Windows 11 native</i> <button class="pick" type="button">Pick</button></div></div>
+ </div>
+</div>
+
+<div class="dec" data-decision="themes.switch" data-title="The Light / Dark / System control in Settings">
+ <p class="why">You touch it rarely, but it sets the tone of the Settings page. Each one drives the window under it.</p>
+ <div class="opts">
+  <div class="opt" data-option="1.2A"><div class="demo ft-d" data-sw="A"></div>
+   <div class="meta"><b>1.2A</b> Segmented, sliding thumb <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like calm, precise, obvious (450 ms glide)</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.2B"><div class="demo ft-d" data-sw="B"></div>
+   <div class="meta"><b>1.2B</b> Sun and moon button, plus Follow Windows <span class="badge">REAL</span> <i>feels like playful, one tap (icons slide, no spin)</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.2C"><div class="demo ft-d" data-sw="C"></div>
+   <div class="meta"><b>1.2C</b> Three-way icon pill <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like compact, bouncy (260 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.2D"><div class="demo ft-d" data-sw="D"></div>
+   <div class="meta"><b>1.2D</b> Picture tiles <span class="badge">REAL</span> <i>feels like premium, a real settings page</i> <button class="pick" type="button">Pick</button></div></div>
+ </div>
+</div>
+
+<div class="dec" data-decision="themes.change" data-title="What you see when the theme switches">
+ <p class="why">Press Switch theme (or the sun). The page itself flips at the end, as in the app.</p>
+ <div class="opts">
+  <div class="opt" data-option="1.3A"><div class="demo ft-d" data-ch="A"></div>
+   <div class="meta"><b>1.3A</b> Instant <span class="badge">REAL</span> <i>feels like fast, honest, zero fuss</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.3B"><div class="demo ft-d" data-ch="B"></div>
+   <div class="meta"><b>1.3B</b> Cross-fade <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like soft, polished, like dusk (450 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.3C"><div class="demo ft-d" data-ch="C"></div>
+   <div class="meta"><b>1.3C</b> Circle grows from the button <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like a small moment of delight (680 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.3D"><div class="demo ft-d" data-ch="D"></div>
+   <div class="meta"><b>1.3D</b> Top-to-bottom wipe with a glowing edge <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like a blind rolling down (520 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+ </div>
+</div>
+
+<div class="dec" data-decision="themes.tip" data-title="Tooltip colours in dark and light">
+ <p class="why">Seen on every hover. Top strip is dark mode, bottom is light mode. Hover the icons.</p>
+ <div class="opts">
+  <div class="opt" data-option="1.4A"><div class="demo ft-d" data-tip="dark"></div>
+   <div class="meta"><b>1.4A</b> Always dark <span class="badge">REAL</span> <i>feels like consistent, like Windows' own tips</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.4B"><div class="demo ft-d" data-tip="inv"></div>
+   <div class="meta"><b>1.4B</b> Inverts: light on dark, dark on light <span class="badge">REAL</span> <i>feels like high contrast, pops out, macOS-ish</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="1.4C"><div class="demo ft-d" data-tip="follow"></div>
+   <div class="meta"><b>1.4C</b> Follows the theme <span class="badge">REAL</span> <i>feels like quiet, part of the window</i> <button class="pick" type="button">Pick</button></div></div>
+ </div>
+</div>
+
+<div class="dec" data-decision="themes.material" data-title="What the sidebar and top row are made of">
+ <p class="why">The biggest change to how the window feels. Drag the window by its top row; click the desk to send it behind.</p>
+ <div class="opts">
+  <div class="opt" data-option="2.1A"><div class="demo ft-d ft-desk" data-mat="solid"></div>
+   <div class="meta"><b>2.1A</b> Solid, today <span class="badge">REAL</span> <i>feels like calm, flat, what you have now</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.1B"><div class="demo ft-d ft-desk" data-mat="mica"></div>
+   <div class="meta"><b>2.1B</b> Mica Alt (simulated; real Mica is subtler) <span class="badge">MICA</span> <i>feels like native Windows 11, the wallpaper's hue seeps in</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.1E"><div class="demo ft-d ft-desk" data-mat="gls"></div>
+   <div class="meta"><b>2.1E</b> Fake glass: warm gradient, lit rim, grain <span class="badge">REAL</span> <i>feels like crisp and warm, glassy up close</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.1D"><div class="demo ft-d ft-desk" data-mat="acr"></div>
+   <div class="meta"><b>2.1D</b> Acrylic, live blur of what is behind <span class="badge">STRETCH</span> <i>feels like a frosted window, the note shows through</i> <button class="pick" type="button">Pick</button></div></div>
+ </div>
+</div>
+
+<div class="dec" data-decision="themes.float" data-title="What floating bars and menus over the page are made of">
+ <p class="why">The Ctrl+L bar, menus and cards sit over the page. The page moves here to show the glass; in the app it is frozen under the bar.</p>
+ <div class="opts">
+  <div class="opt" data-option="2.2A"><div class="demo ft-d" data-fl="A"></div>
+   <div class="meta"><b>2.2A</b> Plain solid <span class="badge">REAL</span> <i>feels like solid, readable, quiet</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.2B"><div class="demo ft-d" data-fl="B"></div>
+   <div class="meta"><b>2.2B</b> Fake glass, lit top edge <span class="badge">REAL</span> <i>feels like crisp, a little shine</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.2C"><div class="demo ft-d" data-fl="C"></div>
+   <div class="meta"><b>2.2C</b> Frosted over a still of the page <span class="badge">STILL</span> <i>feels like macOS Spotlight, soft and deep (centered bars only; menus would be STRETCH)</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.2D"><div class="demo ft-d" data-fl="D"></div>
+   <div class="meta"><b>2.2D</b> Liquid glass (rough stand-in) <span class="badge">STRETCH</span> <i>feels like Apple Liquid Glass, light follows the pointer (centered bars only)</i> <button class="pick" type="button">Pick</button></div></div>
+ </div>
+</div>
+
+<div class="dec" data-decision="themes.edge" data-title="The edge of panels and popups">
+ <p class="why">A 1 px detail you see on every menu and card. Hover each panel.</p>
+ <div class="opts">
+  <div class="opt" data-option="2.3A"><div class="demo ft-d ft-eg ft-eA" data-edge="A"></div>
+   <div class="meta"><b>2.3A</b> Top highlight <span class="badge">REAL</span> <i>feels like a crisp lip, like a phone's edge</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.3B"><div class="demo ft-d ft-eg ft-eB" data-edge="B"></div>
+   <div class="meta"><b>2.3B</b> Gradient border, accent in one corner <span class="badge">REAL</span> <i>feels like warm, a touch of brand</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.3C"><div class="demo ft-d ft-eg ft-eC" data-edge="C"></div>
+   <div class="meta"><b>2.3C</b> Inner glow, lit from above <span class="badge">REAL</span> <i>feels like soft, deep</i> <button class="pick" type="button">Pick</button></div></div>
+  <div class="opt" data-option="2.3D"><div class="demo ft-d ft-eg ft-eD" data-edge="D"></div>
+   <div class="meta"><b>2.3D</b> Border lights up where you point <span class="badge">RUST</span> <i>feels like playful, alive</i> <button class="pick" type="button">Pick</button></div></div>
+ </div>
+</div>
+
+<div class="inc"><h3>Included, untick what you do not want</h3>
+ <label><input type="checkbox" checked data-include="themes.follow"> Follow Windows: a System choice that tracks light or dark live <small>(from 1.2A)</small></label>
+ <label><input type="checkbox" checked data-include="themes.tinted"> Tinted theme as an extra choice: the chrome takes the front page's colour, or a hue you pick, in dark and light <small>(from 1.1C, 1.1F)</small></label>
+ <label><input type="checkbox" checked data-include="themes.micatint"> Mica tint strength slider, Off to High, if you pick Mica <small>(from 2.1C)</small></label>
+ <label><input type="checkbox" checked data-include="themes.grain"> Fine grain on glass and panels, about 4.5 % <small>(from 2.4C)</small></label>
+ <label><input type="checkbox" checked data-include="themes.reduce"> Reduce transparency: follows Windows, also a switch in Settings; everything goes solid <small>(from 2.4E)</small></label>
+ <label><input type="checkbox" checked data-include="themes.beam"> Border beam: an accent streak runs round the downloads card while a download runs <small>(from 2.3E)</small></label>
+</div>
+
+<script>(function(){
+var R=document.getElementById('frag-themes');if(!R)return;
+var RM=false;try{RM=window.matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}
+function q(s,r){return (r||R).querySelector(s)}
+function qa(s,r){return Array.prototype.slice.call((r||R).querySelectorAll(s))}
+function part(n,f){try{f()}catch(e){try{console.error('frag-themes '+n,e)}catch(_){}}}
+function sv(el,t){for(var k in t)if(Object.prototype.hasOwnProperty.call(t,k))el.style.setProperty('--'+k,t[k])}
+var MQ=null;try{MQ=window.matchMedia('(prefers-color-scheme: dark)')}catch(e){}
+function sysDark(){return MQ?MQ.matches:true}
+var FIX={
+ ember:{g:'#171717',sd:'#131313',fl:'#1f1f1e',tx:'#dedacf',ts:'#c2bfb5',ic:'#929089',dm:'#716f6a',hv:'#ffffff0f',dv:'#ffffff12',fd:'#ffffff0a',tab:'#ffffff1c',ac:'#fe8f34',act:'#fe8f34',on:'#1a1206'},
+ graphite:{g:'#15171b',sd:'#101216',fl:'#1c1f25',tx:'#e1e5ec',ts:'#b8bfcb',ic:'#8a93a2',dm:'#687080',hv:'#ffffff0f',dv:'#ffffff12',fd:'#ffffff0b',tab:'#6ea8ff24',ac:'#6ea8ff',act:'#8bb8ff',on:'#0a1424'},
+ paper:{g:'#f5f2eb',sd:'#ece8df',fl:'#fffdf9',tx:'#24211b',ts:'#4b473f',ic:'#6c675d',dm:'#837e73',hv:'#0000000c',dv:'#00000014',fd:'#ffffffd9',tab:'#ffffff',ac:'#fe8f34',act:'#a84d08',on:'#2a1503'},
+ frost:{g:'#eef1f4',sd:'#e3e8ed',fl:'#ffffff',tx:'#1a2027',ts:'#3d4752',ic:'#5b6672',dm:'#76808b',hv:'#0000000c',dv:'#00000014',fd:'#ffffffd9',tab:'#ffffff',ac:'#14a394',act:'#0b7468',on:'#062a25'}
+};
+function PAIR(d){return d?FIX.ember:FIX.paper}
+var IC={
+ back:'<path d="M15 5l-7 7 7 7"/>',
+ reload:'<path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4.5v4h-4"/>',
+ star:'<path d="M12 3.8l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/>',
+ dl:'<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"/>',
+ sun:'<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/>',
+ moon:'<path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1z"/>',
+ sys:'<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>',
+ search:'<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+ file:'<path d="M7 3.5h7l4 4V20.5H6.5V3.5z"/><path d="M14 3.5V8h4"/>',
+ check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>'
+};
+function svg(n,c){return '<svg viewBox="0 0 24 24" aria-hidden="true"'+(c?' class="'+c+'"':'')+'>'+IC[n]+'</svg>'}
+var TABS=[['Plant journal',145,'garden.example/journal'],['Night drive mix',300,'music.example/mix'],['Slint docs',250,'docs.example/slint'],['Morning news',45,'news.example/today']];
+function pageV(h,d){return d?{pg:'hsl('+h+',14%,11%)',pga:'hsl('+h+',55%,42%)',pgt:'hsl('+h+',10%,85%)'}:{pg:'hsl('+h+',30%,97%)',pga:'hsl('+h+',65%,62%)',pgt:'hsl('+h+',15%,20%)'}}
+function W(o){
+ var t='';TABS.slice(0,o.n||4).forEach(function(x,i){t+='<div class="ft-tab'+(i===0?' on':'')+'" data-i="'+i+'"><span class="ft-fav" style="--h:'+x[1]+'"></span>'+x[0]+'</div>'});
+ return '<div class="ft-w"><aside class="ft-sd">'+t+'<div class="ft-new">+ New tab</div></aside><header class="ft-top"><span class="ft-ib">'+svg('back')+'</span><span class="ft-fld">'+TABS[0][2]+'</span>'+(o.sun?'<button type="button" class="ft-ib ft-sun" aria-label="Switch theme">'+svg('sun')+'</button>':'')+'<span class="ft-ib">'+svg('dl')+'</span></header><main class="ft-pg"><b></b><i></i><i style="width:60%"></i><i></i>'+(o.go?'<button type="button" class="ft-go">Switch theme</button>':'')+'</main></div>';
+}
+function Mini(host,o){
+ host.insertAdjacentHTML('beforeend',W(o));
+ var m={w:host.lastElementChild,dark:o.dark!==false,front:0,o:o};
+ m.v=o.varEl||m.w;
+ m.tok=function(d){return o.tok(d==null?m.dark:d,TABS[m.front][1])};
+ m.apply=function(td,pd,te){var s=m.v.style;s.setProperty('--td',(td||0)+'ms');s.setProperty('--pd',(pd==null?(td||0):pd)+'ms');s.setProperty('--te',te||'ease');
+  sv(m.v,m.tok());sv(m.w,pageV(TABS[m.front][1],m.dark));m.v.setAttribute('data-dark',m.dark?'1':'0')};
+ m.w.addEventListener('click',function(e){var t=e.target.closest?e.target.closest('.ft-tab'):null;if(!t)return;var i=+t.getAttribute('data-i');if(i===m.front)return;m.front=i;
+  qa('.ft-tab',m.w).forEach(function(r,j){r.classList.toggle('on',j===i)});q('.ft-fld',m.w).textContent=TABS[i][2];m.apply(150)});
+ m.apply(0);
+ return m;
+}
+
+/* palettes */
+part('palettes',function(){qa('[data-pal]').forEach(function(d){part(d.getAttribute('data-pal'),function(){var p=FIX[d.getAttribute('data-pal')];Mini(d,{tok:function(){return p},dark:p===FIX.ember||p===FIX.graphite})})})});
+
+/* switch controls */
+function stateTxt(mode,d){return mode==='system'?'System: '+(d?'dark':'light'):(d?'Dark':'Light')}
+function radios(box,cur){qa('button[data-v]',box).forEach(function(b){b.setAttribute('role','radio');b.setAttribute('aria-checked',+b.getAttribute('data-v')===cur?'true':'false')})}
+part('switch',function(){
+ var MODES=['light','dark','system'];
+ var CTL={
+  A:'<div class="ft-lab">Appearance<small class="ft-st"></small></div><div class="ft-seg" role="radiogroup" aria-label="Appearance"><i></i><button type="button" data-v="0">'+svg('sun')+'Light</button><button type="button" data-v="1">'+svg('moon','ft-fill')+'Dark</button><button type="button" data-v="2">'+svg('sys')+'System</button></div>',
+  B:'<div class="ft-lab">Theme<small class="ft-st"></small></div><div class="ft-row"><button type="button" class="ft-fw">Follow Windows</button><button type="button" class="ft-sm" aria-label="Switch theme">'+svg('sun','ft-su')+svg('moon','ft-fill ft-mo')+'</button></div>',
+  C:'<div class="ft-lab">Theme<small class="ft-st"></small></div><div class="ft-ip" role="radiogroup" aria-label="Theme"><i></i><button type="button" data-v="0" aria-label="Light">'+svg('sun')+'</button><button type="button" data-v="2" aria-label="Follow Windows">'+svg('sys')+'</button><button type="button" data-v="1" aria-label="Dark">'+svg('moon','ft-fill')+'</button></div>',
+  D:'<div class="ft-lab">Look<small class="ft-st"></small></div><div class="ft-tl" role="radiogroup" aria-label="Look"><button type="button" data-v="0"><span class="ft-pv" style="background:linear-gradient(90deg,#ece8df 0 30%,#f5f2eb 30% 100%)"></span>Light</button><button type="button" data-v="1"><span class="ft-pv" style="background:linear-gradient(90deg,#131313 0 30%,#1f1f1e 30% 100%)"></span>Dark</button><button type="button" data-v="2"><span class="ft-pv" style="background:linear-gradient(135deg,#f5f2eb 0 50%,#171717 50% 100%)"></span>System</button></div>'
+ };
+ qa('[data-sw]').forEach(function(d){part('switch '+d.getAttribute('data-sw'),function(){
+  var k=d.getAttribute('data-sw');
+  d.innerHTML='<div class="ft-ctl">'+CTL[k]+'</div><div class="ft-wb"></div>';
+  var m=Mini(q('.ft-wb',d),{tok:PAIR,dark:true,varEl:d,n:3}),mode='dark',st=q('.ft-st',d);
+  function go(){var dk=mode==='light'?false:mode==='dark'?true:sysDark();st.textContent=stateTxt(mode,dk);
+   var pos={light:0,dark:1,system:2}[mode];
+   if(k==='A')q('.ft-seg',d).style.setProperty('--i',pos);
+   if(k==='C')q('.ft-ip',d).style.setProperty('--i',[0,2,1][pos]);
+   if(k!=='B')radios(d,pos);else q('.ft-fw',d).classList.toggle('on',mode==='system');
+   if(dk!==m.dark){m.dark=dk;m.apply(150)}}
+  d.addEventListener('click',function(e){if(!e.target.closest)return;
+   var b=e.target.closest('button[data-v]');if(b){mode=MODES[+b.getAttribute('data-v')];go();return}
+   if(e.target.closest('.ft-sm')){mode=m.dark?'light':'dark';go();return}
+   if(e.target.closest('.ft-fw')){mode='system';go()}});
+  if(MQ){var f=function(){if(mode==='system')go()};if(MQ.addEventListener)MQ.addEventListener('change',f);else if(MQ.addListener)MQ.addListener(f)}
+  go();
+ })});
+});
+
+/* theme change */
+part('change',function(){
+ function reveal(m,kind,el){
+  if(m.busy)return;m.busy=1;
+  var nd=!m.dark,w=m.w,ov=w.cloneNode(true),edge=null,a=null;
+  ov.classList.add('ft-ov');ov.setAttribute('aria-hidden','true');
+  sv(ov,m.o.tok(nd));ov.style.setProperty('--td','0ms');
+  w.parentNode.appendChild(ov);
+  function end(){m.dark=nd;m.apply(0,150);if(ov.parentNode)ov.parentNode.removeChild(ov);if(edge&&edge.parentNode)edge.parentNode.removeChild(edge);m.busy=0}
+  if(!ov.animate){end();return}
+  var Wd=w.offsetWidth,H=w.offsetHeight;
+  if(RM){a=ov.animate({opacity:[0,1]},{duration:150,fill:'both'})}
+  else if(kind==='C'){
+   var r=w.getBoundingClientRect(),b=el.getBoundingClientRect(),cx=b.left+b.width/2-r.left,cy=b.top+b.height/2-r.top,
+    Rd=Math.sqrt(Math.pow(Math.max(cx,Wd-cx),2)+Math.pow(Math.max(cy,H-cy),2))+2,at=' at '+cx.toFixed(1)+'px '+cy.toFixed(1)+'px)';
+   a=ov.animate({clipPath:['circle(0px'+at,'circle('+Rd.toFixed(1)+'px'+at]},{duration:680,easing:'cubic-bezier(.45,0,.2,1)',fill:'both'});
+  }else{
+   var E='cubic-bezier(.65,0,.35,1)',ac=m.o.tok(nd).ac;
+   a=ov.animate({clipPath:['inset(0px 0px '+H+'px 0px)','inset(0px 0px 0px 0px)']},{duration:520,easing:E,fill:'both'});
+   edge=document.createElement('div');edge.className='ft-ln';edge.style.background=ac;edge.style.boxShadow='0 0 14px 3px '+ac+'88';w.parentNode.appendChild(edge);
+   edge.animate({transform:['translateY(-2px)','translateY('+(H-2)+'px)'],opacity:[1,1,1,0]},{duration:520,easing:E,fill:'both'});
+  }
+  a.onfinish=end;
+ }
+ qa('[data-ch]').forEach(function(d){part('change '+d.getAttribute('data-ch'),function(){
+  var k=d.getAttribute('data-ch'),m=Mini(d,{tok:PAIR,dark:true,sun:true,go:true});
+  m.w.addEventListener('click',function(e){var b=e.target.closest?e.target.closest('.ft-sun,.ft-go'):null;if(!b)return;
+   if(k==='A'){m.dark=!m.dark;m.apply(0)}
+   else if(k==='B'){m.dark=!m.dark;m.apply(RM?150:450,RM?150:450,'cubic-bezier(.2,0,0,1)')}
+   else reveal(m,k,b)});
+ })});
+});
+
+/* tooltips */
+part('tips',function(){
+ function tv(kind,dark){
+  if(kind==='dark')return {tb:'#262624',tt:'#ebe7dc',tbd:'#ffffff1a'};
+  if(kind==='inv')return dark?{tb:'#f3f1ec',tt:'#0d0c12',tbd:'#00000000'}:{tb:'#1f1f1e',tt:'#dedacf',tbd:'#ffffff12'};
+  return dark?{tb:'#1f1f1e',tt:'#dedacf',tbd:'#ffffff17'}:{tb:'#fffdf9',tt:'#24211b',tbd:'#0000001f'}}
+ var B=[['back','Back','Alt Left'],['reload','Reload','Ctrl R'],['star','Bookmark','Ctrl D'],['dl','Downloads','Ctrl J']];
+ qa('[data-tip]').forEach(function(d){part('tip',function(){
+  var kind=d.getAttribute('data-tip'),h='';
+  [true,false].forEach(function(dk,si){
+   h+='<div class="ft-strip" data-s="'+si+'"><div class="ft-bar">'+B.map(function(b,i){return '<button type="button" class="ft-b2'+(i===(si?2:1)?' on':'')+'" aria-label="'+b[1]+'">'+svg(b[0])+'<span class="ft-tt">'+b[1]+' <kbd>'+b[2]+'</kbd></span></button>'}).join('')+'</div><span class="ft-mode">'+(dk?'Dark':'Light')+'</span></div>';
+  });
+  d.innerHTML=h;
+  qa('.ft-strip',d).forEach(function(s,si){var dk=si===0;sv(s,PAIR(dk));sv(s,tv(kind,dk));
+   s.addEventListener('pointerover',function(e){var b=e.target.closest?e.target.closest('.ft-b2'):null;if(!b)return;qa('.ft-b2',s).forEach(function(x){x.classList.toggle('on',x===b)})})});
+ })});
+});
+
+/* materials */
+part('materials',function(){
+ qa('[data-mat]').forEach(function(d){part('mat '+d.getAttribute('data-mat'),function(){
+  var mode=d.getAttribute('data-mat');
+  d.innerHTML='<div class="ft-note"><b>Notes</b><br>Milk, coffee<br>Call the dentist on Friday</div><span class="ft-hint">drag the window, click the desk</span>';
+  var m=Mini(d,{tok:function(){return FIX.ember},dark:true,n:3}),w=m.w;
+  w.classList.add('ft-mw','ft-m-'+mode);
+  w.insertAdjacentHTML('afterbegin','<div class="ft-mat"><i class="ft-src"></i><i class="ft-tint"></i><i class="ft-gr"></i></div>');
+  var src=q('.ft-src',w),x=26,y=14,drag=null;
+  function place(){w.style.left=x+'px';w.style.top=y+'px';src.style.left=(-x-30)+'px';src.style.top=(-y-30)+'px'}
+  place();
+  var top=q('.ft-top',w);
+  top.addEventListener('pointerdown',function(e){if(e.button!==0||e.target.closest('.ft-ib'))return;drag={x:e.clientX-x,y:e.clientY-y};try{top.setPointerCapture(e.pointerId)}catch(_){}});
+  top.addEventListener('pointermove',function(e){if(!drag)return;x=Math.max(-150,Math.min(230,e.clientX-drag.x));y=Math.max(0,Math.min(140,e.clientY-drag.y));place()});
+  function up(){drag=null}
+  top.addEventListener('pointerup',up);top.addEventListener('pointercancel',up);
+  d.addEventListener('pointerdown',function(e){w.classList.toggle('ft-in',!w.contains(e.target))});
+ })});
+});
+
+/* floating surfaces */
+part('float',function(){
+ qa('[data-fl]').forEach(function(d){part('float '+d.getAttribute('data-fl'),function(){
+  var k=d.getAttribute('data-fl');d.classList.add('ft-f'+k);
+  d.innerHTML='<div class="ft-scr"></div><div class="ft-s ft-cap"><i class="ft-gr"></i>'+svg('search')+'<span>northern lights</span><kbd>Enter</kbd></div><div class="ft-s ft-mn"><i class="ft-gr"></i><div>Reload tab</div><div>Duplicate</div><div>Pin tab</div><hr><div>Close tab</div></div>';
+  if(k!=='D')return;
+  d.addEventListener('pointermove',function(e){qa('.ft-s',d).forEach(function(s){var r=s.getBoundingClientRect();s.style.setProperty('--x',(e.clientX-r.left)+'px');s.style.setProperty('--y',(e.clientY-r.top)+'px')})});
+  d.addEventListener('pointerleave',function(){qa('.ft-s',d).forEach(function(s){s.style.removeProperty('--x');s.style.removeProperty('--y')})});
+ })});
+});
+
+/* edges */
+part('edges',function(){
+ qa('[data-edge]').forEach(function(d){part('edge',function(){
+  var k=d.getAttribute('data-edge');
+  d.innerHTML='<div class="ft-pn">'+(k==='D'?'<i class="ft-glow"></i>':'')+'<h4>Downloads</h4><div class="ft-dr"><span class="ft-fi">'+svg('file')+'</span><div>slint-1.18.0.zip<div class="ft-pr"><i></i></div><small>41 MB of 64 MB</small></div></div><div class="ft-dr"><span class="ft-fi ok">'+svg('check')+'</span><div>ram-report.pdf<small>Done, 2.1 MB</small></div></div>'+(k==='D'?'<i class="ft-ring"></i>':'')+'</div>';
+  if(k!=='D')return;
+  var p=q('.ft-pn',d);
+  d.addEventListener('pointermove',function(e){var r=p.getBoundingClientRect();p.style.setProperty('--x',(e.clientX-r.left)+'px');p.style.setProperty('--y',(e.clientY-r.top)+'px')});
+  d.addEventListener('pointerleave',function(){p.style.setProperty('--x','-400px');p.style.setProperty('--y','-400px')});
+ })});
+});
+})();</script>
+</section>

@@ -1,0 +1,509 @@
+<section class="frag" id="frag-overlays" data-title="Prompts, errors and dialogs">
+<style>
+#frag-overlays{--ove:cubic-bezier(0,0,0,1);--h6:rgba(255,255,255,.06);--h1:rgba(255,255,255,.1);--l2:rgba(255,255,255,.15);--rs:rgba(255,93,93,.15);--rd:#ff5d5d;--gs:rgba(62,207,142,.15);--gn:#3ecf8e;--as:rgba(254,143,52,.16);--so:#c2bfb5;--cd:#1f1f1e;
+.badge.b-REAL{background:var(--gn);color:#0e0e10}
+.badge.b-RUST{background:#f6a25b;color:#0e0e10}
+.badge.b-MICA{background:#6aa8ff;color:#0e0e10}
+.badge.b-STILL{background:#b48cff;color:#0e0e10}
+.badge.b-SLOW{background:none;border:1px solid #f0b45a;color:#f0b45a}
+.demo{width:300px;height:196px;position:relative;display:flex;flex-direction:column;background:#0f0f0f;border-radius:9px;overflow:hidden;font:11px/1.35 "Segoe UI",system-ui,sans-serif;color:var(--text);user-select:none}
+.o-st{position:relative;flex:1;min-height:0}
+.o-ctl{height:24px;flex:none;display:flex;gap:4px;align-items:center;justify-content:flex-end;padding:0 6px}
+.o-rp{font:inherit;font-size:10.5px;height:18px;padding:0 8px;border-radius:5px;border:1px solid var(--l2);background:var(--h6);color:var(--text);cursor:pointer}
+.o-rp:hover{background:rgba(255,255,255,.12)}
+.o-fail{color:var(--rd);padding:10px;font:10px Consolas,monospace}
+.o-w{position:absolute;inset:6px 6px 0;display:flex;background:#171717;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.o-sd{width:64px;flex:none;background:#131313;padding:5px 4px;display:flex;flex-direction:column;gap:2px;position:relative}
+.o-sd.wide{width:118px}
+.o-sd b{display:flex;align-items:center;gap:5px;height:20px;padding:0 5px;border-radius:5px;font-weight:400;font-size:10px;color:var(--so);white-space:nowrap;overflow:hidden}
+.o-sd b.on{background:var(--h1);color:var(--text)}
+.o-sd b>i{width:9px;height:9px;border-radius:2px;flex:none}
+.o-mn{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.o-tr{height:26px;flex:none;display:flex;align-items:center;gap:3px;padding:0 5px}
+.o-af{flex:1;min-width:0;height:19px;display:flex;align-items:center;gap:4px;padding:0 5px;border-radius:5px;background:var(--h6)}
+.o-lk{display:grid;place-items:center;width:15px;height:15px;border-radius:3px;color:var(--so);flex:none;cursor:pointer}
+.o-lk:hover{background:var(--h1)}
+.o-u{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--so);font-size:10.5px}
+.o-ach{display:flex}
+.o-tl{display:flex;gap:1px;align-items:center}
+.o-tb{width:20px;height:20px;display:grid;place-items:center;color:var(--so)}
+.o-ic{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.o-bn{flex:none;display:flex;flex-direction:column}
+.o-pw{flex:1;position:relative;margin:0 5px 5px;border-radius:6px;overflow:hidden;background:#1d1d1c}
+.o-pg{position:absolute;inset:0;overflow:hidden;transition:filter .15s}
+.o-pg.still{filter:blur(3px) brightness(.6)}
+.o-pg.cert{background:linear-gradient(180deg,#3d1214,#1b0f0f 70%)}
+.o-sk{padding:10px 12px;display:flex;flex-direction:column;gap:6px;transform-origin:0 0;transition:transform .15s var(--ove)}
+.o-sk i{display:block;height:6px;border-radius:3px;background:rgba(255,255,255,.07)}
+.o-sk i.o-hd{height:26px;background:linear-gradient(110deg,var(--as),rgba(255,255,255,.07))}
+.o-an{transition:opacity .15s var(--ove),transform .15s var(--ove),max-height .15s var(--ove),padding .15s,margin .15s}
+.o-f{opacity:0!important}
+.o-dn{opacity:0!important;transform:translateY(-6px)!important}
+.o-up{opacity:0!important;transform:translateY(8px)!important}
+.o-sc{opacity:0!important;transform:translateY(5px)!important}
+.o-l{transform:translateX(-102%)!important}
+.o-t{transform:translateY(-102%)!important}
+.o-b{transform:translateY(102%)!important}
+.o-shk{animation:ovshk .4s cubic-bezier(.36,.07,.19,.97)}
+.o-spin{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:38 100;animation:ovrot .8s linear infinite}
+.o-b1,.o-b2,.o-b3{font:inherit;font-size:10.5px;border:0;border-radius:5px;height:21px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;white-space:nowrap}
+.o-b1{background:var(--accent);color:#1a1208;font-weight:600}
+.o-b2{background:var(--h1);color:var(--text)}
+.o-b3{background:var(--rd);color:#fff;font-weight:600}
+.o-b1:active,.o-b2:active,.o-b3:active{transform:translateY(1px)}
+.o-pb{display:flex;gap:5px;justify-content:flex-end;margin-top:7px}
+.o-pi{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;background:var(--as);color:var(--accent);flex:none}
+.o-pi.ok{background:var(--gs);color:var(--gn)}
+.o-pp{position:absolute;z-index:20;width:190px;padding:8px}
+.o-ph{display:flex;gap:7px;align-items:center}
+.o-ph small{display:block;color:var(--dim);font-size:9.5px}
+.o-ph b{font-size:11.5px}
+.o-ppA::before{content:"";position:absolute;top:-5px;left:calc(var(--ax,14px) - 5px);width:8px;height:8px;background:var(--cd);border-left:1px solid var(--l2);border-top:1px solid var(--l2);transform:rotate(45deg)}
+.o-ppC{margin:0 5px 5px;padding:4px 6px;display:flex;align-items:center;gap:6px;border-radius:6px;background:rgba(255,255,255,.07);max-height:44px;overflow:hidden}
+.o-ppC .o-pt{flex:1;min-width:0;font-size:10.5px}
+.o-ppC .o-pb{margin:0}
+.o-ppC.o-f{max-height:0;padding-top:0;padding-bottom:0;margin-bottom:0}
+.o-ppD{left:4px;right:4px;bottom:4px;width:auto;padding:7px;box-shadow:none}
+.o-ppD .o-pb button{flex:1}
+.o-chip{display:inline-flex;align-items:center;gap:3px;height:15px;padding:0 5px;border-radius:8px;font-size:9.5px;cursor:pointer;white-space:nowrap}
+.o-chip.ok{background:var(--gs);color:var(--gn)}
+.o-chip.no{background:var(--rs);color:var(--rd)}
+.o-cl{display:inline-block;max-width:120px;overflow:hidden;white-space:nowrap;vertical-align:middle;transition:max-width .15s,opacity .15s}
+.sm .o-cl{max-width:0;opacity:0}
+.o-ind{display:inline-flex;align-items:center;gap:3px;flex:none;position:relative}
+.o-iE{color:var(--rd);height:15px;padding:0 4px;border-radius:8px;background:var(--rs)}
+.o-rd{width:6px;height:6px;border-radius:50%;background:var(--rd);position:relative;flex:none}
+.o-rd::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:ovping 1s cubic-bezier(0,0,.2,1) 1}
+.o-sd b.rec>i{outline:1.5px solid var(--rd);outline-offset:1.5px;animation:ovbr 1.6s ease-in-out infinite}
+.o-iF{margin-left:auto;color:var(--rd)}
+.o-iG{height:19px;padding:0 6px;border-radius:10px;background:var(--rs);color:var(--rd);cursor:pointer;font-size:10px;gap:4px}
+.o-gst{border:0;background:var(--rd);color:#fff;border-radius:7px;font:inherit;font-size:9.5px;padding:0 6px;height:14px;cursor:pointer;max-width:40px;overflow:hidden;transition:max-width .15s,padding .15s}
+.o-iG.sm .o-gst{max-width:0;padding:0}
+.o-si{position:absolute;z-index:30;overflow:hidden}
+.o-sib{width:186px;padding:6px}
+.o-sih{display:flex;gap:6px;align-items:center;padding:1px 2px 5px;border-bottom:1px solid var(--line);margin-bottom:3px}
+.o-sih small{display:block;color:var(--dim);font-size:9.5px}
+.o-sir{display:flex;align-items:center;gap:6px;height:19px;padding:0 3px;color:var(--so);font-size:10.5px}
+.o-sir span{flex:1;color:var(--text)}
+.o-sir em{font-style:normal;color:var(--dim);font-size:10px}
+.o-sir em b{color:var(--accent)}
+.o-sw{width:24px;height:13px;border-radius:7px;border:0;background:var(--l2);position:relative;cursor:pointer;padding:0;transition:background-color .15s}
+.o-sw i{position:absolute;left:2px;top:2px;width:9px;height:9px;border-radius:5px;background:#fff;transition:left .15s var(--ove)}
+.o-sw.on{background:var(--accent)}
+.o-sw.on i{left:13px}
+.o-clr{margin-top:5px;width:100%;height:21px;border:0;border-radius:5px;background:var(--rs);color:var(--rd);font:inherit;font-size:10.5px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:5px;cursor:pointer}
+.o-clr.done{background:var(--gs);color:var(--gn)}
+.o-siC{transition:height .15s var(--ove);border-radius:5px}
+.o-siC .o-sib{width:auto}
+.o-sia{height:19px;display:flex;align-items:center;gap:4px;padding:0 5px;color:var(--so);font-size:10.5px}
+.o-siD{left:0;top:0;bottom:0;border-radius:0 8px 8px 0;border-left:0}
+.o-ep{position:absolute;inset:0;display:flex;overflow:auto;padding:6px 10px}
+.o-ep>div{margin:auto;display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;max-width:230px}
+.o-ep h4{margin:2px 0 0;font:600 12.5px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif}
+.o-ep p{margin:0;color:var(--dim);font-size:10px}
+.o-ep p b{color:var(--text)}
+.o-ea{display:flex;gap:5px;margin-top:4px;justify-content:center}
+.o-em{font:9px Consolas,monospace;opacity:.75}
+.o-plug{width:84px;height:30px;fill:none;stroke:var(--dim);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.o-plL{animation:ovplJ 2.6s var(--ove) infinite}
+.o-spk{stroke:var(--accent);opacity:0;animation:ovspk 2.6s infinite}
+.o-wf{width:30px;height:30px;fill:none;stroke:var(--dim);stroke-width:1.8;stroke-linecap:round}
+.o-wf .a{animation:ovarc 1.8s ease-in-out infinite;stroke:var(--accent)}
+.o-wf .a2{animation-delay:.2s}
+.o-wf .a3{animation-delay:.4s}
+.o-ar{position:relative;width:28px;height:28px}
+.o-ar svg{width:28px;height:28px;transform:rotate(-90deg);fill:none;stroke-width:3}
+.o-ar .r0{stroke:var(--h1)}
+.o-ar .r1{stroke:var(--accent);stroke-dasharray:100;stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+.o-arn{position:absolute;inset:0;display:grid;place-items:center;font:600 10px Consolas,monospace}
+.o-chk{list-style:none;padding:0;margin:3px 0 0;width:200px;font-size:10px;text-align:left}
+.o-chk li{display:flex;align-items:center;gap:6px;height:17px}
+.o-chk li span{flex:1;border-bottom:1px dotted var(--l2);height:8px}
+.o-chk li em{font-style:normal;color:var(--dim)}
+.o-chk .g{color:var(--gn)}
+.o-chk .r{color:var(--rd)}
+.o-chk .d{color:var(--dim)}
+.o-bigic{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--rs);color:var(--rd)}
+.o-bigic .o-ic{width:17px;height:17px}
+.o-unsafe{color:var(--rd);font-size:10px;text-decoration:underline;cursor:pointer}
+.o-adv{border:0;background:none;color:var(--dim);font:inherit;font-size:10px;cursor:pointer;margin-top:2px}
+.o-fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows .15s var(--ove)}
+.o-fold>div{overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:3px}
+.o-fold.op{grid-template-rows:1fr}
+.o-w.red .o-af{background:var(--rs)}
+.o-w.red .o-lk{color:var(--rd)}
+.o-w.frame{border-color:var(--rd)}
+.o-w.frame .o-tr{background:rgba(255,93,93,.12)}
+.o-ns{color:var(--rd);font-weight:600;margin-right:4px}
+.o-pass{position:relative;width:180px;text-align:left;border:1px solid var(--l2);border-radius:8px;background:var(--h6);padding:6px 8px;font-size:9.5px}
+.o-pass dl{display:grid;grid-template-columns:auto 1fr;gap:1px 8px;margin:3px 0 0}
+.o-pass dt{color:var(--dim)}
+.o-pass dd{margin:0}
+.o-pass dd.bad{color:var(--rd);font-weight:600}
+.o-pst{position:absolute;right:8px;top:18px;border:2px solid var(--rd);color:var(--rd);font:800 10px Consolas,monospace;padding:1px 4px;border-radius:3px;transform:rotate(-12deg);animation:ovstamp .22s cubic-bezier(.3,1.5,.6,1) .35s both}
+.o-hb{--p:0;position:relative;overflow:hidden;border:0;border-radius:11px;height:22px;padding:0 12px;font:inherit;font-size:10.5px;font-weight:600;color:#ffd0d0;background:rgba(255,93,93,.18);cursor:pointer;touch-action:none}
+.o-hf{position:absolute;left:0;top:0;bottom:0;width:calc(var(--p) * 100%);background:#e0384f}
+.o-hb>b{position:relative}
+.o-dim{position:absolute;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.3)}
+.o-dc{width:180px;padding:10px;display:flex;flex-direction:column;gap:3px}
+.o-glass{background:linear-gradient(180deg,var(--h1),rgba(255,255,255,.02) 40%),rgba(34,34,32,.7);border-color:rgba(255,255,255,.16)}
+.o-dt{font:600 12px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif}
+.o-dc p,.o-sheet p,.o-bs p{margin:2px 0 0;color:var(--dim);font-size:10px}
+.o-shw{position:absolute;top:0;left:0;right:0;display:flex;justify-content:center;overflow:hidden;z-index:25;pointer-events:none;padding:0 14px 14px}
+.o-sheet{pointer-events:auto;width:200px;padding:9px;border-top:0;border-radius:0 0 9px 9px}
+.o-bsw{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:center;z-index:25;pointer-events:none}
+.o-bs{pointer-events:auto;width:210px;padding:4px 10px 9px;border-bottom:0;border-radius:11px 11px 0 0;touch-action:none}
+.o-grab{width:28px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);margin:2px auto 7px;cursor:grab}
+.o-tst{position:absolute;left:50%;bottom:8px;margin-left:-70px;width:140px;display:flex;align-items:center;gap:6px;padding:6px 9px;border-radius:7px;font-size:10.5px;white-space:nowrap;z-index:30}
+.o-tst .o-ic{color:var(--gn)}
+.o-tst.pop{animation:ovpop .26s cubic-bezier(.34,1.56,.64,1)}
+.o-cx{padding:8px 10px;font-size:10.5px}
+.o-cx h5{margin:0 0 4px;font-size:12px}
+.o-cx p{margin:0 0 6px;color:var(--so)}
+.o-cx p.o-hint{font-size:9.5px;color:var(--dim);margin-top:6px}
+.o-sel{background:var(--as);color:var(--accent);padding:0 1px;border-radius:2px}
+.o-lnk{color:#6aa8ff;text-decoration:underline;cursor:pointer}
+.o-img{width:70px;height:40px;border-radius:5px;display:block}
+.o-cm{position:absolute;z-index:40;min-width:150px;font-size:10.5px}
+.o-cmA,.o-cmB{padding:3px}
+.o-cmB{border-radius:10px}
+.o-cmi{display:flex;align-items:center;gap:7px;height:20px;padding:0 7px;border-radius:4px;white-space:nowrap;position:relative;cursor:default}
+.o-cmi:hover{background:var(--h1)}
+.o-cmi span{flex:1}
+.o-cmi .o-ic{color:var(--so)}
+.o-cmi.hit,.o-cmr button.hit{background:var(--as);color:var(--accent)}
+.o-sep{height:1px;background:var(--line);margin:3px 5px}
+.o-cmr{display:flex;gap:2px;padding:1px 1px 4px;margin-bottom:3px;border-bottom:1px solid var(--line)}
+.o-cmr button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:none;color:var(--text);font:inherit;font-size:9px;padding:4px 1px 3px;border-radius:6px;cursor:pointer}
+.o-cmr button:hover{background:var(--h1)}
+.o-cmr .o-ic{width:14px;height:14px}
+.o-cmC{padding:4px;border-radius:11px;display:flex;flex-direction:column;gap:4px;background:rgba(34,34,32,.62);backdrop-filter:blur(16px) saturate(1.4);border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 0 var(--l2),0 8px 20px rgba(0,0,0,.5)}
+.o-cmg{background:rgba(255,255,255,.05);border-radius:8px;padding:2px}
+.o-cmC .o-cmi{height:21px;border-radius:6px}
+.o-zpw{position:absolute;top:6px;left:0;right:0;display:flex;justify-content:center;z-index:30;pointer-events:none}
+.o-zp{pointer-events:auto;display:flex;align-items:center;gap:6px;height:24px;padding:0 4px;border-radius:12px;font-size:10px;transition:padding .18s cubic-bezier(.34,1.56,.64,1)}
+.o-zp.str{padding:0 13px}
+.o-zp button,.o-zpo button{min-width:17px;height:17px;border-radius:9px;border:0;background:var(--h1);color:var(--text);cursor:pointer;font:600 11px/1 "Segoe UI",sans-serif;padding:0 4px}
+.o-ztr{position:relative;width:70px;height:3px;border-radius:2px;background:var(--h1)}
+.o-zf{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--accent);transition:width .15s var(--ove)}
+.o-zv{font:600 10px Consolas,monospace;width:34px;text-align:right}
+.o-zc{display:inline-flex;align-items:center;gap:2px;height:15px;padding:0 5px;border-radius:8px;background:var(--h1);font:600 9.5px Consolas,monospace;cursor:pointer}
+.o-zpo{position:absolute;z-index:30;display:flex;align-items:center;gap:4px;padding:4px;border-radius:7px}
+.o-zpo b{font:600 10px Consolas,monospace;width:36px;text-align:center}
+.o-zhw{position:absolute;inset:0;display:grid;place-items:center;z-index:30;pointer-events:none}
+.o-zh{width:96px;padding:10px 8px 8px;border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:5px;background:rgba(34,34,32,.88);border:1px solid var(--l2)}
+.o-zh .o-ic{width:20px;height:20px;color:var(--so)}
+.o-zh b{font:600 14px Consolas,monospace}
+.o-zt{display:flex;gap:1.5px}
+.o-zt i{width:3.5px;height:5px;border-radius:1px;background:rgba(255,255,255,.12)}
+.o-zt i.on{background:var(--accent)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;animation-delay:0s!important;transition-duration:1ms!important}}
+}
+@keyframes ovshk{20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}80%{transform:translateX(3px)}}
+@keyframes ovping{0%{transform:scale(1);opacity:.75}80%,100%{transform:scale(2.6);opacity:0}}
+@keyframes ovrot{to{transform:rotate(360deg)}}
+@keyframes ovbr{50%{outline-color:transparent}}
+@keyframes ovplJ{0%,55%,100%{transform:none}65%{transform:translateX(6px)}75%{transform:translateX(-2px)}}
+@keyframes ovspk{0%,62%,80%,100%{opacity:0}66%,74%{opacity:1}}
+@keyframes ovarc{0%,100%{opacity:.15}50%{opacity:1}}
+@keyframes ovstamp{from{opacity:0;transform:rotate(-12deg) scale(1.8)}}
+@keyframes ovpop{from{opacity:0;transform:scale(.85)}}
+</style>
+<h2>Prompts, errors and dialogs</h2><p class="lede">When a site asks, something fails, or Flare needs a yes. Press the buttons inside each demo.</p>
+
+<div class="dec" data-decision="overlays.perm" data-title="Where a site asks for camera, mic or location">
+<p class="why">You see this on every call site. Over the page, above it, or with the tabs.</p>
+<div class="opts">
+<div class="opt" data-option="11.1A"><div class="demo" data-k="perm:A"></div><div class="meta"><b>11.1A</b> Bubble under the lock <span class="badge b-REAL">REAL</span> <i>feels like Chrome and Edge: the arrow shows who asks</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.1C"><div class="demo" data-k="perm:C"></div><div class="meta"><b>11.1C</b> A row above the page <span class="badge b-REAL">REAL</span> <i>feels like Firefox and Safari: quiet, the page stays live</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.1D"><div class="demo" data-k="perm:D"></div><div class="meta"><b>11.1D</b> Card in the sidebar <span class="badge b-REAL">REAL</span> <i>feels like Arc: the question lives with your tabs</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="overlays.inuse" data-title="How you see that a site uses your camera or mic right now">
+<p class="why">It must be clear while a call runs, and quiet the rest of the time.</p>
+<div class="opts">
+<div class="opt" data-option="11.1E"><div class="demo" data-k="inuse:E"></div><div class="meta"><b>11.1E</b> Red dot in the address field <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels like the iOS privacy dot: one ping, then quiet</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.1F"><div class="demo" data-k="inuse:F"></div><div class="meta"><b>11.1F</b> Breathing ring on the tab icon <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels like a recording light on the tab you would close</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.1G"><div class="demo" data-k="inuse:G"></div><div class="meta"><b>11.1G</b> Toolbar pill that says it, then folds <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels like the macOS mic pill, Stop right there</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="overlays.siteinfo" data-title="How the site info panel comes out of the lock">
+<p class="why">Connection, cookies, shield count, permissions and Clear data in one place. Click the lock.</p>
+<div class="opts">
+<div class="opt" data-option="11.2A"><div class="demo" data-k="site:A"></div><div class="meta"><b>11.2A</b> Drop under the lock <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels like Edge, but the shield count rolls up</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.2C"><div class="demo" data-k="site:C"></div><div class="meta"><b>11.2C</b> The address field unfolds down <span class="badge b-REAL">REAL</span> <i>feels like Arc: the field itself becomes the panel</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.2D"><div class="demo" data-k="site:D"></div><div class="meta"><b>11.2D</b> Side sheet over the sidebar <span class="badge b-REAL">REAL</span> <i>feels like Safari on iPad: a tall sheet from the tab side</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="overlays.offline" data-title="The offline page">
+<p class="why">The error page you see most. Calm, one next step, never frozen.</p>
+<div class="opts">
+<div class="opt" data-option="11.3A"><div class="demo" data-k="err:offA"></div><div class="meta"><b>11.3A</b> The unplugged cable <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels friendly: the plug twitches, Try again shakes</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.3B"><div class="demo" data-k="err:offB"></div><div class="meta"><b>11.3B</b> It retries by itself <span class="badge b-RUST">RUST</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels patient: a ring counts down to the next try</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.3C"><div class="demo" data-k="err:offC"></div><div class="meta"><b>11.3C</b> What Flare already checked <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels like Windows troubleshooting, without the wait</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="overlays.cert" data-title="The certificate warning page">
+<p class="why">The one error that must stop you. How loud, and how hard to go on.</p>
+<div class="opts">
+<div class="opt" data-option="11.3G"><div class="demo" data-k="err:ceG"></div><div class="meta"><b>11.3G</b> Stern red <span class="badge b-REAL">REAL</span> <i>feels like the Chrome red page; the way on is folded away</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.3H"><div class="demo" data-k="err:ceH"></div><div class="meta"><b>11.3H</b> An expired passport <span class="badge b-RUST">RUST</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels clear: an ID card with a red stamp</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.3I"><div class="demo" data-k="err:ceI"></div><div class="meta"><b>11.3I</b> Red frame, hold to go on <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels guarded: going on takes a full second of holding</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="overlays.confirm" data-title="The shape of a confirm dialog (Leave page, Remove, Clear data)">
+<p class="why">Every serious yes or no in Flare uses this one shape.</p>
+<div class="opts">
+<div class="opt" data-option="11.4B"><div class="demo" data-k="conf:B"></div><div class="meta"><b>11.4B</b> Glass card over a blurred still <span class="badge b-STILL">STILL</span> <i>feels premium and quiet; a click outside nudges it</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.4C"><div class="demo" data-k="conf:C"></div><div class="meta"><b>11.4C</b> Sheet from under the toolbar <span class="badge b-REAL">REAL</span> <i>feels like a macOS sheet, tied to the window</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.4D"><div class="demo" data-k="conf:D"></div><div class="meta"><b>11.4D</b> Bottom sheet you can flick away <span class="badge b-REAL">REAL</span> <i>feels like iOS: drag the handle down to stay</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+
+
+<div class="dec" data-decision="overlays.menu" data-title="The right-click menu on a link, picture or text">
+<p class="why">You use it all day. Right-click inside the page, or press Open menu.</p>
+<div class="opts">
+<div class="opt" data-option="11.14A"><div class="demo" data-k="menu:A"></div><div class="meta"><b>11.14A</b> Windows 11 list <span class="badge b-REAL">REAL</span> <i>feels native: icons, soft drop</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.14B"><div class="demo" data-k="menu:B"></div><div class="meta"><b>11.14B</b> Icon row on top, list below <span class="badge b-REAL">REAL</span> <i>feels like Edge and iOS: top four are big buttons</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.14C"><div class="demo" data-k="menu:C"></div><div class="meta"><b>11.14C</b> Glass with grouped cards <span class="badge b-MICA">MICA</span> <i>feels like iOS 26: frosted, each group a card</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="overlays.zoom" data-title="What shows when you zoom a page (Ctrl+wheel)">
+<p class="why">Shows the number, the limits, and the way back to 100 %. Press minus and plus.</p>
+<div class="opts">
+<div class="opt" data-option="11.11A"><div class="demo" data-k="zoom:A"></div><div class="meta"><b>11.11A</b> Pill with a rubber-band slider <span class="badge b-RUST">RUST</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels liquid: at the limit it stretches and springs back</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.11B"><div class="demo" data-k="zoom:B"></div><div class="meta"><b>11.11B</b> Chip in the address field <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels like Chrome: stays while not 100 %, click it</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="11.11C"><div class="demo" data-k="zoom:C"></div><div class="meta"><b>11.11C</b> Big HUD in the middle <span class="badge b-REAL">REAL</span> <span class="badge b-SLOW">NEEDS OK &gt;150ms</span> <i>feels like the macOS volume square, gone in a second</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="inc"><h3>Included, untick what you do not want</h3>
+<label><input type="checkbox" checked data-include="overlays.a"> Permission choice shows as a small chip in the address field, then folds <small>(11.1A)</small></label>
+<label><input type="checkbox" checked data-include="overlays.b"> Page alert, confirm, prompt: same shape as your permission pick, site name on top <small>(11.6)</small></label>
+<label><input type="checkbox" checked data-include="overlays.c"> Site not found fixes your typo (githbu.com to github.com) <small>(11.3E)</small></label>
+<label><input type="checkbox" checked data-include="overlays.d"> 404 page: a search box plus pages from your history <small>(11.3D, 11.3F)</small></label>
+<label><input type="checkbox" checked data-include="overlays.e"> Crashed tab page with one Reload, dashed tab icon <small>(11.3J)</small></label>
+<label><input type="checkbox" checked data-include="overlays.f"> Blocked by the shield page, with Allow once <small>(11.3K)</small></label>
+<label><input type="checkbox" checked data-include="overlays.g"> Connection cut page, with Try again <small>(11.3L)</small></label>
+<label><input type="checkbox" checked data-include="overlays.h"> Slow site page: seconds count, Stop or Keep waiting <small>(11.3M)</small></label>
+<label><input type="checkbox" checked data-include="overlays.i"> Hold to confirm for big closes, like 34 tabs <small>(11.4A)</small></label>
+<label><input type="checkbox" checked data-include="overlays.j"> File exists: Replace or Keep both card under Downloads <small>(11.4E)</small></label>
+<label><input type="checkbox" checked data-include="overlays.k"> Several toasts stack and fan out on hover <small>(11.7A)</small></label>
+<label><input type="checkbox" checked data-include="overlays.l"> Flick a toast away, a short drag springs back (RUST) <small>(11.7D)</small></label>
+<label><input type="checkbox" checked data-include="overlays.m"> Toast timer line that holds while you hover <small>(11.7E)</small></label>
+<label><input type="checkbox" checked data-include="overlays.n"> Tab closed toast with Undo and a ring (RUST) <small>(11.7B)</small></label>
+<label><input type="checkbox" checked data-include="overlays.o"> Info bar above the page for browser news <small>(11.7F)</small></label>
+<label><input type="checkbox" checked data-include="overlays.p"> Update ready: dot on Settings, then a small card <small>(11.8A)</small></label>
+<label><input type="checkbox" checked data-include="overlays.q"> Bitwarden fill list under the login field <small>(11.9A)</small></label>
+<label><input type="checkbox" checked data-include="overlays.r"> Save password row after you sign in <small>(11.9B)</small></label>
+<label><input type="checkbox" checked data-include="overlays.s"> Print and Save as PDF as their own tab <small>(11.10B)</small></label>
+<label><input type="checkbox" checked data-include="overlays.t"> Full screen: "Press Esc to exit" pill for 3 s <small>(11.12A)</small></label>
+<label><input type="checkbox" checked data-include="overlays.u"> Cookie banner rejected: small chip that folds <small>(11.13A)</small></label>
+<label><input type="checkbox" checked data-include="overlays.v"> Extension install: risks in red, amber, green <small>(11.5B)</small></label>
+<label><input type="checkbox" checked data-include="overlays.w"> After install the icon flies to the puzzle (RUST) <small>(11.5C)</small></label>
+<label><input type="checkbox" checked data-include="overlays.x"> Right-click menus show no shortcuts, like your tab menu <small>(your note)</small></label>
+</div>
+
+<script>(function(){try{
+var R=document.getElementById('frag-overlays');if(!R)return;
+var RM=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+function q(s,r){return (r||R).querySelector(s)}
+function qa(s,r){return Array.prototype.slice.call((r||R).querySelectorAll(s))}
+function h(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.innerHTML=x;return e}
+var P={lock:'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z',unlock:'M7 11V8a5 5 0 0 1 9.6-2M5 11h14v10H5z',cam:'M3 7h12v10H3zM15 10l6-3v10l-6-3',mic:'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
+shield:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',shieldx:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9.5 9.5l5 5M14.5 9.5l-5 5',dl:'M12 4v11M7 10l5 5 5-5M5 20h14',check:'M5 12.5l4.5 4.5L19 7',
+ok:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12.5l3 3 5-6',err:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6',info:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5v.5',
+cookie:'M12 3a9 9 0 1 0 9 9 4 4 0 0 1-5-5 4 4 0 0 1-4-4zM8 10v.5M11 15v.5M15 14v.5',trash:'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3',
+search:'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L21 21',copy:'M8 8h12v12H8zM16 8V4H4v12h4',newtab:'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+spark:'M12 3l2 5.5 5.5 2-5.5 2L12 18l-2-5.5-5.5-2 5.5-2z',code:'M8 7l-5 5 5 5M16 7l5 5-5 5',trans:'M4 5h8M8 3v2M6 5c0 4 4 7 6 8M10 5c-1 4-4 7-6 8M13 21l4-9 4 9M14.5 18h5',tab:'M3 6h18v14H3zM3 10h18',
+zoom:'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L21 21M8 10.5h5M10.5 8v5'};
+function I(n){return '<svg class="o-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="'+P[n]+'"/></svg>'}
+function B(n,c){return '<span class="o-pi'+(c?' '+c:'')+'">'+I(n)+'</span>'}
+var SPIN='<svg class="o-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>';
+function enter(e,c){e.classList.add('o-an',c);void e.offsetWidth;requestAnimationFrame(function(){requestAnimationFrame(function(){e.classList.remove(c)})})}
+function leave(e,c){if(!e||!e.parentNode||e.getAttribute('data-gone'))return;e.setAttribute('data-gone','1');e.classList.add('o-an',c||'o-f');setTimeout(function(){if(e.parentNode)e.parentNode.removeChild(e)},170)}
+function shake(e){e.classList.remove('o-shk');void e.offsetWidth;e.classList.add('o-shk')}
+function rel(e,r){var a=e.getBoundingClientRect(),b=r.getBoundingClientRect();return{x:a.left-b.left,y:a.top-b.top,w:a.width,h:a.height}}
+var SK='<div class="o-sk"><i class="o-hd"></i><i style="width:72%"></i><i style="width:56%"></i><i style="width:64%"></i><i style="width:40%"></i></div>';
+function win(st,o){o=o||{};var w=h('div','o-w');
+w.innerHTML=(o.side?'<div class="o-sd'+(o.side===2?' wide':'')+'"><b class="on"><i style="background:#5b8def"></i>Meet</b><b><i style="background:#e8573f"></i>Mail</b><b><i style="background:#7c5cff"></i>Docs</b></div>':'')+
+'<div class="o-mn"><div class="o-tr"><span class="o-af"><span class="o-lk">'+I(o.lock||'lock')+'</span><span class="o-ach"></span><span class="o-u">'+(o.url||'meet.example.com')+'</span></span><span class="o-tl"><span class="o-tb">'+I('shield')+'</span><span class="o-tb">'+I('dl')+'</span></span></div><div class="o-bn"></div><div class="o-pw"><div class="o-pg">'+(o.page||SK)+'</div></div></div>';
+st.appendChild(w);
+return{w:w,af:q('.o-af',w),lk:q('.o-lk',w),ach:q('.o-ach',w),u:q('.o-u',w),tl:q('.o-tl',w),bn:q('.o-bn',w),pw:q('.o-pw',w),pg:q('.o-pg',w),sd:q('.o-sd',w),tabs:qa('.o-sd b',w)}}
+function okPage(m){m.w.classList.remove('red','frame');m.pg.className='o-pg';m.pg.innerHTML=SK;m.lk.innerHTML=I('lock');enter(q('.o-sk',m.pg),'o-f')}
+function btns(a,b,c2){return '<div class="o-pb"><button type="button" class="o-b2" data-a="0">'+a+'</button><button type="button" class="'+(c2||'o-b1')+'" data-a="1">'+b+'</button></div>'}
+function fold(r){qa('.o-adv',r).forEach(function(a){a.onclick=function(){a.nextElementSibling.classList.toggle('op')}})}
+function hold(b,ms,done){var p=0,on=false,last=0,raf=0,fin=false;
+function f(t){var dt=last?Math.min(50,t-last)/1000:0;last=t;
+if(on&&!fin){p=Math.min(1,p+dt*1000/ms);if(p>=1){fin=true;on=false;done()}}else if(!fin&&p>0)p=Math.max(0,p-dt*(0.8+3.2*p));
+b.style.setProperty('--p',p.toFixed(3));if((on||p>0)&&!fin)raf=requestAnimationFrame(f);else{raf=0;last=0}}
+function go(){if(!raf){last=0;raf=requestAnimationFrame(f)}}
+b.addEventListener('pointerdown',function(e){if(e.button===0&&!fin){on=true;go()}});
+['pointerup','pointerleave','pointercancel'].forEach(function(v){b.addEventListener(v,function(){on=false;go()})});
+b.addEventListener('contextmenu',function(e){e.preventDefault()})}
+function count(e,n){if(RM){e.textContent=n;return}var t0=0;function f(t){if(!t0)t0=t;var k=Math.min(1,(t-t0)/450);e.textContent=Math.round(n*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(f)}requestAnimationFrame(f)}
+var D={};
+
+/* permission prompt */
+function perm(s){return function(st,api){
+var m=win(st,s==='D'?{side:2}:{}),cur=null,cl={A:'o-dn',C:'o-f',D:'o-up'}[s];
+function close(){if(cur){leave(cur,cl);cur=null}}
+function chip(ok){var c=h('span','o-chip '+(ok?'ok':'no'),I('cam')+'<span class="o-cl">Camera '+(ok?'allowed':'blocked')+'</span>');m.ach.innerHTML='';m.ach.appendChild(c);enter(c,'o-f');api.after(1600,function(){c.classList.add('sm')});c.onclick=function(){c.classList.toggle('sm')}}
+function show(){close();m.ach.innerHTML='';var e;
+if(s==='C')e=h('div','o-ppC',B('cam')+'<span class="o-pt"><b>meet.example.com</b> wants your camera</span>'+btns('Block','Allow'));
+else e=h('div','o-card o-pp o-pp'+s,'<div class="o-ph">'+B('cam')+'<span><small>meet.example.com wants to</small><b>Use your camera</b></span></div>'+btns('Block','Allow'));
+if(s==='A'){var r=rel(m.lk,m.w),l=Math.max(4,r.x-8);e.style.left=l+'px';e.style.top=(r.y+r.h+7)+'px';e.style.setProperty('--ax',(r.x+r.w/2-l)+'px');m.w.appendChild(e)}
+else if(s==='C')m.bn.appendChild(e);else m.sd.appendChild(e);
+enter(e,cl);cur=e;
+qa('button',e).forEach(function(b){b.onclick=function(ev){ev.stopPropagation();close();chip(b.getAttribute('data-a')==='1')}})}
+api.after(250,show)}}
+D['perm:A']=perm('A');D['perm:C']=perm('C');D['perm:D']=perm('D');
+
+/* in-use indicator */
+function inuse(s){return function(st,api){
+var m=win(st,{side:s==='F'?1:0}),on=false,lp=0,b=null;
+function stop(){on=false;if(lp){clearInterval(lp);lp=0}qa('.o-ind',m.w).forEach(function(e){leave(e)});if(m.tabs[0])m.tabs[0].classList.remove('rec');if(b)b.textContent='Start'}
+function start(){stop();on=true;b.textContent='Stop';var e,t=m.tabs[0];
+if(s==='E'){e=h('span','o-ind o-iE','<i class="o-rd"></i>'+I('cam'));m.af.insertBefore(e,m.u)}
+else if(s==='F'){t.classList.add('rec');e=h('span','o-ind o-iF',I('cam'));t.appendChild(e)}
+else if(s==='G'){e=h('span','o-ind o-iG','<i class="o-rd"></i>'+I('mic')+'<span class="o-cl">Mic on</span><button type="button" class="o-gst">Stop</button>');m.tl.insertBefore(e,m.tl.firstChild);var me=e;api.after(2000,function(){me.classList.add('sm')});e.onclick=function(ev){ev.stopPropagation();if(ev.target.classList.contains('o-gst'))stop();else me.classList.toggle('sm')}}
+
+enter(e,'o-f')}
+b=api.btn('Stop',function(){if(on)stop();else start()});api.after(250,start)}}
+D['inuse:E']=inuse('E');D['inuse:F']=inuse('F');D['inuse:G']=inuse('G');
+
+/* site info */
+var SI='<div class="o-sih">'+B('lock','ok')+'<span><b>Connection is secure</b><small>github.com, valid to 2027</small></span></div><div class="o-sir">'+I('cookie')+'<span>Cookies</span><em class="ck">14 in use</em></div><div class="o-sir">'+I('shield')+'<span>Shield blocked</span><em><b class="sc">23</b> trackers</em></div><div class="o-sir">'+I('cam')+'<span>Camera</span><button type="button" class="o-sw on"><i></i></button></div><button type="button" class="o-clr">'+I('trash')+'<span>Clear site data</span></button>';
+function site(s){return function(st,api){
+var m=win(st,{side:s==='D'?1:0,url:'github.com/flare/browser'}),p=null,a0=null;
+m.lk.onclick=function(e){e.stopPropagation();if(p)close();else open()};
+m.pw.addEventListener('click',function(){if(p)close()});
+function open(){var r=rel(m.lk,m.w),a=rel(m.af,m.w);
+p=h('div','o-card o-si o-si'+s,(s==='C'?'<div class="o-sia">'+I('lock')+'<span>github.com/flare/browser</span></div>':'')+'<div class="o-sib">'+SI+'</div>');
+m.w.appendChild(p);var me=p,sib=q('.o-sib',p);
+p.addEventListener('click',function(e){e.stopPropagation()});
+qa('.o-sw',p).forEach(function(w){w.onclick=function(){w.classList.toggle('on')}});
+var c=q('.o-clr',p);c.onclick=function(){c.classList.add('done');c.innerHTML=I('check')+'<span>Cleared 2.1 MB</span>';q('.ck',me).textContent='0 in use'};
+if(s==='A'){p.style.left=Math.max(4,r.x-8)+'px';p.style.top=(r.y+r.h+6)+'px';enter(p,'o-dn');count(q('.sc',p),23)}
+else if(s==='C'){a0=a;p.style.left=a.x+'px';p.style.top=a.y+'px';p.style.width=Math.max(a.w,190)+'px';p.style.height=a.h+'px';var H=sib.offsetHeight;void p.offsetWidth;requestAnimationFrame(function(){requestAnimationFrame(function(){if(p===me)me.style.height=(a.h+H)+'px'})})}
+else enter(p,'o-l')}
+function close(){var x=p;p=null;if(!x)return;if(s==='C'){x.style.height=a0.h+'px';setTimeout(function(){if(x.parentNode)x.parentNode.removeChild(x)},170)}else leave(x,s==='A'?'o-dn':'o-l')}
+api.after(300,open)}}
+D['site:A']=site('A');D['site:C']=site('C');D['site:D']=site('D');
+
+/* error pages */
+var E={
+offA:{u:'news.example.com',x:'<svg class="o-plug" viewBox="0 0 140 50"><g class="o-plL"><path d="M0 25h34"/><rect x="34" y="15" width="22" height="20" rx="4"/><path d="M56 20h8M56 30h8"/></g><g class="o-spk"><path d="M70 14l3 5M71 25h5M70 36l3-5"/></g><rect x="84" y="13" width="22" height="24" rx="4"/><path d="M106 25h34"/></svg><h4>You are offline</h4><p>Flare loads the page by itself when the network is back.</p><div class="o-ea"><button type="button" class="o-b1 rt">Try again</button></div><p class="o-em">ERR_INTERNET_DISCONNECTED</p>',
+i:function(m,api){var b=q('.rt',m.pg);b.onclick=function(){if(b.getAttribute('data-s'))return;b.setAttribute('data-s','1');b.innerHTML=SPIN+'Trying';api.after(900,function(){b.innerHTML='Try again';b.removeAttribute('data-s');shake(q('.o-ep>div',m.pg));q('.o-em',m.pg).textContent='Still offline. Wi-Fi is off.'})};api.btn('Wi-Fi back',function(){okPage(m)})}},
+offB:{u:'news.example.com',x:'<svg class="o-wf" viewBox="0 0 24 24"><path class="a a3" d="M2 9a15 15 0 0 1 20 0"/><path class="a a2" d="M5.5 12.5a10 10 0 0 1 13 0"/><path class="a" d="M9 16a5 5 0 0 1 6 0"/><path d="M12 19.5v.5"/></svg><h4>No internet</h4><p>Check the cable or Wi-Fi. Flare keeps trying.</p><div class="o-ar"><svg viewBox="0 0 36 36"><circle class="r0" cx="18" cy="18" r="15"/><circle class="r1" cx="18" cy="18" r="15" pathLength="100"/></svg><span class="o-arn">5</span></div><p class="arl">Trying again in 5 s</p><div class="o-ea"><button type="button" class="o-b2 now">Try now</button></div>',
+i:function(m,api){var n=5,busy=false,r=q('.r1',m.pg),num=q('.o-arn',m.pg),lab=q('.arl',m.pg);
+function show(){num.textContent=n;lab.textContent='Trying again in '+n+' s';r.style.strokeDashoffset=(100-n*20)}
+function trying(){busy=true;num.innerHTML=SPIN;lab.textContent='Trying';api.after(800,function(){busy=false;n=5;r.style.transition='none';show();void r.getBoundingClientRect();r.style.transition=''})}
+api.every(1000,function(){if(busy)return;n--;if(n<=0)trying();else show()});q('.now',m.pg).onclick=function(){if(!busy)trying()}}},
+offC:{u:'news.example.com',x:'<h4>Not connected</h4><p>Flare checked these for you:</p><ul class="o-chk"></ul><div class="o-ea"><button type="button" class="o-b1">Windows network check</button></div>',
+i:function(m,api){var ul=q('.o-chk',m.pg);[['ok','g','Wi-Fi adapter','on'],['ok','g','Router','answers'],['err','r','Internet','no answer'],['info','d','DNS','skipped']].forEach(function(r,i){api.after(150+i*140,function(){var li=h('li',r[1],I(r[0])+'<b style="font-weight:500;color:var(--text)">'+r[2]+'</b><span></span><em>'+r[3]+'</em>');ul.appendChild(li);enter(li,'o-up')})})}},
+ceG:{u:'bank-example.com',pc:'cert',x:'<span class="o-bigic">'+I('shieldx')+'</span><h4>Your connection is not private</h4><p>Someone may try to steal your passwords on <b>bank-example.com</b>.</p><div class="o-ea"><button type="button" class="o-b3">Back to safety</button></div><button type="button" class="o-adv">Advanced</button><div class="o-fold"><div><p>The certificate ran out 3 days ago.</p><a class="o-unsafe">Go on anyway (unsafe)</a></div></div>',
+i:function(m){m.w.classList.add('red');m.lk.innerHTML=I('unlock');m.u.innerHTML='<span class="o-ns">Not secure</span>bank-example.com';fold(m.pg);q('.o-unsafe',m.pg).onclick=function(){okPage(m)}}},
+ceH:{u:'bank-example.com',x:'<div class="o-pass"><b>'+'Certificate of bank-example.com</b><dl><dt>Issued to</dt><dd>bank-example.com</dd><dt>Valid until</dt><dd class="bad">11 Dec 2026</dd></dl><div class="o-pst">EXPIRED</div></div><h4>The ID of this site ran out</h4><p>Like a passport, it has a date. This one ended 3 days ago.</p><div class="o-ea"><button type="button" class="o-b1">Go back</button></div>',
+i:function(m){m.w.classList.add('red');m.lk.innerHTML=I('unlock')}},
+ceI:{u:'bank-example.com',x:'<h4>Stop. This is not the real bank-example.com</h4><p>Its certificate belongs to <b>evil-proxy.example</b>.</p><div class="o-ea"><button type="button" class="o-b1">Leave this site</button></div><button type="button" class="o-adv">Advanced</button><div class="o-fold"><div><button type="button" class="o-hb"><span class="o-hf"></span><b>Hold to go on anyway</b></button></div></div>',
+i:function(m,api){m.w.classList.add('red','frame');m.lk.innerHTML=I('unlock');fold(m.pg);api.after(700,function(){var a=q('.o-adv',m.pg);if(a)a.nextElementSibling.classList.add('op')});hold(q('.o-hb',m.pg),1000,function(){api.after(300,function(){okPage(m)})})}}
+};
+function err(k){var o=E[k];return function(st,api){var m=win(st,{url:o.u});m.pg.className='o-pg'+(o.pc?' '+o.pc:'');m.pg.innerHTML='<div class="o-ep"><div>'+o.x+'</div></div>';if(o.i)o.i(m,api)}}
+for(var k in E)if(E.hasOwnProperty(k))D['err:'+k]=err(k);
+
+/* confirm dialogs */
+var CQ='<b class="o-dt">Leave this page?</b><p>Changes you made may not be saved.</p>';
+var DOC='<div class="o-sk"><i style="width:40%;height:10px"></i><i style="width:90%"></i><i style="width:84%"></i><i style="width:30%;background:rgba(254,143,52,.3)"></i></div>';
+function conf(s){return function(st,api){
+var m=win(st,{url:'docs.example.com/edit/plan',page:DOC}),w=null;
+function hide(lv){if(!w)return;var x=w,c=x.firstChild;w=null;
+if(s==='B'){leave(x,'o-f');m.pg.classList.remove('still')}
+else{c.style.transition='transform .15s cubic-bezier(0,0,0,1)';c.style.transform=s==='C'?'translateY(-105%)':'translateY(105%)';setTimeout(function(){if(x.parentNode)x.parentNode.removeChild(x)},170)}
+if(lv)api.after(170,function(){okPage(m)})}
+function show(){if(w)return;var c,body=CQ+btns('Stay','Leave','o-b3');
+if(s==='B'){w=h('div','o-dim');c=h('div','o-card o-dc o-glass',body);m.pg.classList.add('still');w.appendChild(c);m.pw.appendChild(w);enter(w,'o-f');enter(c,'o-sc');c.addEventListener('click',function(e){e.stopPropagation()});w.addEventListener('click',function(){shake(c)})}
+else if(s==='C'){w=h('div','o-shw');c=h('div','o-card o-sheet',body);w.appendChild(c);m.pw.appendChild(w);enter(c,'o-t')}
+else{w=h('div','o-bsw');c=h('div','o-card o-bs','<div class="o-grab"></div>'+body);w.appendChild(c);m.pw.appendChild(w);enter(c,'o-b');
+var y0=0,dy=0,on=false;
+c.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;on=true;y0=e.clientY;dy=0;try{c.setPointerCapture(e.pointerId)}catch(x){}c.style.transition='none'});
+c.addEventListener('pointermove',function(e){if(!on)return;dy=e.clientY-y0;var y=dy>0?dy:-6*Math.log(1-dy/30);c.style.transform='translateY('+y+'px)'});
+var up=function(){if(!on)return;on=false;if(dy>40)hide(false);else{c.style.transition='transform .15s cubic-bezier(0,0,0,1)';c.style.transform='translateY(0)'}};
+c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up)}
+qa('button',c).forEach(function(b){b.onclick=function(e){e.stopPropagation();hide(b.getAttribute('data-a')==='1')}})}
+api.btn('Ask again',function(){if(!w){m.pg.className='o-pg';m.pg.innerHTML=DOC;show()}});api.after(250,show)}}
+D['conf:B']=conf('B');D['conf:C']=conf('C');D['conf:D']=conf('D');
+
+/* toasts */
+function toast(v){return function(st,api){
+var m=win(st,{url:'flare://settings'}),cur=null,n=0,TX=['Saved to Downloads','Link copied','Settings saved'];
+function show(){if(cur)leave(cur,v==='slide'?'o-up':'o-f');var t=h('div','o-card o-tst',I('ok')+'<span>'+TX[n++%3]+'</span>');m.pw.appendChild(t);cur=t;
+if(v==='pop'){if(!RM)t.classList.add('pop')}else enter(t,v==='fade'?'o-f':'o-up');
+api.after(2400,function(){if(cur===t){leave(t,v==='slide'?'o-up':'o-f');cur=null}})}
+m.pw.addEventListener('click',show);m.pw.style.cursor='pointer';api.btn('Show toast',show);api.after(250,show)}}
+D['toast:slide']=toast('slide');D['toast:fade']=toast('fade');D['toast:pop']=toast('pop');
+
+/* right-click menus, no shortcuts */
+var CM={link:{r:[['newtab','New tab'],['copy','Copy'],['dl','Save'],['spark','Ask']],i:[['newtab','Open in new tab'],['tab','Open in background'],['copy','Copy link'],['dl','Save link as'],'-',['code','Inspect']]},
+image:{r:[['copy','Copy'],['dl','Save'],['search','Search'],['newtab','Open']],i:[['newtab','Open image in new tab'],['dl','Save image as'],['copy','Copy image'],'-',['search','Search for this image'],['code','Inspect']]},
+sel:{r:[['copy','Copy'],['search','Search'],['trans','Translate'],['spark','Ask']],i:[['copy','Copy'],['search','Search "vertical tabs"'],['trans','Translate'],['spark','Send to agent'],'-',['code','Inspect']]}};
+var CXP='<div class="o-cx"><h5>Vertical tabs, a short history</h5><p>Arc made <span class="o-sel">vertical tabs</span> normal again. Read the <a class="o-lnk">full story</a>.</p><svg class="o-img" viewBox="0 0 80 50" preserveAspectRatio="xMidYMid slice"><rect width="80" height="50" fill="#3a6ea5"/><circle cx="60" cy="14" r="6" fill="#ffd36b"/><path d="M0 50l25-22 18 14 12-8 25 16z" fill="#2c4f78"/></svg><p class="o-hint">Right-click the link, the picture or the orange words.</p></div>';
+function menu(s){return function(st,api){
+var m=win(st,{url:'example.com/blog/vertical-tabs',page:CXP}),mn=null,cyc=0;
+function item(it){if(it==='-')return s==='C'?'</div><div class="o-cmg">':'<div class="o-sep"></div>';return '<div class="o-cmi">'+I(it[0])+'<span>'+it[1]+'</span></div>'}
+function close(){if(mn){leave(mn);mn=null}}
+function open(t,x,y){close();var d=CM[t],html='',list=s==='B'?d.i.slice(2):d.i;
+if(s==='B')html+='<div class="o-cmr">'+d.r.map(function(r){return '<button type="button">'+I(r[0])+'<span>'+r[1]+'</span></button>'}).join('')+'</div>';
+var body=list.map(item).join('');html+=s==='C'?'<div class="o-cmg">'+body+'</div>':body;
+mn=h('div','o-cm o-cm'+s+(s==='C'?'':' o-card'),html);m.w.appendChild(mn);
+var W=mn.offsetWidth,H=mn.offsetHeight,Rw=m.w.getBoundingClientRect(),l=Math.max(3,Math.min(x,Rw.width-W-4)),tp=Math.max(3,Math.min(y,Rw.height-H-4));
+mn.style.left=l+'px';mn.style.top=tp+'px';
+enter(mn,s==='A'?'o-dn':'o-sc');
+qa('.o-cmi,.o-cmr button',mn).forEach(function(i){i.onclick=function(e){e.stopPropagation();i.classList.add('hit');setTimeout(close,120)}})}
+function kind(t){return t.closest('.o-lnk')?'link':t.closest('.o-img')?'image':'sel'}
+m.pw.addEventListener('contextmenu',function(e){e.preventDefault();var r=m.w.getBoundingClientRect();open(kind(e.target),e.clientX-r.left,e.clientY-r.top)});
+st.addEventListener('pointerdown',function(e){if(mn&&!mn.contains(e.target))close()});
+function at(t){var el=q({link:'.o-lnk',image:'.o-img',sel:'.o-sel'}[t],m.pg),r=rel(el,m.w);open(t,r.x+r.w/2,r.y+r.h/2)}
+api.btn('Open menu',function(){cyc=(cyc+1)%3;setTimeout(function(){at(['link','image','sel'][cyc])},0)});
+api.after(400,function(){at('link')})}}
+D['menu:A']=menu('A');D['menu:B']=menu('B');D['menu:C']=menu('C');
+
+/* zoom */
+var ZS=[25,33,50,67,75,80,90,100,110,125,150,175,200,250,300,400,500];
+function zoom(s){return function(st,api){
+var m=win(st,{url:'example.com/article'}),zi=7,ui=null,pop=null,ht=0;
+function pct(){return ZS[zi]+' %'}
+function later(ms){clearTimeout(ht);ht=api.after(ms,function(){if(ui){leave(ui,s==='A'?'o-dn':'o-f');ui=null}})}
+function apply(){var k=ZS[zi]/100,sk=q('.o-sk',m.pg);if(sk){sk.style.transform='scale('+k+')';sk.style.width=(100/k)+'%'}
+if(s==='A'){if(!ui){ui=h('div','o-zpw','<div class="o-card o-zp"><button type="button" class="a">&minus;</button><span class="o-ztr"><span class="o-zf"></span></span><button type="button" class="c">+</button><b class="o-zv"></b></div>');m.pw.appendChild(ui);enter(ui,'o-dn');q('.a',ui).onclick=function(){step(-1)};q('.c',ui).onclick=function(){step(1)}}
+q('.o-zf',ui).style.width=(zi/(ZS.length-1)*100)+'%';q('.o-zv',ui).textContent=pct();later(1800)}
+else if(s==='B'){var c=q('.o-zc',m.ach);if(zi===7){if(c)leave(c);if(pop){leave(pop,'o-dn');pop=null}return}
+if(!c){c=h('span','o-zc',I('zoom')+'<span></span>');m.ach.appendChild(c);enter(c,'o-f');c.onclick=function(e){e.stopPropagation();tog()}}
+q('span',c).textContent=pct();if(pop)q('b',pop).textContent=pct()}
+else{if(!ui){ui=h('div','o-zhw','<div class="o-zh">'+I('zoom')+'<b></b><div class="o-zt">'+new Array(ZS.length+1).join('<i></i>')+'</div></div>');m.pw.appendChild(ui);enter(ui,'o-f')}
+q('b',ui).textContent=pct();qa('.o-zt i',ui).forEach(function(t,i){t.classList.toggle('on',i<=zi)});later(900)}}
+function edge(){if(s==='A'){var p=ui&&q('.o-zp',ui);if(p){p.classList.add('str');api.after(170,function(){p.classList.remove('str')})}later(1800)}
+else if(s==='B'){var c=q('.o-zc',m.ach);if(c)shake(c)}else if(ui){shake(q('.o-zh',ui));later(900)}}
+function step(d){var n=zi+d;if(n<0||n>=ZS.length){edge();return}zi=n;apply()}
+function tog(){if(pop){leave(pop,'o-dn');pop=null;return}var c=q('.o-zc',m.ach),r=rel(c,m.w);
+pop=h('div','o-card o-zpo','<button type="button" class="a">&minus;</button><b>'+pct()+'</b><button type="button" class="c">+</button><button type="button" class="d">Reset</button>');
+pop.style.left=Math.max(4,r.x-40)+'px';pop.style.top=(r.y+r.h+6)+'px';m.w.appendChild(pop);enter(pop,'o-dn');
+q('.a',pop).onclick=function(){step(-1)};q('.c',pop).onclick=function(){step(1)};q('.d',pop).onclick=function(){zi=7;apply()}}
+m.pw.addEventListener('wheel',function(e){if(!e.ctrlKey)return;e.preventDefault();step(e.deltaY<0?1:-1)},{passive:false});
+api.btn('&minus;',function(){step(-1)});api.btn('+',function(){step(1)});api.btn('To 500 %',function(){zi=ZS.length-2;step(1);api.after(250,function(){step(1)})});
+api.after(400,function(){step(1)});api.after(700,function(){step(1)})}}
+D['zoom:A']=zoom('A');D['zoom:B']=zoom('B');D['zoom:C']=zoom('C');
+
+/* runner */
+function run(d){var f=D[d.getAttribute('data-k')];if(!f)return;var T=[];
+var api={after:function(ms,fn){var t=setTimeout(function(){try{fn()}catch(e){}},ms);T.push(t);return t},every:function(ms,fn){var t=setInterval(function(){try{fn()}catch(e){}},ms);T.push(t);return t},btn:null};
+function build(){T.forEach(function(t){clearTimeout(t);clearInterval(t)});T.length=0;d.innerHTML='';var st=h('div','o-st'),bar=h('div','o-ctl');d.appendChild(st);d.appendChild(bar);
+api.btn=function(l,fn){var b=h('button','o-rp',l);b.type='button';b.onclick=function(e){e.stopPropagation();try{fn()}catch(x){}};bar.appendChild(b);return b};
+try{f(st,api)}catch(e){st.innerHTML='<p class="o-fail">Demo failed: '+e.message+'</p>'}
+api.btn('Replay',build)}
+build()}
+var ds=qa('.demo[data-k]');
+if(window.IntersectionObserver){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){io.unobserve(e.target);run(e.target)}})},{threshold:0.3});ds.forEach(function(d){io.observe(d)})}
+else ds.forEach(run);
+}catch(e){}})();</script>
+</section>

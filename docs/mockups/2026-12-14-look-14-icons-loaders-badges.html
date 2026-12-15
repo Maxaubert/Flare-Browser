@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flare Browser look, page 14: icons, loaders, badges and small details</title>
+<style>
+:root{--g:#171717;--sd:#131313;--mn:#1f1f1e;--tx:#dedacf;--mu:#8f8b82;--ln:#2b2a27;--hi:#3b3a36;--hv:#ffffff10;--card:#1b1b1a;--pg:#0e0e0e;--ac:#fe8f34;--onac:#1a1208;--bad:#ff6b6b;--good:#3ecf8e;
+ --f:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--disp:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--mono:"Cascadia Mono",Consolas,monospace;--ease:cubic-bezier(.16,1,.3,1);color-scheme:dark}
+body.light{--g:#f4f2ee;--sd:#ebe8e2;--mn:#ffffff;--tx:#24221f;--mu:#77736b;--ln:#dcd8cf;--hi:#f9f8f5;--hv:#0000000d;--card:#fbfaf7;--pg:#e7e4de;color-scheme:light}
+*{box-sizing:border-box}
+html{scroll-padding-top:80px}
+body{margin:0;background:var(--pg);color:var(--tx);font:13px/1.45 var(--f);transition:background .2s,color .2s}
+button{font:inherit;color:inherit}
+code{font:11px var(--mono)}
+header{max-width:1260px;margin:0 auto;padding:26px 20px 10px}
+h1{font:650 23px/1.2 var(--disp);margin:0 0 4px;letter-spacing:-.01em}
+h1 span{color:var(--mu);font-weight:400}
+header p{margin:3px 0;color:var(--mu);max-width:980px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:12px;color:var(--mu);align-items:center}
+.bdg{display:inline-flex;align-items:center;font:700 9.5px/1 var(--f);letter-spacing:.06em;padding:3px 5px;border-radius:4px;color:#111;white-space:nowrap}
+.bdg.REAL{background:#3ecf8e}.bdg.RUST{background:#f6a25b}.bdg.MICA{background:#6aa8ff}.bdg.STILL{background:#b48cff}.bdg.STRETCH{background:#ff6b6b}
+.bdg.OK{background:transparent;color:#f6a25b;box-shadow:inset 0 0 0 1px #f6a25b99}
+nav{position:sticky;top:0;z-index:60;background:var(--pg);border-bottom:1px solid var(--ln)}
+nav .in{max-width:1260px;margin:0 auto;padding:7px 20px;display:flex;gap:2px;flex-wrap:wrap;align-items:center}
+nav a{color:var(--mu);text-decoration:none;padding:3px 7px;border-radius:6px;font-size:12px;white-space:nowrap}
+nav a b{color:var(--ac);font-weight:600;margin-right:3px}
+nav a:hover{color:var(--tx);background:var(--hv)}
+.thm{margin-left:auto;display:inline-flex;border:1px solid var(--ln);border-radius:8px;overflow:hidden}
+.thm button{background:none;border:0;padding:3px 10px;cursor:pointer;color:var(--mu);font-size:12px}
+.thm button[aria-pressed=true]{background:var(--ac);color:var(--onac)}
+section{max-width:1260px;margin:0 auto;padding:24px 20px 4px}
+section h2{font:650 18px/1.2 var(--disp);margin:0}
+section h2 b{color:var(--ac);margin-right:8px}
+.why{color:var(--mu);margin:3px 0 12px;max-width:1000px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:12px}
+.v{background:var(--card);border:1px solid var(--ln);border-radius:10px;display:flex;flex-direction:column;min-width:0}
+.v.w2{grid-column:span 2}.v.wf{grid-column:1/-1}
+.vh{display:flex;align-items:center;gap:6px;padding:8px 10px 0;flex-wrap:wrap}
+.num{font:700 12px var(--mono);color:var(--ac)}
+.nm{font-weight:600;flex:1;min-width:120px}
+.sc{position:relative;margin:8px 10px;min-height:92px;border-radius:8px;background:var(--g);display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;padding:14px;overflow:hidden}
+.vf{display:flex;gap:4px 10px;align-items:baseline;padding:0 10px 9px;font-size:11.5px;color:var(--mu);flex-wrap:wrap}
+.bn{flex:1 1 100%;color:var(--tx);opacity:.78}
+.rp{margin-left:auto;font-size:11.5px;background:var(--hv);border:1px solid var(--ln);border-radius:6px;padding:2px 10px;cursor:pointer}
+.rp:hover{border-color:var(--ac)}
+.err{color:var(--bad);font:11px var(--mono)}
+.btn{background:var(--hv);border:1px solid var(--ln);border-radius:6px;padding:3px 10px;cursor:pointer;font-size:12px}
+.btn:hover{border-color:var(--mu)}
+.btn.acc{background:var(--ac);color:var(--onac);border-color:var(--ac)}
+.small{font-size:11px;color:var(--mu)}
+.col{display:flex;flex-direction:column;gap:8px;align-items:center}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center}
+
+/* icons */
+.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;overflow:visible;flex:none}
+.strip{display:flex;gap:3px;flex-wrap:wrap;justify-content:center;padding:6px;border-radius:8px;background:var(--sd)}
+.strip .t{width:32px;height:30px;display:grid;place-items:center;border-radius:6px;color:var(--mu);transition:background .12s,color .12s}
+.strip .t:hover{background:var(--hv);color:var(--tx)}
+.s-cur .ic{width:13px;height:13px;stroke-width:2}
+.s-o2 .ic{stroke-width:2}
+.s-fill .ic .f{fill:currentColor}.s-fill .ic .in{stroke:var(--sd);stroke-width:1.8}.s-fill .ic .o{stroke-width:2.2}
+.s-duo .ic .f{fill:var(--ac);fill-opacity:.3}.s-duo .ic .in{stroke:var(--ac)}
+.s-rnd{gap:6px}.s-rnd .t{background:var(--hv);border-radius:10px;width:32px;height:32px}.s-rnd .ic{stroke-width:1.8}
+.s-shp .ic{stroke-linecap:square;stroke-linejoin:miter;stroke-width:1.6}.s-shp .t{border-radius:0}
+.s-flu .ic .f{fill:currentColor;fill-opacity:0;transition:fill-opacity .12s}.s-flu .t:hover{color:var(--ac)}.s-flu .t:hover .ic .f{fill-opacity:1}.s-flu .t:hover .ic .in{stroke:var(--sd)}
+.s-sf .ic{width:20px;height:20px;stroke-width:1.9}.s-sf .ic .in{opacity:.55}.s-sf .ic .f{fill:currentColor;fill-opacity:.14}
+.s-px canvas{width:24px;height:24px;image-rendering:pixelated}
+.ib{width:38px;height:36px;display:grid;place-items:center;border-radius:8px;border:1px solid var(--ln);background:var(--sd);color:var(--mu);cursor:pointer;padding:0;transition:color .12s,background .12s,border-color .12s}
+.ib:hover{color:var(--tx);border-color:var(--mu)}
+.ib .ic{will-change:transform}
+.bn1 .ic{animation:bnc .32s cubic-bezier(.3,.7,.4,1)}
+@keyframes bnc{0%{transform:translateY(0)}35%{transform:translateY(-5px)}70%{transform:translateY(1px)}100%{transform:none}}
+.bnd .ic path:not(:last-child){animation:bnd .32s cubic-bezier(.3,.7,.4,1)}
+@keyframes bnd{0%{transform:none}40%{transform:translateY(4px)}75%{transform:translateY(-1px)}100%{transform:none}}
+.wig .ic{transform-origin:50% 20%;animation:wig .6s ease-out}
+@keyframes wig{0%{transform:rotate(0)}15%{transform:rotate(12deg)}35%{transform:rotate(-9deg)}55%{transform:rotate(6deg)}75%{transform:rotate(-3deg)}100%{transform:rotate(0)}}
+.shk{animation:shk .4s cubic-bezier(.36,.07,.19,.97)}
+@keyframes shk{0%,100%{transform:none}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+.mph path{transition:d .25s cubic-bezier(.2,.8,.2,1),fill-opacity .2s,opacity .2s}
+.xf{position:relative;width:18px;height:18px}.xf .ic{position:absolute;inset:0;transition:opacity .15s,transform .15s}
+.xf .b{opacity:0;transform:translateY(3px)}.on .xf .a{opacity:0;transform:translateY(-3px)}.on .xf .b{opacity:1;transform:none}
+.stf path{transition:fill-opacity .15s}.on .stf path{fill:var(--ac);fill-opacity:1;stroke:var(--ac)}
+.aud .w{transition:opacity .15s}.aud.play .w{animation:vc 1.2s ease-in-out infinite}.aud.play .w2{animation-delay:.15s}.aud.play .w3{animation-delay:.3s}
+@keyframes vc{0%,100%{opacity:.25}40%{opacity:1}}
+.press{transition:transform .06s,background .1s}.press:active{transform:translateY(1px);background:var(--hv)}
+.sq{transition:width .09s,height .09s,margin .09s}.sq:active{width:42px;height:32px;margin:2px -2px}
+
+/* loaders */
+.sc.ldr{min-height:78px}
+@keyframes Lspin{to{transform:rotate(360deg)}}
+@keyframes Ldash{0%{stroke-dasharray:1,150;stroke-dashoffset:0}50%{stroke-dasharray:90,150;stroke-dashoffset:-35}100%{stroke-dasharray:90,150;stroke-dashoffset:-124}}
+@keyframes Lfade{from{opacity:1}to{opacity:.12}}
+@keyframes Lblink{0%,80%,100%{opacity:.2}40%{opacity:1}}
+@keyframes Lhop{0%,60%,100%{transform:translateY(0)}30%{transform:translateY(-6px)}}
+@keyframes Lbar{0%,100%{height:6px}50%{height:22px}}
+@keyframes Lblob{0%,100%{border-radius:50% 40% 55% 45%;width:26px;height:24px}33%{border-radius:35% 60% 40% 60%;width:22px;height:28px}66%{border-radius:60% 35% 60% 40%;width:28px;height:22px}}
+@keyframes Lfb{0%,100%{transform:translateY(0);width:20px;height:12px}30%{transform:translateY(-14px);width:15px;height:17px}55%{transform:translateY(-16px);width:16px;height:16px}85%{transform:translateY(-1px);width:15px;height:17px}}
+@keyframes Lpul{from{inset:0;opacity:.9}to{inset:-14px;opacity:0}}
+@keyframes Lsweep{from{left:-40%}to{left:100%}}
+@keyframes Lshim{from{background-position:100% 0}to{background-position:0 0}}
+@keyframes Lfill{0%{height:0}80%,100%{height:100%}}
+@keyframes Lping{0%{inset:0;opacity:.75}80%,100%{inset:-8px;opacity:0}}
+@keyframes Lmarch{0%{left:0;opacity:0}20%{opacity:1}35%,65%{left:46%}80%{opacity:1}100%{left:100%;opacity:0}}
+@keyframes Ltitle{0%,100%{opacity:.35}50%{opacity:.8}}
+.L-ring{width:22px;height:22px;border-radius:50%;border:2.5px solid var(--ln);border-top-color:var(--ac);animation:Lspin .75s linear infinite}
+.L-arc{width:26px;height:26px;animation:Lspin 2s linear infinite}.L-arc circle{fill:none;stroke:var(--ac);stroke-width:5;stroke-linecap:round;animation:Ldash 1.5s ease-in-out infinite}
+.L-spk{position:relative;width:28px;height:28px}.L-spk i{position:absolute;left:12.5px;top:0;width:3px;height:8px;border-radius:2px;background:var(--tx);transform-origin:1.5px 14px;animation:Lfade 1s linear infinite}
+.L-dots,.L-hop,.L-bars,.L-typ{display:flex;gap:5px;align-items:center}
+.L-dots i,.L-hop i,.L-typ i{width:7px;height:7px;border-radius:50%;background:var(--tx)}
+.L-dots i{animation:Lblink 1.2s ease-in-out infinite}.L-hop i{animation:Lhop .9s ease-in-out infinite;background:var(--ac)}
+.L-bars{height:24px}.L-bars i{width:4px;height:6px;border-radius:2px;background:var(--ac);animation:Lbar 1s ease-in-out infinite}
+.L-orb{position:relative;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--ln);animation:Lspin 1.1s linear infinite}.L-orb i{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--ac);top:-4px;left:9px}
+.L-blob{width:26px;height:24px;background:var(--ac);animation:Lblob 2.4s ease-in-out infinite}
+.L-fbw{height:40px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}.L-fb{border-radius:4px;background:var(--ac);animation:Lfb .8s cubic-bezier(.4,0,.4,1) infinite}.L-fbs{width:18px;height:3px;border-radius:50%;background:var(--ln);margin-top:2px}
+.L-pul{position:relative;width:12px;height:12px;border-radius:50%;background:var(--ac)}.L-pul::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--ac);animation:Lpul 1.4s ease-out infinite}
+.L-typ{padding:10px 12px;background:var(--mn);border-radius:14px 14px 14px 4px;border:1px solid var(--ln)}.L-typ i{width:6px;height:6px;animation:Lhop 1.2s ease-in-out infinite,Lblink 1.2s ease-in-out infinite}
+.L-lin{position:relative;width:170px;height:3px;border-radius:2px;background:var(--ln);overflow:hidden}.L-lin i{position:absolute;top:0;bottom:0;width:40%;background:var(--ac);border-radius:2px;animation:Lsweep 1.3s cubic-bezier(.65,0,.35,1) infinite}
+.L-stp{display:flex;gap:4px}.L-stp i{width:24px;height:5px;border-radius:3px;background:var(--ln);transition:background .12s}.L-stp i.on{background:var(--ac)}
+.L-sk{width:200px;display:flex;flex-direction:column;gap:9px}.L-sk div{display:flex;gap:8px;align-items:center}
+.shim{background:linear-gradient(90deg,var(--ln) 25%,var(--hi) 50%,var(--ln) 75%) 0 0/300% 100%;animation:Lshim 1.4s linear infinite}
+.L-sk b{width:16px;height:16px;border-radius:4px;flex:none}.L-sk i{height:9px;border-radius:5px;flex:1}
+.L-det{width:30px;height:30px;border-radius:50%;background:conic-gradient(var(--ac) calc(var(--p,0)*1%),var(--ln) 0);-webkit-mask:radial-gradient(circle,transparent 9px,#000 10px);mask:radial-gradient(circle,transparent 9px,#000 10px)}
+.L-top{position:relative;width:220px;height:60px;border-radius:6px;background:var(--sd);border:1px solid var(--ln);overflow:hidden}.L-top i{position:absolute;left:0;top:0;height:2px;width:0;background:var(--ac);transition:width .4s cubic-bezier(.2,.8,.2,1),opacity .25s}
+.L-tab{position:relative;width:16px;height:16px}.L-tab b{position:absolute;inset:3px;border-radius:3px;background:#5b8cff}.L-tab svg{position:absolute;inset:-4px;width:24px;height:24px;animation:Lspin .9s linear infinite}
+.L-grid{display:grid;grid-template-columns:repeat(3,7px);gap:4px}.L-grid i{width:7px;height:7px;border-radius:2px;background:var(--ac);animation:Lblink 1.2s ease-in-out infinite}
+.L-txt{font-weight:650;font-size:15px;color:transparent;background:linear-gradient(90deg,var(--mu) 40%,var(--tx) 50%,var(--mu) 60%) 0 0/250% 100%;-webkit-background-clip:text;background-clip:text;animation:Lshim 2s cubic-bezier(.4,0,.6,1) infinite}
+.L-well{position:relative;width:22px;height:22px;border-radius:5px;border:1.5px solid var(--mu);overflow:hidden}.L-well i{position:absolute;left:0;right:0;bottom:0;background:var(--ac);animation:Lfill 1.6s ease-in-out infinite}
+.L-ping{position:relative;width:10px;height:10px;border-radius:50%;background:var(--good)}.L-ping::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--good);animation:Lping 1.5s cubic-bezier(0,0,.2,1) infinite}
+.trow{display:flex;align-items:center;gap:8px;width:200px;height:30px;padding:0 9px;border-radius:6px;background:var(--hv)}.trow .fav{background:none!important;box-shadow:inset 0 0 0 1.5px var(--mu);opacity:.6}
+.trow .tt{height:8px;border-radius:4px;flex:1;background:var(--tx);animation:Ltitle 1.3s ease-in-out infinite}
+.L-mar{position:relative;width:170px;height:8px}.L-mar i{position:absolute;top:1px;width:6px;height:6px;border-radius:50%;background:var(--ac);opacity:0;animation:Lmarch 2.2s cubic-bezier(.4,0,.6,1) infinite}
+.L-px{display:grid;grid-template-columns:repeat(3,7px);grid-template-rows:repeat(3,7px);gap:1px}.L-px i{background:var(--ac);animation:Lfade .8s steps(4,end) infinite}
+
+/* badges */
+.bwrap{position:relative;display:inline-grid}
+.dot{position:absolute;top:5px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--ac);box-shadow:0 0 0 2px var(--sd)}
+.dot.pop{animation:dpop .22s cubic-bezier(.3,1.6,.5,1)}
+@keyframes dpop{0%{width:0;height:0;top:9px;right:10px}100%{width:8px;height:8px}}
+.cnt{position:absolute;top:-6px;right:-8px;min-width:18px;height:16px;padding:0 5px;border-radius:9px;background:var(--ac);color:var(--onac);font:700 10px/16px var(--f);text-align:center;box-shadow:0 0 0 2px var(--g);transition:min-width .15s,height .15s,top .15s,right .15s,line-height .15s}
+.cnt.up{min-width:22px;height:20px;line-height:20px;top:-8px;right:-10px}
+.pdot{position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:var(--ac)}.pdot::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--ac);animation:Lping 1.5s cubic-bezier(0,0,.2,1) infinite}
+.xpill{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 8px;border-radius:15px;background:var(--sd);border:1px solid var(--ln);color:var(--mu)}
+.xpill .lab{display:inline-block;max-width:0;overflow:hidden;white-space:nowrap;color:var(--tx);font-size:12px;transition:max-width .3s var(--ease),opacity .2s;opacity:0}
+.xpill.open{border-color:color-mix(in srgb,var(--ac) 50%,transparent)}.xpill.open .lab{max-width:130px;opacity:1}
+.xpill .k{background:var(--ac);color:var(--onac);border-radius:8px;font:700 10px/16px var(--f);padding:0 5px}
+.odo{display:flex;font:700 30px/1.1 var(--disp);height:1.1em;font-variant-numeric:tabular-nums}
+.odo .s{height:1.1em;width:.6em;overflow:hidden}.odo .c{display:flex;flex-direction:column;text-align:center;transition:transform .5s var(--ease)}.odo .c span{height:1.1em}
+.newt{position:relative;overflow:hidden;font:700 10px/1 var(--f);letter-spacing:.06em;padding:4px 7px;border-radius:5px;background:color-mix(in srgb,var(--ac) 22%,transparent);color:var(--ac)}
+.newt::after{content:"";position:absolute;top:0;bottom:0;width:30px;left:-40px;background:linear-gradient(100deg,transparent,#ffffffaa,transparent);animation:shine 3s ease-in-out infinite}
+@keyframes shine{0%,60%{left:-40px}85%,100%{left:110%}}
+.stack{position:relative;width:230px;height:92px}
+.nc{position:absolute;left:0;right:0;top:0;height:50px;border-radius:10px;background:var(--mn);border:1px solid var(--ln);display:flex;align-items:center;gap:9px;padding:0 11px;font-size:12px;transition:top .3s var(--ease),left .3s var(--ease),right .3s var(--ease),opacity .3s}
+.nc .ic{color:var(--ac)}
+.tabr{display:flex;align-items:center;gap:8px;height:30px;padding:0 9px;border-radius:6px;width:190px;font-size:12.5px}
+.tabr.front{background:var(--hv)}
+.fav{width:16px;height:16px;border-radius:4px;flex:none;display:grid;place-items:center;font:700 9.5px/1 var(--f);color:#fff;position:relative}
+.fcnt{position:absolute;top:-5px;right:-7px;min-width:13px;height:12px;border-radius:6px;background:var(--bad);color:#fff;font:700 8.5px/12px var(--f);text-align:center;padding:0 3px;box-shadow:0 0 0 1.5px var(--g)}
+
+/* favicons */
+.fl{display:flex;flex-direction:column;gap:2px;width:100%;max-width:230px;background:var(--sd);border-radius:8px;padding:5px}
+.fl .tabr{width:auto}
+.ft{width:16px;height:16px;flex:none;display:grid;place-items:center;font:700 9.5px/1 var(--f);border-radius:4px}
+.ft-glob{color:var(--mu)}
+.fsk{transition:opacity .15s}
+canvas.px{image-rendering:pixelated}
+
+/* tooltips */
+.tbar{position:relative;display:flex;gap:4px;padding:6px;border-radius:8px;background:var(--sd);align-self:flex-start;margin-bottom:46px}
+.tb{position:relative;width:32px;height:30px;display:grid;place-items:center;border-radius:6px;border:0;background:none;color:var(--mu);cursor:default;padding:0;transition:background .12s,color .12s,width .15s}
+.tb:hover{background:var(--hv);color:var(--tx)}
+.tp{position:absolute;top:calc(100% + 8px);left:50%;transform:translate(-50%,2px);opacity:0;pointer-events:none;white-space:nowrap;z-index:5;font-size:12px;transition:opacity .12s,transform .12s}
+.tp.on{opacity:1;transform:translate(-50%,0)}
+.T-a .tp{background:#252523;color:#dedacf;border:1px solid #dedacf1f;border-radius:8px;padding:6px 11px}
+.T-a .tp::before{content:"";position:absolute;top:-5px;left:calc(50% - 4px);width:8px;height:8px;background:#252523;border:solid #dedacf1f;border-width:1px 0 0 1px;transform:rotate(45deg)}
+.T-b .tp{background:#f1eee6;color:#1b1a18;border-radius:7px;padding:5px 10px;font-weight:600;box-shadow:0 6px 16px #0006}
+.sc.T-c{background:linear-gradient(120deg,#3b2a5c,#0d4a52 50%,#5c3014)}
+.T-c .tp{background:#ffffff1c;-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);color:#fff;border:1px solid #ffffff30;border-radius:10px;padding:6px 11px;box-shadow:inset 0 1px 0 #ffffff26}
+.T-d .tp{background:#252523;color:#dedacf;border:1px solid #dedacf1f;border-radius:8px;padding:5px 6px 5px 10px;display:flex;gap:8px;align-items:center}
+.kc{font:600 10.5px/1 var(--f);padding:3px 5px;border-radius:4px;background:#ffffff14;border:1px solid #ffffff22;border-bottom-width:2px;color:#c2bfb5}
+.sc.T-e{min-height:190px;align-items:flex-start}
+.T-e .tp{width:220px;white-space:normal;background:var(--mn);color:var(--tx);border:1px solid var(--ln);border-radius:10px;padding:0;overflow:hidden;box-shadow:0 10px 26px #0007;left:0;transform:translate(0,2px)}.T-e .tp.on{transform:none}
+.T-e .th{height:76px;background:linear-gradient(135deg,#2c3e66,#1b2236 60%,#fe8f3455)}.T-e .tb2{padding:7px 10px;font-size:12px}.T-e .tb2 div:last-child{color:var(--mu);font-size:11px;margin-top:2px}
+.T-f .tp{top:calc(100% + 3px);background:var(--tx);color:var(--g);border-radius:9px;padding:1px 7px;font-size:10.5px;font-weight:600;transition-duration:.06s}
+.T-g .tb .lb{max-width:0;overflow:hidden;white-space:nowrap;font-size:12px;opacity:0;transition:max-width .15s,opacity .12s,margin .15s}
+.T-g .tb{width:auto;min-width:32px;display:flex;align-items:center;padding:0 7px}
+.T-g .tb:hover .lb,.T-g .tb.hov .lb{max-width:90px;opacity:1;margin-left:6px}
+.T-h .tb::after{content:"";position:absolute;left:6px;bottom:2px;height:1.5px;width:0;background:var(--ac);border-radius:1px}
+.T-h .tb.wait::after{width:20px;transition:width .6s linear}
+.T-h .tp{background:#252523;color:#dedacf;border:1px solid #dedacf1f;border-radius:8px;padding:6px 11px}
+
+/* scrollbars */
+.scw{position:relative;width:240px;height:150px;background:var(--sd);border-radius:8px;overflow:hidden}
+.scl{height:100%;overflow-y:scroll;scrollbar-width:none;padding:4px 14px 4px 4px}.scl::-webkit-scrollbar{display:none}
+.scl .tabr{width:auto;height:26px}
+.sct{position:absolute;top:4px;bottom:4px;right:3px;width:8px}
+.sth{position:absolute;left:0;right:0;border-radius:4px;cursor:pointer}
+.sb-thin .sct{width:8px}.sb-thin .sth{left:auto;width:4px;right:0;background:color-mix(in srgb,var(--tx) 30%,transparent);transition:width .12s,background .12s}.sb-thin .sct:hover .sth,.sb-thin .sth.dr{width:8px;background:color-mix(in srgb,var(--tx) 50%,transparent)}
+.sb-hide .sth{width:4px;left:auto;right:0;background:color-mix(in srgb,var(--tx) 30%,transparent);opacity:0;transition:opacity .15s}.sb-hide.act .sth{opacity:1}
+.sb-acc .sct{width:6px}.sb-acc .sth{background:var(--ac);border-radius:3px}
+.sb-dot .sct{background:radial-gradient(circle,color-mix(in srgb,var(--tx) 25%,transparent) 1px,transparent 1.5px) 50% 0/8px 6px repeat-y}.sb-dot .sth{left:1px;right:1px;background:var(--tx);opacity:.75}
+.sb-map .scl{padding-right:30px}.sb-map .sct{width:22px;right:4px}.sb-map .mm{position:absolute;inset:0;display:flex;flex-direction:column;gap:1px}.sb-map .mm i{height:3px;border-radius:1px;opacity:.55}.sb-map .sth{background:color-mix(in srgb,var(--tx) 14%,transparent);border:1px solid color-mix(in srgb,var(--tx) 35%,transparent);border-radius:3px;left:-2px;right:-2px}
+.sb-gl .scl{background:linear-gradient(160deg,#2a1f45,#122f37)}.sb-gl .sct{width:10px;right:4px}.sb-gl .sth{background:#ffffff2a;border:1px solid #ffffff40;border-radius:6px;box-shadow:inset 0 1px 0 #ffffff40}
+.sb-gl .tabr{color:#e8e6f0}
+
+/* focus */
+.fz{outline:none;border:0;background:var(--sd);color:var(--tx);border-radius:6px;height:32px;padding:0 10px;display:inline-flex;align-items:center;gap:7px;font-size:12.5px;position:relative;cursor:pointer}
+.fz.ib2{width:34px;padding:0;justify-content:center}
+.fz.fld{width:150px;cursor:text;color:var(--mu)}
+.F-a .fz:focus-visible,.F-a .fz.fv{outline:2px solid var(--ac);outline-offset:2px}
+.F-b .fz:focus-visible,.F-b .fz.fv{outline:2px solid var(--ac);outline-offset:2px;animation:ringIn .15s var(--ease)}
+@keyframes ringIn{from{outline-offset:7px;outline-color:transparent}}
+.F-c .fz:focus-visible,.F-c .fz.fv{box-shadow:0 0 0 1.5px var(--ac),0 0 0 4px color-mix(in srgb,var(--ac) 30%,transparent),0 0 0 7px color-mix(in srgb,var(--ac) 12%,transparent)}
+.F-d .fz:focus-visible,.F-d .fz.fv{box-shadow:0 0 0 2px var(--g),0 0 0 4px var(--ac),0 0 0 5px var(--g),0 0 0 6px color-mix(in srgb,var(--tx) 50%,transparent)}
+.F-e .fz::after{content:"";position:absolute;left:50%;right:50%;bottom:-4px;height:2px;border-radius:1px;background:var(--ac);transition:left .15s var(--ease),right .15s var(--ease)}
+.F-e .fz:focus-visible::after,.F-e .fz.fv::after{left:4px;right:4px}
+.F-f .fz:focus-visible,.F-f .fz.fv{background-image:linear-gradient(90deg,var(--ac) 50%,transparent 50%),linear-gradient(90deg,var(--ac) 50%,transparent 50%),linear-gradient(0deg,var(--ac) 50%,transparent 50%),linear-gradient(0deg,var(--ac) 50%,transparent 50%);background-repeat:repeat-x,repeat-x,repeat-y,repeat-y;background-size:8px 1.5px,8px 1.5px,1.5px 8px,1.5px 8px;background-position:0 0,0 100%,0 0,100% 0;animation:ants .6s linear infinite}
+@keyframes ants{to{background-position:8px 0,-8px 100%,0 -8px,100% 8px}}
+.fz .cn{position:absolute;width:7px;height:7px;border:0 solid var(--ac);opacity:0;transition:all .14s var(--ease)}
+.F-g .cn.a{top:-1px;left:-1px;border-width:2px 0 0 2px}.F-g .cn.b{top:-1px;right:-1px;border-width:2px 2px 0 0}.F-g .cn.c{bottom:-1px;left:-1px;border-width:0 0 2px 2px}.F-g .cn.d{bottom:-1px;right:-1px;border-width:0 2px 2px 0}
+.F-g .fz:focus-visible .cn,.F-g .fz.fv .cn{opacity:1}
+.F-g .fz:focus-visible .cn.a,.F-g .fz.fv .cn.a{top:-4px;left:-4px}.F-g .fz:focus-visible .cn.b,.F-g .fz.fv .cn.b{top:-4px;right:-4px}.F-g .fz:focus-visible .cn.c,.F-g .fz.fv .cn.c{bottom:-4px;left:-4px}.F-g .fz:focus-visible .cn.d,.F-g .fz.fv .cn.d{bottom:-4px;right:-4px}
+.F-h .fz:focus-visible,.F-h .fz.fv{background:color-mix(in srgb,var(--ac) 16%,var(--sd));box-shadow:inset 3px 0 0 var(--ac)}
+
+/* selection and caret */
+.txp{max-width:250px;font-size:13px;line-height:1.6;text-align:left}
+.S-a .sel,.S-a ::selection{background:color-mix(in srgb,var(--ac) 35%,transparent);color:inherit}
+.S-b .sel,.S-b ::selection{background:var(--ac);color:var(--onac)}
+.S-c .sel{background:color-mix(in srgb,var(--ac) 10%,transparent);box-shadow:inset 0 -2px 0 var(--ac)}.S-c ::selection{background:color-mix(in srgb,var(--ac) 14%,transparent);text-decoration:underline 2px var(--ac)}
+.fld2{display:flex;align-items:center;height:32px;padding:0 10px;border-radius:7px;background:var(--sd);border:1px solid var(--ln);font-size:13px;width:210px;text-align:left}
+.fld2 input{all:unset;flex:1;min-width:0}
+.crt{display:inline-block;width:2px;height:16px;background:var(--tx);vertical-align:-3px;margin-left:1px}
+.crt.hard{animation:hb 1.06s steps(1) infinite}@keyframes hb{50%{opacity:0}}
+.crt.soft{background:var(--ac);animation:sb 1.06s ease-in-out infinite}@keyframes sb{0%,40%{opacity:1}55%,85%{opacity:0}100%{opacity:1}}
+.blk{display:inline-block;background:var(--ac);color:var(--onac);animation:hb 1.06s steps(1) infinite}
+.term{font:12.5px/1.5 var(--mono);background:#0c0c0c;color:#cfcac0;padding:10px 12px;border-radius:7px;text-align:left;width:230px}
+
+/* dividers */
+.dvl{width:220px;background:var(--sd);border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:2px}
+.dvl .tabr{width:auto;height:28px}
+.dv{height:1px;margin:5px 8px;background:var(--ln)}
+.dv.fade{background:linear-gradient(90deg,transparent,var(--ln) 25%,var(--ln) 75%,transparent)}
+.dv.lit{background:radial-gradient(70px 1px at var(--mx,50%) 50%,var(--ac),transparent),var(--ln)}
+.dv.dots{height:2px;background:radial-gradient(circle,var(--mu) .8px,transparent 1.2px) 0 50%/6px 2px repeat-x;opacity:.8}
+.dv.lab{height:auto;background:none;display:flex;align-items:center;gap:8px;font:600 10px/1 var(--f);letter-spacing:.08em;color:var(--mu);text-transform:uppercase}.dv.lab::before,.dv.lab::after{content:"";height:1px;flex:1;background:var(--ln)}
+.dv.emb{height:2px;background:linear-gradient(#0000004d 50%,#ffffff12 50%)}
+
+/* shadows */
+.shc{width:86px;height:64px;border-radius:10px;background:var(--mn);display:grid;place-items:center;font-size:11px;color:var(--mu);transition:box-shadow .15s}
+.e0{box-shadow:0 0 0 1px var(--ln)}.e1{box-shadow:0 0 0 1px var(--ln),0 2px 6px #0000004d}.e2{box-shadow:0 0 0 1px var(--ln),0 8px 20px #00000066}.e3{box-shadow:0 0 0 1px var(--ln),0 24px 48px #00000080,0 4px 10px #0000004d}
+body.light .e1{box-shadow:0 0 0 1px var(--ln),0 2px 6px #0000001f}body.light .e2{box-shadow:0 0 0 1px var(--ln),0 8px 20px #00000026}body.light .e3{box-shadow:0 0 0 1px var(--ln),0 24px 48px #00000033,0 4px 10px #0000001a}
+
+/* radius and density mini */
+.mini{--r:8px;--rh:30px;--gp:2px;--pd:8px;width:100%;max-width:560px;height:230px;display:flex;border-radius:calc(var(--r) + 2px);overflow:hidden;background:var(--g);border:1px solid var(--ln);text-align:left;transition:all .15s}
+.mini *{transition:border-radius .15s,height .15s,padding .15s,gap .15s,background .15s,color .15s}
+.mini .ms{width:170px;background:var(--sd);padding:var(--pd) 6px;display:flex;flex-direction:column;gap:var(--gp)}
+.mini .mr{display:flex;align-items:center;gap:8px;height:var(--rh);padding:0 8px;border-radius:var(--r);font-size:12px;color:var(--mu)}
+.mini .mr.on{background:color-mix(in srgb,var(--ac) 16%,var(--hv));color:var(--tx);box-shadow:inset 2px 0 0 var(--ac)}
+.mini .mm2{flex:1;display:flex;flex-direction:column}
+.mini .mt{display:flex;align-items:center;gap:6px;padding:var(--pd) 10px}
+.mini .ma{flex:1;height:calc(var(--rh) + 2px);border-radius:var(--r);background:var(--sd);border:1px solid var(--ln);display:flex;align-items:center;padding:0 10px;font-size:12px;color:var(--mu)}
+.mini .mpg{flex:1;margin:0 var(--pd) var(--pd) 0;border-radius:var(--r);background:var(--card);border:1px solid var(--ln);padding:14px;display:flex;flex-direction:column;gap:10px;font-size:12px}
+.mini .mb{align-self:flex-start;background:var(--ac);color:var(--onac);border-radius:var(--r);padding:6px 12px;font-weight:600}
+.mini .tg{width:34px;height:18px;border-radius:9px;background:var(--ac);position:relative}.mini .tg::after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--onac)}
+.mini a{color:var(--ac)}
+.mini.tint .ms{background:color-mix(in srgb,var(--ac) 7%,var(--sd))}.mini.tint{background:color-mix(in srgb,var(--ac) 5%,var(--g))}
+.sw{width:22px;height:22px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0;box-shadow:inset 0 0 0 1px #ffffff30}
+.sw[aria-pressed=true]{border-color:var(--tx)}
+.ctl{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:center;font-size:12px}
+.ctl input[type=range]{accent-color:var(--ac);width:130px}
+
+/* keycaps */
+.kk{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:28px;padding:0 8px;font:600 12px/1 var(--f);color:var(--tx);border-radius:6px;transition:transform .06s,background .08s,border-color .08s,box-shadow .08s}
+.K-a .kk{background:var(--hv);border:1px solid var(--ln)}.K-a .kk.dn{background:color-mix(in srgb,var(--ac) 30%,transparent);border-color:var(--ac)}
+.K-b .kk{background:linear-gradient(var(--mn),var(--sd));border:1px solid var(--ln);border-bottom:3px solid color-mix(in srgb,var(--ln) 60%,#000);box-shadow:0 1px 0 #0006}
+.K-b .kk.dn{transform:translateY(2px);border-bottom-width:1px;box-shadow:none;background:var(--sd)}
+.sc.K-c{background:linear-gradient(130deg,#3a2552,#173a40 55%,#4d2b12)}
+.K-c .kk{color:#fff;background:#ffffff18;border:1px solid #ffffff33;box-shadow:inset 0 1px 0 #ffffff33;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}.K-c .kk.dn{background:#ffffff38;box-shadow:inset 0 1px 6px #0004}
+.K-d .kk{background:none;border:1.5px solid var(--mu);color:var(--mu)}.K-d .kk.dn{border-color:var(--ac);color:var(--ac)}
+.K-e .kk{background:none;border:0;min-width:0;padding:0 2px;color:var(--mu);font-weight:500}.K-e .kk.dn{color:var(--ac);font-weight:700}
+.plus{color:var(--mu);font-size:11px}
+
+/* haptic */
+.hwin{position:relative;width:250px;height:120px;border-radius:8px;background:var(--sd);border:1px solid var(--ln);overflow:hidden;display:flex;flex-direction:column}
+.hwin .top{height:30px;display:flex;align-items:center;gap:4px;padding:0 6px;border-bottom:1px solid var(--ln)}
+.hwin .pgv{flex:1;margin:6px;border-radius:6px;background:var(--card);display:grid;place-items:center;color:var(--mu);font-size:12px}
+.flash::before{content:"";position:absolute;left:0;top:0;height:2px;width:100%;background:linear-gradient(90deg,transparent,var(--bad),transparent);animation:fl .4s ease-out forwards}
+@keyframes fl{from{opacity:1;transform:translateX(-60%)}to{opacity:0;transform:translateX(60%)}}
+.bump{animation:bump .18s ease-out}@keyframes bump{40%{transform:translateX(4px)}100%{transform:none}}
+.shud{animation:shud .22s linear}@keyframes shud{0%,100%{transform:none}25%{transform:translateX(-2px)}50%{transform:translateX(2px)}75%{transform:translateX(-1px)}}
+.hold{position:relative;overflow:hidden;background:var(--hv);border:1px solid var(--ln);border-radius:7px;padding:7px 14px;cursor:pointer;font-size:12px;user-select:none}
+.hold i{position:absolute;left:0;top:0;bottom:0;width:0;background:color-mix(in srgb,var(--bad) 35%,transparent)}
+.hold.on i{width:100%;transition:width .6s linear}
+.hold span{position:relative}
+
+@media (prefers-reduced-motion:reduce){
+ .sc *,.sc *::before,.sc *::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important;transition-delay:0s!important}
+}
+</style>
+</head>
+<body>
+<header>
+<h1>Flare Browser look, page 14 <span>icons, loaders, badges and small details</span></h1>
+<p>A big gallery of the tiny things: icon styles and their motion, loaders, badges, favicons, tooltips, scrollbars, focus rings, selection, dividers, shadows, radius and density, accents, key caps and small screen nudges. Every scene is live: hover, click, press keys, or press Replay.</p>
+<p>Pick by number, for example "14.3C and 14.6H". Each card says what it costs to build in the app.</p>
+<div class="legend">
+<span><span class="bdg REAL">REAL</span> Slint animate or plain drawing, cheap</span>
+<span><span class="bdg RUST">RUST</span> stepped or drawn in Rust per frame, more work</span>
+<span><span class="bdg MICA">MICA</span> Windows 11 backdrop through DWM, needs a spike</span>
+<span><span class="bdg STILL">STILL</span> blur of a frozen page picture</span>
+<span><span class="bdg STRETCH">STRETCH</span> hard: rotate, scale, shaders, live blur</span>
+<span><span class="bdg OK">NEEDS OK: &gt;150 ms</span> motion longer than the 150 ms cap</span>
+</div>
+<p class="small">Facts behind the badges: the app's renderer has no rotate, no scale, no blur, no box-shadow and no rounded clip of children. Icons are Slint <code>Path</code>s (stroke 2 on a 24 grid, drawn at 13 px). Nothing can sit over the live page except a separate window or a frozen picture. The mockup uses CSS rotate and shadows to show the idea; the badge says how the app would draw it.</p>
+</header>
+<nav><div class="in" id="navin"><span class="thm" role="group" aria-label="Theme"><button type="button" id="thD" aria-pressed="true">Dark</button><button type="button" id="thL" aria-pressed="false">Light</button></span></div></nav>
+<main id="main"></main>
+<script>
+var RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function $(s, r) { return (r || document).querySelector(s); }
+function $$(s, r) { return [].slice.call((r || document).querySelectorAll(s)); }
+function rep(n, f) { var s = ''; for (var i = 0; i < n; i++) s += f(i); return s; }
+function restart(el, cls) { cls = cls || 'go'; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+function later(sc, f, ms) { return setTimeout(function () { try { f(); } catch (e) { fail(sc, e); } }, ms); }
+function fail(sc, e) { var d = document.createElement('div'); d.className = 'err'; d.textContent = 'scene error: ' + (e && e.message); sc.appendChild(d); if (window.console) console.error(e); }
+var THEME = [];
+var S = [];
+function sec(n, short, title, why) { S.push({ n: n, short: short, t: title, why: why, v: [] }); }
+function V(o) { S[S.length - 1].v.push(o); }
+
+/* ---------- icons: one set of path data, every style is CSS on the same paths ---------- */
+var GEAR = (function () {
+  var p = [], t = 8;
+  for (var i = 0; i < t; i++) {
+    var a = i / t * Math.PI * 2;
+    [[a - .3, 7], [a - .17, 9.5], [a + .17, 9.5], [a + .3, 7]].forEach(function (q) {
+      p.push((12 + q[1] * Math.cos(q[0])).toFixed(2) + ' ' + (12 + q[1] * Math.sin(q[0])).toFixed(2));
+    });
+  }
+  return 'M' + p.join('L') + 'Z';
+})();
+var IC = {
+  back: [['M15 5l-7 7 7 7', 'o']],
+  fwd: [['M9 5l7 7-7 7', 'o']],
+  reload: [['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'o'], ['M19.5 4v4.5H15', 'o']],
+  star: [['M12 3.2l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17.2l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z', 'f']],
+  shield: [['M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z', 'f'], ['M9 12l2 2 4-4', 'in']],
+  puzzle: [['M5 8h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V19H5z', 'f']],
+  dl: [['M12 4v10.5', 'o'], ['M7.5 10.5 12 15l4.5-4.5', 'o'], ['M5 19.5h14', 'o']],
+  term: [['M5 5h14a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 5 5z', 'f'], ['M7.5 9.5l3 2.5-3 2.5', 'in'], ['M12.5 15h4', 'in']],
+  cog: [[GEAR, 'f'], ['M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0z', 'in']],
+  plus: [['M12 5v14M5 12h14', 'o']],
+  close: [['M6.5 6.5l11 11M17.5 6.5l-11 11', 'o']],
+  side: [['M11 7l-5 5 5 5', 'o'], ['M18 7l-5 5 5 5', 'o']],
+  globe: [['M12 3.5a8.5 8.5 0 1 1 0 17a8.5 8.5 0 1 1 0-17z', 'o'], ['M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5s1.1-5.9 3.6-8.5z', 'o']],
+  bell: [['M6 16.5V11a6 6 0 0 1 12 0v5.5l1.6 1.8H4.4z', 'f'], ['M10 20.6a2.2 2.2 0 0 0 4 0', 'o']],
+  check: [['M5 12.5l4.5 4.5L19 7.5', 'o']],
+  moon: [['M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z', 'f']]
+};
+var KEYS12 = ['back', 'fwd', 'reload', 'star', 'shield', 'puzzle', 'dl', 'term', 'cog', 'plus', 'close', 'side'];
+var ICN = { back: 'Back', fwd: 'Forward', reload: 'Reload', star: 'Bookmark', shield: 'Ad block', puzzle: 'Extensions', dl: 'Downloads', term: 'Terminal', cog: 'Settings', plus: 'New tab', close: 'Close', side: 'Collapse' };
+function svg(k, cls) { return '<svg class="ic ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[k].map(function (p) { return '<path class="' + p[1] + '" d="' + p[0] + '"/>'; }).join('') + '</svg>'; }
+function strip(cls) { return '<div class="strip ' + cls + '">' + KEYS12.map(function (k) { return '<span class="t" title="' + ICN[k] + '">' + svg(k) + '</span>'; }).join('') + '</div>'; }
+
+/* pixel icons: the same paths drawn into a 12 x 12 bitmap, alpha snapped to 0 or 1, shown at 2x nearest */
+function pixIcons(sc) {
+  var col = getComputedStyle(document.body).getPropertyValue('--mu').trim();
+  $$('canvas', sc).forEach(function (cv) {
+    var k = cv.getAttribute('data-k');
+    var s = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="' + col + '" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">' + IC[k].map(function (p) { return '<path d="' + p[0] + '"/>'; }).join('') + '</svg>';
+    var im = new Image();
+    im.onload = function () {
+      var x = cv.getContext('2d'); x.clearRect(0, 0, 12, 12); x.drawImage(im, 0, 0);
+      var d = x.getImageData(0, 0, 12, 12);
+      for (var i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 90 ? 255 : 0;
+      x.putImageData(d, 0, 0);
+    };
+    im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
+  });
+}
+
+/* ---------- a small spring (lexicon boop: tension 300, friction 10, released after 150 ms) ---------- */
+var REST = { x: 0, y: 0, r: 0, s: 1 }, SPR = [], sRAF = 0, sLast = 0, SK = ['x', 'y', 'r', 's'];
+function sp(el) { return el._s || (el._s = { c: { x: 0, y: 0, r: 0, s: 1 }, v: { x: 0, y: 0, r: 0, s: 0 }, t: REST, tm: 0 }); }
+function boop(el, t, hold) {
+  if (RM) return;
+  var s = sp(el); s.t = Object.assign({}, REST, t);
+  clearTimeout(s.tm); s.tm = setTimeout(function () { s.t = REST; sGo(); }, hold || 150);
+  if (SPR.indexOf(el) < 0) SPR.push(el);
+  sGo();
+}
+function sGo() { if (!sRAF) { sLast = performance.now(); sRAF = requestAnimationFrame(sFrame); } }
+function sFrame(now) {
+  sRAF = 0;
+  var dt = Math.max(0, Math.min(.05, (now - sLast) / 1000)); sLast = now;
+  var n = Math.max(1, Math.round(dt * 120)), h = dt / n;
+  SPR = SPR.filter(function (el) {
+    var s = el._s, moving = false;
+    for (var i = 0; i < n; i++) SK.forEach(function (k) { s.v[k] += (-300 * (s.c[k] - s.t[k]) - 10 * s.v[k]) * h; s.c[k] += s.v[k] * h; });
+    SK.forEach(function (k) { if (Math.abs(s.v[k]) > .01 || Math.abs(s.c[k] - s.t[k]) > .005) moving = true; });
+    el.style.transform = 'translate(' + s.c.x.toFixed(2) + 'px,' + s.c.y.toFixed(2) + 'px) rotate(' + s.c.r.toFixed(2) + 'deg) scale(' + s.c.s.toFixed(4) + ')';
+    return moving || s.t !== REST;
+  });
+  if (SPR.length) sRAF = requestAnimationFrame(sFrame);
+}
+
+/* ---------- shared bits ---------- */
+var SITES = [['github.com', '#8b949e', 'GitHub'], ['youtube.com', '#ff3d3d', 'YouTube'], ['figma.com', '#a259ff', 'Figma'], ['docs.rs', '#e5a23c', 'docs.rs'], ['wikipedia.org', '#9aa0a6', 'Wikipedia'], ['notion.so', '#5b8cff', 'Notion'], ['news.ycombinator.com', '#ff7a1a', 'Hacker News'], ['crates.io', '#3ecf8e', 'crates.io']];
+function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
+function ibtn(k, extra) { return '<button type="button" class="ib ' + (extra || '') + '" data-k="' + k + '" aria-label="' + (ICN[k] || k) + '">' + svg(k) + '</button>'; }
+
+/* ================= 14.1 icon styles ================= */
+sec(1, 'Icon styles', 'Icon styles for the toolbar and sidebar', 'The same 12 icons in ten drawings. Hover them. Today the app draws outline 2.0 at 13 px (the first row).');
+V({ n: 'Current: outline 2.0 at 13 px', b: 'REAL', bn: 'What ships now: a Slint Path, stroke 2 on a 24 grid, drawn at 13 px.', f: 'Chrome, small and quiet', w: 'wf', h: strip('s-cur') });
+V({ n: 'Outline 1.5 at 18 px', b: 'REAL', bn: 'Same Paths, thinner stroke, bigger box. Only the stroke-width and size change.', f: 'Edge, Fluent regular', w: 'w2', h: strip('s-o15') });
+V({ n: 'Outline 2.0 at 18 px', b: 'REAL', bn: 'Bolder outline, reads well at 125 % scale.', f: 'Lucide, Feather', w: 'w2', h: strip('s-o2') });
+V({ n: 'Filled', b: 'REAL', bn: 'Closed shapes filled, inner marks cut out in the sidebar colour. Needs a second path set for the cut-outs.', f: 'iOS tab bar, Material filled', w: 'w2', h: strip('s-fill') });
+V({ n: 'Duotone, accent wash', b: 'REAL', bn: 'Outline plus a 30 % accent fill on the closed part: two Paths per icon.', f: 'Phosphor duotone, Arc', w: 'w2', h: strip('s-duo') });
+V({ n: 'Rounded tiles', b: 'REAL', bn: 'Each icon sits on a soft tile, 1.8 stroke. Tile is a plain Rectangle.', f: 'Vivaldi, macOS toolbar buttons', w: 'w2', h: strip('s-rnd') });
+V({ n: 'Sharp, square caps', b: 'REAL', bn: 'Square caps and mitre joins: Path stroke-line-cap and join. Square hover too.', f: 'old Windows, a code editor', w: 'w2', h: strip('s-shp') });
+V({ n: 'Fluent-like: regular, filled on hover', b: 'REAL', bn: 'Outline at rest, the filled twin plus accent on hover. Two Paths, an opacity swap, 120 ms.', lx: '', f: 'Windows 11 Fluent icons', w: 'w2', h: strip('s-flu') });
+V({ n: 'SF-like: hierarchical', b: 'REAL', bn: 'Heavier 1.9 stroke, inner marks at 55 %, a faint 14 % fill. Three brushes, one icon.', f: 'SF Symbols hierarchical, Safari', w: 'w2', h: strip('s-sf') });
+V({ n: 'Pixel', b: 'REAL', bn: 'A 12 x 12 bitmap per icon shown at 2x. Must be drawn per scale (1x, 1.25x, 1.5x) as Images, or it blurs: Slint scales by nearest pixel.', f: 'a game launcher, Teenage Engineering', w: 'w2',
+  h: '<div class="strip s-px">' + KEYS12.map(function (k) { return '<span class="t" title="' + ICN[k] + '"><canvas width="12" height="12" data-k="' + k + '"></canvas></span>'; }).join('') + '</div>',
+  i: function (sc) { pixIcons(sc); THEME.push(function () { pixIcons(sc); }); } });
+
+/* ================= 14.2 icon motion ================= */
+var FULL = { back: { x: -4 }, fwd: { x: 4 }, reload: { r: -40 }, star: { r: 22, s: 1.12 }, shield: { r: -14, s: 1.06 }, puzzle: { r: 12, s: 1.08 }, dl: { y: 3 }, term: { x: 2, y: -1 }, cog: { r: 45 }, plus: { r: 90 }, close: { r: 90 }, side: { x: -4 } };
+var XY = { back: { x: -3 }, fwd: { x: 3 }, reload: { y: -2 }, star: { y: -3 }, shield: { y: -2 }, puzzle: { x: 1, y: -2 }, dl: { y: 3 }, term: { x: 2 }, cog: { y: -2 }, plus: { y: -2 }, close: { y: -2 }, side: { x: -3 } };
+function boopRow(map) {
+  return { h: '<div class="row">' + KEYS12.map(function (k) { return ibtn(k); }).join('') + '</div>',
+    i: function (sc) { $$('.ib', sc).forEach(function (b) { b.addEventListener('mouseenter', function () { boop($('svg', b), map[b.getAttribute('data-k')]); }); b.addEventListener('click', function () { boop($('svg', b), map[b.getAttribute('data-k')]); }); }); },
+    p: function (sc) { $$('.ib', sc).forEach(function (b, i) { later(sc, function () { boop($('svg', b), map[b.getAttribute('data-k')]); }, i * 70); }); } };
+}
+sec(2, 'Icon motion', 'Icon hover and press motion', 'Small moves that make the toolbar feel alive. Hover, click, or Replay. The renderer has no rotate or scale, so look at the badge before you pick.');
+(function () {
+  var a = boopRow(FULL), b = boopRow(XY);
+  V({ n: 'Boop, full (rotate, scale, move)', b: 'STRETCH', ok: 1, bn: 'Lexicon values: spring tension 300, friction 10, let go after 150 ms. Rotate and scale do not exist in the renderer; the spring itself is RUST.', lx: 'boop', f: 'Josh Comeau, playful', w: 'w2', h: a.h, i: a.i, p: a.p });
+  V({ n: 'Boop, nudge only (x and y)', b: 'RUST', ok: 1, bn: 'The same spring, but only moves: Back leans left, Download drops. A Path x/y written per frame from Rust.', lx: 'boop', f: 'calm but alive', w: 'w2', h: b.h, i: b.i, p: b.p });
+})();
+V({ n: 'Symbol bounce on click', b: 'REAL', ok: 1, bn: 'A 320 ms y hop. Download moves only its arrow into the tray. Slint animate on y with ease-out, two steps.', lx: 'press-feedback', f: 'SF Symbols bounce',
+  h: ['reload', 'star', 'dl', 'plus', 'term'].map(function (k) { return ibtn(k); }).join(''),
+  i: function (sc) { $$('.ib', sc).forEach(function (b) { b.addEventListener('click', function () { restart(b, b.getAttribute('data-k') === 'dl' ? 'bnd' : 'bn1'); }); }); },
+  p: function (sc) { $$('.ib', sc).forEach(function (b, i) { later(sc, function () { restart(b, b.getAttribute('data-k') === 'dl' ? 'bnd' : 'bn1'); }, i * 90); }); } });
+V({ n: 'Wiggle when the shield blocks more', b: 'STRETCH', ok: 1, bn: 'Lexicon values: a 600 ms rock from 12 degrees, shrinking. Needs rotate. The x-only shake (14.15A) is the REAL fallback.', lx: 'symbol-wiggle', f: 'iOS bell, a nudge without noise',
+  h: '<span class="bwrap">' + ibtn('shield') + '<span class="cnt">12</span></span><span class="small">blocked on this page</span>',
+  i: function (sc) { sc._n = 12; },
+  p: function (sc) { sc._n += 3; $('.cnt', sc).textContent = sc._n; restart($('.ib', sc), 'wig'); } });
+V({ n: 'Draw-on stroke', b: 'RUST', ok: 1, bn: 'Each stroke draws itself in 450 ms. Slint Paths have no dash, so it means pre-drawn frames or Rust pixels. Good for a first run or a finished download.', f: 'Apple Watch rings, a signature',
+  h: '<div class="row">' + ['check', 'dl', 'star', 'shield', 'cog', 'term'].map(function (k) { return ibtn(k); }).join('') + '</div>',
+  i: function (sc) { $$('.ib', sc).forEach(function (b) { b.addEventListener('mouseenter', function () { drawOn(b); }); }); },
+  p: function (sc) { $$('.ib', sc).forEach(function (b, i) { later(sc, function () { drawOn(b); }, i * 80); }); } });
+function drawOn(b) {
+  if (RM) return;
+  $$('path', b).forEach(function (p, i) {
+    var L = p.getTotalLength();
+    p.style.transition = 'none'; p.style.strokeDasharray = L; p.style.strokeDashoffset = L; p.style.fillOpacity = 0;
+    void p.getBoundingClientRect();
+    p.style.transition = 'stroke-dashoffset .45s cubic-bezier(.6,0,.2,1) ' + (i * .08) + 's,fill-opacity .2s .4s';
+    p.style.strokeDashoffset = 0; p.style.fillOpacity = '';
+  });
+}
+var MORPH = {
+  menu: [['M4 7L20 7', 'M4 12L20 12', 'M4 17L20 17'], ['M6 6L18 18', 'M12 12L12 12', 'M6 18L18 6'], 0],
+  play: [['M7 5L12 8.2L12 15.8L7 19Z', 'M12 8.2L18 12L18 12L12 15.8Z'], ['M6 5L10 5L10 19L6 19Z', 'M14 5L18 5L18 19L14 19Z'], 1],
+  chev: [['M10 6L16 12L10 18'], ['M14 6L8 12L14 18'], 0]
+};
+V({ n: 'Morph between two icons', b: 'RUST', ok: 1, bn: 'Menu to close, play to pause, chevron flip: the points slide (250 ms). In Slint this is a Path of MoveTo and LineTo with animated x/y, maybe REAL, needs a check. Reload to stop and the star fill are plain crossfades: REAL.', lx: 'morphing-icon', f: 'Material animated icons', w: 'w2',
+  h: function () {
+    return '<div class="row">' + Object.keys(MORPH).map(function (k) {
+      var m = MORPH[k];
+      return '<button type="button" class="ib mph" data-m="' + k + '" aria-label="' + k + '"><svg class="ic" viewBox="0 0 24 24">' + m[0].map(function (d) { return '<path d="' + d + '"' + (m[2] ? ' style="fill:currentColor;stroke:none"' : '') + '/>'; }).join('') + '</svg></button>';
+    }).join('') +
+      '<button type="button" class="ib" data-x="1" aria-label="reload or stop"><span class="xf">' + svg('reload', 'a') + svg('close', 'b') + '</span></button>' +
+      '<button type="button" class="ib" data-x="1" aria-label="bookmark"><span class="stf">' + svg('star') + '</span></button></div>';
+  },
+  i: function (sc) {
+    $$('.ib', sc).forEach(function (b) { b.addEventListener('click', function () { morph(b); }); });
+  },
+  p: function (sc) { $$('.ib', sc).forEach(function (b, i) { later(sc, function () { morph(b); }, i * 120); }); } });
+function morph(b) {
+  b.classList.toggle('on');
+  var k = b.getAttribute('data-m'); if (!k) return;
+  var m = MORPH[k], on = b.classList.contains('on');
+  $$('path', b).forEach(function (p, i) { p.style.d = 'path("' + m[on ? 1 : 0][i] + '")'; });
+}
+V({ n: 'Variable colour: audio waves', b: 'REAL', ok: 1, bn: 'The speaker arcs light in turn while the tab plays sound (a 1.2 s loop of opacity). The same icon shows the volume level when still.', f: 'SF Symbols variable colour, Chrome tab audio',
+  h: '<div class="tabr front"><span class="fav" style="background:#ff3d3d">Y</span><span style="flex:1">Lo-fi radio</span><svg class="ic aud play" viewBox="0 0 24 24"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z" style="fill:currentColor"/><path class="w" d="M14.5 9.5a3.5 3.5 0 0 1 0 5"/><path class="w w2" d="M16.8 7.2a6.7 6.7 0 0 1 0 9.6"/><path class="w w3" d="M19 5a10 10 0 0 1 0 14"/></svg></div>',
+  p: function (sc) { $('.aud', sc).classList.toggle('play'); } });
+V({ n: 'Press: sink 1 px, or squash', b: 'REAL', bn: 'Left three sink 1 px and darken on press. Right three squash wider and lower (width and height, no scale). 60 to 90 ms.', lx: 'squash-and-stretch-press', f: 'a physical key, a soft rubber button',
+  h: ['back', 'fwd', 'reload'].map(function (k) { return ibtn(k, 'press'); }).join('') + '<span style="width:12px"></span>' + ['star', 'dl', 'cog'].map(function (k) { return ibtn(k, 'sq'); }).join('') });
+
+/* ================= 14.3 loaders ================= */
+sec(3, 'Loaders', 'Loaders: 24 spinners and progress marks', 'A loader is motion that never ends, so every one here needs Max\'s OK past the 150 ms cap. Spinning ones need rotate: the badge says how each would really be drawn.');
+var LD = [
+  ['Ring spinner', 'RUST', 'A true spin needs rotate (STRETCH). Doable as 8 pre-drawn frames swapped on a timer, or a Path arc whose ends come from animation-tick().', 'spinner', 'every browser', '<i class="L-ring"></i>'],
+  ['Growing arc', 'RUST', 'The Material arc grows and shrinks while turning. A Path arc rebuilt each frame from animation-tick(): no rotate needed, but a redraw per frame.', 'spinner', 'Android, Chrome tab', '<svg class="L-arc" viewBox="0 0 50 50"><circle cx="25" cy="25" r="20"/></svg>'],
+  ['12-spoke spinner', 'REAL', '12 fixed spokes, only their opacity moves. No rotate at all, so it is cheap and honest.', 'pull-to-refresh-spoke-spinner', 'iOS, macOS', '<span class="L-spk">' + rep(12, function (i) { return '<i style="transform:rotate(' + i * 30 + 'deg);animation-delay:' + ((i - 12) / 12).toFixed(3) + 's"></i>'; }) + '</span>'],
+  ['Three dots, fade', 'REAL', 'Opacity in turn. The quietest loader.', '', 'Windows dialogs', '<span class="L-dots">' + rep(3, function (i) { return '<i style="animation-delay:' + i * .2 + 's"></i>'; }) + '</span>'],
+  ['Three dots, hop', 'REAL', 'Each dot hops 6 px in turn (y only).', '', 'Slack, Discord', '<span class="L-hop">' + rep(3, function (i) { return '<i style="animation-delay:' + i * .12 + 's"></i>'; }) + '</span>'],
+  ['Equaliser bars', 'REAL', 'Four bars change height. Good for "working on it" in the terminal or an agent tab.', '', 'Spotify now playing', '<span class="L-bars">' + rep(4, function (i) { return '<i style="animation-delay:' + [0, .25, .1, .35][i] + 's"></i>'; }) + '</span>'],
+  ['Orbit dot', 'REAL', 'In the mockup the ring spins; in Slint the dot\'s x and y come from sin and cos of animation-tick(), which faces.slint already uses.', '', 'a satellite, Linear', '<span class="L-orb"><i></i></span>'],
+  ['Morphing blob', 'REAL', 'Width, height and four corner radii breathe. No rotate. Slint has per-corner radius.', '', 'Arc, a living thing', '<i class="L-blob"></i>'],
+  ['Bouncing favicon square', 'REAL', 'The site tile hops and squashes (width and height, not scale). Fun for a slow first load.', '', 'a game loading screen', '<span class="L-fbw"><i class="L-fb"></i><i class="L-fbs"></i></span>'],
+  ['Pulse', 'REAL', 'A ring grows out of the dot and fades (its size, not a scale).', '', 'a radar, Find My', '<span class="L-pul"></span>'],
+  ['Typing indicator', 'REAL', 'Three dots in a bubble, hop and fade. For the quick message bar while an agent answers.', 'typing-indicator', 'iMessage, ChatGPT', '<span class="L-typ">' + rep(3, function (i) { return '<i style="animation-delay:' + i * .15 + 's"></i>'; }) + '</span>'],
+  ['Linear sweep', 'REAL', 'A block slides along a track. Indeterminate bar for the page area or a download with no size.', '', 'Windows ProgressBar', '<span class="L-lin"><i></i></span>'],
+  ['Stepped', 'REAL', 'Five segments fill one by one. For a known number of steps (install extension: fetch, verify, unpack, enable, done).', '', 'a firmware updater', '<span class="L-stp">' + rep(5, function () { return '<i></i>'; }) + '</span>'],
+  ['Skeleton rows', 'REAL', 'Grey rows with a moving shine: a linear gradient whose stops slide. For History and Downloads while the database answers.', 'skeleton-loader', 'YouTube, Facebook', '<span class="L-sk">' + rep(3, function (i) { return '<div><b class="shim"></b><i class="shim" style="max-width:' + [150, 110, 170][i] + 'px"></i></div>'; }) + '</span>'],
+  ['Determinate ring', 'REAL', 'A ring that fills with real progress. In the app: a Path arc whose end point follows the value (downloads already animate a width).', '', 'Safari downloads', '<span class="L-det"></span><span class="small dv-p">0 %</span>'],
+  ['Top-edge load bar', 'REAL', 'A thin line at the top of the page area: quick to 30 %, slows near 85 %, jumps to the end and fades.', '', 'Chrome mobile, YouTube', '<span class="L-top"><i></i></span>'],
+  ['Arc around the tab icon', 'RUST', 'A thin arc circles the favicon while the tab loads. Arc drawn per frame (or 8 frames).', '', 'Chrome tab loading', '<span class="tabr front" style="width:170px"><span class="L-tab"><b></b><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 1 10 10" fill="none" stroke="var(--ac)" stroke-width="2" stroke-linecap="round"/></svg></span>Loading page</span>'],
+  ['Dot grid wave', 'REAL', 'A 3 x 3 grid lit along the diagonal.', '', 'a LED panel', '<span class="L-grid">' + rep(9, function (i) { return '<i style="animation-delay:' + ((i % 3 + Math.floor(i / 3)) * .12).toFixed(2) + 's"></i>'; }) + '</span>'],
+  ['Text shimmer', 'RUST', 'A bright band sweeps across the words. Lexicon values (2 s, 250 % gradient). Gradient text needs a check in the software renderer.', 'text-shimmer', 'Claude, Copilot "thinking"', '<span class="L-txt">Waking this tab</span>'],
+  ['Filling well', 'REAL', 'A small tile fills from the bottom. No rounded clip in the app, so the fill sits inset inside the border as its own rounded Rectangle.', '', 'a battery charging', '<span class="L-well"><i></i></span>'],
+  ['Live ping dot', 'REAL', 'Lexicon ping values: 1.5 s, grows to 2.6x and fades. For "agent is connected".', 'ping-notification-dot', 'a live stream badge', '<span class="L-ping"></span><span class="small">Agent live</span>'],
+  ['Tab row placeholder', 'REAL', 'While a restored tab wakes: the favicon is an empty outline and the title a pulsing bar.', '', 'Arc, Notion', '<span class="trow"><span class="fav" style="background:var(--ln)"></span><span class="tt"></span></span>'],
+  ['Marching dots', 'REAL', 'Five dots run in, gather, and run out (x only).', '', 'Windows 8 and 10 boot', '<span class="L-mar">' + rep(5, function (i) { return '<i style="animation-delay:' + (i * .14).toFixed(2) + 's"></i>'; }) + '</span>'],
+  ['Pixel ring', 'REAL', 'Eight squares round a box, lit in 4 hard steps.', '', 'a retro game, a microwave', '<span class="L-px">' + rep(9, function (i) { var o = [0, 1, 2, 7, -1, 3, 6, 5, 4][i]; return o < 0 ? '<span></span>' : '<i style="animation-delay:' + ((o - 8) * .1).toFixed(2) + 's"></i>'; }) + '</span>']
+];
+LD.forEach(function (l, k) {
+  var o = { n: l[0], b: l[1], ok: 1, bn: l[2], lx: l[3], f: l[4], c: 'ldr', h: l[5] };
+  if (k === 12) o.i = function (sc) { var j = 0; setInterval(function () { j = (j + 1) % 7; $$('.L-stp i', sc).forEach(function (s, n) { s.classList.toggle('on', n < j); }); }, 450); };
+  if (k === 14) o.i = function (sc) { var p = 0; setInterval(function () { p = (p + 2) % 102; $('.L-det', sc).style.setProperty('--p', p); $('.dv-p', sc).textContent = p + ' %'; }, 60); };
+  if (k === 15) o.i = o.p = function (sc) {
+    var b = $('.L-top i', sc); clearTimeout(sc._t1); clearTimeout(sc._t2); clearTimeout(sc._t3); clearTimeout(sc._t4);
+    b.style.transition = 'none'; b.style.width = '0'; b.style.opacity = 1; void b.offsetWidth; b.style.transition = '';
+    sc._t1 = later(sc, function () { b.style.width = '30%'; }, 50);
+    sc._t2 = later(sc, function () { b.style.transition = 'width 2s cubic-bezier(.1,.6,.2,1)'; b.style.width = '85%'; }, 500);
+    sc._t3 = later(sc, function () { b.style.transition = 'width .15s,opacity .25s .15s'; b.style.width = '100%'; b.style.opacity = 0; }, 2800);
+    sc._t4 = later(sc, function () { o.p(sc); }, 3600);
+  };
+  V(o);
+});
+
+/* ================= 14.4 badges ================= */
+sec(4, 'Badges', 'Badges and counters', 'Dots, counts and little tags on the tool buttons and tab rows. Press Replay or click the buttons.');
+V({ n: 'Dot that pops in', b: 'REAL', ok: 1, bn: 'An 8 px dot grows from 0 with a small overshoot (220 ms, Slint ease-out-back on width and height). Marks "something new" on Downloads.', f: 'macOS dock, a new message',
+  h: '<span class="bwrap">' + ibtn('dl') + '<span class="dot"></span></span>',
+  p: function (sc) { restart($('.dot', sc), 'pop'); } });
+V({ n: 'Count that bumps', b: 'REAL', bn: 'Each +1 swells the badge 4 px for 150 ms, then it settles. Size, not scale, so it fits the cap.', f: 'iOS app badge',
+  h: '<span class="bwrap">' + ibtn('puzzle') + '<span class="cnt">2</span></span><button type="button" class="btn">+1 update</button>',
+  i: function (sc) { sc._n = 2; $('.btn', sc).onclick = function () { bump(sc); }; }, p: function (sc) { bump(sc); } });
+function bump(sc) { var c = $('.cnt', sc); sc._n++; c.textContent = sc._n; c.classList.add('up'); clearTimeout(sc._b); sc._b = later(sc, function () { c.classList.remove('up'); }, 150); }
+V({ n: 'Ping dot', b: 'REAL', ok: 1, bn: 'Lexicon values: a ring leaves the dot every 1.5 s, grows to 2.6x and fades. Its size and opacity, no scale. Use rarely: only for "needs you".', lx: 'ping-notification-dot', f: 'Tailwind ping, a live badge',
+  h: '<span class="bwrap">' + ibtn('bell') + '<span class="pdot"></span></span><span class="small">An extension wants permission</span>' });
+V({ n: 'Dot that opens into a pill', b: 'REAL', ok: 1, bn: 'The shield shows a count; on a new page it opens to "12 blocked" for 2 s, then folds back (width animate, 300 ms).', lx: 'label-expanding-tab-pill', f: 'Dynamic Island, Brave shields',
+  h: '<span class="xpill">' + svg('shield') + '<span class="k">12</span><span class="lab">ads blocked here</span></span>',
+  p: function (sc) { var x = $('.xpill', sc); x.classList.add('open'); clearTimeout(sc._x); sc._x = later(sc, function () { x.classList.remove('open'); }, 2000); } });
+V({ n: 'Progress ring on the download button', b: 'REAL', bn: 'A ring around the icon follows the bytes; at the end it turns into a check mark. A Path arc from the value.', f: 'Safari, Edge downloads',
+  h: '<span class="bwrap" style="width:38px;height:36px;display:grid;place-items:center"><span class="L-det" style="position:absolute;width:34px;height:34px;-webkit-mask:radial-gradient(circle,transparent 14.5px,#000 15.5px);mask:radial-gradient(circle,transparent 14.5px,#000 15.5px)"></span><span class="dlic">' + svg('dl') + '</span></span>',
+  i: function (sc) { prog(sc); }, p: function (sc) { prog(sc); } });
+function prog(sc) {
+  var r = $('.L-det', sc), ic = $('.dlic', sc), p = 0; clearInterval(sc._pi);
+  ic.innerHTML = svg('dl'); r.style.opacity = 1;
+  sc._pi = setInterval(function () { p += 3; r.style.setProperty('--p', Math.min(p, 100)); if (p >= 100) { clearInterval(sc._pi); ic.innerHTML = svg('check'); ic.style.color = 'var(--good)'; r.style.opacity = 0; later(sc, function () { ic.style.color = ''; }, 1200); } }, 50);
+}
+V({ n: 'Odometer count', b: 'REAL', ok: 1, bn: 'Lexicon odometer: each digit rolls to its new value in 500 ms. A column of digits moving in y inside a square clip (Slint clips rectangles fine).', lx: 'odometer-number', f: 'a car odometer, a slot machine',
+  h: '<span class="col"><span class="odo">' + rep(4, function () { return '<span class="s"><span class="c">' + rep(10, function (d) { return '<span>' + d + '</span>'; }) + '</span></span>'; }) + '</span><span class="small">ads blocked today</span></span><span class="col"><button type="button" class="btn">+1</button><button type="button" class="btn">+47</button></span>',
+  i: function (sc) { sc._n = 1284; odo(sc); var b = $$('.btn', sc); b[0].onclick = function () { sc._n += 1; odo(sc); }; b[1].onclick = function () { sc._n += 47; odo(sc); }; },
+  p: function (sc) { sc._n += 129; odo(sc); } });
+function odo(sc) { var s = String(sc._n % 10000); while (s.length < 4) s = '0' + s; $$('.odo .c', sc).forEach(function (c, i) { c.style.transform = 'translateY(' + (-1.1 * +s[i]) + 'em)'; }); }
+V({ n: '"New" tag with a shine', b: 'REAL', ok: 1, bn: 'A light band crosses the tag every 3 s: a gradient stop that moves. For a new setting or a new tool.', lx: 'shine-sweep', f: 'a store "New" label',
+  h: '<span class="tabr" style="width:auto;background:var(--sd)">' + svg('term') + '<span>Terminal</span><span class="newt">NEW</span></span>' });
+V({ n: 'Notice stack', b: 'REAL', ok: 1, bn: 'New notices slide in on top; older ones step down, narrow and fade (300 ms). It sits over the page, so it is its own window, like the downloads popup.', f: 'macOS notification stack',
+  h: '<div class="stack"></div>',
+  i: function (sc) { sc._q = 0; stackAdd(sc); stackAdd(sc); }, p: function (sc) { stackAdd(sc); } });
+var NOTES = [['dl', 'report.pdf saved'], ['puzzle', 'Bitwarden updated'], ['moon', '3 tabs went to sleep'], ['shield', 'Lists refreshed'], ['term', 'Build finished']];
+function stackAdd(sc) {
+  var st = $('.stack', sc), n = NOTES[sc._q++ % NOTES.length];
+  var d = document.createElement('div'); d.className = 'nc'; d.innerHTML = svg(n[0]) + '<span>' + n[1] + '</span>';
+  d.style.top = '-56px'; d.style.opacity = 0; st.insertBefore(d, st.firstChild);
+  void d.offsetWidth;
+  $$('.nc', st).forEach(function (c, i) { c.style.top = (i * 9) + 'px'; c.style.left = c.style.right = (i * 10) + 'px'; c.style.opacity = i > 2 ? 0 : 1 - i * .25; c.style.zIndex = 10 - i; if (i > 3) c.remove(); });
+}
+V({ n: 'Counts on tab rows', b: 'REAL', bn: 'A site\'s own count (from its title "(3) Inbox") as a red bubble on the favicon, and a moon on a sleeping tab.', f: 'Gmail in Chrome, Arc',
+  h: '<div class="fl"><div class="tabr front"><span class="fav" style="background:#5b8cff">M<span class="fcnt">3</span></span>Inbox</div><div class="tabr"><span class="fav" style="background:#a259ff">F</span><span style="flex:1">Figma</span><span style="color:var(--mu)">' + svg('moon') + '</span></div><div class="tabr"><span class="fav" style="background:#3ecf8e">C<span class="fcnt">12</span></span>Chat</div></div>' });
+
+/* ================= 14.5 favicons ================= */
+function tileHTML(style, s) {
+  var dom = s[0], c = s[1], L = s[2][0], h = hue(dom), st = '', inner = L;
+  if (style === 'solid') st = 'background:hsl(' + h + ',55%,46%);color:#fff';
+  if (style === 'soft') st = 'background:hsl(' + h + ',60%,55%,.18);color:hsl(' + h + ',70%,68%)';
+  if (style === 'ring') st = 'box-shadow:inset 0 0 0 1.5px hsl(' + h + ',60%,60%);color:hsl(' + h + ',60%,66%)';
+  if (style === 'mono') st = 'background:var(--hv);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ln)';
+  if (style === 'circle') st = 'border-radius:50%;background:hsl(' + h + ',55%,46%);color:#fff';
+  if (style === 'two') { st = 'background:hsl(' + h + ',45%,30%);color:#fff;font-size:7.5px;letter-spacing:-.02em'; inner = (s[2][0] + (s[2].split(/[ .]/)[1] || s[2][1])[0]).toUpperCase(); }
+  if (style === 'grad') st = 'background:linear-gradient(135deg,hsl(' + h + ',75%,58%),hsl(' + ((h + 60) % 360) + ',70%,42%));color:#fff';
+  if (style === 'globe') { st = ''; inner = svg('globe'); }
+  return '<span class="ft ' + (style === 'globe' ? 'ft-glob' : '') + '" style="' + st + '">' + inner + '</span>';
+}
+function favList(style, n) { return '<div class="fl">' + SITES.slice(0, n || 5).map(function (s, i) { return '<div class="tabr' + (i ? '' : ' front') + '">' + tileHTML(style, s) + '<span>' + s[2] + '</span></div>'; }).join('') + '</div>'; }
+sec(5, 'Favicons', 'Favicons and their stand-ins', 'What a tab shows when a site has no icon, while it loads, and how sharp the icon looks. The colour comes from the site name, so a site always gets the same tile.');
+V({ n: 'Letter tile, solid', b: 'REAL', bn: 'A Rectangle and one letter, colour from a hash of the host.', f: 'Chrome\'s missing icon, Gmail avatars', h: favList('solid') });
+V({ n: 'Letter tile, soft tint', b: 'REAL', bn: '18 % tint behind a coloured letter. Calmer in a long list.', f: 'Linear, Notion pages', h: favList('soft') });
+V({ n: 'Letter tile, ring', b: 'REAL', bn: 'A 1.5 px coloured border, no fill (Slint border-width).', f: 'a monogram', h: favList('ring') });
+V({ n: 'Letter tile, mono', b: 'REAL', bn: 'No colour, only the ink. Lets real icons stand out.', f: 'Safari, Things', h: favList('mono') });
+V({ n: 'Letter circle', b: 'REAL', bn: 'Round, like a person\'s avatar. Clear "this is not the real icon".', f: 'contacts, Google accounts', h: favList('circle') });
+V({ n: 'Two letters', b: 'REAL', bn: 'First letters of the name\'s two parts at 7.5 px. Tells "Hacker News" from "Hugging Face".', f: 'Office files, Teams', h: favList('two') });
+V({ n: 'Gradient tile', b: 'REAL', bn: 'Two hues from the hash, 135 degrees. Slint linear gradient.', f: 'Arc spaces, Vercel avatars', h: favList('grad') });
+V({ n: 'Globe', b: 'REAL', bn: 'One globe for every missing icon. Honest but all tabs look the same.', f: 'Firefox, Edge', h: favList('globe') });
+V({ n: 'Icon loading shimmer', b: 'REAL', ok: 1, bn: 'A grey tile with a moving shine until the icon arrives, then a 120 ms crossfade.', lx: 'skeleton-loader', f: 'Arc, a feed loading',
+  h: '<div class="fl" style="max-width:200px"></div>', i: function (sc) { favLoad(sc); }, p: function (sc) { favLoad(sc); } });
+function favLoad(sc) {
+  var fl = $('.fl', sc); fl.innerHTML = SITES.slice(0, 4).map(function (s) { return '<div class="tabr"><span class="ft shim fsk"></span><span>' + s[2] + '</span></div>'; }).join('');
+  $$('.ft', fl).forEach(function (t, i) { later(sc, function () { var s = SITES[i]; t.classList.remove('shim'); t.style.opacity = 0; t.style.background = s[1]; t.style.color = '#fff'; t.textContent = s[2][0]; void t.offsetWidth; t.style.opacity = 1; }, 700 + i * 450); });
+}
+V({ n: 'Sharp vs soft scaling', b: 'REAL', bn: 'Left: a 16 px icon scaled 2x by nearest pixel (what Slint does). Middle: smooth scaling (blurry). Right: the icon fitted to the exact device size first (png_image::fit, what the app does now).', f: 'a pixel-art game vs a photo app', w: 'w2',
+  h: '<span class="col"><canvas class="px c1" width="16" height="16" style="width:48px;height:48px"></canvas><span class="small">nearest</span></span><span class="col"><canvas class="c2" width="16" height="16" style="width:48px;height:48px"></canvas><span class="small">smooth</span></span><span class="col"><canvas class="c3" width="48" height="48" style="width:48px;height:48px"></canvas><span class="small">fitted</span></span>',
+  i: function (sc) {
+    function draw(cv, n) { var x = cv.getContext('2d'), r = n * .22; x.fillStyle = '#fe8f34'; x.beginPath(); x.moveTo(r, 0); x.arcTo(n, 0, n, n, r); x.arcTo(n, n, 0, n, r); x.arcTo(0, n, 0, 0, r); x.arcTo(0, 0, n, 0, r); x.fill(); x.fillStyle = '#1a1208'; x.font = '700 ' + Math.round(n * .7) + 'px Segoe UI, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('F', n / 2, n * .54); }
+    draw($('.c1', sc), 16); draw($('.c2', sc), 16); draw($('.c3', sc), 48);
+  } });
+V({ n: 'Front tab takes the icon\'s colour', b: 'REAL', bn: 'The front row gets a 14 % wash and a 2 px bar in the favicon\'s main colour (picked once in Rust when the icon arrives). Click rows.', f: 'Arc, Opera', w: 'w2',
+  h: '<div class="fl" style="max-width:240px">' + SITES.slice(0, 5).map(function (s, i) { return '<div class="tabr tint" data-c="' + s[1] + '" style="cursor:pointer;transition:background .12s,box-shadow .12s"><span class="fav" style="background:' + s[1] + '">' + s[2][0] + '</span>' + s[2] + '</div>'; }).join('') + '</div>',
+  i: function (sc) { var rows = $$('.tint', sc); function pick(r) { rows.forEach(function (x) { x.style.background = ''; x.style.boxShadow = ''; }); var c = r.getAttribute('data-c'); r.style.background = 'color-mix(in srgb,' + c + ' 14%,transparent)'; r.style.boxShadow = 'inset 2px 0 0 ' + c; } rows.forEach(function (r) { r.onclick = function () { pick(r); }; }); pick(rows[1]); } });
+
+/* ================= 14.6 tooltips ================= */
+var TIPS = [['back', 'Back', 'Alt+Left'], ['reload', 'Reload', 'Ctrl+R'], ['shield', 'Ad block: 12 blocked', '']];
+function tipBar(kind) {
+  return '<div class="tbar">' + TIPS.map(function (t) {
+    var tip = t[1];
+    if (kind === 'd') tip = '<span>' + t[1] + '</span>' + (t[2] ? t[2].split('+').map(function (k) { return '<span class="kc">' + k + '</span>'; }).join('') : '');
+    if (kind === 'f') tip = t[1].split(':')[0];
+    var lab = kind === 'g' ? '<span class="lb">' + t[1].split(':')[0] + '</span>' : '';
+    return '<button type="button" class="tb">' + svg(t[0]) + lab + (kind === 'g' ? '' : '<span class="tp">' + tip + '</span>') + '</button>';
+  }).join('') + '</div>';
+}
+function tipInit(sc, delay, opts) {
+  opts = opts || {};
+  $$('.tb', sc).forEach(function (b) {
+    var tp = $('.tp', b), tm = 0;
+    b.addEventListener('mouseenter', function () { if (opts.wait) b.classList.add('wait'); tm = setTimeout(function () { if (tp) tp.classList.add('on'); }, delay); });
+    b.addEventListener('mouseleave', function () { clearTimeout(tm); b.classList.remove('wait'); if (tp) tp.classList.remove('on'); });
+  });
+}
+function tipPlay(sc, delay, opts) {
+  var b = $$('.tb', sc)[1], tp = $('.tp', b); opts = opts || {};
+  if (opts.g) { b.classList.add('hov'); later(sc, function () { b.classList.remove('hov'); }, 1600); return; }
+  if (opts.wait) { b.classList.remove('wait'); void b.offsetWidth; b.classList.add('wait'); }
+  later(sc, function () { tp.classList.add('on'); }, delay);
+  later(sc, function () { tp.classList.remove('on'); b.classList.remove('wait'); }, delay + 1600);
+}
+sec(6, 'Tooltips', 'Tooltips in eight designs', 'Hover the buttons or press Replay. A tooltip that reaches over the page is drawn in its own small window (tip_window.rs), so the page stays live.');
+[
+  ['Current: dark with an arrow', 'a', 'REAL', 'What ships: radius 8, padding 6 by 11, hairline border, an arrow, 120 ms in, leaning 2 px from its side.', '', 'Max\'s pick of 2026-12-13', 300],
+  ['Light card', 'b', 'REAL', 'Inverted: light paper, dark ink, semibold. Stands out on a dark page.', '', 'macOS help tags, Figma'],
+  ['Glass', 'c', 'MICA', 'A real frost needs DWM\'s acrylic on the tooltip\'s own window (transient-window backdrop): a spike. A tint with no blur is the REAL fallback.', 'glassmorphism', 'Windows 11 flyouts, visionOS'],
+  ['With key caps', 'd', 'REAL', 'The shortcut as small key caps after the name. Teaches the keys.', 'keyboard-key-hint', 'Linear, VS Code'],
+  ['Rich preview', 'e', 'RUST', 'A card with a page picture, title, address and memory state. The picture needs WebView2 CapturePreview per tab, in Rust. Text-only card is REAL.', '', 'Edge and Chrome tab hover cards'],
+  ['Mini bubble', 'f', 'REAL', 'Tiny ink pill, 3 px from the button, 60 ms in. Says only the name.', '', 'iOS context hints, Arc'],
+  ['Label slides out of the button', 'g', 'REAL', 'No tooltip at all: the button grows wider and shows its name (width animate, 150 ms). Neighbours move aside.', 'label-expanding-tab-pill', 'Arc toolbar, Material extended FAB'],
+  ['Delayed, with a progress hairline', 'h', 'REAL', 'A hairline under the button fills during the 600 ms wait, so you know a tip is coming.', '', 'a game\'s hold-to-inspect', 600]
+].forEach(function (t) {
+  var kind = t[1], d = t[6] || (kind === 'f' ? 120 : 350), opts = { wait: kind === 'h', g: kind === 'g' };
+  V({ n: t[0], b: t[2], w: kind === 'e' ? 'w2' : '', ok: kind === 'h' ? 1 : 0, bn: t[3], lx: t[4], f: t[5], c: 'T-' + kind,
+    h: function () {
+      var h = tipBar(kind);
+      if (kind === 'e') h = '<div class="tbar" style="flex-direction:column;margin-bottom:0;margin-right:auto"><button type="button" class="tb" style="width:150px;justify-content:flex-start;display:flex;gap:8px;padding:0 8px"><span class="fav" style="background:#5b8cff">N</span><span style="font-size:12px">Notion: Roadmap</span><span class="tp" style="top:0;left:calc(100% + 10px)"><div class="th"></div><div class="tb2"><div>Roadmap Q1</div><div>notion.so/roadmap</div><div>Asleep, 0 MB, 2 h ago</div></div></span></button><button type="button" class="tb" style="width:150px;justify-content:flex-start;display:flex;gap:8px;padding:0 8px"><span class="fav" style="background:#8b949e">G</span><span style="font-size:12px">GitHub</span></button></div>';
+      return h;
+    },
+    i: function (sc) { tipInit(sc, d, opts); },
+    p: function (sc) { if (kind === 'e') { var tp = $('.tp', sc); later(sc, function () { tp.classList.add('on'); }, d); later(sc, function () { tp.classList.remove('on'); }, d + 2000); return; } tipPlay(sc, d, opts); } });
+});
+
+/* ================= 14.7 scrollbars ================= */
+function scrollScene(cls) {
+  return '<div class="scw ' + cls + '"><div class="scl">' + rep(30, function (i) { var s = SITES[i % SITES.length]; return '<div class="tabr"><span class="fav" style="background:' + s[1] + '">' + s[2][0] + '</span>' + s[2] + ' ' + (i + 1) + '</div>'; }) + '</div><div class="sct">' + (cls === 'sb-map' ? '<div class="mm">' + rep(30, function (i) { return '<i style="background:' + SITES[i % SITES.length][1] + '"></i>'; }) + '</div>' : '') + '<div class="sth"></div></div></div>';
+}
+function scrollInit(sc) {
+  var w = $('.scw', sc), l = $('.scl', w), tr = $('.sct', w), th = $('.sth', w), tm = 0;
+  var map = w.classList.contains('sb-map');
+  function upd() {
+    var vh = l.clientHeight, ch = l.scrollHeight, tH = tr.clientHeight;
+    var hh = map ? Math.max(12, tH * vh / ch) : Math.max(18, tH * vh / ch);
+    if (map) { var mm = $('.mm', w); hh = mm.scrollHeight * vh / ch; th.style.top = (l.scrollTop / ch * mm.scrollHeight) + 'px'; }
+    else th.style.top = ((tH - hh) * l.scrollTop / Math.max(1, ch - vh)) + 'px';
+    th.style.height = hh + 'px';
+  }
+  l.addEventListener('scroll', function () { upd(); w.classList.add('act'); clearTimeout(tm); tm = setTimeout(function () { w.classList.remove('act'); }, 1000); });
+  th.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); th.setPointerCapture(e.pointerId); th.classList.add('dr');
+    var y0 = e.clientY, s0 = l.scrollTop, ratio = (l.scrollHeight - l.clientHeight) / Math.max(1, tr.clientHeight - th.offsetHeight);
+    if (map) ratio = l.scrollHeight / $('.mm', w).scrollHeight;
+    function mv(ev) { l.scrollTop = s0 + (ev.clientY - y0) * ratio; }
+    function up() { th.classList.remove('dr'); th.removeEventListener('pointermove', mv); th.removeEventListener('pointerup', up); }
+    th.addEventListener('pointermove', mv); th.addEventListener('pointerup', up);
+  });
+  tr.addEventListener('pointerdown', function (e) { if (e.target === th) return; var r = tr.getBoundingClientRect(); l.scrollBy({ top: (e.clientY - r.top < th.offsetTop ? -1 : 1) * l.clientHeight, behavior: RM ? 'auto' : 'smooth' }); });
+  upd();
+}
+function scrollPlay(sc) { var l = $('.scl', sc); l.scrollTo({ top: l.scrollHeight, behavior: RM ? 'auto' : 'smooth' }); later(sc, function () { l.scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); }, 1100); }
+sec(7, 'Scrollbars', 'Scrollbars for the app\'s own lists', 'Tab list, History, Downloads, Settings: Slint draws these. The page\'s scrollbar belongs to WebView2 and the site, not to us. Scroll, drag the thumb, or Replay.');
+[
+  ['Thin overlay, grows on hover', 'sb-thin', 'REAL', '4 px at rest, 8 px under the pointer. Always there.', 'Windows 11 overlay scrollbars'],
+  ['Hidden until you scroll (current)', 'sb-hide', 'REAL', 'What ships: 4 px, ink at 30 %, shown while the list moves, gone 1 s after.', 'macOS, iOS'],
+  ['Accent pill', 'sb-acc', 'REAL', 'A 6 px orange pill, no track. Loud on purpose.', 'a game menu'],
+  ['Dotted track', 'sb-dot', 'REAL', 'A row of tiny dots as the track (small Rectangles or one tiled Image), solid thumb.', 'Teenage Engineering, a terminal UI'],
+  ['Minimap', 'sb-map', 'REAL', 'Each tab is a 3 px bar in its icon colour; the box is the view. Drag it. Great with 100 tabs.', 'VS Code minimap, Sublime'],
+  ['Rounded glass thumb', 'sb-gl', 'REAL', 'Translucent thumb with a light edge over a coloured ground. No blur, only a tint and a hairline.', 'visionOS, iOS 26']
+].forEach(function (s) { V({ n: s[0], b: s[2], bn: s[3], f: s[4], h: scrollScene(s[1]), i: scrollInit, p: scrollPlay }); });
+
+/* ================= 14.8 focus rings ================= */
+function focusScene() { return '<button type="button" class="fz"><span class="fav" style="background:#8b949e">G</span>GitHub<i class="cn a"></i><i class="cn b"></i><i class="cn c"></i><i class="cn d"></i></button><button type="button" class="fz ib2" aria-label="Reload">' + svg('reload') + '<i class="cn a"></i><i class="cn b"></i><i class="cn c"></i><i class="cn d"></i></button><button type="button" class="fz fld">flare.dev/notes<i class="cn a"></i><i class="cn b"></i><i class="cn c"></i><i class="cn d"></i></button>'; }
+function focusPlay(sc) { var f = $$('.fz', sc); clearTimeout(sc._f); var i = 0; (function nx() { f.forEach(function (x) { x.classList.remove('fv'); }); if (i < f.length) { f[i].classList.add('fv'); i++; sc._f = later(sc, nx, 750); } })(); }
+sec(8, 'Focus rings', 'Focus rings for keyboard users', 'Shown only when you use the keys (Tab into a scene) or with Replay. A ring must be seen on a dark tab row, an icon button and a field.');
+[
+  ['Plain accent ring', 'a', 'REAL', '2 px accent, 2 px gap. A Rectangle border around the item.', 'Chrome, the web default'],
+  ['Shrink-in ring', 'b', 'REAL', 'The ring starts 7 px out and closes to 2 px in 150 ms (gap and colour animate).', 'look-5 window, Raycast'],
+  ['Soft glow', 'c', 'REAL', 'Three stacked borders, 100, 30 and 12 %. No box-shadow needed.', 'macOS focus ring'],
+  ['Double ring', 'd', 'REAL', 'Ground-coloured gap, accent ring, then a faint outer line. Works on any background.', 'GOV.UK, Windows high contrast'],
+  ['Underline', 'e', 'REAL', 'A 2 px bar grows out from the middle under the item.', 'a game menu, tvOS'],
+  ['Marching ants', 'f', 'RUST', 'A moving dashed ring. Slint has no dashed borders: dashes drawn in Rust per frame.', 'Photoshop selection'],
+  ['Corner brackets', 'g', 'REAL', 'Four little corners slide out to frame the item. Four small Rectangles.', 'a camera focus box, a shooter\'s target'],
+  ['Tint and side bar', 'h', 'REAL', 'No ring: the item gets an accent wash and a 3 px bar on the left.', 'VS Code lists, Notion']
+].forEach(function (s) { V({ n: s[0], b: s[2], ok: s[1] === 'f' ? 1 : 0, bn: s[3], f: s[4], c: 'F-' + s[1], h: focusScene(), p: focusPlay }); });
+
+/* ================= 14.9 selection and caret ================= */
+var PARA = 'Flare keeps your tabs on the side. <span class="sel">Pinned tabs stay at the top</span> and wake when you pick them.';
+sec(9, 'Selection', 'Selection and caret colours', 'For Slint text fields (address bar, find bar, quick message, settings). Inside a page the site decides. Drag over the text to select it for real.');
+V({ n: 'Accent wash', b: 'REAL', bn: 'Selection at 35 % accent, the text keeps its colour. Slint TextInput selection-background-color.', f: 'Arc, Notion', c: 'S-a', h: '<p class="txp">' + PARA + '</p>' });
+V({ n: 'Solid inverse', b: 'REAL', bn: 'Full accent behind, dark ink on top. Slint selection-foreground-color too.', f: 'classic macOS, Sublime', c: 'S-b', h: '<p class="txp">' + PARA + '</p>' });
+V({ n: 'Marker underline', b: 'RUST', bn: 'A faint wash plus a 2 px accent underline. A TextInput cannot draw this; needs our own text field drawing.', f: 'a highlighter pen, Readwise', c: 'S-c', h: '<p class="txp">' + PARA + '</p>' });
+V({ n: 'Thick caret, hard blink', b: 'REAL', bn: '2 px caret in the ink colour, on and off every 530 ms like Windows. Slint text-cursor-width.', f: 'Windows text boxes', h: '<span class="fld2">flare.dev/no<span class="crt hard"></span></span><span class="fld2"><input value="Type here" aria-label="field" style="caret-color:var(--tx)"></span>' });
+V({ n: 'Accent caret, soft fade', b: 'RUST', ok: 1, bn: 'Orange caret that fades out and in. Slint draws the caret in the text colour, so this is our own Rectangle at the cursor position.', f: 'VS Code smooth caret, iOS', h: '<span class="fld2">search history<span class="crt soft"></span></span><span class="fld2"><input value="Type here" aria-label="field" style="caret-color:var(--ac)"></span>' });
+V({ n: 'Block caret (terminal)', b: 'RUST', bn: 'Accent block with the letter cut out. The terminal is our own Rust cell painter, so this is a small change there.', f: 'Windows Terminal, vim', h: '<div class="term">PS C:\\code&gt; cargo buil<span class="blk">d</span></div>' });
+
+/* ================= 14.10 dividers ================= */
+function dvScene(cls, lab) { return '<div class="dvl"><div class="tabr"><span class="fav" style="background:#5b8cff">M</span>Mail</div><div class="tabr"><span class="fav" style="background:#a259ff">F</span>Figma</div><div class="dv ' + cls + '">' + (lab || '') + '</div><div class="tabr front"><span class="fav" style="background:#8b949e">G</span>GitHub</div><div class="tabr"><span class="fav" style="background:#e5a23c">D</span>docs.rs</div></div>'; }
+sec(10, 'Dividers', 'Dividers and separators', 'The line between pinned tabs and the rest, between menu groups, between settings. Hover the third one.');
+V({ n: 'Hairline', b: 'REAL', bn: 'One device pixel in the line colour (Px.hair()).', f: 'Chrome, Windows menus', h: dvScene('') });
+V({ n: 'Gradient fade', b: 'REAL', bn: 'Fades out at both ends: a linear gradient.', f: 'Apple sidebars', h: dvScene('fade') });
+V({ n: 'Lit on hover', b: 'REAL', bn: 'A short accent glow follows the pointer along the line: a gradient whose centre is the pointer x.', f: 'Vercel, Linear borders', h: dvScene('lit'),
+  i: function (sc) { var d = $('.dv', sc), l = $('.dvl', sc); l.addEventListener('mousemove', function (e) { var r = d.getBoundingClientRect(); d.style.setProperty('--mx', (e.clientX - r.left) + 'px'); }); l.addEventListener('mouseleave', function () { d.style.setProperty('--mx', '-200px'); }); d.style.setProperty('--mx', '-200px'); } });
+V({ n: 'Dotted', b: 'REAL', bn: 'A row of 1.6 px dots: one tiled Image, or small Rectangles.', f: 'a paper notebook, a receipt', h: dvScene('dots') });
+V({ n: 'With a label', b: 'REAL', bn: 'The line breaks for a small caps word: "Today", "Pinned", "Older".', f: 'Arc, Slack date lines', h: dvScene('lab', 'Today') });
+V({ n: 'Emboss', b: 'REAL', bn: 'A dark line over a light line: carved into the sidebar.', f: 'old macOS, a metal panel', h: dvScene('emb') });
+
+/* ================= 14.11 shadows ================= */
+sec(11, 'Shadows', 'Shadows and elevation, drawn as images', 'The renderer has no box-shadow. Every shadow here would be a pre-made 9-slice image (Slint nine-slice @image-url) under the card. Hover to lift.');
+V({ n: 'Four levels', b: 'REAL', bn: '0 flat, 1 a row on hover, 2 a menu, 3 a dialog. One image per level, per theme.', f: 'Material elevation, Fluent depth', w: 'w2',
+  h: '<span class="shc e0">0 flat</span><span class="shc e1">1 hover</span><span class="shc e2">2 menu</span><span class="shc e3">3 dialog</span>' });
+V({ n: 'Soft and wide', b: 'REAL', bn: 'Large, faint, far: floats above.', f: 'macOS windows',
+  h: '<span class="shc" style="box-shadow:0 0 0 1px var(--ln),0 30px 60px -10px #0000008c">menu</span>' });
+V({ n: 'Tight and crisp', b: 'REAL', bn: 'Small offset, sharp edge: sits close to the ground.', f: 'Windows 11 buttons, paper',
+  h: '<span class="shc" style="box-shadow:0 0 0 1px var(--ln),0 1px 0 #00000080,0 2px 3px #00000059">card</span>' });
+V({ n: 'Coloured glow', b: 'REAL', bn: 'A shadow tinted with the accent: for the downloads card while a file finishes. One tinted image; recolour needs one per accent or a Rust tint.', f: 'Dribbble cards, a neon sign',
+  h: '<span class="shc" style="box-shadow:0 0 0 1px color-mix(in srgb,var(--ac) 50%,transparent),0 10px 30px -6px color-mix(in srgb,var(--ac) 55%,transparent)">done</span>' });
+V({ n: 'Inner shadow', b: 'REAL', bn: 'A dark gradient on the inside top edge: a well you type into. A gradient Rectangle, no image needed.', lx: 'neumorphism', f: 'a pressed key, old iOS fields',
+  h: '<span class="fld2" style="box-shadow:inset 0 2px 4px #00000070,inset 0 0 0 1px var(--ln);background:var(--sd)">Search or type an address</span>' });
+V({ n: 'Lift on hover', b: 'REAL', bn: 'Level 1 to 2 and up 2 px when the pointer is on it: two images crossfade, y moves. 120 ms.', f: 'Windows 11 cards, Dribbble',
+  h: '<span class="shc e1" style="cursor:pointer;transition:box-shadow .12s,transform .12s" onmouseenter="this.className=\'shc e2\';this.style.transform=\'translateY(-2px)\'" onmouseleave="this.className=\'shc e1\';this.style.transform=\'\'">hover me</span>' });
+
+/* ================= 14.12 radius and density ================= */
+function miniUI(extra) {
+  return '<div class="mini ' + (extra || '') + '"><div class="ms">' + SITES.slice(0, 5).map(function (s, i) { return '<div class="mr' + (i === 1 ? ' on' : '') + '"><span class="fav" style="background:' + s[1] + '">' + s[2][0] + '</span>' + s[2] + '</div>'; }).join('') + '<div class="mr" style="margin-top:auto">' + svg('cog') + 'Settings</div></div><div class="mm2"><div class="mt"><span class="mr" style="padding:0 6px">' + svg('back') + '</span><span class="mr" style="padding:0 6px">' + svg('reload') + '</span><span class="ma">youtube.com/watch</span><span class="mr" style="padding:0 6px">' + svg('shield') + '</span></div><div class="mpg"><b>Settings, Appearance</b><span>Rounded corners and spacing change everything at once. <a href="#s12">A link</a></span><span style="display:flex;gap:10px;align-items:center"><span class="tg"></span>Sleep tabs after 30 min</span><span class="mb">Save</span></div></div></div>';
+}
+function dens(m, d) { var D = [[26, 1, 5], [30, 2, 8], [36, 4, 12]][d]; m.style.setProperty('--rh', D[0] + 'px'); m.style.setProperty('--gp', D[1] + 'px'); m.style.setProperty('--pd', D[2] + 'px'); }
+sec(12, 'Radius', 'Corner radius and density', 'One radius and one spacing scale drive the whole window. Note: Slint does not clip children to a rounded corner, so content must keep clear of the corners itself.');
+V({ n: 'Live sliders', b: 'REAL', bn: 'Theme tokens as properties: every row, field, page and button follows. Changes animate in 150 ms.', lx: 'pinch-density-zoom', f: 'Raycast and Arc appearance settings', w: 'wf',
+  h: '<div class="col" style="width:100%"><div class="ctl"><label>Radius <input type="range" min="0" max="16" value="8" class="r1"> <b class="rv">8 px</b></label><label>Density <input type="range" min="0" max="2" value="1" class="d1"> <b class="dv1">Cozy</b></label></div>' + miniUI() + '</div>',
+  i: function (sc) { var m = $('.mini', sc), r = $('.r1', sc), d = $('.d1', sc); r.oninput = function () { m.style.setProperty('--r', r.value + 'px'); $('.rv', sc).textContent = r.value + ' px'; }; d.oninput = function () { dens(m, +d.value); $('.dv1', sc).textContent = ['Compact', 'Cozy', 'Roomy'][d.value]; }; } });
+V({ n: 'Three presets', b: 'REAL', bn: 'Crisp (2 px, compact), Calm (8 px, cozy), Soft (14 px, roomy). One click, everything moves together.', f: 'Windows "compact mode", Discord density', w: 'wf',
+  h: '<div class="col" style="width:100%"><div class="ctl"><button type="button" class="btn" data-p="2,0">Crisp</button><button type="button" class="btn acc" data-p="8,1">Calm</button><button type="button" class="btn" data-p="14,2">Soft</button></div>' + miniUI() + '</div>',
+  i: function (sc) { var m = $('.mini', sc); $$('.btn', sc).forEach(function (b) { b.onclick = function () { $$('.btn', sc).forEach(function (x) { x.classList.remove('acc'); }); b.classList.add('acc'); var p = b.getAttribute('data-p').split(','); m.style.setProperty('--r', p[0] + 'px'); dens(m, +p[1]); }; }); },
+  p: function (sc) { var b = $$('.btn', sc); b.forEach(function (x, i) { later(sc, function () { x.click(); }, i * 700); }); later(sc, function () { b[1].click(); }, 2200); } });
+
+/* ================= 14.13 accent ================= */
+var ACC = [['Orange', '#fe8f34'], ['Amber', '#f5b83d'], ['Lime', '#9ad14b'], ['Green', '#3ecf8e'], ['Teal', '#2ec4b6'], ['Cyan', '#3fb6e8'], ['Blue', '#5b8cff'], ['Indigo', '#7c6cff'], ['Violet', '#b06cff'], ['Pink', '#ff5fa2'], ['Red', '#ff5d5d'], ['Sand', '#c8b89a']];
+function onAcc(hex) { var n = parseInt(hex.slice(1), 16), r = n >> 16, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1a1208' : '#ffffff'; }
+function setAcc(m, hex) { m.style.setProperty('--ac', hex); m.style.setProperty('--onac', onAcc(hex)); }
+function swatches() { return '<div class="ctl">' + ACC.map(function (a, i) { return '<button type="button" class="sw" title="' + a[0] + '" aria-label="' + a[0] + '" aria-pressed="' + (i ? 'false' : 'true') + '" data-c="' + a[1] + '" style="background:' + a[1] + '"></button>'; }).join('') + '</div>'; }
+function accInit(sc) { var m = $('.mini', sc); $$('.sw', sc).forEach(function (s) { s.onclick = function () { $$('.sw', sc).forEach(function (x) { x.setAttribute('aria-pressed', 'false'); }); s.setAttribute('aria-pressed', 'true'); setAcc(m, s.getAttribute('data-c')); }; }); }
+function accPlay(sc) { var s = $$('.sw', sc); s.forEach(function (x, i) { later(sc, function () { x.click(); }, i * 220); }); later(sc, function () { s[0].click(); }, s.length * 220 + 300); }
+sec(13, 'Accent', 'Accent colour picker', 'Twelve accents, applied live. Text on the accent turns dark or white by itself so it stays readable.');
+V({ n: 'Accent only on marks', b: 'REAL', bn: 'The front tab bar, the toggle, the button and links change. The grounds stay neutral. A Theme.accent property with a 150 ms colour animate.', f: 'Windows accent colour, macOS', w: 'wf',
+  h: '<div class="col" style="width:100%">' + swatches() + miniUI() + '</div>', i: accInit, p: accPlay });
+V({ n: 'Accent tints the grounds', b: 'REAL', bn: 'The sidebar and window take 5 to 7 % of the accent too. Every space feels like its own room.', f: 'Arc spaces, Zen workspaces', w: 'wf',
+  h: '<div class="col" style="width:100%">' + swatches() + miniUI('tint') + '</div>', i: accInit, p: accPlay });
+V({ n: 'Follow the site or Windows', b: 'REAL', bn: 'Left: the accent follows the front tab\'s icon colour (click a tab). Right: "Use Windows accent" reads the system colour once at start and on a change (Rust, cheap).', f: 'Vivaldi page tint, Material You', w: 'wf',
+  h: '<div class="col" style="width:100%"><div class="ctl"><label><input type="checkbox" class="fw"> Use Windows accent (pretend it is blue)</label></div>' + miniUI() + '</div>',
+  i: function (sc) {
+    var m = $('.mini', sc), rows = $$('.ms .mr', sc).slice(0, 5);
+    rows.forEach(function (r, i) { r.style.cursor = 'pointer'; r.onclick = function () { if ($('.fw', sc).checked) return; rows.forEach(function (x) { x.classList.remove('on'); }); r.classList.add('on'); setAcc(m, SITES[i][1]); }; });
+    $('.fw', sc).onchange = function () { if (this.checked) setAcc(m, '#4f8dff'); else rows[1].click(); };
+    rows[1].click();
+  },
+  p: function (sc) { var rows = $$('.ms .mr', sc).slice(0, 5); rows.forEach(function (r, i) { later(sc, function () { r.click(); }, i * 450); }); } });
+
+/* ================= 14.14 keycaps ================= */
+var CHORDS = [['Ctrl', 'L'], ['Ctrl', 'Shift', 'T'], ['Ctrl', 'Space']];
+function capsHTML() { return '<div class="col">' + CHORDS.map(function (c) { return '<span class="row" style="gap:4px">' + c.map(function (k) { return '<span class="kk" data-key="' + k + '">' + k + '</span>'; }).join('<span class="plus">+</span>') + '</span>'; }).join('') + '<span class="small">Press Ctrl, Shift, L, T or Space here, or click a cap</span></div>'; }
+function capsInit(sc) { $$('.kk', sc).forEach(function (k) { k.addEventListener('pointerdown', function () { k.classList.add('dn'); }); k.addEventListener('pointerup', function () { k.classList.remove('dn'); }); k.addEventListener('pointerleave', function () { k.classList.remove('dn'); }); }); }
+function capsPlay(sc) { var seq = ['Ctrl', 'Shift', 'T']; seq.forEach(function (k, i) { later(sc, function () { keyCaps(k, true); }, i * 160); }); later(sc, function () { seq.forEach(function (k) { keyCaps(k, false); }); }, 700); }
+function keyName(e) { if (e.key === 'Control') return 'Ctrl'; if (e.key === 'Shift') return 'Shift'; if (e.key === ' ') return 'Space'; if (e.key.length === 1) return e.key.toUpperCase(); return null; }
+function keyCaps(k, d) { $$('.kk[data-key="' + k + '"]').forEach(function (x) { x.classList.toggle('dn', d); }); }
+document.addEventListener('keydown', function (e) { var k = keyName(e); if (k && /^(Ctrl|Shift|Space|L|T)$/.test(k) && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { keyCaps(k, true); if (k === 'Space' && document.activeElement === document.body) e.preventDefault(); } });
+document.addEventListener('keyup', function (e) { var k = keyName(e); if (k) keyCaps(k, false); });
+window.addEventListener('blur', function () { $$('.kk.dn').forEach(function (x) { x.classList.remove('dn'); }); });
+sec(14, 'Keycaps', 'Key cap styles, with a press', 'Shortcut caps for menus, tooltips and Settings. Page 3 showed caps at rest; here they react to your real keys.');
+[
+  ['Flat', 'a', 'REAL', 'A faint fill and hairline. Pressed: accent wash.', 'GitHub, Linear'],
+  ['3D tactile', 'b', 'REAL', 'A 3 px bottom edge; pressed, it drops 2 px onto it (y and border width).', 'a mechanical keyboard'],
+  ['Glass', 'c', 'REAL', 'Translucent with a light top edge on a coloured ground. The mockup blurs; the app would tint only (no blur).', 'visionOS, iOS 26'],
+  ['Outline', 'd', 'REAL', 'Only a 1.5 px border; pressed, it turns accent.', 'Figma shortcuts panel'],
+  ['Glyph only', 'e', 'REAL', 'No box at all: the words and plus signs. Pressed: accent and bold.', 'macOS menus, Things']
+].forEach(function (s) { V({ n: s[0], b: s[2], bn: s[3], lx: 'keyboard-key-hint', f: s[4], c: 'K-' + s[1], h: capsHTML, i: capsInit, p: capsPlay }); });
+
+/* ================= 14.15 haptic nudges ================= */
+function hwin(body) { return '<div class="hwin"><div class="top">' + svg('back') + svg('fwd') + svg('reload') + '<span style="flex:1"></span>' + svg('close') + '</div><div class="pgv">' + body + '</div></div>'; }
+sec(15, 'Nudges', 'Haptic ideas: tiny screen nudges', 'A screen cannot buzz, but it can flinch. Small moves that say "no" or "careful" without a dialog. Use sparingly.');
+V({ n: 'Refusal shake', b: 'REAL', ok: 1, bn: 'Close on a pinned tab is refused: the row shakes 6 then 4 px, 400 ms (lexicon values, x only). The REAL fallback for the wiggle.', lx: 'error-shake', f: 'macOS wrong password',
+  h: '<div class="fl" style="max-width:210px"><div class="tabr front pin"><span class="fav" style="background:#5b8cff">M</span><span style="flex:1">Mail (pinned)</span><span class="x" style="cursor:pointer;display:grid">' + svg('close') + '</span></div><div class="tabr"><span class="fav" style="background:#8b949e">G</span>GitHub</div></div>',
+  i: function (sc) { $('.x', sc).onclick = function () { restart($('.pin', sc), 'shk'); }; }, p: function (sc) { restart($('.pin', sc), 'shk'); } });
+V({ n: 'Wall bump on Back', b: 'RUST', ok: 1, bn: 'Back with no history: the page leans 4 px and springs back (180 ms). Moving the WebView\'s bounds per frame, like the sidebar slide.', f: 'iOS rubber band at a list end',
+  h: hwin('No earlier page'), i: function (sc) { $('.top svg', sc).style.cursor = 'pointer'; $('.top svg', sc).onclick = function () { restart($('.pgv', sc), 'bump'); }; }, p: function (sc) { restart($('.pgv', sc), 'bump'); } });
+V({ n: 'Red hairline on a danger action', b: 'REAL', ok: 1, bn: 'Clear history: a red line sweeps along the top of the window once (400 ms). Says "this was big" with no dialog.', f: 'a game\'s damage flash, small',
+  h: hwin('<button type="button" class="btn">Clear history</button>'), i: function (sc) { $('.pgv .btn', sc).onclick = function () { restart($('.hwin', sc), 'flash'); }; }, p: function (sc) { restart($('.hwin', sc), 'flash'); } });
+V({ n: 'Window shudder', b: 'RUST', ok: 1, bn: 'Wrong master password or a blocked download: the whole window moves 2 px left and right (SetWindowPos from Rust, 220 ms). Strong; once per action only.', f: 'macOS login window',
+  h: hwin('Download blocked'), p: function (sc) { restart($('.hwin', sc), 'shud'); } });
+V({ n: 'Hold to confirm', b: 'REAL', ok: 1, bn: 'Close 12 tabs: hold the button 600 ms while it fills; let go early and nothing happens. Then a 1 px drop says done.', f: 'a game\'s hold-to-skip, Tesla',
+  h: '<span class="col"><span class="hold"><i></i><span>Hold to close 12 tabs</span></span><span class="small hs">not yet</span></span>',
+  i: function (sc) {
+    var h = $('.hold', sc), tm = 0;
+    function go() { h.classList.add('on'); $('.hs', sc).textContent = 'holding'; tm = later(sc, function () { $('.hs', sc).textContent = '12 tabs closed (Undo in 10 s)'; restart(h, 'bump'); h.classList.remove('on'); }, 600); }
+    function stop() { clearTimeout(tm); if (h.classList.contains('on')) $('.hs', sc).textContent = 'let go early, nothing closed'; h.classList.remove('on'); }
+    h.addEventListener('pointerdown', go); h.addEventListener('pointerup', stop); h.addEventListener('pointerleave', stop);
+  },
+  p: function (sc) { var h = $('.hold', sc); h.dispatchEvent(new Event('pointerdown')); } });
+
+/* ================= render ================= */
+(function render() {
+  var nav = $('#navin'), thm = $('.thm', nav), main = $('#main'), count = 0;
+  S.forEach(function (s) {
+    var a = document.createElement('a'); a.href = '#s' + s.n; a.innerHTML = '<b>14.' + s.n + '</b>' + s.short; nav.insertBefore(a, thm);
+    var el = document.createElement('section'); el.id = 's' + s.n;
+    el.innerHTML = '<h2><b>14.' + s.n + '</b>' + s.t + '</h2><p class="why">' + s.why + '</p><div class="grid"></div>';
+    var g = $('.grid', el);
+    main.appendChild(el);
+    s.v.forEach(function (v, k) {
+      var id = '14.' + s.n + String.fromCharCode(65 + k), c = document.createElement('div');
+      count++;
+      c.className = 'v ' + (v.w || '');
+      c.id = 'v' + id.replace(/\./g, '-');
+      c.innerHTML = '<div class="vh"><span class="num">' + id + '</span><span class="nm">' + v.n + '</span><span class="bdg ' + v.b + '">' + v.b + '</span>' + (v.ok ? '<span class="bdg OK">NEEDS OK: &gt;150 ms</span>' : '') + '</div><div class="sc ' + (v.c || '') + '"></div><div class="vf"><span class="bn">' + v.bn + '</span><span>' + (v.lx ? 'lexicon: <code>' + v.lx + '</code>' : 'own idea') + '</span><span>feels like: ' + v.f + '</span>' + (v.p ? '<button type="button" class="rp">Replay</button>' : '') + '</div>';
+      g.appendChild(c);
+      var sc = $('.sc', c);
+      try {
+        sc.innerHTML = typeof v.h === 'function' ? v.h() : (v.h || '');
+        if (v.i) v.i(sc, c);
+        if (v.p) $('.rp', c).onclick = function () { try { v.p(sc); } catch (e) { fail(sc, e); } };
+      } catch (e) { fail(sc, e); }
+    });
+  });
+  var cnt = document.createElement('p'); cnt.className = 'small'; cnt.textContent = count + ' variants on this page.'; $('header').appendChild(cnt);
+  function theme(light) {
+    document.body.classList.toggle('light', light);
+    $('#thD').setAttribute('aria-pressed', String(!light)); $('#thL').setAttribute('aria-pressed', String(light));
+    THEME.forEach(function (f) { try { f(); } catch (e) { if (window.console) console.error(e); } });
+  }
+  $('#thD').onclick = function () { theme(false); };
+  $('#thL').onclick = function () { theme(true); };
+})();
+</script>
+</body>
+</html>
