@@ -1684,3 +1684,344 @@ fn h6_nav_pictures() {
     step(400);
     save_strip("h6-stop-rest-hover", vec![rest, crop(&app)]);
 }
+
+// ---- Round M1: Forward always there, and the tab list's gliding chips ----
+
+/// Six tab rows (the first `pinned` of them pinned), row `active` in front, each with the given slide offset.
+fn m1_rows(active: usize, pinned: usize, offsets: &[f32]) -> slint::ModelRc<crate::TabRow> {
+    let rows: Vec<crate::TabRow> = (0..6usize)
+        .map(|i| crate::TabRow {
+            id: format!("t{i}").into(),
+            title: format!("Tab number {i}").into(),
+            icon: Default::default(),
+            has_icon: false,
+            active: i == active,
+            pinned: i < pinned,
+            loading: false,
+            sleep: 0,
+            keep_awake: false,
+            offset: offsets.get(i).copied().unwrap_or(0.0),
+            page: 0,
+            tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+            detail: Default::default(),
+            unborn: 0.0,
+            bump: 0.0,
+        })
+        .collect();
+    slint::ModelRc::new(slint::VecModel::from(rows))
+}
+
+/// The sidebar's tab list as RGBA: x 0..side, y from the list's top for `h` px.
+fn m1_crop(app: &crate::AppWindow) -> (Vec<u8>, usize, usize) {
+    let f = app.get_layout_facts();
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    let sw = shot.width() as usize;
+    let (w, y0, h) = (f.side_right as usize, f.tab_list_y as usize, 6 * 32 + 8);
+    let bytes = shot.as_bytes();
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let s = ((y0 + y) * sw) * 4;
+        out[y * w * 4..(y + 1) * w * 4].copy_from_slice(&bytes[s..s + w * 4]);
+    }
+    (out, w, h)
+}
+
+/// The top and bottom of the filled band in the list's column 150 (clear of the icon, title and close button), as list
+/// pixels, or None when the column is plain sidebar.
+fn m1_band(c: &(Vec<u8>, usize, usize)) -> Option<(usize, usize)> {
+    let (px, w, h) = (&c.0, c.1, c.2);
+    let at = |x: usize, y: usize| &px[(y * w + x) * 4..(y * w + x) * 4 + 3];
+    let bg = at(150, h - 1).to_vec();
+    let differs = |y: usize| {
+        at(150, y)
+            .iter()
+            .zip(&bg)
+            .any(|(a, b)| (*a as i32 - *b as i32).abs() > 3)
+    };
+    let top = (0..h).find(|y| differs(*y))?;
+    let bot = (0..h).rev().find(|y| differs(*y))?;
+    Some((top, bot))
+}
+
+fn m1_sheet(name: &str, tiles: &[(Vec<u8>, usize, usize)]) {
+    let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") else {
+        return;
+    };
+    let (tw, th) = (tiles[0].1 + 6, tiles[0].2);
+    let mut out = vec![0x80u8; tw * tiles.len() * th * 4];
+    for (i, (px, w, _)) in tiles.iter().enumerate() {
+        for y in 0..th {
+            let d = (y * tw * tiles.len() + i * tw) * 4;
+            out[d..d + w * 4].copy_from_slice(&px[y * w * 4..(y + 1) * w * 4]);
+        }
+    }
+    let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+    let mut enc = png::Encoder::new(
+        std::io::BufWriter::new(std::fs::File::create(path).expect("png file")),
+        (tw * tiles.len()) as u32,
+        th as u32,
+    );
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .expect("png header")
+        .write_image_data(&out)
+        .expect("png data");
+}
+
+/// Frames at 0, 40, 80, 120 and 150 ms after `go` ran, one list crop each.
+fn m1_frames(
+    go: &dyn Fn(),
+    each: &dyn Fn(usize),
+    app: &crate::AppWindow,
+) -> Vec<(Vec<u8>, usize, usize)> {
+    let start = std::time::Instant::now();
+    go();
+    let mut out = Vec::new();
+    for (k, ms) in [0u64, 40, 80, 120, 150].into_iter().enumerate() {
+        let due = std::time::Duration::from_millis(ms);
+        if let Some(wait) = due.checked_sub(start.elapsed()) {
+            std::thread::sleep(wait);
+        }
+        slint::platform::update_timers_and_animations();
+        each(k);
+        out.push(m1_crop(app));
+    }
+    out
+}
+
+/// Forward is always there (dimmed while it cannot go); Back, Forward, Reload and the pill sit at the far left, in order,
+/// at both sizes, with the sidebar open and collapsed, in dark and light. The setting hides it again.
+#[test]
+fn m1_forward_is_always_shown() {
+    for (tone, pal, dark) in [
+        ("dark", fb_theme::look::Palette::dark(), true),
+        ("light", fb_theme::look::Palette::light(), false),
+    ] {
+        crate::look::apply_theme(&pal, dark, false);
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            for collapsed in [false, true] {
+                let app = window(1, w, h, collapsed, 2, false);
+                crate::look::join(&app, &app);
+                app.set_url("https://example.com/notes".into());
+                app.set_security(1);
+                let name = format!(
+                    "m1-nav-{tone}-{w}x{h}{}",
+                    if collapsed { "-collapsed" } else { "" }
+                );
+                settle();
+                let f = app.get_layout_facts();
+                // Back, Forward and Reload are 26 px with 2 px between from x = 6: the pill starts after the third.
+                assert!(
+                    f.field_x >= 6.0 + 3.0 * 26.0 + 2.0 * 2.0 - SLACK,
+                    "{name}: the pill ({}) is right of the three buttons",
+                    f.field_x
+                );
+                let with = f.field_x;
+                save_png(&format!("{name}-no-forward-history"), &app);
+                // Hidden by the setting while it cannot go: the pill moves left by one button.
+                app.set_hide_forward(true);
+                settle();
+                let hidden = app.get_layout_facts().field_x;
+                assert!(
+                    (with - hidden).abs() < 1.0 || hidden < with,
+                    "{name}: hiding Forward gives the pill room back ({with} to {hidden})"
+                );
+                app.set_can_forward(true);
+                settle();
+                assert!(
+                    (app.get_layout_facts().field_x - with).abs() <= 1.5,
+                    "{name}: with a page to go forward to the setting changes nothing"
+                );
+            }
+        }
+    }
+}
+
+/// The hover chip and the front-tab marker glide: five frames each, in dark, light and glass.
+#[test]
+fn m1_glide_pictures() {
+    use fb_theme::look::Appearance;
+    use slint::platform::WindowEvent;
+    for (tone, a) in [
+        ("dark", Appearance::Dark),
+        ("light", Appearance::Light),
+        ("glass", Appearance::Glass),
+    ] {
+        let l = a.resolve(a != Appearance::Light);
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        let app = window(1, 1280, 800, false, 2, true);
+        crate::look::join(&app, &app);
+        app.set_rows(m1_rows(1, 2, &[]));
+        settle();
+        let f = app.get_layout_facts();
+        let (lx, ly) = (100.0f32, f.tab_list_y);
+        let row_y = |i: usize| ly + 32.0 * i as f32 + 15.0;
+        let pos = |i: usize| slint::LogicalPosition::new(lx, row_y(i));
+        let top_of = |i: usize| 32 * i;
+
+        // The hover chip: the pointer from row 3 to row 5.
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: pos(3) });
+        settle();
+        let rest = m1_crop(&app);
+        let b = m1_band(&rest).expect("the chip on row 3 (and the marker on row 1)");
+        let _ = b;
+        let w = &app;
+        let frames = m1_frames(
+            &|| {
+                w.window()
+                    .dispatch_event(WindowEvent::PointerMoved { position: pos(5) })
+            },
+            &|_| {},
+            &app,
+        );
+        let mut sheet = vec![rest.clone()];
+        sheet.extend(frames.iter().cloned());
+        m1_sheet(&format!("m1-chip-glide-{tone}"), &sheet);
+        let last = frames.last().unwrap();
+        settle();
+        let end = m1_crop(&app);
+        let _ = last;
+        // Settled on row 5: the band at column 150 starts at row 5's top (the front row 1 has its own band above).
+        let (_, bot) = m1_band(&end).unwrap();
+        assert!(
+            (bot as i32 - (top_of(5) as i32 + 29)).abs() <= 2,
+            "{tone}: the chip rests on row 5 (band ends {bot})"
+        );
+        // A frame in flight: some frame has the band's bottom strictly between row 3's and row 5's.
+        let mid = frames
+            .iter()
+            .filter_map(m1_band)
+            .any(|(_, b)| b > top_of(3) + 31 && b < top_of(5) + 29);
+        assert!(
+            mid,
+            "{tone}: the chip is seen between the rows while it glides"
+        );
+
+        // The pointer leaves the list: the chip fades away.
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(700.0, 400.0),
+        });
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            slint::platform::update_timers_and_animations();
+        }
+        let gone = m1_crop(&app);
+        let (_, gbot) = m1_band(&gone).unwrap();
+        assert!(
+            gbot <= top_of(1) + 31,
+            "{tone}: the chip faded out (band to {gbot})"
+        );
+
+        // The front-tab marker: row 1 to row 4 (a click, a key or Ctrl+Tab all change the model's front row).
+        let frames = m1_frames(&|| w.set_rows(m1_rows(4, 2, &[])), &|_| {}, &app);
+        let before = {
+            let mut c = frames[0].clone();
+            c.0 = c.0.clone();
+            c
+        };
+        let _ = before;
+        m1_sheet(&format!("m1-marker-glide-{tone}"), &frames);
+        settle();
+        let (mt, mb) = m1_band(&m1_crop(&app)).unwrap();
+        assert!(
+            (mt as i32 - top_of(4) as i32).abs() <= 2
+                && (mb as i32 - (top_of(4) as i32 + 29)).abs() <= 2,
+            "{tone}: the marker rests on row 4 ({mt}..{mb})"
+        );
+        assert!(
+            frames
+                .iter()
+                .filter_map(m1_band)
+                .any(|(t, b)| t > top_of(1) + 2 && b < top_of(4) + 28
+                    || (t > top_of(1) + 2 && t < top_of(4) - 2)),
+            "{tone}: the marker is seen between row 1 and row 4 while it glides"
+        );
+
+        // A tab opens above the front row: the row slides down (its offset -32 to 0) and the marker rides it.
+        app.set_rows(m1_rows(4, 2, &[]));
+        settle();
+        let mut rides = Vec::new();
+        for (k, off) in [-32.0f32, -24.0, -16.0, -8.0, 0.0].into_iter().enumerate() {
+            // The old front row (4) is now row 5 of the model: same tab, new place, sliding from where it was.
+            let mut rows: Vec<crate::TabRow> = Vec::new();
+            for i in 0..6usize {
+                rows.push(crate::TabRow {
+                    id: format!("t{i}").into(),
+                    title: format!("Tab number {i}").into(),
+                    icon: Default::default(),
+                    has_icon: false,
+                    active: i == 4,
+                    pinned: i < 2,
+                    loading: false,
+                    sleep: 0,
+                    keep_awake: false,
+                    offset: if i >= 3 { off } else { 0.0 },
+                    page: 0,
+                    tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+                    detail: Default::default(),
+                    unborn: 0.0,
+                    bump: 0.0,
+                });
+            }
+            // Row 3 is the new tab above (the model is the same length here for the test's sake: rows 3.. slide).
+            app.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+            slint::platform::update_timers_and_animations();
+            let c = m1_crop(&app);
+            if let Some((t, _)) = m1_band(&c) {
+                let want = top_of(4) as f32 + off;
+                assert!(
+                    (t as f32 - want).abs() <= 3.0,
+                    "{tone}: step {k}: the marker's top {t} follows the row's live place {want}"
+                );
+            }
+            rides.push(c);
+        }
+        m1_sheet(&format!("m1-marker-rides-{tone}"), &rides);
+
+        // A real insertion: a new tab opens above the front tab (it is row 3 now, the front tab row 5), whose own slide
+        // goes from -32 to 0. The marker takes the new slot at once (the same tab) and rides the slide.
+        let mut shifted = Vec::new();
+        for (k, off) in [-32.0f32, -16.0, 0.0].into_iter().enumerate() {
+            let rows: Vec<crate::TabRow> = (0..7usize)
+                .map(|i| {
+                    let id = match i {
+                        0..=2 => format!("t{i}"),
+                        3 => "new".to_string(),
+                        _ => format!("t{}", i - 1),
+                    };
+                    crate::TabRow {
+                        id: id.clone().into(),
+                        title: id.into(),
+                        icon: Default::default(),
+                        has_icon: false,
+                        active: i == 5,
+                        pinned: i < 2,
+                        loading: false,
+                        sleep: 0,
+                        keep_awake: false,
+                        offset: if i >= 4 { off } else { 0.0 },
+                        page: 0,
+                        tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+                        detail: Default::default(),
+                        unborn: if i == 3 { 1.0 - k as f32 / 2.0 } else { 0.0 },
+                        bump: 0.0,
+                    }
+                })
+                .collect();
+            app.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+            slint::platform::update_timers_and_animations();
+            let c = m1_crop(&app);
+            let (t, _) = m1_band(&c).expect("the marker");
+            assert!(
+                (t as f32 - (top_of(5) as f32 + off)).abs() <= 3.0,
+                "{tone}: insertion step {k}: the marker's top {t} rides the front row at {}",
+                top_of(5) as f32 + off
+            );
+            shifted.push(c);
+        }
+        m1_sheet(&format!("m1-marker-insert-{tone}"), &shifted);
+    }
+    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+}

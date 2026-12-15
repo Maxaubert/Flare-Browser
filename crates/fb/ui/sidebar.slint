@@ -413,13 +413,25 @@ component SideRow inherits Rectangle {
     callback tab-menu(length, length);
     callback tip(string, length, length, length, length);
     // This row is the front tab (its place in the list), said when that changes: the list's marker follows it (4.2C).
-    callback activated(int);
+    callback activated(int, string);
+    // The list's one hover chip (4.1C) follows these: the pointer came on or left this row (its place and id), how far
+    // the pointer is from the row's middle (-1 to 1, the light leans toward it), and whether the row is pressed.
+    callback hovered(int, string, bool);
+    callback lean(float);
+    callback held(bool);
 
     property <bool> left-held: false;
     property <bool> hov: ta.has-hover || close-btn.over;
     property <int> act-idx: root.tab.active ? root.index : -1;
-    changed act-idx => { if (root.act-idx >= 0) { root.activated(root.act-idx); } }
-    init => { if (root.act-idx >= 0) { root.activated(root.act-idx); } }
+    changed act-idx => { if (root.act-idx >= 0) { root.activated(root.act-idx, root.tab.id); } }
+    init => { if (root.act-idx >= 0) { root.activated(root.act-idx, root.tab.id); } }
+    // The chip is told again when this row's place or tab changes under a still pointer (a tab opened above it).
+    property <string> tab-id: root.tab.id;
+    property <bool> down: ta.pressed;
+    changed hov => { if (root.index >= 0 && !root.inert) { root.hovered(root.index, root.tab.id, root.hov); } }
+    changed index => { if (root.hov && root.index >= 0 && !root.inert) { root.hovered(root.index, root.tab.id, true); } }
+    changed tab-id => { if (root.hov && root.index >= 0 && !root.inert) { root.hovered(root.index, root.tab.id, true); } }
+    changed down => { if (root.index >= 0 && !root.inert) { root.held(root.down); } }
     height: 30px;
 
     card := Rectangle {
@@ -433,16 +445,6 @@ component SideRow inherits Rectangle {
         // The front tab's fill is the list's sliding marker (4.2C); a carried row draws its own while it moves.
         background: root.tab.active && root.carrying ? (root.tinted ? root.tab.tint.with-alpha(0.2) : Theme.text.with-alpha(0.09)) : transparent;
         clip: true;
-        // 4.1C: the hover light leans 2 to 3 px toward the pointer and deepens from 7 % to 17 % on a press.
-        Rectangle {
-            x: -3px + (ta.has-hover ? max(-1.0, min(1.0, (ta.mouse-x - parent.width / 2) / max(1px, parent.width / 2))) * 2.5px : 0px);
-            width: parent.width + 6px;
-            height: parent.height;
-            background: !root.carrying && ta.pressed ? Theme.wash-2e : (root.hov && !root.carrying && !root.tab.active) ? Theme.wash-12 : transparent;
-            animate x { duration: Motion.d(60ms); easing: ease-out; }
-            animate background { duration: Motion.d(90ms); easing: ease-out; }
-        }
-
         ta := TouchArea {
             enabled: !root.inert;
             mouse-cursor: root.carrying ? MouseCursor.grabbing : MouseCursor.default;
@@ -467,6 +469,9 @@ component SideRow inherits Rectangle {
                 }
             }
             moved => {
+                if (root.index >= 0 && !root.inert) {
+                    root.lean(max(-1.0, min(1.0, (self.mouse-x - parent.width / 2) / max(1px, parent.width / 2))));
+                }
                 if (root.left-held) {
                     root.drag-moved(self.mouse-y + card.absolute-position.y);
                 }
@@ -586,10 +591,55 @@ export component Sidebar inherits Rectangle {
     property <bool> mark-down: true;
     property <length> mark-top: 0px;
     property <length> mark-bot: 30px;
+    // The row the marker is on (its id), and whether the last move was the same row changing its place in the list (a tab
+    // opened or closed above it): then the marker takes the new place at once and rides the row's own slide.
+    property <string> mark-id;
+    property <bool> mark-snap: false;
+    // The marker is placed from live row geometry: the slot's top (glided) plus the row's own offset, which the tab
+    // open and close motion slides.
+    property <bool> mark-ok: root.mark-i >= 0 && root.mark-i < root.rows.length;
+    property <length> mark-off: root.mark-ok ? root.rows[root.mark-i].offset : 0px;
+    property <float> mark-born: root.mark-ok ? 1.0 - root.rows[root.mark-i].unborn : 1.0;
+    // The hover chip (4.1C, magnetic glide with lean): one shape that glides from the row the pointer was on to the one
+    // it is on, in the list's own coordinates (so a scroll moves it with the rows, never off them).
+    property <int> hov-i: -1;
+    property <string> hov-id;
+    property <bool> hov-on: false;
+    property <bool> hov-snap: true;
+    property <bool> hov-down: false;
+    property <float> hov-lean: 0.0;
+    property <length> hov-top: 0px;
+    property <bool> hov-ok: root.hov-i >= 0 && root.hov-i < root.rows.length;
+    property <length> hov-off: root.hov-ok ? root.rows[root.hov-i].offset : 0px;
+    property <bool> hov-front: root.hov-ok && root.rows[root.hov-i].active;
+    animate hov-top { duration: root.hov-snap ? 0ms : Motion.d(120ms); easing: ease-out; }
+    function hover-at(i: int, id: string, on: bool) {
+        if (on) {
+            leave.running = false;
+            root.hov-snap = !root.hov-on || id == root.hov-id;
+            root.hov-top = i * 32px;
+            root.hov-i = i;
+            root.hov-id = id;
+            root.hov-on = true;
+        } else if (id == root.hov-id) {
+            leave.running = true;
+        }
+    }
+    // The 2 px between rows is not a leave: the chip waits a moment before it fades.
+    leave := Timer {
+        interval: 70ms;
+        running: false;
+        triggered => {
+            root.hov-on = false;
+            self.running = false;
+        }
+    }
     // The first place it is set (at start) jumps there with no slide.
-    animate mark-top { duration: root.mark-i < 0 ? 0ms : Motion.d(root.mark-down ? 150ms : 90ms); easing: ease-out; }
-    animate mark-bot { duration: root.mark-i < 0 ? 0ms : Motion.d(root.mark-down ? 90ms : 150ms); easing: ease-out; }
-    function mark-to(n: int) {
+    animate mark-top { duration: root.mark-i < 0 || root.mark-snap ? 0ms : Motion.d(root.mark-down ? 150ms : 90ms); easing: ease-out; }
+    animate mark-bot { duration: root.mark-i < 0 || root.mark-snap ? 0ms : Motion.d(root.mark-down ? 90ms : 150ms); easing: ease-out; }
+    function mark-to(n: int, id: string) {
+        root.mark-snap = id == root.mark-id;
+        root.mark-id = id;
         root.mark-down = n >= root.mark-i;
         root.mark-top = n * 32px;
         root.mark-bot = n * 32px + 30px;
@@ -634,18 +684,36 @@ export component Sidebar inherits Rectangle {
                 marker := Rectangle {
                     x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
                     width: root.collapsed ? 32px : parent.width - 12px;
-                    y: root.mark-top;
+                    y: root.mark-top + root.mark-off;
                     height: max(0px, root.mark-bot - root.mark-top);
+                    opacity: root.mark-born;
                     border-radius: Theme.radius-row;
                     background: root.tinted && root.mark-i >= 0 && root.mark-i < root.rows.length
                         ? root.rows[root.mark-i].tint.with-alpha(0.2) : Theme.text.with-alpha(0.09);
                     animate background { duration: Motion.d(150ms); easing: ease-out; }
                     visible: root.mark-i >= 0 && !root.carrying;
                 }
+                chip := Rectangle {
+                    // The light leans 2 to 3 px toward the pointer (the chip itself moves a little) and deepens on a press.
+                    x: (root.collapsed ? (parent.width - 32px) / 2 : 6px) + root.hov-lean * 2.5px;
+                    width: root.collapsed ? 32px : parent.width - 12px;
+                    y: root.hov-top + root.hov-off;
+                    height: 30px;
+                    border-radius: Theme.radius-row;
+                    background: root.hov-down ? Theme.wash-2e : Theme.wash-12;
+                    opacity: root.hov-on && !root.carrying && !root.hov-front ? 1.0 : 0.0;
+                    animate opacity { duration: Motion.d(90ms); easing: ease-out; }
+                    animate x { duration: Motion.d(60ms); easing: ease-out; }
+                    animate background { duration: Motion.d(90ms); easing: ease-out; }
+                    visible: self.opacity > 0.01;
+                }
                 for row[i] in root.rows: SideRow {
                     y: i * 32px;
                     width: parent.width;
-                    activated(n) => { root.mark-to(n); }
+                    activated(n, id) => { root.mark-to(n, id); }
+                    hovered(n, id, on) => { root.hover-at(n, id, on); }
+                    lean(v) => { root.hov-lean = v; }
+                    held(d) => { root.hov-down = d; }
                     tab: row;
                     index: i;
                     collapsed: root.collapsed;

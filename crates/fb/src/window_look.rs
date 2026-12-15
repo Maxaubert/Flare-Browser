@@ -21,6 +21,15 @@ use crate::{AppWindow, Ctl, settings_writer};
 
 /// The `settings.json` key.
 pub const SETTINGS_KEY: &str = "window_look";
+/// "Hide Forward when it cannot go" (default off: Forward is always there, dimmed).
+pub const HIDE_FORWARD_KEY: &str = "hide_forward";
+
+pub fn read_hide_forward(file: &Path) -> bool {
+    crate::settings_file::read(file)
+        .get(HIDE_FORWARD_KEY)
+        .as_bool()
+        .unwrap_or(false)
+}
 
 pub fn from_json(v: &Value) -> WindowLook {
     v.as_str()
@@ -39,6 +48,8 @@ pub fn save(file: &Path, l: WindowLook) -> Result<(), String> {
 /// The choice, the file and what the engine was last told.
 pub struct WindowLookUi {
     pub look: WindowLook,
+    /// Hide Forward while it cannot go.
+    pub hide_forward: bool,
     settings_file: PathBuf,
     /// The page corners' radius the engine has (device pixels).
     corners_sent: f64,
@@ -51,6 +62,7 @@ impl WindowLookUi {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
         Self {
             look: read(&settings_file),
+            hide_forward: read_hide_forward(&settings_file),
             settings_file,
             corners_sent: 0.0,
             note: None,
@@ -80,10 +92,28 @@ impl Ctl {
         self.sync();
     }
 
+    /// The settings page's "Hide Forward when it cannot go" switch: flipped, in force at once and saved.
+    pub(crate) fn toggle_hide_forward(&mut self) {
+        let on = !self.window_look.hide_forward;
+        self.window_look.hide_forward = on;
+        self.window_look.note = None;
+        let file = self.window_look.settings_file.clone();
+        settings_writer::later(
+            "the Forward setting",
+            move || crate::settings_file::update(&file, HIDE_FORWARD_KEY, json!(on)),
+            |c, e| {
+                c.window_look.note = Some(format!("Not saved: {e}"));
+                c.sync();
+            },
+        );
+        self.sync();
+    }
+
     /// Shows the choice: the window's arrangement, and the page view's corners for the window's scale.
     pub(crate) fn show_window_look(&mut self, app: &AppWindow) {
         let l = self.window_look.look;
         app.set_window_look(l.index());
+        app.set_hide_forward(self.window_look.hide_forward);
         app.set_window_look_note(self.window_look.note.clone().unwrap_or_default().into());
         let radius = (l.card_radius() * f64::from(app.window().scale_factor())).round();
         if (radius - self.window_look.corners_sent).abs() > f64::EPSILON {
@@ -108,6 +138,15 @@ mod tests {
             assert_eq!(read(&file), l);
         }
         assert_eq!(crate::settings_file::read(&file).get("other"), json!(1));
+    }
+
+    #[test]
+    fn forward_stays_unless_the_setting_hides_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        assert!(!read_hide_forward(&file));
+        crate::settings_file::update(&file, HIDE_FORWARD_KEY, json!(true)).unwrap();
+        assert!(read_hide_forward(&file));
     }
 
     #[test]
