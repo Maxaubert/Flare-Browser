@@ -213,9 +213,14 @@ component SideRow inherits Rectangle {
     callback closed();
     callback tab-menu(length, length);
     callback tip(string, length, length, length, length);
+    // This row is the front tab (its place in the list), said when that changes: the list's marker follows it (4.2C).
+    callback activated(int);
 
     property <bool> left-held: false;
     property <bool> hov: ta.has-hover || close-btn.over;
+    property <int> act-idx: root.tab.active ? root.index : -1;
+    changed act-idx => { if (root.act-idx >= 0) { root.activated(root.act-idx); } }
+    init => { if (root.act-idx >= 0) { root.activated(root.act-idx); } }
     height: 30px;
 
     card := Rectangle {
@@ -224,9 +229,18 @@ component SideRow inherits Rectangle {
         width: root.collapsed ? 32px : parent.width - 12px;
         height: 30px;
         border-radius: Theme.radius-row;
-        background: root.tab.active ? Theme.text.with-alpha(0.09)
-            : (root.hov && !root.carrying ? Theme.text.with-alpha(0.045) : transparent);
-        animate background { duration: Motion.d(90ms); }
+        // The front tab's fill is the list's sliding marker (4.2C); a carried row draws its own while it moves.
+        background: root.tab.active && root.carrying ? Theme.text.with-alpha(0.09) : transparent;
+        clip: true;
+        // 4.1C: the hover light leans 2 to 3 px toward the pointer and deepens from 7 % to 17 % on a press.
+        Rectangle {
+            x: -3px + (ta.has-hover ? max(-1.0, min(1.0, (ta.mouse-x - parent.width / 2) / max(1px, parent.width / 2))) * 2.5px : 0px);
+            width: parent.width + 6px;
+            height: parent.height;
+            background: !root.carrying && ta.pressed ? Theme.wash-2e : (root.hov && !root.carrying && !root.tab.active) ? Theme.wash-12 : transparent;
+            animate x { duration: Motion.d(60ms); easing: ease-out; }
+            animate background { duration: Motion.d(90ms); easing: ease-out; }
+        }
 
         ta := TouchArea {
             mouse-cursor: root.carrying ? MouseCursor.grabbing : MouseCursor.default;
@@ -424,6 +438,21 @@ export component Sidebar inherits Rectangle {
     // height. The bookmarks take at most 240 px, and at most 40 % of what they share with the tab list (two rows at
     // least), so a short window keeps its tab list (audit 2026-12-06, 41).
     property <length> shared-h: max(0px, body.height - (root.collapsed ? 0px : 30px));
+    // The front tab's marker (4.2C): the row it is on, its top and bottom edges (each with its own duration, so the
+    // edge that leads moves first), and which way it last moved.
+    property <int> mark-i: -1;
+    property <bool> mark-down: true;
+    property <length> mark-top: 0px;
+    property <length> mark-bot: 30px;
+    // The first place it is set (at start) jumps there with no slide.
+    animate mark-top { duration: root.mark-i < 0 ? 0ms : Motion.d(root.mark-down ? 150ms : 90ms); easing: ease-out; }
+    animate mark-bot { duration: root.mark-i < 0 ? 0ms : Motion.d(root.mark-down ? 90ms : 150ms); easing: ease-out; }
+    function mark-to(n: int) {
+        root.mark-down = n >= root.mark-i;
+        root.mark-top = n * 32px;
+        root.mark-bot = n * 32px + 30px;
+        root.mark-i = n;
+    }
     property <length> bm-h: root.collapsed ? 0px
         : root.bookmarks.length == 0 ? 34px
         : min(root.bookmarks.length * 28px + 6px, min(240px, max(62px, root.shared-h * 0.4)));
@@ -461,9 +490,21 @@ export component Sidebar inherits Rectangle {
                 height: max(0px, root.shared-h - root.bm-h);
                 content-height: max(self.height, root.rows.length * 32px + 32px + 4px);
                 interactive: !root.carrying;
+                // 4.2C, the front tab's marker: it slides to the new front row, its leading edge in 90 ms and its
+                // tail in 150 ms (the mockup's 160 and 260 ms, capped), so it stretches on the way.
+                marker := Rectangle {
+                    x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
+                    width: root.collapsed ? 32px : parent.width - 12px;
+                    y: root.mark-top;
+                    height: max(0px, root.mark-bot - root.mark-top);
+                    border-radius: Theme.radius-row;
+                    background: Theme.text.with-alpha(0.09);
+                    visible: root.mark-i >= 0 && !root.carrying;
+                }
                 for row[i] in root.rows: SideRow {
                     y: i * 32px;
                     width: parent.width;
+                    activated(n) => { root.mark-to(n); }
                     tab: row;
                     index: i;
                     collapsed: root.collapsed;

@@ -18,7 +18,10 @@ export component SwitchRow inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
     in property <bool> divider;
+    // A search match (settings 6.4A): a faint accent tint.
+    in property <bool> tinted;
     callback toggled();
+    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
     if root.divider: Rectangle {
         x: 16px;
         y: 0px;
@@ -86,6 +89,10 @@ export component ShieldPage inherits Rectangle {
     // The page comes in with a short fade over the page's still.
     opacity: self.visible ? 1 : 0;
     animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    // 4.10C: the blocked count runs up to its value (150 ms at most, where the mockup's takes 600 ms).
+    property <float> shown: root.count;
+    animate shown { duration: Motion.d(150ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <int> shown-n: Math.round(root.shown);
 
     // Escape closes the page.
     keys := FocusScope {
@@ -133,7 +140,7 @@ export component ShieldPage inherits Rectangle {
                     : root.site == "" ? "Nothing to block on this page."
                     : !root.site-on ? "Blocking is off for " + root.site + "."
                     : root.count == 1 ? "1 request blocked on this page."
-                    : root.count + " requests blocked on this page.";
+                    : root.shown-n + " requests blocked on this page.";
                 glyph: Glyphs.shield;
                 close => { root.close(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }

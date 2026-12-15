@@ -48,6 +48,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
   `shell.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
 - Theme (look P2): `fb-theme/src/look.rs` has `Palette::dark/light` and `Appearance` (Light, Dark, System, Glass; glass draws dark until P7); `theme_glue.rs` saves it as `appearance` in `settings.json`, follows Windows (`ThemeChanged`) and calls `look::apply_theme` (all windows, DWM frames, a 150 ms cross-fade stepped in Rust) and `WebBackend::set_page_look`. Tooltips stay dark (`tip-*` tokens).
+- Look P3 (2026-12-15): the new controls are in `ui/controls.slint` (toggle, button face, slider, segmented, floating-label field), the settings accordion in `ui/accordion.slint`, its search match in `settings_find.rs`; `look_demo.rs` draws them headless (`FB_LOOK_SHOT_DIR` keeps PNGs).
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size

@@ -236,6 +236,9 @@ export component ExtensionsPage inherits Rectangle {
                                 horizontal-stretch: 1;
                                 spacing: 3px;
                                 alignment: center;
+                                // 6.8A: an extension that is off dims to 55 % (150 ms).
+                                opacity: row.enabled ? 1 : 0.55;
+                                animate opacity { duration: Motion.d(150ms); easing: ease-out; }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     Text {

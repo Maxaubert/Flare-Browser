@@ -10,6 +10,23 @@ import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
 import { PageHead, Section, Ink, PageColumn, Icon, TextButton, Field } from "page.slint";
 import { SwitchRow } from "shield.slint";
+import { Segmented, FloatField } from "controls.slint";
+import { Accordion } from "accordion.slint";
+
+// The settings search (pick 6.4A): whether every word of the query is in a text (a case-blind substring match). Rust
+// answers it (`settings_find.rs`): Slint's strings have no "contains".
+export global SettingsFind {
+    pure callback hit(string, string) -> bool;
+}
+
+// What each searchable row answers to, besides its title: the words a person may type.
+export global SettingsKeys {
+    out property <string> theme: "theme appearance light dark system glass look colour";
+    out property <string> ai-actions: "let ai act in tabs browse click type fill forms";
+    out property <string> ai-glow: "show when ai works in a page glow pointer";
+    out property <string> bg-search: "search bar background centered address ctrl+l dim blur";
+    out property <string> bg-quick: "quick message bar background dim blur";
+}
 
 // The sections, in the list's order: 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking.
 export global SettingsSections {
@@ -254,20 +271,20 @@ component ChoiceRow inherits Rectangle {
     in property <bool> line-error;
     in property <bool> divider;
     in property <int> chosen;
+    // A search match (6.4A): a faint accent tint.
+    in property <bool> tinted;
     callback picked(int);
+    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
     StackRow {
         title: root.title;
         line: root.line;
         line-error: root.line-error;
         divider: root.divider;
-        HorizontalLayout {
-            spacing: 4px;
-            for label[i] in root.labels: Choice {
-                horizontal-stretch: 1;
-                label: label;
-                on: root.chosen == i;
-                clicked => { root.picked(i); }
-            }
+        // Pick 3.4D: one pill with a marker that slides to the chosen label.
+        Segmented {
+            labels: root.labels;
+            chosen: root.chosen;
+            picked(i) => { root.picked(i); }
         }
     }
 }
@@ -382,6 +399,16 @@ export component SettingsPage inherits Rectangle {
     out property <length> check-y: tool-list.absolute-position.y + (ToolbarRows.row-h - ToolbarRows.box) / 2;
     out property <length> check-w: root.section == 2 ? ToolbarRows.box : 0px;
     out property <length> row-step: ToolbarRows.row-h;
+    // The settings search (6.4A) and what it keeps: a row shows when it matches, a group when one of its rows does.
+    in-out property <string> query;
+    pure function shows-row(keys: string) -> bool {
+        return root.query == "" || SettingsFind.hit(keys, root.query);
+    }
+    pure function shows-group(keys: [string]) -> bool {
+        return root.query == "" || SettingsFind.hit(keys[0], root.query) || SettingsFind.hit(keys[1], root.query);
+    }
+    property <bool> any-match: root.shows-row(SettingsKeys.theme) || root.shows-row(SettingsKeys.ai-actions)
+        || root.shows-row(SettingsKeys.ai-glow) || root.shows-row(SettingsKeys.bg-search) || root.shows-row(SettingsKeys.bg-quick);
     // Change (true: wait for keys) or Cancel (false).
     callback key-record(bool);
     callback key-reset();
@@ -422,7 +449,8 @@ export component SettingsPage inherits Rectangle {
         }
     }
     public function focus-page() { keys.focus(); }
-    out property <bool> page-has-focus: keys.has-focus || command.focused;
+    out property <bool> page-has-focus: keys.has-focus || command.focused || root.find-focused;
+    property <bool> find-focused;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
     // The terminal key's Change button and the first choice's box (window coordinates), for the e2e's clicks.
@@ -458,87 +486,131 @@ export component SettingsPage inherits Rectangle {
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
             if root.section == 0: VerticalLayout {
+                // Pick 6.1C (the search first) and 6.4A (rows hide as you type, a match is tinted, and an empty search
+                // says so). The tiles of 6.1C are not built: the list at the left already is the way in.
                 VerticalLayout {
-                    padding-top: 24px;
-                    padding-bottom: 10px;
-                    Section { text: "Appearance"; }
-                }
-                Rectangle {
-                    background: Ink.surface;
-                    border-radius: 10px;
-                    border-width: Px.hair();
-                    border-color: Theme.divider;
-                    VerticalLayout {
-                        ChoiceRow {
-                            labels: SettingsSections.appearance-labels;
-                            title: "Theme";
-                            line: root.appearance-note != "" ? root.appearance-note
-                                : root.appearance == 2 ? "Follows Windows: light or dark, as its app mode is."
-                                : root.appearance == 3 ? "Liquid glass is on its way. The dark look stands in for it until then."
-                                : "The look of the window and its menus. A page follows it when the site supports it.";
-                            line-error: root.appearance-note != "";
-                            chosen: root.appearance;
-                            picked(i) => { root.appearance-picked(i); }
+                    padding-top: 20px;
+                    padding-bottom: 8px;
+                    find-field := Field {
+                        placeholder: "Search settings";
+                        text <=> root.query;
+                        changed focused => { root.find-focused = self.focused; }
+                        escape => {
+                            if (root.query != "") { root.query = ""; } else { root.close(); }
                         }
                     }
                 }
-                VerticalLayout {
-                    padding-top: 28px;
-                    padding-bottom: 10px;
-                    Section { text: "AI in the terminal"; }
-                }
-                Rectangle {
-                    background: Ink.surface;
-                    border-radius: 10px;
-                    border-width: Px.hair();
-                    border-color: Theme.divider;
-                    VerticalLayout {
-                        // PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in
-                        // tabs, instead let ai act in tabs"): the page names no AI in its words.
-                        SwitchRow {
-                            title: "Let AI act in tabs";
-                            line: root.helper-actions
-                                ? "The AI in the terminal can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
-                                : "The AI can only read pages. Turn this on to let it browse for you.";
-                            checked: root.helper-actions;
-                            toggled => { root.helper-actions-toggled(); }
-                        }
-                        // PR 25: the glow around the page and the AI's pointer while it works.
-                        SwitchRow {
-                            divider: true;
-                            title: "Show when AI works in a page";
-                            line: root.helper-glow
-                                ? "A glow around the page while the AI works, and a labelled pointer where it clicks and types."
-                                : "No glow and no pointer: the AI works in pages without a mark.";
-                            checked: root.helper-glow;
-                            toggled => { root.helper-glow-toggled(); }
+                // Pick 6.2E: each group is a section that folds. Pick 6.3-S1: its rows sit in one plain card with
+                // thin lines between them.
+                if root.shows-group([SettingsKeys.theme]): Accordion {
+                    title: "Appearance";
+                    forced: root.query != "";
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 10px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        VerticalLayout {
+                            ChoiceRow {
+                                labels: SettingsSections.appearance-labels;
+                                title: "Theme";
+                                line: root.appearance-note != "" ? root.appearance-note
+                                    : root.appearance == 2 ? "Follows Windows: light or dark, as its app mode is."
+                                    : root.appearance == 3 ? "Liquid glass is on its way. The dark look stands in for it until then."
+                                    : "The look of the window and its menus. A page follows it when the site supports it.";
+                                line-error: root.appearance-note != "";
+                                chosen: root.appearance;
+                                picked(i) => { root.appearance-picked(i); }
+                            }
                         }
                     }
                 }
-                VerticalLayout {
-                    padding-top: 28px;
-                    padding-bottom: 10px;
-                    Section { text: "Backgrounds"; }
-                }
-                Rectangle {
-                    background: Ink.surface;
-                    border-radius: 10px;
-                    border-width: Px.hair();
-                    border-color: Theme.divider;
-                    VerticalLayout {
-                        ChoiceRow {
-                            title: "Search bar background";
-                            line: root.backdrop-note != "" ? root.backdrop-note : "Behind the centered address bar (Ctrl+L).";
-                            line-error: root.backdrop-note != "";
-                            chosen: root.search-backdrop;
-                            picked(i) => { root.search-backdrop-picked(i); }
+                if root.shows-group([SettingsKeys.ai-actions, SettingsKeys.ai-glow]): Accordion {
+                    title: "AI in the terminal";
+                    forced: root.query != "";
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 10px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        VerticalLayout {
+                            // PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in
+                            // tabs, instead let ai act in tabs"): the page names no AI in its words.
+                            if root.shows-row(SettingsKeys.ai-actions): SwitchRow {
+                                tinted: root.query != "";
+                                title: "Let AI act in tabs";
+                                line: root.helper-actions
+                                    ? "The AI in the terminal can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
+                                    : "The AI can only read pages. Turn this on to let it browse for you.";
+                                checked: root.helper-actions;
+                                toggled => { root.helper-actions-toggled(); }
+                            }
+                            // PR 25: the glow around the page and the AI's pointer while it works.
+                            if root.shows-row(SettingsKeys.ai-glow): SwitchRow {
+                                divider: root.shows-row(SettingsKeys.ai-actions);
+                                tinted: root.query != "";
+                                title: "Show when AI works in a page";
+                                line: root.helper-glow
+                                    ? "A glow around the page while the AI works, and a labelled pointer where it clicks and types."
+                                    : "No glow and no pointer: the AI works in pages without a mark.";
+                                checked: root.helper-glow;
+                                toggled => { root.helper-glow-toggled(); }
+                            }
                         }
-                        ChoiceRow {
-                            divider: true;
-                            title: "Quick message bar background";
-                            line: "Behind the quick message bar (" + root.quick-key + ").";
-                            chosen: root.quick-backdrop;
-                            picked(i) => { root.quick-backdrop-picked(i); }
+                    }
+                }
+                if root.shows-group([SettingsKeys.bg-search, SettingsKeys.bg-quick]): Accordion {
+                    title: "Backgrounds";
+                    forced: root.query != "";
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 10px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        VerticalLayout {
+                            if root.shows-row(SettingsKeys.bg-search): ChoiceRow {
+                                tinted: root.query != "";
+                                title: "Search bar background";
+                                line: root.backdrop-note != "" ? root.backdrop-note : "Behind the centered address bar (Ctrl+L).";
+                                line-error: root.backdrop-note != "";
+                                chosen: root.search-backdrop;
+                                picked(i) => { root.search-backdrop-picked(i); }
+                            }
+                            if root.shows-row(SettingsKeys.bg-quick): ChoiceRow {
+                                divider: root.shows-row(SettingsKeys.bg-search);
+                                tinted: root.query != "";
+                                title: "Quick message bar background";
+                                line: "Behind the quick message bar (" + root.quick-key + ").";
+                                chosen: root.quick-backdrop;
+                                picked(i) => { root.quick-backdrop-picked(i); }
+                            }
+                        }
+                    }
+                }
+                if root.query != "" && !root.any-match: Rectangle {
+                    height: 120px;
+                    Rectangle {
+                        y: 28px;
+                        width: parent.width;
+                        height: 80px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: "No setting matches \"" + root.query + "\"";
+                                font-family: Theme.font-ui;
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: Theme.text-soft;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Try a shorter word, such as theme, AI or background.";
+                                font-family: Theme.font-ui;
+                                font-size: 12.5px;
+                                color: Theme.dim;
+                                horizontal-alignment: center;
+                            }
                         }
                     }
                 }
@@ -613,14 +685,10 @@ export component SettingsPage inherits Rectangle {
                                 spacing: 10px;
                                 // The tools' names are the one place the page names an AI (PR 30): the choice must
                                 // say which tool starts. The order is `term_prefs::StartWith::index`.
-                                if !root.narrow: HorizontalLayout {
-                                    spacing: 4px;
-                                    for label[i] in SettingsSections.start-labels: Choice {
-                                        horizontal-stretch: 1;
-                                        label: label;
-                                        on: root.term-start == i;
-                                        clicked => { root.start-picked(i); }
-                                    }
+                                if !root.narrow: Segmented {
+                                    labels: SettingsSections.start-labels;
+                                    chosen: root.term-start;
+                                    picked(i) => { root.start-picked(i); }
                                 }
                                 if root.narrow: VerticalLayout {
                                     spacing: 4px;
@@ -670,17 +738,15 @@ export component SettingsPage inherits Rectangle {
                                 line-error: root.custom-note != "";
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Field {
+                                    FloatField {
                                         horizontal-stretch: 1;
-                                        glyph: Glyphs.terminal;
                                         placeholder: "Name, for example Aider";
                                         text <=> root.custom-name;
                                         edited(t) => { root.custom-edited("name", t); }
                                         escape => { root.close(); }
                                     }
-                                    Field {
+                                    FloatField {
                                         width: 92px;
-                                        glyph: Glyphs.terminal;
                                         placeholder: "Letter";
                                         text <=> root.custom-letter;
                                         edited(t) => { root.custom-edited("letter", t); }
@@ -708,8 +774,7 @@ export component SettingsPage inherits Rectangle {
                                         }
                                     }
                                 }
-                                Field {
-                                    glyph: Glyphs.terminal;
+                                FloatField {
                                     placeholder: "Command to start it, as you would type it";
                                     text <=> root.custom-command;
                                     edited(t) => { root.custom-edited("command", t); }
@@ -750,14 +815,10 @@ export component SettingsPage inherits Rectangle {
                                 line: root.custom-how == 0
                                     ? "The agent restarts with the model as a start flag. {model} stands for its name."
                                     : "The line is typed into the running agent before your message. {model} stands for its name.";
-                                HorizontalLayout {
-                                    spacing: 4px;
-                                    for label[i] in ["Start flag", "Command in the session"]: Choice {
-                                        horizontal-stretch: 1;
-                                        label: label;
-                                        on: root.custom-how == i;
-                                        clicked => { root.custom-how-picked(i); }
-                                    }
+                                Segmented {
+                                    labels: ["Start flag", "Command in the session"];
+                                    chosen: root.custom-how;
+                                    picked(i) => { root.custom-how-picked(i); }
                                 }
                                 Field {
                                     glyph: Glyphs.terminal;
