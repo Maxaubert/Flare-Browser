@@ -16,6 +16,7 @@
 
 mod act_job;
 mod act_web;
+mod ambient;
 mod args;
 mod backdrop_glue;
 mod backdrop_prefs;

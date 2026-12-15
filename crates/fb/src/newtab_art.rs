@@ -253,75 +253,6 @@ fn aurora(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
 }
 
 /// The colour `c` with its hue turned by `deg` degrees (a rotation in RGB, the usual matrix).
-fn hue_turn(c: [f32; 3], deg: f32) -> [f32; 3] {
-    let (s, k) = deg.to_radians().sin_cos();
-    let m = [
-        [
-            0.213 + k * 0.787 - s * 0.213,
-            0.715 - k * 0.715 - s * 0.715,
-            0.072 - k * 0.072 + s * 0.928,
-        ],
-        [
-            0.213 - k * 0.213 + s * 0.143,
-            0.715 + k * 0.285 + s * 0.140,
-            0.072 - k * 0.072 - s * 0.283,
-        ],
-        [
-            0.213 - k * 0.213 - s * 0.787,
-            0.715 - k * 0.715 + s * 0.715,
-            0.072 + k * 0.928 + s * 0.072,
-        ],
-    ];
-    let mut out = [0.0; 3];
-    for (o, row) in out.iter_mut().zip(m) {
-        *o = (row[0] * c[0] + row[1] * c[1] + row[2] * c[2]).clamp(0.0, 255.0);
-    }
-    out
-}
-
-/// The first-run setup's ground (look M3): a mesh of four big soft colour pools (the accent and two turns of it, and a
-/// pool of the ink) that slide slowly over the page's colour, with a fine grain on top. One step is one 2 fps frame,
-/// and nothing moves more than a few pixels between two of them. Made at the exact window size.
-pub fn setup_mesh(w: u32, h: u32, step: u32, pal: &Palette) -> Option<Rgba> {
-    if w == 0 || h == 0 || w > SIDE_MAX || h > SIDE_MAX {
-        return None;
-    }
-    let t = step as f32 * STEP_MS as f32 / 1000.0;
-    let base = pal.deep();
-    let acc = to_f(pal.accent);
-    let pools: [([f32; 3], f32, f32, f32, f32, f32); 4] = [
-        // colour, centre x, centre y, radius, phase, speed
-        (acc, 0.22, 0.18, 0.55, 0.0, 0.11),
-        (hue_turn(acc, 48.0), 0.82, 0.30, 0.50, 1.7, 0.09),
-        (hue_turn(acc, -52.0), 0.62, 0.92, 0.60, 3.1, 0.07),
-        (to_f(pal.ink), 0.08, 0.86, 0.40, 4.4, 0.13),
-    ];
-    let strength = if pal.dark() { 0.46 } else { 0.30 };
-    let aspect = w as f32 / h as f32;
-    let mut img = field(w, h, 8, |u, v| {
-        let mut c = base;
-        for (n, (col, cx, cy, r, ph, sp)) in pools.into_iter().enumerate() {
-            let x = cx + 0.10 * (t * sp * 2.0 + ph).sin();
-            let y = cy + 0.09 * (t * sp * 1.7 + ph * 1.3).cos();
-            let d = (((u - x) * aspect).powi(2) + (v - y).powi(2)).sqrt() / r;
-            let k = (-(d * d) * 2.2).exp();
-            let a = if n == 3 { strength * 0.28 } else { strength };
-            c = mix(c, col, k * a);
-        }
-        c
-    });
-    // The grain: still, a hash of the pixel, a couple of levels either way.
-    let amp = if pal.dark() { 5.0 } else { 4.0 };
-    for (i, px) in img.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
-        let n = (hsh(x, y) - 0.5) * amp;
-        for c in &mut px[..3] {
-            *c = byte(f32::from(*c) + n);
-        }
-    }
-    Some(img)
-}
-
 /// Stars that stream out from the middle, the nearer ones brighter and longer.
 fn stars(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
     let mut img = flat(
@@ -491,42 +422,6 @@ mod tests {
                 assert_eq!(f.pixels.len(), (w * h * 4) as usize);
             }
         }
-    }
-
-    #[test]
-    fn the_setup_mesh_is_a_still_grained_field_that_drifts_and_follows_the_accent() {
-        let a = setup_mesh(320, 200, 4, &DARK).unwrap();
-        assert_eq!((a.width, a.height), (320, 200));
-        assert_eq!(
-            a,
-            setup_mesh(320, 200, 4, &DARK).unwrap(),
-            "the same each time"
-        );
-        let b = setup_mesh(320, 200, 5, &DARK).unwrap();
-        let moved = differs(&a, &b);
-        assert!(moved > 1000, "the next step moves the pools ({moved})");
-        let blue = Palette {
-            accent: [40, 90, 255],
-            ..DARK
-        };
-        let c = setup_mesh(320, 200, 4, &blue).unwrap();
-        assert!(
-            differs(&a, &c) > 20_000,
-            "another accent is another picture"
-        );
-        assert!(setup_mesh(0, 5, 0, &DARK).is_none());
-        assert!(setup_mesh(SIDE_MAX + 1, 5, 0, &DARK).is_none());
-        let l = setup_mesh(64, 40, 0, &LIGHT).unwrap();
-        assert!(
-            l.pixels
-                .iter()
-                .step_by(4)
-                .map(|&v| u32::from(v))
-                .sum::<u32>()
-                / (64 * 40)
-                > 130,
-            "a light page stays light"
-        );
     }
 
     #[test]

@@ -11,7 +11,8 @@ use serde_json::json;
 
 use slint::ComponentHandle;
 
-use crate::newtab_art::{self, Palette};
+use crate::ambient;
+use crate::newtab_art::Palette;
 use crate::settings_file::Settings;
 use crate::settings_writer;
 use crate::{AppWindow, Ctl, Motion, with_ctl};
@@ -50,30 +51,54 @@ pub fn needed(saved: &Settings, e2e: bool) -> bool {
     }
 }
 
-/// A drawn frame of the setup's ground: its size, the colours, the step.
-type ArtKey = (u32, u32, Palette, u32);
-
 /// The widest picture the ground is drawn at (device pixels): a larger window shows it scaled up, which a soft field
 /// and a fine grain stand.
 const ART_MAX_W: u32 = 1600;
+/// How often the gate is looked at while the setup shows (ms): a minimised window, battery saver or an animation
+/// setting that changed. It repaints nothing.
+const WATCH_MS: u64 = 400;
+/// One turn of the light round the chosen theme tile's border (ms).
+const GLOW_TURN_MS: u64 = 3600;
 
-/// The setup's drawn ground: the frame on show, the one being made, the step and the timer of the drift.
+/// What the drawing thread is asked for.
+struct Req {
+    w: u32,
+    h: u32,
+    pal: Palette,
+    t_ms: u64,
+    /// The still frame (animation is off): the picture is kept as long as size and colours stay.
+    still: bool,
+    sent: std::time::Instant,
+}
+
+/// The setup's drawn ground: the picture on show, the thread that makes the next one and the timers.
 pub struct SetupArt {
-    step: u32,
-    frame: Option<(ArtKey, slint::Image)>,
-    making: Option<ArtKey>,
+    frame: Option<(u32, u32, Palette, bool)>,
+    making: bool,
+    /// The frame timer (runs only while the ambient gate is open).
     timer: slint::Timer,
+    /// The slow look at the gate while the setup shows.
+    watch: slint::Timer,
+    started: Option<std::time::Instant>,
+    pacer: ambient::Pacer,
+    tx: Option<std::sync::mpsc::Sender<Req>>,
     e2e: bool,
+    /// Pictures put on screen since the setup last started animating (for the tests).
+    shown: u64,
 }
 
 impl SetupArt {
     pub fn new(e2e: bool) -> Self {
         Self {
-            step: 0,
             frame: None,
-            making: None,
+            making: false,
             timer: slint::Timer::default(),
+            watch: slint::Timer::default(),
+            started: None,
+            pacer: ambient::Pacer::default(),
+            tx: None,
             e2e,
+            shown: 0,
         }
     }
 }
@@ -90,84 +115,183 @@ pub fn art_size(w: u32, h: u32) -> Option<(u32, u32)> {
     Some((ART_MAX_W, ((f64::from(h) * k).round() as u32).max(1)))
 }
 
-impl Ctl {
-    /// The ground of the setup: the timer runs only while the setup shows, Windows' animation effects are on and it is
-    /// not an e2e run; the thread draws the frame the screen wants when it is not the one on show.
-    pub(crate) fn show_setup_art(&mut self, app: &AppWindow, on: bool) {
-        let reduce = app.global::<Motion>().get_reduce();
-        let animating = on && !reduce && !self.setup_art.e2e;
-        if animating {
-            if !self.setup_art.timer.running() {
-                self.setup_art.timer.start(
-                    slint::TimerMode::Repeated,
-                    std::time::Duration::from_millis(newtab_art::STEP_MS),
-                    || with_ctl(Ctl::setup_art_tick),
-                );
+/// The thread that draws: it keeps its buffers, takes the newest request and hands the picture over through the
+/// event loop.
+fn spawn_worker() -> Option<std::sync::mpsc::Sender<Req>> {
+    let (tx, rx) = std::sync::mpsc::channel::<Req>();
+    std::thread::Builder::new()
+        .name("fb-setup-art".into())
+        .spawn(move || {
+            let mut mesh = ambient::Mesh::default();
+            while let Ok(mut req) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    req = newer;
+                }
+                let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(req.w, req.h);
+                let ok = mesh.draw(req.w, req.h, req.t_ms, &req.pal, buf.make_mut_bytes());
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_ctl(move |c| c.setup_art_made(&req, ok.then_some(buf)));
+                });
             }
-        } else if self.setup_art.timer.running() {
-            self.setup_art.timer.stop();
+        })
+        .ok()?;
+    Some(tx)
+}
+
+impl Ctl {
+    /// The gate of the ambient motion now.
+    fn setup_gate(&self, app: &AppWindow, on: bool) -> ambient::Gate {
+        let w = app.window();
+        ambient::Gate {
+            on,
+            reduce: app.global::<Motion>().get_reduce(),
+            e2e: self.setup_art.e2e,
+            saver: on && ambient::battery_saver(),
+            hidden: !w.is_visible() || w.is_minimized(),
         }
+    }
+
+    /// The ground of the setup. While the gate is open a timer asks for a frame every 33 ms (66 ms when frames are
+    /// slow); when it shuts the timer stops and the screen keeps one still frame. A slow watch timer (no repaints)
+    /// opens the gate again when a minimised window comes back.
+    pub(crate) fn show_setup_art(&mut self, app: &AppWindow, on: bool) {
         if !on || self.setup_art.e2e {
+            self.setup_art.timer.stop();
+            self.setup_art.watch.stop();
+            self.setup_art.started = None;
+            app.set_setup_glow_live(false);
             return;
         }
+        let gate = self.setup_gate(app, on);
+        if !self.setup_art.watch.running() {
+            self.setup_art.watch.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_millis(WATCH_MS),
+                || with_ctl(Ctl::setup_art_watch),
+            );
+        }
+        if gate.runs() {
+            if self.setup_art.started.is_none() {
+                self.setup_art.started = Some(std::time::Instant::now());
+            }
+            let gap = self.setup_art.pacer.interval();
+            self.set_art_timer(gap);
+            if self.setup_art.frame.is_none() {
+                self.setup_art_tick();
+            }
+        } else {
+            self.setup_art.timer.stop();
+            self.setup_art.started = None;
+            app.set_setup_glow_live(false);
+            if gate.hidden {
+                return;
+            }
+            self.ask_art(app, true);
+        }
+    }
+
+    /// (Re)starts the frame timer at `gap` ms when it is not running at that pace.
+    fn set_art_timer(&mut self, gap: u64) {
+        let want = std::time::Duration::from_millis(gap);
+        if self.setup_art.timer.running() && self.setup_art.timer.interval() == want {
+            return;
+        }
+        self.setup_art
+            .timer
+            .start(slint::TimerMode::Repeated, want, || {
+                with_ctl(Ctl::setup_art_tick)
+            });
+    }
+
+    /// Asks the thread for a frame, unless one is being made (or, for a still, the one on show fits).
+    fn ask_art(&mut self, app: &AppWindow, still: bool) {
         let size = app.window().size();
         let Some((w, h)) = art_size(size.width, size.height) else {
             return;
         };
-        let step = if animating {
-            self.setup_art.step
-        } else {
-            newtab_art::STILL_STEP
-        };
-        let key: ArtKey = (w, h, crate::newtab_glue::palette(app), step);
-        if self.setup_art.frame.as_ref().map(|f| f.0) != Some(key)
-            && self.setup_art.making.is_none()
-        {
-            self.setup_art.making = Some(key);
-            let started = std::thread::Builder::new()
-                .name("fb-setup-art".into())
-                .spawn(move || {
-                    let buf = newtab_art::setup_mesh(key.0, key.1, key.3, &key.2).map(|f| {
-                        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                            &f.pixels, f.width, f.height,
-                        )
-                    });
-                    let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.setup_art_made(key, buf));
-                    });
-                });
-            if started.is_err() {
-                self.setup_art.making = None;
-            }
+        let pal = crate::newtab_glue::palette(app);
+        if still && self.setup_art.frame == Some((w, h, pal, true)) {
+            return;
         }
-        if let Some((_, img)) = &self.setup_art.frame {
-            app.set_setup_art(img.clone());
-            app.set_setup_has_art(true);
+        if self.setup_art.making {
+            return;
+        }
+        if self.setup_art.tx.is_none() {
+            self.setup_art.tx = spawn_worker();
+        }
+        let t_ms = if still {
+            ambient::STILL_T_MS
+        } else {
+            self.setup_art
+                .started
+                .map_or(0, |s| s.elapsed().as_millis() as u64)
+        };
+        let req = Req {
+            w,
+            h,
+            pal,
+            t_ms,
+            still,
+            sent: std::time::Instant::now(),
+        };
+        if let Some(tx) = &self.setup_art.tx
+            && tx.send(req).is_ok()
+        {
+            self.setup_art.making = true;
         }
     }
 
     /// A frame is ready (None: it could not be made).
     fn setup_art_made(
         &mut self,
-        key: ArtKey,
+        req: &Req,
         buf: Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
     ) {
-        self.setup_art.making = None;
-        if let Some(b) = buf {
-            self.setup_art.frame = Some((key, slint::Image::from_rgba8(b)));
+        self.setup_art.making = false;
+        let (Some(b), Some(app)) = (buf, self.app.upgrade()) else {
+            return;
+        };
+        if !app.get_setup_open() {
+            return;
         }
-        if let Some(app) = self.app.upgrade() {
+        self.setup_art.frame = Some((req.w, req.h, req.pal, req.still));
+        app.set_setup_art(slint::Image::from_rgba8(b));
+        app.set_setup_has_art(true);
+        self.setup_art.shown += 1;
+        if req.still {
+            app.set_setup_glow_live(false);
+            // The size or colours may have moved on while it was made.
             let on = app.get_setup_open();
             self.show_setup_art(&app, on);
+        } else {
+            let gap = self
+                .setup_art
+                .pacer
+                .note(req.sent.elapsed().as_secs_f32() * 1000.0);
+            self.set_art_timer(gap);
+            app.set_setup_glow_live(true);
+            app.set_setup_glow((req.t_ms % GLOW_TURN_MS) as f32 * 360.0 / GLOW_TURN_MS as f32);
         }
     }
 
-    /// One step of the drift.
+    /// One frame of the drift.
     fn setup_art_tick(&mut self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        self.setup_art.step = self.setup_art.step.wrapping_add(1);
+        let on = app.get_setup_open();
+        if !self.setup_gate(&app, on).runs() {
+            self.show_setup_art(&app, on);
+            return;
+        }
+        self.ask_art(&app, false);
+    }
+
+    /// The slow look at the gate.
+    fn setup_art_watch(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
         let on = app.get_setup_open();
         self.show_setup_art(&app, on);
     }
