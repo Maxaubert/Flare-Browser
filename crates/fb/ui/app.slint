@@ -364,6 +364,9 @@ export component AppWindow inherits Window {
     callback appearance-picked(int);
     in property <bool> sun-theme;
     callback sun-theme-toggled();
+    // Look > Window: hide Forward while it cannot go (off: Forward is always there, dimmed).
+    in property <bool> hide-forward;
+    callback hide-forward-toggled();
     in property <bool> tab-slide: true;
     callback tab-slide-toggled();
     in property <int> sun-place;
@@ -1100,6 +1103,8 @@ export component AppWindow inherits Window {
                             run-setup => { root.run-setup(); }
                             sun-theme: root.sun-theme;
                             sun-theme-toggled => { root.sun-theme-toggled(); }
+                            hide-forward: root.hide-forward;
+                            hide-forward-toggled => { root.hide-forward-toggled(); }
                             tab-slide: root.tab-slide;
                             tab-slide-toggled => { root.tab-slide-toggled(); }
                             sun-place: root.sun-place;
@@ -1262,6 +1267,7 @@ export component AppWindow inherits Window {
                 can-forward: root.can-forward;
                 loading: root.loading;
                 fwd-fits: parent.fwd-fits;
+                hide-fwd: root.hide-forward;
                 back => { root.back(); }
                 forward => { root.forward(); }
                 reload => { root.reload(); }
