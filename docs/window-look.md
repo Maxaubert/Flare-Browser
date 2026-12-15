@@ -33,3 +33,15 @@ Collapsed, the four are a column of icons. 9.4E-mru (closing the front tab retur
 
 5A Calm Mica, 5B Liquid Glass (P7), 5C Warm Paper, 5D Night Studio's beam, 15.5A to 15.5D window borders, 15.7D floating
 card, 9.14C tab-switch slide, memory in the hover card. The real page corners were not seen on screen (headless only).
+
+## Search and downloads rows (P5)
+
+- Centered bar rows are one dense line (7.3A, `OmniLook.row-h` 34 px, `omni_window::ROW_H`): mark, title, dim address, then
+  "Switch to tab" or a star. The typed text is marked in the accent in the title and the address (7.2B,
+  `suggest_hit.rs` splits the text, `HitText` in `omni.slint` draws it) and flashes for 120 ms per key (stepped by a
+  timer, off when Windows' animation effects are off).
+- Focus (7.8A): the centered bar gets an accent ring; the toolbar pill gets the ring in every look, and in the new row
+  it widens over the tool buttons while it has the keys (the tools hide; a click on that spot lands on the pill).
+- Downloads rows (8.4F): 3 px bar under the name, a red bar kept on a failed row, a green check or red cross on the tile
+  corner when it is over (`DlBadge`). Tokens `ok`, `ok-ink`, `fail`.
+- The toolbar field's own suggestion list (`SuggestList`) is unchanged.

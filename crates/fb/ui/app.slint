@@ -1094,7 +1094,10 @@ export component AppWindow inherits Window {
             // while it has the keys. Short of room for a centered pill (a small window), it takes what lies between the
             // nav and the tools.
             property <length> nav-end: nav.x + nav.width;
-            property <length> tools-left: self.width - buttons.width - tools.width;
+            // 7.8A: the pill that has the keys widens over the tool buttons, which step aside (a click there then
+            // lands on the pill, as in Safari). Only where the pill is centered over the page (the new row).
+            property <bool> tools-aside: bar.input-has-focus && root.row-across && !self.tools-in-side;
+            property <length> tools-left: self.tools-aside ? self.width - buttons.width : self.width - buttons.width - tools.width;
             property <length> middle: (side.width + self.width) / 2;
             property <length> half: min(self.middle - (self.nav-end + Px.snap(8px)), self.tools-left - Px.snap(8px) - self.middle);
             property <bool> centred: self.half * 2 >= Px.snap(240px);
@@ -1154,6 +1157,7 @@ export component AppWindow inherits Window {
             // with all its buttons and a 120 px field are left out; in the sidebar's top, those that do not fit
             // its width.
             tools := ToolRow {
+                visible: !parent.tools-aside;
                 x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
                 max-pinned: parent.tools-in-side
                     ? parent.side-pinned

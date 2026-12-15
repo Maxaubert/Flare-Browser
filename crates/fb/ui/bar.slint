@@ -304,7 +304,7 @@ export component WebBar inherits Rectangle {
         background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
         border-radius: root.bare ? self.height / 2 : Theme.radius-row;
         // 7.8A and 15.6A: the pill that has the keys gets an accent ring.
-        border-width: root.bare && input.has-focus ? Px.hair() : 0px;
+        border-width: input.has-focus ? Px.hair() : 0px;
         border-color: Theme.accent;
         clip: true;
         // The page's security: a closed lock for https, an open one for http, nothing for a blank page.

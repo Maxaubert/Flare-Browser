@@ -22,6 +22,14 @@ export struct SuggestRow {
     // and how many labels the list draws down to this row (its own too), which push it down.
     head: string,
     lead: int,
+    // Pick 7.2B: the shown title (the address when the title is empty) and the address, each as the text before what
+    // the person typed, the match and the text after it (the match empty: nothing marked).
+    title-pre: string,
+    title-hit: string,
+    title-post: string,
+    url-pre: string,
+    url-hit: string,
+    url-post: string,
 }
 
 export struct HistRow {

@@ -49,7 +49,7 @@ const FOOT_GAP: f32 = 16.0;
 const TOP_SHARE: f32 = 0.35;
 const BAR_HEIGHT: f32 = 36.0;
 const INPUT_H: f32 = 54.0;
-const ROW_H: f32 = 44.0;
+pub const ROW_H: f32 = 34.0;
 const PAD: f32 = 6.0;
 const MAX_ROWS: f32 = 11.0;
 const HEAD_H: f32 = 26.0;
@@ -812,8 +812,8 @@ mod tests {
     fn the_bar_sits_35_percent_down_and_rises_on_a_short_window() {
         assert_eq!(rest_y(1000.0), 350.0);
         // A short window: raised so the fullest list ends inside it, never above the title row's end.
-        let short = rest_y(720.0);
-        assert!(short < 720.0 * TOP_SHARE);
+        let short = rest_y(600.0);
+        assert!(short < 600.0 * TOP_SHARE);
         assert!(short >= BAR_HEIGHT + 32.0);
     }
 

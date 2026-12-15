@@ -704,6 +704,8 @@ pub struct RecordsView {
     /// whole list: the open tabs' rows, then these).
     pub suggestions: Vec<fb_store::Suggestion>,
     pub suggest_selected: Option<usize>,
+    /// The text the rows answer ("" for the empty field's recent list): the rows mark where it matches (pick 7.2B).
+    pub query: String,
     /// The open tabs that match the text in the centered bar ("Switch to tab"), first in its list (PR 13).
     pub tab_hits: Vec<TabHit>,
     /// The centered bar's field is empty: its list is the recent pages (this many rows), then the bookmarks.
@@ -1418,6 +1420,7 @@ impl Shell {
         RecordsView {
             suggestions: self.lib.suggestions().to_vec(),
             suggest_selected: self.lib.selected(),
+            query: self.lib.suggest_text().to_string(),
             tab_hits: self.lib.tab_hits().to_vec(),
             recent_rows: self.lib.recent_rows(),
             history: self.lib.history().cloned(),

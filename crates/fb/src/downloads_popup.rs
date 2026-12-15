@@ -484,6 +484,7 @@ impl Ctl {
                         _ => "ended",
                     }
                     .into(),
+                    failed: matches!(i.status, Status::Failed(_)),
                 }
             })
             .collect();
