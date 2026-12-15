@@ -2060,12 +2060,37 @@ impl Ctl {
             self.tab_slide_last = format!("skip: {why}");
             return;
         }
-        let (Some(dir), Some((w, h, px))) = (dir, pic) else {
+        let Some(dir) = dir else {
             return;
         };
-        let Some(still) = still_cover::StillPixels::from_rgba(w, h, px) else {
-            self.tab_slide_last = "skip: no-picture".into();
-            return;
+        // The real picture of the page left when there is a good one, else the stand-in: ground and the left tab's
+        // own colour. Either way the switch moves.
+        let key_of = |id: &str| {
+            v.rows
+                .iter()
+                .find(|row| row.id == id)
+                .map(|row| tab_slide::colour_key(&row.url, &row.title))
+                .unwrap_or_default()
+        };
+        let ground = theme_glue::page_look(&self.theme.look()).background;
+        let (still, kind) = match (tab_slide::cover_kind(&guards), pic) {
+            (tab_slide::CoverKind::Picture, Some((w, h, px))) => {
+                match still_cover::StillPixels::from_rgba(w, h, px) {
+                    Some(s) => (s, "picture"),
+                    None => (
+                        tab_slide::sweep_pixels(
+                            page_look::accent_colour(&key_of(from)),
+                            ground,
+                            dir,
+                        ),
+                        "sweep",
+                    ),
+                }
+            }
+            _ => (
+                tab_slide::sweep_pixels(page_look::accent_colour(&key_of(from)), ground, dir),
+                "sweep",
+            ),
         };
         match tab_slide::Running::start(
             self.hwnd,
@@ -2073,11 +2098,12 @@ impl Ctl {
             (from, to),
             dir,
             &still,
+            page_look::accent_colour(&key_of(to)),
             self.slide_now(),
         ) {
             Ok(run) => {
                 self.tab_slide = Some(run);
-                self.tab_slide_last = "running".into();
+                self.tab_slide_last = format!("running: {kind}");
                 self.start_tab_slide_timer();
             }
             Err(why) => self.tab_slide_last = format!("skip: {why}"),
