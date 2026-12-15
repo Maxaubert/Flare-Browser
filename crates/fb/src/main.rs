@@ -1963,6 +1963,8 @@ impl Ctl {
         self.dispatch_adblock();
         self.persist();
         self.write_state();
+        // A Ctrl+Tab press shows the switcher bar at once, not on the next 50 ms tick.
+        self.switcher_tick();
     }
 
     // ---- the sidebar's slide (PR 11, Flare's audit V3) ----
