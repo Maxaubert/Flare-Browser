@@ -225,7 +225,7 @@ export component OmniBar inherits Rectangle {
         y: root.dim-y;
         width: root.dim-w;
         height: root.dim-h;
-        background: #000000.with-alpha((root.backdrop == 1 || root.backdrop == 3 ? 0.32 : 0) * root.grow);
+        background: Theme.scrim-base.with-alpha((root.backdrop == 1 || root.backdrop == 3 ? 0.32 : 0) * root.grow);
     }
 
     property <length> full-w: min(OmniLook.max-w, root.width - 48px);
@@ -282,7 +282,7 @@ export component OmniBar inherits Rectangle {
         width: panel.width + layer.grow * 2;
         height: panel.height + layer.grow * 2;
         border-radius: 14px + layer.grow;
-        background: #000000.with-alpha(layer.alpha * root.grow);
+        background: Theme.scrim-base.with-alpha(layer.alpha * root.grow);
     }
     // A slight grow on the way in: from 96 % of its width and 10 px higher.
     panel := Rectangle {
@@ -297,7 +297,7 @@ export component OmniBar inherits Rectangle {
         border-color: Theme.text.with-alpha(0.10);
         drop-shadow-offset-y: root.windowed ? 0px : 16px;
         drop-shadow-blur: root.windowed ? 0px : 44px;
-        drop-shadow-color: root.windowed ? transparent : #000000b0;
+        drop-shadow-color: root.windowed ? transparent : Theme.shadow-omni;
         clip: true;
         // Clicks on the bar stay on it.
         TouchArea {

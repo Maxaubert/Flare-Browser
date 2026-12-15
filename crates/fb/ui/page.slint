@@ -7,15 +7,15 @@ import { Glyphs } from "glyphs.slint";
 
 // The ink on the accent (a primary button's label, a switch's knob) and the soft red of a removal.
 export global Ink {
-    out property <color> on-accent: #1d1306;
-    out property <color> knob: #f2efe6;
-    out property <color> danger: #f0a39a;
+    out property <color> on-accent: Theme.on-accent;
+    out property <color> knob: Theme.knob;
+    out property <color> danger: Theme.danger;
     // A surface on the page's ground (a group of rows), its hover, and the line between its rows.
-    out property <color> surface: #ffffff08;
-    out property <color> row-hover: #ffffff0a;
-    out property <color> line: #ffffff0f;
+    out property <color> surface: Theme.wash-08;
+    out property <color> row-hover: Theme.wash-0a;
+    out property <color> line: Theme.wash-0f;
     // The text selection in the pages' fields.
-    out property <color> selection: #fe8f3459;
+    out property <color> selection: Theme.selection;
 }
 
 // The pages' one column: every page's head and rows have this width at most, so the head stays in place from page
@@ -167,7 +167,7 @@ export component Switch inherits Rectangle {
         background: root.checked ? Ink.knob : Theme.text-soft;
         drop-shadow-offset-y: 1px;
         drop-shadow-blur: 2px;
-        drop-shadow-color: #00000059;
+        drop-shadow-color: Theme.shadow-soft;
         animate x { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
     }
     ta := TouchArea {
@@ -187,7 +187,7 @@ export component SiteMark inherits Rectangle {
     in property <bool> has-icon;
     in property <image> icon;
     in property <string> letter;
-    in property <color> tint: #3b3f46;
+    in property <color> tint: Theme.chip-tint;
     in property <length> size: 16px;
     width: root.size;
     height: root.size;

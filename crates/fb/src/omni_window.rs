@@ -222,29 +222,6 @@ impl OmniWin {
     }
 }
 
-fn copy_theme(app: &crate::AppWindow, w: &OmniWindow) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
-}
-
 /// A click on the dim (from its window procedure; the quick bar's dim has the same one): the bar open closes, on the
 /// UI thread a moment later.
 pub fn dim_clicked() {
@@ -360,7 +337,7 @@ impl Ctl {
         };
         wire(&w);
         if let Some(app) = self.app.upgrade() {
-            copy_theme(&app, &w);
+            crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the search bar's window could not be made ahead: {e}");
@@ -427,7 +404,7 @@ impl Ctl {
         }
         self.owin.opened_at = Some(Instant::now());
         self.owin.open_ms = None;
-        copy_theme(&app, w);
+        crate::look::join(w, &app);
         w.set_open(true);
         let url = app.get_url();
         w.invoke_show(url);

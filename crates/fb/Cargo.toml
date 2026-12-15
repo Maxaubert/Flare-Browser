@@ -20,6 +20,7 @@ fb-render = { path = "../fb-render" }
 fb-shells = { path = "../fb-shells" }
 fb-term = { path = "../fb-term" }
 fb-web = { path = "../fb-web" }
+fb-theme = { path = "../fb-theme" }
 fb-win = { path = "../fb-win" }
 slint.workspace = true
 log.workspace = true

@@ -11,6 +11,7 @@ pub mod fonts_data;
 pub mod ground;
 pub mod knob;
 pub mod links;
+pub mod look;
 pub mod marks;
 pub mod num;
 pub mod oklab;

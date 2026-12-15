@@ -371,7 +371,7 @@ export component TermPanel inherits Rectangle {
             }
         }
         body := Rectangle {
-            background: #171717;
+            background: Theme.ground;
             clip: true;
             changed width => { root.body-resized(); }
             changed height => { root.body-resized(); }
@@ -394,7 +394,7 @@ export component TermPanel inherits Rectangle {
             // show; a turning quarter ring and the tool's name in the middle. It takes no input: keys typed now go
             // to the shell (the tool gets them once it runs).
             if root.loading != "": Rectangle {
-                background: #171717;
+                background: Theme.ground;
                 property <angle> turn;
                 Timer {
                     interval: 40ms;
@@ -529,7 +529,7 @@ export component TermPanel inherits Rectangle {
         border-color: Theme.divider;
         drop-shadow-offset-y: 6px;
         drop-shadow-blur: 18px;
-        drop-shadow-color: #0000008c;
+        drop-shadow-color: Theme.shadow-menu;
         clip: true;
         accessible-role: list;
         accessible-label: "Terminal position";

@@ -393,30 +393,6 @@ fn card_size(mode: i32, want_h: f32, page: (f32, f32)) -> (f32, f32) {
     (width, want_h.min(cap).max(40.0).round())
 }
 
-/// The theme, motion and scale come from the main window (a window has its own globals).
-fn copy_globals(app: &crate::AppWindow, w: &CardWindow) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
-}
-
 /// The window is under an own click-through window (the glow's, a tooltip's) that overlaps it. `skip` is not counted:
 /// the send dot, which goes into the card from above.
 fn under_own_overlay(
@@ -507,7 +483,7 @@ impl Ctl {
         let Some(w) = self.card.window.as_ref() else {
             return;
         };
-        copy_globals(&app, w);
+        crate::look::join(w, &app);
         if fresh {
             self.card.showing = self.quick.cards;
             self.card.mode = Mode::Gist;

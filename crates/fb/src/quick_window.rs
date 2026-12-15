@@ -492,30 +492,6 @@ fn button_down() -> bool {
         .any(|k| unsafe { GetAsyncKeyState(i32::from(k)) } < 0)
 }
 
-/// The theme comes from the main window (a window has its own globals).
-fn copy_theme(app: &crate::AppWindow, w: &QuickWindow) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
-}
-
 impl Ctl {
     /// The main tick: the window made ahead, out of sight, and styled once winit made its HWND.
     pub(crate) fn quick_win_tick(&mut self) {
@@ -802,7 +778,7 @@ impl Ctl {
         };
         wire(&w);
         if let Some(app) = self.app.upgrade() {
-            copy_theme(&app, &w);
+            crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the quick bar's window could not be made ahead: {e}");
@@ -1075,7 +1051,7 @@ impl Ctl {
             // The pick for this open (the last one, else what runs) and its menus' rows.
             self.picker_open();
             if let Some(w) = self.qwin.window.as_ref() {
-                copy_theme(&app, w);
+                crate::look::join(w, &app);
                 w.set_sent(false);
                 w.set_hand_off(false);
                 w.set_label("".into());
