@@ -1177,3 +1177,101 @@ fn every_settings_section_lays_out_inside_its_page() {
         }
     }
 }
+
+/// Round H4: the first-run setup inside the real window, every step, as pictures. Set `FB_LOOK_SHOT_DIR`. Each step is
+/// drawn after the pick that belongs to it, in dark and light and in Liquid glass, at 1280x800 and 900x600; the page
+/// must stay inside its window and keep its buttons visible.
+#[test]
+fn h4_setup_pictures() {
+    use fb_theme::look::Appearance;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    for (tone, a) in [
+        ("dark", Appearance::Dark),
+        ("light", Appearance::Light),
+        ("glass", Appearance::Glass),
+    ] {
+        let mut t = crate::theme_glue::ThemeUi::new(dir.path());
+        t.appearance = a;
+        let l = t.look();
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            for step in 0..4 {
+                let app = window(1, w, h, false, 0, false);
+                crate::look::join(&app, &app);
+                app.global::<crate::Motion>().set_reduce(true);
+                crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), &t);
+                app.set_appearance(a.index());
+                app.set_window_look(1);
+                app.set_setup_open(true);
+                // Showing the page resets it to its first step (a later run starts at the top): let that happen first.
+                settle();
+                app.set_setup_step(step);
+                save_png(&format!("h4-setup-{tone}-{w}x{h}-step{}", step + 1), &app);
+            }
+        }
+    }
+}
+
+/// Round H4: the setup page's buttons work (Next, Back, Skip, Start browsing, a theme tile) through Slint's own events.
+#[test]
+fn the_setup_page_steps_and_ends() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new(dir.path());
+    let app = window(1, 1280, 800, false, 0, false);
+    crate::look::join(&app, &app);
+    app.global::<crate::Motion>().set_reduce(true);
+    crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), &t);
+    let (finished, skipped) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let picked = Rc::new(Cell::new(-1));
+    {
+        let f = finished.clone();
+        app.on_setup_finish(move || f.set(f.get() + 1));
+        let s = skipped.clone();
+        app.on_setup_skip(move || s.set(s.get() + 1));
+        let p = picked.clone();
+        app.on_appearance_picked(move |i| p.set(i));
+    }
+    app.set_setup_open(true);
+    app.set_setup_step(0);
+    settle();
+    // A click on the first tile picks it (Dark, index 0), the second one OLED (1). The tiles sit in the page area.
+    let f = app.get_layout_facts();
+    let click = |x: f32, y: f32| {
+        use slint::platform::WindowEvent;
+        let pos = slint::LogicalPosition::new(x, y);
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: pos });
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position: pos,
+            button: slint::platform::PointerEventButton::Left,
+        });
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position: pos,
+            button: slint::platform::PointerEventButton::Left,
+        });
+    };
+    // The page is centered, 720 wide at most; tile 2 of the first row is about a quarter of the column along.
+    let col = (f.page_w - 56.0).min(720.0);
+    let left = f.page_x + (f.page_w - col) / 2.0;
+    let tile = (col - 30.0) / 4.0;
+    click(left + tile * 1.5 + 10.0, f.page_y + 190.0);
+    assert_eq!(picked.get(), 1, "the second tile is OLED");
+    // The foot's buttons: Next is at the right end of the foot, Back left of it once past the first step.
+    let foot_y = f.page_y + f.page_h - 16.0 - 16.0;
+    let next_x = left + col - 40.0;
+    click(next_x, foot_y);
+    assert_eq!(app.get_setup_step(), 1);
+    click(next_x, foot_y);
+    click(next_x, foot_y);
+    assert_eq!(app.get_setup_step(), 3);
+    assert_eq!(finished.get(), 0);
+    click(next_x, foot_y);
+    assert_eq!(finished.get(), 1, "Start browsing on the last step");
+    // Skip is at the head's right end, on any step.
+    click(left + col - 40.0, f.page_y + 22.0 + 15.0);
+    assert_eq!(skipped.get(), 1);
+}

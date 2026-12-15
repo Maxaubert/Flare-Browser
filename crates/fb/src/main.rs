@@ -72,6 +72,7 @@ mod settings_file;
 mod settings_find;
 mod settings_nav;
 mod settings_writer;
+mod setup_glue;
 mod shell;
 mod shield;
 mod side_slide;
@@ -945,6 +946,21 @@ impl Ctl {
                         // The page shows first, so it can take the keys.
                         app.set_settings_open(true);
                         app.invoke_focus_settings();
+                    }
+                }
+                UiAct::FocusSetup => {
+                    if let Some(app) = self.app.upgrade() {
+                        if self.real_focus {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The page shows first, so it can take the keys.
+                        app.set_setup_open(true);
+                        app.invoke_focus_setup();
                     }
                 }
                 UiAct::OpenFile(id, path) => self.launch("open", id, path),
@@ -1989,6 +2005,7 @@ impl Ctl {
         self.show_shield(&app, &v);
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
+        app.set_setup_open(v.setup_open);
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
@@ -4872,6 +4889,9 @@ fn wire_settings(app: &AppWindow) {
     app.on_term_focus_changed(|| with_ctl(|c| c.quick_key_term_focus()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_appearance_picked(|i| with_ctl(move |c| c.set_appearance(i)));
+    app.on_setup_finish(|| with_ctl(|c| c.setup_end()));
+    app.on_setup_skip(|| with_ctl(|c| c.setup_end()));
+    app.on_run_setup(|| with_ctl(|c| c.run_setup()));
     {
         // The pickers under the theme (look plan H2).
         let g = app.global::<Appear>();
@@ -5272,6 +5292,14 @@ fn start(
         shell.restore(&Session::default(), None, page_rect(app));
     } else {
         shell.restore(&saved, url.as_deref(), page_rect(app));
+    }
+    // The first start (look H4): the setup page opens in its own tab, over the page area.
+    if setup_glue::needed(
+        &settings_file::read(&profile.join(names::SETTINGS_FILE)),
+        e2e,
+    ) {
+        log::info!("first start: the setup page opens");
+        let _ = shell.open_setup();
     }
     log::info!(
         "{} tabs restored, {} open now",

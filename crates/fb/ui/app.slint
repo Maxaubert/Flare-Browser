@@ -14,6 +14,7 @@ import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
 import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settings.slint";
+import { SetupPage } from "setup.slint";
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { FaceLook } from "faces.slint";
@@ -304,6 +305,13 @@ export component AppWindow inherits Window {
     in property <bool> extensions-open;
     // The settings page (PR 24, Ctrl+,) and its switch: the AI in the terminal may act in pages.
     in property <bool> settings-open;
+    // The first-run setup page (look H4), and its callbacks: Start browsing and Skip both end it.
+    in property <bool> setup-open;
+    in-out property <int> setup-step: 0;
+    callback setup-finish();
+    callback setup-skip();
+    // Settings > Look > Run setup again.
+    callback run-setup();
     in property <bool> helper-actions: true;
     in property <bool> helper-glow: true;
     // The settings page's sections (PR 28; ten since look round H3, named in `settings_nav.rs`): Extensions and Privacy
@@ -809,6 +817,8 @@ export component AppWindow inherits Window {
     public function focus-extensions() { extensions.focus-page(); }
     // The settings page takes the keys (Escape closes it).
     public function focus-settings() { settings.focus-page(); }
+    // The setup page takes the keys (Escape skips it).
+    public function focus-setup() { setup.focus-page(); }
     // The terminal takes the keys; its find row takes them.
     public function focus-term() { term.focus-term(); }
     public function focus-term-find() { term.focus-find(); }
@@ -1031,6 +1041,21 @@ export component AppWindow inherits Window {
                             close => { root.extensions-close(); }
                             tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                         }
+                        setup := SetupPage {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.setup-open;
+                            appearance: root.appearance;
+                            window-look: root.window-look;
+                            window-look-note: root.window-look-note;
+                            step <=> root.setup-step;
+                            appearance-picked(i) => { root.appearance-picked(i); }
+                            window-look-picked(i) => { root.window-look-picked(i); }
+                            finish => { root.setup-finish(); }
+                            skip => { root.setup-skip(); }
+                        }
                         settings := SettingsPage {
                             x: root.section-x;
                             y: root.section-y;
@@ -1072,6 +1097,7 @@ export component AppWindow inherits Window {
                             appearance: root.appearance;
                             appearance-note: root.appearance-note;
                             appearance-picked(i) => { root.appearance-picked(i); }
+                            run-setup => { root.run-setup(); }
                             sun-theme: root.sun-theme;
                             sun-theme-toggled => { root.sun-theme-toggled(); }
                             tab-slide: root.tab-slide;

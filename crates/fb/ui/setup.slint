@@ -1,0 +1,483 @@
+// The first-run setup (look round H4): a page in the page area, as Settings is. Four steps: the theme (big tiles with a
+// mini window each; a pick is applied at once, so this page changes as the person chooses), the accent colour, the
+// window's layout and material, and a short summary. Skip is on every step. The choices go through the same callbacks
+// and the `Appear` global the Look section uses; Rust saves them and writes the `setup_done` flag at the end or at Skip.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { Ink, TextButton, Icon } from "page.slint";
+import { Segmented, Toggle, Slider } from "controls.slint";
+import { Appear, DotGrid } from "appearance.slint";
+import { WindowLookTiles, SettingsSections } from "settings.slint";
+
+// One theme's tile: a mini window drawn with the theme's own colours, its name and one line.
+component SetupTile inherits Rectangle {
+    in property <string> label;
+    in property <string> line;
+    in property <color> ground;
+    in property <color> side;
+    in property <color> text;
+    in property <color> accent;
+    in property <bool> on;
+    callback clicked();
+    height: 132px;
+    border-radius: 12px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    border-width: root.on ? 2px : Px.hair();
+    border-color: root.on ? Theme.accent : Theme.divider;
+    animate border-color { duration: Motion.d(90ms); easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.on ? root.label + ", chosen" : root.label;
+    accessible-action-default => { root.clicked(); }
+    // The mini window: sidebar, a centered address pill, the page as a card.
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        height: 70px;
+        border-radius: 7px;
+        background: root.ground;
+        clip: true;
+        border-width: Px.hair();
+        border-color: root.text.with-alpha(0.22);
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * 0.28;
+            height: parent.height;
+            background: root.side;
+        }
+        // The sidebar's rows, the first one the chosen tab.
+        Rectangle {
+            x: 6px;
+            y: 18px;
+            width: parent.width * 0.28 - 12px;
+            height: 7px;
+            border-radius: 3px;
+            background: root.accent.with-alpha(0.85);
+        }
+        Rectangle {
+            x: 6px;
+            y: 30px;
+            width: parent.width * 0.28 - 18px;
+            height: 5px;
+            border-radius: 2px;
+            background: root.text.with-alpha(0.35);
+        }
+        Rectangle {
+            x: 6px;
+            y: 40px;
+            width: parent.width * 0.28 - 22px;
+            height: 5px;
+            border-radius: 2px;
+            background: root.text.with-alpha(0.25);
+        }
+        // The address pill, centered in the part right of the sidebar.
+        Rectangle {
+            x: parent.width * 0.28 + (parent.width * 0.72 - self.width) / 2;
+            y: 6px;
+            width: parent.width * 0.4;
+            height: 8px;
+            border-radius: 4px;
+            background: root.text.with-alpha(0.2);
+        }
+        // The page card.
+        Rectangle {
+            x: parent.width * 0.28 + 6px;
+            y: 20px;
+            width: parent.width * 0.72 - 12px;
+            height: parent.height - 26px;
+            border-radius: 5px;
+            background: root.text.with-alpha(0.08);
+            border-width: Px.hair();
+            border-color: root.text.with-alpha(0.14);
+            Rectangle {
+                x: 8px;
+                y: 9px;
+                width: parent.width * 0.5;
+                height: 5px;
+                border-radius: 2px;
+                background: root.text.with-alpha(0.55);
+            }
+            Rectangle {
+                x: 8px;
+                y: 19px;
+                width: parent.width * 0.32;
+                height: 4px;
+                border-radius: 2px;
+                background: root.text.with-alpha(0.3);
+            }
+            Rectangle {
+                x: parent.width - 20px;
+                y: parent.height - 18px;
+                width: 11px;
+                height: 11px;
+                border-radius: 6px;
+                background: root.accent;
+            }
+        }
+    }
+    Text {
+        x: 10px;
+        y: 82px;
+        width: parent.width - 20px;
+        height: 20px;
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        font-weight: root.on ? 600 : 500;
+        color: root.on ? Theme.text : Theme.text-soft;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 10px;
+        y: 102px;
+        width: parent.width - 20px;
+        height: 24px;
+        text: root.line;
+        font-family: Theme.font-ui;
+        font-size: 11px;
+        color: Theme.dim;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// One line of the summary: a name at the left, the choice at the right.
+component SumRow inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <bool> divider: true;
+    height: 40px;
+    if root.divider: Rectangle {
+        x: 16px;
+        y: parent.height - 1px;
+        width: parent.width - 32px;
+        height: Px.hair();
+        background: Theme.divider;
+    }
+    Text {
+        x: 16px;
+        width: 140px;
+        height: parent.height;
+        text: root.name;
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        color: Theme.dim;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 160px;
+        width: parent.width - 176px;
+        height: parent.height;
+        text: root.value;
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component SetupPage inherits Rectangle {
+    // The theme in force (`Appearance::index` order) and the window look (`WindowLook::index` order).
+    in property <int> appearance;
+    in property <int> window-look;
+    in property <string> window-look-note;
+    in-out property <int> step: 0;
+    callback appearance-picked(int);
+    callback window-look-picked(int);
+    // Start browsing, and Skip (every step): both end the setup; what was picked stays.
+    callback finish();
+    callback skip();
+
+    background: Theme.ground;
+    opacity: self.visible ? 1 : 0;
+    animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    changed visible => {
+        if (self.visible) { root.step = 0; }
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.skip();
+                return accept;
+            }
+            reject
+        }
+    }
+    public function focus-page() { keys.focus(); }
+
+    out property <[string]> step-names: ["Theme", "Accent colour", "Layout and material", "Done"];
+    property <[string]> step-titles: ["Pick a look", "Pick an accent colour", "Pick a layout", "You are ready"];
+    property <[string]> step-lines: [
+        "The page changes as you choose. You can change it later in Settings.",
+        "The colour of the chosen tab, buttons and switches.",
+        "How the window is arranged, and whether Windows shows through it.",
+        "Here is what you chose."
+    ];
+    property <[string]> theme-lines: ["Warm dark greys", "Pure black", "Warm paper", "Cream paper", "Warm browns", "See-through tints", "As Windows is set"];
+    property <length> col-w: min(root.width - (root.width < 420px ? 24px : 56px), 720px);
+    property <int> last: 3;
+    property <int> tile-cols: root.col-w >= 600px ? 4 : root.col-w >= 440px ? 3 : 2;
+    property <int> tile-rows: Appear.themes.length > 0 ? ceil(Appear.themes.length / root.tile-cols) : 1;
+
+    VerticalLayout {
+        width: root.col-w;
+        x: (parent.width - self.width) / 2;
+        padding-top: 14px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        // The head: where we are, and Skip.
+        HorizontalLayout {
+            spacing: 10px;
+            height: 30px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Set up Flare Browser  -  step " + (root.step + 1) + " of " + (root.last + 1) + ": " + root.step-names[root.step];
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    color: Theme.dim;
+                    overflow: elide;
+                }
+            }
+            TextButton {
+                label: "Skip setup";
+                kind: 2;
+                clicked => { root.skip(); }
+            }
+        }
+
+        // The title and its line.
+        VerticalLayout {
+            spacing: 3px;
+            Text {
+                text: root.step-titles[root.step];
+                font-family: Theme.font-ui;
+                font-size: 22px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.step-lines[root.step];
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                color: Theme.dim;
+                wrap: word-wrap;
+            }
+        }
+
+        // The step. A short window scrolls it.
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 60px;
+            clip: true;
+            Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, body.preferred-height);
+            body := VerticalLayout {
+                width: parent.width;
+                y: 0px;
+                alignment: start;
+                spacing: 12px;
+
+                // 1 Theme.
+                if root.step == 0: VerticalLayout {
+                    spacing: 10px;
+                    for r in root.tile-rows: HorizontalLayout {
+                        spacing: 10px;
+                        for c in root.tile-cols: Rectangle {
+                            property <int> k: r * root.tile-cols + c;
+                            height: 132px;
+                            if self.k < Appear.themes.length: SetupTile {
+                                width: parent.width;
+                                label: Appear.themes[parent.k].label;
+                                line: root.theme-lines[parent.k];
+                                ground: Appear.themes[parent.k].ground;
+                                side: Appear.themes[parent.k].side;
+                                text: Appear.themes[parent.k].text;
+                                accent: Appear.themes[parent.k].accent;
+                                on: root.appearance == parent.k;
+                                clicked => { root.appearance-picked(parent.k); }
+                            }
+                        }
+                    }
+                }
+
+                // 2 Accent colour.
+                if root.step == 1: Rectangle {
+                    background: Ink.surface;
+                    border-radius: 12px;
+                    border-width: Px.hair();
+                    border-color: Theme.divider;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 16px;
+                        DotGrid {
+                            fills: Appear.accents;
+                            names: Appear.accent-names;
+                            chosen: Appear.accent-pick;
+                            picked(i) => { Appear.accent-picked(i); }
+                        }
+                        Text {
+                            text: Appear.accent-pick >= 0 ? "Chosen: " + Appear.accent-names[Appear.accent-pick] : "Chosen: the theme's own colour";
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            color: Theme.text-soft;
+                        }
+                        // A sample of what the accent paints.
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            TextButton { label: "A button"; kind: 1; }
+                            TextButton { label: "Another"; }
+                            VerticalLayout {
+                                alignment: center;
+                                Toggle { checked: true; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Slider { width: 140px; value: 0.6; label: "A slider"; }
+                            }
+                        }
+                        if Appear.accent-set: HorizontalLayout {
+                            alignment: start;
+                            TextButton {
+                                kind: 2;
+                                label: "Use the theme's own";
+                                clicked => { Appear.accent-reset(); }
+                            }
+                        }
+                    }
+                }
+
+                // 3 Layout and material.
+                if root.step == 2: VerticalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 12px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        VerticalLayout {
+                            WindowLookTiles {
+                                chosen: root.window-look;
+                                note: root.window-look-note;
+                                picked(i) => { root.window-look-picked(i); }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 12px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        VerticalLayout {
+                            padding: 10px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 6px;
+                            Text {
+                                text: "Mica (experimental)";
+                                font-family: Theme.font-ui;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            Text {
+                                text: Appear.material-note != "" ? Appear.material-note : "Ask Windows 11 to show your wallpaper through the window. Say no if unsure.";
+                                font-family: Theme.font-ui;
+                                font-size: 12px;
+                                color: Appear.material-note != "" ? Theme.danger : Theme.dim;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                Segmented {
+                                    width: 280px;
+                                    labels: ["No, keep it plain", "Yes, try Mica"];
+                                    chosen: Appear.material == 1 ? 1 : 0;
+                                    picked(i) => { Appear.material-picked(i == 1 ? 1 : 0); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4 Done.
+                if root.step == 3: VerticalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 12px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        VerticalLayout {
+                            SumRow { name: "Theme"; value: SettingsSections.appearance-labels[root.appearance]; }
+                            SumRow {
+                                name: "Accent colour";
+                                value: Appear.accent-pick >= 0 ? Appear.accent-names[Appear.accent-pick] : Appear.accent-set ? "Your own colour" : "The theme's own";
+                            }
+                            SumRow { name: "Window layout"; value: SettingsSections.window-look-labels[root.window-look]; }
+                            SumRow {
+                                name: "Mica";
+                                value: Appear.material == 1 ? "Yes (experimental)" : Appear.material == 2 ? "No (glass tint)" : "No";
+                                divider: false;
+                            }
+                        }
+                    }
+                    Text {
+                        text: "All of this can be changed in Settings, under Look. There you can also run this setup again.";
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            }
+        }
+
+        // The foot: the steps as dots, Back and Next.
+        HorizontalLayout {
+            height: 32px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for n in root.last + 1: Rectangle {
+                        width: n == root.step ? 18px : 7px;
+                        height: 7px;
+                        border-radius: 4px;
+                        background: n == root.step ? Theme.accent : n < root.step ? Theme.accent.with-alpha(0.5) : Theme.divider;
+                        animate width { duration: Motion.d(120ms); easing: ease-out; }
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.step > 0: TextButton {
+                label: "Back";
+                clicked => { root.step = root.step - 1; }
+            }
+            TextButton {
+                label: root.step == root.last ? "Start browsing" : "Next";
+                kind: 1;
+                clicked => {
+                    if (root.step == root.last) { root.finish(); } else { root.step = root.step + 1; }
+                }
+            }
+        }
+    }
+}
