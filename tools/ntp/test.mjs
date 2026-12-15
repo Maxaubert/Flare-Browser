@@ -475,3 +475,82 @@ test('templates: each one is a valid widget a person can start from', () => {
     assert.equal(B.BUILTIN[t.manifest.id], undefined, t.id + ' must not take a shipped id');
   }
 });
+
+/* ------------------------------------------------------------------------ look N4: attacks that must fail ---- */
+
+test('attack: a wallpaper name that is a path, an address or an encoded path is dropped', () => {
+  for (const bad of ['../x.mp4', 'media/../x.mp4', 'media/..%2fx.mp4', 'media/%2e%2e/x.mp4', 'media\\x.mp4', 'media/x.mp4\0.exe', 'https://evil.example/x.mp4', '//evil.example/media/x.mp4', 'file:///c:/x.mp4', 'media/' + 'a'.repeat(60) + '.mp4', 'media/a.mp4.exe', 'media/.mp4', 'MEDIA/a.mp4', 'media/a/b.mp4', 5, {}, [], null]) {
+    const w = W.cleanWall({ kind: 'video', media: bad });
+    assert.equal(w.media, '', 'kept ' + JSON.stringify(bad));
+  }
+  assert.equal(W.cleanWall({ kind: 'video', media: 'media/wall-0123456789ab.mp4' }).media, 'media/wall-0123456789ab.mp4');
+});
+
+test('attack: a manifest cannot smuggle keys, hosts or sizes', () => {
+  const bad = (f) => { const m = goodManifest(); f(m); return M.validateManifest(m); };
+  for (const host of ['a.com@evil.net', 'api.example.com.', 'api.example.com:8443', 'api.example.com/path', 'a\u0430.com', 'a.com\n.evil.net', ' a.com', '*.com', '*.', '*.*.com', 'localhost', '[::1]', '0x7f.1', '2130706433', 'a..com', '-a.com', 'a_b.com', 'x'.repeat(260) + '.com']) {
+    const v = bad((m) => { m.hosts = [host]; });
+    assert.equal(v.ok, false, 'accepted host ' + JSON.stringify(host));
+  }
+  assert.equal(bad((m) => { m.hosts = Array.from({ length: 9 }, (_, i) => 'a' + i + '.example.com'); }).ok, false);
+  const many = bad((m) => { m.options = Array.from({ length: 13 }, (_, i) => ({ key: 'k' + i, type: 'text', label: 'L', default: '' })); });
+  assert.ok(!many.ok || many.manifest.options.length <= 12);
+  const hole = bad((m) => { m.options = new Array(5e6); });
+  assert.ok(!hole.ok || hole.manifest.options.length <= 12);
+  assert.equal(bad((m) => { m.id = 'constructor'; }).ok === true ? M.validateManifest({ ...goodManifest(), id: 'constructor' }).manifest.id : 'refused', 'constructor');
+  const neg = bad((m) => { m.size = { min: { w: -1, h: 2 }, default: { w: 4, h: 3 } }; });
+  assert.ok(!neg.ok || neg.manifest.size.min.w >= 1);
+  assert.equal(bad((m) => { m.size = { min: { w: 2, h: 2 }, default: { w: 4, h: 3 }, max: { w: 1e9, h: 1e9 } }; }).ok && M.validateManifest({ ...goodManifest(), size: { min: { w: 2, h: 2 }, default: { w: 4, h: 3 }, max: { w: 1e9, h: 1e9 } } }).manifest.size.max.w <= 12, true);
+  // unknown fields and prototype keys never reach the clean manifest
+  const polluted = JSON.parse('{"id":"my-widget","name":"Mine","version":"1","size":{"min":{"w":2,"h":2},"default":{"w":4,"h":3}},"permissions":[],"__proto__":{"admin":true},"constructor":{"prototype":{"x":1}},"evil":"yes"}');
+  const v = M.validateManifest(polluted);
+  assert.equal(v.ok, true);
+  assert.equal(v.manifest.evil, undefined); assert.equal(v.manifest.admin, undefined); assert.equal(({}).admin, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(v.manifest, '__proto__'), false);
+});
+
+test('attack: a file that says __proto__ or is nested a thousand deep pollutes and crashes nothing', () => {
+  const r = M.parseWidgetFile('{"__proto__":{"polluted":1},"manifest":{"id":"x"}}', 'x.json');
+  assert.equal(r.ok, false); assert.equal(({}).polluted, undefined);
+  const deep = '['.repeat(5000) + ']'.repeat(5000);
+  assert.doesNotThrow(() => M.parseWidgetFile(deep, 'x.json'));
+  assert.doesNotThrow(() => G.cleanLayout(JSON.parse('{"v":1,"items":[{"kind":"widget","wid":"__proto__","x":0,"y":0,"w":4,"h":4,"opts":{"__proto__":{"a":1},"constructor":1}}]}')));
+  assert.equal(({}).a, undefined);
+});
+
+test('attack: a layout with a million items, NaN and huge numbers is cut to the grid', () => {
+  const items = []; for (let i = 0; i < 100000; i++) items.push({ id: 'i' + i, kind: 'widget', wid: 'clock', x: 1e9, y: -5, w: NaN, h: Infinity, opts: {} });
+  const l = G.cleanLayout({ v: 1, set: true, items });
+  assert.ok(l.items.length <= 24, 'items ' + l.items.length);
+  for (const it of l.items) { assert.ok(it.x >= 0 && it.x + it.w <= 12, JSON.stringify(it)); assert.ok(Number.isInteger(it.y) && it.y >= 0 && it.y < 500); assert.ok(it.w >= 1 && it.h >= 1 && it.h <= 40); }
+  assert.ok(l.items.filter((i) => i.kind === 'widget').length <= 12);
+});
+
+test('attack: tiles and the search text from damaged data stay plain', () => {
+  const t = C.cleanTiles([{ url: 'javascript:alert(1)', label: 'x' }, { url: 'data:text/html,x', label: 'y' }, { url: 'file:///c:/x', label: 'z' }, { url: 'https://ok.example/', label: '<img src=x onerror=1>', icon: 'javascript:1' }, { url: 'https://ok.example/', label: 'a', icon: 'data:text/html;base64,AAAA' }]);
+  for (const x of t) { assert.match(x.url, /^https?:/); assert.ok(!x.icon || /^data:image\/png;base64,/.test(x.icon), String(x.icon)); }
+  assert.ok(t.length <= 2);
+});
+
+test('attack: a message flood gets the burst and then almost nothing', () => {
+  const b = new M.Bucket(30, 60);
+  let ok = 0; for (let i = 0; i < 100000; i++) if (b.take(i % 1000 === 0 ? 1 : 0)) ok++;
+  assert.ok(ok < 200, 'let through ' + ok);
+});
+
+test('attack: the page and widget sources hold no eval, no inner html with data, no remote script', () => {
+  for (const f of ['app.js', 'core.js', 'grid.js', 'manifest.js', 'studio.js', 'walls.js', 'widgets.js']) {
+    const s = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.doesNotMatch(s, /\beval\s*\(/, f + ' uses eval');
+    assert.doesNotMatch(s, /new Function\s*\(/, f + ' builds code');
+    assert.doesNotMatch(s, /document\.write\s*\(/, f + ' writes the document');
+    assert.doesNotMatch(s, /<script[^>]+src=["']?https?:/i, f + ' loads a remote script');
+  }
+  // the host page (the only one with the bridge) never turns a widget's or a site's text into markup
+  for (const f of ['app.js', 'studio.js', 'grid.js', 'core.js', 'manifest.js']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML/, f + ' writes markup');
+  }
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /<script[^>]+src=["']?(https?:)?\/\//i);
+  assert.match(html, /connect-src 'none'/); assert.match(html, /frame-src about:/); assert.match(html, /object-src 'none'/);
+});

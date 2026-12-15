@@ -67,6 +67,10 @@ pub struct NtpGlue {
     sys_last: Option<(Instant, fb_win::sys_stats::Stats)>,
     /// When each product page was last read, and which shops asked us to stop (saved).
     price_gate: PriceGate,
+    /// Settings asked for a new tab in edit mode: the next page's first state carries it (for ten seconds).
+    edit_next: Option<Instant>,
+    /// The line under the new tab rows in Settings (what the last button did).
+    pub note: String,
 }
 
 /// Host fetches at once.
@@ -108,6 +112,8 @@ impl NtpGlue {
             fetch_requests: 0,
             sys: fb_win::sys_stats::Sampler::default(),
             sys_last: None,
+            edit_next: None,
+            note: String::new(),
             price_gate: PriceGate::from_json(
                 &ntp_widgets::read_json(&profile.join(PRICE_FILE), 256 * 1024)
                     .unwrap_or(Value::Null),
@@ -311,6 +317,75 @@ impl Ctl {
         }
     }
 
+    // ---- Settings > New tab: the page's own actions (look N4) ----
+
+    /// "Customize": a new tab that opens in edit mode.
+    pub(crate) fn ntp_settings_customize(&mut self) {
+        self.ntp.edit_next = Some(Instant::now());
+        let acts = self.shell.new_blank_tab();
+        self.apply(acts);
+    }
+
+    /// "Reset the page": the layout, the widgets the person added, what they stored and the price rhythm go. The
+    /// wallpaper, the name and the tiles stay.
+    pub(crate) fn ntp_settings_reset(&mut self) {
+        self.ntp.layout = ntp_widgets::default_layout();
+        self.ntp.widgets.list.clear();
+        self.ntp.wstore = WStore::default();
+        self.ntp.price_gate = PriceGate::default();
+        self.ntp_save_layout();
+        self.ntp_save_widgets();
+        self.ntp_save_wstore();
+        let _ = std::fs::remove_file(self.ntp.profile.join(PRICE_FILE));
+        let body = json!({
+            "layout": self.ntp.layout,
+            "widgets": Vec::<Value>::new(),
+        });
+        self.ntp_push("state", body, None);
+        self.ntp.note = "The layout and the widgets are back to the start.".into();
+        self.sync();
+    }
+
+    /// "Clear price history": every watched product keeps its place and forgets its older prices.
+    pub(crate) fn ntp_settings_forget_prices(&mut self) {
+        let n = self.ntp.wstore.forget_price_history();
+        if n > 0 {
+            self.ntp_save_wstore();
+        }
+        self.ntp.note = match n {
+            0 => "There was no price history to clear.".into(),
+            1 => "Cleared 1 older price. Open pages show it on their next visit.".into(),
+            n => format!("Cleared {n} older prices. Open pages show it on their next visit."),
+        };
+        self.sync();
+    }
+
+    /// "Clear the shopping searches list": the widget hides what it lists now. Your history is not touched.
+    pub(crate) fn ntp_settings_hide_shop(&mut self) {
+        self.ntp
+            .wstore
+            .hide_shop_searches(now_secs().saturating_mul(1000));
+        self.ntp_save_wstore();
+        self.ntp.note =
+            "The shopping searches list is empty now. Your history is untouched.".into();
+        self.sync();
+    }
+
+    /// The Settings rows' state.
+    pub(crate) fn ntp_settings_widget_count(&self) -> i32 {
+        let n = self
+            .ntp
+            .layout
+            .get("items")
+            .and_then(Value::as_array)
+            .map_or(0, |a| {
+                a.iter()
+                    .filter(|i| i.get("kind").and_then(Value::as_str) == Some("widget"))
+                    .count()
+            });
+        i32::try_from(n).unwrap_or(0)
+    }
+
     /// The messages the shell collected from the pages.
     pub(crate) fn ntp_pump(&mut self) {
         for (tab, payload) in self.shell.take_ntp_inbox() {
@@ -344,7 +419,17 @@ impl Ctl {
         };
         match req {
             Req::GetState => {
-                let v = ntp_page::answer(id, true, self.ntp_state());
+                let mut st = self.ntp_state();
+                if self
+                    .ntp
+                    .edit_next
+                    .take()
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(10))
+                    && let Value::Object(m) = &mut st
+                {
+                    m.insert("edit".into(), json!(true));
+                }
+                let v = ntp_page::answer(id, true, st);
                 self.ntp_send(tab, &v);
             }
             Req::MostVisited => {

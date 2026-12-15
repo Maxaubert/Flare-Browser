@@ -2008,6 +2008,11 @@ impl Shell {
     }
 
     /// The tab `id` has a view (it is open and not asleep).
+    /// The new tab page is the web page (and it has not failed): Settings shows its own rows then.
+    pub fn web_ntp_active(&self) -> bool {
+        self.web_ntp_on()
+    }
+
     /// The new tab page is the web page (and it has not failed).
     fn web_ntp_on(&self) -> bool {
         self.web_ntp && !self.ntp_failed

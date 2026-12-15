@@ -4928,6 +4928,10 @@ fn wire_settings(app: &AppWindow) {
     app.on_newtab_motion_picked(|i| with_ctl(move |c| c.set_newtab_motion(i)));
     app.on_newtab_count_picked(|i| with_ctl(move |c| c.set_newtab_count(i)));
     app.on_newtab_unhide(|| with_ctl(|c| c.newtab_unhide()));
+    app.on_newtab_customize(|| with_ctl(|c| c.ntp_settings_customize()));
+    app.on_newtab_reset(|| with_ctl(|c| c.ntp_settings_reset()));
+    app.on_newtab_forget_prices(|| with_ctl(|c| c.ntp_settings_forget_prices()));
+    app.on_newtab_hide_shop(|| with_ctl(|c| c.ntp_settings_hide_shop()));
     app.on_newtab_hide_tile(|u, k| {
         let url = u.to_string();
         with_ctl(move |c| c.newtab_hide_tile(&url, k));

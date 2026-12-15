@@ -101,6 +101,48 @@ that the widget cannot read the parent, use storage, open windows, use the netwo
 through, and that the page forwards none of them. Run it by hand: `node tools/ntp/security.mjs`. The same rules have
 Node unit tests (`tools/ntp/test.mjs`, run by `cargo nextest` through `crates/fb/tests/ntp_js.rs`) and Rust tests.
 
+### Review result (look N4, 2026-12-15)
+
+Each attack was tried and has a test that keeps it from coming back. "By hand" means a headless Edge run that is not in CI.
+
+| Attack | Result | Where it is checked |
+| --- | --- | --- |
+| A widget reads `parent`, `top`, the bridge, storage, cookies, IndexedDB; opens a window; uses fetch, XHR, WebSocket or an image to reach a host; navigates | Refused, and nothing reaches the app (124 refused calls in the flood) | `node tools/ntp/security.mjs` (by hand), `hostile.js` |
+| A message flood from one widget | The token bucket lets the burst through and little more (under 200 of 100000 tries) | `test.mjs` "a message flood", `Bucket` |
+| A message that is huge, nested 5000 deep, circular, or names `__proto__`, `constructor`, `eval` | Refused, never throws, never pollutes `Object.prototype` | `test.mjs` "rpc: nothing a widget sends", "attack: a file that says __proto__" |
+| A manifest with a host such as `a.com@evil.net`, `a.com:8443`, `localhost`, a number, `*.com`, a trailing dot, 9 hosts, 13 options, a million-slot array, negative or huge sizes | Refused or cut to the limits; unknown and prototype keys never reach the clean manifest | `test.mjs` "attack: a manifest cannot smuggle" |
+| A layout file with 100000 items, `NaN`, huge numbers, a widget called `__proto__` | Cut to 24 items and 12 widgets inside the grid | `test.mjs` "attack: a layout with a million items" |
+| A wallpaper name that is a path (`../`, encoded, `\`, an address, a null byte, a double extension) | Dropped by the page (`MEDIA_RE`) and by the app (`media_name_ok`); only `media/wall-<hex>.<ext>` is served | `test.mjs` "attack: a wallpaper name", `ntp_page.rs` tests |
+| A file with the wrong signature, a renamed program, a video over 200 MB, a device name | Refused by the first bytes, the counted copy and the name check | `ntp_page.rs` `files_are_told_by_their_first_bytes`, `the_wrong_kind_or_a_renamed_program_is_refused` |
+| A price or feed address that is `127.1`, `0x7f.0.0.1`, `0177.0.0.1`, `2130706433`, `[::ffff:127.0.0.1]`, `10.x`, `169.254.169.254`, `localhost.`, `.local`, `.lan`, a user name, a port, http, file | Refused at the address check. **Found and fixed: `https://localhost./` (a trailing dot) passed the name check** (the connect-time resolver would still have refused it). | `ntp_fetch.rs` `the_any_public_readers_refuse_every_way_to_name_this_pc_or_the_lan` |
+| A redirect from a public page to a private address, to http, to a protocol-relative address | Each hop is checked again; refused | `ntp_fetch.rs` `a_redirect_must_stay_on_an_approved_https_host` and the test above |
+| Stored data read back (tiles, icons, layout, widget storage) holding `javascript:` or `data:` addresses | Cleaned on the way in | `test.mjs` "attack: tiles", `ntp_widgets.rs` tests |
+| A site or widget name that holds markup | The host page never writes markup (`innerHTML` is not used in `app.js`, `studio.js`, `grid.js`, `core.js`, `manifest.js`: a test scans for it) | `test.mjs` "attack: the page and widget sources" |
+
+What is not covered by a test and is a known limit: the virtual host serves the whole `<profile>\ntp\` folder, so a file put there by
+another program on this PC would be served to the page (a program that can write there can already change the profile). The page's
+CSP stops the page's scripts from loading anything remote. Brave's scriptlet and filter lists are not part of this page.
+
+### Performance (look N4, headless Edge, 1280x800, a hidden window)
+
+`node tools/ntp/perf.mjs gpu` (real GPU path on this PC; the display is 144 Hz). Main thread CPU is the page's own
+(the GPU process is not counted). `node tools/ntp/perf.mjs` (no `gpu`) uses the software renderer.
+
+| Case | Page frames | Wallpaper frames | Main thread CPU | JS heap |
+| --- | --- | --- | --- | --- |
+| Still wallpaper (Plain, Soft), nothing animating | no loop: 0.4 requestAnimationFrame calls a second | none | 0 % | 2.3 MB |
+| 12 widgets, still wallpaper | 2.2 callbacks a second | none | 0 % | 2.2 MB |
+| Each of the 10 moving wallpapers | 144 | 72 (the cap: every second frame on a 144 Hz screen, all frames on 60 Hz) | 1.4 to 2.2 % | 4.2 to 4.6 MB |
+| Dashboard layout over Aurora | 144 | 72 | 2.6 % | 4.6 MB |
+| 12 widgets over Aurora | 144 | 72 (p95 14 ms, max 14 ms) | 2.8 % | 4.8 MB |
+| Tab hidden (Aurora, or 12 widgets over Aurora) | 0 callbacks a second | stopped (`paused: hidden`) | 0.1 to 0.6 % | n/a |
+| Software renderer, any moving wallpaper | 60 | 59 to 60 (p95 16.8 ms) | 27 to 96 % (the CPU draws the shader) | 2.6 to 4.5 MB |
+
+Fixed in this review: a page-level `requestAnimationFrame` probe ran forever, which kept the compositor drawing 60 to 144 frames
+a second on a still page (the "idle" case). It now runs only on `?perf=1` or when a test asks for it. The perf overlay's 500 ms
+interval is armed only while the overlay is on. The wallpaper engine already caps its canvas at a device pixel ratio of 2 and drops
+to half size when frames run long.
+
 ## Shipped widgets (look N3)
 
 Each is a manifest plus a page and a script on the SDK, in `crates/fb/ntp/bw_time.js`, `bw_web.js`, `bw_local.js`,
@@ -162,6 +204,13 @@ search pages of Amazon, Prisjakt, FINN, Komplett, Elkjop, Proshop, Power, Kjell,
 CamelCamelCamel, PriceRunner, Geizhals, idealo and Google Shopping. Only the search words, the shop name, the host and a
 rebuilt https address go to the page. There is no network. The widget has a switch (off reads nothing) and a Clear button
 (it hides what is listed now with a time cut-off; it never deletes history).
+
+## Settings > New tab
+
+When the web page is in use, Settings shows: Customize (opens a new tab in edit mode), the tile count, hidden sites, Widgets (how many;
+Reset the page asks twice and keeps the wallpaper, name and tiles), Price history (clears the older prices of every watched product,
+keeps the products and the latest price) and Shopping searches list (hides what the widget lists now; the history is never touched).
+The fallback Slint page keeps its Background and Picture rows.
 
 ## Examples
 
