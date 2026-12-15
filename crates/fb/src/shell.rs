@@ -617,6 +617,9 @@ pub struct ShellView {
     pub menu: Option<usize>,
     /// The still is drawn in the page area (the view is hidden under an overlay).
     pub show_still: bool,
+    /// The new tab page (wallpaper and tiles) is drawn in the page area: the tab in front is a blank one, with its
+    /// view hidden (look pick 10.3E, 2026-12-15).
+    pub newtab: bool,
     /// The page in front may be bookmarked (an `http` or `https` page), and is.
     pub can_star: bool,
     pub starred: bool,
@@ -918,6 +921,14 @@ pub struct Shell {
     /// The person typed in the address field while an internal page was up: Enter on the page's name is then a
     /// search, not the page's own name (cleared when a page closes or opens, and on Escape).
     typed_over_page: bool,
+    /// The blank tab whose view is hidden under the new tab page, or that was kept from showing by it (the view
+    /// shows again, through [`Shell::reveal`], once the tab leaves the blank page).
+    newtab_hidden: Option<String>,
+    /// Tabs a page opened (`window.open`): a blank one of them is live, its opener writes into it, so it never shows
+    /// the new tab page.
+    page_opened: BTreeSet<String>,
+    /// A tab a page opens is being made: its view is not hidden at birth.
+    opening_by_page: bool,
 }
 
 impl Shell {
@@ -1018,6 +1029,9 @@ impl Shell {
             popup_log: Vec::new(),
             app_tabs: AppTabs::new(),
             typed_over_page: false,
+            newtab_hidden: None,
+            page_opened: BTreeSet::new(),
+            opening_by_page: false,
         }
     }
 
@@ -1190,6 +1204,7 @@ impl Shell {
         let url = p.url.clone();
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, &url);
+        let visible = visible && !self.newtab_blocks(id, first, true);
         self.web.open(id, first, self.bounds, visible);
         if visible {
             self.log_shown(id, true);
@@ -1224,6 +1239,7 @@ impl Shell {
         let visible = front && self.air.phase == Phase::Live;
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, url);
+        let visible = visible && !self.newtab_blocks(id, first, front);
         self.web.open(id, first, self.bounds, visible);
         if visible {
             self.log_shown(id, true);
@@ -1408,6 +1424,7 @@ impl Shell {
         };
         // A page tab has no history of its own (its page is the browser's): no Back, no Forward.
         let can_back = page.can_back;
+        let newtab = internal.is_none() && active.is_some_and(|a| self.newtab_covers(a));
         ShellView {
             rows,
             active: active.and_then(|a| self.tabs.index_of(a)),
@@ -1428,7 +1445,8 @@ impl Shell {
             // A page tab has no view to hide: an overlay over it counts as covered at once (the centered bar shows
             // once the page is covered), with no still drawn.
             show_still: matches!(self.air.phase, Phase::Still)
-                || (internal.is_some() && self.overlay_open()),
+                || ((internal.is_some() || newtab) && self.overlay_open()),
+            newtab,
             can_star: star.is_some() && self.lib.bookmarks().is_some(),
             starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
             // A page tab has no find: the bar left open on a web tab hides while it is in front (review, 2026-12-12).
@@ -1510,6 +1528,16 @@ impl Shell {
         if front {
             self.front_changed(before.as_deref());
         }
+        id
+    }
+
+    /// A tab a page opened (a link, `window.open`) beside `tab`, in front: its blank page is live, never the new tab
+    /// page. The answer is its id.
+    fn new_tab_by_page(&mut self, url: &str, tab: String) -> String {
+        self.opening_by_page = true;
+        let id = self.new_tab(url, Place::After(tab), true);
+        self.opening_by_page = false;
+        self.page_opened.insert(id.clone());
         id
     }
 
@@ -1683,7 +1711,10 @@ impl Shell {
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
         // A page is drawn in the window now, or a view still waits for the window to draw over one.
-        let over_page = self.internal_page().is_some() || self.reveal.take().is_some();
+        // A tab that showed the new tab page leaves it behind too: its pixels stay under a view shown at once.
+        let from_newtab = self.newtab_hidden.take().is_some();
+        let over_page =
+            self.internal_page().is_some() || self.reveal.take().is_some() || from_newtab;
         // The history page, the bookmark menu and the suggestions belonged to the page before: they close, so
         // the new front page is not left hidden under them.
         self.lib.close_history();
@@ -1780,6 +1811,7 @@ impl Shell {
 
     /// Shows or hides the view of the tab `id`, and keeps it in the log of what was shown.
     fn set_shown(&mut self, id: &str, on: bool) {
+        let on = self.newtab_gate(id, on);
         self.web.set_visible(id, on);
         self.log_shown(id, on);
     }
@@ -1800,6 +1832,105 @@ impl Shell {
     }
 
     /// The tab `id` has a view (it is open and not asleep).
+    /// The tab `id` shows the new tab page: it is in front, a web tab at the blank page, not held for the start's
+    /// extensions and not opened by a page. Its view stays hidden; the Slint page is drawn instead.
+    fn newtab_covers(&self, id: &str) -> bool {
+        self.active() == Some(id)
+            && self.app_page_of(id).is_none()
+            && self
+                .pages
+                .get(id)
+                .is_some_and(|p| p.url.eq_ignore_ascii_case(START_PAGE))
+            && self.hold_tab.as_deref() != Some(id)
+            && !self.page_opened.contains(id)
+            && !self.opening_by_page
+    }
+
+    /// A view made for `id` at `first` (the address its first load opens) is kept from showing: `first` is the
+    /// blank page of a tab not held and not opened by a page, and it is to be in front (`front`).
+    fn newtab_blocks(&mut self, id: &str, first: &str, front: bool) -> bool {
+        let blocks = front
+            && first.eq_ignore_ascii_case(START_PAGE)
+            && self.hold_tab.as_deref() != Some(id)
+            && !self.opening_by_page
+            && !self.page_opened.contains(id);
+        if blocks {
+            self.set_newtab_hidden(id);
+        }
+        blocks
+    }
+
+    /// The new tab page is up for `id`: the tiles are asked for again (a fresh list each time it shows).
+    fn set_newtab_hidden(&mut self, id: &str) {
+        if self.newtab_hidden.as_deref() != Some(id) {
+            self.lib.ask_tiles();
+            self.newtab_hidden = Some(id.to_string());
+        }
+    }
+
+    /// A click on a tile of the new tab page: the tab in front goes to the site's address (from the records: a web
+    /// page only).
+    pub fn open_tile(&mut self, url: &str) -> Vec<UiAct> {
+        let (Some(url), Some(id)) = (from_records(url), self.active().map(str::to_string)) else {
+            return Vec::new();
+        };
+        if !self.newtab_covers(&id) {
+            return Vec::new();
+        }
+        self.go_to(&id, &url);
+        vec![UiAct::FocusPage]
+    }
+
+    /// A show of the view of `id` is turned into a hide while the new tab page covers it (the page is Slint's).
+    fn newtab_gate(&mut self, id: &str, on: bool) -> bool {
+        if on && self.newtab_covers(id) {
+            self.set_newtab_hidden(id);
+            return false;
+        }
+        on
+    }
+
+    /// Keeps the front blank tab's view hidden under the new tab page, and gives the view back (through the reveal,
+    /// once the window has drawn the page area without the new tab page) when the tab left the blank page.
+    fn newtab_sync(&mut self) -> bool {
+        self.page_opened.retain(|id| self.pages.contains_key(id));
+        let want = self
+            .active()
+            .filter(|a| self.newtab_covers(a))
+            .map(str::to_string);
+        match want {
+            Some(a) => {
+                if self.newtab_hidden.as_deref() != Some(a.as_str()) {
+                    if self.has_view(&a) {
+                        self.web.set_visible(&a, false);
+                        self.log_shown(&a, false);
+                    }
+                    self.set_newtab_hidden(&a);
+                    return true;
+                }
+            }
+            None => {
+                // An overlay open over the page waits: the show comes after it.
+                if self.newtab_hidden.is_some() && !self.overlay_open() {
+                    let h = self.newtab_hidden.take().unwrap_or_default();
+                    if self.active() == Some(h.as_str())
+                        && self.has_view(&h)
+                        && self.app_page_of(&h).is_none()
+                        && self.reveal.is_none()
+                    {
+                        self.reveal = Some(Reveal {
+                            tab: h,
+                            focus: false,
+                            asked: false,
+                        });
+                    }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn has_view(&self, id: &str) -> bool {
         self.pages.contains_key(id) && !self.asleep.contains(id)
     }
@@ -1987,6 +2118,14 @@ impl Shell {
         };
         // A page tab has no view to cover: the Slint overlays draw over its Slint page as they are.
         if self.app_page_of(&active).is_some() {
+            self.air.phase = Phase::Live;
+            self.air.still = None;
+            self.air.asked = None;
+            self.air.drawn = None;
+            return;
+        }
+        // The new tab page has no view to cover either: the overlays draw over it as they are.
+        if self.newtab_covers(&active) {
             self.air.phase = Phase::Live;
             self.air.still = None;
             self.air.asked = None;
@@ -3478,6 +3617,9 @@ impl Shell {
         // Pictures made since the last look come in; those of closed tabs go.
         self.thumbs.drain(&ids, self.tabs.mru());
         let mut changed = self.sleep_tick(now);
+        if self.newtab_sync() {
+            changed = true;
+        }
         if self.popup_tick(now) {
             changed = true;
         }
@@ -3930,7 +4072,7 @@ impl Shell {
             }
             // A link the popup opens in a new window becomes a tab beside its page.
             WebEvent::NewTab { tab, url } => {
-                self.new_tab(&url, Place::After(tab), true);
+                self.new_tab_by_page(&url, tab);
             }
             // The host holds a download until it is answered: one from the popup is answered as the page's is.
             WebEvent::Download { id, file, url, .. } => self.begin_download(id, &file, &url),
@@ -4850,7 +4992,7 @@ impl Shell {
                 }
                 // The tab opens beside its page, in front, as Chrome does for a click on a `target=_blank` link.
                 // Its page takes the keys once its view exists; the address field lets them go now.
-                let id = self.new_tab(&url, Place::After(tab), true);
+                let id = self.new_tab_by_page(&url, tab);
                 self.focus_when_ready = Some(id);
                 return vec![UiAct::FocusPage];
             }
@@ -6545,6 +6687,93 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_tab_shows_the_new_tab_page_and_its_view_comes_when_it_goes_to_an_address() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        let blank = s.active().unwrap().to_string();
+        s.tick(Instant::now());
+        assert!(s.view().newtab);
+        assert!(!visible(&fake, &blank));
+        // An overlay over it has no still to draw: the Slint overlays draw over the Slint page.
+        s.open_menu(&blank, Instant::now());
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(s.view().show_still);
+        s.close_menu();
+        // Enter in the address field: the page leaves the new tab page, the view shows once the window drew.
+        assert!(s.submit_address("http://127.0.0.1:1/x"));
+        assert!(!s.view().newtab);
+        s.tick(Instant::now());
+        assert!(!visible(&fake, &blank), "not before the window drew");
+        assert!(s.take_reveal_request());
+        s.reveal();
+        assert!(visible(&fake, &blank));
+        // Back to the blank page: the new tab page again, the view hidden.
+        s.on_event(WebEvent::Url {
+            tab: blank.clone(),
+            url: START_PAGE.to_string(),
+        });
+        s.tick(Instant::now());
+        assert!(s.view().newtab);
+        assert!(!visible(&fake, &blank));
+        // Another tab in front: its view shows (after the window drew), the blank one stays hidden.
+        s.on_key(&ctrl(vk::KEY_1), false);
+        assert!(!s.view().newtab);
+        assert!(s.take_reveal_request());
+        s.reveal();
+        assert!(visible(&fake, "t1"));
+        assert!(!visible(&fake, &blank));
+    }
+
+    #[test]
+    fn the_new_tab_page_asks_for_its_tiles_and_a_tile_opens_a_web_page_only() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.take_store_ops();
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        s.tick(Instant::now());
+        let (token, read) = last_read(&mut s);
+        assert!(matches!(read, Read::Visited { .. }));
+        s.on_store(
+            token,
+            fb_store::Answer::Visited(vec![fb_store::HistoryEntry {
+                url: "https://a.example/".into(),
+                title: "A".into(),
+                visits: 3,
+                last_visit: 1,
+            }]),
+        );
+        assert_eq!(s.library().tiles().len(), 1);
+        // Only a web page opens from a tile.
+        assert!(s.open_tile("javascript:alert(1)").is_empty());
+        assert!(s.view().newtab);
+        assert_eq!(s.open_tile("https://a.example/"), [UiAct::FocusPage]);
+        assert!(!s.view().newtab);
+        assert_eq!(s.page().url, "https://a.example/");
+    }
+
+    #[test]
+    fn a_blank_tab_a_page_opened_stays_a_live_view() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::NewTab {
+            tab: "t1".to_string(),
+            url: START_PAGE.to_string(),
+        });
+        drain(&mut s, &seen);
+        let opened = s.active().unwrap().to_string();
+        assert_ne!(opened, "t1");
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        assert!(visible(&fake, &opened));
+    }
+
+    #[test]
     fn closing_the_last_tab_opens_a_fresh_one() {
         let (mut s, fake, _) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
@@ -6553,7 +6782,9 @@ mod tests {
         assert_eq!(order(&s), ["t2"]);
         assert_eq!(s.active(), Some("t2"));
         assert_eq!(fake.controllers(), 1);
-        assert!(visible(&fake, "t2"));
+        // The blank tab shows the new tab page: its view stays hidden.
+        assert!(!visible(&fake, "t2"));
+        assert!(s.view().newtab);
         assert_eq!(s.page().url, START_PAGE);
         assert_eq!(s.view().address, "");
     }
@@ -6660,7 +6891,9 @@ mod tests {
         // Ctrl+W closes the tab in front.
         s.on_key(&ctrl(vk::W), false);
         assert_eq!(order(&s), ["t1", "t2", "t4"]);
-        assert!(visible(&fake, "t4"));
+        // t4 is a blank tab: the new tab page shows, not its view.
+        assert!(!visible(&fake, "t4"));
+        assert!(s.view().newtab);
         // Ctrl+L opens the centered bar (PR 13).
         assert_eq!(s.on_key(&ctrl(vk::L), false), vec![UiAct::FocusOmni]);
         // A key that is no chord does nothing.
@@ -6956,9 +7189,13 @@ mod tests {
         drain(&mut s, &seen);
         assert_eq!(s.phase(), Phase::Live);
         let front = s.active().unwrap().to_string();
-        assert!(visible(&fake, &front));
+        assert!(!visible(&fake, &front));
+        assert!(s.view().newtab);
         s.on_key(&ctrl(vk::KEY_1), false);
         assert_eq!(s.phase(), Phase::Live);
+        // Coming from the new tab page, the view shows once the window drew the page area without it.
+        assert!(s.take_reveal_request());
+        s.reveal();
         assert!(visible(&fake, "t1"));
         assert!(s.hide_log().is_empty(), "no view hid behind a still");
         // The menu stays a cover of its own: a new front tab under it waits behind the still.
@@ -7894,6 +8131,9 @@ mod tests {
         let calls = fake.calls();
         assert!(matches!(&calls[0], Call::Open { url, .. } if url == START_PAGE));
         assert_eq!(s.page().url, START_PAGE);
+        // The held tab waits on `about:blank` in a live view: it is not the new tab page.
+        assert!(visible(&fake, "t1"));
+        assert!(!s.view().newtab);
         drain(&mut s, &seen);
         let calls = fake.calls();
         let add = calls

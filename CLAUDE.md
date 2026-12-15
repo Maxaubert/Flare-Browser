@@ -94,6 +94,13 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan for `shell.rs`, `main.rs`, `url.rs`:
   `docs/arch-split-plan.md` (waits for Max).
+- New tab page (look picks 10.3E, 10.7A, 2026-12-15): a blank tab (`about:blank`, not held, not opened by a page) keeps its view
+  HIDDEN and the window draws `ui/newtab.slint` in the page area (`ShellView.newtab`, `Shell::newtab_covers`; every show goes
+  through `set_shown`, which turns it into a hide; the view comes back through the reveal when the tab leaves the blank page).
+  Tiles = `Read::Visited` (most visited, one per host, `Library::tiles`); a click is `Shell::open_tile` (`from_records`).
+  Background (Plain, Soft, Picture, Theme) is `settings.json` `new_tab` (`newtab_prefs.rs`, only a word). The picture is a copy
+  (`newtab_picture.rs`: capped read, PNG/JPEG by signature, pixel cap, shrunk, kept as `<profile>\newtab\wallpaper.png`) chosen
+  with `fb_win::file_dialog` on a thread; `newtab_glue.rs` is the window's side. Under `--e2e` the dialog never opens.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - `crates/fb-theme`: theme tokens (copied from Flare). `look.rs` is the chrome `Palette` (dark today): every colour in `ui/*.slint` is a `Theme` token, set only through `crates/fb/src/look.rs` (`apply_theme`, `join` for popup windows); no literal colours in `.slint`.
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).

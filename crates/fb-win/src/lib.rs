@@ -15,6 +15,7 @@ pub mod detached;
 #[cfg(windows)]
 pub mod dim_window;
 pub mod dwm;
+pub mod file_dialog;
 pub mod front_key;
 #[cfg(windows)]
 pub mod helper_pipe;
