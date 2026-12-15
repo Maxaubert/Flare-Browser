@@ -475,6 +475,8 @@ impl Ctl {
     /// wants when it is not the one on show. The drift runs only while the new tab page shows, a drawn background
     /// is chosen, Static is not, Windows' animation effects are on, and it is not an e2e run.
     fn show_newtab_art(&mut self, app: &AppWindow, on: bool) {
+        // The drawn drift is the fallback's only: while the web page is the new tab it never runs (no timer, no frames).
+        let on = on && !self.shell.web_ntp_active();
         let kind = self.newtab.prefs.background.art();
         let reduce = app.global::<Motion>().get_reduce();
         let animating =
