@@ -823,6 +823,15 @@ impl Ctl {
         }
         // A blocked request only moves the shield's count, and an ad-heavy page has hundreds: they share one sync.
         let count_only = matches!(e, WebEvent::Blocked { .. });
+        // A click on the page takes the keys from the address pill (clicked inline, Escape or a click elsewhere ends
+        // it): the pill narrows again. Only a real focus move; the e2e window never moves the keys.
+        if matches!(e, WebEvent::Focus { has: true, .. })
+            && self.real_focus
+            && let Some(app) = self.app.upgrade()
+            && app.get_address_focused()
+        {
+            app.invoke_blur_address();
+        }
         let acts = self.shell.on_event(e);
         if count_only {
             sync_soon();
@@ -4747,6 +4756,18 @@ fn wire_records(app: &AppWindow) {
             let i = row_index(i);
             let acts = c.shell.pick_omni(i, c.omni_fade());
             c.omni_closed(acts);
+        })
+    });
+    // The pill was clicked (it took the keys inside the window): the window takes them from the page's child window,
+    // as Ctrl+L does, so typing and Escape reach the pill.
+    app.on_address_gained(|| {
+        with_ctl(|c| {
+            if c.real_focus {
+                // SAFETY: SetFocus on our own live window, from its own thread.
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(c.hwnd as *mut _);
+                }
+            }
         })
     });
     app.on_address_blurred(|| {

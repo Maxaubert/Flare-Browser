@@ -750,6 +750,7 @@ export component AppWindow inherits Window {
     // Where the first tab row starts (logical pixels, window coordinates), for the drag's lanes.
     out property <length> list-top: side.list-top;
     out property <bool> address-focused: bar.input-has-focus;
+    changed address-focused => { if (self.address-focused) { root.address-gained(); } }
     // Where the suggestion list's first row starts (logical, in the window), for the e2e's real clicks.
     // It keeps to the window: a narrow window moves it left of the field rather than cut its right end (audit 2026-12-07,
     // finding 29).
@@ -794,6 +795,8 @@ export component AppWindow inherits Window {
     callback suggest-move(int);
     callback suggest-picked(int);
     callback address-blurred();
+    // The pill took the keys (a click on it): Rust moves the window's keys from the page to it.
+    callback address-gained();
     // A click on the page area while the suggestions show: the list closes and the page takes the keys.
     callback suggest-dismissed();
     callback star-clicked();

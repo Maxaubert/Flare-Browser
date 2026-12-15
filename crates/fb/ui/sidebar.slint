@@ -441,7 +441,7 @@ component SideRow inherits Rectangle {
         // The front tab's fill is the list's sliding marker (4.2C); a carried row draws its own while it moves.
         // A resting row of a coloured list carries its wash; the front row's is the marker (or this fill while carried).
         background: root.tab.active ? (root.carrying ? root.front-fill : transparent)
-            : root.tinted && root.tab.coloured ? (root.hov ? root.tab.wash-hover : root.tab.wash) : transparent;
+            : root.tinted && root.tab.coloured ? root.tab.wash : transparent;
         animate background { duration: Motion.d(90ms); easing: ease-out; }
         clip: true;
         ta := TouchArea {
@@ -699,7 +699,10 @@ export component Sidebar inherits Rectangle {
                     y: root.hov-top + root.hov-off;
                     height: 30px;
                     border-radius: Theme.radius-row;
-                    background: root.hov-down ? Theme.wash-2e : Theme.wash-12;
+                    // In a coloured list the chip carries the hovered row's own hover wash, so the colour glides with it (the
+                    // row itself keeps its resting wash: its fill used to jump ahead of the chip).
+                    background: root.hov-down ? Theme.wash-2e
+                        : root.tinted && root.hov-ok && root.rows[root.hov-i].coloured ? root.rows[root.hov-i].wash-hover : Theme.wash-12;
                     opacity: root.hov-on && !root.carrying && !root.hov-front ? 1.0 : 0.0;
                     animate opacity { duration: Motion.d(90ms); easing: ease-out; }
                     animate x { duration: Motion.d(60ms); easing: ease-out; }
