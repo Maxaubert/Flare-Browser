@@ -94,6 +94,38 @@ pub fn count_line(n: usize) -> String {
     }
 }
 
+/// The most colour dots the card shows; the tabs past them are a "+N" count.
+pub const MAX_DOTS: usize = 12;
+
+/// The card's dots: one colour per restorable saved tab (the colour of its site's letter mark, from its host, else
+/// its title), at most [`MAX_DOTS`], and how many tabs are past them.
+pub fn dots(saved: &Session) -> (Vec<(u8, u8, u8)>, usize) {
+    let all: Vec<(u8, u8, u8)> = saved
+        .tabs
+        .iter()
+        .filter(|t| {
+            crate::shell::AppPage::from_saved(&t.url).is_some()
+                || crate::shell::restorable(&t.url).is_some()
+        })
+        .map(|t| {
+            let host = crate::page_look::host_of(&t.url);
+            let key = if host.is_empty() { &t.title } else { &host };
+            crate::page_look::mark_colour(key)
+        })
+        .collect();
+    let more = all.len().saturating_sub(MAX_DOTS);
+    (all.into_iter().take(MAX_DOTS).collect(), more)
+}
+
+/// The "+N" after the dots ("" when none are left out).
+pub fn more_text(more: usize) -> String {
+    if more == 0 {
+        String::new()
+    } else {
+        format!("+{more}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +208,27 @@ mod tests {
     fn the_count_line_reads_in_the_singular_too() {
         assert_eq!(count_line(1), "1 tab was open.");
         assert_eq!(count_line(14), "14 tabs were open.");
+    }
+
+    #[test]
+    fn one_dot_per_tab_that_comes_back_and_a_count_for_the_rest() {
+        let few = session(&["https://a.example/", "https://b.example/", "javascript:1"]);
+        let (d, more) = dots(&few);
+        assert_eq!(d.len(), 2, "an address the engine may not open has no dot");
+        assert_eq!(more, 0);
+        assert_eq!(d[0], crate::page_look::mark_colour("a.example"));
+        // The same site, the same colour.
+        let twin = session(&["https://a.example/x", "https://a.example/y"]);
+        let (d, _) = dots(&twin);
+        assert_eq!(d[0], d[1]);
+        // Many tabs: the dots stop at the cap and the rest are counted.
+        let urls: Vec<String> = (0..20).map(|i| format!("https://s{i}.example/")).collect();
+        let refs: Vec<&str> = urls.iter().map(String::as_str).collect();
+        let (d, more) = dots(&session(&refs));
+        assert_eq!(d.len(), MAX_DOTS);
+        assert_eq!(more, 20 - MAX_DOTS);
+        assert_eq!(more_text(more), "+8");
+        assert_eq!(more_text(0), "");
+        assert_eq!(dots(&Session::default()), (Vec::new(), 0));
     }
 }
