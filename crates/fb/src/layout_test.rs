@@ -215,7 +215,14 @@ fn the_looks_draw() {
     }
 }
 
+/// Lets the window's 150 ms animations end before a picture.
+fn settle() {
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    slint::platform::update_timers_and_animations();
+}
+
 fn save_png(name: &str, app: &crate::AppWindow) {
+    settle();
     let shot = app.window().take_snapshot().expect("a snapshot");
     let (w, h) = (shot.width(), shot.height());
     let lit = shot.as_bytes().chunks(4).filter(|p| p[3] != 0).count();
@@ -797,5 +804,55 @@ fn nine_tiles_are_four_in_a_row_and_thirteen_are_six() {
             "{n} tiles: the plus tile is under the click"
         );
         save_png(&format!("newtab-{n}-tiles"), &app);
+    }
+}
+
+/// Round H1: the whole window as pictures, for people to look at. Set `FB_LOOK_SHOT_DIR`; without it this only checks
+/// that every state draws. States: sidebar open, collapsed rail, small window, dark and light, Forward hidden or shown,
+/// loading (Stop) and the address pill in focus.
+#[test]
+fn h1_window_pictures() {
+    let palettes = [
+        ("dark", fb_theme::look::Palette::dark(), true),
+        ("light", fb_theme::look::Palette::light(), false),
+    ];
+    for (tone, pal, dark) in palettes {
+        crate::look::apply_theme(&pal, dark, false);
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            for collapsed in [false, true] {
+                let app = window(1, w, h, collapsed, 2, true);
+                crate::look::join(&app, &app);
+                app.set_url("https://example.com/notes".into());
+                app.set_security(1);
+                app.set_can_star(true);
+                let name = format!(
+                    "h1-{tone}-{w}x{h}{}",
+                    if collapsed { "-collapsed" } else { "" }
+                );
+                save_png(&name, &app);
+                if !collapsed {
+                    app.set_can_forward(false);
+                    app.set_loading(true);
+                    save_png(&format!("{name}-loading-nofwd"), &app);
+                    // A click on the pill: it has the keys, widens over the page and the tools step aside.
+                    let before = app.get_layout_facts();
+                    app.invoke_focus_address();
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    slint::platform::update_timers_and_animations();
+                    let after = app.get_layout_facts();
+                    assert!(
+                        app.get_address_focused(),
+                        "{name}: the address has the keys"
+                    );
+                    assert!(
+                        after.field_w > before.field_w + 40.0,
+                        "{name}: the pill widens on focus ({} to {})",
+                        before.field_w,
+                        after.field_w
+                    );
+                    save_png(&format!("{name}-address-focus"), &app);
+                }
+            }
+        }
     }
 }
