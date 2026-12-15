@@ -75,7 +75,7 @@ pub struct NewTabUi {
     /// The tiles as last shown: the records', the icons' and the choices' counts of changes.
     tiles_key: Option<(u64, u64, u64)>,
     /// Counts the changes of the choices that make the tiles (hidden, added, how many).
-    prefs_gen: u64,
+    pub prefs_gen: u64,
     /// Why the plus tile did not take the address, and that it did (the window closes the field).
     add_note: String,
     add_done: bool,
@@ -193,7 +193,7 @@ fn count_index(n: usize) -> i32 {
 
 impl Ctl {
     /// Saves the choices (on the writer's thread) and makes the tiles read them again.
-    fn newtab_save(&mut self) {
+    pub(crate) fn newtab_save(&mut self) {
         self.newtab.prefs_gen += 1;
         let file = self.newtab.settings_file.clone();
         let prefs = self.newtab.prefs.clone();

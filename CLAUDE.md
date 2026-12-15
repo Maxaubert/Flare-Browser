@@ -90,6 +90,13 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   list tab. `Downloads::mark().done` is the button's check mark (a download ended well, nobody looked since); the card
   open or the list open clears it (`note_seen`). A click elsewhere is found by polling the mouse (not under `--e2e`). e2e
   `downloads-popup`; `FB_E2E_SHOT_DIR` saves the card's pictures.
+- New tab page as a web page (look N1): `crates/fb/ntp/*` (HTML, CSS, JS, WebGL wallpapers) is embedded in the exe
+  (`ntp_page.rs`), written to `<profile>\ntp\` and served at `https://newtab.fbapp.invalid/` by a WebView2 virtual host
+  mapping (`WebBackend::map_site`). A blank tab opens it in its own view; the shell renames its address to `about:blank`
+  (`Shell::alias_ntp`), so the address bar, history and session see a blank page. Slint's page is the fallback (load fails,
+  or no `report_ready` 2 s after load). Bridge: DocBridge in an isolated world on the exact page URL, DOM-element bus
+  (`#fb-tx`/`#fb-rx`), closed message list in `ntp_page::parse`, handled in `ntp_glue.rs`. Pure scripts have node tests
+  (`tools/ntp`, run by `crates/fb/tests/ntp_js.rs`). `--e2e` keeps the Slint page unless `--e2e-web-ntp`. Widgets: not yet.
 - The centered bar opens on the recent pages and bookmarks (`Library::recent`, a `Read::History` with no text; e2e
   `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
