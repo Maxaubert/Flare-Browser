@@ -4935,7 +4935,11 @@ fn start(
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
-        backdrop: backdrop_glue::BackdropUi::new(profile),
+        backdrop: {
+            let mut b = backdrop_glue::BackdropUi::new(profile);
+            b.glass = theme_ui.look().glass;
+            b
+        },
         theme: theme_ui,
         window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),

@@ -742,7 +742,7 @@ impl Ctl {
         if !self.qwin.shown {
             // Read ahead of an open: kept for it, and the glow's colour table is made for it now, so the
             // open's first frame finds it ready.
-            let dims = self.backdrop.prefs.quick.dims();
+            let dims = self.backdrop.quick().dims();
             self.qwin.prepare_glow(c, dims);
             return;
         }
