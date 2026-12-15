@@ -85,7 +85,7 @@ export component TextButton inherits Rectangle {
     property <color> ink: root.kind == 1 ? Ink.on-accent
         : (root.danger && (ta.has-hover || root.kind != 2)) ? Ink.danger
         : root.kind == 2 ? (ta.has-hover ? Theme.text : Theme.dim)
-        : Theme.accent-hi;
+        : Theme.accent-ink;
     if root.icon != "": Icon {
         x: 10px;
         y: (parent.height - self.height) / 2;

@@ -490,6 +490,7 @@ export component SettingsPage inherits Rectangle {
                 // says so). The tiles of 6.1C are not built: the list at the left already is the way in.
                 VerticalLayout {
                     padding-top: 20px;
+                    padding-bottom: 8px;
                     find-field := Field {
                         placeholder: "Search settings";
                         text <=> root.query;

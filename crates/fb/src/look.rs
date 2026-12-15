@@ -14,7 +14,7 @@ fn colour([r, g, b, a]: [u8; 4]) -> slint::Color {
 }
 
 /// Sets every token of `p` on one window's `Theme`.
-fn set_all<C: ComponentHandle>(w: &C, p: &Palette)
+pub(crate) fn set_all<C: ComponentHandle>(w: &C, p: &Palette)
 where
     for<'a> Theme<'a>: Global<'a, C>,
 {

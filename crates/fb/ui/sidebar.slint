@@ -444,13 +444,14 @@ export component Sidebar inherits Rectangle {
     property <bool> mark-down: true;
     property <length> mark-top: 0px;
     property <length> mark-bot: 30px;
-    animate mark-top { duration: Motion.d(root.mark-down ? 150ms : 90ms); easing: ease-out; }
-    animate mark-bot { duration: Motion.d(root.mark-down ? 90ms : 150ms); easing: ease-out; }
+    // The first place it is set (at start) jumps there with no slide.
+    animate mark-top { duration: root.mark-i < 0 ? 0ms : Motion.d(root.mark-down ? 150ms : 90ms); easing: ease-out; }
+    animate mark-bot { duration: root.mark-i < 0 ? 0ms : Motion.d(root.mark-down ? 90ms : 150ms); easing: ease-out; }
     function mark-to(n: int) {
         root.mark-down = n >= root.mark-i;
-        root.mark-i = n;
         root.mark-top = n * 32px;
         root.mark-bot = n * 32px + 30px;
+        root.mark-i = n;
     }
     property <length> bm-h: root.collapsed ? 0px
         : root.bookmarks.length == 0 ? 34px

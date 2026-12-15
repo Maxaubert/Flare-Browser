@@ -25,6 +25,7 @@ macro_rules! palette_tokens {
         divider: set_divider = 0xffffff12, 0x00000014,
         accent: set_accent = 0xfe8f34ff, 0xfe8f34ff,
         accent_hi: set_accent_hi = 0xf6a25bff, 0xf6a25bff,
+        accent_ink: set_accent_ink = 0xf6a25bff, 0xa8520eff,
         close_hover: set_close_hover = 0xfb2c36cc, 0xfb2c36cc,
         title: set_title = 0x171717ff, 0xf5f2ebff,
         ground_solid: set_ground_solid = 0x171717ff, 0xf5f2ebff,

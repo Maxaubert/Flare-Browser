@@ -14,6 +14,9 @@ export component Accordion inherits Rectangle {
     out property <length> head-h: 34px;
     height: root.head-h + body.height;
     head := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
         height: root.head-h;
         accessible-role: button;
         accessible-label: root.title;
@@ -51,6 +54,8 @@ export component Accordion inherits Rectangle {
         }
     }
     body := Rectangle {
+        x: 0px;
+        width: parent.width;
         y: root.head-h;
         height: root.shown ? inner.preferred-height : 0px;
         clip: true;

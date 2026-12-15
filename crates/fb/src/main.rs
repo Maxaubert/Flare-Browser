@@ -52,6 +52,7 @@ mod quick_tone;
 mod quick_window;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
+mod look_demo;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
