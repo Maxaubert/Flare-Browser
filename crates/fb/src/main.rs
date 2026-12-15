@@ -35,6 +35,7 @@ mod glass_chrome_glue;
 mod glass_glue;
 mod glass_ground;
 mod glass_lens;
+mod glass_sprites;
 mod glass_surface;
 mod glow;
 mod glow_window;

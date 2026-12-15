@@ -94,6 +94,8 @@ pub struct ChromeUi {
     pub why_flat: &'static str,
     /// The wallpaper is never read (the e2e and the tests).
     pub no_wallpaper: bool,
+    /// What the control lenses were made for (scale, accent, ground, washes).
+    sprites: Option<[u32; 5]>,
 }
 
 impl ChromeUi {
@@ -112,6 +114,7 @@ impl ChromeUi {
             renders: 0,
             why_flat: "not asked",
             no_wallpaper: e2e,
+            sprites: None,
         }
     }
 
@@ -187,11 +190,27 @@ impl Ctl {
             if self.chrome.active {
                 self.chrome.reset();
                 app.set_glass_picture(slint::Image::default());
+                self.chrome.sprites = None;
+                set_sprites(&app, None);
             }
             set_mode(&app, 0);
             return;
         }
         self.chrome.active = true;
+        // The held controls' lenses follow the palette and the scale.
+        let pal = self.theme.look().palette;
+        let scale = app.window().scale_factor().max(0.1);
+        let sk = [
+            scale.to_bits(),
+            u32::from_le_bytes(pal.accent),
+            u32::from_le_bytes(pal.ground),
+            u32::from_le_bytes(pal.wash_1f),
+            u32::from_le_bytes(pal.wash_0f),
+        ];
+        if self.chrome.sprites != Some(sk) {
+            self.chrome.sprites = Some(sk);
+            set_sprites(&app, Some(crate::glass_sprites::make(&pal, scale)));
+        }
         if app.global::<Motion>().get_reduce() {
             self.chrome.why_flat = "animation effects are off";
             set_mode(&app, 1);
@@ -220,7 +239,6 @@ impl Ctl {
             }
         }
         let size = app.window().size();
-        let scale = app.window().scale_factor().max(0.1);
         let (w, h) = (size.width, size.height);
         let Some(wall_gen) = self.chrome.wall_gen() else {
             self.chrome.why_flat = "reading the wallpaper";
@@ -370,6 +388,36 @@ impl Ctl {
             }
         }
         self.glass_chrome_tick();
+    }
+}
+
+/// Gives the window's `Theme` the control lenses (None: none, as in every other theme).
+fn set_sprites<C: ComponentHandle>(app: &C, s: Option<crate::glass_sprites::Sprites>)
+where
+    for<'a> crate::Theme<'a>: slint::Global<'a, C>,
+{
+    let t = app.global::<crate::Theme>();
+    let img = |sp: &crate::glass_sprites::Sprite| {
+        if sp.w == 0 || sp.h == 0 {
+            return slint::Image::default();
+        }
+        slint::Image::from_rgba8_premultiplied(
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&sp.px, sp.w, sp.h),
+        )
+    };
+    match s {
+        Some(s) => {
+            t.set_lens_toggle_off(img(&s.toggle_off));
+            t.set_lens_toggle_on(img(&s.toggle_on));
+            t.set_lens_slider(img(&s.slider));
+            t.set_lens_marker(img(&s.marker));
+        }
+        None => {
+            t.set_lens_toggle_off(slint::Image::default());
+            t.set_lens_toggle_on(slint::Image::default());
+            t.set_lens_slider(slint::Image::default());
+            t.set_lens_marker(slint::Image::default());
+        }
     }
 }
 

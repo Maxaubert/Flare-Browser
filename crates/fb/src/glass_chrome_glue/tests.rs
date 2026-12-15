@@ -32,6 +32,15 @@ impl slint::platform::Platform for Reuse {
     }
 }
 
+trait WindowRef {
+    fn window_ref(&self) -> &slint::Window;
+}
+impl<C: ComponentHandle> WindowRef for C {
+    fn window_ref(&self) -> &slint::Window {
+        self.window()
+    }
+}
+
 fn sleep_ms(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
     slint::platform::update_timers_and_animations();
@@ -78,9 +87,9 @@ fn glass_window(w: u32, h: u32) -> crate::AppWindow {
     app
 }
 
-fn save_shot(name: &str, app: &crate::AppWindow) -> Option<Rgba> {
+fn save_shot(name: &str, app: &impl WindowRef) -> Option<Rgba> {
     sleep_ms(200);
-    let shot = app.window().take_snapshot().expect("a snapshot");
+    let shot = app.window_ref().take_snapshot().expect("a snapshot");
     let img = Rgba {
         width: shot.width(),
         height: shot.height(),
@@ -234,5 +243,59 @@ fn idle_repaints_are_zero_and_a_hover_repaints_a_small_rect() {
         std::env::var("FB_K3_MODE").unwrap_or_else(|_| "glass".into()),
         first.elapsed().as_secs_f64() * 1000.0 / 3.0
     );
+    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+}
+
+/// The held controls (a toggle, a slider, a segmented control) with the real glass lens, and without it (the old ring).
+/// Pictures with `FB_K3_SHOTS`.
+#[test]
+fn k3_held_controls() {
+    let _ = slint::platform::set_platform(Box::new(crate::layout_test::Headless));
+    let l = Appearance::Glass.resolve(true);
+    crate::look::apply_theme(&l.palette, l.dark, false);
+    let demo = crate::ControlsDemo::new().expect("demo window");
+    demo.window().set_size(slint::PhysicalSize::new(520, 260));
+    demo.show().expect("shown");
+    crate::look::join(
+        &demo,
+        &crate::layout_test::window(1, 400, 300, false, 0, false),
+    );
+    let held = |name: &str, glass: bool, at: (f32, f32)| {
+        if glass {
+            set_mode(&demo, 2);
+            set_sprites(&demo, Some(crate::glass_sprites::make(&l.palette, 1.0)));
+        } else {
+            set_mode(&demo, 0);
+        }
+        let pos = slint::LogicalPosition::new(at.0, at.1);
+        demo.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved { position: pos });
+        demo.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerPressed {
+                position: pos,
+                button: slint::platform::PointerEventButton::Left,
+            });
+        sleep_ms(260);
+        let img = save_shot(name, &demo).unwrap();
+        demo.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                position: pos,
+                button: slint::platform::PointerEventButton::Left,
+            });
+        sleep_ms(260);
+        img
+    };
+    for (what, at) in [
+        ("toggle", (250.0, 25.0)),
+        ("slider", (338.0, 110.0)),
+        ("segmented", (325.0, 162.0)),
+    ] {
+        let a = held(&format!("controls-{what}-ring"), false, at);
+        let b = held(&format!("controls-{what}-glass"), true, at);
+        assert_ne!(
+            a.pixels, b.pixels,
+            "{what}: the glass lens differs from the ring"
+        );
+    }
     crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
 }
