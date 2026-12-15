@@ -1,15 +1,20 @@
-//! The first-run setup (look round H4): when it shows, and how it ends.
+//! The first-run setup (look rounds H4 and M3): when it shows, and how it ends.
 //!
-//! The page is `ui/setup.slint`, an app page in its own tab (`AppPage::Setup`) in the page area, as Settings is. Its
-//! picks go through the same code as Settings > Look (`Ctl::set_appearance`, `set_accent_swatch`,
+//! The screen is `ui/setup.slint`, a full-window overlay (the sidebar and the top row are under it; M3, Max: "fullscreen,
+//! no tabs on the side"). Its page is still an app page in its own tab (`AppPage::Setup`), so the front tab and the
+//! way back at the end stay the shell's. Behind the overlay a drawn mesh drifts at 2 fps (`newtab_art::setup_mesh`,
+//! drawn on a thread here, still under reduced motion). Its picks go through the same code as Settings > Look (`Ctl::set_appearance`, `set_accent_swatch`,
 //! `set_window_look`, `set_material`), so each one is applied at once and saved the same way. This file holds only the
 //! flag `setup_done` in `settings.json` and the two ways to end the page (Start browsing, Skip).
 
 use serde_json::json;
 
-use crate::Ctl;
+use slint::ComponentHandle;
+
+use crate::newtab_art::{self, Palette};
 use crate::settings_file::Settings;
 use crate::settings_writer;
+use crate::{AppWindow, Ctl, Motion, with_ctl};
 
 /// The `settings.json` key: true once the setup was finished or skipped.
 pub const DONE_KEY: &str = "setup_done";
@@ -45,7 +50,128 @@ pub fn needed(saved: &Settings, e2e: bool) -> bool {
     }
 }
 
+/// A drawn frame of the setup's ground: its size, the colours, the step.
+type ArtKey = (u32, u32, Palette, u32);
+
+/// The widest picture the ground is drawn at (device pixels): a larger window shows it scaled up, which a soft field
+/// and a fine grain stand.
+const ART_MAX_W: u32 = 1600;
+
+/// The setup's drawn ground: the frame on show, the one being made, the step and the timer of the drift.
+pub struct SetupArt {
+    step: u32,
+    frame: Option<(ArtKey, slint::Image)>,
+    making: Option<ArtKey>,
+    timer: slint::Timer,
+    e2e: bool,
+}
+
+impl SetupArt {
+    pub fn new(e2e: bool) -> Self {
+        Self {
+            step: 0,
+            frame: None,
+            making: None,
+            timer: slint::Timer::default(),
+            e2e,
+        }
+    }
+}
+
+/// The size the ground is drawn at for a window of `w` by `h` device pixels.
+pub fn art_size(w: u32, h: u32) -> Option<(u32, u32)> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    if w <= ART_MAX_W {
+        return Some((w, h));
+    }
+    let k = f64::from(ART_MAX_W) / f64::from(w);
+    Some((ART_MAX_W, ((f64::from(h) * k).round() as u32).max(1)))
+}
+
 impl Ctl {
+    /// The ground of the setup: the timer runs only while the setup shows, Windows' animation effects are on and it is
+    /// not an e2e run; the thread draws the frame the screen wants when it is not the one on show.
+    pub(crate) fn show_setup_art(&mut self, app: &AppWindow, on: bool) {
+        let reduce = app.global::<Motion>().get_reduce();
+        let animating = on && !reduce && !self.setup_art.e2e;
+        if animating {
+            if !self.setup_art.timer.running() {
+                self.setup_art.timer.start(
+                    slint::TimerMode::Repeated,
+                    std::time::Duration::from_millis(newtab_art::STEP_MS),
+                    || with_ctl(Ctl::setup_art_tick),
+                );
+            }
+        } else if self.setup_art.timer.running() {
+            self.setup_art.timer.stop();
+        }
+        if !on || self.setup_art.e2e {
+            return;
+        }
+        let size = app.window().size();
+        let Some((w, h)) = art_size(size.width, size.height) else {
+            return;
+        };
+        let step = if animating {
+            self.setup_art.step
+        } else {
+            newtab_art::STILL_STEP
+        };
+        let key: ArtKey = (w, h, crate::newtab_glue::palette(app), step);
+        if self.setup_art.frame.as_ref().map(|f| f.0) != Some(key)
+            && self.setup_art.making.is_none()
+        {
+            self.setup_art.making = Some(key);
+            let started = std::thread::Builder::new()
+                .name("fb-setup-art".into())
+                .spawn(move || {
+                    let buf = newtab_art::setup_mesh(key.0, key.1, key.3, &key.2).map(|f| {
+                        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                            &f.pixels, f.width, f.height,
+                        )
+                    });
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctl(move |c| c.setup_art_made(key, buf));
+                    });
+                });
+            if started.is_err() {
+                self.setup_art.making = None;
+            }
+        }
+        if let Some((_, img)) = &self.setup_art.frame {
+            app.set_setup_art(img.clone());
+            app.set_setup_has_art(true);
+        }
+    }
+
+    /// A frame is ready (None: it could not be made).
+    fn setup_art_made(
+        &mut self,
+        key: ArtKey,
+        buf: Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
+    ) {
+        self.setup_art.making = None;
+        if let Some(b) = buf {
+            self.setup_art.frame = Some((key, slint::Image::from_rgba8(b)));
+        }
+        if let Some(app) = self.app.upgrade() {
+            let on = app.get_setup_open();
+            self.show_setup_art(&app, on);
+        }
+    }
+
+    /// One step of the drift.
+    fn setup_art_tick(&mut self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        self.setup_art.step = self.setup_art.step.wrapping_add(1);
+        let on = app.get_setup_open();
+        self.show_setup_art(&app, on);
+    }
+
     /// Start browsing, or Skip, or Escape: the flag is written (what was picked stays, it is saved already) and the
     /// setup tab closes.
     pub(crate) fn setup_end(&mut self) {
@@ -72,6 +198,13 @@ impl Ctl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ground_is_drawn_at_the_window_size_up_to_a_cap() {
+        assert_eq!(art_size(1280, 800), Some((1280, 800)));
+        assert_eq!(art_size(3200, 1800), Some((1600, 900)));
+        assert_eq!(art_size(0, 800), None);
+    }
 
     fn file(dir: &tempfile::TempDir) -> std::path::PathBuf {
         dir.path().join(fb_win::names::SETTINGS_FILE)

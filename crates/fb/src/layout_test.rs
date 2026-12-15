@@ -1202,102 +1202,215 @@ fn every_settings_section_lays_out_inside_its_page() {
     }
 }
 
-/// Round H4: the first-run setup inside the real window, every step, as pictures. Set `FB_LOOK_SHOT_DIR`. Each step is
-/// drawn after the pick that belongs to it, in dark and light and in Liquid glass, at 1280x800 and 900x600; the page
-/// must stay inside its window and keep its buttons visible.
+/// Gives the setup its drawn ground, as `setup_glue.rs` does (the frame for the window's size and colours).
+fn m3_ground(app: &crate::AppWindow, w: u32, h: u32, step: u32) {
+    use slint::ComponentHandle;
+    let t = app.global::<crate::Theme>();
+    let c = |c: slint::Color| [c.red(), c.green(), c.blue()];
+    let pal = crate::newtab_art::Palette {
+        ground: c(t.get_ground()),
+        ink: c(t.get_text()),
+        accent: c(t.get_accent()),
+    };
+    let f = crate::newtab_art::setup_mesh(w, h, step, &pal).expect("a frame");
+    app.set_setup_art(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+        slint::Rgba8Pixel,
+    >::clone_from_slice(
+        &f.pixels, f.width, f.height
+    )));
+    app.set_setup_has_art(true);
+}
+
+/// A setup window in `a`'s colours.
+fn m3_window(
+    a: fb_theme::look::Appearance,
+    w: u32,
+    h: u32,
+    dir: &std::path::Path,
+) -> crate::AppWindow {
+    use slint::ComponentHandle;
+    let mut t = crate::theme_glue::ThemeUi::new(dir);
+    t.appearance = a;
+    let l = t.look();
+    crate::look::apply_theme(&l.palette, l.dark, false);
+    let app = window(1, w, h, false, 0, false);
+    crate::look::join(&app, &app);
+    app.global::<crate::Motion>().set_reduce(true);
+    crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), &t);
+    app.set_appearance(a.index());
+    app.set_window_look(1);
+    m3_ground(&app, w, h, 6);
+    app.set_setup_open(true);
+    settle();
+    app
+}
+
+/// Round M3: the first-run setup, full window, every step, in three themes at two sizes. Set `FB_LOOK_SHOT_DIR`. The
+/// sidebar and the top row must be under it (the overlay is opaque), and the screen draws every step.
 #[test]
-fn h4_setup_pictures() {
+fn m3_setup_pictures() {
     use fb_theme::look::Appearance;
-    let _ = slint::platform::set_platform(Box::new(Headless));
     let dir = tempfile::tempdir().unwrap();
     for (tone, a) in [
         ("dark", Appearance::Dark),
         ("light", Appearance::Light),
         ("glass", Appearance::Glass),
+        ("cream", Appearance::Cream),
     ] {
-        let mut t = crate::theme_glue::ThemeUi::new(dir.path());
-        t.appearance = a;
-        let l = t.look();
-        crate::look::apply_theme(&l.palette, l.dark, false);
         for (w, h) in [(1280u32, 800u32), (900, 600)] {
-            for step in 0..4 {
-                let app = window(1, w, h, false, 0, false);
-                crate::look::join(&app, &app);
-                app.global::<crate::Motion>().set_reduce(true);
-                crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), &t);
-                app.set_appearance(a.index());
-                app.set_window_look(1);
-                app.set_setup_open(true);
-                // Showing the page resets it to its first step (a later run starts at the top): let that happen first.
-                settle();
+            let app = m3_window(a, w, h, dir.path());
+            for step in 0..5 {
                 app.set_setup_step(step);
-                save_png(&format!("h4-setup-{tone}-{w}x{h}-step{}", step + 1), &app);
+                save_png(&format!("m3-setup-{tone}-{w}x{h}-step{}", step + 1), &app);
             }
         }
     }
 }
 
-/// Round H4: the setup page's buttons work (Next, Back, Skip, Start browsing, a theme tile) through Slint's own events.
+/// Round M3: a step change as five frames (0, 40, 80, 120, 150 ms), half size, in a contact sheet.
 #[test]
-fn the_setup_page_steps_and_ends() {
+fn m3_setup_transition_sheet() {
+    use fb_theme::look::Appearance;
+    let dir = tempfile::tempdir().unwrap();
+    let half = |app: &crate::AppWindow| -> (Vec<u8>, usize, usize) {
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        let (w, h) = (shot.width() as usize, shot.height() as usize);
+        let b = shot.as_bytes();
+        let (hw, hh) = (w / 2, h / 2);
+        let mut out = vec![0u8; hw * hh * 4];
+        for y in 0..hh {
+            for x in 0..hw {
+                for k in 0..4 {
+                    let at = |dx: usize, dy: usize| {
+                        u32::from(b[((2 * y + dy) * w + 2 * x + dx) * 4 + k])
+                    };
+                    out[(y * hw + x) * 4 + k] =
+                        ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+                }
+            }
+        }
+        (out, hw, hh)
+    };
+    for (tone, a) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let app = m3_window(a, 1280, 800, dir.path());
+        for (from, to) in [(0, 1), (1, 2)] {
+            app.set_setup_step(from);
+            settle();
+            app.global::<crate::Motion>().set_reduce(false);
+            // 10 times slower, so a debug build's slow snapshots still land at 0, 40, 80, 120 and 150 ms of the real motion.
+            app.global::<crate::Motion>().set_slow(10.0);
+            let mut tiles = vec![half(&app)];
+            let start = std::time::Instant::now();
+            app.set_setup_step(to);
+            for ms in [0u64, 40, 80, 120, 150] {
+                let due = std::time::Duration::from_millis(ms * 10);
+                if let Some(wait) = due.checked_sub(start.elapsed()) {
+                    std::thread::sleep(wait);
+                }
+                slint::platform::update_timers_and_animations();
+                tiles.push(half(&app));
+            }
+            app.global::<crate::Motion>().set_slow(1.0);
+            m1_sheet(&format!("m3-transition-{tone}-{from}to{to}"), &tiles);
+            // In flight the picture is neither the old step nor the new one.
+            let end = {
+                settle();
+                half(&app)
+            };
+            let diff = |x: &(Vec<u8>, usize, usize), y: &(Vec<u8>, usize, usize)| {
+                x.0.iter().zip(&y.0).filter(|(p, q)| p != q).count()
+            };
+            assert!(
+                diff(&tiles[2], &tiles[0]) > 1000 && diff(&tiles[2], &end) > 1000,
+                "{tone}: frame 2 is mid-way"
+            );
+            assert!(
+                diff(&tiles[5], &end) < diff(&tiles[2], &end),
+                "{tone}: it settles"
+            );
+            app.global::<crate::Motion>().set_reduce(true);
+        }
+    }
+}
+
+/// Round M3: the setup's keys and buttons work through Slint's own events: Enter goes on, Right and Left pick (the theme,
+/// then the accent, then the layout), Backspace goes back, Esc skips, and Start browsing ends it.
+#[test]
+fn the_setup_screen_steps_picks_and_ends() {
+    use slint::ComponentHandle;
+    use slint::platform::{Key, WindowEvent};
     use std::cell::Cell;
     use std::rc::Rc;
-    let _ = slint::platform::set_platform(Box::new(Headless));
     let dir = tempfile::tempdir().unwrap();
-    let t = crate::theme_glue::ThemeUi::new(dir.path());
-    let app = window(1, 1280, 800, false, 0, false);
-    crate::look::join(&app, &app);
-    app.global::<crate::Motion>().set_reduce(true);
-    crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), &t);
+    let app = m3_window(fb_theme::look::Appearance::Dark, 1280, 800, dir.path());
     let (finished, skipped) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-    let picked = Rc::new(Cell::new(-1));
+    let (theme, look) = (Rc::new(Cell::new(-1)), Rc::new(Cell::new(-1)));
     {
         let f = finished.clone();
         app.on_setup_finish(move || f.set(f.get() + 1));
         let s = skipped.clone();
         app.on_setup_skip(move || s.set(s.get() + 1));
-        let p = picked.clone();
+        let p = theme.clone();
         app.on_appearance_picked(move |i| p.set(i));
+        let l = look.clone();
+        app.on_window_look_picked(move |i| l.set(i));
     }
-    app.set_setup_open(true);
-    app.set_setup_step(0);
-    settle();
-    // A click on the first tile picks it (Dark, index 0), the second one OLED (1). The tiles sit in the page area.
-    let f = app.get_layout_facts();
-    let click = |x: f32, y: f32| {
-        use slint::platform::WindowEvent;
-        let pos = slint::LogicalPosition::new(x, y);
+    app.invoke_focus_setup();
+    let key = |k: Key| {
+        let text: slint::SharedString = k.into();
         app.window()
-            .dispatch_event(WindowEvent::PointerMoved { position: pos });
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    assert_eq!(app.get_setup_step(), 0);
+    key(Key::Return);
+    assert_eq!(app.get_setup_step(), 1, "Enter goes on");
+    key(Key::RightArrow);
+    assert_eq!(theme.get(), 1, "Right picks the next theme (OLED)");
+    key(Key::DownArrow);
+    assert_eq!(
+        theme.get(),
+        4,
+        "Down is a row (four tiles) along from the first tile"
+    );
+    key(Key::Return);
+    key(Key::Return);
+    assert_eq!(app.get_setup_step(), 3);
+    key(Key::RightArrow);
+    assert_eq!(look.get(), 2, "Right picks the next layout");
+    key(Key::Backspace);
+    assert_eq!(app.get_setup_step(), 2, "Backspace goes back");
+    key(Key::Return);
+    key(Key::Return);
+    assert_eq!((app.get_setup_step(), finished.get()), (4, 0));
+    // Next is the big button at the right of the foot: a click on it is Start browsing here.
+    let click = |x: f32, y: f32| {
+        use slint::platform::PointerEventButton;
+        let position = slint::LogicalPosition::new(x, y);
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
         app.window().dispatch_event(WindowEvent::PointerPressed {
-            position: pos,
-            button: slint::platform::PointerEventButton::Left,
+            position,
+            button: PointerEventButton::Left,
         });
         app.window().dispatch_event(WindowEvent::PointerReleased {
-            position: pos,
-            button: slint::platform::PointerEventButton::Left,
+            position,
+            button: PointerEventButton::Left,
         });
     };
-    // The page is centered, 720 wide at most; tile 2 of the first row is about a quarter of the column along.
-    let col = (f.page_w - 56.0).min(720.0);
-    let left = f.page_x + (f.page_w - col) / 2.0;
-    let tile = (col - 30.0) / 4.0;
-    click(left + tile * 1.5 + 10.0, f.page_y + 190.0);
-    assert_eq!(picked.get(), 1, "the second tile is OLED");
-    // The foot's buttons: Next is at the right end of the foot, Back left of it once past the first step.
-    let foot_y = f.page_y + f.page_h - 16.0 - 16.0;
-    let next_x = left + col - 40.0;
-    click(next_x, foot_y);
-    assert_eq!(app.get_setup_step(), 1);
-    click(next_x, foot_y);
-    click(next_x, foot_y);
-    assert_eq!(app.get_setup_step(), 3);
-    assert_eq!(finished.get(), 0);
-    click(next_x, foot_y);
-    assert_eq!(finished.get(), 1, "Start browsing on the last step");
-    // Skip is at the head's right end, on any step.
-    click(left + col - 40.0, f.page_y + 22.0 + 15.0);
-    assert_eq!(skipped.get(), 1);
+    let (nx, ny) = (app.get_setup_next_x(), app.get_setup_next_y());
+    click(nx, ny);
+    assert_eq!(
+        finished.get(),
+        1,
+        "a click on the foot's button is Start browsing"
+    );
+    key(Key::Escape);
+    assert_eq!(skipped.get(), 1, "Esc skips");
+    let (sx, sy) = (app.get_setup_skip_x(), app.get_setup_skip_y());
+    click(sx, sy);
+    assert_eq!(skipped.get(), 2, "the Skip button skips");
 }
 
 /// Saves any window's snapshot as a PNG under `FB_LOOK_SHOT_DIR`, laid over a mid grey so the corners of the
