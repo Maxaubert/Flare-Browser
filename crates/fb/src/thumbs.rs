@@ -21,6 +21,24 @@ pub const KEEP_MAX: usize = 48;
 /// The most stills under way at once.
 const ASKS_MAX: usize = 4;
 
+/// How often the front tab's picture is taken again while it stays in front, so a good one is kept for the moment it
+/// is left (a picture taken just before a view hides may come out blank).
+pub const REFRESH: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Whether a picture shows nothing: every pixel the same colour (give or take 2 per channel), or no pixels at all.
+/// Such a still is never shown (the switcher falls back to the tab's icon and title).
+pub fn is_blank(img: &Rgba) -> bool {
+    let px = &img.pixels;
+    if img.width == 0 || img.height == 0 || px.len() < 4 {
+        return true;
+    }
+    let first = [px[0], px[1], px[2], px[3]];
+    px.as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p.iter().zip(first.iter()).all(|(a, b)| a.abs_diff(*b) <= 2))
+}
+
 type Done = (String, u64, Option<Rgba>);
 
 pub struct Thumbs {
@@ -30,6 +48,7 @@ pub struct Thumbs {
     asked: BTreeMap<u64, String>,
     next: u64,
     gen_counter: u64,
+    last_refresh: Option<std::time::Instant>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
 }
@@ -48,6 +67,7 @@ impl Thumbs {
             asked: BTreeMap::new(),
             next: THUMB_IDS,
             gen_counter: 0,
+            last_refresh: None,
             tx,
             rx,
         }
@@ -71,6 +91,18 @@ impl Thumbs {
         Some(self.next)
     }
 
+    /// True (once per [`REFRESH`]) when the front tab's picture is due again.
+    pub fn refresh_due(&mut self, now: std::time::Instant) -> bool {
+        if self
+            .last_refresh
+            .is_some_and(|t| now.saturating_duration_since(t) < REFRESH)
+        {
+            return false;
+        }
+        self.last_refresh = Some(now);
+        true
+    }
+
     /// The engine's answer: decoded and shrunk off this thread.
     pub fn arrived(&mut self, token: u64, png: Option<Vec<u8>>) {
         let Some(tab) = self.asked.remove(&token) else {
@@ -82,7 +114,8 @@ impl Thumbs {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let img = png_image::decode_png(&png, png_image::STILL_MAX_PIXELS)
-                .map(|i| png_image::shrink(i, THUMB_MAX));
+                .map(|i| png_image::shrink(i, THUMB_MAX))
+                .filter(|i| !is_blank(i));
             let _ = tx.send((tab, token, img));
         });
     }
@@ -149,7 +182,7 @@ mod tests {
         png_image::encode_png(&Rgba {
             width: w,
             height: h,
-            pixels: vec![200; (w * h * 4) as usize],
+            pixels: (0..w * h * 4).map(|i| (i % 251) as u8).collect(),
         })
         .unwrap()
     }
@@ -174,6 +207,57 @@ mod tests {
         let (_, img) = t.get("a").unwrap();
         assert_eq!((img.width, img.height), (THUMB_MAX, THUMB_MAX / 2));
         assert!(!t.pending("a"));
+    }
+
+    #[test]
+    fn blank_pictures_are_found() {
+        let img = |w, h, px: Vec<u8>| Rgba {
+            width: w,
+            height: h,
+            pixels: px,
+        };
+        assert!(is_blank(&img(0, 0, vec![])));
+        assert!(is_blank(&img(2, 2, vec![0; 16])));
+        assert!(is_blank(&img(2, 2, vec![255; 16])));
+        assert!(is_blank(&img(2, 1, vec![10, 20, 30, 255, 11, 21, 29, 255])));
+        let mut px = vec![255; 16];
+        px[8] = 0;
+        assert!(!is_blank(&img(2, 2, px)));
+    }
+
+    #[test]
+    fn a_blank_still_keeps_the_good_one() {
+        let mut t = Thumbs::new();
+        let all = ids(&["a"]);
+        let token = t.ask("a").unwrap();
+        let mut good = png_image::Rgba {
+            width: 8,
+            height: 8,
+            pixels: vec![255; 256],
+        };
+        good.pixels[0] = 0;
+        t.arrived(token, Some(png_image::encode_png(&good).unwrap()));
+        wait(&mut t, &all, &all);
+        let (g, _) = t.get("a").unwrap();
+        let token = t.ask("a").unwrap();
+        let flat = png_image::Rgba {
+            width: 8,
+            height: 8,
+            pixels: vec![255; 256],
+        };
+        t.arrived(token, Some(png_image::encode_png(&flat).unwrap()));
+        std::thread::sleep(Duration::from_millis(150));
+        t.drain(&all, &all);
+        assert_eq!(t.get("a").unwrap().0, g);
+    }
+
+    #[test]
+    fn the_refresh_comes_once_per_interval() {
+        let mut t = Thumbs::new();
+        let now = Instant::now();
+        assert!(t.refresh_due(now));
+        assert!(!t.refresh_due(now + Duration::from_secs(1)));
+        assert!(t.refresh_due(now + REFRESH));
     }
 
     #[test]

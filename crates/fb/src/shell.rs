@@ -1375,6 +1375,23 @@ impl Shell {
         }
     }
 
+    /// While a tab stays in front its picture is taken again now and then, so a good one is kept for when it is
+    /// left (the picture taken just before the view hides may come out blank; a blank one is dropped).
+    fn refresh_front_thumb(&mut self, now: Instant) {
+        if self.tabs.walking() || self.air.phase != Phase::Live {
+            return;
+        }
+        let Some(tab) = self.active().map(str::to_string) else {
+            return;
+        };
+        if !self.has_view(&tab) || self.suspended.contains(&tab) || !self.thumbs.refresh_due(now) {
+            return;
+        }
+        if let Some(token) = self.thumbs.ask(&tab) {
+            self.web.capture_still(&tab, token);
+        }
+    }
+
     /// The Ctrl walk as the switcher shows it: the used list at the first press and the place the walk is at.
     pub fn walk_view(&self) -> Option<(Vec<String>, usize)> {
         self.tabs.walk_view().map(|(l, at)| (l.to_vec(), at))
@@ -3633,6 +3650,7 @@ impl Shell {
         let ids = self.tabs.ids();
         // Pictures made since the last look come in; those of closed tabs go.
         self.thumbs.drain(&ids, self.tabs.mru());
+        self.refresh_front_thumb(now);
         let mut changed = self.sleep_tick(now);
         if self.newtab_sync() {
             changed = true;
@@ -6829,7 +6847,7 @@ mod tests {
         let png = crate::png_image::encode_png(&crate::png_image::Rgba {
             width: 8,
             height: 4,
-            pixels: vec![120; 8 * 4 * 4],
+            pixels: (0..8 * 4 * 4).map(|i| (i * 7 % 251) as u8).collect(),
         })
         .unwrap();
         fake.state.borrow_mut().still = Some(png);
@@ -6845,6 +6863,9 @@ mod tests {
                 .collect()
         };
         assert_eq!(s.walk_view(), None);
+        // The first tick takes the front tab's picture (the refresh); the next one comes seconds later.
+        s.tick(Instant::now());
+        drain(&mut s, &seen);
         // Opening the tabs left t1 and t2 (their pictures were asked for before the still was set).
         let base = asks(&fake).len();
         s.on_key(&ctrl(vk::TAB), false);

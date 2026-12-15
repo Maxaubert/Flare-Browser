@@ -1,7 +1,8 @@
 //! The Ctrl+Tab switcher (look pick 9.15, checklist tabs.b; `ui/switcher.slint`): while Ctrl is held after a Ctrl+Tab or
 //! Ctrl+Shift+Tab, a bar of the tabs in the order of the used list (most recent first), each with the small picture of
 //! its page taken when it was left (`thumbs.rs`; a tab with none shows its icon and colour), the tab the walk is on
-//! marked. Letting go of Ctrl ends the walk (`main.rs`' 50 ms tick), and the bar goes with it.
+//! marked. Letting go of Ctrl ends the walk (`main.rs`' 50 ms tick), and the bar goes with it, after it has been up for at least 150 ms. The bar shows at the
+//! key press itself (`sync` calls `switcher_tick`), not on the next tick.
 //!
 //! The walk itself is `fb-tabs`' (it fronts each tab as the keys step); this is only the picture of it. The bar is
 //! shown as the downloads card is: the Slint window's snapshot on a layered window of ours over the live page. It
@@ -37,6 +38,8 @@ const PIC_W: f32 = 152.0;
 /// The room kept at the window's sides, and the most tabs the bar shows.
 const EDGE: f32 = 24.0;
 const MAX_ITEMS: usize = 8;
+/// The bar stays up at least this long, so a quick tap on Ctrl+Tab is seen.
+const MIN_UP: Duration = Duration::from_millis(150);
 /// The bar is drawn again this many ticks after a change (the window's first frame may come after the snapshot).
 const SETTLE: u8 = 2;
 
@@ -78,6 +81,11 @@ pub fn side_for(w: u32, h: u32, target_w: u32) -> u32 {
     u32::try_from(u64::from(target_w) * u64::from(h) / u64::from(w)).unwrap_or(target_w)
 }
 
+/// Whether the bar, shown at `at`, has been up for [`MIN_UP`] (no time known counts as long enough).
+pub fn up_long_enough(at: Option<Instant>, now: Instant) -> bool {
+    at.is_none_or(|t| now.saturating_duration_since(t) >= MIN_UP)
+}
+
 /// What decides whether the bar must be built again.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
@@ -94,6 +102,7 @@ pub struct Switcher {
     pixels: Option<isize>,
     born: Instant,
     pub shown: bool,
+    shown_at: Option<Instant>,
     model: Rc<slint::VecModel<SwitchItem>>,
     key: Option<Key>,
     /// The pictures at the size they are drawn: tab, (picture's count, side, image).
@@ -111,6 +120,7 @@ impl Switcher {
             pixels: None,
             born: Instant::now(),
             shown: false,
+            shown_at: None,
             model: Rc::new(slint::VecModel::default()),
             key: None,
             images: HashMap::new(),
@@ -137,7 +147,7 @@ impl Ctl {
                 self.show_switcher(&list, at);
             }
             _ => {
-                if self.sw.shown {
+                if self.sw.shown && up_long_enough(self.sw.shown_at, Instant::now()) {
                     self.hide_switcher();
                 }
             }
@@ -274,6 +284,7 @@ impl Ctl {
                 }
             }
             self.sw.shown = true;
+            self.sw.shown_at = Some(Instant::now());
         }
     }
 
@@ -380,6 +391,7 @@ impl Ctl {
             }
         }
         self.sw.shown = false;
+        self.sw.shown_at = None;
         self.sw.key = None;
         self.sw.at = None;
         self.sw.size = (0.0, 0.0);
@@ -420,6 +432,15 @@ mod tests {
         let (w, h) = size_for(4);
         assert!(w <= 800.0 - 2.0 * EDGE);
         assert_eq!(h, 2.0 * PAD + ITEM_H);
+    }
+
+    #[test]
+    fn the_bar_stays_up_a_short_while() {
+        let t0 = Instant::now();
+        assert!(!up_long_enough(Some(t0), t0));
+        assert!(!up_long_enough(Some(t0), t0 + Duration::from_millis(100)));
+        assert!(up_long_enough(Some(t0), t0 + MIN_UP));
+        assert!(up_long_enough(None, t0));
     }
 
     #[test]
