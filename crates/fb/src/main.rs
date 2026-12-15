@@ -56,6 +56,7 @@ mod quick_send;
 mod quick_stamps;
 mod quick_tone;
 mod quick_window;
+mod sun;
 // The version resource text is built by `build.rs`; its tests run here.
 mod click_guard;
 #[cfg(test)]
@@ -2471,6 +2472,8 @@ impl Ctl {
             "dark": look.dark,
             "glass": look.glass,
             "system_dark": self.theme.system_dark,
+            "sun": self.theme.sun,
+            "sun_dark": self.theme.sun_dark,
             "note": app.get_appearance_note().to_string(),
         });
         state["settings"]["window_look"] = serde_json::json!({
@@ -4493,6 +4496,7 @@ fn wire_settings(app: &AppWindow) {
     });
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
+    app.on_sun_theme_toggled(|| with_ctl(|c| c.toggle_sun_theme()));
     // The title bar's cog (PR 28): the settings tab opens on the section it had, or comes to the front (2026-12-12).
     app.on_foot_history(|| {
         with_ctl(|c| {
@@ -5141,6 +5145,12 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
         );
     }
     timers.push(moved);
+    // "Switch with the sun": looked at once a minute whether the sun has set or risen (a no-op unless the switch is on).
+    let sun = slint::Timer::default();
+    sun.start(slint::TimerMode::Repeated, Duration::from_secs(60), || {
+        with_ctl(|c| c.sun_tick())
+    });
+    timers.push(sun);
     // The still of a page under a menu may never come (a hung page), nor the engine's answer for an
     // extension: looked at every 50 ms (`Shell::tick`), so the page is hidden within the capture's time-out. Outside the e2e, the end of a Ctrl+Tab walk is Ctrl let go.
     let fast = slint::Timer::default();

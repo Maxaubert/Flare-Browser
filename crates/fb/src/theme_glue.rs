@@ -18,6 +18,10 @@ use crate::{AppWindow, Ctl, settings_writer};
 /// The `settings.json` key.
 pub const SETTINGS_KEY: &str = "appearance";
 
+/// The `settings.json` keys of "Switch with the sun" (the switch) and its place (`{"lat": 60, "lon": 10}`).
+pub const SUN_KEY: &str = "sun_theme";
+pub const SUN_PLACE_KEY: &str = "sun_place";
+
 /// The value `settings.json`'s key holds; anything missing or broken is the default (Dark).
 pub fn from_json(v: &Value) -> Appearance {
     v.as_str()
@@ -57,6 +61,11 @@ pub struct ThemeUi {
     pub appearance: Appearance,
     /// Windows' app mode is dark (read at the start, kept up to date by `ThemeChanged`).
     pub system_dark: bool,
+    /// "Switch with the sun": in System, light by day and dark by night at `place`, not Windows' mode.
+    pub sun: bool,
+    pub place: crate::sun::Place,
+    /// The sun is down now (looked at each minute, see `Ctl::sun_tick`).
+    pub sun_dark: bool,
     settings_file: PathBuf,
     /// A failed save, said under the card in red.
     pub note: Option<String>,
@@ -65,17 +74,31 @@ pub struct ThemeUi {
 impl ThemeUi {
     pub fn new(profile: &Path) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
+        let saved = crate::settings_file::read(&settings_file);
+        let place = crate::sun::Place::from_json(&saved.get(SUN_PLACE_KEY));
         Self {
             appearance: read(&settings_file),
             system_dark: fb_win::system_theme::apps_use_dark().unwrap_or(true),
+            sun: saved.get(SUN_KEY).as_bool().unwrap_or(false),
+            place,
+            sun_dark: crate::sun::is_dark(crate::sun::now_unix(), place),
             settings_file,
             note: None,
         }
     }
 
+    /// The side System follows: Windows' app mode, or the sun when the switch is on.
+    pub fn follows_dark(&self) -> bool {
+        if self.sun {
+            self.sun_dark
+        } else {
+            self.system_dark
+        }
+    }
+
     /// The palette and side the choice comes to now.
     pub fn look(&self) -> Look {
-        self.appearance.resolve(self.system_dark)
+        self.appearance.resolve(self.follows_dark())
     }
 }
 
@@ -108,6 +131,43 @@ impl Ctl {
             return;
         }
         self.theme.system_dark = dark;
+        if self.theme.appearance == Appearance::System && !self.theme.sun {
+            self.apply_look(true);
+            self.sync();
+        }
+    }
+
+    /// The settings page's "Switch with the sun" switch: flipped, in force at once and saved.
+    pub(crate) fn toggle_sun_theme(&mut self) {
+        let on = !self.theme.sun;
+        self.theme.note = None;
+        self.theme.sun = on;
+        self.theme.sun_dark = crate::sun::is_dark(crate::sun::now_unix(), self.theme.place);
+        if self.theme.appearance == Appearance::System {
+            self.apply_look(true);
+        }
+        let file = self.theme.settings_file.clone();
+        settings_writer::later(
+            "the sun switch",
+            move || crate::settings_file::update(&file, SUN_KEY, json!(on)),
+            |c, e| {
+                c.theme.note = Some(format!("Not saved: {e}"));
+                c.sync();
+            },
+        );
+        self.sync();
+    }
+
+    /// Each minute: the sun may have set or risen. Only a window in System with the switch on cares.
+    pub(crate) fn sun_tick(&mut self) {
+        if !self.theme.sun {
+            return;
+        }
+        let dark = crate::sun::is_dark(crate::sun::now_unix(), self.theme.place);
+        if dark == self.theme.sun_dark {
+            return;
+        }
+        self.theme.sun_dark = dark;
         if self.theme.appearance == Appearance::System {
             self.apply_look(true);
             self.sync();
@@ -132,6 +192,7 @@ impl Ctl {
     /// Shows the Appearance card's choice.
     pub(crate) fn show_appearance(&self, app: &AppWindow) {
         app.set_appearance(self.theme.appearance.index());
+        app.set_sun_theme(self.theme.sun);
         app.set_appearance_note(self.theme.note.clone().unwrap_or_default().into());
     }
 }
@@ -152,6 +213,27 @@ mod tests {
         }
         // Every other key stays.
         assert_eq!(crate::settings_file::read(&file).get("other"), json!(1));
+    }
+
+    #[test]
+    fn the_sun_switch_and_place_are_read_and_system_follows_the_sun() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(fb_win::names::SETTINGS_FILE);
+        crate::settings_file::update(&file, SUN_KEY, json!(true)).unwrap();
+        crate::settings_file::update(&file, SUN_PLACE_KEY, json!({"lat": 1000, "lon": 5})).unwrap();
+        let mut t = ThemeUi::new(dir.path());
+        assert!(t.sun);
+        // A place out of range is Norway.
+        assert_eq!(t.place, crate::sun::Place::default());
+        t.appearance = Appearance::System;
+        t.system_dark = true;
+        t.sun_dark = false;
+        assert!(!t.look().dark);
+        t.sun_dark = true;
+        t.system_dark = false;
+        assert!(t.look().dark);
+        t.sun = false;
+        assert!(!t.look().dark);
     }
 
     #[test]
