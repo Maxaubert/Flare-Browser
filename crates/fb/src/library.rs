@@ -687,6 +687,15 @@ impl Library {
             && (!self.suggest.text.is_empty() || self.suggest.recent.is_some())
     }
 
+    /// The text the list answers: empty for the recent pages (nothing typed) or no list.
+    pub fn suggest_text(&self) -> &str {
+        if self.suggesting() && self.suggest.recent.is_none() {
+            &self.suggest.text
+        } else {
+            ""
+        }
+    }
+
     /// The records' rows (after the open tabs' rows).
     pub fn suggestions(&self) -> &[Suggestion] {
         if self.suggesting() {

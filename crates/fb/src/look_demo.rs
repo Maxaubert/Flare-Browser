@@ -94,4 +94,108 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn search_and_downloads_snapshots() {
+        let _ = slint::platform::set_platform(Box::new(Headless));
+        let mark = |l: &str| (l.to_string(), slint::Color::from_rgb_u8(0x6e, 0x77, 0x81));
+        let row = |title: &str, url: &str, q: &str, tab: bool, selected: bool| {
+            let [tp, th, tn] = crate::suggest_hit::split(title, q);
+            let [up, uh, un] = crate::suggest_hit::split(url, q);
+            let (letter, tint) = mark(&title[..1]);
+            crate::SuggestRow {
+                title: title.into(),
+                url: url.into(),
+                bookmarked: !tab && !selected,
+                selected,
+                tab,
+                has_icon: false,
+                icon: Default::default(),
+                letter: letter.into(),
+                tint,
+                head: "".into(),
+                lead: 0,
+                title_pre: tp.into(),
+                title_hit: th.into(),
+                title_post: tn.into(),
+                url_pre: up.into(),
+                url_hit: uh.into(),
+                url_post: un.into(),
+            }
+        };
+        let o = crate::OmniWindow::new().expect("omni window");
+        o.set_open(true);
+        o.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+            row(
+                "GitHub: Flare-Browser",
+                "github.com/Maxaubert/Flare-Browser",
+                "git",
+                true,
+                false,
+            ),
+            row(
+                "Slint docs: Animations",
+                "slint.dev/docs/animations",
+                "git",
+                false,
+                true,
+            ),
+            row(
+                "A very long title about the git history of a browser that goes on and on",
+                "news.ycombinator.com/item?id=1",
+                "git",
+                false,
+                false,
+            ),
+            row("Hacker News", "news.ycombinator.com", "git", false, false),
+        ])));
+        o.set_text("git".into());
+        o.set_room(200.0);
+        o.window().set_size(slint::PhysicalSize::new(640, 280));
+        o.show().expect("shown");
+        assert!(save("omni-rows", o.window()) > 1000);
+        crate::look::set_all(&o, &fb_theme::look::Palette::light());
+        settle();
+        assert!(save("omni-rows-light", o.window()) > 1000);
+
+        let item = |id: &str, file: &str, status: &str, f: f32, state: &str, failed: bool| {
+            crate::DownloadItem {
+                id: id.into(),
+                file: file.into(),
+                status: status.into(),
+                fraction: f,
+                state: state.into(),
+                kind: "ZIP".into(),
+                failed,
+            }
+        };
+        let rows = vec![
+            item(
+                "1",
+                "big-archive.zip",
+                "41 MB of 90 MB, 6 MB/s",
+                0.45,
+                "running",
+                false,
+            ),
+            item("2", "report.pdf", "2.1 MB", 1.0, "done", false),
+            item(
+                "3",
+                "broken.iso",
+                "Failed (server said 403)",
+                0.4,
+                "ended",
+                true,
+            ),
+        ];
+        let d = crate::DownloadsPopup::new().expect("popup");
+        d.set_rows(slint::ModelRc::new(slint::VecModel::from(rows.clone())));
+        d.set_show_foot(true);
+        d.window().set_size(slint::PhysicalSize::new(380, 280));
+        d.show().expect("shown");
+        assert!(save("downloads-popup", d.window()) > 1000);
+        crate::look::set_all(&d, &fb_theme::look::Palette::light());
+        settle();
+        assert!(save("downloads-popup-light", d.window()) > 1000);
+    }
 }

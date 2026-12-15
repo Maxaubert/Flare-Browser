@@ -86,6 +86,10 @@ macro_rules! palette_tokens {
         tip_ink: set_tip_ink = 0xdedacfff, 0xdedacfff,
         tip_dim: set_tip_dim = 0x929089ff, 0x929089ff,
         tip_edge: set_tip_edge = 0xdedacf1f, 0xdedacf1f,
+        // A download that went well and one that failed (pick 8.4F): the badge on the file's tile and the failed bar.
+        ok: set_ok = 0x3ecf8eff, 0x1f9a63ff,
+        ok_ink: set_ok_ink = 0x0c2a1cff, 0xffffffff,
+        fail: set_fail = 0xff5c5cff, 0xd9372bff,
         }
     };
 }

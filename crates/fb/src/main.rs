@@ -68,6 +68,7 @@ mod sleep_settings;
 mod still_blur;
 mod still_cover;
 mod store_page;
+mod suggest_hit;
 mod term;
 mod term_caret;
 mod term_glue;
@@ -1024,6 +1025,7 @@ impl Ctl {
                     _ => "ended",
                 }
                 .into(),
+                failed: matches!(i.status, downloads::Status::Failed(_)),
             })
             .collect();
         // A progress step sets its row in place: the bar glides, and a hover or a press on another row stays.
@@ -1535,9 +1537,18 @@ impl Ctl {
                 if !head.is_empty() {
                     lead += 1;
                 }
+                let [title_pre, title_hit, title_post] =
+                    suggest_hit::split(if title.is_empty() { url } else { title }, &v.query);
+                let [url_pre, url_hit, url_post] = suggest_hit::split(url, &v.query);
                 SuggestRow {
                     head: head.into(),
                     lead,
+                    title_pre: title_pre.into(),
+                    title_hit: title_hit.into(),
+                    title_post: title_post.into(),
+                    url_pre: url_pre.into(),
+                    url_hit: url_hit.into(),
+                    url_post: url_post.into(),
                     title: title.into(),
                     url: url.into(),
                     bookmarked,
@@ -2823,7 +2834,10 @@ impl Ctl {
                     let lead = self.shown.suggestions.get(i).map_or(0, |r| r.lead);
                     let (x, y) = (
                         60.0,
-                        w.get_rows_y() + 44.0 * i as f32 + w.get_head_h() * lead as f32 + 22.0,
+                        w.get_rows_y()
+                            + omni_window::ROW_H * i as f32
+                            + w.get_head_h() * lead as f32
+                            + omni_window::ROW_H / 2.0,
                     );
                     let position = slint::LogicalPosition::new(x, y);
                     let button = slint::platform::PointerEventButton::Left;
