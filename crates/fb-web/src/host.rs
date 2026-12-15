@@ -31,7 +31,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -392,6 +392,8 @@ pub struct WebHost {
     page_scripts: crate::filter::Cell<PageScripts>,
     /// The page bridge (a tab's page only, [`crate::bridge`], PR 14).
     bridge: crate::filter::Cell<PageBridge>,
+    /// The app's own site: a virtual host name and the folder it serves (`map_site`), set on each tab's view.
+    site: Rc<RefCell<Option<(String, PathBuf)>>>,
     /// The scheme pages are told and the default background of each view (`set_page_look`): kept for views made
     /// later.
     look: Cell<PageLook>,
@@ -682,6 +684,7 @@ impl WebHost {
             requests: Rc::default(),
             page_scripts: Rc::default(),
             bridge: Rc::default(),
+            site: Rc::default(),
             look: Cell::new(PageLook::default()),
             page_corners: 0.0,
         }
@@ -1246,6 +1249,11 @@ impl WebHost {
         let webview = unsafe { controller.CoreWebView2() }
             .map_err(|x| format!("the page: {}", x.message()))?;
         apply_look(self.look.get(), controller, &webview);
+        if slot.is_page()
+            && let Some((host, folder)) = self.site.borrow().as_ref()
+        {
+            map_virtual_host(&webview, host, Some(folder));
+        }
         // SAFETY: `webview` is live; settings are plain flags.
         unsafe {
             if let Ok(s) = webview.Settings() {
@@ -2817,6 +2825,29 @@ impl WebBackend for WebHost {
         *self.bridge.borrow_mut() = bridge;
     }
 
+    fn map_site(&mut self, host: &str, folder: Option<&Path>) {
+        let old = self.site.borrow().clone();
+        // Views that are open now: the old mapping goes, the new one comes.
+        let slots: Vec<Slot> = self
+            .state
+            .views
+            .keys()
+            .filter(|s| s.is_page())
+            .cloned()
+            .collect();
+        for slot in slots {
+            if let Some(l) = self.live(&slot) {
+                if let Some((h, _)) = &old {
+                    map_virtual_host(&l.webview, h, None);
+                }
+                if let Some(f) = folder {
+                    map_virtual_host(&l.webview, host, Some(f));
+                }
+            }
+        }
+        *self.site.borrow_mut() = folder.map(|f| (host.to_string(), f.to_path_buf()));
+    }
+
     fn bridge_reply(&mut self, tab: &str, context: i64, js: &str) {
         if let Some(l) = self.awake(&Slot::page(tab)) {
             crate::bridge::reply(&l.webview, context, js);
@@ -3053,6 +3084,32 @@ impl WebBackend for WebHost {
             suspended,
             memory_low,
         })
+    }
+}
+
+/// Maps `host` to `folder` for the page (None: the mapping goes). Reads from another origin are denied. An older
+/// Runtime without `ICoreWebView2_3` has no virtual hosts: the page then does not load and the window falls back.
+fn map_virtual_host(webview: &ICoreWebView2, host: &str, folder: Option<&Path>) {
+    let Ok(w3) = webview.cast::<ICoreWebView2_3>() else {
+        return;
+    };
+    let name = wide(host);
+    // SAFETY: a live COM object; the strings are NUL-terminated and outlive the call.
+    let r = unsafe {
+        match folder {
+            Some(f) => {
+                let path = wide(&f.to_string_lossy());
+                w3.SetVirtualHostNameToFolderMapping(
+                    PCWSTR(name.as_ptr()),
+                    PCWSTR(path.as_ptr()),
+                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS,
+                )
+            }
+            None => w3.ClearVirtualHostNameToFolderMapping(PCWSTR(name.as_ptr())),
+        }
+    };
+    if let Err(e) = r {
+        log::warn!("the app's site: {}", e.message());
     }
 }
 

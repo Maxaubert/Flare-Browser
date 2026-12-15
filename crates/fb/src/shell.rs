@@ -68,6 +68,7 @@ use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
 use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
+use fb_web::backend::PageBridger;
 use fb_web::url::{
     CAPTURE_LATE_MS, CAPTURE_TIMEOUT_MS, COVER_TIMEOUT_MS, Phase, PhysRect, WebShow,
     address_or_search, normalize_url, site_of, step,
@@ -956,7 +957,40 @@ pub struct Shell {
     page_opened: BTreeSet<String>,
     /// A tab a page opens is being made: its view is not hidden at birth.
     opening_by_page: bool,
+    /// The new tab page is a web page in the tab's own view (look N1): served from the app, with the page bridge.
+    /// The tab's address stays `about:blank` for everything else in the shell (the engine's events for the page's
+    /// address are renamed, [`Shell::alias_ntp`]).
+    web_ntp: bool,
+    /// The web page did not load or did not answer in time: the Slint page (and the hidden view) is used.
+    ntp_failed: bool,
+    /// The tabs whose document is the page now, with the bridge's context once it spoke (never from a payload).
+    ntp_on: BTreeMap<String, Option<i64>>,
+    /// A navigation to the page began at this time (its load has not ended yet).
+    ntp_nav: BTreeMap<String, Instant>,
+    /// The page loaded at this time and has not said it is ready yet.
+    ntp_loaded: BTreeMap<String, Instant>,
+    /// Messages of the page not yet handled by the window (tab, text).
+    ntp_inbox: Vec<(String, String)>,
 }
+
+/// The pages' bridges together: the new tab page's and the Chrome Web Store's.
+struct Bridges {
+    store: Option<crate::store_page::StoreBridge>,
+    ntp: bool,
+}
+
+impl PageBridger for Bridges {
+    fn script(&self, url: &str) -> Option<String> {
+        if self.ntp && crate::ntp_page::is_page(url) {
+            return crate::ntp_page::NtpBridge.script(url);
+        }
+        self.store.as_ref().and_then(|s| s.script(url))
+    }
+}
+
+/// How long the page may take after its load to say it is ready, and in all to load, before the Slint page is used.
+const NTP_READY_MS: u64 = 2000;
+const NTP_LOAD_MS: u64 = 10_000;
 
 impl Shell {
     /// The shell over `web`. Downloads are saved in `downloads_folder` (None: they are refused).
@@ -1063,6 +1097,12 @@ impl Shell {
             newtab_hidden: None,
             page_opened: BTreeSet::new(),
             opening_by_page: false,
+            web_ntp: false,
+            ntp_failed: false,
+            ntp_on: BTreeMap::new(),
+            ntp_nav: BTreeMap::new(),
+            ntp_loaded: BTreeMap::new(),
+            ntp_inbox: Vec::new(),
         }
     }
 
@@ -1082,12 +1122,29 @@ impl Shell {
     /// Flare Browser".
     pub fn with_store(mut self, store: Option<StoreSite>) -> Self {
         // The store's pages get the bridge to their own Add button (PR 14).
-        let bridge = store
-            .clone()
-            .map(|s| Rc::new(crate::store_page::StoreBridge::new(s)) as fb_web::PageBridge);
-        self.web.set_page_bridge(bridge);
         self.store = store;
+        self.refresh_bridge();
         self
+    }
+
+    /// The new tab is a web page: its files are served from `folder` at its own address, and its bridge is on (look
+    /// N1). Without this call the Slint page is used, as before.
+    pub fn serve_ntp(&mut self, folder: &Path) {
+        self.web.map_site(crate::ntp_page::HOST, Some(folder));
+        self.web_ntp = true;
+        self.refresh_bridge();
+    }
+
+    /// The page bridges the engine runs: the store's, the new tab page's, or both.
+    fn refresh_bridge(&mut self) {
+        let any = self.store.is_some() || self.web_ntp;
+        let bridge = any.then(|| {
+            Rc::new(Bridges {
+                store: self.store.clone().map(crate::store_page::StoreBridge::new),
+                ntp: self.web_ntp,
+            }) as fb_web::PageBridge
+        });
+        self.web.set_page_bridge(bridge);
     }
 
     /// The ad blocker the shell starts with (its saved switches and the About section's credits).
@@ -1252,6 +1309,7 @@ impl Shell {
         let url = p.url.clone();
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, &url);
+        let first = self.ntp_first(id, first);
         let visible = visible && !self.newtab_blocks(id, first, true);
         self.web.open(id, first, self.bounds, visible);
         if visible {
@@ -1287,6 +1345,7 @@ impl Shell {
         let visible = front && self.air.phase == Phase::Live;
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, url);
+        let first = self.ntp_first(id, first);
         let visible = visible && !self.newtab_blocks(id, first, front);
         self.web.open(id, first, self.bounds, visible);
         if visible {
@@ -1949,10 +2008,211 @@ impl Shell {
     }
 
     /// The tab `id` has a view (it is open and not asleep).
+    /// The new tab page is the web page (and it has not failed).
+    fn web_ntp_on(&self) -> bool {
+        self.web_ntp && !self.ntp_failed
+    }
+
+    /// A blank tab shows the new tab page when it is not held for the start's extensions and no page opened it.
+    fn ntp_eligible(&self, id: &str) -> bool {
+        self.hold_tab.as_deref() != Some(id)
+            && !self.opening_by_page
+            && !self.page_opened.contains(id)
+            && self.app_page_of(id).is_none()
+    }
+
+    /// The address a view is first opened at: the page itself for a blank tab that shows the new tab page.
+    fn ntp_first<'a>(&mut self, id: &str, first: &'a str) -> &'a str {
+        if self.web_ntp_on() && first.eq_ignore_ascii_case(START_PAGE) && self.ntp_eligible(id) {
+            self.ntp_nav.insert(id.to_string(), Instant::now());
+            return crate::ntp_page::URL;
+        }
+        first
+    }
+
+    /// Renames the engine's events for the new tab page's address to the blank page (the rest of the shell knows
+    /// one blank page, as before), and keeps which tabs are on the page now.
+    fn alias_ntp(&mut self, e: WebEvent) -> WebEvent {
+        use crate::ntp_page::is_page;
+        if !self.web_ntp {
+            return e;
+        }
+        match e {
+            WebEvent::Loading { tab, url, nav } if is_page(&url) => WebEvent::Loading {
+                tab,
+                url: START_PAGE.into(),
+                nav,
+            },
+            WebEvent::Url { tab, url } => {
+                if is_page(&url) {
+                    // A new document: the bridge's context of an old one is not used.
+                    self.ntp_on.insert(tab.clone(), None);
+                    WebEvent::Url {
+                        tab,
+                        url: START_PAGE.into(),
+                    }
+                } else {
+                    self.ntp_on.remove(&tab);
+                    self.ntp_nav.remove(&tab);
+                    self.ntp_loaded.remove(&tab);
+                    WebEvent::Url { tab, url }
+                }
+            }
+            WebEvent::SameDocument { tab, url } if is_page(&url) => WebEvent::SameDocument {
+                tab,
+                url: START_PAGE.into(),
+            },
+            WebEvent::Loaded {
+                tab,
+                url,
+                ok,
+                status,
+                nav,
+            } if is_page(&url) => {
+                if ok {
+                    self.ntp_loaded.insert(tab.clone(), Instant::now());
+                } else if !self.ntp_failed {
+                    log::warn!("the new tab page did not load: the Slint page is used");
+                    self.ntp_failed = true;
+                }
+                WebEvent::Loaded {
+                    tab,
+                    url: START_PAGE.into(),
+                    ok,
+                    status,
+                    nav,
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// The new tab page's keeping: a blank tab in front that is not on the page yet goes there, and a page that does
+    /// not become ready makes the Slint page the fallback. True when something changed.
+    fn ntp_sync(&mut self, now: Instant) -> bool {
+        if self.ntp_failed && !self.ntp_on.is_empty() {
+            for tab in std::mem::take(&mut self.ntp_on).into_keys() {
+                if self.has_view(&tab) {
+                    self.web.navigate(&tab, START_PAGE);
+                }
+            }
+        }
+        if !self.web_ntp_on() {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(a) = self.active().map(str::to_string)
+            && self
+                .pages
+                .get(&a)
+                .is_some_and(|p| p.url.eq_ignore_ascii_case(START_PAGE))
+            && self.ntp_eligible(&a)
+            && self.has_view(&a)
+            && !self.ntp_on.contains_key(&a)
+            && !self.ntp_nav.contains_key(&a)
+        {
+            self.ntp_nav.insert(a.clone(), now);
+            self.web.navigate(&a, crate::ntp_page::URL);
+            changed = true;
+        }
+        let late =
+            |at: &Instant, ms: u64| now.saturating_duration_since(*at) >= Duration::from_millis(ms);
+        let ready_late = self.ntp_loaded.values().any(|at| late(at, NTP_READY_MS));
+        let load_late = self
+            .ntp_nav
+            .iter()
+            .any(|(t, at)| !self.ntp_on.contains_key(t) && late(at, NTP_LOAD_MS));
+        if ready_late || load_late {
+            log::warn!(
+                "the new tab page did not answer in time (loaded: {}): the Slint page is used",
+                !ready_late
+            );
+            self.ntp_failed = true;
+            self.ntp_nav.clear();
+            self.ntp_loaded.clear();
+            // The views on the page go back to the blank page: the Slint page covers them now.
+            for tab in std::mem::take(&mut self.ntp_on).into_keys() {
+                if self.has_view(&tab) {
+                    self.web.navigate(&tab, START_PAGE);
+                }
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// The page said it is ready.
+    pub fn ntp_ready(&mut self, tab: &str) {
+        self.ntp_loaded.remove(tab);
+        self.ntp_nav.remove(tab);
+    }
+
+    /// The messages the page sent that the window has not handled yet (tab, text).
+    pub fn take_ntp_inbox(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.ntp_inbox)
+    }
+
+    /// The tabs on the page whose bridge has spoken.
+    pub fn ntp_tabs(&self) -> Vec<String> {
+        self.ntp_on
+            .iter()
+            .filter(|(_, c)| c.is_some())
+            .map(|(t, _)| t.clone())
+            .collect()
+    }
+
+    /// The web page is in use (served, and it has not failed).
+    pub fn ntp_in_use(&self) -> bool {
+        self.web_ntp_on()
+    }
+
+    /// Gives the page `js` to run in the bridge's world: only a tab that is on the page, with the context it spoke
+    /// from.
+    pub fn ntp_reply(&mut self, tab: &str, js: &str) {
+        if let Some(Some(context)) = self.ntp_on.get(tab).copied() {
+            self.web.bridge_reply(tab, context, js);
+        }
+    }
+
+    /// The page's search box or a typed address: the address bar's rule (a search for text, `http` and `https`
+    /// only) in the tab that asked. Nothing else opens.
+    pub fn ntp_open_text(&mut self, tab: &str, text: &str) -> Vec<UiAct> {
+        if !self.ntp_on.contains_key(tab) {
+            return Vec::new();
+        }
+        match address_or_search(text).ok().and_then(|u| from_records(&u)) {
+            Some(url) => {
+                self.go_to(tab, &url);
+                vec![UiAct::FocusPage]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// A click on one of the page's tiles: an address from the records (`http` and `https` only).
+    pub fn ntp_open_url(&mut self, tab: &str, url: &str) -> Vec<UiAct> {
+        if !self.ntp_on.contains_key(tab) {
+            return Vec::new();
+        }
+        match from_records(url) {
+            Some(url) => {
+                self.go_to(tab, &url);
+                vec![UiAct::FocusPage]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The page shows: the most visited sites are asked for again.
+    pub fn ntp_refresh_tiles(&mut self) {
+        self.lib.ask_tiles();
+    }
+
     /// The tab `id` shows the new tab page: it is in front, a web tab at the blank page, not held for the start's
     /// extensions and not opened by a page. Its view stays hidden; the Slint page is drawn instead.
     fn newtab_covers(&self, id: &str) -> bool {
-        self.active() == Some(id)
+        !self.web_ntp_on()
+            && self.active() == Some(id)
             && self.app_page_of(id).is_none()
             && self
                 .pages
@@ -1967,6 +2227,7 @@ impl Shell {
     /// blank page of a tab not held and not opened by a page, and it is to be in front (`front`).
     fn newtab_blocks(&mut self, id: &str, first: &str, front: bool) -> bool {
         let blocks = front
+            && !self.web_ntp_on()
             && first.eq_ignore_ascii_case(START_PAGE)
             && self.hold_tab.as_deref() != Some(id)
             && !self.opening_by_page
@@ -3758,6 +4019,9 @@ impl Shell {
         if self.capture_tick(now) {
             changed = true;
         }
+        if self.ntp_sync(now) {
+            changed = true;
+        }
         if self.newtab_sync() {
             changed = true;
         }
@@ -5085,7 +5349,18 @@ impl Shell {
                 tab,
                 context,
                 payload,
-            } => return self.on_store_bridge(&tab, context, &payload),
+            } => {
+                // The tab's own document decides who the bridge speaks for: the new tab page, or a store page.
+                if self.ntp_on.contains_key(&tab) {
+                    self.ntp_on.insert(tab.clone(), Some(context));
+                    if self.ntp_inbox.len() >= 256 {
+                        self.ntp_inbox.remove(0);
+                    }
+                    self.ntp_inbox.push((tab, payload));
+                    return Vec::new();
+                }
+                return self.on_store_bridge(&tab, context, &payload);
+            }
             WebEvent::Script { id, result } if id >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Script(id, result));
             }
@@ -5273,6 +5548,7 @@ impl Shell {
 
     /// An event of one tab's page. The answer: who takes the keys, when the page in front became ready to.
     fn on_page_event(&mut self, e: WebEvent) -> Vec<UiAct> {
+        let e = self.alias_ntp(e);
         let tab = match &e {
             WebEvent::Ready { tab }
             | WebEvent::Failed { tab, .. }
@@ -6986,6 +7262,206 @@ mod tests {
         s.tick(Instant::now());
         assert!(!s.view().newtab);
         assert!(visible(&fake, &opened));
+    }
+
+    /// A shell that serves the new tab as a web page (look N1), with one web tab open.
+    fn web_ntp_shell() -> (Shell, FakeWeb, Seen) {
+        let (mut s, fake, seen) = shell();
+        s.serve_ntp(Path::new("C:/profile/ntp"));
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        (s, fake, seen)
+    }
+
+    fn on_ntp_page(s: &mut Shell, seen: &Seen, fake: &FakeWeb) -> String {
+        s.new_blank_tab();
+        drain(s, seen);
+        let blank = s.active().unwrap().to_string();
+        s.on_event(WebEvent::Url {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+        });
+        let _ = fake;
+        blank
+    }
+
+    #[test]
+    fn the_web_new_tab_page_opens_in_the_tabs_own_view_and_the_tab_stays_blank_to_the_shell() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        assert!(fake.calls().contains(&fb_web::fake::Call::MapSite(
+            crate::ntp_page::HOST.to_string(),
+            Some(PathBuf::from("C:/profile/ntp"))
+        )));
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        // The view opened at the page and shows at once: the Slint page is not drawn and nothing is hidden.
+        assert!(fake.calls().iter().any(|c| matches!(c,
+            fb_web::fake::Call::Open { tab, url, visible, .. }
+                if *tab == blank && url == crate::ntp_page::URL && *visible)));
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        assert!(visible(&fake, &blank));
+        // The address bar shows nothing for it, and a restore or a history never sees its address.
+        assert_eq!(s.page().url, START_PAGE);
+        assert_eq!(shown_address(&s.page().url), "");
+        // The address field takes the keys, as on every blank page.
+        assert_eq!(s.focus_front(), UiAct::FocusAddress);
+    }
+
+    #[test]
+    fn a_blank_tab_a_page_opened_never_gets_the_web_page() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        s.on_event(WebEvent::NewTab {
+            tab: "t1".to_string(),
+            url: START_PAGE.to_string(),
+        });
+        drain(&mut s, &seen);
+        let opened = s.active().unwrap().to_string();
+        assert!(fake.calls().iter().any(|c| matches!(c,
+            fb_web::fake::Call::Open { tab, url, .. } if *tab == opened && url == START_PAGE)));
+        s.tick(Instant::now());
+        assert!(s.ntp_tabs().is_empty());
+        assert!(s.ntp_open_text(&opened, "x").is_empty());
+    }
+
+    #[test]
+    fn only_the_tab_on_the_page_has_its_bridge_heard() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        let msg = r#"{"id":1,"t":"get_state"}"#.to_string();
+        s.on_event(WebEvent::Bridge {
+            tab: blank.clone(),
+            context: 7,
+            payload: msg.clone(),
+        });
+        assert_eq!(s.take_ntp_inbox(), vec![(blank.clone(), msg.clone())]);
+        assert_eq!(s.ntp_tabs(), vec![blank.clone()]);
+        // A web page's tab speaks to nobody: its bridge call is for the store, which is off here.
+        s.on_event(WebEvent::Bridge {
+            tab: "t1".to_string(),
+            context: 9,
+            payload: msg.clone(),
+        });
+        assert!(s.take_ntp_inbox().is_empty());
+        // Answers go to the context the page spoke from.
+        s.ntp_reply(&blank, "js");
+        assert!(fake.calls().contains(&fb_web::fake::Call::BridgeReply(
+            blank.clone(),
+            7,
+            "js".to_string()
+        )));
+        s.ntp_reply("t1", "js");
+        assert!(!fake.calls().iter().any(|c| matches!(c,
+            fb_web::fake::Call::BridgeReply(t, _, _) if t == "t1")));
+        // The tab goes to a site: the page's bridge is not heard any more, and no answer goes.
+        s.on_event(WebEvent::Url {
+            tab: blank.clone(),
+            url: "https://example.com/".to_string(),
+        });
+        s.on_event(WebEvent::Bridge {
+            tab: blank.clone(),
+            context: 8,
+            payload: msg,
+        });
+        assert!(s.take_ntp_inbox().is_empty());
+        assert!(s.ntp_tabs().is_empty());
+    }
+
+    #[test]
+    fn the_page_opens_http_and_https_only_and_only_in_its_own_tab() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        assert!(s.ntp_open_url(&blank, "javascript:alert(1)").is_empty());
+        assert!(
+            s.ntp_open_url(&blank, "file:///c:/windows/system.ini")
+                .is_empty()
+        );
+        assert!(
+            s.ntp_open_url(&blank, "chrome-extension://abc/p.html")
+                .is_empty()
+        );
+        assert!(s.ntp_open_url(&blank, "about:blank").is_empty());
+        assert!(s.ntp_open_url("t1", "https://example.com/").is_empty());
+        assert_eq!(s.page().url, START_PAGE);
+        // Search text goes through the address bar's rule: a web search, or an address.
+        assert_eq!(s.ntp_open_text(&blank, "rust lang"), [UiAct::FocusPage]);
+        let at = s.page().url.clone();
+        assert!(
+            at.starts_with("https://") || at.starts_with("http://"),
+            "{at}"
+        );
+        s.on_event(WebEvent::Url {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+        });
+        let acts = s.ntp_open_text(&blank, "javascript:alert(1)");
+        assert!(
+            acts.is_empty() || !s.page().url.starts_with("javascript:"),
+            "never a script address"
+        );
+    }
+
+    #[test]
+    fn a_page_that_does_not_load_or_answer_falls_back_to_the_slint_page() {
+        // It fails to load.
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        s.on_event(WebEvent::Loaded {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+            ok: false,
+            status: String::new(),
+            nav: 1,
+        });
+        s.tick(Instant::now());
+        assert!(s.view().newtab, "the Slint page covers the blank tab");
+        assert!(!visible(&fake, &blank));
+        // It loads but never says ready.
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        s.on_event(WebEvent::Loaded {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+            ok: true,
+            status: String::new(),
+            nav: 1,
+        });
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        s.tick(Instant::now() + Duration::from_millis(NTP_READY_MS + 100));
+        assert!(s.view().newtab);
+        assert!(!visible(&fake, &blank));
+        // It says ready in time: it stays.
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        s.on_event(WebEvent::Loaded {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+            ok: true,
+            status: String::new(),
+            nav: 1,
+        });
+        s.ntp_ready(&blank);
+        s.tick(Instant::now() + Duration::from_millis(NTP_READY_MS + 100));
+        assert!(!s.view().newtab);
+        assert!(visible(&fake, &blank));
+    }
+
+    #[test]
+    fn without_the_web_page_nothing_changes() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, fb_web::fake::Call::MapSite(..)))
+        );
+        assert!(!fake.calls().iter().any(|c| matches!(c,
+            fb_web::fake::Call::Open { url, .. } if url == crate::ntp_page::URL)));
+        assert!(!s.ntp_in_use());
     }
 
     #[test]

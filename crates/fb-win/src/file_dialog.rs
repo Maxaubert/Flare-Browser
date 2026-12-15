@@ -8,6 +8,24 @@ use std::path::PathBuf;
 /// path. None when it was cancelled or could not be shown. Call it on a thread that is not the window's.
 #[cfg(windows)]
 pub fn pick_picture(owner: isize) -> Option<PathBuf> {
+    pick(owner, Pick::Picture)
+}
+
+/// Shows the Open dialog for one video (MP4 or WebM), as [`pick_picture`] does.
+#[cfg(windows)]
+pub fn pick_video(owner: isize) -> Option<PathBuf> {
+    pick(owner, Pick::Video)
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+enum Pick {
+    Picture,
+    Video,
+}
+
+#[cfg(windows)]
+fn pick(owner: isize, what: Pick) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::Foundation::{HWND, RPC_E_CHANGED_MODE};
     use windows::Win32::System::Com::{
@@ -30,9 +48,15 @@ pub fn pick_picture(owner: isize) -> Option<PathBuf> {
         // SAFETY: a COM object made and used on this thread, released when it drops before COM is closed.
         let dialog: IFileOpenDialog =
             unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
-        let filter = [COMDLG_FILTERSPEC {
-            pszName: w!("Pictures (PNG, JPEG)"),
-            pszSpec: w!("*.png;*.jpg;*.jpeg"),
+        let filter = [match what {
+            Pick::Picture => COMDLG_FILTERSPEC {
+                pszName: w!("Pictures (PNG, JPEG)"),
+                pszSpec: w!("*.png;*.jpg;*.jpeg"),
+            },
+            Pick::Video => COMDLG_FILTERSPEC {
+                pszName: w!("Videos (MP4, WebM)"),
+                pszSpec: w!("*.mp4;*.webm"),
+            },
         }];
         // SAFETY: the filter's strings are static; the calls are on the object's own thread.
         unsafe {
@@ -48,7 +72,10 @@ pub fn pick_picture(owner: isize) -> Option<PathBuf> {
                 .ok()?;
             dialog.SetFileTypes(&filter).ok()?;
             dialog
-                .SetTitle(w!("Choose a picture for the new tab"))
+                .SetTitle(match what {
+                    Pick::Picture => w!("Choose a picture for the new tab"),
+                    Pick::Video => w!("Choose a video for the new tab"),
+                })
                 .ok()?;
             // No owner (0): the dialog has none; a cancel is an error code, and so is any failure to show.
             let owner = (owner != 0).then_some(HWND(owner as *mut _));
@@ -71,5 +98,11 @@ pub fn pick_picture(owner: isize) -> Option<PathBuf> {
 /// No dialog off Windows.
 #[cfg(not(windows))]
 pub fn pick_picture(_owner: isize) -> Option<PathBuf> {
+    None
+}
+
+/// No dialog off Windows.
+#[cfg(not(windows))]
+pub fn pick_video(_owner: isize) -> Option<PathBuf> {
     None
 }

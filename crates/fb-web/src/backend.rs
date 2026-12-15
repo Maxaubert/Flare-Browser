@@ -787,6 +787,11 @@ pub trait WebBackend {
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>);
     /// Where a tab's page asks for the bridge's script of each address it goes to (set before the first view).
     fn set_page_bridge(&mut self, bridge: Option<PageBridge>);
+
+    /// Serves `folder` to every tab's page at `https://<host>/` (a virtual host, no network, cross-origin reads
+    /// denied; the engine answers Range requests, so a video seeks). None turns it off. Kept for the views made
+    /// later. The new tab page's own files (`ntp_page.rs`) are served this way; no other site can reach the folder.
+    fn map_site(&mut self, _host: &str, _folder: Option<&Path>) {}
     /// Runs `js` in the bridge's world of the tab's page, in the context a `WebEvent::Bridge` named (never the
     /// person's gesture). A context that has gone (the page moved on) is let go quietly.
     fn bridge_reply(&mut self, tab: &str, context: i64, js: &str);

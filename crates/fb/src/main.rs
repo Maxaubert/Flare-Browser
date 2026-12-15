@@ -41,6 +41,8 @@ mod newtab_art;
 mod newtab_glue;
 mod newtab_picture;
 mod newtab_prefs;
+mod ntp_glue;
+mod ntp_page;
 mod omni_window;
 mod page_look;
 mod permissions;
@@ -637,6 +639,8 @@ struct Ctl {
     backdrop: backdrop_glue::BackdropUi,
     /// The new tab page: its background, tiles and picture (`newtab_glue`).
     newtab: newtab_glue::NewTabUi,
+    /// The new tab as a web page: its settings, messages and pushes (`ntp_glue`).
+    ntp: ntp_glue::NtpGlue,
     /// The theme choice and Windows' mode (`theme_glue`).
     theme: theme_glue::ThemeUi,
     /// The window's arrangement (`window_look`).
@@ -808,6 +812,7 @@ impl Ctl {
             sync_soon();
             return;
         }
+        self.ntp_pump();
         self.helper_drain();
         // The quick bar's page colour reads, as their answers come.
         self.quick_tone_drain();
@@ -2505,6 +2510,7 @@ impl Ctl {
                     let host = page
                         .map(|p| page_look::host_of(&p.favicon_url))
                         .unwrap_or_default();
+                    let for_tile = bytes.filter(|_| img.is_some()).map(<[u8]>::to_vec);
                     if let Some(b) = bytes
                         && img.is_some()
                         && self
@@ -2515,6 +2521,10 @@ impl Ctl {
                             })
                     {
                         self.site_icons_gen += 1;
+                    }
+                    // The new tab web page's tile gets the same icon, as a PNG data address.
+                    if let Some(png) = for_tile {
+                        self.ntp.note_icon(&host, &png);
                     }
                     self.icons
                         .insert(r.id.clone(), (r.favicon_gen, px, img.clone()));
@@ -2782,6 +2792,8 @@ impl Ctl {
             "background": app.get_newtab_background(),
             "tiles": app.get_newtab_tiles().row_count(),
             "has_picture": app.get_newtab_has_picture(),
+            "web": self.shell.ntp_in_use(),
+            "web_dialog_requests": self.ntp.dialog_requests,
             "art": self.newtab.art_state().0,
             "still": self.newtab.prefs.still,
             "count": self.newtab.prefs.count,
@@ -5238,6 +5250,14 @@ fn start(
     // The page offers "Get extensions" (and names store links) only where there is a store to open.
     app.set_ext_store_on(store_site.as_ref().is_some_and(|s| s.home.is_some()));
     shell = shell.with_extensions(exts).with_store(store_site);
+    // The new tab is a web page served from the exe's own files (look N1). Without its files on disk the Slint page
+    // is used, as before.
+    if args.web_ntp() {
+        match ntp_page::write_assets(profile) {
+            Ok(folder) => shell.serve_ntp(&folder),
+            Err(e) => log::warn!("the new tab page's files could not be written: {e}"),
+        }
+    }
     shell.take_keys();
     // The ad blocker: its switches as saved (a small capped file), its credits for the About section, and the
     // filter and scripts the engine asks (before the first view). Its thread starts once the controller exists.
@@ -5387,6 +5407,7 @@ fn start(
             b
         },
         newtab: newtab_glue::NewTabUi::new(profile, e2e),
+        ntp: ntp_glue::NtpGlue::new(profile, e2e),
         theme: theme_ui,
         window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),
@@ -5573,6 +5594,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.switcher_tick();
                 c.quick_dot_tick();
                 c.stamp_bar();
+                c.ntp_tick();
                 if c.shell.tick(Instant::now()) {
                     c.sync();
                 } else if let Some(app) = c.app.upgrade() {
