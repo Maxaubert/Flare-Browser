@@ -21,7 +21,7 @@ export global SettingsFind {
 
 // What each searchable row answers to, besides its title: the words a person may type.
 export global SettingsKeys {
-    out property <string> theme: "theme appearance light dark system glass look colour";
+    out property <string> theme: "theme appearance light dark system glass look colour switch with the sun sunrise sunset auto day night";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill inset flat row";
     out property <string> ai-actions: "let ai act in tabs browse click type fill forms";
     out property <string> ai-glow: "show when ai works in a page glow pointer";
@@ -391,6 +391,9 @@ export component SettingsPage inherits Rectangle {
     in property <int> appearance: 1;
     in property <string> appearance-note;
     callback appearance-picked(int);
+    // "Switch with the sun" (under the theme row).
+    in property <bool> sun-theme;
+    callback sun-theme-toggled();
     // The Window look row: 0 Classic, 1 Inset, 2 Quiet Pro.
     in property <int> window-look: 0;
     in property <string> window-look-note;
@@ -541,6 +544,16 @@ export component SettingsPage inherits Rectangle {
                                 line-error: root.appearance-note != "";
                                 chosen: root.appearance;
                                 picked(i) => { root.appearance-picked(i); }
+                            }
+                            if root.shows-row(SettingsKeys.theme): SwitchRow {
+                                divider: true;
+                                tinted: root.query != "";
+                                title: "Switch with the sun";
+                                line: root.sun-theme
+                                    ? "With System chosen, light by day and dark after sunset, from the date and the place in settings.json (default 60 N, 10 E). Windows' setting is not used."
+                                    : "With System chosen, follow Windows' app mode. Turn this on to follow sunrise and sunset instead.";
+                                checked: root.sun-theme;
+                                toggled => { root.sun-theme-toggled(); }
                             }
                             if root.shows-row(SettingsKeys.window-look): ChoiceRow {
                                 labels: SettingsSections.window-look-labels;
