@@ -4100,6 +4100,11 @@ impl Shell {
         self.web.set_page_look(look);
     }
 
+    /// Rounds the corners of the pages' views to `radius` device pixels (the window look with a page card, P4).
+    pub fn set_page_corners(&mut self, radius: f64) {
+        self.web.set_page_corners(radius);
+    }
+
     /// The quick message bar's background wants the page's still (Blur or Both): only then is the bar an overlay that
     /// hides the page's view. Off and Dim draw over the live page (the bar's own window, a dim window).
     pub fn set_quick_still(&mut self, on: bool) {

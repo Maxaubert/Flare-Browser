@@ -54,6 +54,8 @@ mod quick_window;
 mod click_guard;
 mod look_demo;
 #[cfg(test)]
+mod layout_test;
+#[cfg(test)]
 mod rc_text;
 mod settings_file;
 mod settings_find;
@@ -73,6 +75,7 @@ mod term_mouse;
 mod term_prefs;
 mod term_ready;
 mod theme_glue;
+mod window_look;
 mod tip_window;
 mod toolbar;
 mod toolbar_glue;
@@ -600,6 +603,8 @@ struct Ctl {
     backdrop: backdrop_glue::BackdropUi,
     /// The theme choice and Windows' mode (`theme_glue`).
     theme: theme_glue::ThemeUi,
+    /// The window's arrangement (`window_look`).
+    window_look: window_look::WindowLookUi,
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
@@ -1908,6 +1913,7 @@ impl Ctl {
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
         self.show_appearance(&app);
+        self.show_window_look(&app);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -2389,6 +2395,10 @@ impl Ctl {
             "glass": look.glass,
             "system_dark": self.theme.system_dark,
             "note": app.get_appearance_note().to_string(),
+        });
+        state["settings"]["window_look"] = serde_json::json!({
+            "choice": self.window_look.look.word(),
+            "index": app.get_window_look(),
         });
         state["still_blur"] = serde_json::json!({
             "made": self.backdrop.made,
@@ -4420,6 +4430,7 @@ fn wire_settings(app: &AppWindow) {
     app.on_term_focus_changed(|| with_ctl(|c| c.quick_key_term_focus()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
     app.on_appearance_picked(|i| with_ctl(move |c| c.set_appearance(i)));
+    app.on_window_look_picked(|i| with_ctl(move |c| c.set_window_look(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
     app.on_command_edited(|t| {
@@ -4849,6 +4860,7 @@ fn start(
         term: term_glue::TermUi::new(profile),
         backdrop: backdrop_glue::BackdropUi::new(profile),
         theme: theme_ui,
+        window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),
         toolbar: toolbar_glue::ToolbarUi::new(profile),
         ext_worker,

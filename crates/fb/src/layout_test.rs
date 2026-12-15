@@ -1,0 +1,181 @@
+//! The window's layout, headless (look plan P4): the checks of the e2e's `layout-small` (`check_top_row`,
+//! `check_sidebar`) for each window look at its four sizes, read from Slint's `LayoutFacts` with no screen. The e2e
+//! is not run in this stack; this is its stand-in for the top row.
+
+use slint::ComponentHandle;
+
+struct Headless;
+impl slint::platform::Platform for Headless {
+    fn create_window_adapter(
+        &self,
+    ) -> Result<std::rc::Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+    }
+}
+
+const SLACK: f32 = 1.5;
+
+fn window(look: i32, w: u32, h: u32, collapsed: bool, pinned: usize, can_forward: bool) -> crate::AppWindow {
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let app = crate::AppWindow::new().expect("the window");
+    app.set_window_look(look);
+    app.set_collapsed(collapsed);
+    app.set_can_forward(can_forward);
+    app.set_can_back(true);
+    let row = |t: &str, active: bool| crate::TabRow {
+        id: t.into(),
+        title: t.into(),
+        icon: Default::default(),
+        has_icon: false,
+        active,
+        pinned: false,
+        loading: false,
+        sleep: 0,
+        keep_awake: false,
+        offset: 0.0,
+        page: 0,
+    };
+    app.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        row("One", true),
+        row("Two", false),
+        row("Three", false),
+    ])));
+    let ext = |n: usize| crate::ExtButtonItem {
+        title: format!("Extension {n}").into(),
+        icon: Default::default(),
+        has_icon: false,
+        open: false,
+    };
+    app.set_ext_buttons(slint::ModelRc::new(slint::VecModel::from(
+        (0..pinned).map(ext).collect::<Vec<_>>(),
+    )));
+    app.window().set_size(slint::PhysicalSize::new(w, h));
+    app.show().expect("shown");
+    app
+}
+
+/// The e2e's `check_top_row`: the tools between the sidebar and the window buttons (or in the sidebar's top), the field
+/// left of them, and a usable field.
+fn check_top_row(app: &crate::AppWindow, name: &str) {
+    let f = app.get_layout_facts();
+    let across = app.get_window_look() != 0;
+    let (side, tools_x, tools_r, buttons) = (f.side_right, f.tools_x, f.tools_right, f.buttons_x);
+    let (field_x, field_w) = (f.field_x, f.field_w);
+    if f.tools_in_side {
+        assert!(
+            tools_x >= 0.0 && tools_r <= side - 32.0 + SLACK,
+            "{name}: the tools ({tools_x} to {tools_r}) sit in the sidebar's top (sidebar to {side})"
+        );
+    } else if across {
+        // Under the row across the window the tools only keep clear of the window buttons.
+        assert!(
+            tools_x >= 0.0 && tools_r <= buttons + SLACK,
+            "{name}: the tools ({tools_x} to {tools_r}) end before the window buttons ({buttons})"
+        );
+    } else {
+        assert!(
+            tools_x >= side - SLACK && tools_r <= buttons + SLACK,
+            "{name}: the tools ({tools_x} to {tools_r}) sit between the sidebar ({side}) and the window buttons ({buttons})"
+        );
+    }
+    let end = if f.tools_in_side { buttons } else { tools_x };
+    assert!(
+        field_w >= 0.0 && field_x + field_w <= end + SLACK,
+        "{name}: the field ({field_x}, {field_w} wide) ends left of the tools or the window buttons ({end})"
+    );
+    assert!(field_w >= 110.0, "{name}: the address field is {field_w} wide, at least 110");
+}
+
+/// The e2e's `check_sidebar`: the tab list keeps at least half of what it shares with the bookmarks.
+fn check_sidebar(app: &crate::AppWindow, name: &str, h: f32) {
+    let f = app.get_layout_facts();
+    let shared = h - 40.0 - 30.0 - 70.0;
+    assert!(
+        f.tab_list_h >= shared * 0.5 - SLACK,
+        "{name}: the tab list keeps {} of {shared} beside the bookmarks",
+        f.tab_list_h
+    );
+}
+
+/// The page area is inside the window and not empty.
+fn check_page(app: &crate::AppWindow, name: &str, w: f32, h: f32) {
+    let f = app.get_layout_facts();
+    assert!(f.page_w > 100.0 && f.page_h > 100.0, "{name}: the page is {} x {}", f.page_w, f.page_h);
+    assert!(
+        f.page_x + f.page_w <= w + SLACK && f.page_y + f.page_h <= h + SLACK,
+        "{name}: the page ({}, {}, {} x {}) is inside the window",
+        f.page_x,
+        f.page_y,
+        f.page_w,
+        f.page_h
+    );
+    assert!(f.page_y >= 35.0, "{name}: the page starts under the row ({})", f.page_y);
+}
+
+#[test]
+fn every_look_lays_out_at_every_size() {
+    for look in 0..3 {
+        for (lw, lh) in [(560u32, 400u32), (560, 720), (900, 400), (900, 640)] {
+            for collapsed in [false, true] {
+                for (pinned, fwd) in [(3, false), (3, true), (0, true)] {
+                    let name = format!("look {look} {lw}x{lh} collapsed {collapsed} pinned {pinned} fwd {fwd}");
+                    let app = window(look, lw, lh, collapsed, pinned, fwd);
+                    if std::env::var("FB_LAYOUT_PRINT").is_ok() {
+                        let f = app.get_layout_facts();
+                        println!(
+                            "{name}: side {} field {}+{} tools {}..{} in_side {} buttons {} page {},{} {}x{} list {}",
+                            f.side_right, f.field_x, f.field_w, f.tools_x, f.tools_right, f.tools_in_side, f.buttons_x,
+                            f.page_x, f.page_y, f.page_w, f.page_h, f.tab_list_h
+                        );
+                    }
+                    check_top_row(&app, &name);
+                    check_sidebar(&app, &name, lh as f32);
+                    check_page(&app, &name, lw as f32, lh as f32);
+                }
+            }
+        }
+    }
+}
+
+/// Draws each look with the software renderer (no screen). Set `FB_LOOK_SHOT_DIR` to keep the pictures as PNG files.
+#[test]
+fn the_looks_draw() {
+    for look in 0..3 {
+        let app = window(look, 900, 560, false, 2, look == 1);
+        app.set_url("https://example.com/notes".into());
+        app.set_security(1);
+        app.set_can_star(true);
+        app.set_dl_active(1);
+        app.set_dl_fraction(0.4);
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        let (w, h) = (shot.width(), shot.height());
+        let bytes = shot.as_bytes();
+        let lit = bytes.chunks(4).filter(|p| p[3] != 0).count();
+        assert!(lit > 10_000, "look {look} drew {lit} pixels");
+        if look == 1 {
+            // The card's top-left corner is rounded: the pixel at its very corner is the frame's, not the card's.
+            let f = app.get_layout_facts();
+            let at = |x: f32, y: f32| {
+                let i = ((y as usize) * (w as usize) + x as usize) * 4;
+                [bytes[i], bytes[i + 1], bytes[i + 2]]
+            };
+            assert_ne!(
+                at(f.page_x, f.page_y),
+                at(f.page_x + 40.0, f.page_y + 40.0),
+                "the card's corner is cut round"
+            );
+        }
+        if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
+            let path = std::path::Path::new(&dir).join(format!("window-look-{look}.png"));
+            let file = std::fs::File::create(path).expect("png file");
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .expect("png header")
+                .write_image_data(bytes)
+                .expect("png data");
+        }
+    }
+}

@@ -22,6 +22,7 @@ export global SettingsFind {
 // What each searchable row answers to, besides its title: the words a person may type.
 export global SettingsKeys {
     out property <string> theme: "theme appearance light dark system glass look colour";
+    out property <string> window-look: "window look layout classic flare quiet pro sidebar card address pill inset flat row";
     out property <string> ai-actions: "let ai act in tabs browse click type fill forms";
     out property <string> ai-glow: "show when ai works in a page glow pointer";
     out property <string> bg-search: "search bar background centered address ctrl+l dim blur";
@@ -38,6 +39,8 @@ export global SettingsSections {
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
     // The theme choice (look plan P2), in `fb_theme::look::Appearance::index` order.
     out property <[string]> appearance-labels: ["Light", "Dark", "System", "Liquid glass"];
+    // The window's arrangement (look plan P4), in `fb_theme::look::WindowLook::index` order.
+    out property <[string]> window-look-labels: ["Classic", "Flare", "Quiet Pro"];
     // The list's width as a column, and the row's height along the top.
     out property <length> column-w: 200px;
     out property <length> row-h: 44px;
@@ -384,6 +387,10 @@ export component SettingsPage inherits Rectangle {
     in property <int> appearance: 1;
     in property <string> appearance-note;
     callback appearance-picked(int);
+    // The Window look row: 0 Classic, 1 Flare, 2 Quiet Pro.
+    in property <int> window-look: 0;
+    in property <string> window-look-note;
+    callback window-look-picked(int);
     // The Backgrounds card (General): what the search bar and the quick message bar draw over the page behind them
     // (0 off, 1 dim, 2 blur, 3 both), and a failed save of either, in red under the card ("" when none).
     in property <int> search-backdrop: 1;
@@ -407,7 +414,7 @@ export component SettingsPage inherits Rectangle {
     pure function shows-group(keys: [string]) -> bool {
         return root.query == "" || SettingsFind.hit(keys[0], root.query) || SettingsFind.hit(keys[1], root.query);
     }
-    property <bool> any-match: root.shows-row(SettingsKeys.theme) || root.shows-row(SettingsKeys.ai-actions)
+    property <bool> any-match: root.shows-row(SettingsKeys.theme) || root.shows-row(SettingsKeys.window-look) || root.shows-row(SettingsKeys.ai-actions)
         || root.shows-row(SettingsKeys.ai-glow) || root.shows-row(SettingsKeys.bg-search) || root.shows-row(SettingsKeys.bg-quick);
     // Change (true: wait for keys) or Cancel (false).
     callback key-record(bool);
@@ -502,7 +509,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 // Pick 6.2E: each group is a section that folds. Pick 6.3-S1: its rows sit in one plain card with
                 // thin lines between them.
-                if root.shows-group([SettingsKeys.theme]): Accordion {
+                if root.shows-group([SettingsKeys.theme, SettingsKeys.window-look]): Accordion {
                     title: "Appearance";
                     forced: root.query != "";
                     Rectangle {
@@ -511,7 +518,7 @@ export component SettingsPage inherits Rectangle {
                         border-width: Px.hair();
                         border-color: Theme.divider;
                         VerticalLayout {
-                            ChoiceRow {
+                            if root.shows-row(SettingsKeys.theme): ChoiceRow {
                                 labels: SettingsSections.appearance-labels;
                                 title: "Theme";
                                 line: root.appearance-note != "" ? root.appearance-note
@@ -521,6 +528,17 @@ export component SettingsPage inherits Rectangle {
                                 line-error: root.appearance-note != "";
                                 chosen: root.appearance;
                                 picked(i) => { root.appearance-picked(i); }
+                            }
+                            if root.shows-row(SettingsKeys.window-look): ChoiceRow {
+                                labels: SettingsSections.window-look-labels;
+                                title: "Window look";
+                                line: root.window-look-note != "" ? root.window-look-note
+                                    : root.window-look == 1 ? "Flat window buttons, the page as a rounded card, Back, Forward and Reload at the left, the address as a pill in the middle."
+                                    : root.window-look == 2 ? "The same row, the page edge to edge, thin lines between the parts."
+                                    : "The sidebar the full height, the address row beside it.";
+                                line-error: root.window-look-note != "";
+                                chosen: root.window-look;
+                                picked(i) => { root.window-look-picked(i); }
                             }
                         }
                     }

@@ -77,6 +77,8 @@ pub enum Call {
     ViewZoom(Slot, f64),
     /// `set_view_corners`: the slot and the radius.
     ViewCorners(Slot, f64),
+    /// `set_page_corners`: the radius for every page view.
+    PageCorners(f64),
 }
 
 /// How a test plays the page's DevTools: method and params in, the answer out.
@@ -129,6 +131,8 @@ pub struct FakeState {
     pub suspend_silent: bool,
     /// The last `set_page_look` (None: never asked), as the host keeps it for views made later.
     pub look: Option<PageLook>,
+    /// The last `set_page_corners`: a page view made later takes it.
+    pub page_corners: f64,
 }
 
 #[derive(Clone)]
@@ -218,6 +222,7 @@ impl WebBackend for FakeWeb {
             });
             return;
         }
+        let page_corners = s.page_corners;
         s.views.insert(
             slot.clone(),
             FakeView {
@@ -227,7 +232,7 @@ impl WebBackend for FakeWeb {
                 suspended: false,
                 background: slot.is_page() && !visible,
                 zoom: 1.0,
-                corners: 0.0,
+                corners: if slot.is_page() { page_corners } else { 0.0 },
             },
         );
         drop(s);
@@ -469,6 +474,17 @@ impl WebBackend for FakeWeb {
             v.corners = radius;
         }
         s.calls.push(Call::ViewCorners(slot.clone(), radius));
+    }
+
+    fn set_page_corners(&mut self, radius: f64) {
+        let mut s = self.state.borrow_mut();
+        s.page_corners = radius;
+        for (slot, v) in s.views.iter_mut() {
+            if slot.is_page() {
+                v.corners = radius;
+            }
+        }
+        s.calls.push(Call::PageCorners(radius));
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {

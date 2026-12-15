@@ -383,6 +383,9 @@ pub struct WebHost {
     /// The scheme pages are told and the default background of each view (`set_page_look`): kept for views made
     /// later.
     look: Cell<PageLook>,
+    /// The radius of every page view's rounded corners (look plan P4, the inset page card; `set_page_corners`), device
+    /// px: kept for the views made later. 0: square.
+    page_corners: f64,
 }
 
 fn to_rect(r: PhysRect) -> RECT {
@@ -666,6 +669,7 @@ impl WebHost {
             page_scripts: Rc::default(),
             bridge: Rc::default(),
             look: Cell::new(PageLook::default()),
+            page_corners: 0.0,
         }
     }
 
@@ -1042,8 +1046,9 @@ impl WebHost {
             return;
         }
         view.creating = true;
-        // An overlay's own window is one of the parent's child windows that are not there yet (PR 17, its corners).
-        if !slot.is_page() {
+        // A view's own window is one of the parent's child windows that are not there yet (PR 17, an overlay's corners;
+        // look plan P4, a page's).
+        {
             let before: Vec<HWND> = self
                 .child_window_handles()
                 .into_iter()
@@ -1636,7 +1641,9 @@ impl WebHost {
     /// None while there is none.
     fn own_window(&mut self, slot: &Slot) -> Option<HWND> {
         let v = self.state.views.get(slot)?;
-        if slot.is_page() || v.live.is_none() {
+        // A page view's window is looked for only while it has corners to round (look plan P4): the other looks
+        // never ask the system about the windows.
+        if v.live.is_none() || (slot.is_page() && v.corners <= 0.0 && v.region.is_none()) {
             return None;
         }
         if v.window.is_some() {
@@ -1676,9 +1683,7 @@ impl WebHost {
             return;
         }
         let Some(hwnd) = self.own_window(slot) else {
-            log::info!(
-                "toolbar popup: its view's own window is not known yet (its corners stay square)"
-            );
+            log::debug!("a view's own window is not known yet (its corners stay square)");
             return;
         };
         let Some(v) = self.state.views.get_mut(slot) else {
@@ -1753,7 +1758,7 @@ impl WebHost {
                 visible,
                 background: slot.is_page() && !visible,
                 zoom: 1.0,
-                corners: 0.0,
+                corners: if slot.is_page() { self.page_corners } else { 0.0 },
                 region: None,
                 window: None,
                 before: Vec::new(),
@@ -2358,10 +2363,8 @@ impl WebBackend for WebHost {
     }
 
     fn set_view_bounds(&mut self, slot: &Slot, bounds: PhysRect) {
-        // An overlay's own window is looked for while it is still at its old box.
-        if !slot.is_page() {
-            let _ = self.own_window(slot);
-        }
+        // A view's own window is looked for while it is still at its old box.
+        let _ = self.own_window(slot);
         if let Some(v) = self.state.views.get_mut(slot) {
             v.bounds = bounds;
         }
@@ -2779,6 +2782,23 @@ impl WebBackend for WebHost {
             v.corners = radius;
         }
         self.apply_corners(slot);
+    }
+
+    fn set_page_corners(&mut self, radius: f64) {
+        self.page_corners = radius;
+        let pages: Vec<Slot> = self
+            .state
+            .views
+            .keys()
+            .filter(|s| s.is_page())
+            .cloned()
+            .collect();
+        for slot in pages {
+            if let Some(v) = self.state.views.get_mut(&slot) {
+                v.corners = radius;
+            }
+            self.apply_corners(&slot);
+        }
     }
 
     fn view_region(&self, slot: &Slot) -> Option<[i32; 4]> {

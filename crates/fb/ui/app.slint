@@ -306,6 +306,9 @@ export component AppWindow inherits Window {
     in property <int> appearance: 1;
     in property <string> appearance-note;
     callback appearance-picked(int);
+    // The Window look control (P4): the `window-look` above is its value.
+    in property <string> window-look-note;
+    callback window-look-picked(int);
     // The Backgrounds card (General): see SettingsPage. `search-backdrop` also drives the centered address bar.
     in property <int> search-backdrop: 1;
     in property <int> quick-backdrop: 0;
@@ -972,6 +975,9 @@ export component AppWindow inherits Window {
                             appearance: root.appearance;
                             appearance-note: root.appearance-note;
                             appearance-picked(i) => { root.appearance-picked(i); }
+                        window-look: root.window-look;
+                        window-look-note: root.window-look-note;
+                        window-look-picked(i) => { root.window-look-picked(i); }
                             search-backdrop: root.search-backdrop;
                             quick-backdrop: root.quick-backdrop;
                             backdrop-note: root.backdrop-note;
@@ -1081,7 +1087,7 @@ export component AppWindow inherits Window {
             property <length> tools-left: self.width - buttons.width - tools.width;
             property <length> middle: (side.width + self.width) / 2;
             property <length> half: min(self.middle - (self.nav-end + Px.snap(8px)), self.tools-left - Px.snap(8px) - self.middle);
-            property <bool> centred: self.half * 2 >= Px.snap(140px);
+            property <bool> centred: self.half * 2 >= Px.snap(240px);
             property <length> room: self.centred ? self.half * 2 : max(0px, self.tools-left - Px.snap(8px) - (self.nav-end + Px.snap(8px)));
             property <length> wish: bar.input-has-focus ? self.room : min(self.room, max(Px.snap(220px), min(Px.snap(460px), (self.width - side.width) * 0.4)));
             property <length> pill-w: self.wish;
