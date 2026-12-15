@@ -7,6 +7,11 @@ export global Theme {
     // is not Liquid glass (nothing changes), 1 the lens is not under the surface yet (flat tint), 2 the lens is
     // under it and its panel is clear. `panel` is the fill of such a surface's card.
     in property <int> glass-mode: 0;
+    // The main window's sidebar, top row and frame (look step K3, `glass_chrome_glue.rs`): in mode 2 the window draws a
+    // picture with the glass lenses under them, so their own fills are clear. In every other mode they are `base`.
+    pure public function chrome(base: color) -> color {
+        return root.glass-mode == 2 ? transparent : base;
+    }
     pure public function panel(base: color) -> color {
         return root.glass-mode == 2 ? transparent : root.glass-mode == 1 ? root.popup-ground : base;
     }
